@@ -227,7 +227,7 @@ import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { git } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -691,6 +691,8 @@ export class Runner {
     setConflictRecords(ConflictRecords.forRoot(this.paths.root));
     // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
+    // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
+    setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??

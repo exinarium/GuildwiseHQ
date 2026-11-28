@@ -1,6 +1,7 @@
 import { CHANGED_PATHS_MAX, capDiff, type DiffUpload } from '@aom/shared';
 import { baseRef, cardPlaceholders, ownChangedPaths, scoped } from './diffstat.ts';
 import { git, gitOk, hasCommit, hasRemote, originTip, revParse } from './git.ts';
+import { baseMissingOnOrigin, trustedLocalBase } from './local-only.ts';
 
 /** gate-fixes-2 S9 (R3-S3): the review diff base could not be read from origin; the handoff is refused (fail closed). */
 export class DiffBaseError extends Error {}
@@ -42,6 +43,11 @@ export async function computeCardDiff(
       if (!(await hasCommit(worktree, sha)))
         throw new DiffBaseError(`origin's ${baseBranch} (${sha.slice(0, 10)}) could not be fetched`);
       base = sha;
+    } else {
+      // gate-fixes-4 Rework 1: origin has no such branch; the local one only when its tip is trusted (fail closed)
+      const local = await trustedLocalBase(worktree, baseBranch);
+      if (!local) throw new DiffBaseError(baseMissingOnOrigin(baseBranch));
+      base = local;
     }
   }
   const headSha = await gitOk(worktree, ['rev-parse', 'HEAD']);

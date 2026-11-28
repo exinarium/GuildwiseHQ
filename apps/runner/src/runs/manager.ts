@@ -31,7 +31,8 @@ import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
 import { git } from '../git/git.ts';
 import { AppIdentityError, type AppTokenProbe, appIdentityWire, bindPostAs } from '../git/identity.ts';
-import { RebaseConflictError, RebaseError, rebaseOntoBase } from '../git/rebase.ts';
+import { droppedNote } from '../git/local-only.ts';
+import { RebaseConflictError, RebaseError, type RebaseOpts, rebaseOntoBase } from '../git/rebase.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
 import { fillSubmodules, redactGitError } from '../git/submodule-fill.ts';
 import { type GitAuth, removeWorktree } from '../git/worktrees.ts';
@@ -477,6 +478,8 @@ export class RunManager {
     env.activity = 'rebasing the card branch';
     this.save(env);
     this.report(env);
+    // gate-fixes-4: commits only on the clone's local base branch are left out (a WARN names them)
+    const report: NonNullable<RebaseOpts['report']> = {};
     try {
       await rebaseOntoBase(
         wt,
@@ -486,7 +489,11 @@ export class RunManager {
           rc.postAs?.repos.find((r) => r.repoId === rc.repoId),
           this.deps.appProbe,
         ),
+        undefined,
+        { why: 'test environment run', report },
       );
+      if (report.dropped?.length)
+        this.deps.log.warn(`run ${env.envId}: ${droppedNote(rc.baseBranch, report.dropped)}`);
     } catch (err) {
       // A selected app that cannot mint: the rebase is never made under another identity.
       if (err instanceof AppIdentityError) throw new Error(appIdentityWire(err));

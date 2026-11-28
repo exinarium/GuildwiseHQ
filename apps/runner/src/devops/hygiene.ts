@@ -11,7 +11,16 @@ import {
 } from '@aom/shared';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { recordWorkingConflict } from '../git/conflict-record.ts';
-import { currentBranch, git, hasCommit, hasRemote, moveBranchAt, originTip, revParse } from '../git/git.ts';
+import {
+  casUpdateRef,
+  currentBranch,
+  git,
+  hasCommit,
+  hasRemote,
+  moveBranchAt,
+  originTip,
+  revParse,
+} from '../git/git.ts';
 import { AppIdentityError, committerEnv, inContext } from '../git/identity.ts';
 import { markTipPushed, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { changedFiles } from '../git/sweep.ts';
@@ -432,16 +441,18 @@ export async function hygieneRepo(
   }
   const ref = `refs/heads/${wb}`;
   const tip = hasLocal ? await revParse(spec.localPath, ref) : null;
-  const notPushed = (why: string) => {
+  const notPushed = (why: string, sha?: string) => {
     res.notPushed = why;
+    if (sha) res.notPushedSha = sha;
     res.actions.push(`did not push ${wb}: ${why}`);
     mark(res, 'error', `NOT PUSHED: ${why}. If that commit is yours, push it yourself`);
   };
   /** Rule A: sends `t` by sha only when the runner made or recorded it (or the user did while no session ran). */
   const pushTip = async (t: string) => {
     const a = await ruleA(spec.localPath, wb, t, originSha);
+    res.pushChecked = true;
     if (!a.push) {
-      if ('notPushed' in a) notPushed(a.notPushed);
+      if ('notPushed' in a) notPushed(a.notPushed, t);
       return;
     }
     const sent = await repo.remote(['push', 'origin', `${t}:${ref}`]);
@@ -463,8 +474,9 @@ export async function hygieneRepo(
   /** B2: a diverged working branch is a conflict only on a tip the runner trusts; an untrusted one is NOT PUSHED. */
   const divergedTrusted = async (t: string): Promise<boolean> => {
     const a = await ruleA(spec.localPath, wb, t, originSha);
+    res.pushChecked = true;
     if (!a.push && 'notPushed' in a) {
-      notPushed(a.notPushed);
+      notPushed(a.notPushed, t);
       return false;
     }
     return true;
@@ -496,12 +508,14 @@ export async function hygieneRepo(
       if (!originSha) await pushTip(tip);
       else if (tip === originSha) {
         // in order
+        res.pushChecked = true;
       } else if (await isAncestor(repo, tip, originSha)) {
         // behind: fast-forward onto the Rule B sha (B3: detached, compare-and-swap), recorded as the runner's move
+        res.pushChecked = true; // nothing of the local tip is unpushed
         if (shiftBusy) defer(`update ${wb} from origin`);
         else {
           const target = originSha;
-          const m = await moveBranchAt(spec.localPath, wb, tip, () =>
+          const m = await moveBranchAt(spec.localPath, wb, tip, 'hygiene: fast-forward to origin', () =>
             repo.git(['merge', '--ff-only', target], true),
           );
           if (m.ok) {
@@ -521,10 +535,14 @@ export async function hygieneRepo(
       } else if (await divergedTrusted(tip)) {
         // B3: rebase the trusted local commits onto the Rule B sha, detached and compare-and-swap; then Rule A sends it
         const target = originSha;
-        const m = await moveBranchAt(spec.localPath, wb, tip, () => repo.rewrite(['rebase', target]), [
-          'rebase',
-          '--abort',
-        ]);
+        const m = await moveBranchAt(
+          spec.localPath,
+          wb,
+          tip,
+          'hygiene: rebase onto origin',
+          () => repo.rewrite(['rebase', target]),
+          ['rebase', '--abort'],
+        );
         if (m.ok) {
           await recordTip(spec.localPath, ref, m.sha, 'rebased');
           res.actions.push(`rebased ${wb} onto origin/${wb}`);
@@ -549,12 +567,21 @@ export async function hygieneRepo(
       if (!originSha) await pushTip(tip);
       else if (tip === originSha) {
         // in order
+        res.pushChecked = true;
       } else if (await isAncestor(repo, originSha, tip)) await pushTip(tip);
       else if (await isAncestor(repo, tip, originSha)) {
+        res.pushChecked = true; // behind: nothing of the local tip is unpushed
         if (shiftBusy) defer(`update ${wb} from origin`);
         else if (!(await checkedOut(repo)).has(wb)) {
           // compare-and-swap onto the Rule B sha, recorded as the runner's move
-          const moved = await repo.git(['update-ref', ref, originSha, tip], true);
+          repo.commands.push(`git -C ${spec.localPath} update-ref ${ref} ${originSha} ${tip}`);
+          const moved = await casUpdateRef(
+            spec.localPath,
+            ref,
+            originSha,
+            tip,
+            'hygiene: fast-forward to origin',
+          );
           if (moved.exitCode === 0) {
             await recordTip(spec.localPath, ref, originSha, 'merged');
             res.actions.push(`moved ${wb} forward to origin/${wb}`);

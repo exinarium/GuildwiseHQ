@@ -636,7 +636,11 @@ export async function applyFinalizeResult(
             card,
             { kind: 'system' },
             'system',
-            `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
+            // gate-fixes-4: the reviewed commit itself was refused (a commit only on the clone's local base branch):
+            // the runner's reason, not "at X but X was reviewed"
+            actualSha === card.head_sha && result.error
+              ? `The reviewed commit ${actualSha.slice(0, 10)} was not landed: ${String(result.error).slice(0, 1500)} The card goes back to Build.`
+              : `The card branch is at ${actualSha.slice(0, 10)} but ${String(card.head_sha).slice(0, 10)} was reviewed: nothing was merged and the card goes back to Build.`,
           ),
         );
     } else if (ok && result?.internalRef && !result.ok) {

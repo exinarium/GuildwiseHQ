@@ -265,6 +265,8 @@ export async function moveBranchAt(
   worktree: string,
   branch: string,
   checked: string,
+  /** gate-fixes-4 R6: why the runner moves it (the reflog message and the INFO log line). */
+  why: string,
   op: () => Promise<GitResult>,
   /**
    * When `op` fails, before re-attaching: git arguments (`['rebase', '--abort']`) or a callback that reads what it needs
@@ -294,15 +296,65 @@ export async function moveBranchAt(
     await git(worktree, ['checkout', branch]);
     return { ok: false, reason: 'the result could not be read' };
   }
-  const cas = await git(worktree, ['update-ref', ref, sha, checked]);
+  const cas = await git(worktree, ['update-ref', '-m', moveMessage(why, checked, sha), ref, sha, checked]);
   if (cas.exitCode !== 0) {
     // the branch moved meanwhile: it is not moved by the runner, the worktree goes back onto it as it is now
     await git(worktree, ['checkout', branch]);
     return { ok: false, reason: `${branch} moved while the runner worked on it` };
   }
+  await noteMove(worktree, branch, checked, sha, why);
   const back = await reattach();
   if (back.exitCode !== 0) return { ok: false, reason: `moved, but could not check ${branch} out again` };
   return { ok: true, sha };
+}
+
+/**
+ * gate-fixes-4 R6: the reflog message of a runner move. It starts with `guildwise runner:`, never with `fetch`, `pull` or
+ * `update by push` (the guard reads those subjects), and names the move.
+ */
+export function moveMessage(why: string, from: string, to: string): string {
+  const clean = why.replace(/[\r\n]+/g, ' ').trim() || 'move';
+  return `guildwise runner: ${clean} (${from.slice(0, 7) || 'none'} -> ${to.slice(0, 7)})`;
+}
+
+/** A runner move of a branch, for the INFO log: `repo` is the local clone or worktree path, never a remote URL. */
+export interface BranchMove {
+  repo: string;
+  branch: string;
+  from: string;
+  to: string;
+  why: string;
+}
+/** The INFO line of a runner move. */
+export const branchMoveLine = (m: BranchMove): string =>
+  `runner moved ${m.branch} in ${m.repo}: ${m.from.slice(0, 7) || 'none'} -> ${m.to.slice(0, 7)} (${m.why})`;
+type MoveLog = (m: BranchMove) => void;
+let moveLog: MoveLog | null = null;
+/** gate-fixes-4 R6: the runner's listener for every branch it moves (set once at start; unset in most tests). */
+export const setBranchMoveLog = (fn: MoveLog | null): void => {
+  moveLog = fn;
+};
+async function noteMove(cwd: string, branch: string, from: string, to: string, why: string): Promise<void> {
+  if (!moveLog) return;
+  try {
+    moveLog({ repo: cwd, branch, from, to, why });
+  } catch {}
+}
+
+/**
+ * gate-fixes-4 R6: a compare-and-swap move of `ref` from `old` to `next` outside a worktree (`update-ref -m`), labelled
+ * and logged like `moveBranchAt`. Returns git's result.
+ */
+export async function casUpdateRef(
+  cwd: string,
+  ref: string,
+  next: string,
+  old: string,
+  why: string,
+): Promise<GitResult> {
+  const r = await git(cwd, ['update-ref', '-m', moveMessage(why, old, next), ref, next, old]);
+  if (r.exitCode === 0) await noteMove(cwd, ref.replace(/^refs\/heads\//, ''), old, next, why);
+  return r;
 }
 
 /** Like `git` but throws `GitError` on failure and returns trimmed stdout. */

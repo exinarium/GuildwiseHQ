@@ -542,3 +542,114 @@ describe('guard: intake cards with ticket-named branches', () => {
     ).toBe('TOY-3');
   });
 });
+
+describe('gate-fixes-4 Rework 2: a hand commit on main while the shift runs', () => {
+  const commitIn = (cwd: string, file: string, msg: string) => {
+    writeFileSync(join(cwd, file), file);
+    sh(cwd, 'git', ['add', '-A']);
+    sh(cwd, 'git', ['commit', '-qm', msg]);
+  };
+  async function withWarn() {
+    const t = await setup('builder');
+    const warns: string[] = [];
+    const startSha = sh(t.path, 'git', ['rev-parse', 'HEAD']);
+    const branchesAtStart = await snapshotBranches(t.path);
+    const guard = () =>
+      runGuard({
+        worktree: t.path,
+        roleKey: 'builder',
+        permissions: role('builder').permissions,
+        branchName: 'aom/toy-1-x',
+        startSha,
+        branchesAtStart,
+        e2eGlobs: ['e2e/**'],
+        baseBranch: 'main',
+        protectedBranches: ['main'],
+        onWarn: (m) => void warns.push(m),
+      });
+    return { ...t, guard, warns };
+  }
+
+  it('the card branch has work of its own: not a violation, a warning names main', async () => {
+    const t = await withWarn();
+    commitIn(t.path, 'card.txt', 'card work');
+    commitIn(t.repo.clone, 'HAND.md', 'hand commit on main');
+    expect(await t.guard()).toEqual([]);
+    expect(t.warns.join('\n')).toMatch(
+      /^main gained commits during the shift .*aom\/toy-1-x has commits of its own/,
+    );
+  });
+
+  it('the builder rebased its work onto that local main: still its own work, not a violation', async () => {
+    const t = await withWarn();
+    commitIn(t.path, 'card.txt', 'card work');
+    commitIn(t.repo.clone, 'HAND.md', 'hand commit on main');
+    sh(t.path, 'git', ['rebase', '-q', 'main']);
+    expect(await t.guard()).toEqual([]);
+  });
+
+  it('kept: no commit of its own on the card branch (likely committed on main by mistake): commits_on_other_branch', async () => {
+    const t = await withWarn();
+    commitIn(t.repo.clone, 'HAND.md', 'commit on main');
+    const v = await t.guard();
+    expect(v.map((x) => x.rule)).toEqual(['commits_on_other_branch']);
+    expect(v[0]?.detail).toContain('main');
+    // a card branch that only fast-forwarded onto main has nothing of its own either
+    sh(t.path, 'git', ['merge', '-q', '--ff-only', 'main']);
+    expect((await t.guard()).map((x) => x.rule)).toEqual(['commits_on_other_branch']);
+    expect(t.warns).toEqual([]);
+  });
+});
+
+describe('gate-fixes-4 Rework 3: read-only roles and a rework shift with no new commit', () => {
+  const commitIn = (cwd: string, file: string, msg: string) => {
+    writeFileSync(join(cwd, file), file);
+    sh(cwd, 'git', ['add', '-A']);
+    sh(cwd, 'git', ['commit', '-qm', msg]);
+  };
+  async function at(roleKey: string, opts: { earlierCommit?: boolean } = {}) {
+    const t = await setup(roleKey);
+    const baseSha = sh(t.path, 'git', ['rev-parse', 'HEAD']); // origin's main when the card started
+    if (opts.earlierCommit) commitIn(t.path, 'card.txt', 'card work of an earlier round');
+    const warns: string[] = [];
+    const startSha = sh(t.path, 'git', ['rev-parse', 'HEAD']);
+    const branchesAtStart = await snapshotBranches(t.path);
+    const guard = () =>
+      runGuard({
+        worktree: t.path,
+        roleKey,
+        permissions: role(roleKey).permissions,
+        branchName: 'aom/toy-1-x',
+        startSha,
+        branchesAtStart,
+        e2eGlobs: ['e2e/**'],
+        baseBranch: 'main',
+        protectedBranches: ['main'],
+        baseSha,
+        onWarn: (m) => void warns.push(m),
+      });
+    return { ...t, guard, warns };
+  }
+
+  for (const roleKey of ['reviewer', 'pre_reviewer'])
+    it(`${roleKey}: a hand commit on main during the shift is not a violation (the role cannot edit or commit)`, async () => {
+      const t = await at(roleKey);
+      commitIn(t.repo.clone, 'HAND.md', 'hand commit on main');
+      expect(await t.guard()).toEqual([]);
+      expect(t.warns.join('\n')).toMatch(/its role cannot edit or commit/);
+    });
+
+  it('a builder rework shift that adds no commit, on a card with earlier work: not a violation, a warning', async () => {
+    const t = await at('builder', { earlierCommit: true });
+    commitIn(t.repo.clone, 'HAND.md', 'hand commit on main');
+    expect(await t.guard()).toEqual([]);
+    expect(t.warns.join('\n')).toMatch(/aom\/toy-1-x has commits of its own/);
+  });
+
+  it('kept: a builder whose card has no commit at all (against the base) is refused', async () => {
+    const t = await at('builder');
+    commitIn(t.repo.clone, 'HAND.md', 'commit on main');
+    expect((await t.guard()).map((v) => v.rule)).toEqual(['commits_on_other_branch']);
+    expect(t.warns).toEqual([]);
+  });
+});

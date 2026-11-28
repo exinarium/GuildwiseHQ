@@ -224,6 +224,17 @@ export const HygieneRepoResultSchema = z.object({
    * session could write the clone); the problem is an `error` finding saying NOT PUSHED.
    */
   notPushed: z.string().optional(),
+  /** gate-fixes-4 R7: the working branch's tip that was not pushed (with `notPushed`): one Desk item per sha. */
+  notPushedSha: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  /**
+   * gate-fixes-4 R7: the working branch's tip got a push verdict in this run (online, origin's tip read: in order,
+   * behind, pushed, or NOT PUSHED by Rule A). Absent when hygiene was offline, deferred the update while a card shift
+   * runs, was held up by unsaved edits, or followed a rewritten remote: an open NOT PUSHED item then stays open.
+   */
+  pushChecked: z.boolean().optional(),
   /**
    * The user's uncommitted edits were stored in a local stash entry (`stash` = its message, see `git stash list`); their
    * checkout is untouched and nothing is pushed. `branch` is empty (older runners used a saved-work branch).

@@ -12,9 +12,11 @@ import {
   originTip,
   resolveDefaultBranch,
   revParse,
+  ruleBTip,
 } from './git.ts';
 import { type BoundPostAs, commitEnv, NoCommitIdentityError, requireCommitIdentity } from './identity.ts';
 import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { type LocalOnlyCommit, localOnlyCommits, localOnlyRefusal } from './local-only.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -170,6 +172,8 @@ export async function mergeMainIntoCard(
   worktree: string,
   opts: {
     mainBranch?: string;
+    /** gate-fixes-4 S4: the card's base branch; commits of the card only on its local copy (or main's) refuse the merge. */
+    baseBranch?: string;
     ref: string;
     commitAs?: CommitAs | null;
     postAs?: BoundPostAs | null;
@@ -191,6 +195,21 @@ export async function mergeMainIntoCard(
     if (a) await git(worktree, [...a.args, 'fetch', '--', 'origin', main], { env: a.env });
     const sha = await originTip(worktree, main, a ?? undefined).catch(() => null);
     if (sha && (await hasCommit(worktree, sha))) target = sha;
+    // gate-fixes-4 S4: a card branch carrying commits only on the clone's local base branch (or local main) is not
+    // merged: the merge would make them card content
+    const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+    const local: LocalOnlyCommit[] = [];
+    if (head && target !== main) local.push(...(await localOnlyCommits(worktree, head, target, [main])));
+    const base = opts.baseBranch;
+    if (head && base && base !== main && isSafeGitRef(base)) {
+      if (a) await git(worktree, [...a.args, 'fetch', '--', 'origin', base], { env: a.env });
+      const baseSha = await ruleBTip(worktree, base, a ?? undefined);
+      if (baseSha)
+        for (const c of await localOnlyCommits(worktree, head, baseSha, [base]))
+          if (!local.some((x) => x.sha === c.sha)) local.push(c);
+    }
+    if (local.length)
+      return { error: `the latest main was not merged: ${localOnlyRefusal(base ?? main, local)}` };
   }
   const mainSha = await revParse(worktree, target);
   if (!mainSha) return { error: `the main branch '${main}' does not exist in this repository` };
@@ -211,6 +230,7 @@ export async function mergeMainIntoCard(
     worktree,
     branch,
     head,
+    `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
     () => git(worktree, mergeArgs, { env }),
     async () => {
       files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout

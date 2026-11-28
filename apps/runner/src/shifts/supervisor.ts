@@ -17,6 +17,7 @@ import {
   type AgentRuntimeSpec,
   type BriefAttachment,
   BuildHandoffDataSchema,
+  baseCommitNote,
   buildEvidenceProblem,
   CHECKS_POLICY,
   type CheckEvidence,
@@ -173,7 +174,7 @@ import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
-import { git, gitOk, originBranchNames } from '../git/git.ts';
+import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -184,7 +185,9 @@ import {
   repoNameOf,
   resolveCommitIdentity,
 } from '../git/identity.ts';
+import { droppedNote } from '../git/local-only.ts';
 import { recordTip, writerStart } from '../git/pushable-tips.ts';
+import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
   addPrepTaskWorktree,
@@ -651,6 +654,8 @@ interface ActiveShift {
   mainShas: string[];
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
   baseTips: string[];
+  /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
+  baseSha?: string;
   /** Fingerprints of the paths already dirty at the shift start: unchanged ones are not this shift's doing (guard). */
   dirtyAtStart?: DirtySnapshot;
   /** Refusals of the leftovers commit already noted on the card this shift (reason and tree): one note each. */
@@ -709,6 +714,7 @@ interface PersistedShift {
   devopsMode?: DevopsMode;
   mainShas?: string[];
   baseTips?: string[];
+  baseSha?: string;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -883,7 +889,13 @@ export class ShiftSupervisor {
 
   async handleStart(
     msg: ShiftStartMsg,
-    resume?: { startedSent: boolean; mainShas?: string[]; baseTips?: string[]; dirtyAtStart?: DirtySnapshot },
+    resume?: {
+      startedSent: boolean;
+      mainShas?: string[];
+      baseTips?: string[];
+      baseSha?: string;
+      dirtyAtStart?: DirtySnapshot;
+    },
     opts: { devopsMode?: DevopsMode; startedSent?: boolean } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
@@ -931,6 +943,7 @@ export class ShiftSupervisor {
       env: {},
       mainShas: resume?.mainShas ? [...resume.mainShas] : [],
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
+      ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
@@ -1024,6 +1037,7 @@ export class ShiftSupervisor {
             startedSent: rec.startedSent,
             ...(rec.mainShas ? { mainShas: rec.mainShas } : {}),
             ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
+            ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
@@ -1065,6 +1079,7 @@ export class ShiftSupervisor {
         ...(s.devopsMode ? { devopsMode: s.devopsMode } : {}),
         ...(s.mainShas.length ? { mainShas: s.mainShas } : {}),
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
+        ...(s.baseSha ? { baseSha: s.baseSha } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
@@ -1618,6 +1633,8 @@ export class ShiftSupervisor {
         }
         sync = synced;
       }
+      // gate-fixes-4: what the pre-shift rebase used and did (the Rule B base sha, commits left out, the move)
+      const preShift: NonNullable<RebaseOpts['report']> & { moved?: { from: string; to: string } } = {};
       try {
         s.worktree = await ensureWorktree({
           repoPath: repo.localPath,
@@ -1638,7 +1655,8 @@ export class ShiftSupervisor {
               }
             : {}),
         });
-        if (msg.prepare.rebase && !s.resumed)
+        if (msg.prepare.rebase && !s.resumed) {
+          const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
             await rebaseOntoBase(
               s.worktree.path,
@@ -1647,8 +1665,12 @@ export class ShiftSupervisor {
               boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
               // the fetch before the rebase goes with the app's token when the project posts as one
               msg.postAs ? this.shiftAuth(msg) : undefined,
+              { why: `before the ${msg.brief.shift.stage} shift`, report: preShift },
             ),
           );
+          if (s.rebased)
+            preShift.moved = { from, to: (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim() };
+        }
         if (sync && s.worktree.created) await this.finishMainSync(s, sync);
         else await this.resumeMainMerge(s);
       } catch (err) {
@@ -1698,8 +1720,33 @@ export class ShiftSupervisor {
         this.addProgress(s, 'status', note);
         this.log.warn(`${msg.brief.card.ref}: ${note}`);
       }
+      if (preShift.dropped?.length) {
+        const note = droppedNote(s.worktree.baseBranch, preShift.dropped);
+        this.addProgress(s, 'status', note);
+        this.log.warn(`${msg.brief.card.ref}: ${note}`);
+      }
+      if (preShift.moved && preShift.moved.from !== preShift.moved.to) {
+        const base = preShift.base ? ` ${preShift.base.slice(0, 7)}` : '';
+        this.addProgress(
+          s,
+          'status',
+          `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
+        );
+      }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
       s.startedAtMs = Date.now();
+      // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
+      if (!s.baseSha) {
+        const sha = await this.startBaseSha(s, preShift.base);
+        if (sha) s.baseSha = sha;
+        else
+          this.log.warn(
+            `${msg.brief.card.ref}: origin's ${s.worktree.baseBranch} is not known here: no base commit for the agent`,
+          );
+      }
+      this.log.info(
+        `${msg.brief.card.ref} shift ${msg.shiftId}: head ${s.startSha.slice(0, 7)} at start, base ${s.baseSha?.slice(0, 7) ?? 'unknown'}`,
+      );
       await this.recordBaseTips(s);
       // What was already dirty before the agent started. A resumed shift keeps the snapshot of its first start; one
       // persisted without a snapshot (an older runner) gets none, since by now the worktree holds the agent's own edits.
@@ -1819,6 +1866,9 @@ export class ShiftSupervisor {
         this.deps.dockerUnavailable?.(),
       );
     const texts = shiftTexts(msg, s.brief);
+    // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
+    if (msg.kind === 'card' && s.worktree && s.baseSha)
+      texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -2374,7 +2424,12 @@ export class ShiftSupervisor {
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
       const ref = `refs/heads/${s.worktree.branchName}`;
       const tip = (await git(s.worktree.path, ['rev-parse', '--verify', '-q', ref])).stdout.trim();
-      if (tip) await recordTip(s.worktree.path, ref, tip, 'shift-end');
+      if (tip) {
+        await recordTip(s.worktree.path, ref, tip, 'shift-end');
+        this.log.info(
+          `${msg.brief.card.ref} shift ${msg.shiftId}: Rule D record ${s.worktree.branchName} = ${tip.slice(0, 7)} (shift-end)`,
+        );
+      }
     }
 
     // quiet-approvals R1: the box session asked to leave the box. No `shift.ended`: the server keeps the claim (it saw
@@ -3105,6 +3160,54 @@ export class ShiftSupervisor {
     return r;
   }
 
+  /**
+   * gate-fixes-4 B1: at a build handoff, a card branch carrying commits that exist only on this clone's local base
+   * branch is rebased onto origin's tip without them (a WARN line and a card note); the stats, the diff and the checks
+   * then measure that head. Returns a refusal for the handoff, or nothing.
+   */
+  private async dropLocalOnlyAtHandoff(s: ActiveShift): Promise<string | undefined> {
+    const { msg } = s;
+    const wt = s.worktree;
+    if (!wt || !msg.worktree || (await mergeInProgress(wt.path))) return undefined;
+    try {
+      const dropped = await dropLocalOnlyCommits(
+        wt.path,
+        wt.baseBranch,
+        msg.commitAs ?? null,
+        boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
+        msg.postAs ? this.shiftAuth(msg) : undefined,
+        'build handoff',
+      );
+      if (dropped.length) {
+        const note = droppedNote(wt.baseBranch, dropped);
+        this.addProgress(s, 'status', note);
+        this.log.warn(`${msg.brief.card.ref}: ${note}`);
+        await this.submit(s, { kind: 'comment', note });
+      }
+      return undefined;
+    } catch (err) {
+      if (err instanceof RebaseConflictError || err instanceof RebaseError)
+        return `the card branch carries commits that are only on this clone's local ${wt.baseBranch}, and the runner could not leave them out: ${err.message}`;
+      if (err instanceof AppIdentityError) return appIdentityWire(err);
+      return `the card branch could not be checked for commits only on this clone's local ${wt.baseBranch}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  /**
+   * gate-fixes-4 S1: the card's base sha for a new shift: the pre-shift rebase's Rule B sha, else origin's tip from
+   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog.
+   */
+  private async startBaseSha(s: ActiveShift, fromRebase?: string): Promise<string | undefined> {
+    const wt = s.worktree;
+    if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
+    if (fromRebase) return fromRebase;
+    if (!(await hasRemote(wt.path))) return undefined;
+    const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
+    const a = auth ? await originAuth(wt.path, auth) : undefined;
+    const sha = await ruleBTip(wt.path, wt.baseBranch, a ?? undefined);
+    return sha ?? (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+  }
+
   /** Records the tips of the card's base and working branch (local and origin/): merges of them are base content. */
   private async recordBaseTips(s: ActiveShift, onlyFetched = false): Promise<void> {
     const wt = s.worktree?.path;
@@ -3121,6 +3224,9 @@ export class ShiftSupervisor {
         added = true;
       }
     };
+    // gate-fixes-4 F2: with a remote the local branches are not base content (they can hold commits not on origin)
+    const remote = !onlyFetched && (await hasRemote(wt));
+    if (remote) add(s.baseSha);
     for (const b of branches) {
       if (onlyFetched) {
         // after the start only a runner fetch counts (other shifts of this clone fetch while this one runs): refs the
@@ -3128,7 +3234,9 @@ export class ShiftSupervisor {
         add(await fetchedRemoteTip(wt, b));
         continue;
       }
-      for (const ref of [`refs/remotes/origin/${b}`, `refs/heads/${b}`]) {
+      for (const ref of remote
+        ? [`refs/remotes/origin/${b}`]
+        : [`refs/remotes/origin/${b}`, `refs/heads/${b}`]) {
         const r = await git(wt, ['rev-parse', '--verify', '--quiet', ref]);
         if (r.exitCode === 0) add(r.stdout.trim());
       }
@@ -3172,6 +3280,8 @@ export class ShiftSupervisor {
       ...(s.baseTips.length ? { baseTipShas: s.baseTips } : {}),
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
+      ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+      onWarn: (m: string) => this.log.warn(`${msg.brief.card.ref}: ${m}`),
     };
   }
 
@@ -3194,6 +3304,7 @@ export class ShiftSupervisor {
     const main = msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch;
     const r = await mergeMainIntoCard(wt, {
       ...(main ? { mainBranch: main } : {}),
+      baseBranch: s.worktree.baseBranch,
       ref: msg.brief.card.ref,
       commitAs: msg.commitAs ?? null,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
@@ -3502,6 +3613,7 @@ export class ShiftSupervisor {
       worktree: s.worktree.path,
       branchName: s.worktree.branchName,
       ...(main ? { mainBranch: main } : {}),
+      baseBranch: s.worktree.baseBranch,
       ref: msg.brief.card.ref,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
       ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
@@ -4570,6 +4682,9 @@ export class ShiftSupervisor {
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
+            // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
+            const dropped = await this.dropLocalOnlyAtHandoff(s);
+            if (typeof dropped === 'string') return rejected(dropped);
           }
           const stats = await computeDiffStats({
             worktree: s.worktree.path,

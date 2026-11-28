@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   branchOptionId,
   DESK_SUBKIND,
@@ -40,6 +40,7 @@ import {
   userScope,
 } from './common.ts';
 import { hygieneConflictEvents } from './conflict-attempts.ts';
+import { anyItemForSubject } from './desk-coalesce.ts';
 import { createDevOpsRequestIn, threadMessage } from './devops.ts';
 import { userBy } from './phase-events.ts';
 
@@ -741,6 +742,7 @@ export async function hygieneReportEvents(
       scope: projectScope(project.org_id, spec1.projectId),
     });
   }
+  events.push(...(await notPushedDeskEvents(tx, reported, byRepo)));
   // Branches of finished cards that were removed: a line on each card, and one notice for the whole run.
   const removedAll: Array<{
     project: HygieneRepoSpec;
@@ -876,6 +878,88 @@ export async function hygieneReportEvents(
         agentId,
       })),
     );
+  }
+  return events;
+}
+
+/**
+ * The branch part of a NOT PUSHED key: the name itself, or a hash of it when it is long, so the key stays within the
+ * Desk's 300-character `subject_key` (prefix 48 + branch + 1 + sha up to 64).
+ */
+export const notPushedBranchPart = (wb: string): string =>
+  wb.length <= 120 ? wb : `sha256-${createHash('sha256').update(wb).digest('hex')}`;
+
+/**
+ * gate-fixes-4 R7: a NOT PUSHED finding goes on the Desk, one item per repository, branch and sha: never again for a sha
+ * that already had an item (in any status). Items of the repository for another sha are resolved only when this run
+ * really checked the push (`pushChecked`), never on an offline or deferred run.
+ */
+export async function notPushedDeskEvents(
+  tx: Queryable,
+  reported: HygieneReport['repos'],
+  byRepo: Map<string, HygieneRepoSpec>,
+): Promise<AppendInput[]> {
+  const events: AppendInput[] = [];
+  for (const r of reported) {
+    const spec1 = byRepo.get(r.repoId) as HygieneRepoSpec;
+    if (!r.notPushedSha && r.pushChecked !== true) continue;
+    const project = await one(tx, 'SELECT org_id FROM projects WHERE id=$1', [spec1.projectId]);
+    if (!project) continue;
+    const orgId = project.org_id as string;
+    const scope = projectScope(orgId, spec1.projectId);
+    const prefix = `not_pushed:${r.repoId}:`;
+    const wb = spec1.workingBranch ?? '';
+    const key = r.notPushedSha ? `${prefix}${notPushedBranchPart(wb)}:${r.notPushedSha}` : null;
+    if (key && r.notPushedSha && !(await anyItemForSubject(tx, orgId, key))) {
+      const deskItemId = randomUUID();
+      events.push({
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId,
+            kind: 'alert',
+            subkind: DESK_SUBKIND.notPushed,
+            title: `${wb} in ${spec1.name} was not pushed (${r.notPushedSha.slice(0, 10)})`.slice(0, 300),
+            body: `Repository hygiene did not push ${wb} in ${spec1.name}: ${r.notPushed ?? 'the runner did not make or record its tip'}. If that commit is yours, push it yourself.`,
+            options: [],
+            blocking: false,
+            pinned: false,
+            projectId: spec1.projectId,
+            affectedCardIds: [],
+            askedBy: { kind: 'system' },
+            subjectKey: key,
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      });
+    }
+    if (r.pushChecked !== true) continue;
+    const open = await rows(
+      tx,
+      `SELECT id, subject_key FROM desk_items WHERE org_id=$1 AND subkind=$2 AND status='open' AND subject_key IS NOT NULL`,
+      [orgId, DESK_SUBKIND.notPushed],
+    );
+    for (const d of open) {
+      const k = String(d.subject_key);
+      // compared in code, never with LIKE (a `_` or `%` in a key is not a wildcard)
+      if (!k.startsWith(prefix) || k === key) continue;
+      events.push({
+        streamId: streamId.desk(d.id as string),
+        event: {
+          type: 'DeskItemResolved',
+          payload: {
+            deskItemId: d.id as string,
+            resolution: 'acknowledged',
+            note: `Repository hygiene checked ${wb} again: that commit is no longer the unpushed tip.`,
+            by: { kind: 'system' },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      });
+    }
   }
   return events;
 }

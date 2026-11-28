@@ -81,14 +81,18 @@ describe('Rule A through hygiene', () => {
     sh(repo.clone, 'git', ['update-ref', 'refs/heads/main', forged]);
     // busy (the session still runs) ...
     const busy = await hygieneRepo(spec(repo));
-    expect(busy.result.notPushed).toMatch(/changed while an agent session could write/);
+    expect(busy.result.notPushed).toMatch(
+      /changed while an agent session was running in this clone; the runner did not make that commit/,
+    );
     expect(busy.result.problem).toMatchObject({ kind: 'error' });
     expect(busy.result.problem?.detail).toMatch(/^NOT PUSHED: /);
     expect(originHead(repo)).toBe(before);
     // ... and idle (the session ended, its leftover stays untrusted)
     await release();
     const idle = await hygieneRepo(spec(repo));
-    expect(idle.result.notPushed).toMatch(/left by an agent session/);
+    expect(idle.result.notPushed).toMatch(
+      /was made while an agent session was running; the runner did not make that commit/,
+    );
     expect(idle.result.pushed).toBe(false);
     expect(originHead(repo)).toBe(before);
   });
@@ -183,7 +187,9 @@ describe('D2: the user’s own commits', () => {
     await release();
     commit(repo.clone, 'mine.txt', 'by hand on top');
     const r = await hygieneRepo(spec(repo));
-    expect(r.result.notPushed).toMatch(/sits on top of a commit an agent session left/);
+    expect(r.result.notPushed).toMatch(
+      /sits on top of a commit made while an agent session was running \([0-9a-f]{10}\)/,
+    );
     expect(originHead(repo)).toBe(before);
   });
 
@@ -496,5 +502,55 @@ describe('Rework 1: B1 commit-graph, D5 never seeding after a writer, B3 seams i
     expect(r.result.pushed).toBe(false);
     expect(originHead(repo)).toBe(outside);
     await release();
+  });
+});
+
+describe('gate-fixes-4 R7: notPushedSha and pushChecked (only where the tip got a push verdict)', () => {
+  it('NOT PUSHED carries the sha; in order, behind and pushed are checked too', async () => {
+    const repo = makeRepo();
+    expect((await hygieneRepo(spec(repo))).result.pushChecked).toBe(true); // in order
+    const release = await writerStart(repo.clone);
+    const h = commit(repo.clone, 'HAND.md', 'hand commit');
+    await release();
+    const np = await hygieneRepo(spec(repo));
+    expect(np.result).toMatchObject({ notPushedSha: h, pushChecked: true });
+    // a person's own idle commit on a trusted tip: pushed (checked, no sha)
+    const repo2 = makeRepo();
+    await hygieneRepo(spec(repo2));
+    commit(repo2.clone, 'mine.txt');
+    const pushed = await hygieneRepo(spec(repo2));
+    expect(pushed.result).toMatchObject({ pushed: true, pushChecked: true });
+    expect(pushed.result.notPushedSha).toBeUndefined();
+    // behind (an outside push): checked, nothing of the local tip is unpushed
+    outsidePush(repo2, 'outside.txt');
+    expect((await hygieneRepo(spec(repo2))).result.pushChecked).toBe(true);
+  });
+
+  it('diverged while a card shift runs (deferred), or unsaved edits in the way: no pushChecked, no sha', async () => {
+    const repo = makeRepo();
+    await hygieneRepo(spec(repo));
+    // a card worktree of this clone whose shift is running
+    const wt = join(tmp(), 'wt-busy');
+    sh(repo.clone, 'git', ['worktree', 'add', '-q', '-b', 'aom/toy-9-busy', wt]);
+    const release = await writerStart(repo.clone);
+    commit(repo.clone, 'HAND.md', 'hand commit');
+    outsidePush(repo, 'outside.txt'); // diverged
+    const busy = await hygieneRepo(spec(repo), [wt]);
+    expect(busy.result.deferred).toContain('update main from origin');
+    expect(busy.result.pushChecked).toBeUndefined();
+    expect(busy.result.notPushedSha).toBeUndefined();
+    await release();
+    // idle, but the user's unsaved edits are in the way of the update
+    writeFileSync(join(repo.clone, 'README.md'), '# edited, not saved\n');
+    const dirty = await hygieneRepo(spec(repo));
+    expect(dirty.result.pushChecked).toBeUndefined();
+  });
+
+  it('offline (origin cannot be asked): no pushChecked', async () => {
+    const repo = makeRepo();
+    await hygieneRepo(spec(repo));
+    sh(repo.clone, 'git', ['remote', 'set-url', 'origin', join(tmp(), 'gone.git')]);
+    const off = await hygieneRepo(spec(repo));
+    expect(off.result.pushChecked).toBeUndefined();
   });
 });

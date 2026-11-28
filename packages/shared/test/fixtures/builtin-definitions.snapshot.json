@@ -98,8 +98,8 @@
   {
     "kind": "role",
     "key": "pre_reviewer",
-    "version": 3,
-    "sha256": "1b42d6f2d8892767dc2bf37247a42138c583fb62206e8867bf7ca42cab2e1781"
+    "version": 4,
+    "sha256": "bdcb8ef596b0e8e9db33d5eb0e89b44b83428ef26e043e7ecb5407f90329267c"
   },
   {
     "kind": "role",
@@ -110,8 +110,8 @@
   {
     "kind": "role",
     "key": "reviewer",
-    "version": 10,
-    "sha256": "7e88dbfc59a837938a006777eec132b6e2f7d35a6a18624c2b128c56d97406a1"
+    "version": 11,
+    "sha256": "8ca11074a85349e4f4d6b22f7e8e2289a2d3ed25e1e25d0e9fcfeb8943c393dc"
   },
   {
     "kind": "role",
@@ -128,8 +128,8 @@
   {
     "kind": "role",
     "key": "writer",
-    "version": 5,
-    "sha256": "d3efd099c72d6267710c6f113a56b570ed7b0d1f94dab60ebe4c2cdbb20c5b6d"
+    "version": 6,
+    "sha256": "1e8d3ba5e99f4c9449722db37a0eebc57dc84efee309eb2361cdd7bdf31407fc"
   },
   {
     "kind": "workflow",

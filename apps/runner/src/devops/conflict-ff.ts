@@ -2,7 +2,7 @@ import { isSafeGitRef } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { type ConflictRecords, conflictRefSnapshot } from '../git/conflict-record.ts';
-import { git, moveBranchAt } from '../git/git.ts';
+import { casUpdateRef, git, moveBranchAt } from '../git/git.ts';
 import { knowClone, latestTip, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { hasRunnerPrefix, tidyUpRefusal } from './tidy-up-rules.ts';
 
@@ -170,14 +170,24 @@ export async function applyConflictResolution(o: {
     const dirty = (await statusLinesWithoutStubs(at.path)).lines.join('\n').trim();
     if (dirty) return keep(`it is checked out in ${at.path} with uncommitted changes`);
     // B3: detached at the checked head, fast-forward to the checked sha, compare-and-swap
-    const ff = await moveBranchAt(at.path, t.branch, head, () => git(at.path, ['merge', '--ff-only', tip]), [
-      'merge',
-      '--abort',
-    ]);
+    const ff = await moveBranchAt(
+      at.path,
+      t.branch,
+      head,
+      'conflict resolution fast-forward',
+      () => git(at.path, ['merge', '--ff-only', tip]),
+      ['merge', '--abort'],
+    );
     if (!ff.ok) return keep(`the fast-forward failed: ${ff.reason}`);
     if (ff.sha !== tip) return keep('the fast-forward did not end at the checked resolution');
   } else {
-    const u = await git(t.repoPath, ['update-ref', `refs/heads/${t.branch}`, tip, head]);
+    const u = await casUpdateRef(
+      t.repoPath,
+      `refs/heads/${t.branch}`,
+      tip,
+      head,
+      'conflict resolution fast-forward',
+    );
     if (u.exitCode !== 0) return keep('it moved meanwhile');
   }
   await recordTip(t.repoPath, `refs/heads/${t.branch}`, tip, 'conflict-ff');

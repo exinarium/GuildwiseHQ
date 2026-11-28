@@ -12,7 +12,16 @@ import type { BranchRules } from '../forge/types.ts';
 import { type BranchLedger, ledgerRepoKey } from './branch-ledger.ts';
 import { recordCardConflict } from './conflict-record.ts';
 import { describePushRejection, isProtectedBranchRejection, type PrCreator } from './gh.ts';
-import { advanceLocalBranch, git, gitOk, hasCommit, hasRemote, originTip, revParse } from './git.ts';
+import {
+  advanceLocalBranch,
+  git,
+  gitOk,
+  hasCommit,
+  hasRemote,
+  originAuth,
+  originTip,
+  revParse,
+} from './git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -24,6 +33,7 @@ import {
 } from './identity.ts';
 import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
 import { commitsWithInternalRef, describeCommits } from './internal-ref.ts';
+import { type LocalOnlyCommit, localOnlyCommits, localOnlyRefusal } from './local-only.ts';
 import { knowClone, latestTip } from './pushable-tips.ts';
 import { baseTarget, RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
@@ -187,6 +197,19 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
           : `the card branch is at ${head.slice(0, 10)}, but this runner last recorded ${rec.sha.slice(0, 10)}: it was changed outside this card's shifts`,
       };
   }
+  // gate-fixes-4 F1 (Rule D): the reviewed head may not carry a commit that exists only on this clone's local base
+  // branch (not on origin); finalize never drops one, the card goes back to Build (the `headMoved` route) instead
+  {
+    const local = await localOnlyAtFinalize(input, wt, head);
+    if (local.length)
+      return {
+        ok: false,
+        action,
+        headMoved: true,
+        headSha: head,
+        error: `the card branch carries ${localOnlyRefusal(p.baseBranch, local)}. Nothing was landed`,
+      };
+  }
 
   // Already on the working branch (merged by hand, or an earlier finalize whose answer was lost): nothing to rebase or
   // merge, the card is done. Checked before the rebase so a landed branch is never sent back as a "conflict".
@@ -207,6 +230,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       p.commitAs,
       boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
       p.postAs ? input.auth : undefined,
+      { why: 'finalize', dropLocalOnly: false },
     );
   } catch (err) {
     if (err instanceof RebaseConflictError)
@@ -236,6 +260,24 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
     throw err;
   });
+}
+
+/**
+ * gate-fixes-4 F1: the commits of `head` only on this clone's local base branch, against origin's tip (Rule B, fetched
+ * first). Origin that cannot be asked gives none here: the rebase that follows asks again and fails closed.
+ */
+async function localOnlyAtFinalize(
+  input: CompletionInput,
+  wt: string,
+  head: string,
+): Promise<LocalOnlyCommit[]> {
+  const { payload: p } = input;
+  if (!(await hasRemote(wt))) return [];
+  const a = await originAuth(wt, p.postAs ? input.auth : undefined);
+  if (a) await git(wt, [...a.args, 'fetch', '--', 'origin', p.baseBranch], { env: a.env });
+  const sha = await originTip(wt, p.baseBranch, a ?? undefined).catch(() => null);
+  if (!sha || !(await hasCommit(wt, sha))) return [];
+  return localOnlyCommits(wt, head, sha, [p.baseBranch]);
 }
 
 /** Pushes the card branch and opens its pull request (an app that cannot mint throws AppIdentityError). */

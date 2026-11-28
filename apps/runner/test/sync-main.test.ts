@@ -171,6 +171,34 @@ describe('merge latest main first: into the working branch', () => {
   });
 });
 
+describe('gate-fixes-4 T4: merge-main refuses a card branch carrying commits only on the local base branch', () => {
+  for (const where of ['work', 'main'] as const)
+    it(`a hand commit on the local ${where} in the card: error naming it, the branch unmoved`, async () => {
+      const t = setup();
+      t.push('main', 'main-only.txt', 'from main\n', 'main moves');
+      const { path } = await t.cardWorktree();
+      // a hand commit on the clone's local <where> (never pushed), which the card branch took in
+      sh(t.repo.clone, 'git', ['checkout', '-q', where]);
+      writeFileSync(join(t.repo.clone, 'HAND.md'), 'hand\n');
+      sh(t.repo.clone, 'git', ['add', '-A']);
+      sh(t.repo.clone, 'git', ['commit', '-qm', `hand commit on ${where}`]);
+      sh(t.repo.clone, 'git', ['checkout', '-q', 'main']);
+      sh(path, 'git', [
+        'merge',
+        '-q',
+        '--no-edit',
+        where === 'work' ? 'work' : sh(t.repo.clone, 'git', ['rev-parse', 'main']),
+      ]);
+      const before = sh(path, 'git', ['rev-parse', 'HEAD']);
+      const r = await mergeMainIntoCard(path, { mainBranch: 'main', baseBranch: 'work', ref: 'TOY-1' });
+      expect(r).toMatchObject({
+        error: expect.stringMatching(new RegExp(`hand commit on ${where}.*only on this clone's local`)),
+      });
+      expect(sh(path, 'git', ['rev-parse', 'HEAD'])).toBe(before);
+      expect(existsSync(join(path, 'main-only.txt'))).toBe(false);
+    });
+});
+
 describe('repo lock', () => {
   it('runs calls for one clone one after the other, in order', async () => {
     const order: string[] = [];

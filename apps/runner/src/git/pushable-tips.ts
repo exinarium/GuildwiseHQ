@@ -471,7 +471,7 @@ export async function ruleA(
     if (store.count(key) > 0)
       return {
         push: false,
-        notPushed: `${branch} (${tip.slice(0, 10)}) changed while an agent session could write to this clone, and the runner did not make that commit`,
+        notPushed: `${branch} (${tip.slice(0, 10)}) changed while an agent session was running in this clone; the runner did not make that commit`,
       };
     await seedClone(store, repoPath);
     if (store.latest(repo, ref)?.sha === tip) return { push: true, how: 'seed' };
@@ -485,13 +485,13 @@ export async function ruleA(
     if (idle === tip)
       return {
         push: false,
-        notPushed: `${branch} (${tip.slice(0, 10)}) was left by an agent session; the runner did not make that commit`,
+        notPushed: `${branch} (${tip.slice(0, 10)}) was made while an agent session was running; the runner did not make that commit`,
       };
     const ok = idle === undefined || (await trusted(store, repoPath, repo, ref, idle, originSha));
     if (!ok)
       return {
         push: false,
-        notPushed: `${branch} (${tip.slice(0, 10)}) sits on top of a commit an agent session left (${idle?.slice(0, 10)})`,
+        notPushed: `${branch} (${tip.slice(0, 10)}) sits on top of a commit made while an agent session was running (${idle?.slice(0, 10)})`,
       };
     store.record(repo, ref, tip, 'user');
     return { push: true, how: 'user' };

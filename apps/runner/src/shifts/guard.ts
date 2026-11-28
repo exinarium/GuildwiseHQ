@@ -71,7 +71,10 @@ async function isSyncOnly(cwd: string, tip: string, before: string | undefined):
 export interface GuardInput {
   worktree: string;
   roleKey: string;
-  permissions: Pick<AgentPermissions, 'mayCommit'> & { writableGlobs?: string[] | null };
+  permissions: Pick<AgentPermissions, 'mayCommit'> & {
+    writableGlobs?: string[] | null;
+    allowedTools?: string[];
+  };
   branchName: string;
   startSha: string;
   branchesAtStart: BranchSnapshot;
@@ -118,6 +121,10 @@ export interface GuardInput {
    * file the sandbox or a person left behind) and is not counted (BLOCKERS.md section 3). Roles that commit are judged
    * on every path: their leftovers commit would commit it.
    */
+  /** gate-fixes-4 Rework 3: origin's tip of the card's base when the shift started (the card's own work is measured from it). */
+  baseSha?: string;
+  /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
+  onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -810,6 +817,25 @@ async function madeByThisShift(
 }
 
 /**
+ * gate-fixes-4 Rework 2/3: the card branch has commits of its own that are not on the moved branch `tip`, counted from
+ * origin's base tip when it is known (earlier rounds' commits count: a rework shift may add none), else from the shift's
+ * start. With none, the shift likely committed on that branch by mistake.
+ */
+/** gate-fixes-4 Rework 3: a role that can neither edit nor commit (no git write scope): it cannot have moved a branch. */
+const readOnlyRole = (input: GuardInput): boolean =>
+  !input.permissions.mayCommit &&
+  !!input.permissions.allowedTools &&
+  !input.permissions.allowedTools.includes('edit');
+
+async function cardHasOwnWork(input: GuardInput, now: BranchSnapshot, tip: string): Promise<boolean> {
+  const card = now[input.branchName];
+  const from = input.baseSha ?? input.startSha;
+  if (!card || !from) return false;
+  const r = await git(input.worktree, ['rev-list', '--max-count=1', card, '--not', from, tip]);
+  return r.exitCode === 0 && r.stdout.trim() !== '';
+}
+
+/**
  * commits_on_other_branch. Main, the working and base branch, the card's own other branches and non-card branches are
  * refused whenever they gain local commits. A branch of another card (its ref in the name, a card branch prefix, or
  * checked out in a sibling worktree) is refused only when this shift made the move (its commits are in this worktree's
@@ -837,6 +863,19 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
     if (isRunnerOwnedBranch(b)) continue;
     if (await isSyncOnly(input.worktree, tip, before)) continue;
     let provenance: boolean;
+    if (
+      protectedSet.has(b) &&
+      !siblings.has(b) &&
+      (readOnlyRole(input) || (await cardHasOwnWork(input, now, tip)))
+    ) {
+      // gate-fixes-4 Rework 2: main (or the working or base branch) gained commits in the owner's checkout while the
+      // card branch holds work of its own: a person's hand commit, not the shift's. It never reaches the card (the
+      // runner leaves commits only on the local base out of it) nor origin (NOT PUSHED), so it does not block the card.
+      input.onWarn?.(
+        `${b} gained commits during the shift (now ${tip.slice(0, 10)}) outside this card branch; not counted against the shift because ${readOnlyRole(input) ? 'its role cannot edit or commit' : `${input.branchName} has commits of its own`}. They are not pushed and not part of the card`,
+      );
+      continue;
+    }
     if (protectedSet.has(b)) provenance = siblings.has(b);
     else if (siblings.has(b)) provenance = true;
     else {

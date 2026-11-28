@@ -38,6 +38,19 @@ export async function openItemForSubject(
   );
 }
 
+/** gate-fixes-4 R7: any item of this subject, whatever its status (open, acknowledged, resolved). */
+export async function anyItemForSubject(
+  db: Queryable,
+  orgId: string,
+  subjectKey: string,
+): Promise<{ id: string; status: string } | undefined> {
+  return one(
+    db,
+    `SELECT id, status FROM desk_items WHERE org_id=$1 AND subject_key=$2 ORDER BY created_at DESC LIMIT 1`,
+    [orgId, subjectKey],
+  );
+}
+
 /**
  * Raises a desk item about a subject, or counts the repeat on the item that is still open for it (Lean Team v3: the same
  * thing does not fill the desk again and again). Returns the item and whether it was new.

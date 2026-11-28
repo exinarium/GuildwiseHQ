@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BUILTIN_ROLES,
+  baseCommitNote,
   commandForOutcome,
   DomainEventSchema,
   renderInstructions,
@@ -542,5 +544,23 @@ describe('the BuilderTestsNotRun event', () => {
   });
   it('rejects an unknown reason', () => {
     expect(schema.safeParse({ ...base, reason: 'other' }).success).toBe(false);
+  });
+});
+
+describe('gate-fixes-4 F2: the base commit is a sha, never the local branch name', () => {
+  const sha = '60863f951d3081c79925cec08bf5b5708f1fef9b';
+  it('the "Base commit" note names the sha and the commands that use it', () => {
+    const note = baseCommitNote(sha, 'main');
+    expect(note).toMatch(/^## Base commit\n/);
+    expect(note).toContain(`based on \`${sha}\`, origin's \`main\``);
+    expect(note).toContain(`git diff ${sha}...HEAD`);
+    expect(note).toContain(`git log ${sha}..HEAD`);
+    expect(note).toMatch(/Never compare against the local `main`/);
+    expect(note).toMatch(/Do not rebase or merge onto the local `main`/);
+  });
+  it('no built-in role tells agents to diff against `<base>`', () => {
+    for (const r of BUILTIN_ROLES) expect(r.instructions).not.toContain('<base>...HEAD');
+    const uses = BUILTIN_ROLES.filter((r) => r.instructions.includes('git diff <base commit>...HEAD'));
+    expect(uses.map((r) => r.key).sort()).toEqual(['pre_reviewer', 'reviewer', 'writer']);
   });
 });

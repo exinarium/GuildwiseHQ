@@ -18,6 +18,8 @@ export interface ArchitectGitContext {
   branchName: string;
   /** The repository's main branch when the server named it. */
   mainBranch?: string;
+  /** gate-fixes-4: the card's base branch (commits only on its local copy refuse the merge). */
+  baseBranch?: string;
   ref: string;
   /** The card repository's entry of the post-as plan: with an app, the merge is the app's or none. */
   postAs?: BoundPostAs | null;
@@ -76,6 +78,7 @@ export async function architectMergeMain(ctx: ArchitectGitContext): Promise<GitR
   try {
     r = await mergeMainIntoCard(ctx.worktree, {
       ...(ctx.mainBranch ? { mainBranch: ctx.mainBranch } : {}),
+      ...(ctx.baseBranch ? { baseBranch: ctx.baseBranch } : {}),
       ref: ctx.ref,
       ...(ctx.postAs ? { postAs: ctx.postAs } : {}),
       ...(ctx.auth ? { auth: ctx.auth } : {}),

@@ -1038,6 +1038,17 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Check:** `guildwise-runner pdf-renderer status` and the `PDF renderer` line of `guildwise-runner doctor`.
 - **When it fails:** the submission still succeeds and the JSON, HTML and uploads are written. The desk gets one "PDF copy missing" notice. The runner log has one `storage.pdf` line with the outcome code, size and time, never answer text.
 
+### Card branches, origin and commits made by hand (1.10.0)
+
+- **Cards are based on origin, never on the clone's local branch.** Every runner rebase of a card branch (before a review or test shift, at the build handoff, for a test environment run, and at finalize) uses origin's tip as read from origin itself. A commit that exists only on the clone's local base branch is not on origin: for example a commit you made by hand on `main` while a shift ran, which a builder then picked up with `git rebase main`. Such a commit is never part of a card:
+  - at the build handoff and before a shift, the runner leaves it out of the card branch (`git rebase --onto <origin's tip>`). It warns in its log and puts a note on the card naming the commit. The commit stays on your local branch.
+  - when the card branch has merge commits, or the card's own commits sit before or between such commits, the runner cannot clean it. The handoff or the shift start is refused, naming the commits.
+  - at finalize nothing is left out. A reviewed commit that still carries such a commit is not landed, and the card goes back to Build with the reason.
+  - "merge the latest main" into a card is refused the same way.
+- **The base agents compare against.** Card shifts get a "Base commit" section: origin's tip of the base branch as a sha, taken when the shift started. Reviewers, pre-reviewers and writers diff with `git diff <that sha>...HEAD`, never with the local `main`, which can hold commits that are not on origin.
+- **Labelled moves.** Every time the runner moves a branch (a card rebase, a merge of main, a hygiene fast-forward or rebase, a conflict-resolution fast-forward), the reflog entry reads `guildwise runner: <why> (<from> -> <to>)` and the runner logs `runner moved <branch> in <local path>: <from> -> <to> (<why>)` at INFO. Each card shift also logs its head and base at the start, and the tip recorded at the shift end.
+- **NOT PUSHED on the Desk.** When repository hygiene does not push a working-branch tip because the runner did not make or record it (a commit made while an agent session was running), the finding also goes on the Desk: one alert per repository, branch and commit, never repeated for the same commit (even after you acknowledge it). It closes on its own when a later hygiene run really checks the push and that commit is no longer the unpushed tip. An offline run, or one that waits while a card shift runs, leaves it open. If the commit is yours, push it yourself.
+
 ## Troubleshooting
 
 ```sh

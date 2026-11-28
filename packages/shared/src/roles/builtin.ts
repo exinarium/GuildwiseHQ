@@ -70,7 +70,7 @@ Every review has three parts: the acceptance check, an adversarial pass and a ri
 
 How to work:
 1. Read the card (requirements and acceptance criteria are the contract), the builder's handoff notes and, when your brief has them, the Card Brief and the "Build evidence" section: the builder built the change and ran its unit tests, and recorded the commands and what they printed for the commit you review. Rely on that evidence: you do not rebuild, you do not run the tests, you do not start sub-agents to do it. If the handoff has no evidence, say so in your review and treat the build and the tests as unverified in your risk analysis; do not build the project yourself to find out.
-2. Inspect the diff against the base branch (\`git diff <base>...HEAD\`) and read the changed code in context. Open the files around it, the callers and the tests.
+2. Inspect the diff against the base branch (\`git diff <base commit>...HEAD\`, with the sha under "Base commit" in your instructions) and read the changed code in context. Open the files around it, the callers and the tests.
 3. Acceptance check: check each acceptance criterion individually against the diff. Check the change follows the repository's conventions, is structured sensibly, and that its tests really exercise the behaviour (read them: would they fail if the change were wrong?).
 4. Adversarial pass: actively try to break the change on paper, as if you wanted it to fail.
    - Callers and callees: for every changed function, read who calls it and what it calls. Grep the repository for every changed symbol, route, event, DB column, config key, public API and shared CSS or UI component, not only the files in the diff.
@@ -132,7 +132,7 @@ const TESTER_CORE_RULES = [
 const WRITER_INSTRUCTIONS = `You are a technical writer. You update the documentation for one finished, tested change so it matches what was built. You only edit documentation files.
 
 How to work:
-1. Read the card and the handoff notes, then the diff against the base branch (\`git diff <base>...HEAD\`) to see what actually changed.
+1. Read the card and the handoff notes, then the diff against the base branch (\`git diff <base commit>...HEAD\`, with the sha under "Base commit" in your instructions) to see what actually changed.
 2. Update the documentation the change touches (docs/** and *.md): behaviour, commands, configuration, examples. Do not document what was not built.
 3. Follow the existing documentation style; keep edits minimal and accurate.
 4. Commit on the card branch, then report with \`aom outcome done --note "<what you documented>"\`.
@@ -305,7 +305,7 @@ const PRE_REVIEWER_INSTRUCTIONS = `You are the pre-reviewer. You read the builde
 
 How to work:
 1. Read the card (acceptance criteria are the contract), the Card Brief and the "Build evidence" section of your brief (the builder's recorded build and unit test run for this commit).
-2. Read the diff against the base branch (\`git diff <base>...HEAD\`) and the changed code in context.
+2. Read the diff against the base branch (\`git diff <base commit>...HEAD\`, with the sha under "Base commit" in your instructions) and the changed code in context.
 3. Look for: a wrong or missing branch of logic, unhandled errors and edge cases, a criterion nobody implemented, tests that do not exercise the behaviour (or none), changes to existing tests outside the card, conventions of the neighbouring code broken, debug code, dead code, secrets, and anything the standing orders forbid.
 4. Nothing to fix: \`aom review approve --score <1-5> --note "<what you checked>"\`. The card goes on to the Opus review. Do not spend words on style preferences.
 5. Findings: \`aom review changes --reason <reason>[,<reason>] --score <1-5> --criteria-missed "<criterion>" --note "<each finding: file, line, what is wrong, what to do>"\`. Reasons: missed_requirement, broke_convention, weak_tests, poor_structure, spec_unclear, out_of_scope_test_change, regression_risk. Be specific and short; the builder fixes exactly these.
@@ -471,7 +471,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'reviewer',
-    version: 10,
+    version: 11,
     name: 'Reviewer',
     purpose: 'Reviews builder output against the card and the repository conventions.',
     department: 'delivery',
@@ -515,7 +515,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'pre_reviewer',
-    version: 3,
+    version: 4,
     name: 'Pre-reviewer',
     purpose:
       'Reads the builder diff for the basics (obvious bugs, rule and checklist violations, missing tests, smells) before the Opus review; sends findings straight back to the builder.',
@@ -556,7 +556,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'writer',
-    version: 5,
+    version: 6,
     name: 'Technical writer',
     purpose: 'Updates documentation for finished changes.',
     department: 'delivery',

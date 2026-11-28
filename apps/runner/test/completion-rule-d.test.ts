@@ -233,3 +233,46 @@ describe('outside commits are taken (the owner’s question)', () => {
     expect(sh(b.path, 'git', ['branch', '--show-current'])).toBe(b.branch);
   });
 });
+
+describe('gate-fixes-4 T3: a reviewed head carrying a commit only on the local main is never finalized', () => {
+  for (const action of ['merge', 'pr'] as const)
+    it(`${action}: headMoved with the commit named, nothing merged, pushed or opened`, async () => {
+      const repo = makeRepo();
+      const path = join(tmp(), 'wt-TOY-4');
+      await ensureWorktree({
+        repoPath: repo.clone,
+        roots: ['/'],
+        spec: {
+          mode: 'create',
+          repoId: U,
+          remoteUrlNormalized: repo.remoteNormalized,
+          baseBranch: 'main',
+          branchName: 'aom/toy-4-d',
+        },
+        defaultPath: path,
+      });
+      const release = await writerStart(path);
+      writeFileSync(join(repo.clone, 'HAND.md'), 'hand\n');
+      sh(repo.clone, 'git', ['add', '-A']);
+      sh(repo.clone, 'git', ['commit', '-qm', 'hand commit']);
+      sh(path, 'git', ['rebase', '-q', 'main']);
+      writeFileSync(join(path, 'd.txt'), 'd\n');
+      sh(path, 'git', ['add', '-A']);
+      sh(path, 'git', ['commit', '-qm', 'add d.txt']);
+      await release();
+      const tip = sh(path, 'git', ['rev-parse', 'HEAD']);
+      await recordTip(path, 'refs/heads/aom/toy-4-d', tip, 'shift-end'); // the builder's shift end: trusted
+      const before = originHeads(repo);
+      const pr = new FakePr();
+      const res = await run(
+        repo,
+        payload(repo, { path, branch: 'aom/toy-4-d', ref: 'TOY-4' }, action, { expectedSha: tip }),
+        pr,
+      );
+      expect(res).toMatchObject({ ok: false, headMoved: true, headSha: tip });
+      expect(res.error).toMatch(/hand commit: this commit is only on this clone's local main, not on origin/);
+      expect(originHeads(repo)).toBe(before);
+      expect(pr.calls).toEqual([]);
+      expect(sh(path, 'git', ['rev-parse', 'HEAD'])).toBe(tip);
+    });
+});

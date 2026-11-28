@@ -571,3 +571,16 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   if (kept.some(hasOrgTextBlock)) kept.splice(2, 0, `## How to read this card\n${ORG_TEXT_NOTICE}`);
   return `${kept.join('\n\n')}\n`;
 }
+
+/**
+ * gate-fixes-4 F2: the "Base commit" section of a card shift's instructions. The base is origin's tip as a sha (Rule B),
+ * never the name of the local branch: the clone's local `<base>` can hold commits that are not on origin.
+ */
+export function baseCommitNote(sha: string, base: string): string {
+  return [
+    '## Base commit',
+    `Your branch is based on \`${sha}\`, origin's \`${base}\` when this shift started.`,
+    `- Compare against it: \`git diff ${sha}...HEAD\` and \`git log ${sha}..HEAD\`. Never compare against the local \`${base}\`: it can hold commits that are not on origin.`,
+    `- Do not rebase or merge onto the local \`${base}\`.`,
+  ].join('\n');
+}

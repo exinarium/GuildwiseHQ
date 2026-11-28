@@ -37,6 +37,11 @@ export const DESK_SUBKIND = {
   finalizeFailed: 'finalize_failed',
   prNotice: 'pr_notice',
   savedWork: 'saved_work',
+  /**
+   * gate-fixes-4 R7: repository hygiene did not push a working branch tip the runner did not make or record (NOT
+   * PUSHED). One item per repository, branch and sha (`subject_key` `not_pushed:<repoId>:<branch>:<sha>`).
+   */
+  notPushed: 'not_pushed',
   /** Repository hygiene removed branches of finished cards (a notice, one per run). */
   branchCleanup: 'branch_cleanup',
   outbound: 'outbound',

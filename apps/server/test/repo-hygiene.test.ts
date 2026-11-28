@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { WORKING_BRANCH_SUBKIND } from '@aom/shared';
+import { DESK_SUBKIND, streamId, WORKING_BRANCH_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { projectScope, SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -503,5 +504,125 @@ describe('removing the branches of finished cards', () => {
     expect(notices[0]?.title).toBe('Repository hygiene removed 2 finished card branches');
     expect(notices[0]?.body).toContain('aom/toy-x-a');
     expect(notices[0]?.body).toContain('aom/toy-x-b');
+  });
+});
+
+describe('gate-fixes-4 R7: a NOT PUSHED finding on the Desk, one item per sha', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const C = 'c'.repeat(40);
+  const items = async () =>
+    q(`SELECT id, status, subject_key, title FROM desk_items WHERE subkind=$1 ORDER BY created_at`, [
+      DESK_SUBKIND.notPushed,
+    ]);
+  const notPushed = (sha: string) =>
+    result({
+      problem: {
+        kind: 'error',
+        detail: 'NOT PUSHED: main (aaaaaaaaaa) was made while an agent session was running',
+      },
+      notPushed: 'main was made while an agent session was running; the runner did not make that commit',
+      notPushedSha: sha,
+      pushChecked: true,
+    });
+  const run = async (repo: Record<string, unknown>) => {
+    const { start } = await startHygiene();
+    await finish(start, { repos: [repo] });
+  };
+
+  it('creates one item per sha, never again for that sha (also after it was acknowledged)', async () => {
+    await run(notPushed(A));
+    let all = await items();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ status: 'open' });
+    expect(all[0]?.subject_key).toMatch(new RegExp(`^not_pushed:${w.repoId}:.*:${A}$`));
+    expect(all[0]?.title).toContain('was not pushed (aaaaaaaaaa)');
+    await run(notPushed(A));
+    expect(await items()).toHaveLength(1);
+    await ok(owner('POST', `/api/desk/${all[0]?.id}/resolve`, { resolution: 'acknowledged' }));
+    await run(notPushed(A));
+    all = await items();
+    expect(all).toHaveLength(1);
+    expect(all[0]?.status).not.toBe('open');
+  });
+
+  it('an offline or deferred run (no pushChecked) leaves an open item open; a checked run with a new sha resolves it', async () => {
+    await run(notPushed(B));
+    const b = (await items()).find((i) => String(i.subject_key).endsWith(B));
+    expect(b?.status).toBe('open');
+    // offline: no verdict at all
+    await run(result({ problem: { kind: 'error', detail: 'git ls-remote failed: offline' } }));
+    // deferred while a card shift runs (diverged), or unsaved edits in the way: the runner sends no pushChecked
+    await run(result({ deferred: ['update main from origin', 'worktree prune'] }));
+    expect((await items()).find((i) => i.id === b?.id)?.status).toBe('open');
+    // a checked run whose tip is another sha: B is no longer the unpushed tip
+    await run(notPushed(C));
+    const after = await items();
+    expect(after.find((i) => i.id === b?.id)?.status).not.toBe('open');
+    expect(after.filter((i) => String(i.subject_key).endsWith(C) && i.status === 'open')).toHaveLength(1);
+    // in order again (pushChecked, no sha): C is resolved too
+    await run(result({ pushChecked: true }));
+    expect((await items()).filter((i) => i.status === 'open')).toHaveLength(0);
+  });
+
+  it('a very long working branch name keeps the key under the 300-character limit (hashed branch part)', async () => {
+    const D = 'd'.repeat(64);
+    const before = (await repoRow()).working_branch;
+    const long = `feature/${'x'.repeat(240)}`;
+    // an active phase may name the branch (an earlier test): it is the long one too while this runs
+    const phases = await q(
+      'SELECT id, working_branch FROM phases WHERE project_id=$1 AND working_branch IS NOT NULL',
+      [w.projectId],
+    );
+    await q('UPDATE project_repos SET working_branch=$1 WHERE id=$2', [long, w.repoId]);
+    for (const ph of phases) await q('UPDATE phases SET working_branch=$1 WHERE id=$2', [long, ph.id]);
+    try {
+      await run(notPushed(D));
+      const item = (await items()).find((i) => String(i.subject_key).endsWith(D));
+      expect(item?.status).toBe('open');
+      expect(String(item?.subject_key).length).toBeLessThanOrEqual(300);
+      expect(String(item?.subject_key)).toMatch(
+        new RegExp(`^not_pushed:${w.repoId}:sha256-[0-9a-f]{64}:${D}$`),
+      );
+      // the same sha again: still one item (the hashed key is stable)
+      await run(notPushed(D));
+      expect((await items()).filter((i) => String(i.subject_key).endsWith(D))).toHaveLength(1);
+    } finally {
+      await q('UPDATE project_repos SET working_branch=$1 WHERE id=$2', [before, w.repoId]);
+      for (const ph of phases)
+        await q('UPDATE phases SET working_branch=$1 WHERE id=$2', [ph.working_branch, ph.id]);
+    }
+  });
+
+  it("another repository's item stays open (the key prefix is compared in code, `_` is no wildcard)", async () => {
+    const other = randomUUID();
+    const orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]?.org_id as string;
+    const deskItemId = randomUUID();
+    await w.t.app.ctx.store.append([
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId,
+            kind: 'alert',
+            subkind: DESK_SUBKIND.notPushed,
+            title: 'feat_x in other was not pushed',
+            body: 'x',
+            options: [],
+            blocking: false,
+            pinned: false,
+            projectId: w.projectId,
+            affectedCardIds: [],
+            askedBy: { kind: 'system' },
+            subjectKey: `not_pushed:${other}:feat_x:${A}`,
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: projectScope(orgId, w.projectId),
+      },
+    ]);
+    await run(result({ pushChecked: true }));
+    expect((await q('SELECT status FROM desk_items WHERE id=$1', [deskItemId]))[0]?.status).toBe('open');
   });
 });
