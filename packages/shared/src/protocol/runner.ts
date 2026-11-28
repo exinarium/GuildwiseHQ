@@ -2083,6 +2083,8 @@ export const DevopsAuditEntrySchema = z.object({
   command: z.string().max(2000),
   /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
   target: z.string().max(4000).optional(),
+  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+  targetIsDir: z.boolean().optional(),
 });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });

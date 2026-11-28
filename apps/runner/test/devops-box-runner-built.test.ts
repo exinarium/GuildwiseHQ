@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -57,7 +58,7 @@ const CLAUDE = [process.env.AOM_CLAUDE_BIN, join(userInfo().homedir, '.local', '
 describe('bubblewrap for the boxes', () => {
   it('needs 0.8.0 or newer with --bind-fd and --disable-userns; older or missing holds the work', () => {
     const fake =
-      (version: string, help = '--bind-fd --disable-userns') =>
+      (version: string, help = '--bind-fd --disable-userns --remount-ro') =>
       (args: string[]) =>
         args[0] === '--version'
           ? { status: 0, stdout: `bubblewrap ${version}` }
@@ -93,7 +94,8 @@ describe('bubblewrap for the boxes', () => {
     expect(args).toContain('--unshare-net');
     expect(() => harnessBwrapArgs({ ...base, hiddenFromShell: ['/x'] })).toThrow(/nested/);
     const fd = harnessBwrapArgs({ ...base, fdBinds: [{ fdIndex: 3, real: '/srv/app', writable: true }] });
-    expect(fd.slice(-3)).toEqual(['--bind-fd', '3', '/srv/app']);
+    // gate-fixes-5: the read-only root comes last, after the fd binds
+    expect(fd.slice(-5)).toEqual(['--bind-fd', '3', '/srv/app', '--remount-ro', '/']);
   });
 });
 
@@ -318,7 +320,8 @@ describe.skipIf(!bwrapOk)('the runner-built box with the real bubblewrap', () =>
       cmd: {
         bin: '/bin/sh',
         args: ['-c', command.replaceAll('$PORT', String(port))],
-        env: { PATH: '/usr/bin:/bin' },
+        // gate-fixes-5: the root is read-only, so HOME must be the box home (as the adapter sets it)
+        env: { PATH: '/usr/bin:/bin', HOME: join(configDir, 'home') },
       },
     });
     const child = spawn(launch.command.bin, launch.command.args, {
@@ -1084,6 +1087,8 @@ describe.skipIf(!bwrapOk)(
       const granted = join(srv, 'app');
       const outside = join(home, 'elsewhere');
       for (const d of [granted, outside]) mkdirSync(d, { recursive: true });
+      // gate-fixes-5 (S1): a grant folder must be private to this account (not group-writable whatever the umask)
+      chmodSync(granted, 0o755);
       const root = join(home, '.aom-runner');
       const paths = runnerPaths(root);
       const sb = await ensureSandbox(paths, '019e3f6a-7b1c-7a2d-8c3e-0123456789a1', 'Forge');

@@ -1506,7 +1506,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Dismiss button',
-        text: 'Close the item without answering. The asker is told you declined.',
+        text: 'Close the item without answering. The asker is told you declined (a step waiting on a workstation: only the notice closes).',
       },
       {
         name: 'Approve/Reject buttons',

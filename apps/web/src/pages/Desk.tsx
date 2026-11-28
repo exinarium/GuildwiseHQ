@@ -724,10 +724,44 @@ function SignInFromWeb({ item }: { item: DeskItemDto }) {
   );
 }
 
+/**
+ * gate-fixes-5 (R7): what Dismiss says. On a step waiting on a workstation it only closes the notice: the step (and a held
+ * request) keeps waiting there, nobody is told anything, and a held one is refused only by the local deny command.
+ */
+export function dismissText(item: DeskItemDto): {
+  title: string;
+  description: string;
+  denyCommand: string | null;
+} {
+  if (item.subkind !== DESK_SUBKIND.workstationLocalStep)
+    return {
+      title: 'Dismiss without answering?',
+      description: 'The item closes and the asker is told you declined. You cannot undo this.',
+      denyCommand: null,
+    };
+  const ws =
+    typeof item.data?.workstationName === 'string' && item.data.workstationName
+      ? item.data.workstationName
+      : 'the workstation';
+  const deny = typeof item.data?.denyCommand === 'string' ? item.data.denyCommand : null;
+  return deny
+    ? {
+        title: 'Close this notice?',
+        description: `This only closes the notice. The request keeps waiting on ${ws}; nobody is told you declined. To refuse it, run this on that computer:`,
+        denyCommand: deny,
+      }
+    : {
+        title: 'Close this notice?',
+        description: `This only closes the notice. The step still waits on ${ws}, and the notice can come back while it does.`,
+        denyCommand: null,
+      };
+}
+
 function DismissButton({ item }: { item: DeskItemDto }) {
   const dismiss = useDismissDeskItem();
   const toast = useToast();
   const [ask, setAsk] = useState(false);
+  const text = dismissText(item);
   return (
     <>
       {/* A phone has no hover to hint at a bare text button: Dismiss gets an outline there. */}
@@ -737,8 +771,8 @@ function DismissButton({ item }: { item: DeskItemDto }) {
       <ConfirmDialog
         open={ask}
         onOpenChange={setAsk}
-        title="Dismiss without answering?"
-        description="The item closes and the asker is told you declined. You cannot undo this."
+        title={text.title}
+        description={text.description}
         confirmLabel="Dismiss"
         cancelLabel="Keep"
         pending={dismiss.isPending}
@@ -754,7 +788,16 @@ function DismissButton({ item }: { item: DeskItemDto }) {
             },
           })
         }
-      />
+      >
+        {text.denyCommand ? (
+          <LocalCommand
+            command={text.denyCommand}
+            kind="held"
+            sentence="Paste this on that computer to refuse the request; the server is then told it will not run."
+            testId="desk-dismiss-deny"
+          />
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }

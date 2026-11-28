@@ -52,6 +52,16 @@ export const DevopsApprovalDataSchema = z.object({
    * Absent: "Allow once" is offered as before.
    */
   onceOffered: z.literal(false).optional(),
+  /**
+   * gate-fixes-5 (req 4): why "Always" cannot be offered for this folder (the runner's reason: the home folder itself, a
+   * credential store, a settings folder). The Desk shows it in place of the generic sentence.
+   */
+  alwaysRefusal: z.string().max(300).optional(),
+  /**
+   * gate-fixes-5 (S2): the folder the outer box opens for writing on "Allow once" (made if missing), anything the request
+   * runs can write there; "Always" opens it for every DevOps request on this workstation.
+   */
+  grantFolder: z.string().max(4000).optional(),
 });
 /** A DevOps "approval" whose action starts with "Question:" is a question for the escalation chain, not an approval. */
 export const DEVOPS_QUESTION_PREFIX = 'Question:';
@@ -279,9 +289,32 @@ export function devopsBriefOutcomes() {
   ];
 }
 
-/** Is this switch on in `access`? */
-export function devopsSwitchOn(access: z.infer<typeof DevOpsAccessSchema>, sw: DevopsSwitch): boolean {
-  return sw === 'allowedPaths' ? access.allowedPaths.length > 0 : access[sw] === true;
+/**
+ * Is this switch on in `access`? gate-fixes-5 (F1b): the paths switch is on only FOR a folder: `path` equals or is inside one
+ * of the allowed folders (normalized, separator-aware). Without a path it is off: one remembered folder never covers
+ * another.
+ */
+export function devopsSwitchOn(
+  access: z.infer<typeof DevOpsAccessSchema>,
+  sw: DevopsSwitch,
+  path?: string,
+): boolean {
+  if (sw !== 'allowedPaths') return access[sw] === true;
+  if (!path) return false;
+  const norm = (p: string): string => {
+    const parts: string[] = [];
+    for (const x of p.replace(/\\/g, '/').split('/')) {
+      if (!x || x === '.') continue;
+      if (x === '..') parts.pop();
+      else parts.push(x);
+    }
+    return `/${parts.join('/')}`;
+  };
+  const want = norm(path);
+  return access.allowedPaths.some((a) => {
+    const root = norm(a);
+    return want === root || want.startsWith(root === '/' ? '/' : `${root}/`);
+  });
 }
 
 /**
@@ -291,7 +324,7 @@ export function devopsSwitchOn(access: z.infer<typeof DevOpsAccessSchema>, sw: D
  */
 export function blockedSwitch(
   access: z.infer<typeof DevOpsAccessSchema>,
-  data: Pick<DevopsApprovalData, 'action' | 'reason' | 'commands' | 'blockedBy'>,
+  data: Pick<DevopsApprovalData, 'action' | 'reason' | 'commands' | 'blockedBy' | 'alwaysPath'>,
 ): DevopsSwitch | null {
   const t = `${data.action}\n${data.reason}\n${data.commands.join('\n')}`.toLowerCase();
   // something destructive or that runs downloaded code is an approval whatever the switches say, also when the agent
@@ -300,7 +333,7 @@ export function blockedSwitch(
     return null;
   // runner-authority-fixes Rework 1 (S2, R4-S3): only the switch the runner checked against the guard's own refusal; the
   // agent's words never pick one (a guess is an ordinary approval)
-  if (data.blockedBy) return devopsSwitchOn(access, data.blockedBy) ? null : data.blockedBy;
+  if (data.blockedBy) return devopsSwitchOn(access, data.blockedBy, data.alwaysPath) ? null : data.blockedBy;
   return null;
 }
 

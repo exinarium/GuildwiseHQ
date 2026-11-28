@@ -645,8 +645,9 @@ export async function resumeBlockedDevopsIn(
     [workstationId],
   );
   for (const r of waiting) {
-    const ap = r.approval as { deskItemId: string; blockedBy: DevopsSwitch };
-    if (!devopsSwitchOn(access, ap.blockedBy)) continue;
+    const ap = r.approval as { deskItemId: string; blockedBy: DevopsSwitch; alwaysPath?: string };
+    // gate-fixes-5: a paths request resumes only when ITS folder is allowed now, never because another one is
+    if (!devopsSwitchOn(access, ap.blockedBy, ap.alwaysPath)) continue;
     // Rework 1 (REVIEW B1): a re-queue, NOT an approval. Nobody saw the action or the commands the agent named, so the
     // next shift gets no "the manager approved" text; it works within its now wider access and asks again if needed.
     const note = `"${DEVOPS_SWITCH_LABEL[ap.blockedBy]}" was turned on for this workstation; the request is back in the queue. Nothing it asked for was approved: anything outside the access still needs your yes.`;
@@ -675,7 +676,16 @@ export function blockedText(
   workstationName: string,
   agentName: string,
   command: string | null,
-  ask?: { command: string; alwaysOffered: boolean; alwaysPath?: string; onceOffered?: false },
+  ask?: {
+    command: string;
+    alwaysOffered: boolean;
+    alwaysPath?: string;
+    onceOffered?: false;
+    /** gate-fixes-5 (S2): the folder the outer box opens for writing on a yes. */
+    grantFolder?: string;
+    /** gate-fixes-5 (req 4): the runner's reason "Always" is not offered. */
+    alwaysRefusal?: string;
+  },
 ): { title: string; body: string } {
   const label = DEVOPS_SWITCH_LABEL[sw];
   // gate-fixes-1 F3: the runner opens Docker for a boxed request only through the switch (never for one command)
@@ -703,9 +713,18 @@ export function blockedText(
         `${agentName} wants to run this on ${workstationName}:`,
         ask.command,
         `"${label}" is off for this workstation, so the runner stopped it.`,
-        ask.alwaysOffered
-          ? `Allow once runs exactly this command for this request. Always allow also turns "${label}" on${ask.alwaysPath ? ` for ${ask.alwaysPath}` : ''} for this workstation.`
-          : 'Allow once runs exactly this command for this request. It cannot be allowed always: the folder is, or holds, something sensitive (the home folder, credentials or settings).',
+        sw === 'allowedPaths' && ask.grantFolder
+          ? `Allow once opens ${ask.grantFolder} for writing for this request (created if missing): anything DevOps runs in that request can write there.${ask.alwaysOffered ? ` Always opens it for every DevOps request on this workstation.` : ''}`
+          : ask.alwaysOffered
+            ? `Allow once runs exactly this command for this request. Always allow also turns "${label}" on${ask.alwaysPath ? ` for ${ask.alwaysPath}` : ''} for this workstation.`
+            : 'Allow once runs exactly this command for this request.',
+        ...(ask.alwaysOffered
+          ? []
+          : [
+              ask.alwaysRefusal
+                ? `It cannot be allowed always: ${ask.alwaysRefusal}.`
+                : 'It cannot be allowed always: the folder is, or holds, something sensitive (the home folder, credentials or settings).',
+            ]),
         'Your yes never opens the card folders, the approval settings, secrets or protected branches.',
         'If you do not want this, reject the request here.',
       ].join('\n\n'),
@@ -1087,6 +1106,8 @@ export async function applyDevopsReport(
       const exact = data.data.commands[0];
       const alwaysPath = sw === 'allowedPaths' ? data.data.alwaysPath : undefined;
       const alwaysOffered = sw !== 'allowedPaths' || !!alwaysPath;
+      const grantFolder = sw === 'allowedPaths' ? data.data.grantFolder : undefined;
+      const alwaysRefusal = sw === 'allowedPaths' && !alwaysPath ? data.data.alwaysRefusal : undefined;
       const onceOffered = !(switchOnly && sw === 'allowDocker');
       const text = blockedText(
         sw,
@@ -1099,6 +1120,8 @@ export async function applyDevopsReport(
               alwaysOffered,
               ...(alwaysPath ? { alwaysPath } : {}),
               ...(onceOffered ? {} : { onceOffered: false as const }),
+              ...(grantFolder ? { grantFolder } : {}),
+              ...(alwaysRefusal ? { alwaysRefusal } : {}),
             }
           : undefined,
       );
@@ -1124,6 +1147,8 @@ export async function applyDevopsReport(
           allowOnce: onceOffered,
           allowAlways: alwaysOffered,
           ...(alwaysPath ? { alwaysPath } : {}),
+          ...(grantFolder ? { grantFolder } : {}),
+          ...(alwaysRefusal ? { alwaysRefusal } : {}),
           ...(command && sw === 'allowInstall' ? { command, stepKind: 'devops.install' } : {}),
         },
       });

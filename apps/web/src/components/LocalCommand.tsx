@@ -14,6 +14,7 @@ export function LocalCommand({
   heldId,
   anchor,
   fallback,
+  sentence,
   testId = 'local-command',
 }: {
   command: string | null | undefined;
@@ -26,13 +27,15 @@ export function LocalCommand({
   anchor?: 'ceiling';
   /** Shown instead when there is no valid command (an older runner). */
   fallback?: React.ReactNode;
+  /** gate-fixes-5 (R7): the sentence above the command, in place of the one `kind` picks (the deny command of a hold). */
+  sentence?: string;
   testId?: string;
 }) {
   const ok = !!command && localCommandOk(command);
   if (!ok) return fallback ? <>{fallback}</> : null;
   return (
     <div className="flex flex-col gap-2" data-testid={testId}>
-      <p className="text-sm text-muted">{localStepText(kind)}</p>
+      <p className="text-sm text-muted">{sentence ?? localStepText(kind)}</p>
       <div className="flex flex-wrap items-start gap-2">
         <code
           className="min-w-0 flex-1 rounded-md border border-line bg-sunken px-3 py-2 font-mono text-xs break-all text-fg"

@@ -194,6 +194,10 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
   }
   args.push(...fdArgs);
   for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind', p, p);
+  // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
+  // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
+  // and /dev keep their own modes.
+  if (i.devopsBox) args.push('--remount-ro', '/');
   return args;
 }
 

@@ -267,5 +267,6 @@ ${
     ? `- Tools: install a downloaded tool into a NEW folder ${toolchainDir}/<tool>/<version> (GitHub's download hosts are reachable), then register it with \`aom toolchain add\`; it waits for the owner's \`toolchain approve\`. Nothing else in the Guildwise tool folder can be written, and no approval opens it.`
     : '- Tools: this computer does not let DevOps download tools into the Guildwise tool folder.'
 }
+- Writing outside the box: only in a folder the owner allowed (Allow once or Always) under a folder this computer lets DevOps write in, always by its full path (\`~\` here is your private box home). /tmp is private to this shift and does not persist; /var/tmp cannot be written. A write anywhere else fails; never report it as done.
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual.`;
 }

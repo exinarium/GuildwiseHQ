@@ -278,6 +278,8 @@ describe('golden: the box argv is unchanged (recorded on development)', () => {
         "--ro-bind",
         "<R>/agents/a1/devops/req-1/clone/.git/config",
         "<R>/agents/a1/devops/req-1/clone/.git/config",
+        "--remount-ro",
+        "/",
       ]
     `);
     expect(normalized(argvOf(outer, f.root), f.root).args).toMatchInlineSnapshot(`
@@ -372,6 +374,8 @@ describe('golden: the box argv is unchanged (recorded on development)', () => {
         "--bind-fd",
         "3",
         "<R>/desk",
+        "--remount-ro",
+        "/",
       ]
     `);
     expect(normalized(argvOf(ceo, f.root), f.root).args).toMatchInlineSnapshot(`
@@ -442,6 +446,8 @@ describe('golden: the box argv is unchanged (recorded on development)', () => {
         "--ro-bind-fd",
         "3",
         "<R>/desk",
+        "--remount-ro",
+        "/",
       ]
     `);
   });

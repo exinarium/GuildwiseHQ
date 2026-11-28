@@ -91,7 +91,7 @@ import {
   syncCardAttachments,
 } from '../attachments/index.ts';
 import { outerEgress } from '../box/egress-allow.ts';
-import { readBoxFile, underRoot } from '../box/folder-check.ts';
+import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -137,8 +137,9 @@ import {
   withAppPushRefusal,
 } from '../devops/devops-git.ts';
 import {
-  alwaysPathRefusal,
   classifyCommand,
+  grantFolder,
+  pathGrantRefusal,
   redactCommand,
   toolchainFixedPath,
   toolchainFixedReason,
@@ -284,6 +285,7 @@ import {
   toolchainRpc,
 } from '../toolchain/registry.ts';
 import type { Platform } from '../toolchain/types.ts';
+import { accountHome } from '../toolchain/user-install.ts';
 import type { TranscriptDeps, TranscriptResult } from '../transcript/fetch.ts';
 import {
   defaultTranscriptDeps,
@@ -399,6 +401,11 @@ export interface SupervisorDeps {
   deployHosts?: () => string[];
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots. */
   ceilingRoots?: () => string[];
+  /**
+   * gate-fixes-5: a DevOps write needs a folder above the local ceiling: the "needs a change on your computer" step
+   * (`devops.ceiling:<requestId>`), the same one a Desk switch above the ceiling raises.
+   */
+  ceilingStep?: (requestId: string, shiftId: string, folder: string) => void;
   /** gate-fixes-3 (c): the outer box's toolchain write (the local "download tools" tick), or null. */
   toolchainWrite?: () => import('../adapters/types.ts').ToolchainWrite | null;
   /** quiet-approvals S6: `aom test-services up <recipe>` of an outer-box DevOps shift (the runner runs Docker itself). */
@@ -623,7 +630,7 @@ interface ActiveShift {
   pendingReports: Map<string, (r: ReportVerdict) => void>;
   guardViolations: GuardViolation[];
   /** T10 (R4-S3): what the guard refused in this shift, by exact (redacted, normalized) command. */
-  guardRefusals: Map<string, { rule: string; target?: string }>;
+  guardRefusals: Map<string, { rule: string; target?: string; targetIsDir?: boolean }>;
   /** A DevOps shift: the card worktrees when it started (devops/card-fence.ts, uat-runner-fixes-3 finding 2). */
   cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number; ended?: boolean };
   /** T7: a server conflict request: the branch the runner may move after "Resolved:", and the conflict refs at start. */
@@ -2177,6 +2184,13 @@ export class ShiftSupervisor {
               toolchainWrite: this.deps.toolchainWrite?.() ?? null,
             }
           : {}),
+        // gate-fixes-5 Rework 2 (AC3): the inner box binds the remembered "Always" folders (narrowed to the ceiling)
+        ...(inBox && msg.devops?.access?.allowedPaths?.length
+          ? {
+              alwaysWriteFolders: msg.devops.access.allowedPaths,
+              ceilingRoots: this.deps.ceilingRoots?.() ?? [],
+            }
+          : {}),
         // the outer box reaches Docker only through the gatekeeper, and only when the (narrowed) access allows it
         ...(s.devopsMode === 'outside' && s.docker?.state === 'gate' ? { dockerGate: s.docker.gate } : {}),
         cwd,
@@ -2913,6 +2927,7 @@ export class ShiftSupervisor {
                     s.guardRefusals.set(e.command.trim().replace(/\s+/g, ' '), {
                       rule: e.rule,
                       ...(e.target ? { target: e.target } : {}),
+                      ...(e.target && e.targetIsDir ? { targetIsDir: true } : {}),
                     });
               void this.deps.transport.send('devops.audit', { entries });
             },
@@ -4340,6 +4355,14 @@ export class ShiftSupervisor {
         continue;
       }
       if (v.decision !== 'refused') continue;
+      // gate-fixes-5 Rework 2: a write above the ceiling the runner itself refuses raises the "needs a change on your
+      // computer" step (the guard's refusal ends the attempt; DevOps never asks the Desk for it)
+      if (v.rule === 'path_beyond_limit' && v.target && s.msg.devops?.requestId)
+        this.deps.ceilingStep?.(
+          s.msg.devops.requestId,
+          s.msg.shiftId,
+          grantFolder(v.target, !!v.targetIsDir),
+        );
       out.push({
         at: new Date().toISOString(),
         sessionRef: s.msg.shiftId,
@@ -4379,6 +4402,8 @@ export class ShiftSupervisor {
     const d: Record<string, unknown> = { ...(data ?? {}) };
     delete d.alwaysPath;
     delete d.onceOffered;
+    delete d.alwaysRefusal;
+    delete d.grantFolder;
     const claimed = d.blockedBy;
     delete d.blockedBy;
     const commands = Array.isArray(d.commands) ? d.commands.map(String) : [];
@@ -4391,6 +4416,7 @@ export class ShiftSupervisor {
       sw: 'allowInstall' | 'allowDocker' | 'allowedPaths';
       command: string;
       target?: string;
+      targetIsDir?: boolean;
     } | null = null;
     if (s.boxed) {
       // runner-bare-bin (B5): a boxed session's refusals are never taken from the box. The runner judges each named command
@@ -4409,7 +4435,12 @@ export class ShiftSupervisor {
           }
           const sw = v.decision === 'refused' ? RULE_SWITCH[v.rule] : undefined;
           if (sw) {
-            found = { sw, command: c, ...(v.target ? { target: v.target } : {}) };
+            found = {
+              sw,
+              command: c,
+              ...(v.target ? { target: v.target } : {}),
+              ...(v.targetIsDir ? { targetIsDir: true } : {}),
+            };
             break;
           }
         }
@@ -4418,7 +4449,12 @@ export class ShiftSupervisor {
         const r = s.guardRefusals.get(redactCommand(c).trim().replace(/\s+/g, ' '));
         const sw = r ? RULE_SWITCH[r.rule] : undefined;
         if (r && sw) {
-          found = { sw, command: c, ...(r.target ? { target: r.target } : {}) };
+          found = {
+            sw,
+            command: c,
+            ...(r.target ? { target: r.target } : {}),
+            ...(r.targetIsDir ? { targetIsDir: true } : {}),
+          };
           break;
         }
       }
@@ -4443,16 +4479,57 @@ export class ShiftSupervisor {
       );
     d.commands = [found.command];
     if (found.sw === 'allowedPaths' && found.target) {
-      const dir = dirname(found.target);
-      const why = alwaysPathRefusal(dir, {
-        home: homedir(),
-        policyRoot: localPolicyDir(),
-        worktrees: this.deps.paths.worktrees,
-        runnerRoot: this.deps.paths.root,
-      });
-      if (!why) d.alwaysPath = dir;
+      // gate-fixes-5 (F1b): the folder a write needs: the target of a mkdir, else its folder (never one level too high)
+      const g = grantFolder(found.target, !!found.targetIsDir);
+      const ctx = s.boxed ? s.session?.grantContext : undefined;
+      if (ctx) {
+        // S1: the same check the box makes at its start; a refusal never reaches the Desk (`pointlessApproval`)
+        const why = grantPrecheck(g, ctx);
+        if (why) {
+          delete d.blockedBy;
+          d.alwaysRefusal = why.slice(0, 300);
+        } else {
+          d.alwaysPath = g;
+          d.grantFolder = g;
+        }
+      } else {
+        // N4: an unboxed shift never stores an Always folder the box would refuse
+        const why = pathGrantRefusal(g, {
+          home: homedir(),
+          accountHome: accountHome(),
+          policyRoot: localPolicyDir(),
+          worktrees: this.deps.paths.worktrees,
+          runnerRoot: this.deps.paths.root,
+        });
+        if (why) d.alwaysRefusal = `${g}: ${why}`.slice(0, 300);
+        else d.alwaysPath = g;
+      }
     }
     return d;
+  }
+
+  /**
+   * gate-fixes-5: why a write in a boxed `devops_approval` ask cannot be granted by any Desk click (null: it can, or it is
+   * no write). `path_spelling`, `path_denied`, `path_unavailable` come from the guard; a `paths` refusal whose folder fails
+   * `grantPrecheck` is refused as `path_denied` with its reason (S1); `path_beyond_limit` also raises the local ceiling step.
+   */
+  private grantRefusal(s: ActiveShift, c: string, v: ReturnType<typeof classifyCommand>): string | null {
+    if (v.decision !== 'refused') return null;
+    if (v.rule === 'path_spelling' || v.rule === 'path_denied' || v.rule === 'path_unavailable')
+      return v.reason ?? `\`${c}\` cannot be approved here (${v.rule})`;
+    if (v.rule === 'path_beyond_limit') {
+      const g = v.target ? grantFolder(v.target, !!v.targetIsDir) : undefined;
+      if (g && s.msg.devops?.requestId) this.deps.ceilingStep?.(s.msg.devops.requestId, s.msg.shiftId, g);
+      return v.reason ?? `\`${c}\` needs a change on this computer`;
+    }
+    const ctx = s.session?.grantContext;
+    if (v.rule === 'paths' && v.target && ctx) {
+      const g = grantFolder(v.target, !!v.targetIsDir);
+      const why = grantPrecheck(g, ctx);
+      if (why)
+        return `Writing ${v.target}: ${why}. No approval opens it (do not ask with \`aom devops-approval\`): finish what you can, name the folder in \`aom devops-done\` and say the write was not done.`;
+    }
+    return null;
   }
 
   /**
@@ -4486,6 +4563,8 @@ export class ShiftSupervisor {
         }
         if (v.decision === 'refused' && (v.rule === 'toolchain_fixed' || v.rule === 'docker_unavailable'))
           return v.reason ?? `\`${c}\` cannot be approved here (${v.rule})`;
+        const grant = this.grantRefusal(s, c, v);
+        if (grant) return grant;
         if (v.decision === 'refused') stillRefused = true;
         // REVIEW S-2: a write into the tool folder the guard does not parse (`curl -o`, `tar -C`, `unzip -d`) fails in the
         // box all the same, and no click opens it

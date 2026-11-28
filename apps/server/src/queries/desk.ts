@@ -210,6 +210,13 @@ export function toDeskDto(
               ? {
                   command: r.data.command,
                   ...(typeof r.data.stepKind === 'string' ? { stepKind: r.data.stepKind } : {}),
+                  // gate-fixes-5 (R7): the held item's local deny command (same grammar check) and the workstation
+                  ...(typeof r.data.denyCommand === 'string' && localCommandOk(r.data.denyCommand)
+                    ? { denyCommand: r.data.denyCommand }
+                    : {}),
+                  ...(typeof r.data.workstationName === 'string'
+                    ? { workstationName: r.data.workstationName.slice(0, 200) }
+                    : {}),
                 }
               : {}),
             // UAT 1.10.0 finding 3: a DevOps request waiting for a workstation switch (and the local Install command)

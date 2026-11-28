@@ -48,7 +48,15 @@ export function probeBwrap(
       reason: `bubblewrap ${version} is too old for the DevOps safety box: it needs ${BWRAP_MIN_VERSION} or newer (Ubuntu 24.04 and newer have it; on Ubuntu 22.04 install a newer bubblewrap, or move the runner to a newer system)`,
     };
   const help = run(['--help']);
-  if (!/--bind-fd/.test(help.stdout) || !/--disable-userns/.test(help.stdout))
-    return { ok: false, version, reason: `bubblewrap ${version} lacks --bind-fd or --disable-userns` };
+  if (
+    !/--bind-fd/.test(help.stdout) ||
+    !/--disable-userns/.test(help.stdout) ||
+    !/--remount-ro/.test(help.stdout)
+  )
+    return {
+      ok: false,
+      version,
+      reason: `bubblewrap ${version} lacks --bind-fd, --disable-userns or --remount-ro`,
+    };
   return { ok: true, version, reason: `bubblewrap ${version}` };
 }

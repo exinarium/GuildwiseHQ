@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { DESK_SUBKIND, McpServerInfoSchema, mcpSignInInstruction, streamId } from '@aom/shared';
+import {
+  DESK_SUBKIND,
+  localCommandOk,
+  McpServerInfoSchema,
+  mcpSignInInstruction,
+  streamId,
+} from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -314,6 +320,19 @@ export const localStepText = (
 });
 
 /**
+ * gate-fixes-5 (R7): the local deny command of a held item's notice (`held:<id>` whose command is `<cli> approve <id>`):
+ * `<cli> deny <id>`, kept only when the shared grammar accepts it. Null for every other step (a setup step has no deny).
+ */
+export function heldDenyCommand(key: string, command: string): string | null {
+  if (!key.startsWith('held:')) return null;
+  const id = key.slice('held:'.length);
+  const m = /^(.*) approve (\S+)$/.exec(command);
+  if (!m || m[2] !== id) return null;
+  const deny = `${m[1]} deny ${id}`;
+  return localCommandOk(command) && localCommandOk(deny) ? deny : null;
+}
+
+/**
  * After `approvals.held`: one desk notice per local step and per held item that carries a command, raised, replaced and
  * closed with the list. The card that waits gets it through `affectedCardIds`. Never mailed.
  */
@@ -344,7 +363,12 @@ export async function syncLocalStepNotices(
       ...localStepText(w.name, s, sentenceOf(s.kind)),
       orgIds: ownOrgs,
       affectedCardIds: s.cardIds,
-      data: { command: s.command, stepKind: s.kind },
+      data: {
+        command: s.command,
+        stepKind: s.kind,
+        workstationName: w.name,
+        ...(heldDenyCommand(s.key, s.command) ? { denyCommand: heldDenyCommand(s.key, s.command) } : {}),
+      },
     }));
     // A held item's notice the owner closed stays closed while that item still waits (T6). Other steps come back.
     const heldKeys = steps.filter((s) => s.key.startsWith('held:')).map((s) => `${prefix}${s.key}`);

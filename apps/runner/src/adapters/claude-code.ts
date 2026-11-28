@@ -22,7 +22,13 @@ import { probeBwrap } from '../box/bwrap.ts';
 import { type BoxLevel, boxConfigDir, resetBoxConfigDir, writeBoxSettings } from '../box/config-dir.ts';
 import { type DockerProxy, startDockerProxy } from '../box/docker-proxy.ts';
 import { impliedHosts, sshThroughProxy } from '../box/egress-allow.ts';
-import { type OpenedFolder, openCheckedFolder, openNamedFolder } from '../box/folder-check.ts';
+import {
+  type GrantContext,
+  type OpenedFolder,
+  openCheckedFolder,
+  openGrantFolder,
+  openNamedFolder,
+} from '../box/folder-check.ts';
 import {
   type BoxPlanInput,
   boundDirsOf,
@@ -40,19 +46,27 @@ import { ModelLedger } from '../box/model-ledger.ts';
 import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
 import { type GrantedSkill, materializeSkills, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
-import { alwaysPathRefusal, deleteRootsFor, type GuardConfig } from '../devops/guard.ts';
+import {
+  alwaysPathRefusal,
+  classifyCommand,
+  deleteRootsFor,
+  type GuardConfig,
+  grantFolder,
+  realBase,
+} from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
-import { systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
   BRIDGE_PORT,
   launchInHarnessSandbox,
+  probeDevopsBox,
   probeHarnessSandbox,
   SHELL_DOMAINS,
 } from './harness-session.ts';
@@ -716,6 +730,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (!bw.ok) return bw.reason;
     const hs = probeHarnessSandbox(this.host.platform);
     if (!hs.ok) return hs.reason;
+    // gate-fixes-5 (S5): the DevOps box itself, with its read-only root (also the CEO full-power turn)
+    const db = probeDevopsBox(this.host.platform);
+    if (!db.ok) return db.reason;
     return this.modelCredential() ? null : NEEDS_API_KEY;
   }
 
@@ -822,7 +839,33 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     dockerRoute?: { kind: 'outer'; docker: boolean } | { kind: 'none' },
     /** gate-fixes-3 (c): the toolchain write the outer box really got (its fds opened), else absent. */
     toolchainWrite?: ToolchainWrite | null,
+    /** gate-fixes-5: the outer box's write grants (opened Always folders join `writeRoots`) and the guard's `pathGrant`. */
+    grants?: { always: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): { command: string; file: string; cfg: GuardConfig } | undefined {
+    const cfg = this.guardConfigFor(guard, kind, sandbox, dockerRoute, toolchainWrite, grants);
+    if (!cfg) return undefined;
+    const file = guardFileFor(configDir, kind, cfg.sessionRef);
+    pruneGuardFiles(configDir);
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+    return { command: this.guardCommand(), file, cfg };
+  }
+
+  /** The hook command of the DevOps guard. */
+  private guardCommand(): string {
+    const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+    return `${[...selfCommand('aom'), 'devops-guard'].map(quote).join(' ')}`;
+  }
+
+  /** gate-fixes-5: the DevOps guard's configuration (pure: nothing is written). See `devopsGuard`. */
+  private guardConfigFor(
+    guard: DevopsGuardInput | undefined,
+    kind: 'shift' | 'chat',
+    sandbox?: { home: string; scratch: string; tmp: string },
+    dockerRoute?: { kind: 'outer'; docker: boolean } | { kind: 'none' },
+    toolchainWrite?: ToolchainWrite | null,
+    grants?: { always: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
+  ): GuardConfig | undefined {
     if (!guard || !this.paths) return undefined;
     // the guard's Docker bit can only lower the access: it is on only where a socket will be there
     const access = guard.access
@@ -842,6 +885,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
       ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(this.realHome()) : []),
       ...(toolchainWrite ? this.spellings(toolchainWrite.dir) : []),
+      // gate-fixes-5: an Always folder the box really opened (a once folder stays gated to its approved command)
+      ...(grants?.always ?? []).flatMap((g) => this.spellings(g)),
     ];
     const cfg: GuardConfig = {
       sessionRef: guard.sessionRef,
@@ -874,13 +919,165 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         : {}),
       secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(this.paths?.root ?? '', d)),
       auditFile: join(this.paths.logs, 'devops-audit.jsonl'),
+      ...(grants ? { pathGrant: grants.pathGrant } : {}),
     };
-    const file = guardFileFor(configDir, kind, guard.sessionRef);
-    pruneGuardFiles(configDir);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
-    const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
-    return { command: `${[...selfCommand('aom'), 'devops-guard'].map(quote).join(' ')}`, file, cfg };
+    return cfg;
+  }
+
+  /**
+   * gate-fixes-5 (S7): folders outside the home folder a write grant never opens: the real node prefix and the runner's
+   * own install (both spellings).
+   */
+  private grantExtraDeny(): string[] {
+    const out = new Set<string>();
+    try {
+      out.add(dirname(dirname(realpathSync(process.execPath))));
+    } catch {
+      /* no node path */
+    }
+    const script = selfCommand('aom').at(-1);
+    if (script) {
+      const d = dirname(script);
+      // a source checkout runs src/aom/aom-cli.ts: its install is the package folder
+      out.add(d.endsWith(`${'/'}src${'/'}aom`) ? dirname(dirname(d)) : d);
+    }
+    return [...out].flatMap((p) => [p, realBase(p)]).filter((p, i, a) => a.indexOf(p) === i);
+  }
+
+  /**
+   * gate-fixes-5 (F1): the outer box's write grant folders, opened by checked fd (Linux):
+   * (a) Allow once: re-derived from the shift's approved commands by the guard itself (never a path from the server);
+   * (b) Always: the narrowed `allowedPaths`.
+   * Each one passes `openGrantFolder` (the ceiling, the deny lists, the plan's own folders, no link, own, not writable by
+   * others, no git) and is made if missing. Parents first, nested duplicates dropped, at most `MAX_GRANTS`.
+   */
+  private openGrants(
+    input: ShiftStartInput,
+    cfg: GuardConfig | undefined,
+    ctx: GrantContext,
+    alwaysPaths: readonly string[] = input.devopsGuard?.access?.allowedPaths ?? [],
+  ): {
+    once: Array<OpenedFolder & { writable: boolean }>;
+    always: Array<OpenedFolder & { writable: boolean }>;
+    refused: Array<{ g: string; reason: string }>;
+    existed: string[];
+  } {
+    const MAX_GRANTS = 16;
+    const once: string[] = [];
+    const derive: GuardConfig | undefined = cfg
+      ? { ...cfg, approvedCommands: [], writeRoots: [...(cfg.writeRoots ?? [])] }
+      : undefined;
+    for (const c of derive ? (input.devopsGuard?.approvedCommands ?? []) : []) {
+      if (!derive) break;
+      for (let i = 0; i < 8; i++) {
+        let v: ReturnType<typeof classifyCommand>;
+        try {
+          v = classifyCommand(c, derive, input.cwd, {});
+        } catch {
+          break;
+        }
+        if (v.decision !== 'refused' || v.rule !== 'paths' || !v.target) break;
+        const g = grantFolder(v.target, !!v.targetIsDir);
+        if (once.includes(g)) break;
+        once.push(g);
+        derive.writeRoots?.push(g);
+      }
+    }
+    const always = alwaysPaths.filter((p) => isAbsolute(p)).map((p) => resolve(p));
+    const inside = (c: string, p: string) => c === p || c.startsWith(`${p}/`);
+    const all = [...new Set([...always, ...once])].sort((a, b) => a.length - b.length);
+    const picked: string[] = [];
+    for (const g of all) if (!picked.some((p) => inside(g, p))) picked.push(g);
+    const out = {
+      once: [] as Array<OpenedFolder & { writable: boolean }>,
+      always: [] as Array<OpenedFolder & { writable: boolean }>,
+      refused: [] as Array<{ g: string; reason: string }>,
+      existed: [] as string[],
+    };
+    for (const [i, g] of picked.entries()) {
+      if (i >= MAX_GRANTS) {
+        out.refused.push({ g, reason: `more than ${MAX_GRANTS} folders in one request` });
+        continue;
+      }
+      const existed = existsSync(g);
+      const r = openGrantFolder(g, ctx);
+      if (!r.ok) {
+        out.refused.push({ g, reason: r.reason });
+        process.stderr.write(`WARN DevOps box: ${r.reason}\n`);
+        continue;
+      }
+      if (existed) out.existed.push(g);
+      // an Always folder covering a once folder makes it Always
+      (always.some((a) => inside(g, a) || inside(a, g)) ? out.always : out.once).push({
+        ...r.folder,
+        writable: true,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * gate-fixes-5: the folders the outer box's plan shows by path (before any grant fd): every mount destination (its own
+   * folders, the read-only binds, the masks), the system binds, the toolchain read folders and the guarded tool roots. A
+   * write grant never overlaps one of them.
+   */
+  private grantAvoid(
+    input: ShiftStartInput,
+    o: { configDir: string; tmp: string; guardDir: string; launchDir: string; root: string; bin: string },
+  ): string[] {
+    const pc = this.policy(input, input.cwd, false);
+    const plan = boxSandbox({
+      level: 'outer',
+      requestDir: input.cwd,
+      configDir: o.configDir,
+      tmp: o.tmp,
+      aomReadPaths: pc.aomReadPaths,
+      plumbingReadPaths: [o.guardDir, o.launchDir, ...(input.boxReadOnly ?? [])],
+      claudeBin: o.bin,
+      toolchainReadDirs: pc.toolchainReadPaths ?? [],
+      cloneDirs: input.readDirs ?? [],
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      outer: {
+        devopsTools: join(o.root, 'devops-tools'),
+        cardWorktrees: join(o.root, 'worktrees'),
+        realHome: this.realHome(),
+      },
+    });
+    const tc = toolchainsRoot(accountHome());
+    return [
+      ...new Set([
+        ...harnessMounts(plan).map((m) => m.dest),
+        ...plan.readonly,
+        ...plan.writable,
+        o.configDir,
+        o.tmp,
+        input.cwd,
+        ...systemRoBinds(),
+        ...(pc.toolchainReadPaths ?? []),
+        ...(input.toolchainReadDirs ?? []),
+        tc,
+        ...(input.toolchainWrite ? [input.toolchainWrite.root] : []),
+      ]),
+    ];
+  }
+
+  /** gate-fixes-5: the runner's lines on the write grants, added to the session's instructions. */
+  private grantLines(
+    g: ReturnType<ClaudeCodeAdapter['openGrants']> | undefined,
+    boxHome: string,
+    unavailable?: string,
+  ): string {
+    const lines: string[] = [
+      `- In this box \`~\` and $HOME are your private box home (${boxHome}), not ${this.realHome()}: write outside the box only by the full path, and never report a write through \`~\` as done. /tmp is private to this shift and does not persist (it is gone when the shift ends); /var/tmp cannot be written here. Everything outside the folders listed here is read-only.`,
+    ];
+    if (unavailable)
+      lines.push(`- Writing outside the box: ${unavailable}; such writes fail, never report them as done.`);
+    for (const f of [...(g?.always ?? []), ...(g?.once ?? [])])
+      lines.push(`- On the real disk for this request: ${f.real} (write it by its full path).`);
+    for (const r of g?.refused ?? [])
+      lines.push(`- Not opened: ${r.g}: ${r.reason}. Writes there fail; never report them as done.`);
+    for (const e of g?.existed ?? []) lines.push(`- ${e} exists already: use \`mkdir -p\`, not \`mkdir\`.`);
+    return `\n\n## Writing on this computer (from the runner)\n${lines.join('\n')}\n`;
   }
 
   /**
@@ -1364,6 +1561,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
     const hs = probeHarnessSandbox(this.host.platform);
     if (!hs.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${hs.reason}`);
+    const db = probeDevopsBox(this.host.platform);
+    if (!db.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${db.reason}`);
     const cred = this.modelCredential(input.account);
     if (!cred) throw new Error(NEEDS_API_KEY);
     const requestId = input.boxRequestId as string;
@@ -1416,9 +1615,55 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const closeTc = () => {
       for (const f of tcw?.folders.splice(0) ?? []) f.close();
     };
+    // gate-fixes-5 (F1): the write grant folders (Allow once and Always), opened before the guard is written: the guard
+    // gets exactly the Always folders the box binds, and the plan's folders are known (the grant never overlaps one)
+    const opened: Array<{ fd: number; real: string; close(): void; writable?: boolean }> = [];
+    let grants: ReturnType<ClaudeCodeAdapter['openGrants']> | undefined;
+    let grantContext: GrantContext | undefined;
+    const boxHome = join(configDir, 'home');
     let guard: ReturnType<ClaudeCodeAdapter['devopsGuard']>;
     let policyCtx: ReturnType<ClaudeCodeAdapter['policy']>;
     try {
+      let pathGrant: NonNullable<GuardConfig['pathGrant']> | undefined;
+      if (level === 'outer') {
+        const extraDeny = this.grantExtraDeny();
+        pathGrant = {
+          roots: (input.ceilingRoots ?? []).flatMap((r) => this.spellings(r)),
+          boxHome,
+          deny: extraDeny,
+        };
+        grantContext = {
+          roots: input.ceilingRoots ?? [],
+          nl,
+          avoid: this.grantAvoid(input, { configDir, tmp, guardDir, launchDir, root, bin: bin.real }),
+          accountHome: accountHome(),
+          extraDeny,
+        };
+        const base = this.guardConfigFor(
+          input.devopsGuard,
+          'shift',
+          input.sandbox,
+          { kind: 'outer', docker: !!input.dockerGate },
+          tcw?.write ?? null,
+          { always: [], pathGrant },
+        );
+        if (base) {
+          grants = this.openGrants(input, base, grantContext);
+          opened.push(...grants.always, ...grants.once);
+        }
+      } else if (input.alwaysWriteFolders?.length && (this.host.platform ?? process.platform) === 'linux') {
+        // Rework 2 (AC3): the inner box binds the remembered "Always" folders (same checks, no once folders: it has no
+        // approved commands), so the next request writes there without leaving the box
+        grantContext = {
+          roots: input.ceilingRoots ?? [],
+          nl,
+          avoid: this.grantAvoid(input, { configDir, tmp, guardDir, launchDir, root, bin: bin.real }),
+          accountHome: accountHome(),
+          extraDeny: this.grantExtraDeny(),
+        };
+        grants = this.openGrants(input, undefined, grantContext, input.alwaysWriteFolders);
+        opened.push(...grants.always);
+      }
       guard =
         level === 'outer'
           ? this.devopsGuard(
@@ -1428,13 +1673,32 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               input.sandbox,
               { kind: 'outer', docker: !!input.dockerGate },
               tcw?.write ?? null,
+              pathGrant ? { always: (grants?.always ?? []).map((f) => f.real), pathGrant } : undefined,
             )
           : undefined;
       if (level === 'outer' && !guard)
         throw new Error('the DevOps guard could not be attached to the outer box');
       if (guard) input = { ...input, env: { ...input.env, AOM_DEVOPS_GUARD: guard.file } };
-      policyCtx = this.policy(input, input.cwd, false, guard?.command);
+      // T10: Claude's own Edit and Write reach exactly the Always folders the box opened
+      const access = input.devopsGuard?.access;
+      const forPolicy =
+        level === 'outer' && access && input.devopsGuard
+          ? {
+              ...input,
+              devopsGuard: {
+                ...input.devopsGuard,
+                access: { ...access, allowedPaths: (grants?.always ?? []).map((f) => f.real) },
+              },
+            }
+          : input;
+      policyCtx = this.policy(forPolicy, input.cwd, false, guard?.command);
+      if (level === 'outer' || grants)
+        input = {
+          ...input,
+          instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(grants, boxHome)}`,
+        };
     } catch (err) {
+      for (const f of opened.splice(0)) f.close();
       closeTc();
       dropWriter();
       throw err;
@@ -1443,7 +1707,6 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // devops-box-access: Docker and the Desk folders start before the settings (the plan binds them); from here until the
     // spawn, a throw closes both.
     let docker: { proxy: DockerProxy; dir: string; socket: string } | undefined;
-    const opened: Array<{ fd: number; real: string; close(): void; writable?: boolean }> = [];
     const closeFds = () => {
       for (const f of opened.splice(0)) f.close();
       closeTc();
@@ -1481,13 +1744,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           throw err;
         }
       }
-      if (level === 'outer')
-        for (const p of input.devopsGuard?.access?.allowedPaths ?? []) {
-          const r = openCheckedFolder(p, input.ceilingRoots ?? [], nl);
-          if (r.ok) opened.push(r.folder);
-          else process.stderr.write(`WARN DevOps box: ${r.reason}\n`);
-        }
-      // gate-fixes-3 (R2-3, S6): the toolchain fds come after every Desk folder grant, so a later grant covering the tool
+      // gate-fixes-5: the write grant fds (opened above) come first, after the path mounts; gate-fixes-3 (R2-3, S6): the toolchain fds come after every Desk folder grant, so a later grant covering the tool
       // folder can never re-open a pinned version read-write (bubblewrap applies the fd binds in this order)
       if (tcw) opened.push(...tcw.folders.splice(0));
       const baseSettings =
@@ -1652,7 +1909,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       docker = undefined;
       launch = undefined;
       // B5: the guard the runner wrote, kept in memory for the runner's own judgement of a blocked command
-      return guard ? Object.assign(session, { guardConfig: guard.cfg }) : session;
+      return guard
+        ? Object.assign(session, { guardConfig: guard.cfg, ...(grantContext ? { grantContext } : {}) })
+        : session;
     } catch (err) {
       await launch?.cleanup();
       await closeDocker();
@@ -1705,17 +1964,47 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     rmSync(guardDir, { recursive: true, force: true });
     const launchDir = `${configDir}.launch`;
     rmSync(launchDir, { recursive: true, force: true });
+    // gate-fixes-5: no write grant on macOS yet: the guard refuses such a write clearly (never a silent ghost)
+    const unavailable = 'writing outside the box is not available on macOS yet';
     const guard =
       level === 'outer'
-        ? this.devopsGuard(guardDir, input.devopsGuard, 'shift', input.sandbox, {
-            kind: 'outer',
-            docker: !!input.dockerGate,
-          })
+        ? this.devopsGuard(
+            guardDir,
+            input.devopsGuard,
+            'shift',
+            input.sandbox,
+            { kind: 'outer', docker: !!input.dockerGate },
+            undefined,
+            {
+              always: [],
+              pathGrant: {
+                roots: [],
+                unavailable,
+                boxHome: join(configDir, 'home'),
+                deny: this.grantExtraDeny(),
+              },
+            },
+          )
         : undefined;
     if (level === 'outer' && !guard)
       throw new Error('the DevOps guard could not be attached to the outer box');
     if (guard) input = { ...input, env: { ...input.env, AOM_DEVOPS_GUARD: guard.file } };
-    const policyCtx = this.policy(input, input.cwd, false, guard?.command);
+    const policyCtx = this.policy(
+      level === 'outer' && input.devopsGuard?.access
+        ? {
+            ...input,
+            devopsGuard: { ...input.devopsGuard, access: { ...input.devopsGuard.access, allowedPaths: [] } },
+          }
+        : input,
+      input.cwd,
+      false,
+      guard?.command,
+    );
+    if (level === 'outer')
+      input = {
+        ...input,
+        instructionsMarkdown: `${input.instructionsMarkdown}${this.grantLines(undefined, join(configDir, 'home'), unavailable)}`,
+      };
     const baseSettings =
       level === 'inner'
         ? buildDevopsBoxSettings(input.agent.permissions, policyCtx, { ...input.sandbox, configDir })

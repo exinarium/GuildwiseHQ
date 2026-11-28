@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { CARD_BRANCH_PREFIXES, type DevopsAuditEntry, normalizeRemoteUrl } from '@aom/shared';
@@ -94,6 +94,16 @@ export interface GuardConfig {
    * opens. Absent: the tool folder is like any other path (the paths switch).
    */
   toolchainWrite?: { roots: string[]; dirs: string[]; pinned: string[] };
+  /**
+   * gate-fixes-5 (F1), the outer box only: writes outside the box's own folders reach the real disk only through a grant
+   * folder the runner binds (Allow once: re-derived from the approved command; Always: an opened `allowedPaths` entry,
+   * already in `writeRoots`). `roots`: the ceiling roots of this computer (every spelling); `unavailable`: why no folder
+   * can be opened here at all (macOS); `boxHome`: where `~` points inside the box; `deny`: extra absolute folders that are
+   * never granted (the node prefix, the runner's install). With it, `~`/`$HOME` write targets are refused as `path_spelling`,
+   * and a grant folder that cannot be opened is refused by a rule no click lifts (`path_denied`, `path_unavailable`,
+   * `path_beyond_limit`), never asked for.
+   */
+  pathGrant?: { roots: string[]; unavailable?: string; boxHome?: string; deny?: string[] };
 }
 
 /** Lookups the classifier needs from the machine, injected so `classifyCommand` stays pure. */
@@ -112,6 +122,8 @@ export interface GuardVerdict {
   reason?: string;
   /** T10 `paths`: the path the refused command writes (the runner offers its folder for "Always allow"). */
   target?: string;
+  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+  targetIsDir?: boolean;
 }
 
 /** The runner's data folders a DevOps command may delete in (relative to the runner root). */
@@ -435,6 +447,12 @@ interface Ctx {
   deps: GuardDeps;
   /** T10 (R3-B2): the whole line was approved: only the rules in APPROVAL_LIFTS are lifted. */
   lift?: boolean;
+  /** gate-fixes-5 (B1): the working folder came from a `cd ~...` (outer box): a relative write target is `path_spelling`. */
+  tildeCwd?: boolean;
+  /** gate-fixes-5 Rework 2: the working folder is unknown but cannot be the box home (`cd "$(mktemp -d)"`): relative writes are not judged. */
+  unknownCwd?: boolean;
+  /** gate-fixes-5 Rework 2: shell variables set in this line whose value may point into the box home (`D=~/x`). */
+  homeVars?: Set<string>;
 }
 
 /**
@@ -521,6 +539,7 @@ function switchRefusal(
   rule: 'install_off' | 'docker_off' | 'paths',
   what: string,
   target?: string,
+  targetIsDir?: boolean,
 ): GuardVerdict {
   const sw = SWITCH_OF_RULE[rule] as { word: string; label: string };
   const cmd = normWs(seg.raw).replace(/"/g, '\\"');
@@ -528,7 +547,11 @@ function switchRefusal(
     c.cfg.kind === 'chat'
       ? `In a chat, tell the owner the exact command (\`${normWs(seg.raw)}\`): they file it as a DevOps request to allow it once, or turn the switch on to always allow it.`
       : `Ask with \`aom devops-approval --switch ${sw.word} --command "${cmd}" --action "<what>" --reason "<why>"\`; the owner allows it once or always.`;
-  return { ...refuse(rule, `${what}: ${sw.label} on this computer. ${ask}`), ...(target ? { target } : {}) };
+  return {
+    ...refuse(rule, `${what}: ${sw.label} on this computer. ${ask}`),
+    ...(target ? { target } : {}),
+    ...(target && targetIsDir ? { targetIsDir: true } : {}),
+  };
 }
 
 /**
@@ -602,7 +625,8 @@ const WRITE_ALL = new Set(['tee', 'touch', 'mkdir', 'truncate']);
 function writable(abs: string, c: Ctx): boolean {
   const roots = [
     ...(c.cfg.writeRoots ?? []),
-    ...(c.cfg.access?.allowedPaths ?? []).filter(
+    // gate-fixes-5: in the outer box an Always folder counts only once the runner opened it (it is then in `writeRoots`)
+    ...(c.cfg.pathGrant ? [] : (c.cfg.access?.allowedPaths ?? [])).filter(
       (p) =>
         isAbsolute(p) &&
         alwaysPathRefusal(p, {
@@ -632,16 +656,101 @@ function pathsVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): Guard
   else if (cmd === 'sed' && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place')))
     targets.push(...args.slice(1));
   else if (cmd === 'dd') for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
+  const isDir = cmd === 'mkdir';
   for (const t of targets) {
+    const pg = c.cfg.pathGrant;
+    // gate-fixes-5 (B1): FIRST, whatever else holds: in the box `~` is the private box home, never the real one the guard
+    // resolves it to, so a `~` write would "succeed" into a folder that is wiped (a ghost)
+    if (pg && (mayBeHome(t, c.homeVars) || (c.tildeCwd && !t.startsWith('/')))) {
+      // after an unknown `cd`, or through a variable, the folder cannot be known: no guessed full path
+      const abs = TILDE_WORD.test(t) ? resolveArg(t, c.cwd, c.cfg.home) : null;
+      return refuse('path_spelling', pathSpellingReason(t, abs, pg.boxHome, c.cfg.home));
+    }
+    // Rework 2: after `cd "$(mktemp -d)"` (unknown, but never the box home) a relative write is not judged here
+    if (pg && c.unknownCwd && !t.startsWith('/')) continue;
     const abs = resolveArg(t, c.cwd, c.cfg.home);
     if (abs === null) continue;
     const tc = toolchainVerdict(abs, t, c);
     if (tc === 'ok') continue;
     if (tc) return tc;
     if (writable(abs, c)) continue;
+    if (pg) {
+      const refused = pathGrantVerdict(abs, isDir, c, pg);
+      if (refused) return refused;
+    }
     if (approvedHere(c, seg)) return ok('paths_approved');
-    return switchRefusal(c, seg, 'paths', `Writing ${t}`, abs);
+    return switchRefusal(c, seg, 'paths', `Writing ${t}`, abs, isDir);
   }
+  return null;
+}
+
+/** gate-fixes-5: a write target spelled with the home folder (`~`, `~/x`, `$HOME/x`, `${HOME}/x`). */
+const TILDE_WORD = /^(~(?=\/|$)|\$HOME(?=\/|$)|\$\{HOME\}(?=\/|$))/;
+
+/**
+ * gate-fixes-5 Rework 2: may this word name a path in the box home: spelled with `~`/`$HOME`, or starting with a variable
+ * set in this line to such a value (`D=~/x; mkdir -p "$D"`).
+ */
+function mayBeHome(word: string, homeVars: ReadonlySet<string> | undefined): boolean {
+  if (TILDE_WORD.test(word)) return true;
+  const m = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(?=\/|$)/.exec(word);
+  return !!m && !!homeVars?.has(m[1] as string);
+}
+
+/** gate-fixes-5 (B1): the `path_spelling` message. */
+export function pathSpellingReason(
+  written: string,
+  abs: string | null,
+  boxHome: string | undefined,
+  realHome: string,
+): string {
+  if (!abs)
+    return `Writing ${written}: this may point into your private box home (after a bare \`cd\`, \`cd -\`, \`cd ~\` or \`popd\`, or through a variable that holds \`~\` or $HOME): that is ${boxHome ?? 'a folder of the box'}, not ${realHome}, and a write there is lost when the request ends. Write the full path from / instead (for example \`cd /full/path && ...\` or \`printf x > /full/path/file\`). Do not report such a write as done.`;
+  return `Writing ${written}: here \`~\` (and $HOME) is your private box home (${boxHome ?? 'a folder of the box'}), not ${realHome}: a write there is lost when the request ends. Write the full path instead: ${abs}. Do not report a write through \`~\` as done.`;
+}
+
+/** gate-fixes-5 (Decision 2): the folder a write needs opened: the target itself for `mkdir`, else the folder it is in. */
+export function grantFolder(target: string, isDir: boolean): string {
+  const t = resolve(target);
+  return isDir ? t : dirname(t);
+}
+
+/** gate-fixes-5: the guard's copy of the ceiling check (the runner's `grantPrecheck` decides; this one only refuses early). */
+function pathGrantVerdict(
+  abs: string,
+  isDir: boolean,
+  c: Ctx,
+  pg: NonNullable<GuardConfig['pathGrant']>,
+): GuardVerdict | null {
+  const g = grantFolder(abs, isDir);
+  const deny = pathGrantRefusal(g, {
+    home: c.cfg.home,
+    policyRoot: c.cfg.policyRoot,
+    worktrees: c.cfg.cardWorktreesRoot,
+    runnerRoot: c.cfg.cardWorktreesRoot ? dirname(resolve(c.cfg.cardWorktreesRoot)) : undefined,
+    extraDeny: pg.deny,
+  });
+  const NO_ASK =
+    'Do not ask with `aom devops-approval` (no approval opens it). Finish what you can, and name the folder in `aom devops-done`';
+  if (deny)
+    return refuse(
+      'path_denied',
+      `Writing ${abs}: ${g} is never opened for writing on this computer (${deny}). ${NO_ASK}: say the write was not done.`,
+    );
+  if (pg.unavailable)
+    return refuse(
+      'path_unavailable',
+      `Writing ${abs}: ${pg.unavailable}. ${NO_ASK}: say the write was not done.`,
+    );
+  if (!pg.roots.some((r) => g === resolve(r) || inside(g, resolve(r))))
+    return {
+      ...refuse(
+        'path_beyond_limit',
+        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (The most DevOps may get), then the request can run again.`,
+      ),
+      target: abs,
+      ...(isDir ? { targetIsDir: true } : {}),
+    };
   return null;
 }
 
@@ -720,6 +829,8 @@ const SHELL_STARTUP = [
   '.bashrc',
   '.bash_profile',
   '.bash_login',
+  '.bash_aliases',
+  '.bash_logout',
   '.profile',
   '.zshrc',
   '.zprofile',
@@ -755,6 +866,82 @@ export function alwaysPathRefusal(
     if (d === p || inside(d, p)) return `${p} holds secrets or settings`;
     if (inside(p, d)) return `it contains ${p}`;
   }
+  return null;
+}
+
+/**
+ * gate-fixes-5 (req 3, S7): folders under the home folder a write grant (Allow once or Always in the outer box) never opens,
+ * with everything inside them and every folder containing one: settings and code the host runs later. Kept OUT of
+ * `alwaysPathRefusal` (and so out of `checkFolder` and the ceiling check): gate-fixes-3's tool folder write grant lives in
+ * `.local/share`.
+ */
+export const PATH_GRANT_DENY_REL: readonly string[] = [
+  '.config',
+  '.gitconfig',
+  '.local/bin',
+  'bin',
+  '.local/lib',
+  '.local/share',
+  '.cargo/bin',
+  'go/bin',
+  '.nvm',
+  '.bun',
+  '.deno',
+  '.volta',
+  '.pyenv',
+  '.rbenv',
+];
+
+/** gate-fixes-5 (B2): a base's real location (a link resolved), else the path as given (resolved). */
+export function realBase(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/**
+ * gate-fixes-5: why `dir` may never be a write grant folder (null: it may), in both spellings of every base (as given and
+ * real): `alwaysPathRefusal`, then `PATH_GRANT_DENY_REL` under each home, then `extraDeny` (each entry, inside it, or
+ * containing it).
+ */
+export function pathGrantRefusal(
+  dir: string,
+  o: {
+    home: string;
+    accountHome?: string | undefined;
+    policyRoot?: string | undefined;
+    worktrees?: string | undefined;
+    runnerRoot?: string | undefined;
+    extraDeny?: readonly string[] | undefined;
+  },
+): string | null {
+  const both = (p: string | undefined): string[] => (p ? [...new Set([resolve(p), realBase(p)])] : []);
+  const dirs = both(dir);
+  const homes = [...new Set([...both(o.home), ...both(o.accountHome)])];
+  for (const d of dirs)
+    for (const home of homes)
+      for (const policyRoot of both(o.policyRoot).concat(o.policyRoot ? [] : ['']))
+        for (const worktrees of both(o.worktrees).concat(o.worktrees ? [] : ['']))
+          for (const runnerRoot of both(o.runnerRoot).concat(o.runnerRoot ? [] : [''])) {
+            const why = alwaysPathRefusal(d, {
+              home,
+              policyRoot: policyRoot || undefined,
+              worktrees: worktrees || undefined,
+              runnerRoot: runnerRoot || undefined,
+            });
+            if (why) return why;
+          }
+  const deny = [
+    ...homes.flatMap((h) => PATH_GRANT_DENY_REL.map((e) => join(h, e))),
+    ...(o.extraDeny ?? []).flatMap((p) => both(p)),
+  ];
+  for (const d of dirs)
+    for (const p of deny) {
+      if (d === p || inside(d, p)) return `${p} holds settings or programs this computer runs`;
+      if (inside(p, d)) return `it contains ${p}`;
+    }
   return null;
 }
 
@@ -1546,9 +1733,46 @@ function judgeLine(line: string, c: Ctx): GuardVerdict {
   }
   let verdict: GuardVerdict = ok();
   // `cd x && rm -rf y`: the following commands run where the `cd` went (unknown places count as outside)
-  const here: Ctx = { ...c };
+  const here: Ctx = { ...c, homeVars: new Set(c.homeVars ?? []) };
   for (const seg of splitSegments(line)) {
     const first = baseName(seg.words[0] ?? '');
+    // gate-fixes-5 Rework 2: `D=~/x` (also after export/local/declare/readonly): remember whether D may name the box home
+    if (c.cfg.pathGrant) {
+      const assigns = /^(export|local|declare|readonly|typeset)$/.test(first)
+        ? seg.words.slice(1)
+        : seg.words;
+      if (assigns.length && assigns.every((w) => isAssign(w) || /^-[a-zA-Z]+$/.test(w))) {
+        for (const w of assigns.filter((x) => isAssign(x))) {
+          const name = w.slice(0, w.indexOf('='));
+          const value = w.slice(w.indexOf('=') + 1);
+          if (mayBeHome(value, here.homeVars)) here.homeVars?.add(name);
+          else here.homeVars?.delete(name);
+        }
+      }
+    }
+    // gate-fixes-5 (B1, Rework 1): in the outer box a bare `cd`, `cd -`, `cd ~...`, `popd` or a target the guard cannot
+    // resolve leaves the shell somewhere the guard cannot know (the box home, an earlier folder): a relative write after
+    // it is `path_spelling` (write the full path), never judged against a guessed folder
+    if (c.cfg.pathGrant && (first === 'cd' || first === 'pushd' || first === 'popd')) {
+      const arg = seg.words.slice(1).find((w) => w !== '--' && !/^-[LPe@]+$/.test(w));
+      if (first === 'popd' || arg === undefined || arg === '-' || mayBeHome(arg, here.homeVars)) {
+        here.tildeCwd = true;
+        here.unknownCwd = false;
+        continue;
+      }
+      const abs = resolveArg(arg, here.cwd, c.cfg.home);
+      if (abs === null) {
+        // Rework 2: `cd "$(mktemp -d)"`, `cd "$DIR"`: unknown, but not the box home (unless already there)
+        if (!here.tildeCwd) here.unknownCwd = true;
+        continue;
+      }
+      here.cwd = abs;
+      if (arg.startsWith('/')) {
+        here.tildeCwd = false;
+        here.unknownCwd = false;
+      }
+      continue;
+    }
     if ((first === 'cd' || first === 'pushd') && seg.words[1] !== undefined) {
       here.cwd = resolveArg(seg.words[1], here.cwd, c.cfg.home) ?? '/nonexistent-unknown';
       continue;
@@ -2419,6 +2643,7 @@ export function auditEntry(
     rule: v.rule,
     command: redactCommand(command),
     ...(v.target ? { target: v.target.slice(0, 4000) } : {}),
+    ...(v.target && v.targetIsDir ? { targetIsDir: true } : {}),
   };
 }
 

@@ -124,6 +124,8 @@ export const DeskItemDtoSchema = z.object({
       /** easy-runner-setup (`workstation_local_step`): the copy-paste command and the step kind for its sentence. */
       command: z.string().max(900).optional(),
       stepKind: z.string().max(60).optional(),
+      /** gate-fixes-5 (R7): a held item's notice: the local command that refuses it (`<cli> deny <id>`). */
+      denyCommand: z.string().max(900).optional(),
       /** UAT 1.10.0 finding 3: a DevOps request waiting for this workstation switch (and the names the Desk shows). */
       devopsSwitch: z.string().max(40).optional(),
       switchLabel: z.string().max(80).optional(),

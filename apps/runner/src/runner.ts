@@ -1067,6 +1067,15 @@ export class Runner {
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
+      // gate-fixes-5: a DevOps write above the ceiling raises the same local step as a Desk switch above it
+      ceilingStep: (requestId, shiftId, folder) =>
+        this.approvals.needStep({
+          key: `devops.ceiling:${requestId}`,
+          kind: 'devops.ceiling',
+          summary: `DevOps needs to write in ${folder}, above the limit set on this computer`,
+          verb: 'setup',
+          shiftId,
+        }),
       toolchainWrite: () => this.toolchainWrite(),
       dockerGate: () => {
         const p = this.authority.policy();
@@ -3382,12 +3391,18 @@ export class Runner {
    * the never-list.
    */
   private readonly ceilingFolderOk = (path: string, roots: readonly string[]): boolean =>
-    checkFolder(path, roots, {
-      home: homedir(),
-      policyRoot: this.opts.policyDir ?? policyDir(),
-      worktrees: this.paths.worktrees,
-      runnerRoot: this.paths.root,
-    }).ok;
+    checkFolder(
+      path,
+      roots,
+      {
+        home: homedir(),
+        policyRoot: this.opts.policyDir ?? policyDir(),
+        worktrees: this.paths.worktrees,
+        runnerRoot: this.paths.root,
+      },
+      // gate-fixes-5: an Always folder that does not exist yet passes (the outer box makes it, under the ceiling only)
+      { allowMissing: true },
+    ).ok;
 
   /**
    * e2e-found-fixes B1 (a) and (c): an exact job approved under another request may run outside under `requestId` only

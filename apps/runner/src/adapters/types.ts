@@ -9,6 +9,7 @@ import type {
   ReportedProvider,
   Usage,
 } from '@aom/shared';
+import type { GrantContext } from '../box/folder-check.ts';
 import type { GrantedSkill } from '../capabilities/materialize.ts';
 import type { GuardConfig } from '../devops/guard.ts';
 import type { ReviewerRun } from '../review/reviewer-sandbox.ts';
@@ -200,6 +201,12 @@ export interface ShiftStartInput {
   toolchainWrite?: ToolchainWrite | null;
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots; a Desk folder grant is bound by fd only under one of them. */
   ceilingRoots?: string[];
+  /**
+   * gate-fixes-5 Rework 2 (AC3): the inner box of a DevOps request: the "Always" folders of the narrowed access
+   * (`allowedPaths`, already under the local ceiling). The box binds each one writable by checked fd (`openGrantFolder`
+   * against `ceilingRoots`), so a remembered grant works on the next request without leaving the box.
+   */
+  alwaysWriteFolders?: string[];
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**
@@ -269,6 +276,11 @@ export interface RuntimeSession {
    * from the box). The supervisor judges a blocked command with it itself. Absent: no guard (the inner box), so no switch.
    */
   guardConfig?: GuardConfig;
+  /**
+   * gate-fixes-5 (S1): what the outer box checked its write grant folders against (ceiling roots, never-list, the plan's
+   * own folders), kept in memory so an ask is judged by the same `grantPrecheck` as the launch. Absent: no grant possible.
+   */
+  grantContext?: GrantContext;
 }
 
 export interface ChatStartInput {

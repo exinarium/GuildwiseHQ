@@ -248,6 +248,64 @@ export function probeHarnessSandbox(
 /** Test hook: forget the cached self-test. */
 export function resetHarnessProbe(): void {
   cached = undefined;
+  cachedDevops = undefined;
+}
+
+let cachedDevops: { at: number; result: { ok: boolean; reason: string } } | undefined;
+
+/**
+ * gate-fixes-5 (S5): does a DevOps box start here with its read-only root? Runs the `devopsBox: true` argv (which ends with
+ * `--remount-ro /`) and checks that `/` cannot be written while `/tmp` can. No nested bubblewrap (a DevOps box has no user
+ * namespace inside it), so `probeHarnessSandbox` stays as it is. Cached for ten minutes; `run` is a test hook.
+ */
+export function probeDevopsBox(
+  platform: NodeJS.Platform = process.platform,
+  now: () => number = Date.now,
+  run?: (args: string[], cwd: string) => { status: number | null; stderr: string },
+): { ok: boolean; reason: string } {
+  if (platform !== 'linux') return { ok: false, reason: 'the bubblewrap DevOps box runs on Linux only' };
+  const t = now();
+  if (!run && cachedDevops && t - cachedDevops.at < PROBE_TTL_MS) return cachedDevops.result;
+  let result: { ok: boolean; reason: string };
+  const dir = mkdtempSync(join(tmpdir(), 'aom-dprobe-'));
+  try {
+    for (const d of ['home', 'tmp']) mkdirSync(join(dir, d), { recursive: true });
+    const args = harnessBwrapArgs({
+      cwd: dir,
+      readOnlyCwd: true,
+      home: join(dir, 'home'),
+      scratch: dir,
+      tmp: join(dir, 'tmp'),
+      writable: [],
+      readonly: [],
+      readDirs: [],
+      gitDirs: [],
+      mayCommit: false,
+      proxySocket: join(dir, 'p.sock'),
+      bridgePort: BRIDGE_PORT,
+      hiddenFromShell: [],
+      devopsBox: true,
+    });
+    const cmd = [...args, '--', '/bin/sh', '-c', '! touch /x 2>/dev/null && touch /tmp/x'];
+    const r = run
+      ? run(cmd, dir)
+      : (() => {
+          const x = spawnSync('bwrap', cmd, { encoding: 'utf8', timeout: 20_000, cwd: dir });
+          return { status: x.status, stderr: `${x.stderr ?? ''}` };
+        })();
+    const text = r.stderr.trim().split('\n').slice(0, 2).join(' | ').slice(0, 200);
+    result =
+      r.status === 0
+        ? { ok: true, reason: 'the DevOps box starts with a read-only root' }
+        : {
+            ok: false,
+            reason: `the DevOps box cannot start with a read-only root here (bubblewrap --remount-ro): ${text || `exit ${r.status}`}`,
+          };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  if (!run) cachedDevops = { at: t, result };
+  return result;
 }
 
 // ------------------------------------------------------------------------------------------------ small helpers
