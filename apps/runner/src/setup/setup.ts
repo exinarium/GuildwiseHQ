@@ -1,0 +1,432 @@
+import { probeBwrap } from '../box/bwrap.ts';
+import { t12Warning } from '../box/t12.ts';
+import { entryDir, loadIndex } from '../pairings.ts';
+import { sealMarkerFor } from '../policy/integrity.ts';
+import { localCli } from '../policy/local-command.ts';
+import type { Policy } from '../policy/schema.ts';
+import type { Executor } from '../toolchain/exec.ts';
+import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
+import { applyChoices, initialChoices, replacedGrants } from './choices.ts';
+import { readAllOffers } from './offers.ts';
+import {
+  DESKTOP_SOCKET_RE,
+  type DockerMode,
+  SetupError,
+  type SetupOptions,
+  SHARED_SOCKET_RE,
+} from './options.ts';
+import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
+import type { Prompter } from './prompt.ts';
+import { runScreen } from './screen.ts';
+import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
+
+/**
+ * `guildwise-runner setup` (R20, unprivileged half): asks on this machine, writes only `policy.json` (mode 600), and
+ * prints the exact `guildwise-admin` command (`admin-command.ts`) for anything that needs root. Nothing is
+ * taken from the server: what it reports (organizations, roles, DevOps engineers) is shown as a suggestion that
+ * defaults to no. Re-runnable; the installer runs it in its "Setting local permissions" step.
+ */
+
+export interface SetupDeps {
+  home: string;
+  /** Effective uid; 0 refuses. */
+  uid: number;
+  username: string;
+  /** quiet-approvals T12: tests skip asking the real Docker daemon. */
+  skipT12Check?: boolean;
+  platform: NodeJS.Platform;
+  /** The runner data directory (`~/.aom-runner`), whose pairings carry the keys and the server's offers. */
+  dataRoot: string;
+  policyFile?: string;
+  /** null: no questions (non-interactive); every unanswered step takes the safe value. */
+  prompter: Prompter | null;
+  out: (line: string) => void;
+  exec: Executor;
+  /**
+   * Item 6 of the screen: installs a helper into the runner user's own folder with checksum verification
+   * (`toolchain/extras.ts`). Absent: nothing is installed and the command is printed instead.
+   */
+  installExtra?: (name: 'yt-dlp') => Promise<{ ok: boolean; detail: string }>;
+}
+
+export interface SetupResult {
+  policy: Policy | null;
+  adminCommands: string[];
+  /** 0 done; 3 the root part (a dedicated user) must happen first, nothing was written. */
+  exitCode: number;
+  wrote: boolean;
+}
+
+/** The owner's words (OWNER-TODO 2026-11-21) for Docker that is not rootless. */
+/** Owner 2026-11-21: "UAT will not use github and it should be able to setup through the UI". Never required. */
+export const GITHUB_OPTIONAL =
+  '  (optional) gh auth login, only for GitHub repositories; repositories and set-up can come through the Guildwise UI';
+export const ROOTFUL_WARNING = 'Docker detected, not running in rootless mode';
+export const MAC_DOCKER_WARNING =
+  'Docker Desktop: containers can read and write the folders Docker Desktop shares, by default all of /Users, your files included; narrow them in Settings > Resources > File sharing.';
+export const SHARED_WARNING =
+  "The runner joins that daemon's group: it can then control every container on that daemon. Runners that share a daemon can each control the other's containers; your typed acceptance records that you chose it.";
+const SHARED_DAEMON_PHRASE = 'shared-daemon';
+
+/**
+ * The groups of the user that own a Docker socket (or `docker`): any of them reaches a daemon that is not the runner's
+ * own. Read with `id -nG`, `stat -c %g` on the sockets and `getent group`, so it works as the unprivileged user.
+ */
+async function dockerGroupsOf(deps: SetupDeps): Promise<string[]> {
+  const mine = (await deps.exec.run('id', ['-nG'])).stdout.trim().split(/\s+/).filter(Boolean);
+  const r = await deps.exec.run('sh', [
+    '-c',
+    'for s in /var/run/docker.sock /run/docker.sock /run/*/docker.sock; do [ -S "$s" ] && stat -L -c %g "$s"; done 2>/dev/null | sort -u | while read g; do getent group "$g" | cut -d: -f1; done',
+  ]);
+  const owning = new Set(['docker', ...r.stdout.trim().split(/\s+/).filter(Boolean)]);
+  return mine.filter((g) => owning.has(g));
+}
+
+const ROOT_EQUIVALENT_PHRASE = 'root-equivalent';
+const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
+
+function pairingDirsOf(dataRoot: string): string[] {
+  try {
+    return loadIndex(dataRoot).pairings.map((e) => entryDir(dataRoot, e));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The command that runs setup as the dedicated user. sudo's `secure_path` never finds a bare `guildwise-runner`, so it is
+ * the absolute path in that user's home (Linux `/home/<user>`, macOS `/var/<user>`, as guildwise-admin creates them).
+ */
+export function dedicatedSetupCommand(platform: NodeJS.Platform, instance: string | null): string {
+  const user = dedicatedUserOf(instance);
+  const home = platform === 'darwin' ? `/var/${user}` : `/home/${user}`;
+  return `${localCli({ username: user, home })} setup`;
+}
+
+export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<SetupResult> {
+  if (deps.uid === 0)
+    throw new SetupError(
+      `\`guildwise-runner setup\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
+    );
+  // a named instance is the user it runs as (guildwise-runner-<name>); --instance may only confirm it
+  const ownInstance = instanceOfUser(deps.username);
+  if (opts.instance !== undefined && isDedicatedUser(deps.username) && opts.instance !== ownInstance)
+    throw new SetupError(
+      `this is ${deps.username}, not the runner user of instance ${opts.instance} (${dedicatedUserOf(opts.instance)}): run setup as that user`,
+    );
+  const instance = ownInstance ?? opts.instance ?? null;
+  const DEDICATED_USER = dedicatedUserOf(instance);
+  const adminCmd = (args: readonly string[]) => adminCommand(args, instance);
+  const p = opts.yes ? null : deps.prompter;
+  const say = deps.out;
+  const policyFile = deps.policyFile ?? policyPath(deps.home);
+  const current = readPolicy(policyFile, sealMarkerFor(deps.dataRoot));
+  const next: Policy = structuredClone(current);
+  const admin: string[] = [];
+  const dirs = pairingDirsOf(deps.dataRoot);
+  const posix = deps.platform !== 'win32';
+
+  // ---- 1. runner user [R20 step 1, R18-P]
+  let mode: 'dedicated' | 'current';
+  if (!posix) mode = 'current';
+  else if (isDedicatedUser(deps.username)) mode = 'dedicated';
+  else {
+    const want =
+      opts.runnerUser ??
+      (p
+        ? (await p.confirm(`Run the runner as its own dedicated user ${DEDICATED_USER} (recommended)?`, true))
+          ? 'dedicated'
+          : 'current'
+        : 'dedicated');
+    if (want === 'dedicated') {
+      say(`The runner should run as ${DEDICATED_USER}, not as ${deps.username}. As an administrator, run:`);
+      const cmds = [
+        adminCmd(['user', 'create']),
+        adminCmd(['service', 'install']),
+        adminCmd(['migrate-user', '--from', deps.username]),
+      ];
+      for (const c of cmds) say(`  ${c}`);
+      say(
+        `(migrate-user only if this user already has a 1.10.0 runner to move.) Then run setup as that user:`,
+      );
+      say(`  ${dedicatedSetupCommand(deps.platform, instance)}${instance ? ` --instance ${instance}` : ''}`);
+      return { policy: null, adminCommands: cmds, exitCode: 3, wrote: false };
+    }
+    if (instance)
+      throw new SetupError(
+        `--instance ${instance} needs the dedicated runner user ${DEDICATED_USER} (not --runner-user current)`,
+      );
+    mode = 'current';
+    say(
+      `The runner keeps running as ${deps.username}. It refuses to start while ${deps.username} is root-equivalent (passwordless sudo, the docker group, a writable socket of another Docker daemon) unless you accept that below.`,
+    );
+  }
+  next.runnerUser = {
+    mode,
+    name: deps.username,
+    ...(opts.wslDistroName
+      ? { wslDistro: opts.wslDistroName }
+      : current.runnerUser?.wslDistro
+        ? { wslDistro: current.runnerUser.wslDistro }
+        : {}),
+  };
+
+  // ---- 2. own clones [rv6-3, rv7-13]
+  const clones = clonesDir(deps.home, mode);
+  ensureClonesDir(clones);
+  say(
+    `The runner works only in its own clones under ${clones}; you get its work through git (by default it pushes branches to your remote).`,
+  );
+  if (p && posix && mode === 'dedicated') {
+    if (
+      await p.confirm("Also let a person on this machine fetch from the runner's clones (read-only)?", false)
+    ) {
+      const gv = await deps.exec.run('git', ['--version']);
+      if (!gitVersionAtLeast(gv.stdout, MIN_FETCH_GIT))
+        say(
+          `That needs git ${MIN_FETCH_GIT} or newer (found: ${gv.stdout.trim() || 'none'}); only the remote route is offered.`,
+        );
+      else {
+        const who = (await p.text('Their user name on this machine:')).trim();
+        // never another runner user: two instances never read each other's clones
+        if (!USER_RE.test(who) || isDedicatedUser(who)) say(`Not a user name: ${who}; skipped.`);
+        else admin.push(adminCmd(['readers', 'add', who]));
+      }
+    }
+  }
+
+  // ---- 3. the one screen (easy-runner-setup): names from the server, safe defaults, starts from the current policy [S4]
+  const offered = readAllOffers(dirs);
+  const offers = offered.orgs;
+  const found0 = opts.dockerFound ?? (current.docker === 'rootless' ? 'own' : 'none');
+  if (found0 === 'rootful' && !opts.docker && posix && deps.platform !== 'darwin') say(ROOTFUL_WARNING);
+  let choices = initialChoices({
+    current,
+    orgs: offers,
+    repos: offered.repos,
+    opts,
+    platform: deps.platform,
+    interactive: p !== null,
+  });
+  if (p) choices = await runScreen(choices, p, say);
+  applyChoices(choices, next);
+  // UAT 1.10.0 finding 2: a grant for an agent the server no longer reports moves to the current helper (logged)
+  for (const g of replacedGrants(choices))
+    say(
+      `DevOps grant for ${g.orgName}: now the current helper${g.agentName ? ` "${g.agentName}"` : ''} (agent ${g.to}); the old agent ${g.from} is no longer this workstation's helper and was dropped.`,
+    );
+
+  // ---- 4. Docker for the runner [R20 step 4, DESIGN deps-without-sudo §3]
+  const userArg = mode === 'current' ? ['--user', deps.username] : [];
+  const mac = deps.platform === 'darwin';
+  const found = opts.dockerFound ?? (current.docker === 'rootless' ? 'own' : 'none');
+  let accept = opts.acceptRootEquivalent;
+  const typed = async (why: string, phrase: string): Promise<boolean> =>
+    p
+      ? (await p.text(`${why} Type "${phrase}" to accept (anything else declines):`)).trim() === phrase
+      : false;
+  // item 3 of the screen; the checks and typed acceptances below are unchanged
+  let docker: DockerMode = choices.docker;
+  const socket = opts.dockerSocket;
+  let acceptShared = opts.acceptSharedDaemon;
+  // [S4] a re-run that keeps the same root-equivalent Docker keeps its recorded acceptance
+  if (!accept && docker === current.docker && current.acceptRootEquivalent && docker === 'host')
+    accept = true;
+  if (found === 'shared' && socket && docker === 'shared')
+    say(`A rootless Docker daemon of another user is running (${socket}).`);
+  if (docker === 'host' && mac) say(MAC_DOCKER_WARNING);
+  if (docker === 'rootless' && (mac || !posix))
+    throw new SetupError(
+      'rootless Docker is a Linux set-up: on a Mac use Docker Desktop (--docker host), or none',
+    );
+  if (docker === 'host' && mac) {
+    if (!socket || !DESKTOP_SOCKET_RE.test(socket))
+      throw new SetupError(
+        '--docker host on a Mac needs --docker-socket /Users/<you>/.docker/run/docker.sock',
+      );
+  }
+  if (docker === 'host' && !accept) {
+    accept = await typed(
+      mac
+        ? 'Docker Desktop makes the runner user root-equivalent inside Docker.'
+        : 'The installed Docker daemon makes the runner user root-equivalent.',
+      ROOT_EQUIVALENT_PHRASE,
+    );
+    if (!accept) {
+      say('Not accepted: the runner gets no Docker.');
+      docker = 'none';
+    }
+  }
+  if (docker === 'shared') {
+    if (!socket || !SHARED_SOCKET_RE.test(socket))
+      throw new SetupError('--docker shared needs --docker-socket /run/<name>/docker.sock');
+    if (!acceptShared) {
+      say(SHARED_WARNING);
+      acceptShared = await typed('', SHARED_DAEMON_PHRASE);
+      if (!acceptShared) {
+        say('Not accepted: the runner gets its own rootless Docker instead.');
+        docker = 'rootless';
+      }
+    }
+  }
+  // F1: in current-user mode the person's own groups stay as they are; a group that reaches a Docker daemon is refused
+  // at start-up, so say so now instead of writing a policy that refuses
+  if (mode === 'current' && posix && !mac && (docker === 'rootless' || docker === 'none') && !accept) {
+    const reach = await dockerGroupsOf(deps);
+    if (reach.length > 0) {
+      const why = `${deps.username} is in ${reach.join(', ')}, which reaches a Docker daemon: the runner would refuse to start (the start-up check), and setup does not change your groups.`;
+      if (!p)
+        throw new SetupError(
+          `${why} Use a dedicated runner user (--runner-user dedicated, recommended) or the installed Docker (--docker host --accept-root-equivalent).`,
+        );
+      say(why);
+      const pick = await p.choose(
+        '1) a dedicated runner user (recommended), 2) the installed Docker (root-equivalent)',
+        ['1', '2'] as const,
+        '1',
+      );
+      if (pick === '1') {
+        const cmds = [adminCmd(['user', 'create']), adminCmd(['service', 'install'])];
+        say('As an administrator, run:');
+        for (const c of cmds) say(`  ${c}`);
+        say(`Then run setup as that user:  ${dedicatedSetupCommand(deps.platform, instance)}`);
+        return { policy: null, adminCommands: cmds, exitCode: 3, wrote: false };
+      }
+      accept = await typed(
+        'The installed Docker daemon makes the runner user root-equivalent.',
+        ROOT_EQUIVALENT_PHRASE,
+      );
+      if (!accept) throw new SetupError('not accepted: nothing was written');
+      docker = 'host';
+    }
+  }
+  if (!accept && p && mode === 'current' && posix)
+    accept = await typed(
+      `If ${deps.username} is root-equivalent, the runner refuses to start. Accept starting anyway, with a warning?`,
+      ROOT_EQUIVALENT_PHRASE,
+    ).catch(() => false);
+  next.docker = docker;
+  next.acceptRootEquivalent = accept;
+  delete next.dockerHost;
+  if (docker !== 'shared') delete next.sharedDocker;
+  if (docker === 'rootless') admin.push(adminCmd(['docker', 'rootless', ...userArg]));
+  else if (docker === 'host') {
+    if (mac && socket) next.dockerHost = `unix://${socket}`;
+    admin.push(
+      adminCmd([
+        'docker',
+        'host',
+        '--accept-root-equivalent',
+        ...(mac && socket ? ['--desktop-socket', socket] : []),
+        ...userArg,
+      ]),
+    );
+  } else if (docker === 'shared' && socket) {
+    next.dockerHost = `unix://${socket}`;
+    admin.push(
+      adminCmd(['docker', 'shared', '--docker-socket', socket, '--accept-shared-daemon', ...userArg]),
+    );
+  } else if (current.docker !== 'none') admin.push(adminCmd(['docker', 'none', ...userArg]));
+
+  // ---- 5. deploy defaults [R20 step 5]: the mode is item 4 of the screen; pinning to the commit keeps its flag
+  next.deployPinCommit = opts.deployPinCommit ?? current.deployPinCommit;
+  if (opts.allowUnsignedFrom) next.allowUnsignedUpdatesFrom = opts.allowUnsignedFrom;
+  else if (p && current.allowUnsignedUpdatesFrom.length > 0) {
+    const keep: string[] = [];
+    for (const o of current.allowUnsignedUpdatesFrom)
+      if (await p.confirm(`Keep accepting unsigned runner updates from ${o} (test machines only)?`, true))
+        keep.push(o);
+    next.allowUnsignedUpdatesFrom = keep;
+  }
+  if (current.legacyUpdateOrigin && p) {
+    const keep = await p.confirm(
+      `This runner arrived by the old self-update. Keep accepting unsigned updates from your server ${current.legacyUpdateOrigin}, as before?`,
+      true,
+    );
+    if (!keep) delete next.legacyUpdateOrigin;
+  }
+
+  // ---- 6. summary [R20 step 6]
+  next.startupRefusal = true;
+  next.setupDone = true;
+  const written = writePolicy(policyFile, next);
+  const orgName = (id: string) => offers.find((o) => o.orgId === id)?.orgName ?? id;
+  say('');
+  say(`Local policy written to ${policyFile} (mode 600):`);
+  say(
+    `  runner user      ${mode === 'dedicated' ? `${deps.username} (dedicated${instance ? `, instance ${instance}` : ''})` : `${deps.username} (current user)`}`,
+  );
+  say(`  clones           ${clones}`);
+  say(
+    `  DevOps for       ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`,
+  );
+  say(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
+  say(
+    `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,
+  );
+  say(`  daily tidy-up    ${written.hygiene === 'run' ? 'fixed routine, without asking' : 'ask me first'}`);
+  say(
+    `  Docker           ${written.docker}${written.acceptRootEquivalent ? ' (root-equivalence accepted)' : ''}`,
+  );
+  // quiet-approvals Rework 1 (REVIEW S4): DevOps needs bubblewrap 0.8 or newer for its safety box (Linux)
+  if (deps.platform === 'linux' && !deps.skipT12Check) {
+    const bw = probeBwrap();
+    if (!bw.ok) say(`  WARNING          DevOps cannot work on this computer yet: ${bw.reason}`);
+  }
+  // quiet-approvals T12: the installer warns too when this Docker also runs a Guildwise server stack
+  if (written.docker !== 'none' && !deps.skipT12Check) {
+    const t12 = t12Warning({
+      ...process.env,
+      ...(written.dockerHost ? { DOCKER_HOST: written.dockerHost } : {}),
+    });
+    if (t12) say(`  WARNING          ${t12}`);
+  }
+  say(`  deploys          ${written.deploy}${written.deployPinCommit ? ', pinned to the commit' : ''}`);
+  say(
+    `  install scripts  ${Object.keys(written.installScripts).length} repositor${Object.keys(written.installScripts).length === 1 ? 'y' : 'ies'} allowed`,
+  );
+  if (written.allowUnsignedUpdatesFrom.length > 0)
+    say(`  unsigned updates from ${written.allowUnsignedUpdatesFrom.join(', ')}`);
+  say('  start-up refusal on (a root-equivalent runner user refuses to start unless accepted)');
+  // item 6: yt-dlp in the runner's own folder (never system-wide) [S5]
+  if (choices.ytdlp) {
+    if (deps.installExtra) {
+      const r = await deps.installExtra('yt-dlp').catch((err: unknown) => ({
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+      }));
+      say(
+        r.ok
+          ? `  video transcripts yt-dlp installed in the runner's own folder (${r.detail})`
+          : `  video transcripts yt-dlp not installed: ${r.detail}. Later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
+      );
+    } else
+      say(
+        `  video transcripts run later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
+      );
+  } else say('  video transcripts off (yt-dlp not installed)');
+  if (admin.length > 0) {
+    say('');
+    say('Finish the root part as an administrator:');
+    for (const c of admin) say(`  ${c}`);
+  }
+  // installer-policy-seal: root never writes policy.json; the runner records the shared daemon in its sealed policy itself
+  if (written.docker === 'shared') {
+    say(`Then, as ${deps.username}, record the shared Docker daemon in the sealed policy:`);
+    say(
+      `  ${localCli({ username: deps.username, home: deps.home })} policy record-shared-docker${mode === 'current' ? '   (after logging out and in again, so the new group counts)' : ''}`,
+    );
+  }
+  say('');
+  say(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
+  if (deps.platform === 'darwin' && mode === 'dedicated') {
+    say(
+      '  claude setup-token   then: guildwise-runner auth oauth-token   (a daemon user has no login keychain)',
+    );
+    say(GITHUB_OPTIONAL);
+  } else {
+    say('  claude               (sign in, then /exit)');
+    say(GITHUB_OPTIONAL);
+  }
+  return { policy: written, adminCommands: admin, exitCode: 0, wrote: true };
+}

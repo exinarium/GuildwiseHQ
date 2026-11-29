@@ -402,6 +402,37 @@ describe('aom CLI', () => {
     expect(await t.run('devops-done')).toBe(1);
   });
 
+  it('devops-approval --blocked-by names the switch that is off (UAT 1.10.0 finding 3)', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'devops-approval',
+        '--action',
+        'install pnpm',
+        '--reason',
+        'Install is off',
+        '--blocked-by',
+        'install',
+      ),
+    ).toBe(0);
+    expect(t.reports.at(-1)).toMatchObject({
+      outcomeId: 'devops_approval',
+      data: { action: 'install pnpm', reason: 'Install is off', commands: [], blockedBy: 'allowInstall' },
+    });
+    expect(await t.run('devops-approval', '--action', 'a', '--reason', 'b', '--blocked-by', 'sudo')).toBe(1);
+  });
+
+  it('runner-authority-fixes T10: devops-approval --switch is the spelling the guard asks for', async () => {
+    const t = await setup();
+    const args = ['--action', 'install yt-dlp', '--reason', 'needed', '--command', 'pipx install yt-dlp'];
+    expect(await t.run('devops-approval', ...args, '--switch', 'paths')).toBe(0);
+    expect(t.reports.at(-1)).toMatchObject({
+      outcomeId: 'devops_approval',
+      data: { commands: ['pipx install yt-dlp'], blockedBy: 'allowedPaths' },
+    });
+    expect(await t.run('devops-approval', ...args, '--switch', 'root')).toBe(1);
+  });
+
   it('devops-question reports a "Question:" approval', async () => {
     const t = await setup();
     expect(await t.run('devops-question', '--text', 'which branch?', '--reason', 'A) dev B) main')).toBe(0);
@@ -448,5 +479,44 @@ describe('aom design --tests-only (BLOCKERS.md section 2)', () => {
     expect(await t.run('investigate', '--report', 'r.md', '--summary', 's', '--tests-only')).not.toBe(0);
     expect(t.reports).toHaveLength(before);
     expect(t.err.join('')).toContain('--tests-only is for `aom design`');
+  });
+});
+
+describe('aom design --size / --path', () => {
+  it('sends the size and every path in order; none when not given', async () => {
+    const t = await setup();
+    expect(
+      await t.run(
+        'design',
+        '--report',
+        'docs/investigations/TOY-1.md',
+        '--summary',
+        's',
+        '--size',
+        '12',
+        '--path',
+        'apps/b',
+        '--path',
+        'apps/a',
+      ),
+    ).toBe(0);
+    expect(t.reports.at(-1)).toMatchObject({ data: { size: { estimate: 12, paths: ['apps/b', 'apps/a'] } } });
+    expect(await t.run('design', '--report', 'docs/investigations/TOY-1.md', '--summary', 's')).toBe(0);
+    expect((t.reports.at(-1) as { data: Record<string, unknown> }).data.size).toBeUndefined();
+  });
+
+  it('an invalid --size fails and sends nothing', async () => {
+    const t = await setup();
+    const before = t.reports.length;
+    expect(
+      await t.run('design', '--report', 'r.md', '--summary', 's', '--size', 'abc', '--path', 'apps/a'),
+    ).not.toBe(0);
+    expect(t.reports).toHaveLength(before);
+  });
+
+  it('investigate sends no size', async () => {
+    const t = await setup();
+    expect(await t.run('investigate', '--report', 'r.md', '--summary', 's')).toBe(0);
+    expect((t.reports.at(-1) as { data: Record<string, unknown> }).data.size).toBeUndefined();
   });
 });

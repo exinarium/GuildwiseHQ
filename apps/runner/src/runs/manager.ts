@@ -1,14 +1,5 @@
 import { spawn } from 'node:child_process';
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  writeSync,
-} from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
@@ -40,20 +31,30 @@ import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
 import { git } from '../git/git.ts';
 import { AppIdentityError, type AppTokenProbe, appIdentityWire, bindPostAs } from '../git/identity.ts';
-import { RebaseConflictError, RebaseError, rebaseOntoBase } from '../git/rebase.ts';
+import { droppedNote } from '../git/local-only.ts';
+import { RebaseConflictError, RebaseError, type RebaseOpts, rebaseOntoBase } from '../git/rebase.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
 import { fillSubmodules, redactGitError } from '../git/submodule-fill.ts';
 import { type GitAuth, removeWorktree } from '../git/worktrees.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
+import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
 import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from './discovery.ts';
+import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
 import { FileFollower, rotateIfBig, tailLines } from './logs.ts';
 import { PortAllocator, type PortRange } from './ports.ts';
 import { pidAlive, procStartTime, sameProcess, signalGroup, stopGroup } from './proc.ts';
-import { SERVICE_HOME, ServiceLauncher, sandboxCommand, scopeCommand, scrubEnv } from './sandbox.ts';
+import {
+  gitDirOf,
+  SERVICE_HOME,
+  ServiceLauncher,
+  sandboxCommand,
+  scopeCommand,
+  scrubEnv,
+} from './sandbox.ts';
 import {
   type EnvState,
   isLiveEnv,
@@ -101,6 +102,11 @@ export const DEFAULT_TIMING: RunTiming = {
 
 export interface RunManagerDeps {
   paths: RunnerPaths;
+  /**
+   * R18-L, DIAGNOSIS 7: the workstation allows docker/compose run steps outside the sandbox (policy.json `allowDocker`, setup
+   * done). The server's `run.start.allowDocker` is ANDed with it and can never widen it. Absent: Docker is never allowed.
+   */
+  localAllowDocker?: () => boolean;
   /** This runner's app token probe (its own key store and broker); none: a rebase for a selected app fails closed. */
   appProbe?: AppTokenProbe | null;
   findRepo(normalized: string): Promise<{ localPath: string } | undefined>;
@@ -149,17 +155,6 @@ const sandboxNote = (k: 'sandboxed' | 'docker' | 'off'): string =>
 const isDockerCommand = (cmd: string[]): boolean =>
   DOCKER_CMDS.has(basename(cmd[0] ?? '')) || (cmd[1] === 'compose' && basename(cmd[0] ?? '') === 'docker');
 
-/** The clone's git dir a linked worktree points at (`<clone>/.git`), so a sandboxed `git` can read it. */
-function gitDirOf(worktree: string): string[] {
-  try {
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(worktree, '.git'), 'utf8'));
-    if (!m) return [];
-    // <clone>/.git/worktrees/<name>  ->  <clone>/.git
-    return [resolve(m[1] as string, '..', '..')];
-  } catch {
-    return [];
-  }
-}
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const slug = (s: string) =>
   s
@@ -209,6 +204,7 @@ export class RunManager {
   private readonly launcher: ServiceLauncher;
   private readonly restarting = new Set<string>();
   private netnsWarned = false;
+  private readonly sandboxWarned = new Set<string>();
 
   constructor(private readonly deps: RunManagerDeps) {
     this.store = new RunStore(join(deps.paths.root, 'runs'));
@@ -338,7 +334,7 @@ export class RunManager {
       wanted: p.services,
       portRange: p.portRange,
       ttlAt: p.ttlAt,
-      allowDocker: p.allowDocker,
+      allowDocker: p.allowDocker && (this.deps.localAllowDocker?.() ?? false),
       ...(p.buildGuides?.length ? { buildGuides: p.buildGuides } : {}),
       state: 'preparing',
       activity: 'creating the worktrees',
@@ -482,6 +478,8 @@ export class RunManager {
     env.activity = 'rebasing the card branch';
     this.save(env);
     this.report(env);
+    // gate-fixes-4: commits only on the clone's local base branch are left out (a WARN names them)
+    const report: NonNullable<RebaseOpts['report']> = {};
     try {
       await rebaseOntoBase(
         wt,
@@ -491,7 +489,11 @@ export class RunManager {
           rc.postAs?.repos.find((r) => r.repoId === rc.repoId),
           this.deps.appProbe,
         ),
+        undefined,
+        { why: 'test environment run', report },
       );
+      if (report.dropped?.length)
+        this.deps.log.warn(`run ${env.envId}: ${droppedNote(rc.baseBranch, report.dropped)}`);
     } catch (err) {
       // A selected app that cannot mint: the rebase is never made under another identity.
       if (err instanceof AppIdentityError) throw new Error(appIdentityWire(err));
@@ -1239,6 +1241,13 @@ export class RunManager {
     argv: string[];
     network?: 'host' | 'none';
     extraEnv?: Record<string, string>;
+    /**
+     * A builder's handoff unit run (GWP-248): the declared, allowed local test services to bridge into the check's own
+     * network namespace (only when it has one; with the host network they are reachable directly).
+     */
+    services?: ReadonlyArray<{ name: string; host: string; port: number }>;
+    /** `AOM_TEST_RUN_ID` of a handoff unit run: the suite keeps its test data apart under this id. */
+    runId?: string;
   }): Promise<{
     cmd: string;
     args: string[];
@@ -1246,15 +1255,18 @@ export class RunManager {
     sandbox: 'sandboxed' | 'off';
     tmp: string;
     network: 'host' | 'none';
+    /** The service forwarders of this run (close them after it). */
+    forwards?: ServiceForwards;
   }> {
     if (isDockerCommand(o.argv)) throw new Error('checks never run Docker');
-    const argv = offlineArgv(o.argv);
+    let argv = offlineArgv(o.argv);
     const kind = await this.sandboxKind(argv, false);
     const tmp = `${agentTmpRoot()}/aom-check-${slug(o.key).slice(0, 16)}`;
     mkdirSync(join(tmp, 'home'), { recursive: true, mode: 0o700 });
     let cmd = argv[0] as string;
     let args = argv.slice(1);
     let network: 'host' | 'none' = 'host';
+    let forwards: ServiceForwards | undefined;
     if (kind === 'sandboxed') {
       const cacheRoot = sharedCacheRoot(this.deps.paths);
       await ensureSharedCaches(cacheRoot);
@@ -1267,28 +1279,60 @@ export class RunManager {
           );
         }
       }
-      const c = sandboxCommand(
-        {
-          runnerRoot: this.deps.paths.root,
-          realHome: this.deps.realHome ?? homedir(),
-          worktrees: [o.worktree],
-          cacheRoot,
-          runTmp: tmp,
-          gitDirs: gitDirOf(o.worktree),
-          userSecrets: false,
-          network,
-        },
-        argv,
-      );
-      cmd = c.cmd;
-      args = c.args;
+      if (network === 'none' && o.services?.length) {
+        // the check's tmp dir is bound over /tmp, so the sockets are /tmp/svc/<port>.sock inside
+        forwards = await startServiceForwards(tmp, o.services, '/tmp');
+        if (forwards.forwards.length)
+          argv = ['bash', '-c', CHECK_BRIDGE_SCRIPT, 'aom-check-bridge', forwards.spec, ...argv];
+        else {
+          forwards.close();
+          forwards = undefined;
+        }
+      }
+      try {
+        const c = sandboxCommand(
+          {
+            runnerRoot: this.deps.paths.root,
+            realHome: this.deps.realHome ?? homedir(),
+            worktrees: [o.worktree],
+            cacheRoot,
+            runTmp: tmp,
+            gitDirs: gitDirOf(o.worktree),
+            userSecrets: false,
+            network,
+          },
+          argv,
+        );
+        cmd = c.cmd;
+        args = c.args;
+        this.warnSandbox(c.warning);
+      } catch (err) {
+        forwards?.close();
+        throw err;
+      }
     }
     // unsandboxed: still without the runner's credentials (scrubEnv), plus the registered toolchains on PATH
     const env: Record<string, string> = kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv();
     Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
     env.NO_COLOR = '1';
     env.FORCE_COLOR = '0';
-    return { cmd, args, env, sandbox: kind === 'sandboxed' ? 'sandboxed' : 'off', tmp, network };
+    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    return {
+      cmd,
+      args,
+      env,
+      sandbox: kind === 'sandboxed' ? 'sandboxed' : 'off',
+      tmp,
+      network,
+      ...(forwards ? { forwards } : {}),
+    };
+  }
+
+  /** Logs a sandbox warning (for example DNS unavailable) once per distinct message. */
+  private warnSandbox(w: string | undefined): void {
+    if (!w || this.sandboxWarned.has(w)) return;
+    this.sandboxWarned.add(w);
+    this.deps.log.warn(w);
   }
 
   /** The command line a step or service is really started with, and the environment it gets. */
@@ -1323,6 +1367,7 @@ export class RunManager {
       );
       cmd = c.cmd;
       args = c.args;
+      this.warnSandbox(c.warning);
     }
     const childEnv = { ...this.baseEnv(sandbox === 'sandboxed'), ...extraEnv };
     // Services leave the runner's cgroup (systemd scope) so a runner restart or update does not kill them.

@@ -1,7 +1,7 @@
 ---
 title: Installing a workstation: if something goes wrong
 summary: Installer troubleshooting: expired links, restart, permissions, git version, sandbox.
-keywords: [install, troubleshooting, error, fix, workstation]
+keywords: [install, troubleshooting, error, fix, workstation, virtualization, BIOS]
 order: 19
 ---
 
@@ -17,7 +17,11 @@ The installer has not reported in yet. Check that you ran the command on the com
 
 ## Windows asked me to restart {#windows-restart}
 
-Say yes. Turning on WSL2 (Linux inside Windows) needs one restart. Sign in as usual: the installer opens again by itself, and Windows may ask you to allow it. If it does not come back, run the command again. The installer asks for at most two restarts for this step. If WSL2 is still not ready after that, it stops and names what is still off: turn on virtualization in the BIOS/UEFI of the PC, or run `wsl --install` in PowerShell, then run the command again.
+Say yes. Turning on WSL2 (Linux inside Windows) can need more than one restart (up to two for WSL2 and one more for Ubuntu). After each restart, sign in as usual: the installer opens again by itself, and Windows may ask you to allow it. If it does not come back, run the command again. If WSL2 is still not ready after that, it stops and names what is still off: turn on virtualization in the BIOS/UEFI of the PC (see [virtualization is off](#windows-virtualization)), or run `wsl --install` in PowerShell, then run the command again.
+
+## It says virtualization is off in the BIOS/UEFI (Windows) {#windows-virtualization}
+
+WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware. The installer stops at step 2 and says so when it is off. Open the BIOS/UEFI settings while the PC starts (often F2, F10, F12 or Del), or in Windows go to Settings > System > Recovery > Advanced start-up > UEFI firmware settings. Turn on **Intel VT-x** / **Virtualization Technology**, or **AMD SVM** / **AMD-V**, save, restart and run the installer command again. If the setting is on and it still stops, run `bcdedit /set hypervisorlaunchtype auto` in an administrator PowerShell and restart. On a virtual machine, turn on nested virtualization in its host. A PC with no such setting may have a processor that cannot run WSL2.
 
 ## Ubuntu asks me for a user name and password (Windows) {#ubuntu-user}
 
@@ -45,7 +49,23 @@ A Claude subscription (Pro, Max, Team or Enterprise): you sign in with your Clau
 
 ## Docker or yt-dlp show a warning {#optional-tools}
 
-Both are optional. Docker is only needed if your testers run containers; yt-dlp lets agents read video transcripts. Run the command again and say yes when it asks, or ignore the warning.
+Both are optional. Docker is only needed if your testers run containers; yt-dlp lets agents read video transcripts. For yt-dlp, run `guildwise-runner extras install yt-dlp` on the workstation (the installer's line 6 does the same). For Docker, run `guildwise-runner setup` again and change line 3, or ignore the warning.
+
+## The Approvals page says it is not signed in, or asks me to pair {#approvals-pair}
+
+This browser is not paired with this runner, was forgotten, or the page moved to a new port. Click **Pair this browser**, copy the command, paste it in a terminal on that computer and type `yes`.
+
+## The command asks for a password {#command-password}
+
+`sudo` asks for your own password on that computer, the one you use to sign in to it. Nothing shows while you type. It is not a Guildwise password.
+
+## The Approvals link does not open on Windows {#approvals-windows}
+
+The link opens only in a browser on the same computer as the runner, and on Windows the runner lives inside WSL. Use the copy-paste commands from the Workstations page instead.
+
+## Approvals page could not start: another program uses port N {#approvals-port}
+
+Stop the other program, or run `guildwise-runner approvals port <new number>` on that computer and pair the browser again. The copy-paste commands keep working meanwhile.
 
 ## I still need help {#still-need-help}
 

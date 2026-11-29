@@ -1,6 +1,16 @@
-import { appendFileSync, mkdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  statSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   type DevOpsAccess,
   type EnvEnsurePayload,
@@ -8,19 +18,27 @@ import {
   normalizeProjectPath,
   type ToolReport,
 } from '@aom/shared';
+import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import {
   type DotnetSelection,
   dotnetGaps,
   dotnetProcessEnv,
-  dotnetRootWritable,
+  inspectDotnetRoot,
   shortPath,
 } from './dotnet.ts';
-import type { ExecResult, Executor } from './exec.ts';
-import { type DetectedManager, detectManagers, managerCommands, noManagerAdvice } from './managers.ts';
-import { dotnetInstallInto, STACKS, TOOLS } from './stacks.ts';
-import type { Check, DepStep, Detection, Manager, Params, Platform, Step, ToolSpec } from './types.ts';
+import type { Executor } from './exec.ts';
+import { type DetectedManager, detectManagers, noManagerAdvice } from './managers.ts';
+import { dotnetUserInstall, rustEnv } from './sources.ts';
+import { DOCKER_BY_INSTALLER, STACKS, TOOLS } from './stacks.ts';
+import type { Check, DepStep, Detection, Params, Platform, Step, ToolSpec } from './types.ts';
+import {
+  createUserInstaller,
+  toolchainsRoot,
+  type UserInstaller,
+  type UserInstallResolver,
+} from './user-install.ts';
 
 /** `have >= want`, comparing dotted numbers segment by segment (`8` is satisfied by `8.0.100` and `9.0`). */
 export function versionAtLeast(have: string, want: string): boolean {
@@ -34,16 +52,20 @@ export function versionAtLeast(have: string, want: string): boolean {
   return true;
 }
 
-/** How a command that needs administrator rights runs here (the sudo vault, or the process itself when root). */
-export interface RootRunner {
-  mode(): Promise<{ mode: 'root' | 'passwordless' | 'password' | 'none' | 'unsupported'; detail: string }>;
-  run(cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }): Promise<ExecResult>;
-}
+/** What a tool that only a system package provides says (1.10.0: Guildwise never runs a package manager). */
+export const SYSTEM_DEPENDENCY = 'system dependency: Guildwise does not install system packages';
 
 export interface EnsureDeps {
+  /** Runs every check and install step, as the runner user (never with root). */
   exec: Executor;
   platform: Platform;
-  root: RootRunner;
+  /**
+   * The user-space installs into `<passwd home>/.local/share/guildwise/toolchains` (default: the real downloader).
+   * Tests inject a stub.
+   */
+  userInstaller?: UserInstaller;
+  /** The toolchains root (default: from the password database). */
+  toolchainsRoot?: string;
   /** Local clone of a repository by normalized remote URL. */
   findRepo(normalized: string): Promise<{ localPath: string } | undefined>;
   /** Full install log (appended, redacted). */
@@ -58,26 +80,93 @@ export interface EnsureDeps {
    * is installed into it.
    */
   dotnet?: () => DotnetSelection;
+  /**
+   * R18-S: the repository may run its install scripts (policy.json `installScripts`, by normalized remote URL). Absent or
+   * false: only the script-free install modes run (`policy/installs.ts`); every other install is refused.
+   */
+  installScriptsAllowed?: (remoteUrlNormalized: string) => boolean;
+  /**
+   * uat-runner-fixes-3 finding 5: whether the clone can hold card work (`repoStartState`): empty (no commit anywhere) or
+   * its working branch missing. Absent: not checked (tests of the toolchain alone).
+   */
+  repoState?: (
+    localPath: string,
+    workingBranch: string | undefined,
+  ) => Promise<{ empty: boolean; branch: string; branchMissing: boolean }>;
+  /**
+   * quiet-approvals [D3] `toolsOnly`: only checksum-verified user-space downloads run (the resolver path). A tool without
+   * one, and every dependency step, is not run and is listed in `deferred` (it waits for one local yes).
+   */
+  toolsOnly?: boolean;
+  /** quiet-approvals [B1]: only these tool ids (`aom toolchain ensure <tool>` in the box). */
+  onlyTools?: readonly string[];
+  /**
+   * gate-fixes-3 (S2): tool ids needed although no repository uses them (`aom toolchain ensure <tool>` of a catalogued tool
+   * whose version is fixed in code). Still filtered by `onlyTools`.
+   */
+  extraTools?: readonly string[];
+  /**
+   * tool-pin-lib (B1): the executor of the project's own dependency steps (the deps box: every tool folder read-only, the
+   * clone writable, a home of that repository's own). Default: `exec`.
+   */
+  depsExec?: (remoteUrlNormalized: string, localPath: string) => Executor;
+  /**
+   * tool-pin-lib (B1): false when the Guildwise tool folder did not verify at the start of the run: no check, recipe or
+   * user install runs, and each tool says so. Default true.
+   */
+  allowInstalls?: boolean;
+  /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
+  userInstallBlocked?: () => string | null;
 }
 
-/** Env for a command: `dotnet` and its installers run with the chosen root first on PATH and as DOTNET_ROOT. */
+/** What each tool says when the Guildwise tool folder did not verify (tool-pin-lib B1). */
+export const TOOL_FOLDER_CHANGED =
+  "the Guildwise tool folder changed outside Guildwise's own installs: see the Desk (nothing was installed)";
+
+/** The report of `ensureEnvironment`, plus what a `toolsOnly` run left for a local yes. */
+export type EnsureReport = EnvironmentReport & { deferred?: string[] };
+
+/** [D3] What a tools-only run says for a tool or step it may not run by itself. */
+export const TOOLS_ONLY_DEFERRED =
+  'not a checksum-verified download: it waits for a local yes on this computer (Approvals on this computer)';
+
+/**
+ * Env for a command: `dotnet` and its installers run with the chosen root first on PATH and as DOTNET_ROOT; the rustup
+ * proxies installed under the toolchains root need its RUSTUP_HOME. (`<root>/bin` is first on every command's PATH,
+ * `userBinDirs`.)
+ */
 function dotnetRunEnv(
   cmd: string,
   deps: EnsureDeps,
 ): { env: Record<string, string> } | Record<string, never> {
   const chosen = cmd === 'dotnet' ? deps.dotnet?.().chosen : undefined;
-  return chosen ? { env: dotnetProcessEnv(chosen, process.env.PATH) } : {};
+  const env: Record<string, string> = chosen ? dotnetProcessEnv(chosen, process.env.PATH) : {};
+  if (cmd === 'cargo' || cmd === 'rustc' || cmd === 'rustup') {
+    const rustup = rustEnv(rootOf(deps)).RUSTUP_HOME as string;
+    if (!process.env.RUSTUP_HOME && existsSync(rustup)) env.RUSTUP_HOME = rustup;
+  }
+  return Object.keys(env).length ? { env } : {};
 }
 
+const rootOf = (deps: EnsureDeps): string => deps.toolchainsRoot ?? toolchainsRoot();
+
 /** What the project asks of the SDK and what the chosen root lacks; used by the check and the installer. */
-function dotnetPlan(params: Params, deps: EnsureDeps) {
-  const sel = (deps.dotnet as () => DotnetSelection)();
-  const needs = {
+function dotnetNeeds(params: Params) {
+  return {
     ...(params.globalVersion ? { globalVersion: params.globalVersion } : {}),
     ...(params.rollForward ? { rollForward: params.rollForward } : {}),
     tfmMajors: (params.tfmMajors ?? '').split(',').filter(Boolean).map(Number),
   };
-  const gap = dotnetGaps(sel.chosen, needs);
+}
+
+const underDir = (p: string, dir: string): boolean => {
+  const rel = relative(resolve(dir), resolve(p));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+};
+
+function dotnetPlan(params: Params, deps: EnsureDeps) {
+  const sel = (deps.dotnet as () => DotnetSelection)();
+  const gap = dotnetGaps(sel.chosen, dotnetNeeds(params));
   if (!sel.chosen) gap.problems.unshift('no .NET SDK found');
   return { sel, gap };
 }
@@ -96,9 +185,10 @@ const tail = (s: string, n = 3): string =>
 /**
  * `env.ensure`: for each repository of the project find the stacks, verify each tool, install what is missing (only
  * what the manager allowed) and say whether the workstation is ready to build. Plain code driven by the tables in
- * `stacks.ts`; every command goes through `deps.exec` (or `deps.root` for administrator rights) and is logged.
+ * `stacks.ts`; every command goes through `deps.exec` or the user-space installer, as the runner user, and is logged. Nothing runs
+ * as root and no package manager runs: a system package is reported with the owner's command.
  */
-export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Promise<EnvironmentReport> {
+export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Promise<EnsureReport> {
   const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
   const logTail: string[] = [];
   const log = (line: string) => {
@@ -117,7 +207,8 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
   const reports: ToolReport[] = [];
   const stackList: EnvironmentReport['stacks'] = [];
   const need = new Map<string, { spec: ToolSpec; params: Params; stack: string }>();
-  const runs: Array<{ name: string; localPath: string; detections: Detection[] }> = [];
+  const runs: Array<{ name: string; localPath: string; detections: Detection[]; remote: string }> = [];
+  const emptyRepos: NonNullable<EnvironmentReport['emptyRepos']> = [];
 
   // 1. What the repositories use.
   for (const r of p.repos) {
@@ -132,6 +223,26 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
       });
       continue;
     }
+    // An empty repository (no commit in the clone or on origin) has no branch to start a card from: say so plainly, once.
+    const start = deps.repoState
+      ? await deps.repoState(repo.localPath, r.workingBranch).catch(() => null)
+      : null;
+    if (start?.empty) {
+      emptyRepos.push({ repoId: r.repoId, name: r.name, branch: start.branch });
+      reports.push({
+        stack: 'repository',
+        tool: r.name,
+        status: 'failed',
+        detail: 'the repository is empty: it has no commits yet',
+        fix: `Create the first commit on ${start.branch} (one click on the desk), or push one yourself, then check again.`,
+      });
+      log(`${r.name}: empty repository (no commits); the first commit would go on ${start.branch}`);
+      continue;
+    }
+    if (start?.branchMissing)
+      log(
+        `${r.name}: working branch ${start.branch} does not exist yet; the first card creates it from the default branch`,
+      );
     // The project may live in a sub directory of the repository: detect and install from there.
     let projectDir = repo.localPath;
     try {
@@ -164,13 +275,14 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     log(
       `${r.name}${projectDir !== repo.localPath ? ` (${r.projectPath})` : ''}: ${detections.map((d) => d.name).join(', ') || 'no known stack'}`,
     );
-    runs.push({ name: r.name, localPath: projectDir, detections });
+    runs.push({ name: r.name, localPath: projectDir, detections, remote: r.remoteUrlNormalized });
     for (const d of detections) {
       stackList.push({ id: d.id, name: d.name, repo: r.name });
       const stack = tables.stacks.find((s) => s.id === d.id);
       for (const toolId of stack?.tools(d, deps.platform) ?? []) {
         const spec = tables.tools[toolId];
         if (!spec) continue;
+        if (deps.onlyTools && !deps.onlyTools.includes(toolId)) continue;
         const seen = need.get(toolId);
         // Two repositories asking for different versions: the higher one wins.
         if (!seen) need.set(toolId, { spec, params: { ...d.params }, stack: d.id });
@@ -179,18 +291,36 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     }
   }
 
+  for (const toolId of deps.extraTools ?? []) {
+    const spec = tables.tools[toolId];
+    if (!spec || need.has(toolId) || (deps.onlyTools && !deps.onlyTools.includes(toolId))) continue;
+    need.set(toolId, { spec, params: {}, stack: 'extra' });
+  }
+
   // 2. Verify, then install what is missing.
+  // package managers are only probed to name the owner's command for a system package
   const manager = await detectManagers(deps.exec, deps.platform);
-  const rootInfo = await deps.root.mode();
   const done = new Map<string, ToolReport>();
   for (const [toolId, t] of need) {
-    const report = await ensureTool(toolId, t, p.access, manager, rootInfo.mode, deps, log, done);
+    const report = await ensureTool(toolId, t, p.access, manager, deps, log, done);
     done.set(toolId, report);
     reports.push(report);
   }
 
   // 3. D6: the project's own dependencies (pnpm/pip/dotnet restore ...), once its tools are in place.
-  if (deps.installDependencies !== false)
+  // quiet-approvals [D3]: a tools-only run never runs one; each is listed for the local yes instead
+  const deferred: string[] = reports
+    .filter((r) => r.status === 'needs_access' && r.detail === TOOLS_ONLY_DEFERRED)
+    .map((r) => r.tool);
+  if (deps.toolsOnly) {
+    if (deps.installDependencies !== false && !deps.onlyTools)
+      for (const run of runs)
+        for (const d of run.detections) {
+          const stack = tables.stacks.find((x) => x.id === d.id);
+          for (const step of stack?.deps?.(d, deps.platform) ?? [])
+            deferred.push(runs.length > 1 ? `${step.name} (${run.name})` : step.name);
+        }
+  } else if (deps.installDependencies !== false)
     reports.push(...(await installDependencies(runs, tables, p.access, done, deps, log)));
 
   // The .NET SDKs agents will see: one line in the report (Workstations / Development environment).
@@ -221,7 +351,15 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
       : `${state === 'needs_access' ? 'Needs access' : 'Not ready'}: ${problems
           .map((r) => `${r.tool}${r.detail ? ` (${r.detail})` : ''}`)
           .join('; ')}`.slice(0, 1900);
-  return { state, stacks: stackList, tools: reports, summary, logTail };
+  return {
+    state,
+    stacks: stackList,
+    tools: reports,
+    summary,
+    logTail,
+    ...(emptyRepos.length ? { emptyRepos } : {}),
+    ...(deps.toolsOnly && deferred.length ? { deferred } : {}),
+  };
 }
 
 /** The program a dependency step runs: a repository script (`./mvnw`, a Windows `.cmd` path) resolved in `dir`, else the command. */
@@ -236,7 +374,7 @@ export function depCommand(step: DepStep, dir: string): string {
  * installing. A failing install makes the environment "failed" with the log tail, like a failing tool install.
  */
 async function installDependencies(
-  runs: Array<{ name: string; localPath: string; detections: Detection[] }>,
+  runs: Array<{ name: string; localPath: string; detections: Detection[]; remote: string }>,
   tables: { stacks: typeof STACKS; tools: Record<string, ToolSpec> },
   access: DevOpsAccess,
   done: Map<string, ToolReport>,
@@ -263,11 +401,42 @@ async function installDependencies(
           });
           break;
         }
-        log(`$ (${run.name}) ${step.cmd} ${step.args.join(' ')}`);
-        const r = await deps.exec.run(depCommand(step, run.localPath), step.args, {
+        // R18-S: only installs proven to run no repository code run by themselves
+        const plan = planInstall(
+          step,
+          run.localPath,
+          run.remote,
+          deps.installScriptsAllowed?.(run.remote) ?? false,
+        );
+        if (!plan.ok) {
+          log(`  refused: ${plan.reason}`);
+          out.push({
+            ...base,
+            status: 'failed',
+            detail: plan.reason.slice(0, 500),
+            fix: allowScriptsHint(run.remote),
+          });
+          break;
+        }
+        // tool-pin-lib S8/S4: the toolchain a rust-toolchain file names is installed in the recipe box first (the deps box
+        // has every tool folder read-only, so the rustup proxy could not install it there)
+        if (step.cmd === 'cargo') {
+          const rust = await ensureRustToolchain(run.localPath, deps, log);
+          if (rust) {
+            out.push({ ...base, ...rust });
+            break;
+          }
+        }
+        log(`$ (${run.name}) ${step.cmd} ${plan.args.join(' ')}`);
+        const dotnetEnv = dotnetRunEnv(step.cmd, deps);
+        const depsExec = deps.depsExec ? deps.depsExec(run.remote, run.localPath) : deps.exec;
+        const r = await depsExec.run(depCommand(step, run.localPath), plan.args, {
           cwd: run.localPath,
           timeoutMs: 30 * 60_000,
-          ...dotnetRunEnv(step.cmd, deps),
+          ...dotnetEnv,
+          ...(Object.keys(plan.env).length
+            ? { env: { ...('env' in dotnetEnv ? dotnetEnv.env : {}), ...plan.env } }
+            : {}),
         });
         for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-8))
           if (line.trim()) log(`  ${line.trim()}`);
@@ -287,6 +456,132 @@ async function installDependencies(
     }
   }
   return out;
+}
+
+const RUST_CHANNEL = /^(stable|beta|nightly(-\d{4}-\d{2}-\d{2})?|\d+\.\d+(\.\d+)?)$/;
+const RUST_COMPONENT = /^[a-z0-9_-]+$/;
+const RUST_TARGET = /^[a-z0-9_]+(-[a-z0-9_.]+){1,4}$/;
+
+export type RustToolchainRequest =
+  | { channel: string; components: string[]; targets: string[] }
+  | { refused: string }
+  | null;
+
+/**
+ * tool-pin-lib S8/S4: what `rust-toolchain.toml` (or the legacy `rust-toolchain` file) asks for, validated: the channel,
+ * its components and targets. null: no file. Anything else it says (a path toolchain, a bad name) is refused.
+ */
+export function rustToolchainRequest(dir: string): RustToolchainRequest {
+  let text: string | null = null;
+  let legacy = false;
+  for (const [f, isLegacy] of [
+    ['rust-toolchain.toml', false],
+    ['rust-toolchain', true],
+  ] as const) {
+    const r = readPlainSmallFile(join(dir, f), RUST_FILE_MAX);
+    if (r === 'absent') continue;
+    // review B1: a link, FIFO, device or large file is refused without reading it (a repository could point it at a
+    // secret, or block the runner)
+    if (r === 'refused') return { refused: `${f} is not a plain file of at most 64 KB` };
+    text = r;
+    legacy = isLegacy;
+    break;
+  }
+  if (text === null) return null;
+  const trimmed = text.trim();
+  // the legacy file may hold a bare channel. Review B1: no text of the file goes into a message
+  if (legacy && !trimmed.includes('=') && !trimmed.includes('['))
+    return RUST_CHANNEL.test(trimmed)
+      ? { channel: trimmed, components: [], targets: [] }
+      : { refused: 'rust-toolchain names something that is not a release channel' };
+  if (/^\s*path\s*=/m.test(text)) return { refused: 'the rust toolchain file names a local toolchain path' };
+  const channel = /^\s*channel\s*=\s*"([^"]*)"/m.exec(text)?.[1];
+  if (!channel || !RUST_CHANNEL.test(channel))
+    return { refused: 'the rust toolchain file names a channel that is not a release channel' };
+  const list = (key: string): string[] => {
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*\\[([^\\]]*)\\]`, 'm').exec(text as string);
+    return m ? [...(m[1] ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1] ?? '') : [];
+  };
+  const components = list('components');
+  const targets = list('targets');
+  if (components.some((c) => !RUST_COMPONENT.test(c)) || targets.some((t) => !RUST_TARGET.test(t)))
+    return { refused: 'the rust toolchain file names a component or target that is not valid' };
+  return { channel, components, targets };
+}
+
+const RUST_FILE_MAX = 64 * 1024;
+
+/**
+ * Review B1: a repository file read without following links: `absent`, `refused` (a link, FIFO, device or anything but a
+ * regular file, or larger than `max`), or its text. Opened with O_NOFOLLOW and O_NONBLOCK and fstat'ed again, so a
+ * file swapped for a FIFO between the checks cannot block the runner; at most `max` bytes are read.
+ */
+export function readPlainSmallFile(p: string, max: number): string | 'absent' | 'refused' {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(p);
+  } catch {
+    return 'absent';
+  }
+  if (!st.isFile() || st.size > max) return 'refused';
+  let fd: number;
+  try {
+    fd = openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return 'refused';
+  }
+  try {
+    const f = fstatSync(fd);
+    if (!f.isFile() || f.size > max) return 'refused';
+    const buf = Buffer.alloc(max + 1);
+    let off = 0;
+    for (;;) {
+      const n = readSync(fd, buf, off, buf.length - off, off);
+      if (n === 0) break;
+      off += n;
+      if (off > max) return 'refused';
+    }
+    return buf.subarray(0, off).toString('utf8');
+  } catch {
+    return 'refused';
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Installs the toolchain the project's rust-toolchain file names (recipe box); a report when it cannot, else null. */
+async function ensureRustToolchain(
+  dir: string,
+  deps: EnsureDeps,
+  log: (l: string) => void,
+): Promise<Pick<ToolReport, 'status' | 'detail' | 'fix'> | null> {
+  const req = rustToolchainRequest(dir);
+  if (!req) return null;
+  if ('refused' in req)
+    return {
+      status: 'failed',
+      detail: req.refused,
+      fix: 'Name a release channel (stable, beta, nightly[-YYYY-MM-DD] or a version) in rust-toolchain.toml, or install the toolchain yourself, then check again.',
+    };
+  const args = [
+    'toolchain',
+    'install',
+    req.channel,
+    '--profile',
+    'minimal',
+    ...req.components.flatMap((c) => ['-c', c]),
+    ...req.targets.flatMap((t) => ['-t', t]),
+  ];
+  log(`$ rustup ${args.join(' ')}`);
+  const r = await deps.exec.run('rustup', args, { timeoutMs: 30 * 60_000, ...dotnetRunEnv('rustup', deps) });
+  for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-6))
+    if (line.trim()) log(`  ${line.trim()}`);
+  if (r.exitCode === 0) return null;
+  return {
+    status: 'failed',
+    detail: tail(r.stderr || r.stdout) || `exit code ${r.exitCode}`,
+    fix: `Run "rustup ${args.join(' ')}" yourself, then check again.`,
+  };
 }
 
 function mergeParams(a: Params, b: Params): Params {
@@ -341,7 +636,6 @@ async function ensureTool(
   t: { spec: ToolSpec; params: Params; stack: string },
   access: DevOpsAccess,
   detected: DetectedManager[],
-  rootMode: string,
   deps: EnsureDeps,
   log: (l: string) => void,
   done: Map<string, ToolReport>,
@@ -352,6 +646,14 @@ async function ensureTool(
     .map((a) => done.get(a))
     .find((r) => r && r.status !== 'ok' && r.status !== 'installed');
   if (blocker) return { ...base, status: 'skipped', detail: `waiting for ${blocker.tool}` };
+  // tool-pin-lib B1: nothing runs from (or into) a tool folder that changed outside Guildwise's own installs
+  if (deps.allowInstalls === false)
+    return {
+      ...base,
+      status: 'failed',
+      detail: TOOL_FOLDER_CHANGED,
+      fix: 'Run the command shown on the Desk on this computer to see what changed, then check again.',
+    };
 
   const before = await probe(spec, params, deps);
   if (before.ok) {
@@ -361,12 +663,13 @@ async function ensureTool(
   log(`${spec.name}: missing (${before.output})`);
   const manualBase = spec.manual?.(params, deps.platform);
   // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it.
-  const manual = manualBase
-    ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
-        0,
-        900,
-      )
-    : manualBase;
+  const manual =
+    manualBase && !spec.docker
+      ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
+          0,
+          900,
+        )
+      : manualBase;
   const needsAccess = (why: string, fix: string): ToolReport => ({
     ...base,
     status: 'needs_access',
@@ -374,14 +677,56 @@ async function ensureTool(
     fix: manual && !fix.includes(manual) ? `${fix} Or do it yourself: ${manual}` : fix,
   });
 
-  // Docker's daemon refusing the runner user is a rights problem, not something to install.
+  // Docker's daemon refusing the runner user is the installer's business, not something DevOps installs.
   if (spec.id === 'docker-daemon' && /permission denied/i.test(before.output))
     return {
       ...base,
       status: 'failed',
       detail: 'the runner user may not use Docker (permission denied)',
-      fix: 'Add the runner user to the docker group: sudo usermod -aG docker $USER, then restart the runner.',
+      fix: DOCKER_BY_INSTALLER,
     };
+
+  // What may run: the user-space install (checksum verified) and steps the runner user runs itself.
+  const recipes = spec.recipes(params, deps.platform);
+  let resolver: UserInstallResolver | undefined = spec.userInstall;
+  if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
+    // tool-pin-lib Decision 3: into the root the agents use when it is the Guildwise tool folder's own; any other root
+    // (`~/.dotnet`, a system root) is read-only to Guildwise, so the SDKs the project needs go into `<root>/dotnet`, which
+    // the agents then prefer. A configured root outside it is the owner's to fill.
+    const { sel, gap } = dotnetPlan(params, deps);
+    const own = join(rootOf(deps), 'dotnet');
+    const chosenRoot = sel.chosen?.root;
+    const ownChosen = !!chosenRoot && underDir(chosenRoot, rootOf(deps));
+    if (chosenRoot && !ownChosen && sel.reason === 'config')
+      return {
+        ...base,
+        status: 'failed',
+        detail: `the configured .NET root ${shortPath(chosenRoot)} is not Guildwise's own (${before.output})`,
+        fix: `Install the SDK into ${chosenRoot} yourself${ownerCommand(recipes, detected) ? ` (${ownerCommand(recipes, detected)})` : ''}, or set dotnetRoot in the runner's config.json to ${own} so DevOps installs it there, then check again.`,
+      };
+    const target = ownChosen ? gap : dotnetGaps(inspectDotnetRoot(own) ?? undefined, dotnetNeeds(params));
+    const sdk = target.channels.length
+      ? target.channels
+      : target.runtimeChannels.length
+        ? []
+        : [`${params.sdkMajor ?? '8'}.0`];
+    resolver = dotnetUserInstall(ownChosen ? chosenRoot : undefined, sdk, target.runtimeChannels);
+  }
+  // tool-pin-lib Decision 3: a workload goes into the chosen root, which must be Guildwise's own (the others are read-only)
+  if (spec.id.startsWith('dotnet-workload-') && deps.dotnet && deps.platform !== 'win32') {
+    const chosenRoot = deps.dotnet().chosen?.root;
+    if (chosenRoot && !underDir(chosenRoot, rootOf(deps)))
+      return {
+        ...base,
+        status: 'failed',
+        detail: `the .NET root ${shortPath(chosenRoot)} is the computer's own, which Guildwise does not change (${before.output})`,
+        fix: `Run "${manualBase ?? spec.name}" yourself, or set dotnetRoot in the runner's config.json to ${join(rootOf(deps), 'dotnet')} so DevOps installs .NET and its workloads there, then check again.`,
+      };
+  }
+  const steps = recipes.any;
+  if (!resolver && !steps?.length) return systemDependency(base, recipes, detected, deps.platform, manual);
+  // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
+  if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
   if (!access.allowInstall)
     return needsAccess(
@@ -394,73 +739,32 @@ async function ensureTool(
       'Allow "Docker" for this workstation\'s DevOps engineer, then check again.',
     );
 
-  // Pick the first installer whose steps can run with the rights there are.
-  const managers = detected.map((m) => m.id);
-  let recipes = spec.recipes(params, deps.platform);
-  if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
-    // Install into the root the agents use. A user-level root (~/.dotnet) is filled by the official script without
-    // administrator rights; a system root (/usr/share/dotnet) keeps the package manager recipes.
-    const { sel, gap } = dotnetPlan(params, deps);
-    const root = sel.chosen?.root ?? join(homedir(), '.dotnet');
-    if (!sel.chosen || dotnetRootWritable(root)) {
-      const sdk = gap.channels.length
-        ? gap.channels
-        : gap.runtimeChannels.length
-          ? []
-          : [`${params.sdkMajor ?? '8'}.0`];
-      recipes = { any: [{ cmd: 'bash', args: ['-c', dotnetInstallInto(root, sdk, gap.runtimeChannels)] }] };
-    } else delete recipes.any;
-  }
-  const candidates: Manager[] = [
-    ...managers.filter((m) => recipes[m]),
-    ...(recipes.any ? (['any'] as Manager[]) : []),
-  ];
-  if (!candidates.length)
-    return {
-      ...base,
-      status: 'failed',
-      detail: managers.length
-        ? `no installer for ${spec.name} with the package managers found here (${managers.join(', ')})`
-        : `no installer for ${spec.name}: no package manager found on this ${deps.platform} workstation (looked for ${managerCommands(deps.platform).join(', ')})`,
-      ...(managers.length
-        ? manual
-          ? { fix: manual }
-          : {}
-        : { fix: [noManagerAdvice(deps.platform), manual].filter(Boolean).join(' Or: ') }),
-    };
-  const rootAllowed =
-    rootMode === 'root' || (access.sudo && (rootMode === 'passwordless' || rootMode === 'password'));
-  const runnable = candidates.find((m) => (recipes[m] as Step[]).every((s) => !s.root || rootAllowed));
-  if (!runnable) {
-    return needsAccess(
-      'installing it needs administrator rights',
-      access.sudo
-        ? 'sudo does not work for the runner user: enter its password in the DevOps access settings.'
-        : 'Allow "Administrator (sudo)" for the DevOps engineer, or run the installer yourself.',
-    );
-  }
-
-  // Homebrew found by its absolute path (not on the service's PATH) is run by that path.
-  const chosen = detected.find((m) => m.id === runnable);
+  let how = 'its official installer';
   let lastErr = '';
-  for (const raw of recipes[runnable] as Step[]) {
-    const step: Step = chosen && raw.cmd === chosen.cmd ? { ...raw, cmd: chosen.path } : raw;
-    log(`$ ${step.root ? 'sudo ' : ''}${step.cmd} ${step.args.join(' ')}`);
-    const r =
-      step.root && rootMode !== 'root'
-        ? await deps.root.run(step.cmd, step.args, { timeoutMs: 30 * 60_000 })
-        : await deps.exec.run(step.cmd, step.args, {
-            timeoutMs: 30 * 60_000,
-            ...dotnetRunEnv(step.cmd, deps),
-          });
-    for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-12))
-      if (line.trim()) log(`  ${line.trim()}`);
-    if (r.exitCode !== 0) {
-      lastErr = tail(r.stderr || r.stdout) || `exit code ${r.exitCode}`;
-      log(`  exit ${r.exitCode}`);
-      break;
+  const installer = deps.userInstaller ?? createUserInstaller();
+  const blocked = resolver ? (deps.userInstallBlocked?.() ?? null) : null;
+  if (blocked) return { ...base, status: 'failed', detail: blocked };
+  const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
+  if (result) {
+    if (!result.ok)
+      return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
+    how = "a checksum-verified download into the runner's toolchains folder";
+  } else if (steps?.length && !deps.toolsOnly) {
+    for (const step of steps) {
+      log(`$ ${step.cmd} ${step.args.join(' ')}`);
+      const r = await deps.exec.run(step.cmd, step.args, {
+        timeoutMs: 30 * 60_000,
+        ...dotnetRunEnv(step.cmd, deps),
+      });
+      for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-12))
+        if (line.trim()) log(`  ${line.trim()}`);
+      if (r.exitCode !== 0) {
+        lastErr = tail(r.stderr || r.stdout) || `exit code ${r.exitCode}`;
+        log(`  exit ${r.exitCode}`);
+        break;
+      }
     }
-  }
+  } else return systemDependency(base, recipes, detected, deps.platform, manual);
   const after = await probe(spec, params, deps);
   if (after.ok) {
     log(`${spec.name}: installed${after.version ? ` ${after.version}` : ''}`);
@@ -468,7 +772,7 @@ async function ensureTool(
       ...base,
       status: 'installed',
       ...(after.version ? { version: after.version } : {}),
-      detail: `installed with ${runnable === 'any' ? 'its official installer' : runnable}`,
+      detail: `installed with ${how}`,
     };
   }
   return {
@@ -477,6 +781,44 @@ async function ensureTool(
     detail: lastErr || after.output || 'still not found after installing',
     ...(manual ? { fix: manual } : {}),
   };
+}
+
+/**
+ * The owner's command for the system packages of a tool, for the first package manager found here (`sudo` where that
+ * manager needs root). Shown only; never run.
+ */
+export function ownerCommand(
+  recipes: Partial<Record<string, Step[]>>,
+  detected: DetectedManager[],
+): string | undefined {
+  for (const m of detected) {
+    const steps = recipes[m.id];
+    if (!steps?.length) continue;
+    return steps
+      .map((s) => `${m.needsRoot ? 'sudo ' : ''}${s.cmd === m.cmd ? m.path : s.cmd} ${s.args.join(' ')}`)
+      .join(' && ');
+  }
+  return undefined;
+}
+
+/** A tool only a system package provides: `failed`, with the command the machine owner can run. */
+function systemDependency(
+  base: { stack: string; tool: string },
+  recipes: Partial<Record<string, Step[]>>,
+  detected: DetectedManager[],
+  platform: Platform,
+  manual: string | undefined,
+): ToolReport {
+  const cmd = ownerCommand(recipes, detected);
+  const hasPackages = Object.keys(recipes).some((k) => k !== 'any');
+  const fix = cmd
+    ? `Ask the machine owner to run: ${cmd}${manual ? ` (or: ${manual})` : ''}`
+    : manual
+      ? detected.length || !hasPackages
+        ? manual
+        : [manual, noManagerAdvice(platform)].join(' Or: ')
+      : noManagerAdvice(platform);
+  return { ...base, status: 'failed', detail: SYSTEM_DEPENDENCY, fix: fix.slice(0, 1200) };
 }
 
 export type { Check };

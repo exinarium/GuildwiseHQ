@@ -2,6 +2,7 @@ import {
   DESK_SUBKIND,
   type DeskItemDto,
   isPhaseDeskSubkind,
+  localCommandOk,
   NEEDS_SPLIT_DESK_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
@@ -23,6 +24,7 @@ import { ApiError } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useOverrideBudget } from '../api/queries/costs.ts';
 import { useAnswerDeskItem, useDesk, useDismissDeskItem, useResolveDeskItem } from '../api/queries/desk.ts';
+import { useResolveDevOpsApproval } from '../api/queries/devops.ts';
 import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
 import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
@@ -35,6 +37,7 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
+import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
@@ -42,6 +45,7 @@ import { EscalationTrail } from '../components/EscalationTrail.tsx';
 import { AgentAvatar, UserAvatar } from '../components/Face.tsx';
 import { isJourneyDeskSubkind, JourneyDeskItem } from '../components/JourneyDeskItem.tsx';
 import { LedgerForm } from '../components/LedgerForm.tsx';
+import { LocalCommand } from '../components/LocalCommand.tsx';
 import { MappingForm } from '../components/MappingForm.tsx';
 import { NeedsSplitSummary } from '../components/NeedsSplitPanel.tsx';
 import { OutboundApproval } from '../components/OutboundApproval.tsx';
@@ -82,6 +86,7 @@ import {
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 
@@ -518,7 +523,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         </p>
       )}
       <h2 className="mt-3 text-lg font-semibold whitespace-pre-wrap text-fg">{item.title}</h2>
-      {item.body && item.kind !== 'rating' && (
+      {item.body && item.kind !== 'rating' && !localStepBlock(item) && (
         <p className="mt-1.5 text-base whitespace-pre-wrap text-muted">{item.body}</p>
       )}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
@@ -562,6 +567,23 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         item.subkind === DESK_SUBKIND.mcpNeedsSignIn ||
         item.subkind === 'claude_account_login' ||
         item.subkind === 'provider_account_login') && <SignInFromWeb item={item} />}
+      {item.kind === 'approval' &&
+        item.subkind === 'devops' &&
+        typeof item.data?.devopsSwitch === 'string' && (
+          <DevopsSwitchBlock data={item.data as Record<string, unknown>} />
+        )}
+      {item.subkind === DESK_SUBKIND.repoEmpty && item.data && (
+        <EmptyRepoBlock data={item.data as Record<string, unknown>} />
+      )}
+      {item.subkind === DESK_SUBKIND.workstationLocalStep && typeof item.data?.command === 'string' && (
+        <div className="mt-3" data-testid="desk-local-step">
+          <LocalCommand
+            command={item.data.command}
+            kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
+            testId="desk-local-command"
+          />
+        </div>
+      )}
       {item.kind === 'rating' && item.interest && (
         <p className="mt-1 text-sm text-muted">
           From the interest{' '}
@@ -636,7 +658,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         <SizeExceptionDeskItem item={item} />
       ) : item.kind === 'approval' && item.subkind === 'outbound' ? (
         <OutboundApproval item={item} />
-      ) : item.kind === 'approval' && item.subkind === 'ship_release' ? (
+      ) : isShipReleaseItem(item) ? (
         <ShipReleaseItem item={item} />
       ) : item.subkind === WORKING_BRANCH_SUBKIND ? (
         <WorkingBranchQuestion item={item} />
@@ -702,10 +724,44 @@ function SignInFromWeb({ item }: { item: DeskItemDto }) {
   );
 }
 
+/**
+ * gate-fixes-5 (R7): what Dismiss says. On a step waiting on a workstation it only closes the notice: the step (and a held
+ * request) keeps waiting there, nobody is told anything, and a held one is refused only by the local deny command.
+ */
+export function dismissText(item: DeskItemDto): {
+  title: string;
+  description: string;
+  denyCommand: string | null;
+} {
+  if (item.subkind !== DESK_SUBKIND.workstationLocalStep)
+    return {
+      title: 'Dismiss without answering?',
+      description: 'The item closes and the asker is told you declined. You cannot undo this.',
+      denyCommand: null,
+    };
+  const ws =
+    typeof item.data?.workstationName === 'string' && item.data.workstationName
+      ? item.data.workstationName
+      : 'the workstation';
+  const deny = typeof item.data?.denyCommand === 'string' ? item.data.denyCommand : null;
+  return deny
+    ? {
+        title: 'Close this notice?',
+        description: `This only closes the notice. The request keeps waiting on ${ws}; nobody is told you declined. To refuse it, run this on that computer:`,
+        denyCommand: deny,
+      }
+    : {
+        title: 'Close this notice?',
+        description: `This only closes the notice. The step still waits on ${ws}, and the notice can come back while it does.`,
+        denyCommand: null,
+      };
+}
+
 function DismissButton({ item }: { item: DeskItemDto }) {
   const dismiss = useDismissDeskItem();
   const toast = useToast();
   const [ask, setAsk] = useState(false);
+  const text = dismissText(item);
   return (
     <>
       {/* A phone has no hover to hint at a bare text button: Dismiss gets an outline there. */}
@@ -715,8 +771,8 @@ function DismissButton({ item }: { item: DeskItemDto }) {
       <ConfirmDialog
         open={ask}
         onOpenChange={setAsk}
-        title="Dismiss without answering?"
-        description="The item closes and the asker is told you declined. You cannot undo this."
+        title={text.title}
+        description={text.description}
         confirmLabel="Dismiss"
         cancelLabel="Keep"
         pending={dismiss.isPending}
@@ -732,7 +788,16 @@ function DismissButton({ item }: { item: DeskItemDto }) {
             },
           })
         }
-      />
+      >
+        {text.denyCommand ? (
+          <LocalCommand
+            command={text.denyCommand}
+            kind="held"
+            sentence="Paste this on that computer to refuse the request; the server is then told it will not run."
+            testId="desk-dismiss-deny"
+          />
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }
@@ -1069,15 +1134,18 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                   ? 'Decline'
                   : 'Reject'}
             </Button>
-            <Button
-              variant="primary"
-              className="max-sm:order-first max-sm:col-span-2"
-              loading={resolve.isPending}
-              data-testid="desk-approve"
-              onClick={() => (mobile ? setConfirmApprove(true) : approve())}
-            >
-              {approveLabel}
-            </Button>
+            {/* gate-fixes-3 (d): a DevOps switch item answers with its own Allow once / Always allow, never a plain Approve */}
+            {devopsAllowShown(item) ? null : (
+              <Button
+                variant="primary"
+                className="max-sm:order-first max-sm:col-span-2"
+                loading={resolve.isPending}
+                data-testid="desk-approve"
+                onClick={() => (mobile ? setConfirmApprove(true) : approve())}
+              >
+                {approveLabel}
+              </Button>
+            )}
           </>
         ) : item.subkind === 'budget_paused' && item.budgetProject ? (
           <BudgetActions item={item} />
@@ -1163,5 +1231,114 @@ export function AgentAnsweredBy({ item }: { item: DeskItemDto }) {
       <Badge tone={item.answeredByAgentRole === 'ceo' ? 'violet' : 'neutral'}>{label}</Badge>
       <span>(without reaching the desk)</span>
     </span>
+  );
+}
+
+/**
+ * gate-fixes-3 (d): does `DevopsSwitchBlock` show its Allow once / Always allow buttons for this item (then the plain
+ * Approve is hidden: approving the request without the switch data opened nothing the box needed)?
+ */
+export function devopsAllowShown(item: Pick<DeskItemDto, 'kind' | 'subkind' | 'data'>): boolean {
+  const d = item.data as Record<string, unknown> | undefined;
+  return (
+    item.kind === 'approval' &&
+    item.subkind === 'devops' &&
+    typeof d?.devopsSwitch === 'string' &&
+    typeof d.requestId === 'string' &&
+    typeof d.exactCommand === 'string'
+  );
+}
+
+/** A step waiting on the workstation shows its sentence and command in the copy box, so its text body is not repeated. */
+/**
+ * UAT 1.10.0 finding 3: a DevOps request that waits for a switch of the workstation. The text names the switch; this adds
+ * the one-click way to the switch and, for Install, the copy-paste command for the computer itself.
+ */
+export function DevopsSwitchBlock({ data }: { data: Record<string, unknown> }) {
+  const label = typeof data.switchLabel === 'string' ? data.switchLabel : 'the switch';
+  const name =
+    typeof data.workstationName === 'string' && data.workstationName
+      ? data.workstationName
+      : 'the workstation';
+  const command = typeof data.command === 'string' && localCommandOk(data.command) ? data.command : null;
+  // runner-authority-fixes T10: the guard refused this exact command; allow it once, or always (the switch goes on)
+  const requestId = typeof data.requestId === 'string' ? data.requestId : null;
+  const exact = typeof data.exactCommand === 'string' ? data.exactCommand : null;
+  const always = data.allowAlways === true;
+  // gate-fixes-1 F3: where only the switch helps (a boxed request's Docker), no "Allow once"; the one button turns it on
+  const once = data.allowOnce !== false;
+  const switchOnly = !once && data.devopsSwitch === 'allowDocker';
+  const resolve = useResolveDevOpsApproval();
+  const [error, setError] = useState<string | null>(null);
+  const allow = (scope: 'once' | 'always') => {
+    if (!requestId) return;
+    setError(null);
+    resolve.mutate(
+      { id: requestId, resolution: 'approved', scope },
+      { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+    );
+  };
+  return (
+    <div className="mt-3 flex flex-col gap-2" data-testid="desk-devops-switch">
+      {requestId && exact && (
+        <div className="flex flex-col gap-2" data-testid="desk-devops-allow">
+          <code className="whitespace-pre-wrap break-all text-xs" data-testid="desk-devops-allow-command">
+            {exact}
+          </code>
+          <div className="flex flex-wrap gap-2">
+            {once ? (
+              <Button
+                onClick={() => allow('once')}
+                disabled={resolve.isPending}
+                data-testid="desk-devops-allow-once"
+              >
+                Allow once
+              </Button>
+            ) : null}
+            {always || switchOnly ? (
+              <Button
+                onClick={() => allow('always')}
+                disabled={resolve.isPending}
+                data-testid="desk-devops-allow-always"
+              >
+                {switchOnly ? 'Turn on Docker' : 'Always allow'}
+              </Button>
+            ) : null}
+          </div>
+          {typeof data.alwaysPath === 'string' && always && (
+            <p className="text-xs text-muted" data-testid="desk-devops-allow-path">
+              Always allow adds {data.alwaysPath} for {name}.
+            </p>
+          )}
+          {error && (
+            <p className="text-sm text-danger" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+      <Link
+        to={
+          typeof data.workstationId === 'string'
+            ? `/workstations?open=${data.workstationId}`
+            : '/workstations'
+        }
+        className="text-brand-text underline"
+        data-testid="desk-devops-switch-link"
+      >
+        Turn on “{label}” for {name}
+      </Link>
+      {command && (
+        <LocalCommand command={command} kind="devops.install" testId="desk-devops-switch-command" />
+      )}
+    </div>
+  );
+}
+
+function localStepBlock(item: { subkind?: string | null; data?: { command?: string } | null }): boolean {
+  return (
+    item.subkind === DESK_SUBKIND.workstationLocalStep &&
+    typeof item.data?.command === 'string' &&
+    localCommandOk(item.data.command)
   );
 }

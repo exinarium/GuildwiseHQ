@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
-import { type AgentPermissions, testServiceDomain } from '@aom/shared';
-import { protectedGitPaths } from '../git/harden.ts';
+import { type AgentPermissions, TEST_SERVICE_HOSTS, testServiceDomain } from '@aom/shared';
+import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
+import { commonDirFence, gitWriteScope, protectedGitPaths, refFence } from '../git/harden.ts';
 import {
   TEST_SERVICE_ROLES,
   TEST_SERVICES_SETTING,
+  type TestServiceDecision,
   type TestServicesSeen,
 } from '../sandbox/test-services.ts';
 import {
@@ -77,6 +79,12 @@ export interface ClaudePolicyContext {
   aomReadPaths: string[];
   /** Unix socket of the runner's IPC server (the `aom` CLI talks over it: the sandbox has no loopback route out). */
   ipcSocket?: string;
+  /**
+   * The runner's loopback IPC endpoint (`AOM_IPC_URL`, `http://127.0.0.1:<port>`). Its exact `host:port` is the one
+   * network entry every sandboxed session gets: with the credential scrub on, Claude Code runs `aom` inside the sandbox,
+   * where Unix sockets are refused, and the sandbox's proxy is the only way out (see `ipcDomains`).
+   */
+  ipcUrl?: string;
   /** The real home directory of the runner's OS user (agents run with a private HOME). */
   realHome: string;
   mode: SandboxMode;
@@ -116,6 +124,17 @@ export interface ClaudePolicyContext {
    * role's `rm` deny patterns are left out of the DevOps settings: the guard judges deletes.
    */
   guardHookCommand?: string;
+  /**
+   * runner-authority-fixes T2: the local authority's folder (`~/.config/aom-runner`: policy.json, its key, held items,
+   * paired browsers). No agent tool reads or writes it (the DevOps engineer's included), and sandboxed shells cannot see it.
+   */
+  policyDir?: string;
+  /**
+   * runner-authority-fixes T10: the DevOps engineer's Edit and Write tools are scoped to its scratch, tmp and home plus
+   * these folders (the OS temp folders, the allowed paths, and with installs on the toolchain folders). Absent (release
+   * prep, unit tests without access): the tools stay unscoped as before.
+   */
+  devopsWriteRoots?: string[];
 }
 
 /** A read-only vault clone of which only the root, everything outside `projects/` and `keep` are readable. */
@@ -194,8 +213,13 @@ export interface SandboxProfile {
   readOnlyWorktree: boolean;
   /** macOS: keeps `allowLocalBinding` (`DARWIN_LOCAL_BINDING_ROLES` / browser roles). Ignored on Linux. Default false. */
   darwinLocalBinding?: boolean;
-  /** No network for the shell at all (a reviewer reads a local checkout and needs no host): `allowedDomains` is empty. */
+  /** No network for the shell at all (a reviewer reads a local checkout and needs no host): `allowedDomains` holds only the runner's IPC endpoint (`ipcDomains`). */
   offline?: boolean;
+  /**
+   * gate-fixes-1 F1b: the role may move its own card branch (the builder): its worktree's own `HEAD` stays writable. Every
+   * other role gets that `HEAD` read-only too. The main clone's `HEAD` is read-only for every role in a linked worktree.
+   */
+  movesBranch?: boolean;
 }
 
 /** Hosts a shell may reach: package registries and source hosts, enough to install dependencies. */
@@ -223,23 +247,8 @@ export const REGISTRY_DOMAINS = [
   'objects.githubusercontent.com',
 ];
 
-/** Credential stores in the real home that no agent has any business reading. */
-export const HOME_SECRETS = [
-  '.ssh',
-  '.aws',
-  '.azure',
-  '.gnupg',
-  '.kube',
-  '.docker',
-  '.netrc',
-  '.npmrc',
-  '.pypirc',
-  '.git-credentials',
-  '.config/gh',
-  '.config/gcloud',
-  '.claude',
-  '.claude.json',
-];
+/** Credential stores in the real home that no agent has any business reading (devops/home-secrets.ts). */
+export const HOME_SECRETS: readonly string[] = HOME_SECRET_ENTRIES;
 
 /**
  * Browsers (Playwright/Chromium) need `socket(AF_UNIX)`, which the Linux sandbox's seccomp filter blocks entirely
@@ -252,10 +261,46 @@ export const BROWSER_MASKED = [
   '/run/docker.sock',
   '/run/containerd',
   '/run/podman',
+  // container runtimes and sockets that are not the sandboxed process's own (owner standing order: zero known gaps)
+  '/run/docker',
+  '/run/docker-svc', // a shared daemon of a service user (deps-without-sudo `docker-svc`)
+  '/run/crio',
+  '/run/buildkit',
+  '/run/k3s',
+  '/run/libpod',
+  '/run/lxd',
+  '/run/incus',
+  '/run/user', // every user's runtime dir: rootless Docker/Podman sockets, session buses, agents (the own one too)
   '/run/WSL', // WSL2 interop: launches Windows binaries
   '/run/dbus', // system bus
   '/run/systemd',
 ];
+
+/** Names under /run that belong to a container runtime (any `docker*`, `containerd*`, `podman*`, ...). */
+const CONTAINER_RUN =
+  /^(docker|containerd|podman|crio|cri-|buildkit|k3s|k0s|libpod|lxd|incus|nerdctl|rootless)/i;
+
+/**
+ * The container sockets and runtime dirs present on this machine: `BROWSER_MASKED`, every container-looking entry of `/run`
+ * (and `/var/run`), and the real target of each that is a symlink (`/run/docker.sock -> /run/docker-svc/docker.sock`),
+ * since a mask on a symlink does not cover what it points at.
+ */
+export function containerRuntimeMasks(runDirs: string[] = ['/run', '/var/run']): string[] {
+  const out = new Set<string>(BROWSER_MASKED);
+  for (const d of runDirs) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(d);
+    } catch {}
+    for (const n of names) if (CONTAINER_RUN.test(n)) out.add(join(d, n));
+  }
+  for (const p of [...out]) {
+    try {
+      if (lstatSync(p).isSymbolicLink()) out.add(realpathSync(p));
+    } catch {}
+  }
+  return [...out];
+}
 
 /** `/run/user/<uid>` (session bus, keyrings, ssh/gpg agent sockets) and ssh-agent directories in `/tmp`. */
 export function browserMask(ctx: Pick<ClaudePolicyContext, 'uid' | 'tmpEntries'>): string[] {
@@ -269,7 +314,7 @@ export function browserMask(ctx: Pick<ClaudePolicyContext, 'uid' | 'tmpEntries'>
     }
   }
   return [
-    ...BROWSER_MASKED,
+    ...containerRuntimeMasks(),
     ...(uid !== undefined ? [`/run/user/${uid}`] : []),
     // ssh-agent: /tmp/ssh-XXXXXX/agent.<pid>; gpg-agent and keyring sockets may sit directly in /tmp too
     ...tmpNames.filter((n) => /^(ssh-|keyring-|gpg-|\.?dbus-)/.test(n)).map((n) => join('/tmp', n)),
@@ -289,6 +334,12 @@ export const RUNNER_PRIVATE = [
   'secrets',
   'keys',
   'session-env',
+  // runner-authority-fixes: toolchains the DevOps engineer registered, and the runner's card branch and conflict records
+  'toolchains.json',
+  'card-branches.json',
+  'conflicts.json',
+  // quiet-approvals R2: the exact DevOps jobs approved on this computer
+  'approved-requests.json',
 ];
 
 /**
@@ -345,6 +396,56 @@ const ALWAYS_DENIED = [
  * keep every other path read-only), so this can only move their own branch. Other roles keep the deny.
  */
 export const BRANCH_MOVING_DENIED = ['Bash(git rebase:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)'];
+
+/** gate-fixes-1 F1b: the git verbs every Claude role is denied in all their written forms (push, reset --hard, stash). */
+export const GIT_ALWAYS_VERBS = [
+  'push',
+  'reset --hard',
+  'stash drop',
+  'stash pop',
+  'stash clear',
+  // gate-fixes-2 S7: no ref surgery and no packing (the fence binds the loose ref files)
+  'update-ref',
+  'pack-refs',
+] as const;
+/** gate-fixes-1 F1b: the branch-moving verbs, denied in all their forms to every role but the builder and the inner box. */
+export const GIT_BRANCH_VERBS = ['checkout', 'switch', 'rebase', 'symbolic-ref'] as const;
+
+/**
+ * gate-fixes-1 F1b: the wildcard deny forms of git verbs (Claude Code rules only; the bare constants above stay as they are
+ * for Codex and the denied-shell list). `Bash(git push:*)` is a prefix rule, so a global option (`git -C d push`,
+ * `git --git-dir=d push`), an environment assignment (`GIT_DIR=d git push`), an absolute path (`/usr/bin/git push`), an
+ * alias (`git -c alias.p=push p`, a persistent alias or include) or the exec-path binary (`git-push`) slips past it. These
+ * forms close the ones a rule can name; wrappers, `bash -c` and scripts cannot be listed: the OS fence (read-only HEAD
+ * files, no credentials) is the protection. Over-match is accepted (`git -C d commit -m "push"` is refused).
+ */
+export function gitDenyForms(verbs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const v of verbs) {
+    out.push(
+      `Bash(git -* ${v})`,
+      `Bash(git -* ${v} *)`,
+      `Bash(*=* git ${v})`,
+      `Bash(*=* git ${v} *)`,
+      `Bash(*=* git -* ${v} *)`,
+      `Bash(*/git ${v})`,
+      `Bash(*/git ${v} *)`,
+      `Bash(*/git -* ${v} *)`,
+      `Bash(*git-${v}*)`,
+    );
+    // `git symbolic-ref` has no bare constant: its read form is over-matched too (`git branch --show-current` reads it)
+    if (v === 'symbolic-ref') out.push('Bash(git symbolic-ref:*)');
+  }
+  out.push(
+    'Bash(git -*alias.*)',
+    'Bash(git *config *alias.*)',
+    'Bash(git *config *include*)',
+    'Bash(*GIT_CONFIG_KEY*)',
+    'Bash(*GIT_CONFIG_PARAMETERS*)',
+    'Bash(*GIT_CONFIG_GLOBAL=*)',
+  );
+  return [...new Set(out)];
+}
 
 /** `git push*` -> `Bash(git push:*)`, `rm -rf /*` -> `Bash(rm -rf /*)`. */
 export function shellDeny(pattern: string): string {
@@ -439,6 +540,7 @@ function sandboxBlock(
     ...(ctx.otherAgentTmps ?? []),
     ...HOME_SECRETS.map((p) => join(ctx.realHome, p)),
     ...(ctx.accountDirs ?? []),
+    ...(ctx.policyDir ? [ctx.policyDir] : []),
     ...(profile.browser ? browserMask(ctx) : []),
   ];
   const readDirs = ctx.readDirs ?? [];
@@ -467,7 +569,8 @@ function sandboxBlock(
         agentHome,
         scratch,
         tmp,
-        ...ctx.gitDirs,
+        // gate-fixes-2 B1: only this worktree's admin dir, objects, refs and logs, and only for a role that may commit
+        ...(profile.readOnlyWorktree ? [] : gitWriteScope(ctx.cwd, ctx.gitDirs)),
         ...(ctx.sharedCacheDir ? [ctx.sharedCacheDir] : []),
         ...(ctx.dotnetShmDir ? [ctx.dotnetShmDir] : []),
         ...(ctx.pnpmLockDirs ?? []),
@@ -476,12 +579,20 @@ function sandboxBlock(
       // vault, or the runner's private state
       denyWrite: [
         ...ctx.gitDirs.flatMap((g) => [join(g, 'hooks'), join(g, 'config')]),
-        // the other cards' worktree admin dirs (index, HEAD, logs, pointers): only this card's own stays writable
-        ...otherWorktreeAdmins(ctx),
+        // the other cards' worktree admin dirs: NOT listed (gate-fixes-6 Rework 1). Claude Code (2.1.332) keeps
+        // `<common>/worktrees` read-only apart from this card's own admin dir by itself (real-sandbox test
+        // gate-fixes-6-git-common-real), and a listed one that another card's cleanup removed during the session made
+        // every Bash call fail ("bwrap: Can't create file at .../worktrees/<card>: Read-only file system").
         // the pointers and the configuration git reads when the runner (or the owner) next runs it in this worktree: the
         // `.git` file and the worktree's admin entries `commondir`, `gitdir`, `config`, `config.worktree`, `hooks`
         // (security review, finding 9)
         ...protectedGitPaths(ctx.cwd),
+        // gate-fixes-1 F1b (the OS fence behind the git deny rules): the HEAD files a branch switch writes
+        ...headFence(ctx.cwd, profile.movesBranch === true),
+        // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches
+        ...(ctx.gitDirs.length ? refFence(ctx.cwd) : []),
+        // gate-fixes-6 R5: every other top-level entry of the shared git dir (Claude Code makes all of it writable)
+        ...commonDirFence(ctx.cwd, ctx.gitDirs, !profile.readOnlyWorktree),
         ...ctx.addDirs,
         ...readDirs,
         ...runnerPrivate,
@@ -503,8 +614,9 @@ function sandboxBlock(
       ],
     },
     // On Linux the sandbox blocks creating any Unix socket (seccomp cannot filter by path), so the `aom` CLI cannot
-    // reach the runner's IPC socket from inside it: it runs outside the sandbox, like git does for hooks. It only
-    // talks to the runner with the shift's token and writes nothing itself.
+    // reach the runner's IPC socket from inside it. Without the credential scrub it runs outside the sandbox through this
+    // list; WITH the scrub (the 1.10.0 default) Claude Code 2.1.330 sandboxes every Bash call and ignores the list, and
+    // `aom` reaches the loopback endpoint through the sandbox's proxy instead (`ipcDomains` in `network.allowedDomains`).
     // Patterns use Bash(...) rule syntax: a bare word matches only the command with no arguments, so `aom *` is
     // needed for `aom handoff ...`; the shim's absolute path is covered too.
     excludedCommands: aomExcluded(ctx.aomReadPaths),
@@ -512,8 +624,8 @@ function sandboxBlock(
       // Bash only: WebFetch/WebSearch are governed by the permission rules ('web' tool), not by this list.
       allowedDomains:
         shell && !profile.offline
-          ? [...REGISTRY_DOMAINS, ...(ctx.extraAllowedDomains ?? []), ...testDomains]
-          : [],
+          ? [...REGISTRY_DOMAINS, ...(ctx.extraAllowedDomains ?? []), ...testDomains, ...ipcDomains(ctx)]
+          : ipcDomains(ctx),
       strictAllowlist: true,
       allowUnixSockets: ctx.ipcSocket ? [ctx.ipcSocket] : [],
       ...(profile.browser ? { allowAllUnixSockets: true as const } : {}),
@@ -577,28 +689,47 @@ export function splitOwnRepository(
   return { readDirs: readDirs.filter((d) => !own(d)), ownRepoDirs: readDirs.filter(own) };
 }
 
-/** `<common>/worktrees/<other>` of every other linked worktree: the shift may write only its own admin dir. */
-function otherWorktreeAdmins(ctx: Pick<ClaudePolicyContext, 'cwd' | 'gitDirs'>): string[] {
-  const admin = gitAdminDirOf(ctx.cwd);
-  if (!admin) return [];
-  return ctx.gitDirs.flatMap((g) => {
-    const wt = join(g, 'worktrees');
-    return inside(admin, wt) && admin !== wt ? denyAround(wt, admin) : [];
-  });
+/**
+ * gate-fixes-1 F1b: the HEAD files of a linked worktree that a branch switch writes, for `denyWrite`. `<common>/HEAD` (the
+ * main clone's checkout, which a linked worktree never writes) for every role; `<admin>/HEAD` (this card's own checkout)
+ * also, unless the role moves its own branch. Commits, amends, stash, fast-forward merges and `reset --soft` still work
+ * with both read-only (probe P1): they write the branch ref, never HEAD. Not a linked worktree: nothing.
+ */
+export function headFence(cwd: string, movesBranch: boolean): string[] {
+  const admin = gitAdminDirOf(cwd);
+  if (!admin || !/[\\/]worktrees[\\/][^\\/]+$/.test(admin)) return [];
+  const common = resolve(admin, '..', '..');
+  return [join(common, 'HEAD'), ...(movesBranch ? [] : [join(admin, 'HEAD')])];
 }
 
 /**
- * Diagnostic only: `denyWrite` entries that are a strict ancestor of an `allowWrite` entry or of the working folder.
+ * Diagnostic only: `denyWrite` entries that are a strict ancestor of an `allowWrite` entry or of the working folder, or
+ * equal to an `allowWrite` entry.
  * Claude Code binds those after the allows, so they hide the writable path (GWP-86). Never used to drop denies.
  */
 export function shadowedWrites(fs: { allowWrite: string[]; denyWrite: string[] }, cwd: string): string[] {
   const targets = [...fs.allowWrite, cwd];
-  return fs.denyWrite.filter((d) =>
-    targets.some((t) => resolve(t) !== resolve(d) && inside(resolve(t), resolve(d))),
+  return fs.denyWrite.filter(
+    (d) =>
+      targets.some((t) => resolve(t) !== resolve(d) && inside(resolve(t), resolve(d))) ||
+      // gate-fixes-1 F4: a deny EQUAL to an allow hides it just the same (deny is bound last); the working folder of a
+      // read-only role is denied on purpose, so only the allow entries count here
+      fs.allowWrite.some((a) => resolve(a) === resolve(d)),
   );
 }
 
 /** `aom`, `aom *` and the same for the shim's absolute path in the runner's bin dir. */
+/**
+ * The runner's own IPC endpoint as a sandbox network entry (`127.0.0.1:<port>`), or nothing. Only an `http://` URL on a
+ * loopback literal with an explicit port qualifies, so no other value can ever widen the allowlist. The endpoint takes
+ * nothing but a live shift token; it is the same runner the allowed Unix socket leads to.
+ */
+export function ipcDomains(ctx: Pick<ClaudePolicyContext, 'ipcUrl'>): string[] {
+  const m = /^http:\/\/(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})\/?$/.exec(ctx.ipcUrl ?? '');
+  if (!m || Number(m[2]) > 65535) return [];
+  return [`${m[1]}:${m[2]}`];
+}
+
 export function aomExcluded(aomReadPaths: string[]): string[] {
   const out = ['aom', 'aom *'];
   const bin = aomReadPaths[0];
@@ -771,12 +902,25 @@ export function scanSandboxBlock(
     ]),
   ];
   base.network = {
-    allowedDomains: [],
+    allowedDomains: ipcDomains(ctx),
     strictAllowlist: true,
     allowUnixSockets: ctx.ipcSocket ? [ctx.ipcSocket] : [],
     allowLocalBinding: false,
   };
   return base;
+}
+
+/** T2: every tool rule that keeps an agent out of the local authority's folder. */
+export function policyDirDenies(dir: string): string[] {
+  const abs = ruleAbs(dir);
+  return [
+    `Read(${abs})`,
+    `Read(${abs}/**)`,
+    `Edit(${abs})`,
+    `Edit(${abs}/**)`,
+    `Write(${abs})`,
+    `Write(${abs}/**)`,
+  ];
 }
 
 function buildDevopsSettings(
@@ -802,6 +946,10 @@ function buildDevopsSettings(
     ...claudeLogin.flatMap((a) => [`Read(${a}/**)`, `Read(${a})`]),
     `Edit(${ruleAbs(paths.configDir)}/**)`,
     ...ctx.addDirs.map((d) => `Edit(${ruleAbs(d)}/**)`),
+    // uat-runner-fixes-3 finding 2: the card worktrees are never the DevOps engineer's to edit, whatever it is asked
+    `Edit(${ruleAbs(join(ctx.runnerRoot, 'worktrees'))}/**)`,
+    // T2: the local approval settings are never the DevOps engineer's to read or change (its shell: the guard's policyFence)
+    ...(ctx.policyDir ? policyDirDenies(ctx.policyDir) : []),
   ];
   return {
     permissions: {
@@ -815,7 +963,13 @@ function buildDevopsSettings(
         // names. The denies below still win over it.
         ...(ctx.readOnlyScan
           ? [`Edit(${ruleAbs(paths.scratch)}/**)`, `Write(${ruleAbs(paths.scratch)}/**)`]
-          : ['Edit', 'Write', 'NotebookEdit']),
+          : ctx.devopsWriteRoots
+            ? [paths.scratch, paths.tmp, paths.home, ...ctx.devopsWriteRoots].flatMap((d) => [
+                `Edit(${ruleAbs(d)}/**)`,
+                `Write(${ruleAbs(d)}/**)`,
+                `NotebookEdit(${ruleAbs(d)}/**)`,
+              ])
+            : ['Edit', 'Write', 'NotebookEdit']),
         // a read-only scan has no web: nothing to send a secret to
         ...(ctx.readOnlyScan ? [] : ['WebFetch', 'WebSearch']),
         ...DEPLOY_ASK_ALLOW,
@@ -862,9 +1016,13 @@ export function buildShiftSettings(
   if (roleKey === 'ceo') return buildCeoSettings(ctx, paths);
   const tools = new Set(p.allowedTools);
   const allow: string[] = [];
+  // gate-fixes-1 F1b: the inner DevOps box creates the `conflict/*` branch in its scratch clone (its only writable
+  // repository; the runner reads it through upload-pack), so it moves branches like the builder
+  const movesBranch = roleKey === 'builder' || roleKey === 'devops-box';
   const deny: string[] = [
     ...ALWAYS_DENIED,
-    ...(roleKey === 'builder' ? [] : BRANCH_MOVING_DENIED),
+    ...(movesBranch ? [] : BRANCH_MOVING_DENIED),
+    ...gitDenyForms(movesBranch ? GIT_ALWAYS_VERBS : [...GIT_ALWAYS_VERBS, ...GIT_BRANCH_VERBS]),
     ...p.deniedShellPatterns.map(shellDeny),
   ];
   for (const tool of p.allowedTools) {
@@ -923,12 +1081,130 @@ export function buildShiftSettings(
       browser: runsBrowsers(p, roleKey),
       readOnlyWorktree: isReadOnlyWorktreeRole(p),
       darwinLocalBinding: keepsLocalBindingOnDarwin(p, roleKey),
+      movesBranch,
       ...profileExtra,
     },
     testDomains,
   );
   if (sb) out.sandbox = sb;
   return out;
+}
+
+/**
+ * quiet-approvals R1 [B2]: the DevOps engineer INSIDE the box. The builder branch of `buildShiftSettings` (never
+ * `buildDevopsSettings`) with fixed tools `read`, `edit`, `shell` and no `web`, whatever the role grants: Edit and Write in
+ * the request folder (cwd) and scratch only; Read blocked outside the working dirs plus `commonDenies` and the T2
+ * policy-dir deny; the project's clones read-only (`readDirs`); WebFetch and WebSearch denied; builder network plus the
+ * IPC port; the container sockets masked. The OS sandbox is `required` (fail closed): the adapter refuses to start when
+ * it is not enforced.
+ */
+export function buildDevopsBoxSettings(
+  p: AgentPermissions,
+  ctx: ClaudePolicyContext,
+  paths: { home: string; configDir: string; scratch: string; tmp: string },
+): ClaudeSettings {
+  const fixed: AgentPermissions = {
+    ...p,
+    allowedTools: ['read', 'edit', 'shell'],
+    writableGlobs: null,
+    browser: false,
+    readOrgRepos: false,
+  };
+  const s = buildShiftSettings(
+    fixed,
+    { ...ctx, mode: 'required', testServiceDomains: [] },
+    paths,
+    'devops-box',
+  );
+  s.permissions.deny = [
+    ...new Set([
+      ...s.permissions.deny,
+      'WebFetch',
+      'WebSearch',
+      'NotebookEdit',
+      'mcp__*',
+      ...SESSION_TOOLS_DENIED,
+      ...(ctx.policyDir ? policyDirDenies(ctx.policyDir) : []),
+      // the user's own Claude login and accounts: never readable from the box
+      ...['.claude', '.claude.json'].flatMap((f) => {
+        const a = ruleAbs(join(ctx.realHome, f));
+        return [`Read(${a}/**)`, `Read(${a})`];
+      }),
+    ]),
+  ];
+  // devops-box-access: the toolchain folders its own sandbox lets it read (`allowRead`) are readable by Claude's checked shell
+  // commands and file tools too (a bare `Read` allow does not count for a path outside the working directories). Never an
+  // added directory here: Claude Code opens an added directory whole to its own sandbox.
+  s.permissions.allow = [
+    ...new Set([
+      ...s.permissions.allow,
+      ...(ctx.toolchainReadPaths ?? []).flatMap((t) => [`Read(${ruleAbs(t)})`, `Read(${ruleAbs(t)}/**)`]),
+    ]),
+  ];
+  if (s.sandbox) {
+    s.sandbox.failIfUnavailable = true;
+    s.sandbox.allowUnsandboxedCommands = false;
+    s.sandbox.filesystem.denyRead = [
+      ...new Set([
+        ...s.sandbox.filesystem.denyRead,
+        ...containerRuntimeMasks(),
+        ...(ctx.uid !== undefined || process.getuid ? [`/run/user/${ctx.uid ?? process.getuid?.()}`] : []),
+      ]),
+    ];
+  }
+  return s;
+}
+
+/** The host-only settings a runner-built box passes with `--settings` at launch (never in the config dir's settings.json). */
+export interface LaunchSettings {
+  permissions: { blockFileToolReadsOutsideWorkingDirectories: true };
+}
+
+/**
+ * gate-fixes-1 F1: the settings of a session in a box the runner builds (inner or outer). Claude Code's own sandbox is off
+ * (the box is the boundary, never nested). Inner: `blockReadsOutsideWorkingDirectories` also binds shell commands in
+ * Claude Code 2.1.332 and turns every compound `cd <dir> && git ...` into an ask, which `dontAsk` denies; the box already
+ * fences the shell, so only the file tools are fenced, with `blockFileToolReadsOutsideWorkingDirectories`. That key is
+ * read only from `--settings` at launch, so it is returned apart (`launch`). Pure: returns new objects.
+ */
+export function forRunnerBox(
+  s: ClaudeSettings,
+  level: 'inner' | 'outer',
+): { settings: ClaudeSettings; launch?: LaunchSettings } {
+  const { sandbox: _sandbox, ...rest } = s;
+  if (level === 'outer') return { settings: { ...rest } };
+  const { blockReadsOutsideWorkingDirectories: _block, ...permissions } = s.permissions;
+  return {
+    settings: { ...rest, permissions },
+    launch: { permissions: { blockFileToolReadsOutsideWorkingDirectories: true } },
+  };
+}
+
+/**
+ * devops-box-access (blocker 4): a session in a box the runner builds (inner or outer level) gets the folders its box shows as
+ * Claude Code working directories (`boxWorkDirs` in box/launch.ts), so a checked shell command that reads one is not turned into
+ * a denial by `dontAsk`. The box stays the boundary: it shows these folders to every process already. The allows are untouched
+ * (a working directory auto-allows reads only); the read-only folders get `Edit` denies, and the git credentials the outer box
+ * binds for git itself are refused to Claude's own tools. Pure: returns a new settings object.
+ */
+export function withBoxWorkDirs(
+  s: ClaudeSettings,
+  w: { dirs: string[]; readOnly: string[]; credentials: string[] },
+): ClaudeSettings {
+  return {
+    ...s,
+    permissions: {
+      ...s.permissions,
+      additionalDirectories: [...w.dirs],
+      deny: [
+        ...new Set([
+          ...s.permissions.deny,
+          ...w.readOnly.flatMap((p) => [`Edit(${ruleAbs(p)})`, `Edit(${ruleAbs(p)}/**)`]),
+          ...w.credentials.flatMap((c) => [`Read(${ruleAbs(c)})`, `Read(${ruleAbs(c)}/**)`]),
+        ]),
+      ],
+    },
+  };
 }
 
 /**
@@ -989,6 +1265,7 @@ export function buildChatSettings(
   const deny = [
     ...ALWAYS_DENIED,
     ...BRANCH_MOVING_DENIED,
+    ...gitDenyForms([...GIT_ALWAYS_VERBS, ...GIT_BRANCH_VERBS]),
     'WebSearch',
     // A card's worktree is read-only; a bare `Edit` deny would also beat the scratch allow, so it is path-scoped. When the
     // working folder is the agent's own scratch folder (a session turn) there is nothing to deny: it writes the files that
@@ -1017,7 +1294,7 @@ export function buildChatSettings(
     paths.tmp,
   );
   if (sb) {
-    sb.network.allowedDomains = [];
+    sb.network.allowedDomains = ipcDomains(ctx);
     out.sandbox = sb;
   }
   return out;
@@ -1179,6 +1456,8 @@ export function sandboxDoctorLines(
   sb: SandboxState,
   os: NodeJS.Platform,
   testServices?: Record<string, TestServicesSeen>,
+  /** The live view for the handoff check lines (GWP-248): `answering` of the decisions is a fresh probe. */
+  handoff?: { socat: boolean },
 ): Array<{ ok: boolean | 'warn'; name: string; detail: string }> {
   const out: Array<{ ok: boolean | 'warn'; name: string; detail: string }> = [
     {
@@ -1200,6 +1479,57 @@ export function sandboxDoctorLines(
       out.push({ ok: 'warn', name: i === 0 ? 'windows' : '       ', detail: step });
   // Only when the runner reported its services (an old or stopped runner reports none): the lines above stay as they were.
   if (testServices !== undefined) out.push(...testServiceDoctorLines(testServices));
+  if (testServices !== undefined && handoff)
+    out.push(...handoffCheckDoctorLines(testServices, os, handoff.socat));
+  return out;
+}
+
+/**
+ * The `handoff checks` lines of the doctor (GWP-248): per declared loopback test service, whether a builder's handoff unit
+ * runs can reach it (bridged into the check's network namespace) and whether it answers now. `answering` is the doctor's
+ * own live probe. Nothing declared: no lines.
+ */
+export function handoffCheckDoctorLines(
+  seen: Record<string, TestServicesSeen>,
+  os: NodeJS.Platform,
+  socat: boolean,
+): Array<{ ok: boolean | 'warn'; name: string; detail: string }> {
+  const out: Array<{ ok: boolean | 'warn'; name: string; detail: string }> = [];
+  const name = 'handoff checks';
+  const probed = (d: TestServiceDecision): boolean | undefined => (d as { answering?: boolean }).answering;
+  for (const [project, { decisions }] of Object.entries(seen).sort(([a], [b]) => a.localeCompare(b)))
+    for (const d of decisions) {
+      if (!(TEST_SERVICE_HOSTS as readonly string[]).includes(d.host)) continue;
+      const where = `${project} ${d.name} ${testServiceDomain(d)}`;
+      if (os !== 'linux')
+        out.push({
+          ok: 'warn',
+          name,
+          detail: `${where} not bridged: no network namespace for checks on this platform`,
+        });
+      else if (d.state === 'refused' && /runner|sandbox proxy|not valid/.test(d.reason))
+        out.push({ ok: 'warn', name, detail: `${where} not bridged: ${d.reason}` });
+      else if (probed(d) === false)
+        out.push({
+          ok: 'warn',
+          name,
+          detail: `${where} not answering now: handoff unit runs that need it will report an environment problem`,
+        });
+      else if (probed(d) === true)
+        out.push({ ok: true, name, detail: `${where} reachable now (bridged into builder unit test runs)` });
+      else
+        out.push({
+          ok: 'warn',
+          name,
+          detail: `${where} not checked now (bridged into builder unit test runs when declared and answering)`,
+        });
+    }
+  if (out.length && os === 'linux' && !socat)
+    out.push({
+      ok: 'warn',
+      name,
+      detail: 'socat not installed: handoff unit runs cannot reach the test services',
+    });
   return out;
 }
 

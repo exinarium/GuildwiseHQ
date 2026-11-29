@@ -4,6 +4,7 @@ import { Runner, type RunnerOptions } from '../src/runner.ts';
 import { FakeServer, type FakeServerOptions } from './fake-server.ts';
 import { makeShiftStart, type ShiftOptions } from './fixtures.ts';
 import { makeConfig, makeRepo, type TestRepo, tmp, waitUntil } from './helpers.ts';
+import { grantedAuthority } from './test-authority.ts';
 
 export interface Harness {
   server: FakeServer;
@@ -25,7 +26,17 @@ export async function startHarness(
   const server = await FakeServer.start(serverOpts);
   const dataDir = tmp('aom-data-');
   const config = makeConfig(server.url, { repoRoots: [repo.scanRoot] });
-  const runner = new Runner({ config, dataDir, exitGraceMs: 5000, ...runnerOpts });
+  // a workstation set up and granted locally (R18-S); the local-authority tests pass their own `authority`
+  const runner = new Runner({
+    config,
+    dataDir,
+    exitGraceMs: 5000,
+    authority: grantedAuthority(),
+    policyDir: tmp('aom-policy-'),
+    // tool-pin-lib: never the account's real Guildwise tool folder (absent until a test makes it)
+    toolchainsRoot: join(dataDir, 'test-toolchains'),
+    ...runnerOpts,
+  });
   await runner.start();
   await waitUntil(() => server.helloCount > 0 && runner.client.isReady, 10_000, 'runner welcome');
   return {
@@ -55,3 +66,14 @@ export const worktreeOf = (h: Harness, key = 'TOY', ref = 'TOY-1'): string => {
   const dir = existsSync(root) ? readdirSync(root).find((d) => d.startsWith(`${key}-`)) : undefined;
   return join(root, dir ?? key, ref);
 };
+
+/**
+ * quiet-approvals: the runtime has no DevOps box at all (fail closed), so a DevOps request takes the
+ * held path as before: for the tests of that path (one held item per request, a local no, ...).
+ */
+export function noBox(h: Harness): void {
+  const adapters = (h.runner as unknown as { adapters: Map<string, { boxMissing?: () => string | null }> })
+    .adapters;
+  // a runtime with no box at all (Rework 1: one whose box cannot start is refused instead, with the reason)
+  for (const a of adapters.values()) (a as { boxMissing?: unknown }).boxMissing = undefined;
+}

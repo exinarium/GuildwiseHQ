@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
@@ -39,6 +40,28 @@ export interface ToolchainEntry {
 }
 
 export class ToolchainError extends Error {}
+
+/**
+ * runner-authority-fixes T10: the user-space folders tool installers write to (the ones `detectToolchains` looks in). With
+ * the Install switch on, the DevOps guard lets the session write there; with it off, these ask like any other path.
+ */
+export function detectionRoots(home: string): string[] {
+  return [
+    '.local',
+    '.dotnet',
+    '.nvm',
+    '.cargo',
+    '.rustup',
+    '.bun',
+    '.pyenv',
+    'go',
+    '.sdkman',
+    '.asdf',
+    '.deno',
+    '.volta',
+    '.npm-global',
+  ].map((d) => join(home, d));
+}
 
 const MAX_DIRS = 8;
 const MAX_ENV = 16;
@@ -226,6 +249,16 @@ export function detectToolchains(o: DetectOptions): ToolchainEntry[] {
       out.push({ ...e, binDirs, readDirs, source });
   };
 
+  // DESIGN §5: the user-space stack installs DevOps made (checksum verified), first so they win on PATH. The rustup
+  // proxies there need its RUSTUP_HOME; CARGO_HOME stays out (it can hold credentials).
+  const gw = join(home, '.local', 'share', 'guildwise', 'toolchains');
+  add({
+    name: 'guildwise',
+    binDirs: [join(gw, 'bin')],
+    readDirs: [gw],
+    env: isDir(join(gw, 'rust', 'rustup')) ? { RUSTUP_HOME: join(gw, 'rust', 'rustup') } : {},
+  });
+
   // .NET: one root that holds every SDK (the muxer resolves SDKs only inside its own root)
   const dn = selectDotnet({
     home,
@@ -363,11 +396,44 @@ export interface ResolvedToolchains {
   readDirs: string[];
   /** Merged variables (the first entry that sets one wins). */
   env: Record<string, string>;
+  /** tool-pin-lib: entries left out because a folder of theirs lies in a tool folder that does not verify. */
+  dropped: string[];
+  /** Why they are missing, for the helper's instructions (set by the runner), when any were dropped. */
+  offNote?: string;
+}
+
+/**
+ * The pin of a registered toolchain (runner-authority-fixes T2, D2): sha256 over its name, directories and variables.
+ * Changing any of them makes a new entry that needs a new local yes.
+ */
+export function toolchainHash(e: Pick<ToolchainEntry, 'name' | 'binDirs' | 'readDirs' | 'env'>): string {
+  const env = Object.fromEntries(Object.entries(e.env).sort(([a], [b]) => a.localeCompare(b)));
+  return createHash('sha256')
+    .update(JSON.stringify({ name: e.name, binDirs: e.binDirs, readDirs: e.readDirs, env }))
+    .digest('hex');
 }
 
 export class ToolchainRegistry {
   /** Called after a registration or removal (the runner reports the new list to the server). */
   onChange?: () => void;
+  /**
+   * T2 (D2): is this DevOps-registered entry pinned in policy.json (`toolchainPins`)? Set by the runner. An unpinned
+   * entry stays off every agent's PATH and read list and is listed as waiting for the owner's yes. Owner-added entries
+   * need no pin. Unset (unit tests of the registry alone): no gate.
+   */
+  pinned?: (hash: string) => boolean;
+  /**
+   * quiet-approvals phase B: may this bin folder go on a PATH (its content matches the runner's tree pin, and it is never
+   * the box-writable DevOps tool prefix)? Unset: no gate.
+   */
+  treeOk?: (dir: string) => boolean;
+  /**
+   * tool-pin-lib (the entry rule): may an entry use this read folder or variable value (false only when it lies in a
+   * whole-pinned tool folder that does not verify)? Unset: no gate.
+   */
+  pathOk?: (path: string) => boolean;
+  /** tool-pin-lib S2: told which entries were dropped; returns the sentence for the helper's instructions. */
+  onDropped?: (names: string[]) => string | undefined;
 
   constructor(
     private readonly file: string,
@@ -457,9 +523,21 @@ export class ToolchainRegistry {
     });
   }
 
+  /** A DevOps-registered entry not pinned yet (waits for `guildwise-runner toolchain approve <hash>`). */
+  isWaiting(e: ToolchainEntry): boolean {
+    return !!this.pinned && e.addedBy !== 'owner' && !this.pinned(toolchainHash(e));
+  }
+
+  /** DevOps-registered entries waiting for the owner's yes, with their pin. */
+  waiting(): Array<{ entry: ToolchainEntry; hash: string }> {
+    return this.persisted()
+      .filter((e) => this.isWaiting(e))
+      .map((entry) => ({ entry, hash: toolchainHash(entry) }));
+  }
+
   /** Every entry in stable order: devops, config, detected (a detected entry yields to a registered one of the same name). */
   list(): ToolchainEntry[] {
-    const devops = this.persisted();
+    const devops = this.persisted().filter((e) => !this.isWaiting(e));
     const detected = detectToolchains({
       home: this.home,
       platform: this.platform,
@@ -470,12 +548,26 @@ export class ToolchainRegistry {
   }
 
   resolve(): ResolvedToolchains {
-    const entries = this.list();
+    const all = this.list();
+    const entries: ToolchainEntry[] = [];
+    const dropped: string[] = [];
     const pathDirs: string[] = [];
     const readDirs: string[] = [];
     const env: Record<string, string> = {};
-    for (const e of entries) {
-      for (const b of e.binDirs) if (existsSync(b) && !pathDirs.includes(b)) pathDirs.push(b);
+    for (const e of all) {
+      // tool-pin-lib (B4): an entry contributes only when every bin folder passes the tree pin and no read folder or
+      // path variable lies in a tool folder that fails; otherwise the whole entry is left out
+      const bins = e.binDirs.filter((b) => existsSync(b));
+      const paths = [...e.readDirs, ...Object.values(e.env).filter((v) => isAbsolute(v))];
+      if (
+        (this.treeOk && !bins.every((b) => (this.treeOk as (d: string) => boolean)(b))) ||
+        (this.pathOk && !paths.every((p) => (this.pathOk as (d: string) => boolean)(p)))
+      ) {
+        dropped.push(e.name);
+        continue;
+      }
+      entries.push(e);
+      for (const b of bins) if (!pathDirs.includes(b)) pathDirs.push(b);
       for (const r of [...e.binDirs, ...e.readDirs]) if (!readDirs.includes(r)) readDirs.push(r);
       for (const [k, v] of Object.entries(e.env)) {
         try {
@@ -486,7 +578,8 @@ export class ToolchainRegistry {
         if (!(k in env)) env[k] = v;
       }
     }
-    return { entries, pathDirs, readDirs, env };
+    const offNote = dropped.length ? this.onDropped?.(dropped) : undefined;
+    return { entries, pathDirs, readDirs, env, dropped, ...(offNote ? { offNote } : {}) };
   }
 }
 
@@ -525,8 +618,8 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
 }
 
 /** The instruction line for sandboxed agents (appended by the supervisor). */
-export const toolchainNote = (available: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}. If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
+export const toolchainNote = (available: string, offNote?: string): string =>
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(
@@ -539,7 +632,17 @@ export function toolchainRpc(
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
   try {
     if (method === 'toolchain.list')
-      return { ok: true, result: { text: formatToolchainList(registry.list()) } };
+      return {
+        ok: true,
+        result: {
+          text: [
+            formatToolchainList(registry.list()),
+            ...registry
+              .waiting()
+              .map(({ entry }) => `${entry.name}  [waiting for the owner's yes on this computer]`),
+          ].join('\n'),
+        },
+      };
     if (!isDevops) return { ok: false, error: 'only the DevOps engineer can add or remove toolchains' };
     if (method === 'toolchain.add') {
       const env =
@@ -555,7 +658,9 @@ export function toolchainRpc(
       return {
         ok: true,
         result: {
-          message: `Registered "${e.name}". New shifts and chats of the agents get it on PATH and can read it.`,
+          message: registry.isWaiting(e)
+            ? `Registered "${e.name}". It waits for the owner's yes on this computer (shown on the Desk with the command to run); after that, new shifts and chats of the agents get it on PATH.`
+            : `Registered "${e.name}". New shifts and chats of the agents get it on PATH and can read it.`,
         },
       };
     }

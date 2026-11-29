@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
+  blockedSwitch,
   type CreateDevOpsRequest,
   DEFAULT_AVATAR_STYLE,
+  DESK_SUBKIND,
   DEVOPS_OUTCOME_APPROVAL,
   DEVOPS_OUTCOME_DONE,
   DEVOPS_ROLE_KEY,
+  DEVOPS_SWITCH_LABEL,
   type DevOpsAccess,
   DevOpsAccessSchema,
   type DevOpsRequestContext,
@@ -14,9 +17,12 @@ import {
   type DevOpsRequestOrigin,
   DevopsApprovalDataSchema,
   DevopsDoneDataSchema,
+  type DevopsSwitch,
+  devopsSwitchOn,
   type HygieneSpec,
   isDevopsQuestion,
   isOrgManager,
+  localCommandOk,
   type PatchDevOpsAccessRequest,
   type RunnerToServerOf,
   randomAvatarSeed,
@@ -31,7 +37,7 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { APPEND_LOCK_ID, type Tx, withAppendTx } from '../db/tx.ts';
 import { COMPUTER_REMOVED, computerRemovedMessage } from '../delivery/computer-removed.ts';
 import { closeDeskItemIn, raiseDeskItem } from '../desk-port.ts';
-import { conflict, notFound } from '../errors.ts';
+import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
@@ -141,12 +147,14 @@ export async function devopsHireEvent(
   };
 }
 
-/** The DevOps engineers a user's active workstation needs: one for each organization they are an active member of. */
+/** The DevOps engineers a user's active workstation needs: one for each organization they are an active member of (and it works for). */
 export async function devopsHireEvents(
   tx: Tx,
   userId: string,
   workstationId: string,
   simulationOrgId?: string,
+  /** R9: only these organizations (the ones the workstation works for); absent = every one. */
+  onlyOrgIds?: readonly string[],
 ): Promise<AppendInput[]> {
   // A simulated workstation serves its simulation organization only; a real one never serves a simulation organization.
   const orgs = await rows<{ org_id: string }>(
@@ -158,6 +166,7 @@ export async function devopsHireEvents(
   );
   const out: AppendInput[] = [];
   for (const o of orgs) {
+    if (onlyOrgIds && !onlyOrgIds.includes(o.org_id)) continue;
     const ev = await devopsHireEvent(tx, userId, o.org_id, workstationId);
     if (ev) out.push(ev);
   }
@@ -257,18 +266,23 @@ export function threadMessage(
   };
 }
 
-/** The DevOps engineer of `orgId` on the workstation, else (a guest's machine) its oldest active engineer. */
+/**
+ * The DevOps engineer of `orgId` on the workstation, else (a guest's machine) its oldest active engineer. `strict`
+ * (1.10.0, R18-D: every agent- or system-started request): only `orgId`'s own engineer, never another organization's.
+ */
 export async function devopsAgentOn(
   db: Queryable,
   workstationId: string,
   orgId: string | null,
+  opts: { strict?: boolean } = {},
 ): Promise<{ id: string; org_id: string } | undefined> {
   return one<{ id: string; org_id: string }>(
     db,
     `SELECT a.id, a.org_id FROM agents a JOIN organizations o ON o.id = a.org_id
       WHERE a.workstation_id=$1 AND a.is_devops AND a.status='active'
+        AND ($3::boolean IS NOT TRUE OR a.org_id = $2::uuid)
       ORDER BY (a.org_id = $2::uuid) DESC NULLS LAST, (o.status IN ('trial','active')) DESC, a.hired_at, a.id LIMIT 1`,
-    [workstationId, orgId],
+    [workstationId, orgId, opts.strict === true],
   );
 }
 
@@ -284,6 +298,8 @@ export async function createDevOpsRequestIn(
     hygiene?: HygieneSpec;
     /** The organization the request is for: its DevOps engineer on this workstation works it (else the oldest one). */
     orgId?: string | null;
+    /** 1.10.0 (R18-D): only `orgId`'s own engineer takes it; none is a `no_devops_agent` conflict, never a fallback. */
+    strictOrg?: boolean;
     origin?: DevOpsRequestOrigin;
     context?: DevOpsRequestContext;
   },
@@ -292,8 +308,16 @@ export async function createDevOpsRequestIn(
     input.workstationId,
   ]);
   if (!ws) throw notFound('workstation not found');
-  const agent = await devopsAgentOn(tx, input.workstationId, input.orgId ?? null);
-  if (!agent) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
+  const agent = await devopsAgentOn(tx, input.workstationId, input.orgId ?? null, {
+    strict: input.strictOrg === true,
+  });
+  if (!agent)
+    throw conflict(
+      'no_devops_agent',
+      input.strictOrg
+        ? 'this workstation has no DevOps engineer for this organization'
+        : 'this workstation has no DevOps engineer',
+    );
   const requestId = randomUUID();
   const author: Parameters<typeof threadMessage>[2] =
     input.requestedBy.kind === 'user'
@@ -527,7 +551,13 @@ export async function patchDevOpsAccess(
       [workstationId],
     );
     if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
-    const access = DevOpsAccessSchema.parse({ ...(ws.devops_access ?? {}), ...patch });
+    // 1.10.0: the runner has no root path any more (no sudo grant, no stored sudo password).
+    if (patch.sudo === true)
+      throw badRequest(
+        'sudo_removed',
+        'sudo for the DevOps engineer was removed: the installer sets up the baseline once, DevOps installs stack tools in the runner home, and other system packages are installed by the machine owner',
+      );
+    const access = DevOpsAccessSchema.parse({ ...(ws.devops_access ?? {}), ...patch, sudo: false });
     await ctx.store.append(
       [
         {
@@ -541,11 +571,178 @@ export async function patchDevOpsAccess(
     );
     // Check that the ticked rights are real on the machine, and retry environments that waited for them.
     await afterAccessChangedIn(ctx, tx, workstationId, access);
+    await resumeBlockedDevopsIn(ctx, tx, workstationId, access);
     return access;
   }).then((access) => {
     deliver(ctx, [workstationId]);
+    ctx.services.dispatcher.trigger();
     return access;
   });
+}
+
+/**
+ * UAT 1.10.0 finding 3: the workstation's own runner reports the local "may install tools" choice (the installer's
+ * screen, `guildwise-runner devops install on|off`, Approvals on this computer). The person at the machine decided it,
+ * so the workstation's "Install packages and tools" switch follows; requests that waited for it resume.
+ */
+export async function applyLocalInstallChoice(
+  ctx: Ctx,
+  workstationId: string,
+  on: boolean,
+): Promise<boolean> {
+  const changed = await withAppendTx(ctx.pool, async (tx) => {
+    const ws = await one(
+      tx,
+      `SELECT user_id, devops_access FROM workstations WHERE id=$1 AND status='active' FOR UPDATE`,
+      [workstationId],
+    );
+    if (!ws) return false;
+    const before = DevOpsAccessSchema.parse(ws.devops_access ?? {});
+    if (before.allowInstall === on) return false;
+    const access = DevOpsAccessSchema.parse({ ...before, allowInstall: on, sudo: false });
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(workstationId),
+          event: {
+            type: 'DevOpsAccessChanged',
+            payload: { workstationId, access, changedBy: ws.user_id as string },
+          },
+          actor: { kind: 'runner', id: workstationId },
+          scope: userScope(ws.user_id as string),
+        },
+      ],
+      { tx },
+    );
+    await afterAccessChangedIn(ctx, tx, workstationId, access);
+    await resumeBlockedDevopsIn(ctx, tx, workstationId, access);
+    return true;
+  });
+  if (changed) {
+    deliver(ctx, [workstationId]);
+    ctx.services.dispatcher.trigger();
+  }
+  return changed;
+}
+
+/**
+ * Requests of this workstation that wait for a switch (UAT 1.10.0 finding 3) resume once that switch is on: the request
+ * goes back to the queue (never as an approval: REVIEW B1), its Desk item is closed, and the thread says why.
+ */
+export async function resumeBlockedDevopsIn(
+  ctx: Ctx,
+  tx: Tx,
+  workstationId: string,
+  access: DevOpsAccess,
+): Promise<void> {
+  const waiting = await rows(
+    tx,
+    `SELECT r.id, r.org_id, r.thread_id, r.approval, w.user_id AS ws_user_id
+       FROM devops_requests r JOIN workstations w ON w.id = r.workstation_id
+      WHERE r.workstation_id=$1 AND r.status='needs_approval' AND r.approval->>'blockedBy' IS NOT NULL
+        AND r.approval->>'resolution' IS NULL
+      FOR UPDATE OF r`,
+    [workstationId],
+  );
+  for (const r of waiting) {
+    const ap = r.approval as { deskItemId: string; blockedBy: DevopsSwitch; alwaysPath?: string };
+    // gate-fixes-5: a paths request resumes only when ITS folder is allowed now, never because another one is
+    if (!devopsSwitchOn(access, ap.blockedBy, ap.alwaysPath)) continue;
+    // Rework 1 (REVIEW B1): a re-queue, NOT an approval. Nobody saw the action or the commands the agent named, so the
+    // next shift gets no "the manager approved" text; it works within its now wider access and asks again if needed.
+    const note = `"${DEVOPS_SWITCH_LABEL[ap.blockedBy]}" was turned on for this workstation; the request is back in the queue. Nothing it asked for was approved: anything outside the access still needs your yes.`;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.thread(r.id as string),
+          event: {
+            type: 'DevOpsRequestRequeued',
+            payload: { requestId: r.id as string, reason: 'switch_on' },
+          },
+          actor: SYSTEM_ACTOR,
+          scope: orgScope(r.org_id as string),
+        },
+        threadMessage(r.thread_id as string, r.org_id as string, { kind: 'system' }, 'system', note),
+      ],
+      { tx },
+    );
+    await closeDeskItemIn(ctx, tx, ap.deskItemId, { userId: r.ws_user_id as string }, 'acknowledged', note);
+  }
+}
+
+/** The Desk text of a request blocked by a switch: which switch, where to turn it on, and the local route. */
+export function blockedText(
+  sw: DevopsSwitch,
+  workstationName: string,
+  agentName: string,
+  command: string | null,
+  ask?: {
+    command: string;
+    alwaysOffered: boolean;
+    alwaysPath?: string;
+    onceOffered?: false;
+    /** gate-fixes-5 (S2): the folder the outer box opens for writing on a yes. */
+    grantFolder?: string;
+    /** gate-fixes-5 (req 4): the runner's reason "Always" is not offered. */
+    alwaysRefusal?: string;
+  },
+): { title: string; body: string } {
+  const label = DEVOPS_SWITCH_LABEL[sw];
+  // gate-fixes-1 F3: the runner opens Docker for a boxed request only through the switch (never for one command)
+  if (ask && ask.onceOffered === false && sw === 'allowDocker')
+    return {
+      title: `DevOps wants Docker; Docker is off for ${workstationName}`,
+      body: [
+        `${agentName} wants to run this on ${workstationName}:`,
+        ask.command,
+        `Docker is off for ${workstationName}. Turn it on to let this request use Docker through the runner's gatekeeper.`,
+        'Turn on Docker turns "Docker" on for this workstation; the request then continues by itself. A single command cannot be allowed: Docker access is the whole gatekeeper, not one command.',
+        'If you do not want this, reject the request here.',
+      ].join('\n\n'),
+    };
+  // runner-authority-fixes T10: the guard refused this exact command; the owner allows it once or always
+  if (ask) {
+    const off = {
+      allowInstall: 'installs are off',
+      allowDocker: 'Docker is off',
+      allowedPaths: 'writing there is off',
+    }[sw];
+    return {
+      title: `DevOps wants to run ${ask.command}; ${off} on this computer`,
+      body: [
+        `${agentName} wants to run this on ${workstationName}:`,
+        ask.command,
+        `"${label}" is off for this workstation, so the runner stopped it.`,
+        sw === 'allowedPaths' && ask.grantFolder
+          ? `Allow once opens ${ask.grantFolder} for writing for this request (created if missing): anything DevOps runs in that request can write there.${ask.alwaysOffered ? ` Always opens it for every DevOps request on this workstation.` : ''}`
+          : ask.alwaysOffered
+            ? `Allow once runs exactly this command for this request. Always allow also turns "${label}" on${ask.alwaysPath ? ` for ${ask.alwaysPath}` : ''} for this workstation.`
+            : 'Allow once runs exactly this command for this request.',
+        ...(ask.alwaysOffered
+          ? []
+          : [
+              ask.alwaysRefusal
+                ? `It cannot be allowed always: ${ask.alwaysRefusal}.`
+                : 'It cannot be allowed always: the folder is, or holds, something sensitive (the home folder, credentials or settings).',
+            ]),
+        'Your yes never opens the card folders, the approval settings, secrets or protected branches.',
+        'If you do not want this, reject the request here.',
+      ].join('\n\n'),
+    };
+  }
+  return {
+    title: `DevOps is waiting: "${label}" is off on ${workstationName}`,
+    body: [
+      `${agentName} needs "${label}" for this request, and that switch is off for the workstation ${workstationName}. The request waits (nothing is retried) and continues by itself once the switch is on.`,
+      `Turn it on: Workstations page, ${workstationName}, DevOps engineer, tick "${label}".`,
+      ...(command && sw === 'allowInstall'
+        ? [
+            'Or on the computer itself: paste the command shown with this item, or use Approvals on this computer.',
+          ]
+        : []),
+      'If you do not want this, reject the request here.',
+    ].join('\n\n'),
+  };
 }
 
 // ---------------------------------------------------------------------------------------- approval
@@ -564,9 +761,10 @@ export async function resolveDevOpsApproval(
   requestId: string,
   resolution: 'approved' | 'rejected',
   note?: string,
+  scope?: 'once' | 'always',
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note);
+    const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope);
     if (r.final) await closeDeskItemIn(ctx, tx, r.deskItemId, { userId: user.id }, resolution, note);
   });
   ctx.services.dispatcher.trigger();
@@ -583,6 +781,7 @@ export async function resolveDevOpsApprovalIn(
   requestId: string,
   resolution: 'approved' | 'rejected',
   note?: string,
+  scope?: 'once' | 'always',
 ): Promise<{ deskItemId: string; final: boolean }> {
   const r = await one(
     tx,
@@ -604,6 +803,29 @@ export async function resolveDevOpsApprovalIn(
     throw conflict('not_awaiting_approval', 'this request is not waiting for approval');
   if ((ap as { question?: boolean }).question)
     throw conflict('is_question', 'the DevOps engineer asked a question: answer it on the desk');
+  // runner-authority-fixes T10 (D5): a request blocked by a switch is allowed once (the exact command, for this request:
+  // the guard lifts only the switch rules for it) or always (the switch is turned on as well). "Always" is offered for
+  // paths only for the folder the runner said may be allowed for good.
+  const blockedBy = (ap as { blockedBy?: DevopsSwitch }).blockedBy;
+  const alwaysPath = (ap as { alwaysPath?: string }).alwaysPath;
+  // gate-fixes-1 R3-S1: where only the switch helps, a yes must turn it on ("once", or no scope, opens nothing); a
+  // rejection still passes
+  if (
+    resolution === 'approved' &&
+    scope !== 'always' &&
+    (ap as { onceOffered?: boolean }).onceOffered === false
+  )
+    throw conflict(
+      'once_not_offered',
+      'this request can only continue with the switch turned on (Turn on Docker): allowing a single command cannot open it',
+    );
+  if (scope === 'always' && !blockedBy)
+    throw conflict('always_not_offered', 'only a request blocked by a switch can be allowed always');
+  if (scope === 'always' && blockedBy === 'allowedPaths' && !alwaysPath)
+    throw conflict(
+      'always_not_offered',
+      'this folder can only be allowed once (it is, or holds, a sensitive folder such as the home folder, credentials or settings)',
+    );
 
   const message = (text: string, data?: Record<string, unknown>) =>
     threadMessage(r.thread_id, r.org_id, { kind: 'user', userId: user.id }, 'answer', text, data);
@@ -622,7 +844,13 @@ export async function resolveDevOpsApprovalIn(
             streamId: streamId.thread(requestId),
             event: {
               type: 'DevOpsApprovalAgreed',
-              payload: { requestId, deskItemId: ap.deskItemId, party, by: user.id },
+              payload: {
+                requestId,
+                deskItemId: ap.deskItemId,
+                party,
+                by: user.id,
+                ...(scope === 'always' && blockedBy ? { always: true } : {}),
+              },
             },
             actor: userActor(user.id),
             scope: orgScope(r.org_id),
@@ -638,6 +866,42 @@ export async function resolveDevOpsApprovalIn(
       );
       return { deskItemId: ap.deskItemId, final: false };
     }
+  }
+  // T10: "Always allow": the switch goes on for this workstation only when every required approver chose it (G-Q8): a
+  // party that agreed earlier with "once" makes the result "Allow once"
+  const apAlways = ap as { managerAlways?: boolean; workstationUserAlways?: boolean };
+  const earlierOnce =
+    (ap.managerApproved === true && !isManager && apAlways.managerAlways !== true) ||
+    (ap.workstationUserAgreed === true && !isWsUser && apAlways.workstationUserAlways !== true);
+  if (resolution === 'approved' && scope === 'always' && blockedBy && !earlierOnce) {
+    const wsRow = await one(tx, 'SELECT devops_access FROM workstations WHERE id=$1 FOR UPDATE', [
+      r.workstation_id,
+    ]);
+    const before = DevOpsAccessSchema.parse(wsRow?.devops_access ?? {});
+    const access = DevOpsAccessSchema.parse({
+      ...before,
+      ...(blockedBy === 'allowInstall' ? { allowInstall: true } : {}),
+      ...(blockedBy === 'allowDocker' ? { allowDocker: true } : {}),
+      ...(blockedBy === 'allowedPaths' && alwaysPath
+        ? { allowedPaths: [...new Set([...before.allowedPaths, alwaysPath])] }
+        : {}),
+      sudo: false,
+    });
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(r.workstation_id),
+          event: {
+            type: 'DevOpsAccessChanged',
+            payload: { workstationId: r.workstation_id, access, changedBy: user.id },
+          },
+          actor: userActor(user.id),
+          scope: userScope(r.ws_user_id),
+        },
+      ],
+      { tx },
+    );
+    await afterAccessChangedIn(ctx, tx, r.workstation_id, access);
   }
   await ctx.store.append(
     [
@@ -662,6 +926,19 @@ export async function resolveDevOpsApprovalIn(
 // ------------------------------------------------------------------------- reports of a DevOps shift
 
 /** Terminal and non-terminal reports of a `devops` shift (`aom devops-done`, `aom devops-approval`, `aom comment`). */
+/**
+ * gate-fixes-3 (AC4, N1): every reported command equals (whitespace-normalized) one the request's resolved approval
+ * approved. False for an empty list or no approved approval.
+ */
+export function repeatsApprovedCommands(approval: unknown, commands: readonly string[]): boolean {
+  const ap = approval as { resolution?: unknown; commands?: unknown } | null | undefined;
+  if (!ap || ap.resolution !== 'approved' || !Array.isArray(ap.commands)) return false;
+  const norm = (c: string): string => c.trim().replace(/\s+/g, ' ');
+  const approved = new Set(ap.commands.map((c) => norm(String(c))));
+  const named = commands.map(norm).filter(Boolean);
+  return named.length > 0 && named.every((c) => approved.has(c));
+}
+
 export async function applyDevopsReport(
   ctx: Ctx,
   tx: Tx,
@@ -774,6 +1051,15 @@ export async function applyDevopsReport(
       );
       return { accepted: true };
     }
+    // gate-fixes-3 (AC4): a repeat of commands that are ALL approved already for this request changes nothing (the yes was
+    // given; approving again cannot change why a command failed): no Desk item, no event. Covers older runners. A switch
+    // the runner's own guard confirmed (`blockedBy`) still asks: turning the switch on is a real answer.
+    if (!data.data.blockedBy && repeatsApprovedCommands(req.approval, data.data.commands))
+      return {
+        accepted: false,
+        error:
+          'already approved: run it; if it failed, report the error (an approval cannot change why it failed)',
+      };
     // A merge-conflict resolution in the card's own worktree of a project that does not require approval for merges.
     if (req.card_id && isCardMergeConflictApproval(data.data)) {
       const proj = await requestProject(tx, req as never);
@@ -793,6 +1079,116 @@ export async function applyDevopsReport(
         );
         return { accepted: true };
       }
+    }
+    // UAT 1.10.0 finding 3: blocked by a workstation switch (Install off, ...): ONE item that names the switch and where to
+    // turn it on; the request waits for the switch (an approval cannot help while it is off) instead of looping.
+    const wsRow = await one(tx, 'SELECT name, devops_access FROM workstations WHERE id=$1', [ws.id]);
+    const access = DevOpsAccessSchema.parse(wsRow?.devops_access ?? {});
+    // Rework 1 (B1): the "Allow once / Always allow" item is for at most one command, shown in full; more than one is an
+    // ordinary approval that lists every command
+    // gate-fixes-1 R3-S2: where only the switch helps (`onceOffered: false`), the switch item is raised whatever the number
+    // of commands (they are only context there)
+    const switchOnly = data.data.onceOffered === false && data.data.blockedBy === 'allowDocker';
+    // There the destructive-words check of `blockedSwitch` does not apply (`docker run --rm` is the usual form): the yes
+    // turns the switch on and approves no command at all, so nothing can hide behind it.
+    const sw = switchOnly
+      ? devopsSwitchOn(access, 'allowDocker')
+        ? null
+        : 'allowDocker'
+      : data.data.commands.length <= 1
+        ? blockedSwitch(access, data.data)
+        : null;
+    if (sw) {
+      const agentRow = await one(tx, 'SELECT name FROM agents WHERE id=$1', [shift.agent_id]);
+      const cli = ctx.services.runners.get(ws.id)?.local?.cli;
+      const command = cli && localCommandOk(`${cli} devops install on`) ? `${cli} devops install on` : null;
+      // T10: the exact command the guard refused, and whether "Always allow" may be offered (paths: the runner's folder)
+      const exact = data.data.commands[0];
+      const alwaysPath = sw === 'allowedPaths' ? data.data.alwaysPath : undefined;
+      const alwaysOffered = sw !== 'allowedPaths' || !!alwaysPath;
+      const grantFolder = sw === 'allowedPaths' ? data.data.grantFolder : undefined;
+      const alwaysRefusal = sw === 'allowedPaths' && !alwaysPath ? data.data.alwaysRefusal : undefined;
+      const onceOffered = !(switchOnly && sw === 'allowDocker');
+      const text = blockedText(
+        sw,
+        String(wsRow?.name ?? 'this workstation'),
+        String(agentRow?.name ?? 'The DevOps engineer'),
+        command,
+        exact
+          ? {
+              command: data.data.commands.length > 1 ? data.data.commands.join('\n') : exact,
+              alwaysOffered,
+              ...(alwaysPath ? { alwaysPath } : {}),
+              ...(onceOffered ? {} : { onceOffered: false as const }),
+              ...(grantFolder ? { grantFolder } : {}),
+              ...(alwaysRefusal ? { alwaysRefusal } : {}),
+            }
+          : undefined,
+      );
+      const { deskItemId } = await raiseDeskItem(ctx, tx, {
+        kind: 'approval',
+        subkind: 'devops',
+        title: text.title,
+        body: text.body,
+        pinned: true,
+        blocking: true,
+        orgId: req.org_id,
+        projectId: project?.project_id ?? null,
+        cardId: req.card_id,
+        routeToUserId: ws.userId,
+        context: { requestId: req.id, workstationId: ws.id, blockedBy: sw },
+        data: {
+          devopsSwitch: sw,
+          switchLabel: DEVOPS_SWITCH_LABEL[sw],
+          workstationId: ws.id,
+          workstationName: String(wsRow?.name ?? ''),
+          requestId: req.id,
+          ...(exact ? { exactCommand: exact } : {}),
+          allowOnce: onceOffered,
+          allowAlways: alwaysOffered,
+          ...(alwaysPath ? { alwaysPath } : {}),
+          ...(grantFolder ? { grantFolder } : {}),
+          ...(alwaysRefusal ? { alwaysRefusal } : {}),
+          ...(command && sw === 'allowInstall' ? { command, stepKind: 'devops.install' } : {}),
+        },
+      });
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.thread(req.id),
+            event: {
+              type: 'DevOpsApprovalNeeded',
+              payload: {
+                requestId: req.id,
+                deskItemId,
+                action: data.data.action,
+                reason: data.data.reason,
+                // gate-fixes-1 F3: a switch-only yes turns the switch on and approves no command (a second, hidden one
+                // named beside the docker command must never ride along)
+                commands: onceOffered ? data.data.commands : [],
+                blockedBy: sw,
+                ...(alwaysPath ? { alwaysPath } : {}),
+                ...(onceOffered ? {} : { onceOffered: false as const }),
+              },
+            },
+            actor: agentActor(shift.agent_id),
+            scope,
+          },
+          threadMessage(
+            req.thread_id,
+            req.org_id,
+            agent,
+            'question',
+            `${text.title}\n\n${data.data.reason}`,
+            {
+              deskItemId,
+              blockedBy: sw,
+            },
+          ),
+        ],
+        { tx },
+      );
+      return { accepted: true };
     }
     const { deskItemId } = await raiseDeskItem(ctx, tx, {
       kind: 'approval',
@@ -853,12 +1249,16 @@ export function devopsShiftEndEvents(
   outcome: 'rejected' | 'lost' | 'stopped' | 'no_report' | 'crashed' | 'timeout' | 'reported',
   orgId: string,
   finalText?: string,
+  refusedLocally = false,
 ): AppendInput[] {
   if (req.status !== 'running') return [];
-  const requeue = outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped';
-  const text = requeue
-    ? `The DevOps shift did not complete (${outcome}); the request is back in the queue.`
-    : `The DevOps shift ended without a report (${outcome}).${finalText ? `\n\n${finalText}` : ''}`;
+  // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
+  const requeue = !refusedLocally && (outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
+  const text = refusedLocally
+    ? `Refused on the workstation: ${finalText || 'the person at the computer said no'}. The request is closed; ask again if it is still needed.`
+    : requeue
+      ? `The DevOps shift did not complete (${outcome}); the request is back in the queue.`
+      : `The DevOps shift ended without a report (${outcome}).${finalText ? `\n\n${finalText}` : ''}`;
   return [
     {
       streamId: streamId.thread(req.id),
@@ -886,6 +1286,8 @@ export async function endDevopsShift(
     exitCode?: number | null;
     finalText?: string;
     guardViolations?: { rule: string; detail: string }[];
+    /** REVIEW S1: the person at the workstation refused the held shift (the request ends, it is not re-queued). */
+    refusedLocally?: boolean;
   } = {},
 ): Promise<AppendInput[]> {
   const req = await runningRequestOfShift(tx, shift.id);
@@ -908,8 +1310,46 @@ export async function endDevopsShift(
       scope: orgScope(shift.org_id),
     },
   ];
-  if (req) events.push(...devopsShiftEndEvents(req, outcome, shift.org_id, extra.finalText));
+  if (req)
+    events.push(...devopsShiftEndEvents(req, outcome, shift.org_id, extra.finalText, extra.refusedLocally));
+  events.push(...cardFenceNotice(shift, extra.guardViolations ?? []));
   return events;
+}
+
+/**
+ * uat-runner-fixes-3 Rework 2 (R2-S1): the runner refused what a DevOps shift changed in a card worktree but could not undo
+ * all of it. The violation alone reached nobody who can act, so the organization gets one alert with the runner's account
+ * (worktree, what changed, what was not reverted, where the refused work is kept). It has no addressee, so every member of
+ * the organization sees it on the Desk (not only its owners): it names folders and refs, never a secret
+ * (runner-authority-fixes, nit N4). Also raised when the shift was put back on a usage limit or an expired login (T9).
+ */
+export function cardFenceNotice(shift: Row, violations: { rule: string; detail: string }[]): AppendInput[] {
+  const v = violations.find((x) => x.rule === 'devops_card_worktree' && /NOT fully reverted/.test(x.detail));
+  if (!v) return [];
+  const deskItemId = randomUUID();
+  return [
+    {
+      streamId: streamId.desk(deskItemId),
+      event: {
+        type: 'DeskItemCreated',
+        payload: {
+          deskItemId,
+          kind: 'alert',
+          subkind: DESK_SUBKIND.devopsCardWorktree,
+          title: 'DevOps changed a card worktree: check it by hand',
+          body: `The DevOps engineer changed a card's working folder, which it never may. The workstation undid what it could, but not everything: please look at the folder named below before the card goes on.\n\n${v.detail.slice(0, 3000)}`,
+          options: [],
+          blocking: false,
+          pinned: true,
+          affectedCardIds: [],
+          askedBy: { kind: 'system' },
+          data: { shiftId: shift.id, workstationId: shift.workstation_id },
+        },
+      },
+      actor: { kind: 'runner', id: shift.workstation_id },
+      scope: orgScope(shift.org_id),
+    },
+  ];
 }
 
 /** The DevOps request a shift is working (if it still is). */

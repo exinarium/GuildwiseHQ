@@ -12,7 +12,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { SYSTEM_ACTOR } from './common.ts';
-import { createDevOpsRequestIn } from './devops.ts';
+import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 import {
   actorOf,
   baTaskCompleted,
@@ -95,13 +95,18 @@ export async function deployWorkstations(
       `${WS_SELECT} JOIN project_members pm ON pm.user_id = w.user_id AND pm.project_id = $1 AND pm.status = 'active'
         WHERE w.status='active' AND ${HAS_DEVOPS}
         ORDER BY (w.user_id = $2) DESC, w.paired_at, w.id`,
-      [project.id, project.org_id],
+      // the organization's owner (an organization's id is not its owner's user id since the 2026-10 split)
+      [project.id, await orgOwnerId(db, project.org_id)],
     )
   ).map((r) => toWs(r, now));
 }
 
 /** A custom follow-up for DevOps: the workstation of the phase's first remote target, else the owner's most recently seen one. */
-async function customWorkstation(db: Queryable, project: Row, phase: Row): Promise<Workstation | undefined> {
+export async function customWorkstation(
+  db: Queryable,
+  project: Row,
+  phase: Row,
+): Promise<Workstation | undefined> {
   const remote = await one(
     db,
     `SELECT t.workstation_id FROM phase_followups f JOIN deploy_targets t ON t.id = f.target_id
@@ -117,7 +122,7 @@ async function customWorkstation(db: Queryable, project: Row, phase: Row): Promi
   const mine = await one(
     db,
     `${WS_SELECT} WHERE w.user_id=$1 AND w.status='active' AND ${HAS_DEVOPS} ORDER BY w.last_seen_at DESC NULLS LAST LIMIT 1`,
-    [project.org_id],
+    [await orgOwnerId(db, project.org_id)],
   );
   return mine ? toWs(mine) : undefined;
 }
@@ -264,6 +269,14 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
       if (!ws) return void (await fail('no workstation with a DevOps engineer is available'));
       stations = [ws];
     }
+    // 1.10.0 (R18-D): only workstations with this organization's own DevOps engineer; a guest's machine is never
+    // asked through its own organization's engineer.
+    const own: Workstation[] = [];
+    for (const s of stations)
+      if (await devopsAgentOn(tx, s.id, project.org_id, { strict: true })) own.push(s);
+    if (own.length === 0)
+      return void (await fail('no workstation has a DevOps engineer of this organization to deploy'));
+    stations = own;
     const requestIds: string[] = [];
     const lines: string[] = [];
     for (const ws of stations) {
@@ -275,6 +288,8 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
         `\nWhen done, report with \`aom devops-done --summary\` stating the deployed commit and the URL you verified.`;
       const { requestId } = await createDevOpsRequestIn(ctx, tx, {
         workstationId: ws.id,
+        orgId: project.org_id,
+        strictOrg: true,
         summary,
         requestedBy: { kind: 'system', id: null, name: `Phase ${phase.ref} follow-up ${n}` },
       });

@@ -25,7 +25,7 @@ First choose **where your agents should run**: **My computer** (below), **A VPS 
 1. Go to **Workstations** (sidebar: Organization) and click **Add a workstation** (or the button in the middle if the list is empty).
 2. **Pick the system**: Windows, Linux or macOS. The page guesses from your browser; change it if needed. Optionally type a name for the workstation.
 3. **Read the steps and click Copy command**: the command contains a link (works 30 minutes) and a pairing code (one time only). It never contains a password. You can also read the whole script first with **Download the script**. If 30 minutes pass, choose your system again for a new one.
-4. **Run the command on that computer**: open a terminal (Windows: PowerShell), paste and press Enter. Say yes when it asks permission. Windows may ask to restart; the installer carries on by itself when you sign in again.
+4. **Run the command on that computer**: open a terminal (Windows: PowerShell), paste and press Enter. Say yes when it asks permission. Windows may ask to restart, possibly more than once; after each restart the installer carries on by itself when you sign in (or run the command again). WSL2 needs virtualization turned on in the BIOS/UEFI: see [Installer troubleshooting](/help/install-troubleshooting#windows-virtualization).
 5. **Watch this page**: it shows the installer starting, pairing ("Paired as..."), then **Health checks** one by one, and finally **Ready**. The **Installer log** shows each step. If it stops, the last line marked [x] in the terminal (shown as [fail] in the log) says what to fix.
 
 The installer asks only what it must: your password once (to install system tools), whether you want optional extras (yt-dlp for video transcripts; Docker, only if testers run containers), and how Claude should sign in. Your code lives in `~/src`; the installer asks about folders only if you turned on expert mode in Settings (or run it with `--choose-folders`). On Windows it names its start-up task "Guildwise HQ runner" and removes the older "WSL Boot" task when you run it again.
@@ -72,7 +72,7 @@ Agents use the tools found under your home (several .NET SDKs, Node, Go, Python,
 
 ## Windows {#windows}
 
-**Default: WSL2** (recommended). Install the runner inside a WSL2 Ubuntu distribution and follow the Linux instructions. The installer turns on WSL2 for you; you just follow the steps. Agents run sandboxed inside WSL2 just like on Linux.
+**Default: WSL2** (recommended). Install the runner inside a WSL2 Ubuntu distribution and follow the Linux instructions. The installer turns on WSL2 for you; you just follow the steps. Windows may ask to restart, possibly more than once, and you run the command again if the installer does not open by itself. WSL2 needs virtualization turned on in the BIOS/UEFI: see [Installer troubleshooting](/help/install-troubleshooting#windows-virtualization). Agents run sandboxed inside WSL2 just like on Linux.
 
 **Native Windows** (not recommended) cannot sandbox agents. Agents run without an OS sandbox and could read your SSH keys. The workstation shows an amber warning that cannot be dismissed. If you must run natively, set `"sandbox": "best_effort"` in the runner config.
 
@@ -128,9 +128,104 @@ The runner version is shown under the workstation's name. When there is somethin
 - **Updates paused**: the platform administrator paused automatic updates. Runners stay on their version until they resume.
 - **Updates by hand**: this runner was started by hand and not by the installer's service, so it cannot restart itself. Run the install command again to update it.
 
-You do not need to do anything. Running the install command again still upgrades a runner at any time. To switch automatic updates off on one computer, set `AOM_RUNNER_AUTO_UPDATE=0` for the runner.
+Every update is checked before it is installed: the runner verifies the signature on the release and never installs, or rolls back to, a version below its floor (the lowest version Guildwise 1.10.0 accepts). On a self-hosted server with **Only signed runners** off, runners from before 1.10.0 keep working and, with automatic updates on, move to the runner that ships with Guildwise 1.10.0 by themselves, normally within about a day. The new runner then starts in "setup pending": sandboxed card shifts keep running, but DevOps, deploys and other steps outside the sandbox wait until you run `guildwise-runner setup` once on that machine (see [Setting local permissions](#local-permissions)). With **Only signed runners** on, an old runner cannot update itself; it must be reinstalled (see [Reinstalling a runner](#reinstall)).
+
+You do not need to do anything else. Running the install command again still upgrades a runner at any time. To switch automatic updates off on one computer, set `AOM_RUNNER_AUTO_UPDATE=0` for the runner.
 
 **Check for updates.** Next to the runner version on the workstation card, **Check for updates** asks the runner to run its update check now instead of waiting for its timer. The usual rules still apply: it downloads and checks the new version, and waits until no agent is working before it restarts. The runner's answer appears beside the button. The button is disabled when the workstation is offline, or when its runner is too old to report updates.
+
+## Works for {#works-for}
+
+A workstation works only for the organizations you own when you pair it.
+
+To let it work for another organization, switch that organization on under **Works for** on the Workstations page, or tick it when you accept an invitation (on by default for an organization you create, off when you join as a member). Hiring an agent onto your own workstation switches serving on for that organization. Moving an agent onto someone else's workstation, and the automatic DevOps hire, need that person's consent. Switching an organization off marks its agents there as needing a new home and retires its DevOps engineer; it is refused while a shift of that organization runs there.
+
+## Reinstalling a runner {#reinstall}
+
+Reinstalling means running the **Add a workstation** command from your own server again.
+
+The installer starts with **Looking for an older runner**: it finds an old install, stops it and quarantines it (a single archive under `~/.guildwise-quarantine/<time>/`, with a `MANIFEST.txt`; use `--legacy remove` to delete instead). Nothing of the old install is read or reused: no token, key, sudo password, policy or clone. Delete the quarantine after you have looked at it. If sudo was ever granted to the old runner, change that user's password, because the old sealed password may be known. A sealed sudo password of a 1.10.0 test install is deleted without being read.
+
+When it is required:
+
+- **Only signed runners** is on: a runner that is unsigned or older than 1.10.0 is unlinked and its card shows **Reinstall required** with a button that opens **Add a workstation**. It cannot be paired again in place.
+- A self-hosted server with the setting off needs nothing. Old runners keep working and update by themselves.
+- After a failed first start, run the install command again (see [Troubleshooting](/help/troubleshooting#reinstall-needed)).
+
+## Setting local permissions {#local-permissions}
+
+At the end of the installer, `guildwise-runner setup` shows **one screen** with every choice, named in plain words, with the safe answer already filled in. Press **Enter** to accept, or type the number of a line (like `1a`) to change it. You can run setup again at any time (it refuses to run as root). Your answers stay on the machine and never come from the server. `--yes` alone picks the safe answers.
+
+1. **DevOps helpers** (agents that install tools and run commands here), one line per organization. Starts at No.
+2. **When the website asks a helper**: Ask me first (safe), or start without asking.
+3. **Docker**: its own private Docker (safe), none, or the computer's Docker (full control: type `root-equivalent`).
+4. **Publishing your apps**: Ask me first, or never.
+5. **Install scripts** of each code project. Starts at No.
+6. **Video transcripts**: yt-dlp in the runner's own folder (Yes). Later: `guildwise-runner extras install yt-dlp`.
+7. **DevOps helpers may install tools**: mirrors the website's "Install packages and tools" switch.
+8. **DevOps may download the tools projects need** without asking (checksum-checked, runner's own folder). Yes where never chosen.
+9. **Tidy the code folders every day** as a fixed routine without asking. Yes where never chosen.
+10. **The most DevOps may get from a click on the website**: 10a Docker (Yes), 10b internet for test containers (No). Extra folders: on the Approvals page only (none).
+
+Lines 1 and 5 are left out when the server offers nothing. You can change all of this later on the [Approvals page of the computer](#approvals-page), except Docker, which needs a terminal. Scripted installs use `--devops-orgs`, `--devops-requests ask|auto`, `--allow-scripts`, `--with-ytdlp` or `--no-ytdlp`, `--tool-install on|off`, `--hygiene run|ask`, `--ceiling-docker on|off`, `--container-egress on|off`.
+
+The rest of what setup settles:
+
+- **Runner user**: a dedicated `guildwise-runner` user (Linux, macOS) or a dedicated WSL distribution (Windows), or your own user.
+- **Own clones**: the runner works only in its own clones under its home folder, never in your folders. You get its work through git.
+- **DevOps organizations**: which organizations the DevOps engineer may serve. Each starts as No; the server's list is only a suggestion.
+- **Docker**: by default the runner gets its own rootless Docker (one per runner, never shared). If Docker is already installed and not rootless, the installer says "Docker detected, not running in rootless mode" and lets you choose: a separate rootless Docker for the runner (recommended), or the installed Docker, which gives the runner root-equivalent power, so you type `root-equivalent` (or pass `--docker host --accept-root-equivalent`). A rootless Docker of another user that is already running can be shared after you type `shared-daemon` (or pass `--docker shared --docker-socket <path> --accept-shared-daemon`); runners that share a daemon can each control the other's containers. On a Mac the installer uses Docker Desktop, after a warning that containers can read and write the folders Docker Desktop shares (by default all of /Users), and waits for you to install it from https://www.docker.com/products/docker-desktop/ if it is missing. On Windows the runner has its own engine inside its WSL distribution.
+- **No sudo**: the runner never gets sudo. The installer asks for your password once and does all root work in that one go: it installs a baseline (build tools, git, curl, unzip, the libraries headless Chromium and Playwright need, fonts, the rootless Docker prerequisites), creates the runner user and sets up Docker. Use `--skip-baseline` if you manage packages yourself. The DevOps engineer installs stack tools (Node, Python, .NET, Java, Go, Rust, Android SDK, ...) only in the runner's own home, each checked against the vendor's checksum. Other system packages are your job: the runner tells you the exact command.
+- **GitHub is optional**: nothing in the installer or setup asks for GitHub. Repositories and setup can come through Guildwise; `gh auth login` is only for GitHub repositories.
+- **Deploy approvals**: the default for new deploy scripts.
+
+Steps that need root are printed as `sudo /usr/local/lib/guildwise/guildwise-admin ...`. `guildwise-admin` is owned by root, installed from the verified package, and the runner can never change it. For an offline install, download the package, verify it yourself and run the installer with `--from-file`. Otherwise the installer script comes from your server and you trust it the first time. The macOS dedicated user and the Windows distribution are not yet tested on hardware.
+
+## Approvals on the workstation {#approvals}
+
+The runner no longer believes everything the server sends. Some things are held until you say yes on the machine, in a terminal:
+
+- `guildwise-runner pending` lists held items.
+- `guildwise-runner approve <id>` approves one (add `--pin` to pin it). `guildwise-runner deny <id>` refuses it.
+
+Held: new deploy scripts (unless a pin matches the exact script, environment, folder and target), recipe writes, vault setup, secret and provider-key reseals, installs that need extra paths, release signing, and every DevOps task not started on that machine. **Deploy pins** bind a deploy script to its exact command; `guildwise-runner deploy pin-commit` also binds an unattended redeploy to one commit, because otherwise it builds whatever is on the branch.
+
+**Install scripts per repository.** Only package installs known to run no project code run by themselves (npm, pnpm, Yarn, Composer with scripts off, `go mod download`, `cargo fetch`). Others (Bundler, `dotnet restore`, Gradle, Maven, pip) need `guildwise-runner repo allow-scripts` for that repository on this machine.
+
+The workstation page shows what is waiting: setup pending, a start-up refusal with its fix, held items.
+
+**Copy-paste commands.** Each held item shows one plain sentence, the exact command in a grey box and a **Copy** button. Copy it, paste it in a terminal on the workstation and press Enter; the terminal shows what will run and asks again. The website never approves for you. A Guildwise command always starts with `sudo -u guildwise-runner` or with the runner's own path (ending in `guildwise-runner`). If a command looks different, do not paste it.
+
+### Approvals on this computer {#approvals-page}
+
+Each workstation runs a small private page, **Approvals on this computer**, at an address starting with `127.0.0.1` (always "this very computer"). It opens only on that computer. The installer opens it at the end; the **Open Approvals on this computer** link on the Workstations page does too.
+
+- **Pair the browser once.** Click **Pair this browser**, copy the command (like `guildwise-runner approvals pair K7M2-Q9`), paste it in a terminal on that computer, check the fingerprint matches, and type `yes`. The code works for 10 minutes. `guildwise-runner approvals devices` lists paired browsers; `approvals forget <fingerprint>` removes one.
+- **The top bar** names the instance and the server. It is yellow-orange for any instance other than prod, so a test window is never mistaken for the real one.
+- **The page** shows this computer's status, **Waiting for your yes** (one item at a time, with full detail; no approve-all), **What this computer allows** (tick boxes, including tool downloads and the daily tidy-up), **The most DevOps may get** (the limit a click on the website can give DevOps: Docker, test-container internet, extra folders checked by their real location) and **Changed only in a terminal** (Docker mode, signing keys and the like, each with its command).
+- **An item that changed** while you read it is not approved: the page says "This item changed; look again".
+- **"Needs a change on your computer"** on the Desk links to **The most DevOps may get**; the link fills in nothing.
+- If another program uses the page's port, the Desk says so. Run `guildwise-runner approvals port <new number>` and pair again.
+
+## Passkey approvals {#passkeys}
+
+The **Approvals** button on a workstation card opens the approvals page. **Waiting for your yes** lists held items. **Approve with passkey** appears for only two kinds: a redeploy at a new commit and a recipe change. Everything else shows the `guildwise-runner approve <id>` command. Grants, DevOps, install scripts and CEO turns always need the machine.
+
+1. Under **Passkeys**, type a name and click **Add a passkey** (**Confirm it's you** is asked).
+2. On the machine run `guildwise-runner passkey trust`. The page names the start of the credential id.
+3. To remove one, use the browser if it is not yet trusted. A trusted one stays until `guildwise-runner passkey remove` on the machine.
+
+Passkeys work only on the server's public https address. The server never approves anything: the runner verifies each passkey itself.
+
+## Signed runners {#signed-runners}
+
+A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
+
+- **Official key**: Guildwise Cloud and the official image use the key published by the project.
+- **Your own key**: a self-hosted server can sign its own runner release and trust only that key (`AOM_RUNNER_RELEASE_PUBKEY`). This is optional. See [Open source and self-hosting](/help/open-source-and-self-hosting#security-settings).
+- **Setting**: **Platform > Security > Security settings > Only signed runners**. Off by default on self-hosted servers; locked on in Guildwise Cloud. Turning it on unlinks unsigned workstations, which then show **Reinstall required**.
+- **Start-up refusal**: when the server says signed runners are required, or when setup asks for it, the runner refuses to start (exit code 78, shown on the workstation page) if its user is root-equivalent (root, passwordless sudo, the docker group, the socket of another Docker daemon it can write) or its files are writable by others. Its own rootless Docker never counts, and a shared rootless daemon you accepted at install only shows a warning. Fix it and start again; see [Troubleshooting](/help/troubleshooting#exit-78). With the setting off, a self-updated runner only warns.
+- To sign a release for one deploy environment, see [Signing the runner per environment](/help/phases#runner-signing).
 
 ## Unpairing {#unpairing}
 

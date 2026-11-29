@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -10,17 +11,19 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
   type BriefAttachment,
   BuildHandoffDataSchema,
+  baseCommitNote,
   buildEvidenceProblem,
   CHECKS_POLICY,
   type CheckEvidence,
   checkStatusPasses,
   DELEGATE_RPC,
+  type DevopsAuditEntry,
   type GuardViolation,
   HANDOFF_PREP_BUDGET_MS,
   HANDOFF_WORK_BUDGET_MS,
@@ -71,7 +74,12 @@ import {
 } from '@aom/shared';
 import { isReadOnlyWorktreeRole, type ScopedVault } from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
-import { holdWorktree, otherShiftsUse, removeSandboxStubs } from '../adapters/sandbox-placeholders.ts';
+import {
+  holdWorktree,
+  otherShiftsUse,
+  removeSandboxStubs,
+  usedSince,
+} from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
 import {
   attachFileFromAgent,
@@ -82,6 +90,8 @@ import {
   type ServerHttp,
   syncCardAttachments,
 } from '../attachments/index.ts';
+import { outerEgress } from '../box/egress-allow.ts';
+import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -91,6 +101,7 @@ import {
 import { detectChecksFromRef, detectUnitSuitesFromRef } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { runHandoffChecks } from '../checks/run.ts';
+import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
 import {
@@ -100,11 +111,58 @@ import {
   delegateNote,
   delegateUsageReporter,
 } from '../delegate/delegate.ts';
-import { recordDevopsAudit } from '../devops/audit.ts';
-import { devopsPushPlan, devopsRequestIdentity, withAppPushRefusal } from '../devops/devops-git.ts';
-import { redactCommand } from '../devops/guard.ts';
+import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
+import {
+  type CardWorktreeSnapshot,
+  enforceCardFence,
+  fenceViolation,
+  snapshotCardWorktrees,
+} from '../devops/card-fence.ts';
+import {
+  applyConflictResolution,
+  type ConflictRefSnapshot,
+  type ConflictResolution,
+  type ConflictTarget,
+  conflictRefSnapshot,
+} from '../devops/conflict-ff.ts';
+import {
+  DEVOPS_INSTALL_RPC,
+  type DependencyChange,
+  parseDependencyChange,
+} from '../devops/dependency-install.ts';
+import {
+  devopsPushPlan,
+  devopsRequestIdentity,
+  resolveBrokerPush,
+  withAppPushRefusal,
+} from '../devops/devops-git.ts';
+import {
+  classifyCommand,
+  type GuardConfig,
+  grantFolder,
+  pathGrantRefusal,
+  redactCommand,
+  toolchainFixedPath,
+  toolchainFixedReason,
+  writeTargetsOf,
+} from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
-import { cardPayload, devopsGuardFor, guardedShift, shiftTexts } from '../devops/requests.ts';
+import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import {
+  boxRefusal,
+  cardPayload,
+  DEVOPS_ALREADY_OUTSIDE,
+  DEVOPS_BOX_NOTE,
+  type DevopsMode,
+  devopsGuardFor,
+  devopsOutsideNote,
+  guardedShift,
+  insideBoxRpc,
+  isReadOnlyScan,
+  OUTSIDE_HINT,
+  SCAN_RPC_ALLOWED,
+  shiftTexts,
+} from '../devops/requests.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
 import {
@@ -114,9 +172,12 @@ import {
   architectVerifyMerge,
   type GitReply,
 } from '../git/architect-git.ts';
+import { BranchLedger } from '../git/branch-ledger.ts';
 import { computeCardDiff } from '../git/card-diff.ts';
+import { resolutionGuards } from '../git/conflict-checks.ts';
+import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
-import { git, gitOk, originBranchNames } from '../git/git.ts';
+import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -127,6 +188,9 @@ import {
   repoNameOf,
   resolveCommitIdentity,
 } from '../git/identity.ts';
+import { droppedNote } from '../git/local-only.ts';
+import { recordTip, writerStart } from '../git/pushable-tips.ts';
+import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
   addPrepTaskWorktree,
@@ -134,6 +198,15 @@ import {
   type PrepTaskWorktree,
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
+import {
+  makeScratchClone,
+  promoteHandover,
+  quarantineResolution,
+  SAFE_GIT_ENV,
+  SCRATCH_CLONE_DIR,
+  type ScratchClone,
+  scratchCloneNote,
+} from '../git/scratch-clone.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { redactGitError } from '../git/submodule-fill.ts';
 import {
@@ -163,6 +236,7 @@ import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
@@ -178,6 +252,8 @@ import {
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
 import {
+  allowedServices,
+  decideCheckServices,
   decideTestServices,
   isTesterShift,
   noTestServicesNote,
@@ -201,6 +277,7 @@ import { defaultEnvChecker, type EnvChecker, needsTestEnvironment } from '../tes
 import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
+import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -210,6 +287,7 @@ import {
   toolchainRpc,
 } from '../toolchain/registry.ts';
 import type { Platform } from '../toolchain/types.ts';
+import { accountHome } from '../toolchain/user-install.ts';
 import type { TranscriptDeps, TranscriptResult } from '../transcript/fetch.ts';
 import {
   defaultTranscriptDeps,
@@ -226,6 +304,7 @@ import {
   autoCommit,
   autoCommitRefusedNote,
   describeRefusal,
+  refusalAdvice,
   uncommittedFiles,
   unreportedWorkNote,
 } from './autocommit.ts';
@@ -299,6 +378,40 @@ export interface ShiftTransport {
 }
 
 export interface SupervisorDeps {
+  /**
+   * UAT 1.10.0 finding 3: a DevOps shift asks for approval (`aom devops-approval`); the runner checks whether a switch of
+   * this workstation that is off explains it, to show that on Approvals on this computer.
+   */
+  onDevopsApproval?: (msg: ShiftStartMsg, data: Record<string, unknown>, mode?: DevopsMode) => void;
+  /**
+   * quiet-approvals R1: a box shift asked to leave the box (`aom devops-outside`). Its session has ended; the runner holds
+   * the same shift start as one `devops.task` (no `shift.ended` is sent: the server keeps the claim).
+   */
+  onDevopsOutside?: (msg: ShiftStartMsg, ask: { why: string; needs: string }) => void;
+  /** quiet-approvals R2/C2: the Claude session of a DevOps shift, with how it runs (an outside run's session is recorded). */
+  onDevopsSession?: (msg: ShiftStartMsg, sessionId: string, mode: DevopsMode | undefined) => void;
+  /**
+   * quiet-approvals [B1]: `aom toolchain ensure <tool>` in the box: the signed, checksum-verified recipe of one tool of the
+   * request's project, under the local `toolInstall` tick (answered by the runner).
+   */
+  toolchainEnsure?: (msg: ShiftStartMsg, tool: string) => Promise<IpcRpcResponse>;
+  /** quiet-approvals R4-B2: the Docker gatekeeper's settings for an outer-box shift with Docker allowed (null: no Docker). */
+  dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
+  /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
+  dockerUnavailable?: () => string | null;
+  /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
+  deployHosts?: () => string[];
+  /** Rework 1 (REVIEW S2): the local ceiling's folder roots. */
+  ceilingRoots?: () => string[];
+  /**
+   * gate-fixes-5: a DevOps write needs a folder above the local ceiling: the "needs a change on your computer" step
+   * (`devops.ceiling:<requestId>`), the same one a Desk switch above the ceiling raises.
+   */
+  ceilingStep?: (requestId: string, shiftId: string, folder: string) => void;
+  /** gate-fixes-3 (c): the outer box's toolchain write (the local "download tools" tick), or null. */
+  toolchainWrite?: () => import('../adapters/types.ts').ToolchainWrite | null;
+  /** quiet-approvals S6: `aom test-services up <recipe>` of an outer-box DevOps shift (the runner runs Docker itself). */
+  testServicesUp?: (msg: ShiftStartMsg, recipeText: string) => Promise<IpcRpcResponse>;
   /** The capability registry (`aom skill show|list`, and the index in the instructions of an agent whose role lists skills). */
   capabilities?: CapabilityRegistry;
   /** The capabilities found in a project's checkout changed: tell the server (metadata only). */
@@ -307,6 +420,8 @@ export interface SupervisorDeps {
   config: RunnerConfig;
   adapters: Map<string, RuntimeAdapter>;
   ipc: IpcServer;
+  /** easy-runner-setup [B3]: this process's approvals page port, never opened to a sandbox. */
+  windowPort?: () => number | undefined;
   transport: ShiftTransport;
   outbox: Outbox;
   log?: Logger;
@@ -359,8 +474,16 @@ export interface SupervisorDeps {
   envChecker?: EnvChecker;
   /** How `aom transcript` reaches yt-dlp and the web (default: the real ones; tests inject fakes). */
   transcript?: TranscriptDeps;
-  /** `aom sudo`: runs a command with administrator rights for the DevOps engineer (the stored sudo password stays here). */
-  sudoRun?: (cmd: string, args: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  /**
+   * `aom devops install` (owner 2026-11-21): the DevOps side of the runner runs a project package install in the shift's
+   * worktree under the local policy (the agent's scrubbed Bash cannot write package.json or the lockfiles).
+   */
+  devopsInstall?: (req: {
+    shiftId: string;
+    dir: string;
+    repo: string;
+    change: DependencyChange;
+  }) => Promise<IpcRpcResponse>;
   /** `aom git status|connect` for the DevOps engineer (the runner drives the login on this workstation). */
   git?: { handle(method: string, params: Record<string, unknown>): Promise<IpcRpcResponse> };
   /** The ticket systems of this workstation: a batch intake shift reads its ticket (`aom source read`) like an intake chat. */
@@ -390,6 +513,8 @@ export interface SupervisorDeps {
   idle?: Partial<IdleLimits> & { now?: () => number };
   /** Agent toolchains (PATH, read access, variables of sandboxed agents; `aom toolchain` of the DevOps engineer). */
   toolchains?: ToolchainRegistry;
+  /** T4: the owner allowed install scripts for this normalized remote (policy.json `installScripts`); absent: never. */
+  installScriptsAllowed?: (remote: string) => boolean;
   /** Run a branch (#58): the environments `aom run` of a DevOps `run` request works on. */
   runs?: RunManager;
   /** Test hook: how a new card worktree is prepared (default: `prepareWorktree`). */
@@ -442,8 +567,45 @@ const ticketOf = (msg: ShiftStartMsg): string | null => {
   return typeof k === 'string' && TICKET_KEY.test(k.trim()) ? k.trim() : null;
 };
 
+type DockerGate = { upstream: string; instance: string; containerEgress: boolean };
+/** gate-fixes-1 F3: see `ActiveShift.docker`. */
+export type DockerDecision =
+  | { state: 'gate'; gate: DockerGate }
+  | { state: 'switch' }
+  | { state: 'unavailable'; reason: string };
+
+/**
+ * gate-fixes-1 F3: the Docker of an outer-box run. No gatekeeper (no daemon, or off on this computer): unavailable, whatever
+ * the switch says (turning it on would not help). Otherwise the job's own access (server switch AND ceiling, narrowed at the
+ * runner's entry) decides: the gatekeeper, or the switch.
+ */
+export function dockerDecision(
+  allowDocker: boolean,
+  gate: DockerGate | null | undefined,
+  unavailable: string | null | undefined,
+): DockerDecision {
+  if (!gate)
+    return { state: 'unavailable', reason: unavailable || 'Docker is not available on this computer' };
+  return allowDocker ? { state: 'gate', gate } : { state: 'switch' };
+}
+
 interface ActiveShift {
   msg: ShiftStartMsg;
+  /** quiet-approvals R1: how a DevOps request shift runs (absent: not decided here, the DevOps profile as before). */
+  devopsMode?: DevopsMode;
+  /** runner-bare-bin (S4, B5): the session runs in a box the runner built (inner or outer): nothing it reports is trusted. */
+  boxed?: boolean;
+  /**
+   * gate-fixes-1 F3: an outside (outer box) run's Docker, decided once before the texts: through the gatekeeper (`gate`), off
+   * by the workstation switch (`switch`: the guard asks for the switch), or not reachable at all (`unavailable`).
+   */
+  docker?: DockerDecision;
+  /** quiet-approvals R1: the box session asked to leave the box; at its end the runner holds the same shift. */
+  devopsOutside?: { why: string; needs: string };
+  /** Set at the end of such a session: the runner is told after the shift's cleanup. */
+  outsideHandover?: boolean;
+  /** quiet-approvals S7: the scratch clone of a conflict request in the box (the runner fetches its handover refs). */
+  scratchClone?: ScratchClone;
   /** What a delegate that works shares with this shift (its working directory and read folders). */
   delegateWork?: DelegateWork;
   startedAt: Date;
@@ -469,6 +631,12 @@ interface ActiveShift {
   reportState: 'none' | 'pending' | 'accepted';
   pendingReports: Map<string, (r: ReportVerdict) => void>;
   guardViolations: GuardViolation[];
+  /** T10 (R4-S3): what the guard refused in this shift, by exact (redacted, normalized) command. */
+  guardRefusals: Map<string, { rule: string; target?: string; targetIsDir?: boolean }>;
+  /** A DevOps shift: the card worktrees when it started (devops/card-fence.ts, uat-runner-fixes-3 finding 2). */
+  cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number; ended?: boolean };
+  /** T7: a server conflict request: the branch the runner may move after "Resolved:", and the conflict refs at start. */
+  conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
   finalText?: string;
   progress: Array<{ at: string; kind: 'text' | 'tool' | 'status'; text: string }>;
   env: Record<string, string>;
@@ -495,6 +663,8 @@ interface ActiveShift {
   mainShas: string[];
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
   baseTips: string[];
+  /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
+  baseSha?: string;
   /** Fingerprints of the paths already dirty at the shift start: unchanged ones are not this shift's doing (guard). */
   dirtyAtStart?: DirtySnapshot;
   /** Refusals of the leftovers commit already noted on the card this shift (reason and tree): one note each. */
@@ -525,6 +695,8 @@ interface ActiveShift {
   releaseTmp?: () => void;
   /** Releases this shift's claim on its worktree (the sandbox stubs stay while another shift uses it). */
   releaseWorktree?: () => void;
+  /** gate-fixes-2 D2: ends this shift's writer count on its clone (after the agent process is dead). */
+  releaseWriter?: () => Promise<void>;
   /** The server accepted a terminal report of this shift (as opposed to `reportState`, which a lost claim also sets). */
   reportAccepted?: boolean;
   /** Resolves when the agent's event stream has ended (the process is gone and its result line was read). */
@@ -547,8 +719,11 @@ type ShiftStartedSyncMain = {
 interface PersistedShift {
   msg: ShiftStartMsg;
   startedSent: boolean;
+  /** quiet-approvals R1: how the shift ran; a DevOps request shift persisted without it resumes in the box. */
+  devopsMode?: DevopsMode;
   mainShas?: string[];
   baseTips?: string[];
+  baseSha?: string;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -564,6 +739,14 @@ export interface IdleLimits {
   graceMs: number;
   checkMs: number;
 }
+/**
+ * quiet-approvals [B2]: the folder a DevOps request works in (box or outside). e2e-found-fixes B1: the runner's
+ * cross-request guard claims this exact path, so it is built here only.
+ */
+export function devopsRequestDir(sandboxRoot: string, requestId: string): string {
+  return join(sandboxRoot, 'devops', requestId);
+}
+
 export const IDLE_LIMITS: IdleLimits = {
   turnMs: 20 * 60_000,
   doneMs: 8 * 60_000,
@@ -611,6 +794,8 @@ export function cardScopedVaults(
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
   private readonly log: Logger;
+  /** The card branches this runner created or pushed (T1). */
+  private readonly ledger: BranchLedger;
 
   private readonly sessions: SessionRegistry;
   /** `aom delegate`: read-only persona sub-tasks of a running shift (costs booked under the shift). */
@@ -621,6 +806,7 @@ export class ShiftSupervisor {
 
   constructor(private readonly deps: SupervisorDeps) {
     this.log = deps.log ?? nullLogger;
+    this.ledger = BranchLedger.forRoot(deps.paths.root, (m) => this.log.warn(m));
     this.delegates = new DelegateRunner({
       adapters: deps.adapters,
       paths: deps.paths,
@@ -653,6 +839,18 @@ export class ShiftSupervisor {
 
   get size(): number {
     return this.active.size;
+  }
+
+  /** e2e-found-fixes S4: another shift of this DevOps request is active here (being prepared or running). */
+  devopsRequestActive(requestId: string, exceptShiftId: string): boolean {
+    for (const a of this.active.values())
+      if (a.msg.shiftId !== exceptShiftId && a.msg.devops?.requestId === requestId) return true;
+    return false;
+  }
+
+  /** e2e-found-fixes S4: answers `busy` before anything is prepared (the server retries the shift later). */
+  refuseBusy(shiftId: string, detail: string): void {
+    this.reject(shiftId, 'busy', detail);
   }
 
   /** Shifts that take a slot of the shift limit (`takesShiftSlot`: the CEO shift does not; chats run elsewhere). */
@@ -700,7 +898,14 @@ export class ShiftSupervisor {
 
   async handleStart(
     msg: ShiftStartMsg,
-    resume?: { startedSent: boolean; mainShas?: string[]; baseTips?: string[]; dirtyAtStart?: DirtySnapshot },
+    resume?: {
+      startedSent: boolean;
+      mainShas?: string[];
+      baseTips?: string[];
+      baseSha?: string;
+      dirtyAtStart?: DirtySnapshot;
+    },
+    opts: { devopsMode?: DevopsMode; startedSent?: boolean } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
     // The CEO's management shift has a slot of its own (one at a time, outside the owner's limit like a chat): a
@@ -739,6 +944,7 @@ export class ShiftSupervisor {
       reportState: 'none',
       pendingReports: new Map(),
       guardViolations: [],
+      guardRefusals: new Map(),
       progress: [],
       fetched: new FetchedUrls(),
       transcripts: new Map(),
@@ -746,11 +952,18 @@ export class ShiftSupervisor {
       env: {},
       mainShas: resume?.mainShas ? [...resume.mainShas] : [],
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
+      ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
+      ...(opts.devopsMode ? { devopsMode: opts.devopsMode } : {}),
+      // a shift that left the box: the server already saw it start
+      ...(opts.startedSent ? { startedSent: true } : {}),
     };
     this.active.set(msg.shiftId, shift);
+    // tool-pin-lib S6: an approved run outside the box runs as the user and could write the Guildwise tool folder
+    const outside = shift.devopsMode === 'outside';
+    if (outside) noteOutside(1);
     let settle!: () => void;
     const settled = new Promise<void>((r) => (settle = r));
     this.settling.set(msg.shiftId, settled);
@@ -762,6 +975,12 @@ export class ShiftSupervisor {
       if (!shift.session)
         this.reject(msg.shiftId, 'internal', err instanceof Error ? err.message : String(err));
     } finally {
+      if (outside) noteOutside(-1);
+      // an unexpected error skipped the shift end: the card worktrees are still checked (REVIEW B2)
+      if (shift.cardFence && !shift.cardFence.ended)
+        await this.endCardFence(shift).catch((err) =>
+          this.log.error(`shift ${msg.shiftId}: the card worktree check failed`, err),
+        );
       if (shift.readOnlyCheckout)
         await removeReadOnlyCheckout(shift.readOnlyCheckout.repoPath, shift.readOnlyCheckout.path);
       if (shift.prepTask) await removePrepTaskWorktree(shift.prepTask);
@@ -773,6 +992,8 @@ export class ShiftSupervisor {
       shift.checkAbort?.abort();
       shift.releaseWorktree?.();
       this.active.delete(msg.shiftId);
+      // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
+      await shift.releaseWriter?.().catch(() => undefined);
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)
       shift.releaseTmp?.();
       if (shift.sandbox) {
@@ -787,6 +1008,12 @@ export class ShiftSupervisor {
       this.forget(msg.shiftId);
       if (this.settling.get(msg.shiftId) === settled) this.settling.delete(msg.shiftId);
       settle();
+      if (shift.outsideHandover && shift.devopsOutside)
+        try {
+          this.deps.onDevopsOutside?.(msg, shift.devopsOutside);
+        } catch (err) {
+          this.log.error(`shift ${msg.shiftId}: could not hold the outside-the-box request`, err);
+        }
     }
   }
 
@@ -806,12 +1033,24 @@ export class ShiftSupervisor {
       try {
         const rec = JSON.parse(readFileSync(join(this.deps.paths.activeShifts, f), 'utf8')) as PersistedShift;
         this.log.info(`resuming shift ${rec.msg.shiftId} after runner restart`);
-        void this.handleStart(rec.msg, {
-          startedSent: rec.startedSent,
-          ...(rec.mainShas ? { mainShas: rec.mainShas } : {}),
-          ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
-          ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
-        });
+        // quiet-approvals R1 (fail closed): a DevOps request shift resumes as it ran; one persisted without a mode
+        // (before this version) resumes in the box, never outside it
+        const devopsMode: DevopsMode | undefined =
+          rec.devopsMode ??
+          (rec.msg.kind === 'devops' && rec.msg.agent.isDevops && !isReadOnlyScan(rec.msg)
+            ? 'box'
+            : undefined);
+        void this.handleStart(
+          rec.msg,
+          {
+            startedSent: rec.startedSent,
+            ...(rec.mainShas ? { mainShas: rec.mainShas } : {}),
+            ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
+            ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
+            ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
+          },
+          devopsMode ? { devopsMode } : {},
+        );
       } catch (err) {
         this.log.warn(`ignoring unreadable persisted shift ${f}: ${String(err)}`);
         rmSync(join(this.deps.paths.activeShifts, f), { force: true });
@@ -846,8 +1085,10 @@ export class ShiftSupervisor {
       const rec: PersistedShift = {
         msg: s.msg,
         startedSent: !!s.startedSent,
+        ...(s.devopsMode ? { devopsMode: s.devopsMode } : {}),
         ...(s.mainShas.length ? { mainShas: s.mainShas } : {}),
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
+        ...(s.baseSha ? { baseSha: s.baseSha } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
@@ -982,7 +1223,17 @@ export class ShiftSupervisor {
   }
 
   /** Refuses a shift before it starts (the runner's post-as gate): nothing is prepared, the reason goes to the server. */
-  refuseStart(shiftId: string, detail: string): void {
+  refuseStart(shiftId: string, detail: string, opts: { refusedLocally?: boolean } = {}): void {
+    if (opts.refusedLocally) {
+      this.log.warn(`shift ${shiftId} refused on this workstation: ${detail}`);
+      this.deps.transport.send('shift.rejected', {
+        shiftId,
+        reason: 'internal',
+        detail,
+        refusedLocally: true,
+      });
+      return;
+    }
     this.reject(shiftId, 'internal', detail);
   }
 
@@ -1006,6 +1257,7 @@ export class ShiftSupervisor {
     accountKey?: string,
     capacity?: ShiftCapacity,
     rebaseError?: RebaseErrorInfo,
+    guardViolations?: GuardViolation[],
   ): void {
     // Every rejection leaves a line here and a reason on the wire: "the runner refused" without either cost a day of
     // searching (backlog #79).
@@ -1022,6 +1274,7 @@ export class ShiftSupervisor {
       ...(accountKey ? { accountKey } : {}),
       ...(capacity ? { capacity } : {}),
       ...(rebaseError ? { rebaseError } : {}),
+      ...(guardViolations?.length ? { guardViolations: guardViolations.slice(0, 50) } : {}),
     });
   }
 
@@ -1036,14 +1289,7 @@ export class ShiftSupervisor {
   ): Promise<TestServiceDecision[]> {
     if (!msg.testServices?.length) return [];
     const caps = adapter ? await adapter.capabilities().catch(() => undefined) : undefined;
-    let ipcPort: number | undefined;
-    try {
-      ipcPort = Number(new URL(this.deps.ipc.url).port) || undefined;
-    } catch {
-      ipcPort = undefined;
-    }
-    const runnerPorts = new Set<number>(this.deps.runs?.ownedPorts() ?? []);
-    if (ipcPort) runnerPorts.add(ipcPort);
+    const runnerPorts = this.runnerPorts();
     const envForwardPorts =
       testEnv?.mode === 'local' && testEnv.envId && this.deps.runs
         ? this.deps.runs.testPorts(testEnv.envId)
@@ -1062,6 +1308,21 @@ export class ShiftSupervisor {
       runnerPorts,
       envForwardPorts,
     });
+  }
+
+  /** Ports the runner itself owns (its local HTTP port and every port of a run environment): never opened to a sandbox. */
+  private runnerPorts(): Set<number> {
+    let ipcPort: number | undefined;
+    try {
+      ipcPort = Number(new URL(this.deps.ipc.url).port) || undefined;
+    } catch {
+      ipcPort = undefined;
+    }
+    const runnerPorts = new Set<number>(this.deps.runs?.ownedPorts() ?? []);
+    if (ipcPort) runnerPorts.add(ipcPort);
+    const wp = this.deps.windowPort?.();
+    if (wp) runnerPorts.add(wp);
+    return runnerPorts;
   }
 
   /** Remember what was decided for the project (replaced at every shift start, so a removed entry disappears). */
@@ -1083,6 +1344,11 @@ export class ShiftSupervisor {
   private async run(s: ActiveShift): Promise<void> {
     const { msg } = s;
     const { paths } = this.deps;
+    // quiet-approvals [B4]: the tidy-up is a fixed routine: no AI session, the server's text is not used
+    if (s.devopsMode === 'hygiene') {
+      await this.runHygieneShift(s);
+      return;
+    }
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     // The Claude account this shift runs on (absent: main). It was chosen by the server for this shift; a shift that is
     // already running finishes on it, and a resumed one (after a runner restart) stays on it.
@@ -1217,6 +1483,10 @@ export class ShiftSupervisor {
     // A DevOps request about a card whose repository posts as an app (a conflict resolution): every commit of the
     // engineer is the app's, or the request does not run. Other DevOps requests keep today's identity.
     if (msg.kind === 'devops' && msg.agent.isDevops) {
+      // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
+      s.cardFence = { before: await snapshotCardWorktrees(paths.worktrees), startedAtMs: Date.now() };
+      const target = await this.conflictTargetOf(msg);
+      if (target) s.conflictFf = { target, before: await conflictRefSnapshot(target.repoPath) };
       const appIdentity = await devopsRequestIdentity(
         msg.postAs,
         msg.devops?.card?.remoteUrlNormalized,
@@ -1248,6 +1518,41 @@ export class ShiftSupervisor {
       }
     s.releaseTmp = holdAgentTmp(sandbox);
     let cwd = sandbox.scratch;
+    // quiet-approvals [B2] (fail closed): only a runtime that builds the box runs a shift inside it
+    const boxGap =
+      s.devopsMode === 'box' ? (adapter.boxMissing ? adapter.boxMissing() : 'no safety box') : null;
+    if (boxGap) {
+      this.reject(msg.shiftId, 'internal', `the DevOps safety box cannot start: ${boxGap}`);
+      return;
+    }
+    // quiet-approvals [B2]: a DevOps shift in a box (inner, or outer after a yes) works in its own request folder
+    if ((s.devopsMode === 'box' || s.devopsMode === 'outside') && msg.devops) {
+      if (!/^[0-9a-f-]{36}$/i.test(msg.devops.requestId)) {
+        this.reject(msg.shiftId, 'internal', 'a DevOps request without a valid request id');
+        return;
+      }
+      cwd = devopsRequestDir(sandbox.root, msg.devops.requestId);
+      mkdirSync(cwd, { recursive: true, mode: 0o700 });
+      // S7: conflict work happens in a scratch clone the runner makes in the request's folder (hardened git)
+      if (s.devopsMode === 'box' && s.conflictFf && !s.scratchClone) {
+        rmSync(join(cwd, SCRATCH_CLONE_DIR), { recursive: true, force: true });
+        try {
+          s.scratchClone = await makeScratchClone({
+            mainRepo: s.conflictFf.target.repoPath,
+            requestDir: cwd,
+            branch: s.conflictFf.target.branch,
+            identity: s.identity ?? null,
+          });
+        } catch (err) {
+          this.reject(
+            msg.shiftId,
+            'internal',
+            `the scratch clone for the conflict could not be made: ${String(err)}`,
+          );
+          return;
+        }
+      }
+    }
 
     if (msg.kind === 'release_prep') {
       const rp = msg.releasePrep;
@@ -1337,6 +1642,8 @@ export class ShiftSupervisor {
         }
         sync = synced;
       }
+      // gate-fixes-4: what the pre-shift rebase used and did (the Rule B base sha, commits left out, the move)
+      const preShift: NonNullable<RebaseOpts['report']> & { moved?: { from: string; to: string } } = {};
       try {
         s.worktree = await ensureWorktree({
           repoPath: repo.localPath,
@@ -1344,6 +1651,7 @@ export class ShiftSupervisor {
           defaultPath: paths.worktreePath(msg.brief.project.key, msg.brief.card.ref, msg.brief.project.id),
           roots: [paths.worktrees],
           auth: this.shiftAuth(msg),
+          ledger: this.ledger,
           // Bring the local working branch up to date with the fetch just made (only the project's own working branch).
           ...(this.deps.syncAfterFetch && msg.worktree.baseBranch === msg.brief.project.workingBranch
             ? {
@@ -1356,7 +1664,8 @@ export class ShiftSupervisor {
               }
             : {}),
         });
-        if (msg.prepare.rebase && !s.resumed)
+        if (msg.prepare.rebase && !s.resumed) {
+          const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
             await rebaseOntoBase(
               s.worktree.path,
@@ -1365,8 +1674,12 @@ export class ShiftSupervisor {
               boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
               // the fetch before the rebase goes with the app's token when the project posts as one
               msg.postAs ? this.shiftAuth(msg) : undefined,
+              { why: `before the ${msg.brief.shift.stage} shift`, report: preShift },
             ),
           );
+          if (s.rebased)
+            preShift.moved = { from, to: (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim() };
+        }
         if (sync && s.worktree.created) await this.finishMainSync(s, sync);
         else await this.resumeMainMerge(s);
       } catch (err) {
@@ -1389,7 +1702,14 @@ export class ShiftSupervisor {
             err.info,
           );
         } else if (err instanceof BaseBranchMissingError) {
+          // uat-runner-fixes-3 finding 5: no commit anywhere is not a wrong branch name: the server asks for a first commit
+          const empty =
+            err.branches.length === 0 &&
+            !(
+              await git(repo.localPath, ['for-each-ref', '--count=1', 'refs/heads', 'refs/remotes'])
+            ).stdout.trim();
           this.reject(msg.shiftId, 'worktree_failed', err.message, undefined, undefined, {
+            ...(empty ? { emptyRepository: true } : {}),
             base: err.base,
             ...(err.defaultBranch ? { defaultBranch: err.defaultBranch } : {}),
             branches: err.branches.slice(0, 200),
@@ -1409,8 +1729,33 @@ export class ShiftSupervisor {
         this.addProgress(s, 'status', note);
         this.log.warn(`${msg.brief.card.ref}: ${note}`);
       }
+      if (preShift.dropped?.length) {
+        const note = droppedNote(s.worktree.baseBranch, preShift.dropped);
+        this.addProgress(s, 'status', note);
+        this.log.warn(`${msg.brief.card.ref}: ${note}`);
+      }
+      if (preShift.moved && preShift.moved.from !== preShift.moved.to) {
+        const base = preShift.base ? ` ${preShift.base.slice(0, 7)}` : '';
+        this.addProgress(
+          s,
+          'status',
+          `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
+        );
+      }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
       s.startedAtMs = Date.now();
+      // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
+      if (!s.baseSha) {
+        const sha = await this.startBaseSha(s, preShift.base);
+        if (sha) s.baseSha = sha;
+        else
+          this.log.warn(
+            `${msg.brief.card.ref}: origin's ${s.worktree.baseBranch} is not known here: no base commit for the agent`,
+          );
+      }
+      this.log.info(
+        `${msg.brief.card.ref} shift ${msg.shiftId}: head ${s.startSha.slice(0, 7)} at start, base ${s.baseSha?.slice(0, 7) ?? 'unknown'}`,
+      );
       await this.recordBaseTips(s);
       // What was already dirty before the agent started. A resumed shift keeps the snapshot of its first start; one
       // persisted without a snapshot (an older runner) gets none, since by now the worktree holds the agent's own edits.
@@ -1522,7 +1867,17 @@ export class ShiftSupervisor {
         }
       }
     }
+    // gate-fixes-1 F3: an outside run's Docker is decided once, here, before the texts that tell the model about it
+    if (s.devopsMode === 'outside' && msg.devops)
+      s.docker = dockerDecision(
+        msg.devops.access.allowDocker,
+        this.deps.dockerGate?.(),
+        this.deps.dockerUnavailable?.(),
+      );
     const texts = shiftTexts(msg, s.brief);
+    // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
+    if (msg.kind === 'card' && s.worktree && s.baseSha)
+      texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -1627,9 +1982,15 @@ export class ShiftSupervisor {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
       if (areas) texts.prompt += `\n${areas.text}\n`;
     }
+    // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
+    if (s.devopsMode === 'box') texts.instructions += `\n${DEVOPS_BOX_NOTE}\n`;
+    if (s.devopsMode === 'outside' && s.docker)
+      texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.deps.toolchainWrite?.()?.dir)}\n`;
+    if (s.scratchClone && s.conflictFf)
+      texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops')
-      texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries))}\n`;
+      texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries), tc.offNote)}\n`;
     const signIn = msg.kind === 'card' ? this.deps.mcpSignInNote?.(msg.mcpServers) : undefined;
     if (signIn) texts.instructions += `\n${signIn}\n`;
     // The tester's environment: where the app is, which suites to run, how to reach it from the sandbox.
@@ -1702,6 +2063,12 @@ export class ShiftSupervisor {
     };
     // The DevOps engineer's raw pushes to app repositories go nowhere (it uses `aom git push --repo`, run here).
     if (msg.kind === 'devops' && msg.agent.isDevops) s.env = withAppPushRefusal(s.env, msg.postAs);
+    // T4: installs the DevOps engineer runs skip lifecycle scripts a builder may have written, unless the owner allowed
+    // scripts for every repository of the request.
+    const installScriptsOff =
+      guardedShift(msg) &&
+      installScriptsOffFor(msg.postAs?.repos, (r) => this.deps.installScriptsAllowed?.(r) === true);
+    if (installScriptsOff) s.env = withInstallScriptsOff(s.env);
     // A remote target: its address, and the test accounts declared for it as a 0600 file the tester's tools read.
     if (hasEnv && testEnv?.mode === 'remote' && testEnv.target) {
       s.env.AOM_TARGET_URL = testEnv.target.url;
@@ -1775,11 +2142,24 @@ export class ShiftSupervisor {
       msg.kind === 'ceo' ||
       msg.kind === 'devops' ||
       (msg.kind === 'card' && msg.brief.shift.stage === QA_STEPS_STAGE);
-    const devopsGuard = devopsGuardFor(msg, s.identity?.email);
-    if (guardedShift(msg) && !devopsGuard) {
+    // quiet-approvals [B2]: the box has no guard and no switches (its OS sandbox is the boundary)
+    const inBox = s.devopsMode === 'box';
+    const guardFor0 = inBox ? undefined : devopsGuardFor(msg, s.identity?.email);
+    const guardFor =
+      guardFor0 && s.docker?.state === 'unavailable'
+        ? { ...guardFor0, dockerUnavailable: s.docker.reason }
+        : guardFor0;
+    const devopsGuard = guardFor && installScriptsOff ? { ...guardFor, installScriptsOff: true } : guardFor;
+    const boxed = inBox || s.devopsMode === 'outside';
+    if (boxed) s.boxed = true;
+    const boxReadDirs = boxed ? await this.devopsCloneDirs(msg) : [];
+    if (guardedShift(msg) && !devopsGuard && !inBox) {
       this.reject(msg.shiftId, 'internal', 'the DevOps guard could not be configured for this shift');
       return;
     }
+    // gate-fixes-2 D2: a session in a card worktree can write the clone's shared .git (Claude's, Codex's and the harness
+    // box's git write scope): it counts as a writer from before its sandbox starts until its process is dead
+    if (s.worktree && !s.releaseWriter) s.releaseWriter = await writerStart(s.worktree.path);
     try {
       s.session = await adapter.start({
         shiftId: msg.shiftId,
@@ -1791,6 +2171,30 @@ export class ShiftSupervisor {
         ...(resumeSessionId ? { resumeSessionId } : {}),
         ...(accountKey !== 'main' ? { account: accountKey } : {}),
         ...(devopsGuard ? { devopsGuard } : {}),
+        ...(inBox ? { devopsBox: true } : {}),
+        // quiet-approvals phase B: the runner builds the box (inner, or outer after a local yes) around this session
+        ...(boxed && msg.devops ? { boxRequestId: msg.devops.requestId } : {}),
+        // runner-bare-bin (S7): the trusted audit of a boxed session comes from the model proxy outside the box
+        ...(boxed && msg.devops
+          ? { boxAudit: (entries: DevopsAuditEntry[]) => this.boxAudit(s, entries) }
+          : {}),
+        ...(s.scratchClone ? { boxReadOnly: s.scratchClone.protectedPaths } : {}),
+        ...(s.devopsMode === 'outside'
+          ? {
+              outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),
+              ceilingRoots: this.deps.ceilingRoots?.() ?? [],
+              toolchainWrite: this.deps.toolchainWrite?.() ?? null,
+            }
+          : {}),
+        // gate-fixes-5 Rework 2 (AC3): the inner box binds the remembered "Always" folders (narrowed to the ceiling)
+        ...(inBox && msg.devops?.access?.allowedPaths?.length
+          ? {
+              alwaysWriteFolders: msg.devops.access.allowedPaths,
+              ceilingRoots: this.deps.ceilingRoots?.() ?? [],
+            }
+          : {}),
+        // the outer box reaches Docker only through the gatekeeper, and only when the (narrowed) access allows it
+        ...(s.devopsMode === 'outside' && s.docker?.state === 'gate' ? { dockerGate: s.docker.gate } : {}),
         cwd,
         sandbox,
         agent: msg.agent as AgentRuntimeSpec,
@@ -1798,10 +2202,11 @@ export class ShiftSupervisor {
         grantedSkills,
         addDirs: scanDirs,
         readDirs: [
-          ...readFolders,
-          ...(msg.kind === 'ba_task' ? registeredFolders : []),
-          ...vaultReadFolder,
-        ].map((f) => f.path),
+          ...[...readFolders, ...(msg.kind === 'ba_task' ? registeredFolders : []), ...vaultReadFolder].map(
+            (f) => f.path,
+          ),
+          ...boxReadDirs,
+        ],
         ...(scopedVaults.length ? { scopedVaults } : {}),
         ...(tc ? { toolchainReadDirs: tc.readDirs } : {}),
         // plugin MCP servers: card shifts only (the DevOps engineer, questions and BA tasks keep their behaviour)
@@ -1945,7 +2350,7 @@ export class ShiftSupervisor {
     // The sandbox's empty mount stubs (.gitmodules, .bashrc, ...) go before anything looks at the worktree, whoever made
     // them (the runner's placeholders or Claude Code itself): never tracked files, never non-empty ones.
     // Not while another shift still works in this worktree (it may be using them as mount points); the last one out
-    // clears them. They are empty files, which `untrackedSandboxStubs` keeps out of every status and commit.
+    // clears them. They are empty files, which `sandboxStubNoise` keeps out of every status, guard and commit.
     if (msg.worktree && s.worktree && !otherShiftsUse(s.worktree.path, msg.shiftId))
       await removeSandboxStubs(s.worktree.path).catch(() => []);
 
@@ -2026,6 +2431,32 @@ export class ShiftSupervisor {
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
     }
 
+    // a DevOps shift that changed a card worktree after its report (or without one): reverted all the same (finding 2),
+    // before any early return below (usage limit, expired login: REVIEW B2)
+    if (s.cardFence) await this.endCardFence(s);
+
+    // gate-fixes-2 Rule D: the card's own committing shift ended (the process is dead, the runner's own commits are
+    // made): the tip of its branch, measured here, is the record a finalize must match
+    if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
+      const ref = `refs/heads/${s.worktree.branchName}`;
+      const tip = (await git(s.worktree.path, ['rev-parse', '--verify', '-q', ref])).stdout.trim();
+      if (tip) {
+        await recordTip(s.worktree.path, ref, tip, 'shift-end');
+        this.log.info(
+          `${msg.brief.card.ref} shift ${msg.shiftId}: Rule D record ${s.worktree.branchName} = ${tip.slice(0, 7)} (shift-end)`,
+        );
+      }
+    }
+
+    // quiet-approvals R1: the box session asked to leave the box. No `shift.ended`: the server keeps the claim (it saw
+    // the shift start), and the runner holds the same shift start for one local yes.
+    if (s.devopsOutside && !s.stopReason && s.reportState === 'none') {
+      this.log.info(`shift ${msg.shiftId}: asked to work outside the box (${s.devopsOutside.needs})`);
+      // handed to the runner once this shift is fully cleaned up (handleStart's finally), so its replay can start again
+      s.outsideHandover = true;
+      return;
+    }
+
     // The Claude login does not work: not an agent crash. Whatever the agent left is committed above; the card goes back
     // to the queue without penalty and waits (the runtime is reported expired) until the login works again.
     if (exit.authFailed && s.reportState === 'none' && !s.stopReason) {
@@ -2042,6 +2473,10 @@ export class ShiftSupervisor {
         undefined,
         undefined,
         msg.account?.key ?? 'main',
+        undefined,
+        undefined,
+        // T9: what the card worktree check could not revert still reaches the owners
+        s.guardViolations,
       );
       return;
     }
@@ -2063,6 +2498,9 @@ export class ShiftSupervisor {
         undefined,
         until.toISOString(),
         msg.account?.key ?? 'main',
+        undefined,
+        undefined,
+        s.guardViolations,
       );
       return;
     }
@@ -2124,6 +2562,12 @@ export class ShiftSupervisor {
   private onSession(s: ActiveShift, runtimeSessionId: string): void {
     if (s.runtimeSessionId === runtimeSessionId) return;
     s.runtimeSessionId = runtimeSessionId;
+    if (s.msg.kind === 'devops' && s.msg.agent.isDevops)
+      try {
+        this.deps.onDevopsSession?.(s.msg, runtimeSessionId, s.devopsMode);
+      } catch {
+        // advisory: an unrecorded session only means a later resume goes back into the box
+      }
     const cwd = s.worktree?.path ?? s.sandbox?.scratch ?? '';
     this.sessions.record({
       sessionId: runtimeSessionId,
@@ -2352,6 +2796,33 @@ export class ShiftSupervisor {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
       rpc: async (req: IpcRpcRequest) => {
+        // T3: a read-only scan reaches only its read-only verbs, whatever its shell managed to run.
+        if (isReadOnlyScan(s.msg) && !SCAN_RPC_ALLOWED.has(req.method))
+          return {
+            ok: false,
+            error: `\`${req.method}\` is not available in a read-only scan`,
+          } as IpcRpcResponse;
+        // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
+        if (s.devopsMode === 'box') {
+          if (!insideBoxRpc(req.method))
+            return { ok: false, error: boxRefusal(req.method) } as IpcRpcResponse;
+          if (req.method === 'devops.outside') return this.devopsOutside(s, req.params);
+          if (req.method === 'toolchain.ensure') {
+            const tool = typeof req.params.tool === 'string' ? req.params.tool.trim() : '';
+            if (!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(tool))
+              return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
+            return this.deps.toolchainEnsure
+              ? this.deps.toolchainEnsure(s.msg, tool)
+              : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
+          }
+        } else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
+          // gate-fixes-1 F3: the old refusal was right, its text was not (a shift read it as "ask again")
+          return { ok: false, error: DEVOPS_ALREADY_OUTSIDE } as IpcRpcResponse;
+        else if (req.method === 'devops.outside' || req.method === 'toolchain.ensure')
+          return {
+            ok: false,
+            error: `\`${req.method}\` is only for a DevOps shift inside the box`,
+          } as IpcRpcResponse;
         if (req.method === 'skill.show' || req.method === 'skill.list')
           return skillRpc(
             this.deps.capabilities,
@@ -2441,14 +2912,30 @@ export class ShiftSupervisor {
             : ({ ok: false, error: 'only the DevOps engineer probes' } as IpcRpcResponse);
         if (req.method === 'card.attachments') return this.cardAttachments(s, req.params);
         if (req.method === 'transcript.fetch') return this.transcriptFetch(s, req.params);
-        if (req.method === 'sudo.run') return this.sudoRun(s, req.params);
-        if (req.method === 'devops.audit')
-          return recordDevopsAudit(req.params, {
+        if (req.method === DEVOPS_INSTALL_RPC) return this.devopsInstall(s, req.params);
+        if (req.method === 'devops.audit') {
+          // runner-bare-bin (S4): a boxed session's in-box refusals are its own word and are dropped below; the runner judges
+          // each one again with the guard configuration it wrote and records its OWN verdict (the trusted record)
+          if (s.boxed && s.msg.agent.isDevops === true) this.runnerRefusals(s, req.params);
+          return recordDevopsAudit(inBoxAuditParams(req.params, s.msg.shiftId, s.boxed === true), {
             isDevops: s.msg.agent.isDevops === true,
             logFile: join(this.deps.paths.logs, 'devops-audit.jsonl'),
-            send: (entries) => void this.deps.transport.send('devops.audit', { entries }),
+            send: (entries) => {
+              // T10 (R4-S3): the guard's own refusals of this shift, by exact command. runner-bare-bin (S4): never from a box,
+              // whose guard pipe a command in the box can forge (the runner judges a boxed switch itself, B5)
+              if (!s.boxed)
+                for (const e of entries)
+                  if (e.decision === 'refused')
+                    s.guardRefusals.set(e.command.trim().replace(/\s+/g, ' '), {
+                      rule: e.rule,
+                      ...(e.target ? { target: e.target } : {}),
+                      ...(e.target && e.targetIsDir ? { targetIsDir: true } : {}),
+                    });
+              void this.deps.transport.send('devops.audit', { entries });
+            },
             redact: redactCommand,
           });
+        }
         if (req.method.startsWith('run.')) return this.runRpc(s, req.method, req.params);
         if (req.method.startsWith('env.') || req.method === 'test.suite')
           return this.testerRpc(s, req.method, req.params);
@@ -2459,7 +2946,22 @@ export class ShiftSupervisor {
             req.params,
             s.msg.kind === 'devops' && s.msg.agent.isDevops === true,
           );
-        if (req.method === 'hygiene.run') return this.hygieneRun(s);
+        if (req.method === 'test.services.up') {
+          if (s.devopsMode !== 'outside' || !this.deps.testServicesUp || !s.sandbox || !s.msg.devops)
+            return {
+              ok: false,
+              error: 'test services from a recipe start only in an approved DevOps request',
+            };
+          const rel = typeof req.params.recipe === 'string' ? req.params.recipe : '';
+          const base = devopsRequestDir(s.sandbox.root, s.msg.devops.requestId);
+          const file = resolve(base, rel);
+          if (!rel || !underRoot(file, base))
+            return { ok: false, error: 'the recipe must be a file in your working folder' };
+          // REVIEW S1: the folder is box-writable: no link, no FIFO, a regular file of at most 64 KB
+          const text = readBoxFile(file, base, 64 * 1024);
+          if (typeof text !== 'string') return { ok: false, error: `${rel}: ${text.error}` };
+          return this.deps.testServicesUp(s.msg, text);
+        }
         if (
           (req.method === 'git.push' || req.method === 'git.fetch') &&
           s.msg.kind === 'devops' &&
@@ -2675,6 +3177,54 @@ export class ShiftSupervisor {
     return r;
   }
 
+  /**
+   * gate-fixes-4 B1: at a build handoff, a card branch carrying commits that exist only on this clone's local base
+   * branch is rebased onto origin's tip without them (a WARN line and a card note); the stats, the diff and the checks
+   * then measure that head. Returns a refusal for the handoff, or nothing.
+   */
+  private async dropLocalOnlyAtHandoff(s: ActiveShift): Promise<string | undefined> {
+    const { msg } = s;
+    const wt = s.worktree;
+    if (!wt || !msg.worktree || (await mergeInProgress(wt.path))) return undefined;
+    try {
+      const dropped = await dropLocalOnlyCommits(
+        wt.path,
+        wt.baseBranch,
+        msg.commitAs ?? null,
+        boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
+        msg.postAs ? this.shiftAuth(msg) : undefined,
+        'build handoff',
+      );
+      if (dropped.length) {
+        const note = droppedNote(wt.baseBranch, dropped);
+        this.addProgress(s, 'status', note);
+        this.log.warn(`${msg.brief.card.ref}: ${note}`);
+        await this.submit(s, { kind: 'comment', note });
+      }
+      return undefined;
+    } catch (err) {
+      if (err instanceof RebaseConflictError || err instanceof RebaseError)
+        return `the card branch carries commits that are only on this clone's local ${wt.baseBranch}, and the runner could not leave them out: ${err.message}`;
+      if (err instanceof AppIdentityError) return appIdentityWire(err);
+      return `the card branch could not be checked for commits only on this clone's local ${wt.baseBranch}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  /**
+   * gate-fixes-4 S1: the card's base sha for a new shift: the pre-shift rebase's Rule B sha, else origin's tip from
+   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog.
+   */
+  private async startBaseSha(s: ActiveShift, fromRebase?: string): Promise<string | undefined> {
+    const wt = s.worktree;
+    if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
+    if (fromRebase) return fromRebase;
+    if (!(await hasRemote(wt.path))) return undefined;
+    const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
+    const a = auth ? await originAuth(wt.path, auth) : undefined;
+    const sha = await ruleBTip(wt.path, wt.baseBranch, a ?? undefined);
+    return sha ?? (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+  }
+
   /** Records the tips of the card's base and working branch (local and origin/): merges of them are base content. */
   private async recordBaseTips(s: ActiveShift, onlyFetched = false): Promise<void> {
     const wt = s.worktree?.path;
@@ -2691,6 +3241,9 @@ export class ShiftSupervisor {
         added = true;
       }
     };
+    // gate-fixes-4 F2: with a remote the local branches are not base content (they can hold commits not on origin)
+    const remote = !onlyFetched && (await hasRemote(wt));
+    if (remote) add(s.baseSha);
     for (const b of branches) {
       if (onlyFetched) {
         // after the start only a runner fetch counts (other shifts of this clone fetch while this one runs): refs the
@@ -2698,7 +3251,9 @@ export class ShiftSupervisor {
         add(await fetchedRemoteTip(wt, b));
         continue;
       }
-      for (const ref of [`refs/remotes/origin/${b}`, `refs/heads/${b}`]) {
+      for (const ref of remote
+        ? [`refs/remotes/origin/${b}`]
+        : [`refs/remotes/origin/${b}`, `refs/heads/${b}`]) {
         const r = await git(wt, ['rev-parse', '--verify', '--quiet', ref]);
         if (r.exitCode === 0) add(r.stdout.trim());
       }
@@ -2742,6 +3297,8 @@ export class ShiftSupervisor {
       ...(s.baseTips.length ? { baseTipShas: s.baseTips } : {}),
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
+      ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+      onWarn: (m: string) => this.log.warn(`${msg.brief.card.ref}: ${m}`),
     };
   }
 
@@ -2764,6 +3321,7 @@ export class ShiftSupervisor {
     const main = msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch;
     const r = await mergeMainIntoCard(wt, {
       ...(main ? { mainBranch: main } : {}),
+      baseBranch: s.worktree.baseBranch,
       ref: msg.brief.card.ref,
       commitAs: msg.commitAs ?? null,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
@@ -2811,27 +3369,151 @@ export class ShiftSupervisor {
    * repository that posts as an app fetches, pulls and pushes with the app's token (which never reaches the agent) and
    * the commits a pull rewrites get the app as committer. The spec comes from this runner's copy of the brief.
    */
-  private async hygieneRun(s: ActiveShift): Promise<IpcRpcResponse> {
-    const { msg } = s;
-    if (msg.kind !== 'devops' || msg.agent.isDevops !== true)
-      return { ok: false, error: 'only the DevOps engineer can run repository hygiene' };
-    const spec = msg.devops?.hygiene;
-    if (!spec)
-      return { ok: false, error: 'this request is not a repository hygiene request: nothing to run' };
-    const run = await runHygiene(spec, this.worktreePaths(), {
-      changeState: async (q) => {
-        try {
-          const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
-          return r.ok ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null) : null;
-        } catch {
-          return null;
-        }
-      },
-      ...this.devopsAppAuth(msg.postAs),
-      ...(s.identity ? { identity: { name: s.identity.name, email: s.identity.email } } : {}),
+  /** `aom devops install ...`: a card shift's package install, run for it by the DevOps side of the runner. */
+  private async devopsInstall(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    if (s.msg.agent.isDevops)
+      return { ok: false, error: 'the DevOps engineer runs the package manager itself' };
+    if (!s.worktree || !s.msg.worktree)
+      return {
+        ok: false,
+        error:
+          '`aom devops install` works in a card shift with a worktree; otherwise ask with `aom devops "<request>"`',
+      };
+    if (!s.msg.agent.permissions.allowedTools.includes('edit'))
+      return { ok: false, error: 'your role does not change the worktree, so it does not install packages' };
+    if (!this.deps.devopsInstall)
+      return { ok: false, error: '`aom devops install` is not available on this workstation' };
+    const parsed = parseDependencyChange(params);
+    if (!parsed.ok) return { ok: false, error: parsed.reason };
+    return this.deps.devopsInstall({
+      shiftId: s.msg.shiftId,
+      dir: s.worktree.path,
+      repo: s.msg.worktree.remoteUrlNormalized,
+      change: parsed.change,
     });
-    this.addProgress(s, 'status', 'aom hygiene run: done');
-    return { ok: true, result: run };
+  }
+
+  /** REVIEW S3: the origin URLs of the request's main clones (the runner's own clones: trusted config). */
+  private async remotesOf(dirs: readonly string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const d of dirs) {
+      const r = await git(d, ['remote', 'get-url', 'origin']).catch(() => null);
+      const u = r?.exitCode === 0 ? r.stdout.trim() : '';
+      if (u) out.push(u);
+    }
+    return out;
+  }
+
+  /** [B2] The local clones of a DevOps request's project (read-only in the box): its card's repository and its plan's. */
+  private async devopsCloneDirs(msg: ShiftStartMsg): Promise<string[]> {
+    const urls = new Set<string>();
+    if (msg.devops?.card?.remoteUrlNormalized) urls.add(msg.devops.card.remoteUrlNormalized);
+    for (const r of msg.postAs?.repos ?? []) if (r.remoteUrlNormalized) urls.add(r.remoteUrlNormalized);
+    const out: string[] = [];
+    for (const u of urls) {
+      const found = await this.deps.findRepo(u).catch(() => undefined);
+      if (found?.localPath && !out.includes(found.localPath)) out.push(found.localPath);
+    }
+    return out;
+  }
+
+  /**
+   * quiet-approvals [B4]: a repository hygiene request as a fixed routine: no Claude session and no server text, only
+   * `runHygiene` (T1's rules and ledger, `cleanFinishedCards`), every clone inside this computer's code folders, then
+   * `devops_done` with the run's report and summary.
+   */
+  private async runHygieneShift(s: ActiveShift): Promise<void> {
+    const { msg } = s;
+    const spec = msg.devops?.hygiene;
+    if (msg.kind !== 'devops' || !msg.agent.isDevops || !spec) {
+      this.reject(msg.shiftId, 'internal', 'a hygiene run without its repository list');
+      return;
+    }
+    let identity: { name: string; email: string } | null = null;
+    try {
+      identity = await resolveCommitIdentity(this.deps.paths.root, msg.commitAs);
+    } catch {
+      identity = null;
+    }
+    if (!s.startedSent) {
+      this.deps.transport.send('shift.started', { shiftId: msg.shiftId });
+      s.startedSent = true;
+    }
+    this.addProgress(s, 'status', 'repository tidy-up: the fixed routine (no AI session)');
+    const started = Date.now();
+    let summary: string;
+    let report: ShiftReport;
+    try {
+      const run = await runHygiene(spec, this.worktreePaths(), {
+        ledger: this.ledger,
+        repoRoots: this.deps.config.repoRoots ?? [],
+        changeState: async (q) => {
+          try {
+            const r = await this.deps.rpc(msg.shiftId, 'hygiene.change_state', q);
+            return r.ok
+              ? ((r.result as { state?: 'open' | 'merged' | 'closed' | null }).state ?? null)
+              : null;
+          } catch {
+            return null;
+          }
+        },
+        ...this.devopsAppAuth(msg.postAs),
+        ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
+      });
+      summary = run.summary;
+      report = {
+        kind: 'outcome',
+        outcomeId: 'devops_done',
+        note: summary,
+        data: { summary, commands: run.commands, hygiene: run.report },
+      } as ShiftReport;
+    } catch (err) {
+      summary = `Repository hygiene could not run: ${err instanceof Error ? err.message : String(err)}`;
+      report = {
+        kind: 'outcome',
+        outcomeId: 'devops_done',
+        note: summary,
+        data: { summary, commands: [] },
+      } as ShiftReport;
+    }
+    const r = await this.submit(s, report);
+    this.flushProgress(s);
+    const accepted = 'accepted' in r && r.accepted;
+    const endedFrame = this.deps.transport.send('shift.ended', {
+      shiftId: msg.shiftId,
+      outcome: accepted ? 'reported' : 'no_report',
+      exitCode: 0,
+      durationMs: Date.now() - started,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      finalText: summary.slice(0, 4000),
+      guardViolations: [],
+    });
+    this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+  }
+
+  /**
+   * quiet-approvals R1: `aom devops-outside --why --needs` in the box. The session ends; at its end the runner holds the
+   * same shift start as one `devops.task` with the reason, so one local yes runs it outside the box.
+   */
+  private devopsOutside(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
+    const clean = (v: unknown) =>
+      typeof v === 'string'
+        ? v.replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, ' ').trim()
+        : '';
+    const why = clean(params.why).slice(0, 2000);
+    const needs = clean(params.needs).slice(0, 500);
+    if (!why || !needs) return { ok: false, error: `usage: ${OUTSIDE_HINT}` } as IpcRpcResponse;
+    if (s.devopsOutside) return { ok: true, result: { message: 'Already asked. Stop now.' } };
+    s.devopsOutside = { why, needs };
+    this.addProgress(s, 'status', `asked to work outside the box: ${needs}`);
+    setTimeout(() => void s.session?.stop('devops_outside'), 1_000).unref?.();
+    return {
+      ok: true,
+      result: {
+        message:
+          'Asked. This session ends now; the owner is asked once on this computer, and the request then continues outside the box. Stop now.',
+      },
+    };
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */
@@ -2906,7 +3588,20 @@ export class ShiftSupervisor {
         );
       }
     }
-    const r = await git(dir, [...auth.args, ...plan.args], { env: auth.env });
+    // gate-fixes-2 B4 / Rule A: protected branches and tags go by the shas the runner checked
+    let args = plan.args;
+    if (op === 'push' && params.delete !== true) {
+      const resolved = await resolveBrokerPush(
+        dir,
+        refspecs,
+        devopsGuardFor(s.msg)?.protectedBranches ?? [],
+        auth,
+      );
+      if ('error' in resolved) return denied(resolved.error);
+      if (resolved.refspecs.length === 0) return { ok: true, result: { message: 'nothing to push' } };
+      args = ['push', 'origin', '--', ...resolved.refspecs];
+    }
+    const r = await git(dir, [...auth.args, ...args], { env: auth.env });
     this.addProgress(s, 'status', `aom git ${op} --repo ${repo}: ${r.exitCode === 0 ? 'done' : 'failed'}`);
     if (r.exitCode !== 0) return denied(redactGitError(r.stderr || r.stdout || `git ${op} failed`));
     return {
@@ -2935,6 +3630,7 @@ export class ShiftSupervisor {
       worktree: s.worktree.path,
       branchName: s.worktree.branchName,
       ...(main ? { mainBranch: main } : {}),
+      baseBranch: s.worktree.baseBranch,
       ref: msg.brief.card.ref,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
       ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
@@ -3029,10 +3725,7 @@ export class ShiftSupervisor {
           commit,
           // the design gate shows the full report to the owner (the card branch is not pushed yet)
           reportText: reportText.slice(0, REPORT_TEXT_MAX),
-          ...(data.assumptions ? { assumptions: data.assumptions } : {}),
-          ...(data.noAssumptions ? { noAssumptions: data.noAssumptions } : {}),
-          ...(data.review ? { review: data.review } : {}),
-          ...(data.testsOnly ? { testsOnly: true } : {}),
+          ...architectFields(data),
         },
       };
     }
@@ -3096,37 +3789,9 @@ export class ShiftSupervisor {
         reportPath: vaultPath,
         summary: data.summary,
         location: 'vault',
-        ...(data.assumptions ? { assumptions: data.assumptions } : {}),
-        ...(data.noAssumptions ? { noAssumptions: data.noAssumptions } : {}),
-        ...(data.review ? { review: data.review } : {}),
-        ...(data.testsOnly ? { testsOnly: true } : {}),
+        ...architectFields(data),
       },
     };
-  }
-
-  /**
-   * `aom sudo -- <command> [args...]` from a DevOps shift: runs the command with administrator rights when the manager
-   * granted sudo to this workstation's DevOps engineer. The password never reaches the agent: the runner feeds it to
-   * `sudo -S` itself and the output is redacted.
-   */
-  private async sudoRun(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
-    const argv = Array.isArray(params.argv) ? params.argv.map(String) : [];
-    if (s.msg.kind !== 'devops' || !s.msg.agent.isDevops)
-      return { ok: false, error: 'only the DevOps engineer may use sudo' } as IpcRpcResponse;
-    if (!s.msg.devops?.access.sudo)
-      return {
-        ok: false,
-        error: 'sudo is not granted to this DevOps engineer: ask the manager with `aom devops-approval`',
-      } as IpcRpcResponse;
-    if (argv.length === 0 || !this.deps.sudoRun)
-      return { ok: false, error: 'usage: aom sudo -- <command> [args...]' } as IpcRpcResponse;
-    const [cmd, ...args] = argv as [string, ...string[]];
-    this.addProgress(s, 'tool', `sudo ${cmd} ${args.join(' ')}`.slice(0, 200));
-    const r = await this.deps.sudoRun(cmd, args);
-    return {
-      ok: true,
-      result: { exitCode: r.exitCode, stdout: r.stdout.slice(-20000), stderr: r.stderr.slice(-8000) },
-    } as IpcRpcResponse;
   }
 
   /**
@@ -3345,6 +4010,19 @@ export class ShiftSupervisor {
       const runs = this.deps.runs;
       const gi = this.guardInput(s, wt.path, s.startSha);
       const role = msg.agent.roleKey;
+      // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
+      const checkSvc = units.length
+        ? decideCheckServices({
+            services: msg.testServices,
+            kind: msg.kind,
+            roleKey: role,
+            isDevops: !!msg.agent.isDevops,
+            platform: process.platform,
+            runnerPorts: this.runnerPorts(),
+          })
+        : [];
+      const svcAllowed = allowedServices(checkSvc);
+      let svcProbed = false;
       r = await runHandoffChecks({
         suites: cb.suites,
         units,
@@ -3371,15 +4049,23 @@ export class ShiftSupervisor {
         },
         ...(runs
           ? {
-              launch: async (argv: string[], key: string) => {
+              launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
+                if (opts.unit && svcAllowed.length && !svcProbed) {
+                  // informational only: the verdict comes from the run itself
+                  svcProbed = true;
+                  for (const d of await withReachability(checkSvc))
+                    if (d.state === 'allowed' && d.answering === false)
+                      this.addProgress(s, 'status', notAnsweringLine(d));
+                }
                 const l = await runs.checkLaunch({
                   key: `${msg.shiftId.slice(0, 8)}-${key}`,
                   worktree: wt.path,
                   argv,
                   network: 'none',
+                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
                 });
                 tmps.push(l.tmp);
-                return l;
+                return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
               },
             }
           : {}),
@@ -3487,6 +4173,456 @@ export class ShiftSupervisor {
     if (s.worktreePrep?.ok) s.depsRefreshed = true;
   }
 
+  /**
+   * uat-runner-fixes-3 finding 2: compares the card worktrees with the DevOps shift's start, reverts what it changed and
+   * records the violation (sent with `shift.ended`). Returns the refusal for the agent, or null when nothing changed.
+   */
+  private async checkCardFence(s: ActiveShift): Promise<string | null> {
+    const fence = s.cardFence;
+    if (!fence) return null;
+    const findings = await enforceCardFence({
+      root: this.deps.paths.worktrees,
+      before: fence.before,
+      shiftId: s.msg.shiftId,
+      usedByOthers: (p) => usedSince(p, fence.startedAtMs),
+    });
+    if (findings.length === 0) return null;
+    const v = fenceViolation(findings);
+    if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail)) s.guardViolations.push(v);
+    this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: ${v.detail}`);
+    // the next comparison starts from the reverted state
+    fence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+    return `${v.detail}. Report again with what you did NOT do and why: the card's builder asks for a package with \`aom devops install\` from its own shift.`;
+  }
+
+  /**
+   * T7: the branch a server conflict request is about, in a clone this runner knows. A card: its card branch in the card's
+   * clone. A working branch: the request's clone only when it is the clone this runner found for that origin.
+   */
+  private async conflictTargetOf(msg: ShiftStartMsg): Promise<ConflictTarget | null> {
+    const d = msg.devops;
+    if (!d) return null;
+    try {
+      if (d.conflictCard && d.card?.remoteUrlNormalized) {
+        const repo = await this.deps.findRepo(d.card.remoteUrlNormalized);
+        return repo
+          ? { kind: 'card', repoPath: repo.localPath, branch: d.conflictCard.branch, ref: d.conflictCard.ref }
+          : null;
+      }
+      if (d.conflictRepo && !d.conflictCard) {
+        const path = d.conflictRepo.localPath;
+        const url = (await git(path, ['remote', 'get-url', 'origin'])).stdout.trim();
+        const repo = url ? await this.deps.findRepo(normalizeRemoteUrl(url)) : undefined;
+        const real = (p: string) => {
+          try {
+            return realpathSync(p);
+          } catch {
+            return p;
+          }
+        };
+        return repo && real(repo.localPath) === real(path)
+          ? { kind: 'working', repoPath: repo.localPath, branch: d.conflictRepo.workingBranch }
+          : null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  /** T7: after a terminal "Resolved:" report the runner moves the branch itself, within the bound of conflict-ff.ts. */
+  private async applyConflictFf(s: ActiveShift, report: ShiftReport): Promise<void> {
+    const c = s.conflictFf;
+    if (!c || c.done || report.kind !== 'outcome' || report.outcomeId !== 'devops_done') return;
+    const summary = String((report.data as { summary?: unknown } | undefined)?.summary ?? report.note ?? '');
+    if (!/^\s*resolved:/i.test(summary)) return;
+    c.done = true;
+    let checkedSha: string | undefined;
+    // S7: the runner checks the resolution in the scratch clone (guards, then the project's configured checks in the
+    // check sandbox) and only then fetches it into the main clone (hardened git, never forced) for T7's move
+    if (s.scratchClone) {
+      const notMoved = (why: string) => {
+        this.addProgress(s, 'status', `${c.target.branch} was not moved: ${why}`);
+        this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: ${c.target.branch} was not moved: ${why}`);
+      };
+      // Rework 1 (REVIEW B3): read the result only through upload-pack into the main clone's quarantine, never running
+      // git with the box-controlled scratch as the repository
+      const q = await quarantineResolution(c.target.repoPath, s.scratchClone, s.msg.shiftId);
+      if (!q.ok) return notMoved(q.reason);
+      const refused = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      if (refused) return notMoved(refused);
+      try {
+        await promoteHandover(c.target.repoPath, q.name, q.sha);
+      } catch (err) {
+        return notMoved(String(err));
+      }
+      checkedSha = q.sha;
+    }
+    const r = await applyConflictResolution({
+      target: c.target,
+      before: c.before,
+      records: conflictRecords(),
+      ledger: this.ledger,
+      // gate-fixes-2 B2: exactly the resolution the runner checked, never the conflict ref re-read
+      ...(checkedSha ? { tip: checkedSha } : {}),
+    }).catch(
+      (err): ConflictResolution => ({
+        moved: false,
+        note: `${c.target.branch} was not moved: ${String(err)}`,
+      }),
+    );
+    this.addProgress(s, 'status', r.note);
+    (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${s.msg.shiftId.slice(0, 8)}: ${r.note}`);
+    // the runner's own move is the new starting point of the card worktree check
+    if (r.moved && s.cardFence) s.cardFence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+  }
+
+  /**
+   * quiet-approvals S7: the checks before the runner moves a branch onto a box-made resolution. Returns why not, or null.
+   * The guards (tree_revert, mass deletion) always run; the project's confirmed checks of the repository (sent with a
+   * conflict request) run in the check sandbox (no network) on the resolution. A configured check that fails, or cannot
+   * run on this computer, refuses the move.
+   */
+  private async conflictPreMoveChecks(
+    s: ActiveShift,
+    mainRepo: string,
+    branch: string,
+    candidate: string,
+  ): Promise<string | null> {
+    const head = (await git(mainRepo, ['rev-parse', `refs/heads/${branch}`])).stdout.trim();
+    if (!head) return `the main clone has no ${branch}`;
+    const g = await resolutionGuards(mainRepo, head, candidate);
+    if (!g.ok) return g.reason;
+    const suites = s.msg.brief.checks?.suites ?? [];
+    if (suites.length === 0) return null;
+    const runs = this.deps.runs;
+    if (!runs) return 'the configured checks cannot run on this computer';
+    // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox
+    const wt = mkdtempSync(join(tmpdir(), 'aom-conflict-check-'));
+    rmSync(wt, { recursive: true, force: true });
+    const add = await git(mainRepo, ['worktree', 'add', '--detach', '-q', wt, candidate], {
+      env: { ...SAFE_GIT_ENV },
+    });
+    if (add.exitCode !== 0) return 'the resolution could not be checked out for its checks';
+    const tmps: string[] = [];
+    try {
+      const r = await runHandoffChecks({
+        suites,
+        worktree: wt,
+        changedPaths: g.changedPaths,
+        headSha: candidate,
+        logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'conflict-checks'),
+        launch: async (argv: string[], key: string) => {
+          const l = await runs.checkLaunch({
+            key: `${s.msg.shiftId.slice(0, 8)}-c-${key}`,
+            worktree: wt,
+            argv,
+            network: 'none',
+          });
+          tmps.push(l.tmp);
+          return l;
+        },
+      });
+      if (r.blocking.length) return `the checks refused the resolution: ${r.refusal}`.slice(0, 1500);
+      this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
+      return null;
+    } finally {
+      for (const t of tmps) rmSync(t, { recursive: true, force: true });
+      await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+      rmSync(wt, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * runner-bare-bin (S4): the trusted record of a boxed session's refusals. The box reported the command; the runner confirms
+   * the rule, so a record is no proof the command was tried. For each `refused` entry the runner judges the command itself
+   * (`classifyCommand` with the guard configuration it wrote and keeps in memory, the request folder as the cwd, no `git` run)
+   * and records only a refusal of its own, as `runner:<rule>`. The box cannot make the runner record a refusal the runner does
+   * not reach itself; the inner box (no guard configuration) gets none.
+   */
+  private runnerRefusals(s: ActiveShift, params: Record<string, unknown>): void {
+    const cfg = s.session?.guardConfig;
+    const cwd =
+      s.sandbox && s.msg.devops ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId) : undefined;
+    if (!cfg || !cwd || !Array.isArray(params.entries)) return;
+    const out: DevopsAuditEntry[] = [];
+    for (const e of (params.entries as unknown[]).slice(0, 50)) {
+      if (typeof e !== 'object' || e === null) continue;
+      const x = e as { decision?: unknown; command?: unknown };
+      if (x.decision !== 'refused' || typeof x.command !== 'string' || !x.command.trim()) continue;
+      let v: ReturnType<typeof classifyCommand>;
+      try {
+        v = classifyCommand(x.command, cfg, cwd, {});
+      } catch {
+        continue;
+      }
+      if (v.decision !== 'refused') continue;
+      // gate-fixes-5 Rework 2: a write above the ceiling the runner itself refuses raises the "needs a change on your
+      // computer" step (the guard's refusal ends the attempt; DevOps never asks the Desk for it)
+      if (v.rule === 'path_beyond_limit' && v.target && s.msg.devops?.requestId)
+        this.deps.ceilingStep?.(
+          s.msg.devops.requestId,
+          s.msg.shiftId,
+          grantFolder(v.target, !!v.targetIsDir),
+        );
+      out.push({
+        at: new Date().toISOString(),
+        sessionRef: s.msg.shiftId,
+        kind: 'shift',
+        ...(cfg.shiftKind ? { shiftKind: cfg.shiftKind } : {}),
+        decision: 'refused',
+        rule: `runner:${v.rule}`.slice(0, 80),
+        command: x.command.slice(0, 2000),
+        ...(v.target ? { target: v.target.slice(0, 4000) } : {}),
+      });
+    }
+    if (out.length) this.boxAudit(s, out);
+  }
+
+  /**
+   * runner-bare-bin (S7): the model proxy's audit entries of a boxed session (each Bash call the model requested; the box's claim
+   * that it saw the result). Recorded and reported by the runner, never through the in-box RPC; never counted as a refusal.
+   */
+  private boxAudit(s: ActiveShift, entries: DevopsAuditEntry[]): void {
+    recordDevopsAudit(
+      { entries: entries.map((e) => ({ ...e, sessionRef: s.msg.shiftId })) },
+      {
+        isDevops: s.msg.agent.isDevops === true,
+        logFile: join(this.deps.paths.logs, 'devops-audit.jsonl'),
+        send: (list) => void this.deps.transport.send('devops.audit', { entries: list }),
+        redact: redactCommand,
+      },
+    );
+  }
+
+  /**
+   * T10 (R4-S3, R4-S2): an approval's `blockedBy` (from `aom devops-approval --switch`) is replaced by the rule the guard
+   * recorded when it refused that exact command; with no recorded switch refusal it is dropped (the request is then an
+   * ordinary approval). For a paths refusal the folder "Always allow" may add is set only when that folder is safe.
+   */
+  private checkedSwitch(s: ActiveShift, data: Record<string, unknown> | undefined): Record<string, unknown> {
+    const d: Record<string, unknown> = { ...(data ?? {}) };
+    delete d.alwaysPath;
+    delete d.onceOffered;
+    delete d.alwaysRefusal;
+    delete d.grantFolder;
+    const claimed = d.blockedBy;
+    delete d.blockedBy;
+    const commands = Array.isArray(d.commands) ? d.commands.map(String) : [];
+    const RULE_SWITCH: Record<string, 'allowInstall' | 'allowDocker' | 'allowedPaths'> = {
+      install_off: 'allowInstall',
+      docker_off: 'allowDocker',
+      paths: 'allowedPaths',
+    };
+    let found: {
+      sw: 'allowInstall' | 'allowDocker' | 'allowedPaths';
+      command: string;
+      target?: string;
+      targetIsDir?: boolean;
+    } | null = null;
+    if (s.boxed) {
+      // runner-bare-bin (B5): a boxed session's refusals are never taken from the box. The runner judges each named command
+      // itself with the guard configuration it wrote (kept in memory), in the request folder, with no `git` run (empty deps).
+      // S11: no guard configuration (the inner box) means no switch: an ordinary approval.
+      const cfg = s.session?.guardConfig;
+      const cwd =
+        s.sandbox && s.msg.devops ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId) : undefined;
+      if (cfg && cwd)
+        for (const c of commands) {
+          let v: ReturnType<typeof classifyCommand>;
+          try {
+            v = classifyCommand(c, cfg, cwd, {});
+          } catch {
+            continue;
+          }
+          const sw = v.decision === 'refused' ? RULE_SWITCH[v.rule] : undefined;
+          if (sw) {
+            found = {
+              sw,
+              command: c,
+              ...(v.target ? { target: v.target } : {}),
+              ...(v.targetIsDir ? { targetIsDir: true } : {}),
+            };
+            break;
+          }
+        }
+    } else
+      for (const c of commands) {
+        const r = s.guardRefusals.get(redactCommand(c).trim().replace(/\s+/g, ' '));
+        const sw = r ? RULE_SWITCH[r.rule] : undefined;
+        if (r && sw) {
+          found = {
+            sw,
+            command: c,
+            ...(r.target ? { target: r.target } : {}),
+            ...(r.targetIsDir ? { targetIsDir: true } : {}),
+          };
+          break;
+        }
+      }
+    if (!found) {
+      if (claimed)
+        this.log.warn(
+          `shift ${s.msg.shiftId.slice(0, 8)}: --switch ${String(claimed)} refused: ${s.boxed ? "the runner's own check found no such refusal" : 'the guard recorded no such refusal'}`,
+        );
+      return d;
+    }
+    if (claimed && claimed !== found.sw)
+      this.log.warn(
+        `shift ${s.msg.shiftId.slice(0, 8)}: --switch ${String(claimed)} corrected to ${found.sw} (${s.boxed ? "the runner's own check" : "the guard's own refusal"})`,
+      );
+    d.blockedBy = found.sw;
+    // gate-fixes-1 F3: in a box, only the switch opens Docker (the guard's `dockerSwitchOnly`): no "Allow once" is offered
+    if (s.boxed && found.sw === 'allowDocker') d.onceOffered = false;
+    // Rework 1 (B1): a switch approval is for exactly the command the guard refused, the one the owner is shown
+    if (commands.length !== 1)
+      this.log.warn(
+        `shift ${s.msg.shiftId.slice(0, 8)}: a switch approval named ${commands.length} commands; only the refused one is asked for`,
+      );
+    d.commands = [found.command];
+    if (found.sw === 'allowedPaths' && found.target) {
+      // gate-fixes-5 (F1b): the folder a write needs: the target of a mkdir, else its folder (never one level too high)
+      const g = grantFolder(found.target, !!found.targetIsDir);
+      const ctx = s.boxed ? s.session?.grantContext : undefined;
+      if (ctx) {
+        // S1: the same check the box makes at its start; a refusal never reaches the Desk (`pointlessApproval`)
+        const why = grantPrecheck(g, ctx);
+        if (why) {
+          delete d.blockedBy;
+          d.alwaysRefusal = why.slice(0, 300);
+        } else {
+          d.alwaysPath = g;
+          d.grantFolder = g;
+        }
+      } else {
+        // N4: an unboxed shift never stores an Always folder the box would refuse
+        const why = pathGrantRefusal(g, {
+          home: homedir(),
+          accountHome: accountHome(),
+          policyRoot: localPolicyDir(),
+          worktrees: this.deps.paths.worktrees,
+          runnerRoot: this.deps.paths.root,
+        });
+        if (why) d.alwaysRefusal = `${g}: ${why}`.slice(0, 300);
+        else d.alwaysPath = g;
+      }
+    }
+    return d;
+  }
+
+  /**
+   * gate-fixes-5: why a write in a boxed `devops_approval` ask cannot be granted by any Desk click (null: it can, or it is
+   * no write). `path_spelling`, `path_denied`, `path_unavailable` come from the guard; a `paths` refusal whose folder fails
+   * `grantPrecheck` is refused as `path_denied` with its reason (S1); `path_beyond_limit` also raises the local ceiling step.
+   */
+  private grantRefusal(s: ActiveShift, c: string, v: ReturnType<typeof classifyCommand>): string | null {
+    if (v.decision !== 'refused') return null;
+    if (v.rule === 'path_spelling' || v.rule === 'path_denied' || v.rule === 'path_unavailable')
+      return v.reason ?? `\`${c}\` cannot be approved here (${v.rule})`;
+    if (v.rule === 'path_beyond_limit') {
+      const g = v.target ? grantFolder(v.target, !!v.targetIsDir) : undefined;
+      if (g && s.msg.devops?.requestId) this.deps.ceilingStep?.(s.msg.devops.requestId, s.msg.shiftId, g);
+      return v.reason ?? `\`${c}\` needs a change on this computer`;
+    }
+    const ctx = s.session?.grantContext;
+    if (v.rule === 'paths' && v.target && ctx) {
+      const g = grantFolder(v.target, !!v.targetIsDir);
+      const why = grantPrecheck(g, ctx);
+      if (why)
+        return `Writing ${v.target}: ${why}. No approval opens it (do not ask with \`aom devops-approval\`): finish what you can, name the folder in \`aom devops-done\` and say the write was not done.`;
+    }
+    return null;
+  }
+
+  /**
+   * gate-fixes-3: why a `devops_approval` report must not reach the Desk, or null.
+   * - R2-1: in a box with the runner's guard, a named command the guard refuses with a rule no approval opens
+   *   (`toolchain_fixed`, `docker_unavailable`): its own message goes back to the helper.
+   * - AC4 (N1): EVERY named command is already approved (the boxed guard's `approvedCommands`, else the request's
+   *   approval) and the runner's guard refuses none of them (a switch could still open one): approving again changes
+   *   nothing, so the helper is told to run it or report the error.
+   */
+  private pointlessApproval(s: ActiveShift, report: ShiftReport): string | null {
+    if (report.kind !== 'outcome' || (report as { outcomeId?: string }).outcomeId !== 'devops_approval')
+      return null;
+    const data = (report as { data?: { action?: unknown; commands?: unknown; blockedBy?: unknown } }).data;
+    if (/^\s*question:/i.test(String(data?.action ?? ''))) return null;
+    const commands = Array.isArray(data?.commands) ? data.commands.map(String).filter((c) => c.trim()) : [];
+    if (!commands.length) return null;
+    const cfg = s.boxed ? s.session?.guardConfig : undefined;
+    const cwd =
+      s.sandbox && s.msg.devops ? devopsRequestDir(s.sandbox.root, s.msg.devops.requestId) : undefined;
+    // a command the runner's guard still refuses (a switch may open it) is a real ask even when approved before
+    let stillRefused = false;
+    if (cfg && cwd)
+      for (const c of commands) {
+        let v: ReturnType<typeof classifyCommand>;
+        try {
+          v = classifyCommand(c, cfg, cwd, {});
+        } catch {
+          stillRefused = true;
+          continue;
+        }
+        if (v.decision === 'refused' && (v.rule === 'toolchain_fixed' || v.rule === 'docker_unavailable'))
+          return v.reason ?? `\`${c}\` cannot be approved here (${v.rule})`;
+        const grant = this.grantRefusal(s, c, v);
+        if (grant) return grant;
+        if (v.decision === 'refused') stillRefused = true;
+        // REVIEW S-2: a write into the tool folder the guard does not parse (`curl -o`, `tar -C`, `unzip -d`) fails in the
+        // box all the same, and no click opens it
+        const fixed = toolchainFixedPath(c, cfg);
+        if (fixed) return toolchainFixedReason(fixed, cfg.toolchainWrite?.dirs[0]);
+      }
+    const norm = (c: string): string => c.trim().replace(/\s+/g, ' ');
+    const approved = new Set(
+      (s.boxed && cfg ? cfg.approvedCommands : (s.msg.devops?.approval?.commands ?? [])).map(norm),
+    );
+    // gate-fixes-6 (F1b): with folders the box opened for this shift, the answer says where it may write
+    const folders = s.boxed ? (s.session?.grantFolders ?? []) : [];
+    if (!stillRefused && approved.size && commands.every((c) => approved.has(norm(c))))
+      return folders.length && cfg && cwd
+        ? this.grantedFolderText(folders, commands, cfg, cwd, 'already approved: ')
+        : 'already approved: run it; if it failed, report the error (an approval cannot change why it failed)';
+    // gate-fixes-6: a `--switch paths` ask for commands the runner's guard allows changes nothing: answered here, never
+    // sent (an ordinary approval is never rejected this way)
+    if (!stillRefused && folders.length && cfg && cwd && data?.blockedBy === 'allowedPaths')
+      return this.grantedFolderText(folders, commands, cfg, cwd, '');
+    return null;
+  }
+
+  /**
+   * gate-fixes-6 (S1): "<G> is writable for this shift" only when every named command writes only where the guard can see
+   * and inside a granted folder; otherwise the runner cannot tell where it writes.
+   */
+  private grantedFolderText(
+    folders: string[],
+    commands: string[],
+    cfg: GuardConfig,
+    cwd: string,
+    prefix: string,
+  ): string {
+    const list = folders.join(', ');
+    const within = (p: string) => folders.some((f) => p === f || p.startsWith(`${f}/`));
+    const clear = commands.every((c) => {
+      try {
+        const w = writeTargetsOf(c, cfg, cwd);
+        return !w.opaque && w.targets.every(within);
+      } catch {
+        return false;
+      }
+    });
+    return clear
+      ? `${prefix}${list} is writable for this shift: write inside it by its full path, with any command (appending \`; echo exit=$?\` is fine). If a write failed, report the error (an approval cannot change why it failed).`
+      : `${prefix}the runner cannot tell where this writes; write inside ${list} with a redirection (\`> /full/path\`) or a plain \`cp\`/\`mkdir\`/\`tee\` target. Nothing outside it can be opened from here.`;
+  }
+
+  /** The last card worktree check of a DevOps shift (its end, whichever way it ends). */
+  private async endCardFence(s: ActiveShift): Promise<void> {
+    if (!s.cardFence || s.cardFence.ended) return;
+    s.cardFence.ended = true;
+    await this.checkCardFence(s);
+  }
+
   /** Validates, guards, attaches runner data, sends `shift.report` and waits for the server's verdict. */
   private async submit(
     s: ActiveShift,
@@ -3501,6 +4637,31 @@ export class ShiftSupervisor {
         error: 'already reported',
       };
     }
+
+    // quiet-approvals R1: inside the box there is no approval report; leaving the box is one local yes
+    if (
+      s.devopsMode === 'box' &&
+      report.kind === 'outcome' &&
+      (report as { outcomeId?: string }).outcomeId === 'devops_approval' &&
+      // `aom devops-question` reports through the same outcome ("Question: ..."): a question passes
+      !/^\s*question:/i.test(String((report as { data?: { action?: unknown } }).data?.action ?? ''))
+    )
+      return rejected(
+        `You work inside the safety box: an approval is not asked from here. If the request needs something the box does not allow, run \`${OUTSIDE_HINT}\`.`,
+      );
+    // a session that asked to leave the box reports nothing more (the owner is asked first)
+    if (s.devopsOutside)
+      return rejected('This session asked to work outside the box and is ending: stop now.');
+    // gate-fixes-3 (AC4, R2-1): an approval no Desk click can answer never leaves the runner
+    const pointless = this.pointlessApproval(s, report);
+    if (pointless) return rejected(pointless);
+    // The DevOps engineer never changes a card worktree: refused and reverted before the report goes anywhere (finding 2)
+    if (terminal && s.cardFence) {
+      const fenced = await this.checkCardFence(s);
+      if (fenced) return rejected(fenced);
+    }
+    // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
+    if (terminal) await this.applyConflictFf(s, report);
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';
@@ -3636,6 +4797,9 @@ export class ShiftSupervisor {
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
+            // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
+            const dropped = await this.dropLocalOnlyAtHandoff(s);
+            if (typeof dropped === 'string') return rejected(dropped);
           }
           const stats = await computeDiffStats({
             worktree: s.worktree.path,
@@ -3646,7 +4810,18 @@ export class ShiftSupervisor {
           // lean team: the commit the evidence is bound to, the changed paths (the server computes the high-risk flag from
           // them) and the diff for the owner approval. Measured after the autocommit above, by the runner, never by the agent.
           if (outcome.data === 'buildHandoff') {
-            const cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch);
+            // gate-fixes-2 S9: the base is origin's tip from ls-remote, with the repository's credentials (fail closed)
+            let cd: Awaited<ReturnType<typeof computeCardDiff>>;
+            try {
+              const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
+              const creds = this.deps.shiftCredentials?.(msg.postAs);
+              const auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
+              cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch, auth);
+            } catch (err) {
+              return rejected(
+                `the review diff could not be measured: ${err instanceof Error ? err.message : String(err)}. Try the handoff again`,
+              );
+            }
             attach = { ...attach, headSha: cd.headSha, changedPaths: cd.changedPaths, diff: cd.diff };
           }
         }
@@ -3706,6 +4881,23 @@ export class ShiftSupervisor {
         }
       }, this.deps.reportWaitMs ?? 120_000).unref?.();
     });
+    // T10 (R4-S3): the switch an approval names follows the guard's own refusal of that exact command, never the agent
+    if (msg.agent.isDevops && toSend.kind === 'outcome' && toSend.outcomeId === 'devops_approval')
+      toSend = { ...toSend, data: this.checkedSwitch(s, toSend.data) };
+    if (
+      msg.agent.isDevops &&
+      toSend.kind === 'outcome' &&
+      (toSend as { outcomeId?: string }).outcomeId === 'devops_approval'
+    )
+      try {
+        this.deps.onDevopsApproval?.(
+          msg,
+          ((toSend as { data?: unknown }).data ?? {}) as Record<string, unknown>,
+          s.devopsMode,
+        );
+      } catch {
+        // advisory: the server raises the Desk item either way
+      }
     this.deps.transport.send('shift.report', { shiftId: msg.shiftId, reportId, report: toSend, ...attach });
     const result = await verdict;
 
@@ -3738,6 +4930,20 @@ export class ShiftSupervisor {
   }
 }
 
+/**
+ * The architect's own fields of a design report, copied into the data the runner forwards. The body, commit and report
+ * text are runner-owned and are not taken from the agent.
+ */
+function architectFields(data: InvestigationData): Partial<InvestigationData> {
+  return {
+    ...(data.assumptions ? { assumptions: data.assumptions } : {}),
+    ...(data.noAssumptions ? { noAssumptions: data.noAssumptions } : {}),
+    ...(data.review ? { review: data.review } : {}),
+    ...(data.size ? { size: data.size } : {}),
+    ...(data.testsOnly ? { testsOnly: true } : {}),
+  };
+}
+
 /** The note the architect's prompt gets about the merge of the latest main branch. */
 function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>): string {
   switch (sync.result) {
@@ -3757,7 +4963,9 @@ function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>): string {
 }
 
 const refusedReport = (f: Parameters<typeof describeRefusal>[0]): string =>
-  `The runner did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. If the deletion is intended, commit it yourself with a message that says why, then report again. If it is not, restore the files from HEAD and report again. If you did not make these changes, ask with aom question.`;
+  f.reason === 'mass_deletion' || f.reason === 'tree_revert'
+    ? `The runner did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. If the deletion is intended, commit it yourself with a message that says why, then report again. If it is not, restore the files from HEAD and report again. If you did not make these changes, ask with aom question.`
+    : `The runner did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. ${refusalAdvice(f)} Then report again. If you did not make these changes, ask with aom question.`;
 
 const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => ({
   accepted: false,

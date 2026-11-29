@@ -289,11 +289,12 @@ describe('claude settings.json: OS sandbox per role (review H2)', () => {
 
   it('writes: own home and scratch plus the repo git dir, never its hooks/config or the vault', () => {
     const fs = settings(builder.permissions, { addDirs: ['/data/vaults/v1'] }).sandbox?.filesystem;
+    // gate-fixes-2 B1: never the whole git dir; a real linked worktree gets its admin dir, objects, refs and logs
+    // (git-deny-forms.test.ts); this fixture's worktree is not on disk, so it gets no git write at all
     expect(fs?.allowWrite).toEqual([
       '/data/agents/a1/home',
       '/data/agents/a1/scratch',
       '/data/agents/a1/tmp',
-      '/home/me/toy/.git',
     ]);
     expect(fs?.denyWrite).toEqual(
       expect.arrayContaining([
@@ -320,8 +321,9 @@ describe('claude settings.json: OS sandbox per role (review H2)', () => {
 
   it('the worktree and the main repo git dir (which holds .git/worktrees/<name>) are writable; hooks and config are not', () => {
     const fs = settings(builder.permissions).sandbox?.filesystem;
-    // the worktree itself is the session cwd, which Claude Code always makes writable; its admin dir is under the git dir
-    expect(fs?.allowWrite).toContain('/home/me/toy/.git');
+    // the worktree itself is the session cwd, which Claude Code always makes writable; gate-fixes-2 B1: the git dir as a
+    // whole is never writable (a real worktree gets its admin dir, objects, refs and logs: git-deny-forms.test.ts)
+    expect(fs?.allowWrite).not.toContain('/home/me/toy/.git');
     expect(fs?.denyWrite).toEqual(
       expect.arrayContaining(['/home/me/toy/.git/hooks', '/home/me/toy/.git/config']),
     );
@@ -439,12 +441,29 @@ describe('the agent process gets a minimal environment (review H2a)', () => {
     // the same dir is in the sandbox's write list
     expect(settings(builder.permissions).sandbox?.filesystem.allowWrite).toContain('/data/agents/a1/tmp');
   });
-  it("does not forward the runner's ANTHROPIC_API_KEY in default auth mode, and scrubbing is opt-in", () => {
+  it('DevOps keeps DOCKER_HOST and XDG_RUNTIME_DIR (the rootless Docker of the runner) and is never scrubbed', () => {
+    const env = {
+      ...parent,
+      DOCKER_HOST: 'unix:///run/user/1234/docker.sock',
+      XDG_RUNTIME_DIR: '/run/user/1234',
+    };
+    const devops = sessionEnv(
+      { ...input(), agent: { isDevops: true } },
+      ClaudeRuntimeConfigSchema.parse({ scrubSubprocessEnv: true }),
+      env,
+    );
+    expect(devops.DOCKER_HOST).toBe('unix:///run/user/1234/docker.sock');
+    expect(devops.XDG_RUNTIME_DIR).toBe('/run/user/1234');
+    expect(devops.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBeUndefined();
+  });
+
+  it("does not forward the runner's ANTHROPIC_API_KEY in default auth mode, and scrubbing is on by default (1.10.0)", () => {
     const def = sessionEnv(input(), ClaudeRuntimeConfigSchema.parse({}), parent);
     expect(def.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(def.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBeUndefined();
-    const scrub = sessionEnv(input(), ClaudeRuntimeConfigSchema.parse({ scrubSubprocessEnv: true }), parent);
-    expect(scrub.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
+    expect(ClaudeRuntimeConfigSchema.parse({}).scrubSubprocessEnv).toBe(true);
+    expect(def.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
+    const off = sessionEnv(input(), ClaudeRuntimeConfigSchema.parse({ scrubSubprocessEnv: false }), parent);
+    expect(off.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBeUndefined();
   });
 });
 

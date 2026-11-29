@@ -237,6 +237,27 @@ tags from the fixed list; a descriptive cover alt text; Facebook and LinkedIn ca
 
 Four articles ship with the product (`apps/server/src/blog/launch/*.md`: Markdown with YAML frontmatter for title, slug, summary, tags, cover, sources, seo and the Facebook, LinkedIn, X and Bluesky captions) and are imported once on boot by the data migration `blog-launch-2026-10`: `what-is-an-ai-agent-team`, `keeping-humans-in-charge-of-ai-agents`, `from-idea-to-tested-change` and `ai-automation-for-small-businesses-2026`. The owner signed the content off, so they skip the review queue. Blog on: published at boot time. Blog off (kill switch): drafts, to be published by the super admin. A slug that already exists is skipped and no other post is touched. They carry the `launch` flag: they are not shared to social networks, not in the digest, and do not start the two-week review period. They appear in the API like any other post and can be edited or unpublished in Platform > Blog.
 
+## Carried-over articles
+
+`blog-bundle-import` (an admin CLI with no route; docs/SELF-HOSTING.md "Carry blog articles to a new install") loads a
+bundle exported from an older install. It appends three events, each with the original dates and the bundle id (the
+sha256 of its manifest), actor = the importing super admin, audience `admin`, and one platform audit line each:
+
+- `BlogPostImported {postId, content, contentHash, origin:{userId}, manual?:{authorName}, wasLaunch, createdAt,
+  updatedAt, publishedAt, bundle}` on `blog-<postId>`. Projected `published` with `launch = true` (not shared, not in
+  the digest, no video drafted, does not start the review period) and the payload dates.
+- `SocialPostImported {postId, kind:'release', ref, content, origin, createdAt, approvedAt, bundle}` on
+  `social-post-<postId>`. Projected `approved` with `origin_system = 'carried-over'`; the share sweep never gives it a
+  new row.
+- `VideoPostImported {postId, kind, format, ref, parentId?, meta, destinations, origin, createdAt, approvedAt, bundle}` on
+  `video-<postId>`. Projected `approved` with no script, no render and no slot. `destinations` are exactly the networks it
+  was sent to.
+
+The import also inserts the bundle's `sent` rows into `social_shares` (operational): the network's post id, URL and dates,
+plus the YouTube `videoId/privacy/publishAt/verifiedAt/uploadedAt` in `detail`. Every (post, destination) pair therefore
+already has a `sent` row, so nothing is posted again. The import is recorded in `data_migrations` as
+`blog-carryover:<bundle id>`.
+
 ## Weekly digest
 
 Mondays 08:00 Africa/Johannesburg, one mail per person for the posts published since the previous digest (nothing when
@@ -431,12 +452,31 @@ slot is 6 hours past), or 3 days after a failure. **Retry one destination:** `PO
 or `skipped`, `409 video_purged` when the file is gone and cannot be rendered again). A retry of a destination other than YouTube
 starts from scratch and opens a new 6-hour window; if the clean-up already removed the MP4 the same revision renders again first.
 
-**Instagram processing failures (1.7.0).** A failure Instagram reports while it processes the video (an upload answered with
-`ProcessingFailedError`, a Graph error 100 saying "Unsupported post/get request" or "does not exist", or an error marked
-transient) is retried by the sweep with a new container, with code `ig_processing`, after the usual 1, 5 and 30 minutes inside
-the 6-hour window, and gives up after 4 attempts ("gave up after 4 attempts"). Authorization, rate-limit and 5xx handling are
-unchanged and any other refusal (invalid media included) is final. Publishing is still reached only after the container is
-`FINISHED`, so nothing is posted twice. The rendered MP4 is written without edit lists (`-use_editlist 0`, `+faststart`).
+**Instagram processing failures.** A Graph error 100 ("Unsupported post/get request", "does not exist") or an error marked transient,
+which Instagram answers before it has the file, is retried by the sweep with a new container, with code `ig_processing`, after the
+usual 1, 5 and 30 minutes inside the 6-hour window, and gives up after 4 attempts ("gave up after 4 attempts"). Authorization,
+rate-limit and 5xx handling are unchanged and any other refusal (invalid media included) is final. Publishing is still reached only
+after the container is `FINISHED`, so nothing is posted twice.
+
+**Instagram refusing the file (`ProcessingFailedError`).** An upload answered with `ProcessingFailedError` is its own failure kind
+(`file`, code `ig_processing_failed`): the same bytes are never sent again. On the first refusal the sweep checks the stored MP4
+against the Reels rules (`REELS_LIMITS` in `packages/video/src/reels.ts`: no edit list, moov first, H.264/HEVC 4:2:0 progressive,
+23 to 60 fps, width at most 1920, 3 s to 15 min, at most 300 MB, AAC at most 48 kHz with 1 or 2 channels; the numbers live in that
+one file). The result (each failed rule with its measured value) is stored in `social_shares.detail.fileRejection` and written to the
+post's event stream as `VideoFileChecked`. If a rule fails, the destination stays `failed` and shows "needs re-render"; the video
+review screens offer **Render again and retry Instagram** (`POST /api/platform/video/posts/:id/shares/instagram/rerender`, which
+renders a new revision and retries only that destination once the new file exists) and no retry for that file, and
+`POST /shares/instagram/retry` answers `409 needs_rerender` while the file is unchanged. After the re-render the new file is checked
+before it is sent. If the file meets every rule and Instagram still refuses it, one extra attempt follows after 5 minutes (logged); a
+second refusal fails the destination for good with an alert. Other destinations are not affected. The rendered MP4 is written
+without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render.
+
+**Render again and retry (any failed destination).** `POST /api/platform/video/posts/:id/shares/:network/rerender` (super admin, like
+the other retries) starts a new render of an approved post (a new revision, a new file) and retries only that failed destination with
+it once it exists. Published destinations are not posted again, and the old file is kept until the new render has finished. If the
+new render fails the destination stays failed with the reason and `Retry render` applies. Errors: `404` unknown post or destination;
+`409` `not_scheduled`, `library_video`, `not_failed`, `already_uploaded` (YouTube video that was uploaded and not rejected),
+`render_in_progress` (also a second concurrent call), `share_in_progress` (another destination is uploading the current file).
 
 **No double posts.** A destination's progress (upload session, container, media or publish id) is kept in `social_shares.detail.dest`;
 a share that holds progress counts as started, so unscheduling, moving, slipping and re-flowing that post are refused
@@ -485,8 +525,9 @@ revokes its token. Links typed into an X or TikTok caption are removed. A video 
    redirect URI exactly `https://<your host>/api/platform/social/tiktok/callback`; verify your domain (and the video URL prefix
    `https://<your host>/api/public/video-media/`) in the app, because TikTok only pulls videos from verified prefixes.
 2. Set `AOM_TIKTOK_CLIENT_KEY` and `AOM_TIKTOK_CLIENT_SECRET` on the server and the worker, then press **Connect TikTok** in
-   Social sharing (`GET /api/platform/social/tiktok/connect` redirects to TikTok with a state kept on the server for 10 minutes;
-   `/callback` swaps the code, stores the tokens encrypted and the account's `open_id`, and checks the creator info).
+   Social sharing (`POST /api/platform/social/tiktok/connect` needs a fresh "Confirm it's you" and returns `{ url }`, the TikTok
+   address the page then opens; the state is kept on the server for 10 minutes, bound to this session and that proof;
+   `/callback` checks it, swaps the code, stores the tokens encrypted and the account's `open_id`, and checks the creator info).
    The access token (24 hours) is renewed before it ends; TikTok may send a new refresh token (valid 365 days) with every renewal and
    the newest is always kept. Reconnect within a year of the last use.
 3. **Audit.** Until TikTok audits the app every post must be private (`SELF_ONLY`; TikTok answers
@@ -597,7 +638,7 @@ Routes (all `/api/platform/video`, session cookie, platform accounts only):
 
 | Call | Does |
 |---|---|
-| `GET /` `?status=` | posts with their render, upload, slot and phase, plus the status (worker heartbeat, channel, capacity with backlog, next slot per format, storage, locked count) |
+| `GET /` `?status=` | posts with their render, upload, slot and phase, plus the status (worker heartbeat and worker versions against `serverVersion`, channel, capacity with backlog, next slot per format, storage, locked count) |
 | `GET /status`, `GET/PATCH /settings` | the status; the `videoPosts` setting |
 | `POST /posts` `{ kind, format, ref, script, parentId? }` | add a script by hand (`201`; `200` and the existing post when there is one) |
 | `GET /posts/{id}`, `PATCH /posts/{id}` | one post; edit `{ script?, meta?, privacy? }` |

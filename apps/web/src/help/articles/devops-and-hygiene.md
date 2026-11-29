@@ -1,7 +1,7 @@
 ---
 title: DevOps and repository hygiene
 summary: The DevOps engineer and Ask DevOps, approvals, conflicts, repository hygiene and saved work, the toolchain, the working branch and new repositories.
-keywords: [DevOps, ask devops, chat, approval, two people, conflict, hygiene, saved work, repository, toolchain, packages, android sdk, sudo, working branch, git]
+keywords: [DevOps, ask devops, chat, approval, two people, conflict, hygiene, saved work, repository, toolchain, packages, android sdk, system packages, working branch, git]
 order: 7
 ---
 
@@ -22,13 +22,21 @@ The DevOps engineer handles:
 
 You can ask it directly from anywhere: click **Ask DevOps** in the top bar, choose **Ask DevOps...** in the command palette (Ctrl K), or use the **Ask DevOps** button on a card, on a desk item or on the workstation. The page, project, card or error you were looking at is attached (remove any chip you do not want to share), and the right workstation's engineer is chosen for you when it is obvious. Requests go through your CEO: the dialog says DevOps works through the CEO now, and its button is **Ask** followed by the CEO's name. The CEO delegates to DevOps and tells you the result; you can follow it on the Workstations page. See also [Chat with agents](/help/chat-with-agents).
 
-The DevOps engineer works **as you, on your machine**, outside the safety box that other agents work in. In a chat with it, a command, a Docker build or a deploy you ask for runs right away. The tick boxes in the workstation's panel (install packages and tools, use Docker, use elevated privileges (sudo), write to extra paths) are instructions to it and decide what the automatic tool setup may do, but they do not physically stop it: only give this agent to a machine you are happy to hand it. Anything it decides is outside its instructions waits for approval on the desk. A plain question from it (which branch, which option) is not an approval: it goes through the normal chain of agents first and reaches your desk only if nobody can answer. On a project that does not require your approval for merges, it resolves merge conflicts in the card's own worktree without asking.
+**The safety boxes.** Every request and every chat turn of the DevOps engineer starts **inside a safety box** like a builder's, without asking you: it reads your projects, logs and settings and prepares changes, but it cannot use Docker, publish, change your code folders or reach other programs on your computer. When a request needs more, it asks once to work outside that box (`aom devops-outside`), and you get one item to approve on the computer. Your yes covers exactly that job; the very same job sent again runs without asking, anything different goes back into the box. Outside the inner box it still works in an outer box: it never sees the runner, your approvals, its keys or your AI login, and it reaches Docker only through a gatekeeper that touches Guildwise's own containers. The tick boxes in the workstation's panel (install packages and tools, use Docker, write to extra paths) apply only up to the limit you set on the computer ("The most DevOps may get"). In a chat, work that needs to leave the box becomes a DevOps request. Anything it decides is outside its instructions waits for approval on the desk. A plain question from it (which branch, which option) is not an approval: it goes through the normal chain of agents first and reaches your desk only if nobody can answer. On a project that does not require your approval for merges, it resolves merge conflicts in the card's own worktree without asking.
+
+**Writing outside the box.** In the outer box DevOps writes on your disk only in a folder you allowed for that request: "Allow once" opens that one folder (made if missing) for the whole request, and anything the request runs can write there; "Always" opens it for every DevOps request on that workstation. Either works only inside a folder you set on the computer under "The most DevOps may get", never in your home folder itself, `~/.config`, `~/.local/share`, credential folders or the runner's own folders. Its `/tmp` is private to the request and does not persist, and `/var/tmp` cannot be written at all. Everything else on the box is read-only, so a write elsewhere fails and DevOps is told to report it as not done.
 
 **Requests about a card.** When a request is filed for a card (the **Ask DevOps** button on the card, or the agent working on it asks), the DevOps engineer gets that card in its brief: title, type, fields, project, repository and the latest comments. It can read the card, comment on it and set the card fields it needs, for example how to start the stack. It cannot change the card's title, stage or status, and it cannot read or change any other card.
 
 **Who approves.** On a workstation that belongs to a team member, an Owner or Admin approves, and the person whose machine it is must agree as well. If you are an Owner approving on your own machine, one click is enough. When two people are needed, the desk item stays open after the first answer, and either of them can say no.
 
+**Grants are local.** What the DevOps engineer may do is decided on the machine, not in the browser. The installer asks about it on its one screen of choices (line 1, one line per organization, starting at No; line 2 decides whether website tasks start without asking). Later, tick or untick it on **Approvals on this computer** (see [Workstations](/help/workstations-and-installer#approvals-page)). The commands `guildwise-runner devops grant` and `revoke` choose the organizations it may serve ("Works for", see [Workstations](/help/workstations-and-installer#works-for)). A DevOps task that was not started on that machine waits for a local yes (`guildwise-runner approve <id>`, see [Approvals](/help/workstations-and-installer#approvals)). Platform-project cards cannot use `aom devops`, and it is refused when the agent's organization has no DevOps engineer on that workstation. In DevOps work only the workstation owner's standing orders bind; the organization's standing orders are shown as context ("Standing orders of the organization (context, not binding here)").
+
 Because it is free, you cannot extend it with extra instructions, skills or custom permissions. Only its model, effort and runtime can change.
+
+## The DevOps command log {#devops-log}
+
+Every command a DevOps shift ran is logged. The workstation owner sees all of them on that workstation's log page, the organization Owner sees those of the organization's shifts on **Organization > DevOps commands**, and the platform sees counts only.
 
 ## The DevOps queue {#devops-queue}
 
@@ -36,13 +44,15 @@ Requests are served in this order: first those somebody is waiting on (a card pa
 
 ## When two branches conflict {#conflicts}
 
+Conflict work now happens inside the safety box, in a copy of the repository the runner makes for it; when DevOps reports **Resolved:**, the runner itself moves the real branch forward, and only onto a conflict it saw.
+
 If a card's branch conflicts with the working branch (before testing or when finishing), or hygiene cannot combine your working branch with its remote, the DevOps engineer **tries to fix it first**, on a temporary branch, and runs the build and tests before it moves anything. You can see it happen: a note on the card, a notice on your desk and the request in the workstation's list. The card then goes to Rework so review and testing run again. If two attempts do not work, the conflict goes to your desk as an item for you to decide.
 
 Builders can also run `git rebase` in their own checkout of a card to tidy up their branch.
 
 ## Repository hygiene {#hygiene}
 
-Once a day per workstation by default, the DevOps engineer tidies the repositories on that machine. On the **Workstations** page, open the workstation and find **Repository hygiene**: **Run** sets how often (off, every hour, every 6 hours, every 12 hours, daily or weekly) and **Run hygiene now** starts a run at once. For each repository it:
+Once a day per workstation by default, the runner tidies the repositories on that machine. It is a **fixed routine**, not an AI: with "Tidy the code folders every day" ticked on the computer it runs without asking you; otherwise each run waits for your yes. It deletes on the git host only branches this computer pushed itself, and only clones inside the computer's code folders. On the **Workstations** page, open the workstation and find **Repository hygiene**: **Run** sets how often (off, every hour, every 6 hours, every 12 hours, daily or weekly) and **Run hygiene now** starts a run at once. For each repository it:
 
 - Fetches and pulls the latest changes.
 - Stores any unsaved edits of yours in a **git stash** (`git stash list`, "saved work ...") on your machine, so nothing is lost. Nothing is pushed, no branch is added, your files stay exactly as they are, and nothing lands on main by surprise.
@@ -78,13 +88,13 @@ The status appears next to the item:
 - **Done**: the check runs again by itself (the environment check, the rights check or the clone). **Check again** runs it by hand.
 - **DevOps could not fix it**: read its answer on the Workstations page, then use **Fix again** or fix it yourself with the "How to fix" text.
 
-Only the project owner sees Fix on the project settings. A fix that needs a password or token (for example a sudo password) is never typed by the engineer: it tells you what to do.
+Only the project owner sees Fix on the project settings. A fix that needs a password, a token or a system package is never done by the engineer: it tells you what to do.
 
-## Rights and the sudo password {#rights}
+## Rights {#rights}
 
-A ticked right is checked on the machine itself. On the Workstations page each ticked right shows **verified** or **failed** with the reason and how to fix it (for Docker: add the runner user to the docker group, start the daemon; for sudo: enter the password or allow passwordless sudo). **Verify now** checks again.
+A ticked right is checked on the machine itself. On the Workstations page each ticked right shows **verified** or **failed** with the reason and how to fix it (for Docker: run the installer again so the runner gets its own rootless Docker; for installs: the runner's toolchains folder must be writable). **Verify now** checks again.
 
-If sudo asks for a password, enter it under the rights. Your browser encrypts it with a key that only that workstation's runner holds; Guildwise HQ's server only passes the encrypted text on. The runner keeps it in its own data folder, uses it only for the DevOps engineer's commands, never writes it to a log, and never shows it again. **Forget it** deletes it. To check that nobody swapped the key, compare the key id on the page with `guildwise-runner doctor` on the machine.
+The DevOps engineer has no sudo (removed in Guildwise 1.10.0). It installs stack tools only in the runner's own home (`~/.local/share/guildwise/toolchains`), each checked against the vendor's checksum. A system package (Ruby, PHP, a library) is your job: the tool check shows the exact command to run. The sealing key id on the page (provider keys and test accounts are sealed with it) matches `guildwise-runner doctor` on the machine.
 
 ## The working branch {#working-branch}
 

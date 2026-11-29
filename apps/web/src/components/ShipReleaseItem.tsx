@@ -4,7 +4,12 @@ import {
   componentLine,
   composeReleaseSection,
   type DeskItemDto,
+  RELEASE_SUBMODULE_GATE_CODE,
+  type ReleaseProposalView,
+  type ReleaseSubmoduleFacts,
   releaseIntro,
+  releasePointerGate,
+  submoduleLine,
   validateReleaseVersion,
 } from '@aom/shared';
 import { useMemo, useRef, useState } from 'react';
@@ -17,11 +22,26 @@ import { Button, Callout, ErrorBox, TextArea, TextInput } from './ui.tsx';
 
 const LEVELS: BumpLevel[] = ['patch', 'minor', 'major'];
 
+/** The text colour of a submodule line: refused states in danger, unverified ones in warning. */
+function pointerTone(s: ReleaseSubmoduleFacts): string {
+  if (s.state === 'behind' || s.state === 'not_on_release_tag') return 'text-danger-soft-fg';
+  if (s.state === 'unknown') return 'text-warning-soft-fg';
+  return 'text-subtle';
+}
+
 /** How old a read of the repository is, in plain words. */
 function age(at: string | null): string {
   if (!at) return 'not read yet';
   const min = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
   return min < 1 ? 'read just now' : min < 60 ? `read ${min} min ago` : `read ${Math.round(min / 60)} h ago`;
+}
+
+/** The release the recommendation starts from: the newest release tag, a newer CHANGELOG.md version, or none. */
+export function baseLabel(rel: Pick<ReleaseProposalView, 'base' | 'baseSource' | 'lastTag'>): string {
+  if (rel.baseSource === 'changelog')
+    return `Last release: ${rel.base} (from CHANGELOG.md; ${rel.lastTag ? `newest tag ${rel.lastTag}` : 'no tag yet'})`;
+  if (rel.lastTag) return `Last release: ${rel.lastTag}`;
+  return 'No release yet (starting from 0.0.0)';
 }
 
 /**
@@ -40,8 +60,11 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
   const input = useRef<HTMLInputElement | null>(null);
 
   const check = useMemo(
-    () => validateReleaseVersion(version, rel?.lastTag ?? null, rel?.existingTags ?? []),
-    [version, rel?.lastTag, rel?.existingTags],
+    () =>
+      validateReleaseVersion(version, rel?.lastTag ?? null, rel?.existingTags ?? [], {
+        ...(rel?.base ? { base: rel.base } : {}),
+      }),
+    [version, rel?.lastTag, rel?.existingTags, rel?.base],
   );
   const bumps: ComponentBump[] = useMemo(
     () =>
@@ -75,7 +98,15 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
   // Release prep (docs and videos): the server refuses the ship; the same reason is shown here in advance.
   const gateMessage = rel.docsPrep?.blocked ? rel.docsPrep.message : gateErr?.message;
   const gateLink = rel.docsPrep?.link ?? `/releases?tab=prep#release-docs-prep-${rel.projectId}`;
-  const serverMsg = resolve.error instanceof Error && !gateErr ? resolve.error.message : undefined;
+  // Submodule pointers: the server refuses a pointer behind the latest release; the same reason is shown here in advance.
+  const pointer = releasePointerGate(rel.submodules, rel.repoName);
+  const pointerErr =
+    resolve.error instanceof ApiError && resolve.error.code === RELEASE_SUBMODULE_GATE_CODE
+      ? resolve.error
+      : undefined;
+  const pointerMessage = pointer.blocked ? pointer.message : pointerErr?.message;
+  const serverMsg =
+    resolve.error instanceof Error && !gateErr && !pointerErr ? resolve.error.message : undefined;
   const reading = rel.factsState === 'pending';
 
   const approve = () =>
@@ -95,7 +126,9 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
   return (
     <div className="mt-3 flex flex-col gap-4" data-testid="ship-release">
       <div className="flex flex-wrap items-center gap-2 text-sm text-subtle">
-        <span>{rel.lastTag ? `Last release ${rel.lastTag}` : 'No release yet'}</span>
+        <span className="break-words" data-testid="ship-base">
+          {baseLabel(rel)}
+        </span>
         <span aria-hidden="true">·</span>
         <span>{rel.ahead} commits ahead of the main branch</span>
         <span aria-hidden="true">·</span>
@@ -121,6 +154,24 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
           <Link to={gateLink} className="underline">
             See release prep
           </Link>
+        </Callout>
+      )}
+      {rel.submodules && rel.submodules.length > 0 && (
+        <div data-testid="ship-submodules">
+          <h4 className="text-sm font-medium">Submodules</h4>
+          <ul className="mt-1 flex flex-col gap-1">
+            {rel.submodules.map((s) => (
+              <li key={s.path} className={`font-mono text-xs break-words ${pointerTone(s)}`}>
+                {submoduleLine(s)}
+                {s.state === 'unknown' && <span className="font-sans"> (not verified, does not block)</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {pointerMessage && (
+        <Callout tone="warning" role="alert" data-testid="ship-submodule-blocked">
+          {pointerMessage} After the bump, press Refresh.
         </Callout>
       )}
 
@@ -233,7 +284,7 @@ export function ShipReleaseItem({ item }: { item: DeskItemDto }) {
         <Button
           variant="primary"
           className="min-h-11 sm:min-h-0"
-          disabled={!check.ok || reading || rel.docsPrep?.blocked === true}
+          disabled={!check.ok || reading || rel.docsPrep?.blocked === true || pointer.blocked}
           loading={resolve.isPending}
           onClick={approve}
         >

@@ -285,6 +285,27 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'command.result': { ...env('command.result'), commandId: 'k1', ok: true, result: { removed: true } },
   'vault.status': { ...env('vault.status'), vaultId: 'v1', lastPullAt: TS, lastPushAt: null, error: 'x' },
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
+  'devops.install.local': { ...env('devops.install.local'), on: true },
+  'approvals.held': {
+    ...env('approvals.held'),
+    items: [
+      {
+        id: 'h1',
+        kind: 'recipe.write',
+        summary: 'write delivery/deploy.sh',
+        commandHash: 'a'.repeat(64),
+        createdAt: '2026-11-20T23:00:00.000Z',
+        expiresAt: '2026-11-21T23:00:00.000Z',
+      },
+    ],
+  },
+  'release.artefact.prepared': {
+    ...env('release.artefact.prepared'),
+    releaseId: U.a,
+    targetId: U.b,
+    artefactSha256: 'b'.repeat(64),
+    version: '1.10.0',
+  },
   'deploy.progress': { ...env('deploy.progress'), runId: U.d, phase: 'started' },
   'token.rotate': { ...env('token.rotate') },
   'storage.report': {
@@ -338,6 +359,16 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     requestId: '11111111-1111-4111-8111-111111111111',
     status: 200,
     body: 'MTIz',
+  },
+  'repo.commit.probe.result': {
+    ...env('repo.commit.probe.result'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    ok: true,
+    sha: 'a'.repeat(40),
+    shortSha: 'aaaaaaa',
+    subject: 'chore(release): 1.9.0',
+    author: 'Dev',
+    committedAt: '2026-11-14T10:00:00.000Z',
   },
   ack: { ...env('ack'), ackOf: U.d },
 };
@@ -455,6 +486,14 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
     headers: [['content-type', 'text/plain']],
     body: 'MTIz',
     deadlineMs: 4750,
+  },
+  'repo.commit.probe': {
+    ...env('repo.commit.probe'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    remoteUrlNormalized: 'github.com/acme/toy',
+    branch: 'main',
+    sha: 'abc1234',
+    deadlineMs: 24000,
   },
   command: {
     ...env('command'),

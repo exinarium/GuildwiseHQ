@@ -2,13 +2,16 @@ import type {
   AgentRuntimeSpec,
   ChatContext,
   ClaudeAccountInfo,
+  DevopsAuditEntry,
   ReportedBackend,
   ReportedKey,
   ReportedModel,
   ReportedProvider,
   Usage,
 } from '@aom/shared';
+import type { GrantContext } from '../box/folder-check.ts';
 import type { GrantedSkill } from '../capabilities/materialize.ts';
+import type { GuardConfig } from '../devops/guard.ts';
 import type { ReviewerRun } from '../review/reviewer-sandbox.ts';
 import type { Sandbox } from '../sandbox/sandbox.ts';
 
@@ -68,6 +71,12 @@ export interface DevopsGuardInput {
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment. */
   identityEmail?: string;
+  /** T4: the session's installs run with scripts off; the guard refuses the managers that have no safe env switch. */
+  installScriptsOff?: boolean;
+  /** T10: the DevOps access switches (narrowed by the local policy) the guard enforces; absent: not enforced (release prep). */
+  access?: { allowInstall: boolean; allowDocker: boolean; allowedPaths: string[] };
+  /** gate-fixes-1 F3: why Docker cannot be reached in this session at all (no daemon, off on this computer); absent: it can. */
+  dockerUnavailable?: string;
 }
 
 /**
@@ -160,6 +169,44 @@ export interface ShiftStartInput {
   promptCacheTtl?: '5m';
   /** The DevOps guard hook's inputs (a DevOps shift or chat only; see devops/guard.ts). */
   devopsGuard?: DevopsGuardInput;
+  /**
+   * quiet-approvals R1 [B2]: a DevOps request or chat turn inside the box: the builder profile (read, edit, shell, no web)
+   * in the OS sandbox, which must be enforced (fail closed), with a private HOME and the subprocess scrub forced on.
+   */
+  devopsBox?: boolean;
+  /**
+   * quiet-approvals phase B: the request a boxed DevOps session works for (its own folder, config dir and tmp). With it
+   * the runner builds the box itself (inner for `devopsBox`, else outer) around Claude Code, whose own sandbox is off.
+   */
+  boxRequestId?: string;
+  /** quiet-approvals S7: paths inside the box's writable folder that stay read-only (a scratch clone's git config and hooks). */
+  boxReadOnly?: string[];
+  /**
+   * runner-bare-bin (S7): where the model proxy's ledger sends the boxed session's audit entries (each Bash call the model
+   * requested, and the box's claim that it saw a result). The supervisor records and reports them, never through the box.
+   */
+  boxAudit?: (entries: DevopsAuditEntry[]) => void;
+  /**
+   * quiet-approvals phase B (R4-B2): Docker for an outer-box session, through the gatekeeper only: the real daemon socket
+   * (never in the box), this runner's label, and whether test containers may reach the internet (the local ceiling).
+   */
+  dockerGate?: { upstream: string; instance: string; containerEgress: boolean };
+  /** Rework 1 (REVIEW S3): the outer box's way out besides the model and the registries (git remotes, deploy targets). */
+  outerEgress?: { hosts: string[]; endpoints: string[]; privateEndpoints: string[] };
+  /**
+   * gate-fixes-3 (c): outer box only, with the local "download tools" tick: the DevOps tools folder `dir`
+   * (`<tcRoot>/devops`, under `root` = `<tcRoot>`) the session may create new `<tool>/<version>` folders in, and the
+   * pinned subroots that stay read-only. Absent or null: no toolchain write.
+   */
+  toolchainWrite?: ToolchainWrite | null;
+  /** Rework 1 (REVIEW S2): the local ceiling's folder roots; a Desk folder grant is bound by fd only under one of them. */
+  ceilingRoots?: string[];
+  /**
+   * gate-fixes-5 Rework 2 (AC3): the inner box of a DevOps request: the "Always" folders of the narrowed access
+   * (`allowedPaths`, already under the local ceiling). The box binds each one writable by checked fd (`openGrantFolder`
+   * against `ceilingRoots`), so a remembered grant works on the next request without leaving the box.
+   */
+  alwaysWriteFolders?: string[];
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**
@@ -224,6 +271,18 @@ export interface RuntimeSession {
   lastActivityAt?(): number;
   /** Native subagents the session ran (Claude Code), read from its transcripts; call after the session ended. */
   nativeSubagentUsage?(): NativeSubagentUsage[];
+  /**
+   * runner-bare-bin (B5): the DevOps guard configuration the runner wrote for an outer box, kept in memory (never read back
+   * from the box). The supervisor judges a blocked command with it itself. Absent: no guard (the inner box), so no switch.
+   */
+  guardConfig?: GuardConfig;
+  /**
+   * gate-fixes-5 (S1): what the outer box checked its write grant folders against (ceiling roots, never-list, the plan's
+   * own folders), kept in memory so an ask is judged by the same `grantPrecheck` as the launch. Absent: no grant possible.
+   */
+  grantContext?: GrantContext;
+  /** gate-fixes-6: the folders the outer box opened read-write (once and Always), real paths. Absent: none. */
+  grantFolders?: string[];
 }
 
 export interface ChatStartInput {
@@ -253,6 +312,11 @@ export interface ChatStartInput {
   work?: boolean;
   /** The DevOps engineer's chat: the guard hook's inputs (no approved commands: off-workstation work goes through a request). */
   devopsGuard?: DevopsGuardInput;
+  /**
+   * quiet-approvals R1 [B2]: a DevOps request or chat turn inside the box: the builder profile (read, edit, shell, no web)
+   * in the OS sandbox, which must be enforced (fail closed), with a private HOME and the subprocess scrub forced on.
+   */
+  devopsBox?: boolean;
   /** What the server told the agent about this conversation (card, project, M7: the intake). */
   context?: ChatContext;
   /** M7: the BA's intake chat: it may read the ticket with the user's Jira tool (MCP) configured on this workstation. */
@@ -332,6 +396,11 @@ export interface RuntimeAdapter {
    * declared local test service can be opened there as an exact proxy entry. Absent: false.
    */
   usesEgressProxy?(): boolean;
+  /**
+   * quiet-approvals [B2]: a runtime that builds the DevOps safety box (`devopsBox`) implements this: why the box cannot
+   * start here, or null. A runtime without it never runs a DevOps request inside the box (it is held: fail closed).
+   */
+  boxMissing?(): string | null;
   /** Where this runtime reads its instructions (Claude Code: `<configDir>/CLAUDE.md`). */
   writeInstructions(
     sandbox: Pick<Sandbox, 'home' | 'configDir' | 'scratch' | 'tmp' | 'cacheRoot'>,
@@ -353,4 +422,11 @@ export interface RuntimeAdapter {
   startChat?(input: ChatStartInput): Promise<RuntimeSession>;
   /** The CEO's full-power turn (never used for a shift): only `ChatManager` calls it, after `selectChatProfile`. */
   startOwnerTurn?(input: OwnerTurnInput): Promise<RuntimeSession>;
+}
+
+/** gate-fixes-3: the toolchain write of an outer box (see `ShiftStartInput.toolchainWrite`). */
+export interface ToolchainWrite {
+  root: string;
+  dir: string;
+  pinned: string[];
 }

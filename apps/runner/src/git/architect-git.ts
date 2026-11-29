@@ -1,4 +1,5 @@
 import { isSafeGitRef } from '@aom/shared';
+import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { git, hasRemote } from './git.ts';
 import { type BoundPostAs, identityErrorWire } from './identity.ts';
 import { mergeInProgress, mergeMainIntoCard } from './sync-main.ts';
@@ -17,6 +18,8 @@ export interface ArchitectGitContext {
   branchName: string;
   /** The repository's main branch when the server named it. */
   mainBranch?: string;
+  /** gate-fixes-4: the card's base branch (commits only on its local copy refuse the merge). */
+  baseBranch?: string;
   ref: string;
   /** The card repository's entry of the post-as plan: with an app, the merge is the app's or none. */
   postAs?: BoundPostAs | null;
@@ -63,7 +66,7 @@ export async function architectFetch(ctx: ArchitectGitContext): Promise<GitReply
 export async function architectMergeMain(ctx: ArchitectGitContext): Promise<GitReply> {
   if (await mergeInProgress(ctx.worktree))
     return { ok: false, error: 'a merge is already in progress: resolve it first' };
-  const dirty = (await git(ctx.worktree, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+  const dirty = (await statusLinesWithoutStubs(ctx.worktree, { untracked: false })).lines.join('\n').trim();
   if (dirty) return { ok: false, error: 'commit your changes first; the branch has uncommitted edits' };
   if (ctx.auth && (await hasRemote(ctx.worktree))) {
     const a = await ctx.auth(await remoteUrl(ctx.worktree));
@@ -75,6 +78,7 @@ export async function architectMergeMain(ctx: ArchitectGitContext): Promise<GitR
   try {
     r = await mergeMainIntoCard(ctx.worktree, {
       ...(ctx.mainBranch ? { mainBranch: ctx.mainBranch } : {}),
+      ...(ctx.baseBranch ? { baseBranch: ctx.baseBranch } : {}),
       ref: ctx.ref,
       ...(ctx.postAs ? { postAs: ctx.postAs } : {}),
       ...(ctx.auth ? { auth: ctx.auth } : {}),
@@ -107,7 +111,7 @@ export async function architectVerifyMerge(ctx: ArchitectGitContext): Promise<Gi
     .split('\n')
     .filter(Boolean);
   if (unmerged.length) return { ok: false, error: `unmerged files: ${unmerged.join(', ')}` };
-  const dirty = (await git(ctx.worktree, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+  const dirty = (await statusLinesWithoutStubs(ctx.worktree, { untracked: false })).lines.join('\n').trim();
   if (dirty) return { ok: false, error: `uncommitted changes remain:\n${dirty.slice(0, 400)}` };
   const markers = await git(ctx.worktree, ['grep', '-I', '-n', '-E', '^(<{7}|>{7}) ', 'HEAD', '--']);
   if (markers.exitCode === 0 && markers.stdout.trim())

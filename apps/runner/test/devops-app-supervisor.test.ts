@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppIdentityError } from '../src/git/identity.ts';
+import { recordTip } from '../src/git/pushable-tips.ts';
 import type { SupervisorDeps } from '../src/shifts/supervisor.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
@@ -118,7 +119,7 @@ const originBranches = (repo: TestRepo) =>
 describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () => {
   it('push, tag push and branch delete go out with the app token; the agent env never holds it', async () => {
     const repo = makeRepo();
-    localBranch(repo, 'aom/gwp-1-fix');
+    localBranch(repo, 'feature/gwp-1-fix');
     sh(repo.clone, 'git', ['tag', 'v1.0.0']);
     const pushes = recordPushes(repo);
     const c = fakeCredentials(false);
@@ -128,9 +129,16 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
       c.overrides,
       { postAs: planFor(repo.remoteNormalized) },
       async (_i, ctl) => {
+        // gate-fixes-2 B4: the broker sends a tag only at a sha the runner recorded
+        await recordTip(
+          repo.clone,
+          'refs/tags/v1.0.0',
+          sh(repo.clone, 'git', ['rev-parse', 'refs/tags/v1.0.0']),
+          'tag',
+        );
         seen.push = await ctl.post('/v1/rpc', {
           method: 'git.push',
-          params: { repo: repo.clone, refspecs: ['aom/gwp-1-fix'] },
+          params: { repo: repo.clone, refspecs: ['feature/gwp-1-fix'] },
         });
         seen.tag = await ctl.post('/v1/rpc', {
           method: 'git.push',
@@ -138,7 +146,7 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
         });
         seen.del = await ctl.post('/v1/rpc', {
           method: 'git.push',
-          params: { repo: repo.clone, refspecs: ['aom/gwp-1-fix'], delete: true },
+          params: { repo: repo.clone, refspecs: ['feature/gwp-1-fix'], delete: true },
         });
         seen.fetch = await ctl.post('/v1/rpc', { method: 'git.fetch', params: { repo: repo.clone } });
       },
@@ -160,7 +168,7 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
     const repo = makeRepo();
     localBranch(repo, 'aom/gwp-2-fix');
     sh(repo.clone, 'git', ['push', '-q', 'origin', 'aom/gwp-2-fix']);
-    localBranch(repo, 'aom/gwp-3-fix');
+    localBranch(repo, 'feature/gwp-3-fix');
     sh(repo.clone, 'git', ['tag', 'v2.0.0']);
     const pushes = recordPushes(repo);
     const before = originBranches(repo);
@@ -169,11 +177,12 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
     await runDevops(repo, c.overrides, { postAs: planFor(repo.remoteNormalized) }, async (_i, ctl) => {
       seen.push = await ctl.post('/v1/rpc', {
         method: 'git.push',
-        params: { repo: repo.clone, refspecs: ['aom/gwp-3-fix'] },
+        params: { repo: repo.clone, refspecs: ['feature/gwp-3-fix'] },
       });
       seen['push tag'] = await ctl.post('/v1/rpc', {
         method: 'git.push',
-        params: { repo: repo.clone, refspecs: [], tags: true },
+        // gate-fixes-2 B4: one tag by name (`--tags` is refused before anything else)
+        params: { repo: repo.clone, refspecs: ['refs/tags/v2.0.0'] },
       });
       seen['delete branch'] = await ctl.post('/v1/rpc', {
         method: 'git.push',
@@ -212,7 +221,7 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
 
   it('a repository not on an app pushes with plain git, exactly as before (no app auth, no owner helper)', async () => {
     const repo = makeRepo();
-    localBranch(repo, 'aom/gwp-4-fix');
+    localBranch(repo, 'feature/gwp-4-fix');
     const pushes = recordPushes(repo);
     const c = fakeCredentials(true);
     const seen: Record<string, any> = {};
@@ -223,7 +232,7 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
       async (_i, ctl) => {
         seen.push = await ctl.post('/v1/rpc', {
           method: 'git.push',
-          params: { repo: repo.clone, refspecs: ['aom/gwp-4-fix'] },
+          params: { repo: repo.clone, refspecs: ['feature/gwp-4-fix'] },
         });
       },
     );
@@ -234,7 +243,27 @@ describe('aom git push|fetch --repo on an app repository (supervisor rpc)', () =
   });
 });
 
-describe('aom hygiene run in the runner (supervisor rpc hygiene.run)', () => {
+/**
+ * quiet-approvals [B4]: a hygiene request is the fixed routine (no AI session): the runner runs it and reports
+ * `devops_done` with the report, as `aom hygiene run` did. The result is read from that report.
+ */
+async function hygieneReport(
+  repo: TestRepo,
+  over: Partial<SupervisorDeps>,
+  extra: Record<string, unknown>,
+): Promise<{ result: Record<string, unknown>; adapter: ScriptedAdapter }> {
+  const adapter = await runDevops(repo, over, extra, async () => {
+    throw new Error('a hygiene request never starts an AI session');
+  });
+  const rep = h?.server.of('shift.report').at(-1) as unknown as {
+    report: { outcomeId: string; data: { hygiene: unknown; summary: string; commands: string[] } };
+  };
+  expect(rep.report.outcomeId).toBe('devops_done');
+  expect(adapter.inputs).toHaveLength(0);
+  return { result: { report: rep.report.data.hygiene, ...rep.report.data }, adapter };
+}
+
+describe('repository hygiene in the runner: the fixed routine (quiet-approvals [B4])', () => {
   const hygiene = (repo: TestRepo) => ({
     trigger: 'manual',
     repos: [
@@ -288,16 +317,11 @@ describe('aom hygiene run in the runner (supervisor rpc hygiene.run)', () => {
     ownerCommit(repo);
     const pushes = recordPushes(repo);
     const c = fakeCredentials(false);
-    let res: any;
-    const adapter = await runDevops(
-      repo,
-      c.overrides,
-      { postAs: planFor(repo.remoteNormalized), devops: { hygiene: hygiene(repo) } },
-      async (_i, ctl) => {
-        res = await ctl.post('/v1/rpc', { method: 'hygiene.run', params: {} });
-      },
-    );
-    expect(res.json.ok, res.json.error).toBe(true);
+    const { result, adapter } = await hygieneReport(repo, c.overrides, {
+      postAs: planFor(repo.remoteNormalized),
+      devops: { hygiene: hygiene(repo) },
+    });
+    const res: any = { json: { ok: true, result } };
     const r = res.json.result.report.repos[0];
     expect(r.problem).toBeNull();
     expect(r.pushed).toBe(true);
@@ -308,7 +332,8 @@ describe('aom hygiene run in the runner (supervisor rpc hygiene.run)', () => {
     );
     expect(c.ownerAuth).not.toHaveBeenCalled();
     expect(JSON.stringify(res.json.result)).not.toContain(APP_TOKEN_MARK);
-    expect(Object.values(adapter.inputs[0]?.env ?? {}).join('\n')).not.toContain(APP_TOKEN_MARK);
+    // no AI session at all, so no agent environment that could hold the token
+    expect(adapter.inputs).toHaveLength(0);
   });
 
   it('the app cannot mint: app_identity_failed naming project, hygiene and the app; nothing pushed', async () => {
@@ -317,15 +342,16 @@ describe('aom hygiene run in the runner (supervisor rpc hygiene.run)', () => {
     const pushes = recordPushes(repo);
     const before = sh(repo.origin, 'git', ['rev-parse', 'main']);
     const c = fakeCredentials(true);
-    let res: any;
-    await runDevops(
-      repo,
-      c.overrides,
-      { postAs: planFor(repo.remoteNormalized), devops: { hygiene: hygiene(repo) } },
-      async (_i, ctl) => {
-        res = await ctl.post('/v1/rpc', { method: 'hygiene.run', params: {} });
+    const res: any = {
+      json: {
+        result: (
+          await hygieneReport(repo, c.overrides, {
+            postAs: planFor(repo.remoteNormalized),
+            devops: { hygiene: hygiene(repo) },
+          })
+        ).result,
       },
-    );
+    };
     const r = res.json.result.report.repos[0];
     expect(r.problem.kind).toBe('app_identity_failed');
     expect(r.problem.detail).toContain('Guild Bot');
@@ -342,10 +368,11 @@ describe('aom hygiene run in the runner (supervisor rpc hygiene.run)', () => {
     const local = ownerCommit(repo);
     const pushes = recordPushes(repo);
     const c = fakeCredentials(true);
-    let res: any;
-    await runDevops(repo, c.overrides, { devops: { hygiene: hygiene(repo) } }, async (_i, ctl) => {
-      res = await ctl.post('/v1/rpc', { method: 'hygiene.run', params: {} });
-    });
+    const res: any = {
+      json: {
+        result: (await hygieneReport(repo, c.overrides, { devops: { hygiene: hygiene(repo) } })).result,
+      },
+    };
     expect(res.json.result.report.repos[0].pushed).toBe(true);
     expect(pushes()).toEqual(['owner']);
     // the very commit made locally, unchanged

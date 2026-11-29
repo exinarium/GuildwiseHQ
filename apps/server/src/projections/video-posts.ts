@@ -37,6 +37,33 @@ export const videoPostProjectors: Record<string, Projector> = {
         [p.ref, p.postId, e.createdAt],
       );
   },
+  /**
+   * A video already published on an older install: approved, no script (nothing renders it), no slot, and only the
+   * destinations it was sent to (each has a `sent` share row, so `createMissingUploads` adds nothing).
+   */
+  VideoPostImported: async (tx, e) => {
+    const p = (e.event as EventOf<'VideoPostImported'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO video_posts (id, kind, format, ref, parent_id, script, meta, title, revision, status, origin_user_id,
+         origin_system, review_since, approved_at, created_at, updated_at, destinations)
+       VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,1,'approved',$8,NULL,NULL,$9,$10,$9,$11::text[])
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.postId,
+        p.kind,
+        p.format,
+        p.ref,
+        p.parentId ?? null,
+        JSON.stringify(p.meta),
+        p.meta.title,
+        p.origin.userId,
+        p.approvedAt,
+        p.createdAt,
+        p.destinations,
+      ],
+    );
+  },
   VideoPostRevised: async (tx, e) => {
     const p = (e.event as EventOf<'VideoPostRevised'>).payload;
     await exec(
@@ -54,6 +81,17 @@ export const videoPostProjectors: Record<string, Projector> = {
         p.revision,
         e.createdAt,
       ],
+    );
+  },
+  /** A destination was rendered again: the approved post moves to a new revision (its own render, its own folder). */
+  VideoRetryRequested: async (tx, e) => {
+    const p = (e.event as EventOf<'VideoRetryRequested'>).payload;
+    if (p.what !== 'rerender' || !p.revision) return;
+    await exec(
+      tx,
+      `UPDATE video_posts SET revision=$2, approved_render_id=NULL, updated_at=$3
+        WHERE id=$1 AND status='approved' AND revision < $2`,
+      [p.postId, p.revision, e.createdAt],
     );
   },
   VideoPostApproved: async (tx, e) => {
@@ -151,5 +189,22 @@ export const videoPostProjectors: Record<string, Projector> = {
               updated_at=$2 WHERE id=$1 AND status='queued'`,
       [p.topicId, e.createdAt],
     );
+  },
+  // render workers (R16): only the token's sha256 is kept; last_*, version and encoder* are written directly by the API
+  RenderWorkerAdded: async (tx, e) => {
+    const p = (e.event as EventOf<'RenderWorkerAdded'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO render_workers (id, name, token_hash, created_by, created_at) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT DO NOTHING`,
+      [p.workerId, p.name, p.tokenHash, p.by, e.createdAt],
+    );
+  },
+  RenderWorkerRevoked: async (tx, e) => {
+    const p = (e.event as EventOf<'RenderWorkerRevoked'>).payload;
+    await exec(tx, `UPDATE render_workers SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL`, [
+      p.workerId,
+      e.createdAt,
+    ]);
   },
 };

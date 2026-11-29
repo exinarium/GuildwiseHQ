@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { canUnlinkWorkstation, type ShiftLimitSetting, streamId } from '@aom/shared';
+import {
+  type Actor,
+  canUnlinkWorkstation,
+  type ShiftLimitSetting,
+  type SignedReleaseProof,
+  streamId,
+} from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoBindEvents } from '../ceo/provision.ts';
 import type { Ctx } from '../context.ts';
@@ -10,6 +16,7 @@ import { computerRemovedEvents } from '../delivery/computer-removed.ts';
 import { placesOfComputer } from '../delivery/environments.ts';
 import { conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { newWorkstationMail } from '../mail/security-notices.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import {
   dropStaleShiftLimitCommands,
@@ -17,9 +24,13 @@ import {
   runnerAppliesShiftLimit,
   shiftLimitSourceFor,
 } from '../runner-gateway/shift-limit.ts';
+import { pairingRelease } from '../runner-gateway/signed-sweep.ts';
 import { cardMessage, orgScope, runnerActor, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { devopsHireEvents as devopsHireEventsNew } from './devops.ts';
 import { devopsRetireEvents, failDevopsRequestEvents } from './devops-retire.ts';
+import { sendQuietly } from './platform-settings.ts';
+import { setupOffersFor } from './setup-offers.ts';
+import { ownedOrgIds, servingEvent } from './workstation-serving.ts';
 
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_ACTIVE_CODES = 3;
@@ -77,13 +88,24 @@ export async function pairRunner(
     platform: string;
     hostname: string;
     runnerVersion: string;
+    /** The signed-release proof (R18-U, R27): required while "Only signed runners" is on. */
+    release?: SignedReleaseProof | undefined;
     /** Server-internal pairing of a simulation organization's simulated workstation. */
     simulationOrgId?: string;
+    /** The workstation this runner is paired as now, proven by its token (UAT 1.10.0 finding 5). */
+    previous?: { workstationId: string; runnerToken: string } | undefined;
+    /** The person's explicit yes to a new workstation although `previous` could not be re-linked. */
+    newWorkstation?: boolean | undefined;
   },
+  meta: { ip?: string | undefined } = {},
 ) {
+  // Refused with 403 `signed_runner_required` before the code is spent, while "Only signed runners" is on (R21).
+  const release = await pairingRelease(ctx, input);
   const now = ctx.clock.now();
   const runnerToken = `aomr_${randomToken(32)}`;
-  const workstationId = randomUUID();
+  let workstationId: string = randomUUID();
+  let relinked = false;
+  let ownerId: string | undefined;
   const hash = sha256Hex(normalizePairingCode(input.code));
   // The attempt counter is bumped in its own committed statement so a failure cannot roll it back.
   const bumped = await one(
@@ -100,14 +122,54 @@ export async function pairRunner(
     );
     if (!c || c.used_at || new Date(c.expires_at) <= now || c.attempts > MAX_CODE_ATTEMPTS)
       throw new PairingError();
+    ownerId = c.user_id as string;
+    if (input.previous && !input.newWorkstation && !input.simulationOrgId) {
+      const prev = await relinkTarget(tx, input.previous, c.user_id as string);
+      workstationId = prev.id;
+      relinked = true;
+      await exec(tx, 'UPDATE pairing_codes SET used_at=$2, workstation_id=$3 WHERE id=$1', [
+        c.id,
+        now,
+        prev.id,
+      ]);
+      // the same workstation, a fresh token: nothing is hired, retired, reset or moved
+      await exec(tx, 'DELETE FROM runner_token_rotations WHERE workstation_id=$1', [prev.id]);
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.workstation(prev.id),
+            event: {
+              type: 'WorkstationTokenRotated',
+              payload: { workstationId: prev.id, tokenHash: sha256Hex(runnerToken) },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: userScope(c.user_id),
+          },
+        ],
+        { tx },
+      );
+      return;
+    }
     await exec(tx, 'UPDATE pairing_codes SET used_at=$2, workstation_id=$3 WHERE id=$1', [
       c.id,
       now,
       workstationId,
     ]);
-    // Every workstation gets its own DevOps engineer, hired in the same append (docs/ARCHITECTURE.md section 16.2).
-    // One DevOps engineer per organization the user belongs to (owner decision 15), hired in the same append.
-    const devopsHires = await devopsHireEventsNew(tx, c.user_id, workstationId, input.simulationOrgId);
+    // R9 (audit F4): a new real workstation works only for the organizations its user owns right now; any other
+    // organization needs the user's explicit yes later ("Works for", accept, or a hire of their own).
+    const serves = input.simulationOrgId ? [] : await ownedOrgIds(tx, c.user_id);
+    const serving = serves.map((orgId) =>
+      servingEvent({ workstationId, orgId, serving: true, by: c.user_id, reason: 'owner_org' }, c.user_id),
+    );
+    // Every workstation gets its own DevOps engineer, hired in the same append (docs/ARCHITECTURE.md section 16.2):
+    // one per organization the user belongs to (owner decision 15) that the workstation works for (R9).
+    const devopsHires = await devopsHireEventsNew(
+      tx,
+      c.user_id,
+      workstationId,
+      input.simulationOrgId,
+      input.simulationOrgId ? undefined : serves,
+    );
     // The CEO of an organization this user owns, with no home yet, lives on their first workstation.
     const ceoBinds = await ceoBindEvents(tx, c.user_id, workstationId, input.simulationOrgId);
     await ctx.store.append(
@@ -125,18 +187,103 @@ export async function pairRunner(
               runnerVersion: input.runnerVersion,
               tokenHash: sha256Hex(runnerToken),
               ...(input.simulationOrgId ? { simulationOrgId: input.simulationOrgId } : {}),
+              ...(release ? { release } : {}),
             },
           },
           actor: SYSTEM_ACTOR,
           scope: userScope(c.user_id),
         },
+        ...serving,
         ...devopsHires,
         ...ceoBinds,
       ],
       { tx },
     );
   });
-  return { workstationId, runnerToken };
+  // Release-readiness O3: a new real workstation (not a re-link, not a simulated one) mails the account's owner. After
+  // the commit and never awaited: a slow or failing mail relay never delays or fails the pairing; a failure is logged.
+  if (!relinked && !input.simulationOrgId && ownerId)
+    void mailNewWorkstation(ctx, ownerId, input, now, meta.ip).catch((err) =>
+      ctx.log.warn({ err, workstationId }, 'new-workstation mail was not sent'),
+    );
+  // easy-runner-setup: the names the installer's one screen shows; a failure here never fails the pairing
+  const setupOffers = input.simulationOrgId
+    ? undefined
+    : await setupOffersFor(ctx.pool, workstationId).catch((err) => {
+        ctx.log.warn({ err }, 'setup offers not built');
+        return undefined;
+      });
+  return {
+    workstationId,
+    runnerToken,
+    ...(setupOffers ? { setupOffers } : {}),
+    ...(relinked ? { relinked: true } : {}),
+  };
+}
+
+async function mailNewWorkstation(
+  ctx: Ctx,
+  userId: string,
+  ws: { name: string; platform: string; hostname: string },
+  when: Date,
+  ip: string | undefined,
+): Promise<void> {
+  const u = await one(ctx.pool, `SELECT email, display_name FROM users WHERE id=$1 AND status='active'`, [
+    userId,
+  ]);
+  if (!u) return;
+  await sendQuietly(
+    ctx,
+    newWorkstationMail({
+      to: u.email,
+      name: u.display_name,
+      workstation: ws,
+      when,
+      ip: ip ?? null,
+      origin: ctx.config.publicOrigin,
+    }),
+  );
+}
+
+/**
+ * The workstation a re-run of the installer may re-link (UAT 1.10.0 finding 5): the runner proves it holds that
+ * workstation's current token, the workstation is still linked, and the pairing code belongs to the same account. Anything
+ * else is 409 `relink_refused` (the transaction rolls back, so the code is not spent) and the installer asks the person
+ * before it makes a new workstation. Whether the account differs is only said to a runner that proved the token, so a
+ * code alone never learns anything about another account's workstation, and a link for one account can never take over
+ * another account's workstation (or its organizations' DevOps engineer).
+ */
+async function relinkTarget(
+  tx: Tx,
+  previous: { workstationId: string; runnerToken: string },
+  codeUserId: string,
+): Promise<{ id: string; name: string }> {
+  const ws = await one(
+    tx,
+    'SELECT id, user_id, status, token_hash, name FROM workstations WHERE id=$1 FOR UPDATE',
+    [previous.workstationId],
+  );
+  const tokenHash = sha256Hex(previous.runnerToken);
+  const pending = ws
+    ? await one(tx, 'SELECT 1 AS ok FROM runner_token_rotations WHERE workstation_id=$1 AND token_hash=$2', [
+        ws.id,
+        tokenHash,
+      ])
+    : undefined;
+  const proven = !!ws && ws.status === 'active' && (ws.token_hash === tokenHash || !!pending);
+  if (!proven)
+    throw conflict(
+      'relink_refused',
+      'The workstation this computer was linked to is no longer linked to this account, so this link would add a NEW workstation (with its own DevOps engineer, every switch off).',
+      { reason: 'gone' },
+    );
+  if (ws.user_id !== codeUserId)
+    throw conflict(
+      'relink_refused',
+      `This link belongs to a different account than the workstation "${ws.name}" this computer is linked to. Using it adds a NEW workstation for that account; "${ws.name}" stops working on this computer.`,
+      { reason: 'other_account', workstationName: ws.name },
+    );
+  return { id: ws.id as string, name: ws.name as string };
 }
 
 export async function renameWorkstation(ctx: Ctx, user: AuthSession['user'], id: string, name: string) {
@@ -233,7 +380,9 @@ export async function unlinkWorkstationIn(
   actorUserId: string,
   id: string,
   wsOwnerId: string,
-  by: 'owner' | 'admin',
+  by: 'owner' | 'admin' | 'signed_required',
+  /** Who the events name (default: the acting user); the signed-runner sweep at boot acts as the system. */
+  actor: Actor = userActor(actorUserId),
 ): Promise<void> {
   const ws = { user_id: wsOwnerId };
   const user = { id: actorUserId };
@@ -242,7 +391,7 @@ export async function unlinkWorkstationIn(
       {
         streamId: streamId.workstation(id),
         event: { type: 'WorkstationUnlinked', payload: { workstationId: id, by } },
-        actor: userActor(user.id),
+        actor,
         scope: userScope(ws.user_id),
       },
     ];
@@ -264,7 +413,7 @@ export async function unlinkWorkstationIn(
             reason: 'workstation_unlinked',
           },
         },
-        actor: userActor(user.id),
+        actor,
         scope: { orgId: c.org_id, projectId: c.project_id, audience: 'project' },
       });
       events.push(
@@ -298,7 +447,10 @@ export async function unlinkWorkstationIn(
     }
     // DevOps requests that were queued or in progress for this workstation can never run: fail them with the reason.
     const wsName = (await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [id]))?.name;
-    const why = `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
+    const why =
+      by === 'signed_required'
+        ? `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired because it runs an unsigned or outdated runner, so this request cannot run. Reinstall the runner with this server's installer and ask once more.`
+        : `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
     const requests = await rows(
       tx,
       `SELECT id, org_id, thread_id, approval FROM devops_requests
@@ -319,7 +471,7 @@ export async function unlinkWorkstationIn(
       ...(await devopsRetireEvents(tx, {
         agents: devops,
         reason: 'workstation_unpaired',
-        actor: userActor(user.id),
+        actor,
         by: user.id,
         skip: {
           cardIds: new Set(claimed.map((c) => c.id as string)),

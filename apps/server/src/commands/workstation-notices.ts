@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { DESK_SUBKIND, McpServerInfoSchema, mcpSignInInstruction, streamId } from '@aom/shared';
+import {
+  DESK_SUBKIND,
+  localCommandOk,
+  McpServerInfoSchema,
+  mcpSignInInstruction,
+  streamId,
+} from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -32,6 +38,10 @@ export interface Notice {
   orgIds: string[];
   /** Mail the workstation's owner when a notice is created. */
   mail?: Mail;
+  /** Cards that wait on it (their card page shows the notice). */
+  affectedCardIds?: string[];
+  /** Extra fields for the item's `data` (easy-runner-setup: `command`, the copy-paste command). */
+  data?: Record<string, unknown>;
 }
 
 /** Organizations that have an active agent on the workstation. */
@@ -48,6 +58,9 @@ export async function agentOrgs(tx: Tx, workstationId: string): Promise<string[]
  * Raises `wanted` notices that are not open yet; closes the open ones of `subkind` + `keyPrefix` not in `wanted`. An open
  * notice whose wording no longer matches (a project's account or fallback changed, so "paused" became "runs on the main
  * account") is closed and replaced by a new one, without a second mail.
+ *
+ * `keepOwnerClosed` (runner-authority-fixes T6): keys whose notice a person closed stay closed while they are still
+ * wanted (the same held item still waits); a different key still raises its own notice.
  */
 export async function reconcile(
   ctx: Ctx,
@@ -56,12 +69,26 @@ export async function reconcile(
   subkind: string,
   keyPrefix: string,
   wanted: Notice[],
+  keepOwnerClosed: string[] = [],
 ): Promise<Mail[]> {
   const open = await rows<{ id: string; org_id: string; key: string; title: string; body: string }>(
     tx,
     `SELECT id, org_id, data->>'key' AS key, title, body FROM desk_items
       WHERE subkind=$1 AND status='open' AND addressee_user_id=$2 AND starts_with(data->>'key', $3)`,
     [subkind, ws.userId, keyPrefix],
+  );
+  const ownerClosed = new Set(
+    keepOwnerClosed.length === 0
+      ? []
+      : (
+          await rows<{ org_id: string; key: string }>(
+            tx,
+            `SELECT org_id, data->>'key' AS key FROM desk_items
+              WHERE subkind=$1 AND addressee_user_id=$2 AND data->>'key' = ANY($3::text[])
+                AND status <> 'open' AND answered_by IS NOT NULL`,
+            [subkind, ws.userId, keepOwnerClosed],
+          )
+        ).map((r) => `${r.key}|${r.org_id}`),
   );
   const events: AppendInput[] = [];
   const mails: Mail[] = [];
@@ -73,6 +100,8 @@ export async function reconcile(
       const current = open.filter((o) => o.key === n.key && o.org_id === orgId);
       const fresh = current.some((o) => o.title === n.title && o.body === n.body);
       if (fresh) continue;
+      // closed by its owner while the same item still waits: not raised again with a new id
+      if (current.length === 0 && ownerClosed.has(`${n.key}|${orgId}`)) continue;
       const stale = current.length > 0;
       for (const o of current) replaced.add(o.id);
       const deskItemId = randomUUID();
@@ -89,10 +118,10 @@ export async function reconcile(
             options: [],
             blocking: false,
             pinned: false,
-            affectedCardIds: [],
+            affectedCardIds: n.affectedCardIds ?? [],
             askedBy: { kind: 'system' },
             addresseeUserId: ws.userId,
-            data: { key: n.key, workstationId: ws.id },
+            data: { ...(n.data ?? {}), key: n.key, workstationId: ws.id },
           },
         },
         actor: SYSTEM_ACTOR,
@@ -268,4 +297,120 @@ export async function syncMcpSignInNotices(ctx: Ctx, ws: WsRef, report: unknown)
     }
     await reconcile(ctx, tx, ws, DESK_SUBKIND.mcpNeedsSignIn, `mcp_signin:${ws.id}:`, wanted);
   });
+}
+
+// ---------------------------------------------------------------- local steps (easy-runner-setup)
+
+export interface LocalStepNoticeInput {
+  key: string;
+  kind: string;
+  summary: string;
+  command: string;
+  cardIds: string[];
+}
+
+/** One plain sentence and the command, for a step that waits on the workstation (no mail: Overnight decision 11). */
+export const localStepText = (
+  workstation: string,
+  step: { summary: string; command: string },
+  sentence: string,
+): { title: string; body: string } => ({
+  title: `Waiting on ${workstation}: ${step.summary}`.slice(0, 200),
+  body: `${sentence}\n\nOn ${workstation}, paste this into a terminal:\n\n${step.command}`,
+});
+
+/**
+ * gate-fixes-5 (R7): the local deny command of a held item's notice (`held:<id>` whose command is `<cli> approve <id>`):
+ * `<cli> deny <id>`, kept only when the shared grammar accepts it. Null for every other step (a setup step has no deny).
+ */
+export function heldDenyCommand(key: string, command: string): string | null {
+  if (!key.startsWith('held:')) return null;
+  const id = key.slice('held:'.length);
+  const m = /^(.*) approve (\S+)$/.exec(command);
+  if (!m || m[2] !== id) return null;
+  const deny = `${m[1]} deny ${id}`;
+  return localCommandOk(command) && localCommandOk(deny) ? deny : null;
+}
+
+/**
+ * After `approvals.held`: one desk notice per local step and per held item that carries a command, raised, replaced and
+ * closed with the list. The card that waits gets it through `affectedCardIds`. Never mailed.
+ */
+export async function syncLocalStepNotices(
+  ctx: Ctx,
+  ws: WsRef,
+  steps: LocalStepNoticeInput[],
+  sentenceOf: (kind: string) => string,
+): Promise<void> {
+  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  if (!w) return;
+  const prefix = `local_step:${ws.id}:`;
+  await withAppendTx(ctx.pool, async (tx) => {
+    const orgIds = await agentOrgs(tx, ws.id);
+    const ownOrgs =
+      orgIds.length > 0
+        ? orgIds
+        : (
+            await rows<{ org_id: string }>(
+              tx,
+              `SELECT org_id FROM workstation_org_serving WHERE workstation_id=$1 AND serving`,
+              [ws.id],
+            )
+          ).map((r) => r.org_id);
+    const wanted = steps.map((s) => ({
+      key: `${prefix}${s.key}`,
+      subkind: DESK_SUBKIND.workstationLocalStep,
+      ...localStepText(w.name, s, sentenceOf(s.kind)),
+      orgIds: ownOrgs,
+      affectedCardIds: s.cardIds,
+      data: {
+        command: s.command,
+        stepKind: s.kind,
+        workstationName: w.name,
+        ...(heldDenyCommand(s.key, s.command) ? { denyCommand: heldDenyCommand(s.key, s.command) } : {}),
+      },
+    }));
+    // A held item's notice the owner closed stays closed while that item still waits (T6). Other steps come back.
+    const heldKeys = steps.filter((s) => s.key.startsWith('held:')).map((s) => `${prefix}${s.key}`);
+    return reconcile(ctx, tx, ws, DESK_SUBKIND.workstationLocalStep, prefix, wanted, heldKeys);
+  });
+}
+
+export const windowErrorText = (
+  workstation: string,
+  error: string,
+  cli: string | null,
+): { title: string; body: string } => ({
+  title: `Approvals page could not start on ${workstation}`,
+  body: `Approvals page could not start on ${workstation}: ${error}. Stop that program, or run \`${cli ?? 'guildwise-runner'} approvals port <new port>\` on that computer and pair your browser again. The copy-paste commands keep working.`,
+});
+
+/** After hello: raise the "Approvals page could not start" notice, or close it when the page runs again. */
+export async function syncWindowErrorNotice(
+  ctx: Ctx,
+  ws: WsRef,
+  local: { cli: string; windowError?: string | undefined } | undefined,
+): Promise<void> {
+  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  if (!w) return;
+  const key = `window_error:${ws.id}`;
+  await withAppendTx(ctx.pool, async (tx) =>
+    reconcile(
+      ctx,
+      tx,
+      ws,
+      DESK_SUBKIND.workstationWindowError,
+      key,
+      local?.windowError
+        ? [
+            {
+              key,
+              subkind: DESK_SUBKIND.workstationWindowError,
+              ...windowErrorText(w.name, local.windowError, local.cli),
+              orgIds: await agentOrgs(tx, ws.id),
+            },
+          ]
+        : [],
+    ),
+  );
 }

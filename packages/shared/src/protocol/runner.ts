@@ -58,12 +58,13 @@ import {
 import {
   EnvEnsurePayloadSchema,
   RepoClonePayloadSchema,
+  RepoInitialCommitPayloadSchema,
   RightsVerifyPayloadSchema,
   SudoKeySchema,
-  SudoSetPayloadSchema,
 } from '../devops/environment.ts';
 import { DevopsShiftSchema } from '../devops/index.ts';
 import { Usage } from '../events/define.ts';
+import { DevOpsAccessSchema } from '../events/devops.ts';
 import { GuardViolation, ShiftKind } from '../events/shift.ts';
 import { BUILDER_TEST_GAP_REASONS, TestEnvProblem } from '../events/testing.ts';
 import { VaultEventKind } from '../events/vault.ts';
@@ -115,6 +116,7 @@ import { RELAY_BODY_HARD_MAX_BYTES, RELAY_RESPONSE_MAX_BYTES, RelayKindSchema } 
 import { ReleaseDocsPrepPayloadSchema } from '../release/docs-prep-dto.ts';
 import { ReleasePrepShiftSchema } from '../release/docs-prep-task.ts';
 import { BumpLevelSchema, ComponentBumpSchema } from '../release/dto.ts';
+import { ReleaseProjectRepoSchema, ReleaseSubmodulesSchema } from '../release/submodules.ts';
 import { RELEASE_TAG_RE } from '../release/tags.ts';
 import {
   CommitAsSchema,
@@ -132,7 +134,7 @@ import {
   PrReviewRunPayloadSchema,
 } from '../review/pr-review.ts';
 import { ReviewerTokenFactSchema } from '../review/reviewer-run.ts';
-import { AgentPermissionsSchema, Seniority } from '../roles/schema.ts';
+import { Seniority } from '../roles/schema.ts';
 import {
   CHECKS_MAX,
   EnvSecretClearPayloadSchema,
@@ -152,6 +154,7 @@ import {
   RunStopPayloadSchema,
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
+import { SignedReleaseProofSchema } from '../security/index.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
 import {
   DIRECT_UNAVAILABLE_REASONS,
@@ -179,6 +182,17 @@ import {
 } from '../vaults/index.ts';
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
+import {
+  ApprovalPasskeyPayloadSchema,
+  ApprovalsHeldPayloadSchema,
+  HelloLocalSchema,
+  PasskeyOfferPayloadSchema,
+  PasskeyWithdrawPayloadSchema,
+  ReleaseArtefactPreparedPayloadSchema,
+  ReleasePreparePayloadSchema,
+  ReleaseSignPayloadSchema,
+  SetupOffersWireSchema,
+} from './security.ts';
 
 /**
  * Runner WebSocket protocol (docs/ARCHITECTURE.md section 11.2).
@@ -885,6 +899,8 @@ export const RepoReleaseFactsPayloadSchema = z.object({
   components: ComponentRulesSchema.default([]),
   /** The project's "post as" plan (absent: no app selected, today's credentials). */
   postAs: PostAsPlanSchema.optional(),
+  /** The other repositories of the project, for the submodule pointer check (absent: older server, not checked). */
+  projectRepos: z.array(ReleaseProjectRepoSchema).max(200).optional(),
 });
 export type RepoReleaseFactsPayload = z.infer<typeof RepoReleaseFactsPayloadSchema>;
 
@@ -914,6 +930,8 @@ export const RepoReleaseFactsResultSchema = z.object({
     )
     .default([]),
   changelog: z.string().max(1_048_576).nullable().optional(),
+  /** Submodules at headSha (absent: no .gitmodules, or an older runner). */
+  submodules: ReleaseSubmodulesSchema.optional(),
 });
 export type RepoReleaseFactsResult = z.infer<typeof RepoReleaseFactsResultSchema>;
 
@@ -1157,6 +1175,16 @@ export const ReleasePublishResultSchema = z.object({
       message: z.string().max(500).optional(),
     })
     .optional(),
+  /** The main branch merged back into the working branch after tagging; absent when the working branch is the main branch. */
+  mergeBack: z
+    .object({
+      branch: z.string(),
+      state: z.enum(['fast-forward', 'merged', 'already', 'failed']),
+      sha: z.string().optional(),
+      signedOff: z.boolean().optional(),
+      reason: z.string().max(2000).optional(),
+    })
+    .optional(),
 });
 export type ReleasePublishResult = z.infer<typeof ReleasePublishResultSchema>;
 
@@ -1263,6 +1291,51 @@ export const RepoSyncStateSchema = z.enum([
   'error',
 ]);
 export type RepoSyncState = z.infer<typeof RepoSyncStateSchema>;
+/** Why a working-branch sync left the branch unchanged. A fixed set, so the web can map each code. */
+export const RepoSyncReasonSchema = z.enum([
+  'unsafe-branch', // the branch name is not a safe git ref
+  'no-clone', // no git clone at the path, or none on this workstation
+  'no-remote', // the clone has no origin
+  'origin-missing-branch', // origin has no such branch
+  'fetch-failed', // the fetch failed and nothing more specific applies
+  'no-local-branch', // no local branch of that name
+  'up-to-date', // quiet: already the same as origin
+  'local-ahead', // quiet: only local commits
+  'diverged',
+  'read-only', // measured only
+  'shift-running', // a card shift works in this clone
+  'local-changes', // a fast-forward would overwrite uncommitted changes
+  'fast-forward-failed',
+  'checked-out-elsewhere', // the branch is checked out in another worktree
+  'ref-update-failed',
+  'sync-failed', // an unexpected error
+]);
+export type RepoSyncReason = z.infer<typeof RepoSyncReasonSchema>;
+/** Reasons the state already says by itself: not logged and not shown as a separate message. */
+export const QUIET_REPO_SYNC_REASONS: readonly RepoSyncReason[] = ['up-to-date', 'local-ahead'];
+export const isQuietRepoSyncReason = (r: RepoSyncReason | null | undefined): boolean =>
+  !!r && QUIET_REPO_SYNC_REASONS.includes(r);
+/** Max length of `reasonMessage` and `detail` (a longer one would make the whole status invalid). */
+export const REPO_SYNC_REASON_MESSAGE_MAX = 400;
+/** Fallback text for a reason that arrives without a message. */
+export const REPO_SYNC_REASON_TEXT: Record<RepoSyncReason, string> = {
+  'unsafe-branch': 'the working branch name is not a safe git branch name',
+  'no-clone': 'there is no git clone of this repository on the workstation',
+  'no-remote': 'the clone has no origin remote, so there is nothing to sync from',
+  'origin-missing-branch': 'origin has no such branch',
+  'fetch-failed': 'could not fetch the branch from origin',
+  'no-local-branch': 'there is no local branch of that name',
+  'up-to-date': 'already up to date with origin',
+  'local-ahead': 'has commits origin does not have; a sync never pushes',
+  diverged: 'local and origin have diverged; the branch is never forced',
+  'read-only': 'measured only; nothing was changed',
+  'shift-running': 'a card shift is running in this repository; it catches up after it ends',
+  'local-changes': 'uncommitted changes would be overwritten',
+  'fast-forward-failed': 'the fast-forward failed',
+  'checked-out-elsewhere': 'checked out in another worktree, so it was left alone',
+  'ref-update-failed': 'the branch could not be updated',
+  'sync-failed': 'the sync failed',
+};
 export const RepoSyncStatusSchema = z.object({
   /** The project repository (the server knows the workstation from the connection). */
   repoId: z.uuid(),
@@ -1274,6 +1347,10 @@ export const RepoSyncStatusSchema = z.object({
   onBranch: z.boolean(),
   checkedOutBranch: z.string().max(200).nullable(),
   detail: z.string().max(400).optional(),
+  /** Why the branch was left unchanged (absent: it was updated, or an older runner). An unknown code is dropped. */
+  reason: RepoSyncReasonSchema.optional().catch(undefined),
+  /** Short human-readable reason, with the home folder shown as `~`. */
+  reasonMessage: z.string().max(REPO_SYNC_REASON_MESSAGE_MAX).optional().catch(undefined),
   checkedAt: z.iso.datetime(),
 });
 export type RepoSyncStatus = z.infer<typeof RepoSyncStatusSchema>;
@@ -1378,9 +1455,8 @@ export const RunnerCommandNameSchema = z.enum([
   'journey.webhook.call',
   'repo.clone',
   'env.ensure',
+  'repo.initial_commit',
   'rights.verify',
-  'sudo.set',
-  'sudo.clear',
   'env.secret.set',
   'env.secret.clear',
   'git.status',
@@ -1460,6 +1536,13 @@ export const RunnerCommandNameSchema = z.enum([
   'pack.persona.read',
   'pack.bundle.request',
   'pack.bundle.put',
+  // 1.10.0 hardening (R22, R30): passkey offers and relayed assertions, release signing on the key holder's workstation
+  'passkey.offer',
+  'passkey.withdraw',
+  'approval.passkey',
+  'release.sign',
+  // W14 (R30): package the runner for a deploy target with its public key before it is signed
+  'release.prepare',
 ]);
 export type RunnerCommandName = z.infer<typeof RunnerCommandNameSchema>;
 
@@ -1505,9 +1588,8 @@ export const CommandPayloadSchemas = {
   'journey.webhook.call': JourneyWebhookCallPayloadSchema,
   'repo.clone': RepoClonePayloadSchema,
   'env.ensure': EnvEnsurePayloadSchema,
+  'repo.initial_commit': RepoInitialCommitPayloadSchema,
   'rights.verify': RightsVerifyPayloadSchema,
-  'sudo.set': SudoSetPayloadSchema,
-  'sudo.clear': z.object({}),
   'env.secret.set': EnvSecretSetPayloadSchema,
   'env.secret.clear': EnvSecretClearPayloadSchema,
   'git.status': z.object({}),
@@ -1591,6 +1673,14 @@ export const CommandPayloadSchemas = {
   'deploy.prepare': DeployPreparePayloadSchema,
   /** Moving to a new server (design v3): one step of the move per command. */
   'deploy.move': DeployMovePayloadSchema,
+  /** Passkey approvals (R22): an offer the runner trusts only after `guildwise-runner passkey trust`; its withdrawal; a relayed assertion. */
+  'passkey.offer': PasskeyOfferPayloadSchema,
+  'passkey.withdraw': PasskeyWithdrawPayloadSchema,
+  'approval.passkey': ApprovalPasskeyPayloadSchema,
+  /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
+  'release.sign': ReleaseSignPayloadSchema,
+  /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */
+  'release.prepare': ReleasePreparePayloadSchema,
 } as const;
 
 /** Announced in `hello.capabilities`-style lists by runners that apply a version pin (`runner.pin`, `welcome.runnerPin`). */
@@ -1697,6 +1787,14 @@ export const HelloSchema = msg('hello', {
   maxRunEnvironments: z.number().int().positive().optional(),
   /** The runner supports connecting integrations from the web (docs/design/integrations-page.md). Absent from older runners. */
   integrationsVersion: z.number().int().positive().optional(),
+  /** 1.10.0 (R18-U, R27): the installer-kept `manifest.json` and `manifest.json.minisig`. Absent: an unsigned (dev) or older runner. */
+  release: SignedReleaseProofSchema.optional(),
+  /** 1.10.0 (R21): the runner refused to start (root-equivalent or unsafe files) and connected only to say why; it runs nothing. */
+  startupRefused: z.string().min(1).max(300).optional(),
+  /** 1.10.0 (R20): no local `guildwise-runner setup` yet, so unsandboxed steps are held ("setup pending"). */
+  setupPending: z.boolean().optional(),
+  /** easy-runner-setup: the CLI prefix of this runner's copy-paste commands and its approvals page (or why it did not start). */
+  local: HelloLocalSchema.optional().catch(undefined),
 });
 export const OutboxFlushedSchema = msg('outbox.flushed', {});
 export const HeartbeatSchema = msg('heartbeat', {
@@ -1840,6 +1938,11 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /**
+   * Rework 1 (REVIEW S1): the person at the workstation said no to this held DevOps shift, or did not answer within
+   * 24 hours. The server ends the request instead of re-queueing it (a re-queue held it again every minute).
+   */
+  refusedLocally: z.boolean().optional(),
   /** Set with `reason: 'usage_limited'`: when the usage limit resets (ISO); `detail` is that time as the workstation reads it. */
   limitedUntil: z.iso.datetime().optional(),
   /** With reason usage_limited | auth_expired | runtime_unavailable (account_missing): the account concerned. */
@@ -1856,6 +1959,12 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
       branches: z.array(z.string()).max(200),
       /** Why creating the branch from the default branch did not work (the runner tries first). */
       createFailed: z.string().max(500).optional(),
+      /**
+       * uat-runner-fixes-3 finding 5: the repository has no commit at all (clone and origin). The server then holds the
+       * project's cards on the environment gate and asks the owner once to create the first commit, instead of asking
+       * which branch is the working branch.
+       */
+      emptyRepository: z.boolean().optional(),
     })
     .optional(),
   /** Additive, with `reason: 'busy'` (`shift-limit:2`): the limit that applied, its source and who holds the slots. */
@@ -1865,6 +1974,11 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
    * a conflict (base ref, git command, exit code, git's message). Not a conflict: the card is not sent to Rework.
    */
   rebaseError: RebaseErrorInfoSchema.optional(),
+  /**
+   * Additive (runner-authority-fixes T9): a DevOps shift put back on a usage limit or an expired login still had its
+   * card worktree changes reverted; what could not be reverted travels here, as with `shift.ended`, so the owners are told.
+   */
+  guardViolations: z.array(GuardViolation).max(50).optional(),
 });
 export const ShiftStartedSchema = msg('shift.started', {
   shiftId: z.uuid(),
@@ -1967,6 +2081,10 @@ export const DevopsAuditEntrySchema = z.object({
   /** The rule that refused it, or the class an allowed command fell in. */
   rule: z.string().max(80),
   command: z.string().max(2000),
+  /** runner-authority-fixes T10: for a `paths` refusal, the path the command writes (the runner's own check uses it). */
+  target: z.string().max(4000).optional(),
+  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+  targetIsDir: z.boolean().optional(),
 });
 export type DevopsAuditEntry = z.infer<typeof DevopsAuditEntrySchema>;
 export const DevopsAuditSchema = msg('devops.audit', { entries: z.array(DevopsAuditEntrySchema).max(200) });
@@ -2205,6 +2323,20 @@ export const DeployProgressSchema = msg('deploy.progress', {
   detail: z.string().max(300).optional(),
 });
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
+/** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
+export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
+/**
+ * UAT 1.10.0 finding 3: the person at the workstation chose whether its DevOps helpers may install tools (the installer's
+ * screen, `guildwise-runner devops install on|off`, or Approvals on this computer). The runner sends its local choice on
+ * every welcome and whenever it changes; the server sets the workstation's "Install packages and tools" switch to it and
+ * resumes DevOps requests that waited for it. Not acked: the next welcome sends it again.
+ */
+export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
+/** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
+export const ReleaseArtefactPreparedSchema = msg(
+  'release.artefact.prepared',
+  ReleaseArtefactPreparedPayloadSchema.shape,
+);
 
 // ----------------------------------------------------------------- server -> runner
 
@@ -2230,6 +2362,13 @@ export const WelcomeSchema = msg('welcome', {
     .optional(),
   /** Additive: what this server understands beyond the base protocol (`CHAT_ACTIVITY_FEATURE`). */
   features: z.array(z.string()).optional(),
+  /**
+   * 1.10.0 (R21, R27): "Only signed runners" is on here. The runner caches it and then refuses to start when its user is
+   * root-equivalent, whatever its local `startupRefusal` says (the server may narrow, never widen).
+   */
+  requireSignedRunners: z.boolean().optional(),
+  /** easy-runner-setup: names for the installer's one screen (organisations, DevOps helpers, repositories); never a grant. */
+  setupOffers: SetupOffersWireSchema.optional().catch(undefined),
 });
 export const ShiftStartSchema = msg('shift.start', {
   shiftId: z.uuid(),
@@ -2341,6 +2480,11 @@ export const ChatStartSchema = msg('chat.start', {
    * reports `chat.done.degraded`.
    */
   ceoMode: z.enum(['owner', 'order']).optional(),
+  /**
+   * runner-authority-fixes T10: the workstation's DevOps access switches, sent with a DevOps engineer's chat so its guard
+   * enforces them as in its shifts. Absent (an older server): every switch counts as off, so a blocked command asks.
+   */
+  devopsAccess: DevOpsAccessSchema.optional(),
   /** The fixed working directory of the CEO session (`--resume` keys sessions by it); absent: the Owner's home directory. */
   cwd: z.string().optional(),
   /** Extra working directories (`aom ceo dir add`). */
@@ -2431,6 +2575,37 @@ export const RelayResponseSchema = msg('relay.response', {
     .base64()
     .max(Math.ceil(RELAY_RESPONSE_MAX_BYTES / 3) * 4)
     .optional(),
+});
+
+// ---------------------------------------------------------------- deploy commit probe
+/**
+ * Server to runner: read a commit of a deploy repository from the clone on this workstation. Live and in memory (nothing
+ * is queued): the preview of a deploy must not enqueue a command.
+ */
+export const RepoCommitProbeSchema = msg('repo.commit.probe', {
+  requestId: z.uuid(),
+  remoteUrlNormalized: z.string().max(500),
+  branch: z.string().max(250).nullable(),
+  /** Absent: the tip of origin/<branch>. Given: this commit (full or abbreviated). */
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
+  deadlineMs: z.number().int().positive(),
+});
+export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
+  requestId: z.uuid(),
+  ok: z.boolean(),
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  shortSha: z.string().max(64).optional(),
+  subject: z.string().max(300).optional(),
+  author: z.string().max(200).optional(),
+  committedAt: z.string().max(40).optional(),
+  error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'not_found', 'ambiguous', 'timeout']).optional(),
+  message: z.string().max(500).optional(),
 });
 
 // ---------------------------------------------------------------- storage connections
@@ -2649,6 +2824,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
+  RepoCommitProbeResultSchema,
   StorageReportSchema,
   StorageAuthSchema,
   StorageWriteCreditSchema,
@@ -2658,6 +2834,9 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageGrantOffsetSchema,
   StorageGrantVerifiedSchema,
   StorageDirectReportSchema,
+  ApprovalsHeldSchema,
+  DevopsInstallLocalSchema,
+  ReleaseArtefactPreparedSchema,
   AckSchema,
 ]);
 export type RunnerToServer = z.infer<typeof RunnerToServerSchema>;
@@ -2677,6 +2856,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RunFollowSchema,
   RelayServeResultSchema,
   RelayRequestSchema,
+  RepoCommitProbeSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,
@@ -2715,6 +2895,7 @@ export const RUNNER_ACKED_TYPES: ReadonlySet<string> = new Set<RunnerToServerTyp
   'integration.session',
   'storage.report',
   'storage.auth',
+  'release.artefact.prepared',
 ]);
 export const SERVER_ACKED_TYPES: ReadonlySet<string> = new Set<ServerToRunnerType>(['shift.stop']);
 

@@ -10,6 +10,7 @@ import {
   McpServerInfoSchema,
   type ProjectDetailResponse,
   type ProjectDto,
+  type RepoSyncReason,
   type RoleCatalogueEntrySchema,
   RUNNER_UPDATE_CHECK_CAPABILITY,
   RunnerUpdateCheckResultSchema,
@@ -31,6 +32,7 @@ import { mcpServerCandidates } from '../commands/mcp-servers.ts';
 import { loadPrReviewStatus } from '../commands/pr-only.ts';
 import { sizeStatusDtoOf } from '../commands/pr-size-status.ts';
 import { UPDATE_CHECK_MIN_INTERVAL_MS, UPDATE_CHECK_TIMEOUT_MS } from '../commands/update-check.ts';
+import { RUNNER_NOT_STARTED } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { budgetDto, canEditBudget, monthSpendByProject, orgCostCtx, seesAmounts } from '../costs/index.ts';
 import { iso, one, type Row, rows } from '../db/sql.ts';
@@ -527,6 +529,8 @@ export function syncDto(r: Row | undefined) {
     onBranch: !!r.on_branch,
     checkedOutBranch: (r.checked_out_branch as string | null) ?? null,
     ...(r.detail ? { detail: r.detail as string } : {}),
+    ...(r.reason ? { reason: r.reason as RepoSyncReason } : {}),
+    ...(r.reason_message ? { reasonMessage: r.reason_message as string } : {}),
     checkedAt: iso(r.checked_at) as string,
   };
 }
@@ -600,6 +604,25 @@ function updateCheckDto(
       ? new Date(Date.parse(requestedAt) + UPDATE_CHECK_MIN_INTERVAL_MS).toISOString()
       : null,
     result,
+  };
+}
+
+/**
+ * 1.10.0 (R18-S): the runner's own decisions as it reports them (live from the connection; the start-up refusal from the
+ * row, since the runner exits after reporting it).
+ */
+export function localAuthorityDto(ctx: Ctx, w: Row): NonNullable<WorkstationDto['localAuthority']> {
+  const conn = ctx.services.runners.isOnline(w.id) ? ctx.services.runners.get(w.id) : undefined;
+  return {
+    localPolicy: conn ? (conn.localPolicy ?? false) : null,
+    setupPending: conn?.setupPending ?? false,
+    startupRefused: conn ? (conn.startupRefused ?? null) : ((w.startup_refused as string | null) ?? null),
+    held: conn?.heldItems ?? [],
+    // easy-runner-setup: the copy-paste commands and the approvals page on the workstation
+    steps: conn?.localSteps ?? [],
+    cli: conn?.local?.cli ?? null,
+    windowPort: conn?.local && !conn.local.windowError ? (conn.local.windowPort ?? null) : null,
+    windowError: conn?.local?.windowError ?? null,
   };
 }
 
@@ -701,7 +724,10 @@ export async function workstationDtos(
     if (!keys.has(w.id))
       return {
         state: 'unsupported' as const,
-        message: `This runner${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the runner on the machine, then press Verify now.`,
+        // A runner announces its key when it connects: one that never connected has not started yet (UAT R25 F6).
+        message: w.last_seen_at
+          ? `This runner${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the runner on the machine, then press Verify now.`
+          : RUNNER_NOT_STARTED,
         requestedAt,
       };
     if (!c || c.status === 'done') return { state: 'idle' as const, message: null, requestedAt };
@@ -752,6 +778,7 @@ export async function workstationDtos(
         ),
       })),
     pairedAt: iso(w.paired_at) as string,
+    localAuthority: localAuthorityDto(ctx, w),
     devopsAccess: w.devops_access,
     devopsAgentId: w.devops_agent_id ?? null,
     hygiene: hygiene.get(w.id),
@@ -762,12 +789,6 @@ export async function workstationDtos(
     },
     rights: w.devops_rights ? { ...w.devops_rights, stale: !!w.devops_rights_stale } : null,
     rightsCheck: rightsCheck(w),
-    sudo: {
-      keyId: keys.get(w.id) ?? null,
-      passwordSet: !!w.devops_sudo_set_at,
-      setAt: iso(w.devops_sudo_set_at),
-      works: w.devops_sudo_works ?? null,
-    },
     shifts: shiftsDto(ctx, w, running.find((r) => r.workstation_id === w.id)?.n ?? 0, caps.get(w.id), {
       otherRunning: running.find((r) => r.workstation_id === w.id)?.other ?? 0,
       holders: holdersOf(w.id),

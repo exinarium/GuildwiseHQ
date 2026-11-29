@@ -22,6 +22,7 @@ import {
   type ShiftBrief,
 } from '@aom/shared';
 import type { DevopsGuardInput } from '../adapters/types.ts';
+import { versionPinnedToolNames } from '../toolchain/stacks.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 
@@ -58,10 +59,40 @@ export function devopsGuardFor(
       (b): b is string => !!b,
     ),
     approvedCommands: msg.devops?.approval?.commands ?? [],
-    ...(msg.devops?.scan || msg.devops?.scanKind ? { readOnlyScan: true as const } : {}),
+    // T10: the switches the owner turned off are enforced by the guard (the access is already narrowed by policy.json)
+    ...(msg.devops?.access
+      ? {
+          access: {
+            allowInstall: msg.devops.access.allowInstall,
+            allowDocker: msg.devops.access.allowDocker,
+            allowedPaths: msg.devops.access.allowedPaths,
+          },
+        }
+      : {}),
+    // T7: a working-branch conflict request may not change the working branch at all (the runner moves it)
+    ...(msg.devops?.conflictRepo?.workingBranch
+      ? { frozenBranches: [msg.devops.conflictRepo.workingBranch] }
+      : {}),
+    ...(isReadOnlyScan(msg) ? { readOnlyScan: true as const } : {}),
     ...appRepoGuard(msg, identityEmail),
   };
 }
+
+/** A "Scan with DevOps" request: read-only, at the guard and at the runner's IPC boundary (T3). */
+export const isReadOnlyScan = (msg: ShiftStartMsg): boolean =>
+  msg.kind === 'devops' && !!(msg.devops?.scan || msg.devops?.scanKind);
+
+/**
+ * The runner verbs a read-only scan may call (T3): the same set the guard's `AOM_SPECS` lets its shell run
+ * (`aom setup propose`, `aom deploy probe|status`), plus the guard hook's own audit. Anything else (`toolchain.add`,
+ * `git.push`, `hygiene.run`, ...) is refused at the supervisor, whatever the shell did to reach it.
+ */
+export const SCAN_RPC_ALLOWED: ReadonlySet<string> = new Set([
+  'setup.propose',
+  'deploy.probe',
+  'deploy.status',
+  'devops.audit',
+]);
 
 /** The app repositories of a DevOps shift's plan for the guard (no secret); nothing when no repository is on an app. */
 function appRepoGuard(
@@ -154,3 +185,88 @@ export const cardPayload = (
   const question = questionOf(msg);
   return question ? { ...msg.brief, question } : msg.brief;
 };
+
+// ---------------------------------------------------------------- quiet-approvals R1: the inner box
+
+/**
+ * How the runner runs a DevOps request shift (quiet-approvals R1, decided locally in `runner.ts`):
+ * - `box`: inside the builder-like box, no click (every server DevOps shift starts here);
+ * - `outside`: the DevOps profile as before, after a local yes, an R2 exact-job match or a C2 resume;
+ * - `hygiene`: the deterministic tidy-up, no AI session at all ([B4]).
+ */
+export type DevopsMode = 'box' | 'outside' | 'hygiene';
+
+/**
+ * [B1] The runner verbs a DevOps shift keeps inside the box: only builder-equivalent reads, plus the two new verbs.
+ * Everything else (`DEVOPS_INSTALL_RPC`, `git.*`, `toolchain.add|remove`, `hygiene.run`, `recipe.save`,
+ * `deploy.probe`, `run.*`, `env.*`, `test.suite`, `runner.restart`, `ceo`, `delegate.guard`, and every server verb) is
+ * refused with the way out. Placed beside T3's scan allowlist; fails closed (an unknown verb is refused).
+ */
+export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
+  'card.get',
+  'card.attachments',
+  'skill.list',
+  'skill.show',
+  'transcript.fetch',
+  'toolchain.list',
+  'devops.audit',
+  'toolchain.ensure',
+  'devops.outside',
+]);
+
+export const insideBoxRpc = (method: string): boolean =>
+  INSIDE_BOX_RPC.has(method) || method.startsWith('graph.');
+
+export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why>';
+
+/** The one sentence a refused verb gets in the box. */
+export const boxRefusal = (what: string): string =>
+  `\`${what}\` needs outside the box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
+
+/** The runner's own section for a DevOps shift inside the box (replaces nothing the server wrote; added last). */
+export const DEVOPS_BOX_NOTE = `# You work inside the safety box
+
+This request runs inside a sandbox like a builder's, without asking the owner:
+- You can read the project's clones (read-only), and write only in your working folder and your scratch folder.
+- You have a shell with package registries reachable, but no web tools, no Docker, no ssh keys and no publishing to a git host.
+- \`aom toolchain ensure <tool>\` downloads a tool the project needs (checksum-verified), when this computer allows it.
+  For a catalogued tool (${versionPinnedToolNames().join(', ')}) use it FIRST, even when the project does not use the tool:
+  it needs no question. Any other download (a GitHub release, an installer script) goes to \`aom devops-outside\` at once.
+- Inspections, reading logs and configuration, and preparing changes all work here.
+
+If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
+install outside your folders, a remote host), do not try to work around it. Run:
+
+    ${OUTSIDE_HINT}
+
+That ends this session and asks the owner once on this computer; after the yes the request continues outside the box.
+Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual; \`aom devops-approval\` is not used here.`;
+
+/** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */
+export const DEVOPS_ALREADY_OUTSIDE =
+  'This request already runs outside the box (approved on this computer): run the commands directly. Do not call `aom devops-outside` again.';
+
+/**
+ * gate-fixes-1 F3: the runner's own section for a DevOps request that runs outside the box (the outer box after a local yes):
+ * it is already outside, and whether Docker is there (`yes`: through the runner's gatekeeper; `switch`: off by the
+ * workstation's switch; otherwise the reason it cannot be reached at all).
+ */
+export function devopsOutsideNote(docker: 'yes' | 'switch' | string, toolchainDir?: string | null): string {
+  const dockerLine =
+    docker === 'yes'
+      ? "- Docker: yes, through the runner's Docker gatekeeper (`DOCKER_HOST` is set; the real socket is never here)."
+      : docker === 'switch'
+        ? "- Docker: off by the workstation's Docker switch. A docker command is refused with the way to ask for the switch (`aom devops-approval --switch docker`); approving a single command cannot open it."
+        : `- Docker: not available (${docker}). Do not ask for it; finish what works without it and say in your report what needs it.`;
+  return `# You work outside the safety box
+
+The owner said yes on this computer: this request already runs outside the box. Do not call \`aom devops-outside\`.
+${dockerLine}
+${
+  toolchainDir
+    ? `- Tools: install a downloaded tool into a NEW folder ${toolchainDir}/<tool>/<version> (GitHub's download hosts are reachable), then register it with \`aom toolchain add\`; it waits for the owner's \`toolchain approve\`. Nothing else in the Guildwise tool folder can be written, and no approval opens it.`
+    : '- Tools: this computer does not let DevOps download tools into the Guildwise tool folder.'
+}
+- Writing outside the box: only in a folder the owner allowed (Allow once or Always) under a folder this computer lets DevOps write in, always by its full path (\`~\` here is your private box home). /tmp is private to this shift and does not persist; /var/tmp cannot be written. A write anywhere else fails; never report it as done.
+Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual.`;
+}

@@ -1,7 +1,12 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
-import { BROWSER_MASKED, DEVOPS_INHERITED_ENV, HOME_SECRETS, onPath } from '../adapters/claude-policy.ts';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path';
+import {
+  containerRuntimeMasks,
+  DEVOPS_INHERITED_ENV,
+  HOME_SECRETS,
+  onPath,
+} from '../adapters/claude-policy.ts';
 import { SECRETISH } from '../toolchain/registry.ts';
 
 /**
@@ -30,6 +35,8 @@ export interface SandboxSpec {
   runTmp: string;
   /** The clones' git dirs the linked worktrees point at: readable (git needs them), never writable. */
   gitDirs?: string[];
+  /** More paths made readable again (read-only) after the masks, like the toolchains of a hidden home. */
+  readOnly?: string[];
   /** OS user id for `/run/user/<uid>` (injectable for tests). */
   uid?: number;
   /** Mount the .NET user secrets (default true). The builder's checks never get them. */
@@ -39,6 +46,17 @@ export interface SandboxSpec {
    * loopback): the handoff checks and the worktree preparation, which must never download anything.
    */
   network?: 'host' | 'none';
+  /**
+   * More paths to make unreadable, like the runner root (release prep: the machine data dir, so sibling pairings stay
+   * hidden). Masked before every other path, so a parent mask never covers a child mask made earlier.
+   */
+  extraMasked?: string[];
+  /** `--die-with-parent`: the command's tree ends with the runner. Off by default (services outlive the runner). */
+  dieWithParent?: boolean;
+  /** The resolver config to make reachable (default `/etc/resolv.conf`; injectable for tests). */
+  resolvConf?: string;
+  /** The system paths that are masked (default `containerRuntimeMasks()`; injectable for tests). */
+  systemMasks?: string[];
 }
 
 /** The services' HOME inside the sandbox (inside the private `/tmp`). */
@@ -48,14 +66,25 @@ export const SERVICE_HOME = '/tmp/home';
 export const userSecretsDir = (realHome: string): string => join(realHome, '.microsoft', 'usersecrets');
 
 /** Directories and files that stay out of reach, skipping the ones that do not exist (bwrap cannot create them). */
-export function maskedPaths(spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid'>): string[] {
+export function maskedPaths(
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+): string[] {
   const uid = spec.uid ?? process.getuid?.();
-  const all = [
+  const all = existingReal([
+    ...(spec.extraMasked ?? []),
     spec.runnerRoot,
     ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
-    ...BROWSER_MASKED,
+    ...(spec.systemMasks ?? containerRuntimeMasks()),
     ...(uid !== undefined ? [`/run/user/${uid}`] : []),
-  ];
+  ]);
+  // a mask inside a masked runtime dir (`/run/user/<uid>` under `/run/user`) adds only an empty mount point whose name
+  // would show in the parent's listing
+  const runtime = all.filter((q) => q.startsWith('/run/') || q.startsWith('/var/run/'));
+  return all.filter((p) => !runtime.some((q) => q !== p && p.startsWith(`${q}${sep}`)));
+}
+
+/** The real paths of the entries that exist, each once. */
+function existingReal(all: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const p of new Set(all)) {
@@ -74,8 +103,56 @@ export function maskedPaths(spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 
   return out;
 }
 
+const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + sep);
+
+/**
+ * What name resolution needs in a sandbox that masks system paths. On systemd-resolved hosts `/etc/resolv.conf` links
+ * into `/run/systemd/resolve/`, which the mask hides, so the link dangles and every lookup fails. When the file resolves
+ * to a regular file under a masked system path, exactly that file is bound read-only (never its folder, which holds
+ * resolved's sockets; never a file under the runner's root, home secrets or `/run/user`). A missing or dangling config
+ * gives a warning and no bind.
+ */
+export function resolverMount(
+  resolvConf: string,
+  systemMasked: string[],
+  otherMasked: string[],
+): { bind?: string; warning?: string } {
+  const unavailable = (why: string) => ({
+    warning: `run sandbox: DNS unavailable, ${resolvConf} ${why}`,
+  });
+  let real: string;
+  try {
+    real = realpathSync(resolvConf);
+  } catch {
+    try {
+      const target = resolvePath(dirname(resolvConf), readlinkSync(resolvConf));
+      const hidden = systemMasked.some((m) => under(target, m));
+      return unavailable(
+        hidden
+          ? `points into masked ${systemMasked.find((m) => under(target, m))} and the target is missing`
+          : `points at ${target}, which does not exist`,
+      );
+    } catch {
+      return unavailable('does not exist');
+    }
+  }
+  if (otherMasked.some((m) => under(real, m))) return unavailable(`points into a masked path (${real})`);
+  const dir = systemMasked.find((m) => under(real, m));
+  if (!dir) return {}; // a plain file or a link into the visible filesystem: nothing to do
+  try {
+    if (!statSync(real).isFile()) return unavailable(`points into masked ${dir} and is not a regular file`);
+  } catch {
+    return unavailable(`points into masked ${dir} and cannot be read`);
+  }
+  return { bind: real };
+}
+
 /** The bubblewrap arguments (without the command); the command follows `--`. */
 export function bwrapArgs(spec: SandboxSpec): string[] {
+  return bwrapSetup(spec).args;
+}
+
+function bwrapSetup(spec: SandboxSpec): { args: string[]; warning?: string } {
   const args = [
     '--ro-bind',
     '/',
@@ -87,6 +164,7 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
     '--unshare-pid',
     '--unshare-ipc',
     ...(spec.network === 'none' ? ['--unshare-net'] : []),
+    ...(spec.dieWithParent ? ['--die-with-parent'] : []),
     '--cap-drop',
     'ALL',
   ];
@@ -98,7 +176,24 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
       // gone meanwhile
     }
   }
-  for (const g of spec.gitDirs ?? []) if (existsSync(g)) args.push('--ro-bind', g, g);
+  // DNS: after the masks, so the one file shows through the tmpfs. Not for `none`: no network, no lookups to serve.
+  let warning: string | undefined;
+  if (spec.network !== 'none') {
+    const systemMasked = existingReal(spec.systemMasks ?? containerRuntimeMasks());
+    const uid = spec.uid ?? process.getuid?.();
+    const otherMasked = existingReal([
+      spec.runnerRoot,
+      ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
+      ...(uid !== undefined ? [`/run/user/${uid}`] : []),
+    ]);
+    const m = resolverMount(spec.resolvConf ?? '/etc/resolv.conf', systemMasked, otherMasked);
+    if (m.bind) args.push('--ro-bind', m.bind, m.bind);
+    warning = m.warning;
+  }
+  // a re-open never exposes a masked path again: an entry that is a masked path or holds one is dropped
+  const masks = maskedPaths(spec);
+  const safe = (spec.readOnly ?? []).filter((r) => !masks.some((m) => m === r || m.startsWith(`${r}${sep}`)));
+  for (const g of [...(spec.gitDirs ?? []), ...safe]) if (existsSync(g)) args.push('--ro-bind', g, g);
   args.push('--bind', spec.runTmp, '/tmp');
   for (const w of [...spec.worktrees, spec.cacheRoot]) args.push('--bind', w, w);
   // .NET user secrets (`dotnet run` in Development reads them): read-only, at the services' HOME. Services only: an
@@ -106,12 +201,28 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
   const secrets = userSecretsDir(spec.realHome);
   if (spec.userSecrets !== false && existsSync(secrets))
     args.push('--ro-bind', secrets, `${SERVICE_HOME}/.microsoft/usersecrets`);
-  return args;
+  return { args, warning };
+}
+
+/** The clone's git dir a linked worktree points at (`<clone>/.git`), so a sandboxed `git` can read it. */
+export function gitDirOf(worktree: string): string[] {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(worktree, '.git'), 'utf8'));
+    if (!m) return [];
+    // <clone>/.git/worktrees/<name>  ->  <clone>/.git
+    return [resolvePath(m[1] as string, '..', '..')];
+  } catch {
+    return [];
+  }
 }
 
 /** `bwrap <args> -- cmd...` */
-export function sandboxCommand(spec: SandboxSpec, argv: string[]): { cmd: string; args: string[] } {
-  return { cmd: 'bwrap', args: [...bwrapArgs(spec), '--', ...argv] };
+export function sandboxCommand(
+  spec: SandboxSpec,
+  argv: string[],
+): { cmd: string; args: string[]; warning?: string } {
+  const { args, warning } = bwrapSetup(spec);
+  return { cmd: 'bwrap', args: [...args, '--', ...argv], ...(warning ? { warning } : {}) };
 }
 
 /**

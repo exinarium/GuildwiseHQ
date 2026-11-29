@@ -6,11 +6,17 @@ import {
   hasBreakingFooter,
   isSafeGitRef,
   RELEASE_TAG_RE,
+  type ReleaseProjectRepo,
+  type ReleaseSubmoduleFacts,
   type RepoReleaseFactsPayload,
   type RepoReleaseFactsResult,
 } from '@aom/shared';
 import { git, revParse } from './git.ts';
+import { isAncestor } from './merged.ts';
 import { resolveReleaseBase } from './release-pr.ts';
+import { withRepoLock } from './repo-lock.ts';
+import { type FindRepo, isSafeSubmodulePath, redactGitError } from './submodule-fill.ts';
+import { readSubmodules } from './submodule-pin.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleaseFactsInput {
@@ -18,12 +24,17 @@ export interface ReleaseFactsInput {
   /** Local clone of the repository. */
   repoPath: string;
   auth?: GitAuth;
+  /** The runner's registered clone of another repository (for the submodule pointer check). */
+  findRepo?: FindRepo;
 }
 
 const COMMITS_MAX = 1000;
 const TAGS_MAX = 500;
+/** How many tags the merge-parent rule looks at when the tag is neither on head nor on main (keeps it cheap). */
+const MERGE_PARENT_TAGS_MAX = 50;
 const CHANGELOG_MAX = 1_048_576;
 const VERSION_FILE_MAX = 262_144;
+const SUBMODULES_MAX = 50;
 
 const nonEmpty = (s: string): string[] =>
   s
@@ -31,28 +42,66 @@ const nonEmpty = (s: string): string[] =>
     .map((l) => l.trim())
     .filter((l) => l !== '');
 
+/** `s` with the regular expression characters escaped (for `git log --grep`). */
+export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The parents of `sha` after the first one (empty for a commit that is not a merge). */
+async function laterParents(repoPath: string, sha: string): Promise<string[]> {
+  return (await git(repoPath, ['rev-list', '--parents', '-n', '1', sha])).stdout.trim().split(/\s+/).slice(2);
+}
+
+/**
+ * The commit on `head` where the release `tag` ended: the tag's commit when head contains it, else the release side of
+ * its merge commit, else the release commit (`chore(release): <version>`, a squash or rebase landing), else the merge
+ * base. Null when the tag is missing or shares no history with head. Read-only.
+ */
+export async function releasePointOf(repoPath: string, tag: string, head: string): Promise<string | null> {
+  const c = await revParse(repoPath, `refs/tags/${tag}`);
+  if (!c) return null;
+  if (await isAncestor(repoPath, c, head)) return c;
+  for (const parent of await laterParents(repoPath, c))
+    if (await isAncestor(repoPath, parent, head)) return parent;
+  const rel = (
+    await git(repoPath, [
+      'log',
+      '-1',
+      '--format=%H',
+      `--grep=^chore(release): ${escapeRe(tag.slice(1))}$`,
+      head,
+    ])
+  ).stdout.trim();
+  if (rel) return rel;
+  const mb = await git(repoPath, ['merge-base', c, head]);
+  return mb.exitCode === 0 && mb.stdout.trim() ? mb.stdout.trim() : null;
+}
+
 /** The text of `path` at `sha`, or null when it is absent or larger than `max` bytes. */
 async function fileAt(repoPath: string, sha: string, path: string, max: number): Promise<string | null> {
   const size = await git(repoPath, ['cat-file', '-s', `${sha}:${path}`]);
   if (size.exitCode !== 0) return null;
   if (Number(size.stdout.trim()) > max) return null;
-  const r = await git(repoPath, ['show', `${sha}:${path}`]);
+  // byte-exact: the release commit writes this text back, so its final newline (LF or CRLF) must survive
+  const r = await git(repoPath, ['show', `${sha}:${path}`], { keepFinalNewline: true });
   return r.exitCode === 0 ? r.stdout : null;
 }
 
 /**
  * The paths changed since `lastTag` (every tracked file when there is no tag) and, per rule, how many of them it
- * covers plus the version file at `sha` and at the tag. Read-only; shared by the release proposal and the release commit.
+ * covers plus the version file at `sha` and at the tag. The diff starts at the tag's release point on `sha` (`from`,
+ * worked out here when not given), so a commit that is only on main never shows up. Read-only; shared by the release
+ * proposal and the release commit.
  */
 export async function componentFactsAt(
   repoPath: string,
   rules: readonly ComponentRule[],
   lastTag: string | null,
   sha: string,
+  from?: string,
 ): Promise<{ paths: string[]; components: ComponentFacts[] }> {
+  const start = lastTag ? (from ?? (await releasePointOf(repoPath, lastTag, sha)) ?? lastTag) : null;
   const paths = (
-    lastTag
-      ? (await git(repoPath, ['diff', '--name-only', '-z', lastTag, sha])).stdout
+    start
+      ? (await git(repoPath, ['diff', '--name-only', '-z', start, sha])).stdout
       : (await git(repoPath, ['ls-tree', '-r', '--name-only', '-z', sha])).stdout
   )
     .split('\0')
@@ -69,35 +118,69 @@ export async function componentFactsAt(
   return { paths, components };
 }
 
+/** The last release: the tag, the commit it points to and its release point on head (where the next range starts). */
+export interface LastReleaseTag {
+  name: string;
+  sha: string;
+  from: string;
+}
+
 /**
- * Every release tag (`vX.Y.Z`) of the clone, newest first, and the newest one merged into `headSha`. One rule for the
- * release facts and for Release prep (docs and videos).
+ * Every release tag (`vX.Y.Z`) of the clone, newest first, and the last release of `headSha`: the newest tag merged
+ * into head or, when the main branch (`mainSha`) is not head, the newest tag on main that has a release point on head
+ * (the tag sits on the merge commit on main that was not merged back) or whose merge commit has its release side on
+ * head. One rule for the release facts and for Release prep (docs and videos).
  */
 export async function releaseTagsAt(
   repoPath: string,
   headSha: string,
+  mainSha?: string | null,
 ): Promise<{
   all: string[];
   newestFirst: (xs: string[]) => string[];
-  last: { name: string; sha: string } | null;
+  last: LastReleaseTag | null;
 }> {
   const all = nonEmpty((await git(repoPath, ['tag', '--list', 'v*'])).stdout).filter((t) =>
     RELEASE_TAG_RE.test(t),
   );
   const newestFirst = (xs: string[]) => [...xs].sort((x, y) => compareSemver(y.slice(1), x.slice(1)) ?? 0);
-  const merged = new Set(
-    nonEmpty((await git(repoPath, ['tag', '--merged', headSha, '--list', 'v*'])).stdout),
-  );
-  const lastName = newestFirst(all.filter((t) => merged.has(t)))[0] ?? null;
-  const lastSha = lastName ? await revParse(repoPath, `refs/tags/${lastName}`) : null;
-  return { all, newestFirst, last: lastName && lastSha ? { name: lastName, sha: lastSha } : null };
+  const mergedInto = async (sha: string) =>
+    new Set(nonEmpty((await git(repoPath, ['tag', '--merged', sha, '--list', 'v*'])).stdout));
+  const mergedHead = await mergedInto(headSha);
+  const separateMain = !!mainSha && mainSha !== headSha;
+  const mergedMain = separateMain ? await mergedInto(mainSha) : new Set<string>();
+  let checked = 0;
+  for (const name of newestFirst(all)) {
+    if (mergedHead.has(name)) {
+      const sha = await revParse(repoPath, `refs/tags/${name}`);
+      // the same answer as before: the newest tag merged into head, even when it cannot be peeled
+      return { all, newestFirst, last: sha ? { name, sha, from: sha } : null };
+    }
+    if (!separateMain) continue;
+    if (mergedMain.has(name)) {
+      const from = await releasePointOf(repoPath, name, headSha);
+      const sha = from ? await revParse(repoPath, `refs/tags/${name}`) : null;
+      if (from && sha) return { all, newestFirst, last: { name, sha, from } };
+      continue;
+    }
+    // the release side of the tagged merge commit is on head (main could not be read); capped, see above
+    if (checked >= MERGE_PARENT_TAGS_MAX) continue;
+    checked++;
+    const sha = await revParse(repoPath, `refs/tags/${name}`);
+    if (!sha) continue;
+    for (const parent of await laterParents(repoPath, sha))
+      if (await isAncestor(repoPath, parent, headSha))
+        return { all, newestFirst, last: { name, sha, from: parent } };
+  }
+  return { all, newestFirst, last: null };
 }
 
-/** The newest release tag merged into `headSha`, or null. */
+/** The last release of `headSha` (see `releaseTagsAt`), or null. */
 export const lastReleaseTagAt = async (
   repoPath: string,
   headSha: string,
-): Promise<{ name: string; sha: string } | null> => (await releaseTagsAt(repoPath, headSha)).last;
+  mainSha?: string | null,
+): Promise<LastReleaseTag | null> => (await releaseTagsAt(repoPath, headSha, mainSha)).last;
 
 /**
  * `repo.release_facts`: what the release proposal needs from the repository. Read-only: fetches the main branch, the
@@ -132,13 +215,15 @@ export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoRe
   if (!headSha) return fail(`the working branch '${head}' does not exist yet`, base);
 
   const ahead = Number(
-    (await git(repoPath, ['rev-list', '--count', `${baseSha}..${headSha}`])).stdout.trim() || '0',
+    // merge commits do not count: a lone merge of main back into the working branch is nothing to release
+    (await git(repoPath, ['rev-list', '--count', '--no-merges', `${baseSha}..${headSha}`])).stdout.trim() ||
+      '0',
   );
 
-  const { all, newestFirst, last: lastTag } = await releaseTagsAt(repoPath, headSha);
-  const lastName = lastTag?.name ?? null;
+  const { all, newestFirst, last } = await releaseTagsAt(repoPath, headSha, baseSha);
+  const lastName = last?.name ?? null;
 
-  const range = lastName ? `${lastName}..${headSha}` : headSha;
+  const range = last ? `${last.from}..${headSha}` : headSha;
   const log = await git(repoPath, [
     'log',
     '--no-merges',
@@ -160,7 +245,7 @@ export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoRe
     };
   });
 
-  const { paths, components } = await componentFactsAt(repoPath, p.components, lastName, headSha);
+  const { paths, components } = await componentFactsAt(repoPath, p.components, lastName, headSha, last?.from);
 
   return {
     ok: true,
@@ -168,14 +253,138 @@ export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoRe
     headSha,
     baseSha,
     ahead,
-    lastTag,
+    lastTag: last ? { name: last.name, sha: last.sha } : null,
     existingTags: newestFirst(all).slice(0, TAGS_MAX),
     commits,
     commitsTruncated: rows.length > COMMITS_MAX,
     changedTotal: paths.length,
     components,
     changelog: await fileAt(repoPath, headSha, 'CHANGELOG.md', CHANGELOG_MAX),
+    ...(await submodulesField(repoPath, headSha, input)),
   };
+}
+
+/** `{ submodules }` only when `.gitmodules` exists at `headSha`, so facts of a repository without submodules stay as they were. */
+async function submodulesField(
+  repoPath: string,
+  headSha: string,
+  input: ReleaseFactsInput,
+): Promise<{ submodules?: ReleaseSubmoduleFacts[] }> {
+  if ((await git(repoPath, ['cat-file', '-e', `${headSha}:.gitmodules`])).exitCode !== 0) return {};
+  return { submodules: await submodulePointersAt(repoPath, headSha, input) };
+}
+
+/**
+ * Every submodule declared at `headSha` with its pinned commit, compared with the latest release tag of the project
+ * repository it points to (matched by normalized url against `payload.projectRepos`). The pointed repository's tags are
+ * read from the runner's own registered clone of it, under that clone's lock with its origin's auth; the superproject
+ * is only read. Never throws: anything that cannot be resolved is `unknown` with the reason.
+ */
+export async function submodulePointersAt(
+  repoPath: string,
+  headSha: string,
+  input: ReleaseFactsInput,
+): Promise<ReleaseSubmoduleFacts[]> {
+  const p = input.payload;
+  const origin = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
+  const declared = (await readSubmodules(repoPath, origin, { at: headSha })).slice(0, SUBMODULES_MAX);
+  const out: ReleaseSubmoduleFacts[] = [];
+  for (const sub of declared) {
+    if (!isSafeSubmodulePath(sub.path)) continue;
+    const entry = (await git(repoPath, ['ls-tree', '-z', headSha, '--', sub.path])).stdout;
+    const pinned = /^160000 commit ([0-9a-f]{40})\t/.exec(entry)?.[1];
+    if (!pinned) continue;
+    const base = { path: sub.path.slice(0, 500), url: sub.normalized.slice(0, 500), pinned };
+    if (!p.projectRepos) {
+      out.push({ ...base, state: 'not_checked', reason: "not compared with the project's repositories" });
+      continue;
+    }
+    const repo = p.projectRepos.find(
+      (r) => r.remoteUrlNormalized === sub.normalized && r.repoId !== p.repoId,
+    );
+    if (!repo) {
+      out.push({ ...base, state: 'not_checked', reason: 'points outside this project' });
+      continue;
+    }
+    const pointed = { ...base, repoId: repo.repoId, repoName: repo.name };
+    try {
+      const local = await input.findRepo?.(repo.remoteUrlNormalized).catch(() => undefined);
+      if (!local) {
+        out.push({ ...pointed, state: 'unknown', reason: `no clone of ${repo.name} on this workstation` });
+        continue;
+      }
+      out.push(await classifyPointer(local.localPath, pointed, repo, input.auth));
+    } catch (err) {
+      const why = redactGitError(err instanceof Error ? err.message : String(err));
+      out.push({
+        ...pointed,
+        state: 'unknown',
+        reason: `could not check ${repo.name}: ${why}`.slice(0, 300),
+      });
+    }
+  }
+  return out;
+}
+
+const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '') ?? '';
+
+/** Compares the pin with the newest release tag of the pointed repository's clone. */
+async function classifyPointer(
+  clone: string,
+  pointed: Omit<ReleaseSubmoduleFacts, 'state'>,
+  repo: ReleaseProjectRepo,
+  auth: GitAuth | undefined,
+): Promise<ReleaseSubmoduleFacts> {
+  const { pinned } = pointed;
+  const unknown = (reason: string): ReleaseSubmoduleFacts => ({
+    ...pointed,
+    state: 'unknown',
+    reason: reason.slice(0, 300),
+  });
+  return withRepoLock(clone, async () => {
+    const origin = (await git(clone, ['remote', 'get-url', 'origin'])).stdout.trim();
+    const a = auth && origin ? await auth(origin) : { args: [], env: {} };
+    const opts = { env: a.env, timeoutMs: 300_000 };
+    const tags = await git(
+      clone,
+      [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
+      opts,
+    );
+    if (tags.exitCode !== 0)
+      return unknown(
+        `could not fetch the tags of ${repo.name}: ${redactGitError(firstLine(tags.stderr || tags.stdout) || `exit code ${tags.exitCode}`)}`,
+      );
+    const has = async () => (await git(clone, ['cat-file', '-e', `${pinned}^{commit}`])).exitCode === 0;
+    if (!(await has())) {
+      await git(clone, [...a.args, 'fetch', '--no-recurse-submodules', 'origin'], opts);
+      if (!(await has()))
+        await git(clone, [...a.args, 'fetch', '--no-recurse-submodules', 'origin', pinned], opts);
+      if (!(await has())) return unknown(`pinned commit ${pinned.slice(0, 7)} is not in ${repo.name}`);
+    }
+    const { all, newestFirst, last } = await releaseTagsAt(clone, pinned);
+    const latest = newestFirst(all)[0];
+    if (!latest) return { ...pointed, state: 'not_checked', reason: `${repo.name} has no release tags` };
+    const latestSha = await revParse(clone, `refs/tags/${latest}`);
+    if (!latestSha) return unknown(`could not read the tag ${latest} of ${repo.name}`);
+    const known = {
+      ...pointed,
+      latestTag: { name: latest, sha: latestSha },
+      containsTag: last?.name ?? null,
+    };
+    if (latestSha === pinned) return { ...known, state: 'pinned' };
+    const anc = await git(clone, ['merge-base', '--is-ancestor', latestSha, pinned]);
+    if (anc.exitCode === 0) return { ...known, state: 'not_on_release_tag' };
+    if (anc.exitCode === 1) return { ...known, state: 'behind' };
+    return {
+      ...known,
+      state: 'unknown',
+      reason:
+        `could not compare with ${latest} of ${repo.name}: ${redactGitError(firstLine(anc.stderr) || `exit code ${anc.exitCode}`)}`.slice(
+          0,
+          300,
+        ),
+    };
+  });
 }
 
 function fail(error: string, base?: string): RepoReleaseFactsResult {

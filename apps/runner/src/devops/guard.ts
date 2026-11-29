@@ -1,16 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { type DevopsAuditEntry, normalizeRemoteUrl } from '@aom/shared';
+import { CARD_BRANCH_PREFIXES, type DevopsAuditEntry, normalizeRemoteUrl } from '@aom/shared';
 import { redactSecrets } from '../redact.ts';
+import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
 /**
  * Guardrails of the DevOps engineer (the one agent that runs outside the OS sandbox, as the user). Enforced by a Claude
  * Code PreToolUse hook on every Bash command (`aom devops-guard`, wired in claude-policy.ts):
  *
  * - always refused: deleting outside the worktrees and the runner's data folders, disk and partition tools, user, sudo
- *   and password changes (privileged work goes through `aom sudo`), force-pushing a protected branch, dropping a database;
+ *   and password changes (nothing on the runner runs as root since 1.10.0), force-pushing a protected branch, dropping a database;
  * - refused unless the manager approved that exact command: anything that leaves this workstation (ssh, scp, rsync to a
  *   remote, docker against another host, kubectl, cloud CLIs): the message says to ask with `aom devops-approval`;
  * - every command, allowed or refused, is appended to an audit log on the workstation and reported to the server.
@@ -48,6 +49,71 @@ export interface GuardConfig {
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment (the bot's on a card request for an app repository). */
   identityEmail?: string;
+  /**
+   * uat-runner-fixes-3 finding 2: the card worktrees folder (`<runner root>/worktrees`). The DevOps engineer never writes
+   * or commits there and never moves a card branch, whatever a request, a prompt or an approval says: a command that runs
+   * in a card worktree or names a path in it is refused unless it only reads (`card_worktree`). The runner also checks
+   * the card worktrees after the shift and reverts what changed (devops/card-fence.ts); this is the early refusal.
+   */
+  cardWorktreesRoot?: string;
+  /**
+   * T4: installs in this session run with scripts off (devops/install-env.ts). Yarn 1, Bun and Composer have no safe
+   * environment switch, so their install commands need the script-free flag (`install_scripts`).
+   */
+  installScriptsOff?: boolean;
+  /**
+   * T2: the local authority's folder (`~/.config/aom-runner`). Nothing may be read from, written to or run in it, and the
+   * runner's own CLI runs only its read-only verbs (`policyFence`). An approval never lifts this.
+   */
+  policyRoot?: string;
+  /**
+   * runner-authority-fixes T10: the workstation's DevOps access switches, already narrowed by the local policy. Set for
+   * DevOps shifts and chats (a chat without `devopsAccess` from the server gets every switch off). Absent (release prep,
+   * old configuration): the switches are not enforced here.
+   */
+  access?: { allowInstall: boolean; allowDocker: boolean; allowedPaths: string[] };
+  /**
+   * gate-fixes-1 F3 (outer box): Docker is opened only by the switch, never by the approval of a command. The socket is the
+   * authority (with it, any script reaches the whole proxied API), so `docker_off` is not lifted by `approvedCommands`.
+   */
+  dockerSwitchOnly?: boolean;
+  /**
+   * gate-fixes-1 F3: Docker cannot be reached in this session at all (no daemon, or off on this computer), with the reason.
+   * Docker commands are refused as `docker_unavailable`, which no switch and no approval opens (no website ask follows).
+   */
+  dockerUnavailable?: string;
+  /**
+   * T10 `paths`: where this session may write without the paths switch (scratch, the agent's tmp and home, the OS temp
+   * folders; with installs on also the toolchain detection roots). `access.allowedPaths` are added to these.
+   */
+  writeRoots?: string[];
+  /**
+   * gate-fixes-3 (c, S3): an approved outside run with the local "download tools" tick. `roots`: the Guildwise tool folder
+   * (every spelling); `dirs`: its `devops` folder, where new `<tool>/<version>` folders may be written; `pinned`: the DevOps
+   * subroots already pinned (read-only). Any other write in `roots` is `toolchain_fixed`, which no switch and no approval
+   * opens. Absent: the tool folder is like any other path (the paths switch).
+   */
+  toolchainWrite?: { roots: string[]; dirs: string[]; pinned: string[] };
+  /**
+   * gate-fixes-5 (F1), the outer box only: writes outside the box's own folders reach the real disk only through a grant
+   * folder the runner binds (Allow once: re-derived from the approved command; Always: an opened `allowedPaths` entry,
+   * already in `writeRoots`). `roots`: the ceiling roots of this computer (every spelling); `unavailable`: why no folder
+   * can be opened here at all (macOS); `boxHome`: where `~` points inside the box; `deny`: extra absolute folders that are
+   * never granted (the node prefix, the runner's install). With it, `~`/`$HOME` write targets are refused as `path_spelling`,
+   * and a grant folder that cannot be opened is refused by a rule no click lifts (`path_denied`, `path_unavailable`,
+   * `path_beyond_limit`), never asked for.
+   */
+  pathGrant?: {
+    roots: string[];
+    unavailable?: string;
+    boxHome?: string;
+    deny?: string[];
+    /**
+     * gate-fixes-6: the folders the box opened read-write for this shift (once and Always, every spelling). They are
+     * also in `writeRoots`; here they name the writable folder in refusals and fence `.git` inside them.
+     */
+    granted?: string[];
+  };
 }
 
 /** Lookups the classifier needs from the machine, injected so `classifyCommand` stays pure. */
@@ -64,6 +130,10 @@ export interface GuardVerdict {
   rule: string;
   /** For the agent, on a refusal. */
   reason?: string;
+  /** T10 `paths`: the path the refused command writes (the runner offers its folder for "Always allow"). */
+  target?: string;
+  /** gate-fixes-5: the target is a folder the command creates (`mkdir`): its grant folder is the target itself. */
+  targetIsDir?: boolean;
 }
 
 /** The runner's data folders a DevOps command may delete in (relative to the runner root). */
@@ -377,14 +447,43 @@ const normWs = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const baseName = (w: string): string => w.slice(w.lastIndexOf('/') + 1);
 const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
 
+/** What a refused root step says since 1.10.0 (no `aom sudo`, no sudo grant). */
+const OWNER_TEXT = 'this runner has no root (1.10.0): tell the machine owner the exact command to run';
+
 interface Ctx {
   cfg: GuardConfig;
   cwd: string;
-  /** Inside `aom sudo -- <cmd>`: the user/sudo rule does not apply (that is how privileged work is done). */
-  viaAomSudo: boolean;
   usedApproval: boolean;
   deps: GuardDeps;
+  /** T10 (R3-B2): the whole line was approved: only the rules in APPROVAL_LIFTS are lifted. */
+  lift?: boolean;
+  /** gate-fixes-5 (B1): the working folder came from a `cd ~...` (outer box): a relative write target is `path_spelling`. */
+  tildeCwd?: boolean;
+  /** gate-fixes-5 Rework 2: the working folder is unknown but cannot be the box home (`cd "$(mktemp -d)"`): relative writes are not judged. */
+  unknownCwd?: boolean;
+  /** gate-fixes-5 Rework 2: shell variables set in this line whose value may point into the box home (`D=~/x`). */
+  homeVars?: Set<string>;
 }
+
+/**
+ * runner-authority-fixes T10 (R3-B2): the only guard rules a manager's approval of an exact command lifts. Never the card
+ * worktrees, the policy fence, secrets, the delete floor, protected or frozen branches, app repositories or user admin.
+ */
+export const APPROVAL_LIFTS: ReadonlySet<string> = new Set([
+  'off_workstation',
+  'install_off',
+  'docker_off',
+  'paths',
+]);
+
+/** T10: the guard rule of each switch, and the `aom devops-approval --switch` word. */
+export const SWITCH_OF_RULE: Readonly<
+  Record<string, { word: 'install' | 'docker' | 'paths'; label: string }>
+> = {
+  install_off: { word: 'install', label: 'installs are off' },
+  docker_off: { word: 'docker', label: 'Docker is off' },
+  paths: { word: 'paths', label: 'writing outside the allowed folders is off' },
+};
 
 const inside = (child: string, parent: string): boolean => {
   const r = relative(parent, child);
@@ -430,12 +529,528 @@ const ok = (rule = 'ok'): GuardVerdict => ({ decision: 'allowed', rule });
 const ASK =
   'Ask for approval with `aom devops-approval --action "<what>" --reason "<why>" --command "<the exact command>"`; the shift then ends and resumes after the manager approves, with that command allowed.';
 
-function offWorkstation(c: Ctx, seg: Segment, what: string): GuardVerdict {
+/** The segment itself was approved (or the whole line, `c.lift`): a lift-able rule lets it pass. */
+function approvedHere(c: Ctx, seg: Segment): boolean {
   const norm = normWs(seg.raw);
-  if (c.cfg.approvedCommands.some((a) => normWs(a) === norm)) {
+  if (c.lift || c.cfg.approvedCommands.some((a) => normWs(a) === norm)) {
     c.usedApproval = true;
-    return ok('off_workstation_approved');
+    return true;
   }
+  return false;
+}
+
+/**
+ * T10 (D5): a switch the owner turned off refuses, and the refusal asks: in a shift with `aom devops-approval --switch`,
+ * which the runner checks against this refusal before the Desk item reads "installs are off on this computer".
+ */
+function switchRefusal(
+  c: Ctx,
+  seg: Segment,
+  rule: 'install_off' | 'docker_off' | 'paths',
+  what: string,
+  target?: string,
+  targetIsDir?: boolean,
+): GuardVerdict {
+  const sw = SWITCH_OF_RULE[rule] as { word: string; label: string };
+  const cmd = normWs(seg.raw).replace(/"/g, '\\"');
+  const ask =
+    c.cfg.kind === 'chat'
+      ? `In a chat, tell the owner the exact command (\`${normWs(seg.raw)}\`): they file it as a DevOps request to allow it once, or turn the switch on to always allow it.`
+      : `Ask with \`aom devops-approval --switch ${sw.word} --command "${cmd}" --action "<what>" --reason "<why>"\`; the owner allows it once or always.`;
+  return {
+    ...refuse(rule, `${what}: ${sw.label} on this computer. ${ask}`),
+    ...(target ? { target } : {}),
+    ...(target && targetIsDir ? { targetIsDir: true } : {}),
+  };
+}
+
+/**
+ * gate-fixes-1 F3: `docker_off` in the outer box. An approval of the single command cannot open Docker (the socket gives the
+ * whole proxied API), so the refusal asks for the switch: the owner turns Docker on for this workstation, once.
+ */
+function dockerSwitchRefusal(c: Ctx, seg: Segment, cmd: string): GuardVerdict {
+  const line = normWs(seg.raw).replace(/"/g, '\\"');
+  return refuse(
+    'docker_off',
+    `\`${cmd}\`: Docker is off on this computer for this workstation. Only the Docker switch opens it (an approval of one command cannot). Ask with \`aom devops-approval --switch docker --command "${line}" --action "<what>" --reason "<why>"\`; the owner turns Docker on for this workstation and the request continues with Docker through the runner's gatekeeper.`,
+  );
+}
+
+/** Package managers and installers (T10 `install_off`); `toolchain.add` is not one (the D2 pin gates it). */
+const SYSTEM_PMS = new Set([
+  'apt',
+  'apt-get',
+  'aptitude',
+  'dnf',
+  'yum',
+  'zypper',
+  'pacman',
+  'apk',
+  'snap',
+  'flatpak',
+  'port',
+]);
+const JS_PMS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cnpm']);
+function installVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): GuardVerdict | null {
+  const args = words.slice(1);
+  const sub = args.find((a) => !a.startsWith('-'));
+  let what: string | null = null;
+  if (SYSTEM_PMS.has(cmd) && sub && /^(install|reinstall|add|upgrade|dist-upgrade|refresh|update)$/.test(sub))
+    what = `\`${cmd} ${sub}\``;
+  else if (cmd === 'brew' && sub && /^(install|reinstall|upgrade|tap)$/.test(sub)) what = `\`brew ${sub}\``;
+  else if (/^(pip|pip3|pipx)$/.test(cmd) && sub && /^(install|inject|upgrade)$/.test(sub))
+    what = `\`${cmd} ${sub}\``;
+  else if (
+    /^python3?$/.test(cmd) &&
+    args[0] === '-m' &&
+    /^pip/.test(args[1] ?? '') &&
+    args.includes('install')
+  )
+    what = '`python -m pip install`';
+  else if (
+    cmd === 'uv' &&
+    (args.slice(0, 2).join(' ') === 'tool install' || args.slice(0, 2).join(' ') === 'pip install')
+  )
+    what = `\`uv ${args.slice(0, 2).join(' ')}\``;
+  else if (
+    JS_PMS.has(cmd) &&
+    (sub === undefined ? cmd === 'yarn' : /^(add|a|install|i|in|ci|global|upgrade|up|update)$/.test(sub))
+  )
+    what = `\`${cmd} ${sub ?? 'install'}\``;
+  else if (JS_PMS.has(cmd) && args.some((a) => a === '-g' || a === '--global')) what = `\`${cmd} --global\``;
+  else if (
+    /^(cargo|go|gem|dotnet)$/.test(cmd) &&
+    (sub === 'install' || (cmd === 'dotnet' && args.slice(0, 2).join(' ') === 'tool install'))
+  )
+    what = `\`${cmd} install\``;
+  if (!what) return null;
+  return approvedHere(c, seg) ? ok('install_approved') : switchRefusal(c, seg, 'install_off', what);
+}
+
+/** Commands that write the path(s) they name (T10 `paths`): which arguments are targets. */
+const WRITE_LAST = new Set(['cp', 'mv', 'ln', 'install', 'rsync']);
+const WRITE_ALL = new Set(['tee', 'touch', 'mkdir', 'truncate']);
+
+/** T10: may this session write `abs` without the paths switch (its own folders, plus allowed paths that are safe)? */
+function writable(abs: string, c: Ctx): boolean {
+  const roots = [
+    ...(c.cfg.writeRoots ?? []),
+    // gate-fixes-5: in the outer box an Always folder counts only once the runner opened it (it is then in `writeRoots`)
+    ...(c.cfg.pathGrant ? [] : (c.cfg.access?.allowedPaths ?? [])).filter(
+      (p) =>
+        isAbsolute(p) &&
+        alwaysPathRefusal(p, {
+          home: c.cfg.home,
+          policyRoot: c.cfg.policyRoot,
+          worktrees: c.cfg.cardWorktreesRoot,
+          runnerRoot: c.cfg.cardWorktreesRoot ? dirname(resolve(c.cfg.cardWorktreesRoot)) : undefined,
+        }) === null,
+    ),
+  ];
+  if (
+    abs === '/dev/null' ||
+    abs.startsWith('/dev/fd/') ||
+    abs === '/dev/stdout' ||
+    abs === '/dev/stderr' ||
+    abs === '/dev/tty'
+  )
+    return true;
+  return roots.some((r) => abs === resolve(r) || inside(abs, resolve(r)));
+}
+
+function pathsVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): GuardVerdict | null {
+  const isDir = cmd === 'mkdir';
+  for (const t of segmentWriteTargets(cmd, words, seg)) {
+    const pg = c.cfg.pathGrant;
+    // gate-fixes-5 (B1): FIRST, whatever else holds: in the box `~` is the private box home, never the real one the guard
+    // resolves it to, so a `~` write would "succeed" into a folder that is wiped (a ghost)
+    if (pg && (mayBeHome(t, c.homeVars) || (c.tildeCwd && !t.startsWith('/')))) {
+      // after an unknown `cd`, or through a variable, the folder cannot be known: no guessed full path
+      const abs = TILDE_WORD.test(t) ? resolveArg(t, c.cwd, c.cfg.home) : null;
+      return refuse('path_spelling', pathSpellingReason(t, abs, pg.boxHome, c.cfg.home));
+    }
+    // Rework 2: after `cd "$(mktemp -d)"` (unknown, but never the box home) a relative write is not judged here
+    if (pg && c.unknownCwd && !t.startsWith('/')) continue;
+    const abs = resolveArg(t, c.cwd, c.cfg.home);
+    if (abs === null) continue;
+    const tc = toolchainVerdict(abs, t, c);
+    if (tc === 'ok') continue;
+    if (tc) return tc;
+    if (writable(abs, c)) {
+      // gate-fixes-6: a git folder that appeared inside an opened grant folder is never written (its hooks and config
+      // would run in the owner's own git)
+      if (
+        pg?.granted?.some((g) => abs === resolve(g) || inside(abs, resolve(g))) &&
+        abs.split('/').includes('.git')
+      )
+        return refuse(
+          'path_denied',
+          `Writing ${abs}: a git folder (.git) inside a folder opened for writing is never written. Do not ask with \`aom devops-approval\` (no approval opens it); say the write was not done.${grantedNote(pg, false)}`,
+        );
+      continue;
+    }
+    if (pg) {
+      const refused = pathGrantVerdict(abs, isDir, c, pg);
+      if (refused) return refused;
+    }
+    if (approvedHere(c, seg)) return ok('paths_approved');
+    const v = switchRefusal(c, seg, 'paths', `Writing ${t}`, abs, isDir);
+    return pg ? { ...v, reason: `${v.reason}${grantedNote(pg, true)}` } : v;
+  }
+  return null;
+}
+
+/** The write targets the guard parses in one segment (redirections, cp/mv/ln/install/rsync, tee/touch/mkdir/truncate, sed -i, dd of=). */
+function segmentWriteTargets(cmd: string, words: string[], seg: Segment): string[] {
+  const targets: string[] = [...seg.redirects];
+  const args = words.slice(1).filter((a) => !a.startsWith('-'));
+  if (WRITE_LAST.has(cmd) && args.length >= 2) targets.push(args[args.length - 1] as string);
+  else if (WRITE_ALL.has(cmd)) targets.push(...args);
+  else if (cmd === 'sed' && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place')))
+    targets.push(...args.slice(1));
+  else if (cmd === 'dd') for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
+  return targets;
+}
+
+/**
+ * gate-fixes-6 (B1): the sentence every write refusal ends with when the box opened folders for this shift: which folders
+ * are writable, by full path. `outside`: the refused path is outside them.
+ */
+export function grantedNote(pg: GuardConfig['pathGrant'] | undefined, outside: boolean): string {
+  const list = [...new Set(pg?.granted ?? [])];
+  if (!list.length) return '';
+  return ` Writable for this shift: ${list.join(', ')}. Write inside it by its full path.${outside ? ' This path is outside it.' : ''}`;
+}
+
+/**
+ * gate-fixes-6 (S1): the write targets of a command line as the guard parses them (absolute paths), and whether some part
+ * writes where the guard cannot see (`opaque`: `curl -o`, `wget -O`, `tar -C`/`-x`, `unzip -d`, `cp -t`, an interpreter's
+ * `-c`/`-e`, `sh -c`, `eval`, or a target it cannot resolve). The runner tells the helper "the folder is writable" only
+ * when nothing is opaque and every target is inside it.
+ */
+export function writeTargetsOf(
+  command: string,
+  cfg: Pick<GuardConfig, 'home'>,
+  cwd: string,
+): { targets: string[]; opaque: boolean } {
+  const targets: string[] = [];
+  let opaque = false;
+  const walk = (line: string, depth: number) => {
+    if (depth > 4) {
+      opaque = true;
+      return;
+    }
+    for (const inner of substitutions(line)) walk(inner, depth + 1);
+    let here = cwd;
+    for (const seg of splitSegments(line)) {
+      const words = [...seg.words];
+      while (words.length && isAssign(words[0] as string)) words.shift();
+      let cmd = baseName(words[0] ?? '');
+      let n = 0;
+      while (WRAPPERS.has(cmd) && n++ < 6) {
+        words.shift();
+        while (
+          words.length &&
+          ((words[0] as string).startsWith('-') ||
+            isAssign(words[0] as string) ||
+            /^\d/.test(words[0] as string))
+        )
+          words.shift();
+        cmd = baseName(words[0] ?? '');
+      }
+      if (cmd === 'cd' || cmd === 'pushd') {
+        const next = words[1] !== undefined ? resolveArg(words[1], here, cfg.home) : null;
+        if (next === null) opaque = true;
+        else here = next;
+        continue;
+      }
+      const has = (re: RegExp) => words.slice(1).some((w) => re.test(w));
+      if (
+        (cmd === 'curl' && has(/^(-o|--output|-O|--remote-name|-[a-zA-Z]*o)(=.*)?$/)) ||
+        (cmd === 'wget' && !has(/^(-O-|--output-document=-)$/)) ||
+        (cmd === 'tar' && (has(/^(-C|--directory)/) || has(/^(-?[a-zA-Z]*x[a-zA-Z]*|--extract|--get)$/))) ||
+        cmd === 'unzip' ||
+        (['cp', 'mv', 'install', 'ln'].includes(cmd) && has(/^(-t|--target-directory)/)) ||
+        (/^(python[0-9.]*|node|perl|ruby|php)$/.test(cmd) && has(/^-[a-zA-Z]*[ce]$/)) ||
+        (SHELLS.has(cmd) && has(/^-[a-z]*c[a-z]*$/)) ||
+        cmd === 'eval'
+      )
+        opaque = true;
+      for (const t of segmentWriteTargets(cmd, words, seg)) {
+        const abs = resolveArg(t, here, cfg.home);
+        if (abs === null) opaque = true;
+        else if (!/^\/dev\/(null|stdout|stderr|tty|fd\/)/.test(abs)) targets.push(abs);
+      }
+    }
+  };
+  walk(command, 0);
+  return { targets: [...new Set(targets)], opaque };
+}
+
+/** gate-fixes-5: a write target spelled with the home folder (`~`, `~/x`, `$HOME/x`, `${HOME}/x`). */
+const TILDE_WORD = /^(~(?=\/|$)|\$HOME(?=\/|$)|\$\{HOME\}(?=\/|$))/;
+
+/**
+ * gate-fixes-5 Rework 2: may this word name a path in the box home: spelled with `~`/`$HOME`, or starting with a variable
+ * set in this line to such a value (`D=~/x; mkdir -p "$D"`).
+ */
+function mayBeHome(word: string, homeVars: ReadonlySet<string> | undefined): boolean {
+  if (TILDE_WORD.test(word)) return true;
+  const m = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(?=\/|$)/.exec(word);
+  return !!m && !!homeVars?.has(m[1] as string);
+}
+
+/** gate-fixes-5 (B1): the `path_spelling` message. */
+export function pathSpellingReason(
+  written: string,
+  abs: string | null,
+  boxHome: string | undefined,
+  realHome: string,
+): string {
+  if (!abs)
+    return `Writing ${written}: this may point into your private box home (after a bare \`cd\`, \`cd -\`, \`cd ~\` or \`popd\`, or through a variable that holds \`~\` or $HOME): that is ${boxHome ?? 'a folder of the box'}, not ${realHome}, and a write there is lost when the request ends. Write the full path from / instead (for example \`cd /full/path && ...\` or \`printf x > /full/path/file\`). Do not report such a write as done.`;
+  return `Writing ${written}: here \`~\` (and $HOME) is your private box home (${boxHome ?? 'a folder of the box'}), not ${realHome}: a write there is lost when the request ends. Write the full path instead: ${abs}. Do not report a write through \`~\` as done.`;
+}
+
+/** gate-fixes-5 (Decision 2): the folder a write needs opened: the target itself for `mkdir`, else the folder it is in. */
+export function grantFolder(target: string, isDir: boolean): string {
+  const t = resolve(target);
+  return isDir ? t : dirname(t);
+}
+
+/** gate-fixes-5: the guard's copy of the ceiling check (the runner's `grantPrecheck` decides; this one only refuses early). */
+function pathGrantVerdict(
+  abs: string,
+  isDir: boolean,
+  c: Ctx,
+  pg: NonNullable<GuardConfig['pathGrant']>,
+): GuardVerdict | null {
+  const g = grantFolder(abs, isDir);
+  const note = grantedNote(pg, true);
+  const deny = pathGrantRefusal(g, {
+    home: c.cfg.home,
+    policyRoot: c.cfg.policyRoot,
+    worktrees: c.cfg.cardWorktreesRoot,
+    runnerRoot: c.cfg.cardWorktreesRoot ? dirname(resolve(c.cfg.cardWorktreesRoot)) : undefined,
+    extraDeny: pg.deny,
+  });
+  const NO_ASK =
+    'Do not ask with `aom devops-approval` (no approval opens it). Finish what you can, and name the folder in `aom devops-done`';
+  if (deny)
+    return refuse(
+      'path_denied',
+      `Writing ${abs}: ${g} is never opened for writing on this computer (${deny}). ${NO_ASK}: say the write was not done.${note}`,
+    );
+  if (pg.unavailable)
+    return refuse(
+      'path_unavailable',
+      `Writing ${abs}: ${pg.unavailable}. ${NO_ASK}: say the write was not done.${note}`,
+    );
+  if (!pg.roots.some((r) => g === resolve(r) || inside(g, resolve(r))))
+    return {
+      ...refuse(
+        'path_beyond_limit',
+        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (The most DevOps may get), then the request can run again.${note}`,
+      ),
+      target: abs,
+      ...(isDir ? { targetIsDir: true } : {}),
+    };
+  return null;
+}
+
+/**
+ * gate-fixes-3 (S3): a write in the Guildwise tool folder of an outside run with `toolchainWrite`: 'ok' inside its `devops`
+ * folder but outside every pinned subroot, `toolchain_fixed` (a hard refusal, no switch) anywhere else in the tool folder;
+ * null when the path is not in the tool folder at all (the usual rules).
+ */
+function toolchainVerdict(abs: string, written: string, c: Ctx): GuardVerdict | 'ok' | null {
+  const tw = c.cfg.toolchainWrite;
+  if (!tw) return null;
+  const within = (p: string, r: string): boolean => p === resolve(r) || inside(p, resolve(r));
+  if (!tw.roots.some((r) => within(abs, r))) return null;
+  if (tw.dirs.some((d) => within(abs, d)) && !tw.pinned.some((p) => within(abs, p))) return 'ok';
+  return refuse('toolchain_fixed', toolchainFixedReason(written, tw.dirs[0]));
+}
+
+/** gate-fixes-3: the `toolchain_fixed` message (the guard's and the runner's own check of an approval ask). */
+export function toolchainFixedReason(written: string, devopsDir: string | undefined): string {
+  const dir = devopsDir ?? 'the DevOps tools folder';
+  return `Writing ${written}: the Guildwise tool folder is fixed outside ${dir}, and an approved tool version there is read-only. No approval opens it (do not ask with \`aom devops-approval\`): install into a new ${dir}/<tool>/<version> folder, then register it with \`aom toolchain add\`.`;
+}
+
+/**
+ * gate-fixes-3 (REVIEW S-2): a path in the Guildwise tool folder outside the writable DevOps folder (or in a pinned version)
+ * that a command NAMES anywhere, also where the guard does not parse a write target (`curl -o`, `tar -C`, `unzip -d`). The
+ * runner rejects an approval ask naming one: the box refuses the write and no click can open it. Null when none.
+ */
+export function toolchainFixedPath(
+  command: string,
+  cfg: Pick<GuardConfig, 'home' | 'toolchainWrite'>,
+): string | null {
+  const tw = cfg.toolchainWrite;
+  if (!tw) return null;
+  const within = (p: string, r: string): boolean => p === resolve(r) || inside(p, resolve(r));
+  const text = command
+    .replace(/(^|[\s='"(:])~(?=\/|$|[\s'"])/g, `$1${cfg.home}`)
+    .replace(/\$\{?HOME\}?(?=\/|$|[\s'"])/g, cfg.home);
+  for (const root of tw.roots) {
+    const r = resolve(root);
+    let at = text.indexOf(r);
+    while (at !== -1) {
+      const m = /^[^\s'"`;|&<>()]*/.exec(text.slice(at));
+      const p = resolve(m?.[0] ?? r);
+      if (within(p, r) && !(tw.dirs.some((d) => within(p, d)) && !tw.pinned.some((x) => within(p, x))))
+        return m?.[0] ?? r;
+      at = text.indexOf(r, at + 1);
+    }
+  }
+  return null;
+}
+
+/** The T10 switches for one segment (after the hard fences, before everything else): null when none applies. */
+function switchVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): GuardVerdict | null {
+  if (c.cfg.dockerUnavailable && DOCKER_LIKE.has(cmd))
+    return refuse(
+      'docker_unavailable',
+      `\`${cmd}\`: Docker cannot be used here: ${c.cfg.dockerUnavailable}. Do not ask for it with \`aom devops-approval\` (no approval opens it); finish what works without Docker and say in your report what needs it.`,
+    );
+  const access = c.cfg.access;
+  if (!access) return null;
+  if (!access.allowInstall) {
+    const v = installVerdict(cmd, words, c, seg);
+    if (v && v.decision === 'refused') return v;
+  }
+  if (!access.allowDocker && DOCKER_LIKE.has(cmd)) {
+    // gate-fixes-1 F3: in the outer box only the switch opens Docker (checked before any approval of the command)
+    if (c.cfg.dockerSwitchOnly) return dockerSwitchRefusal(c, seg, cmd);
+    return approvedHere(c, seg) ? null : switchRefusal(c, seg, 'docker_off', `\`${cmd}\``);
+  }
+  return pathsVerdict(cmd, words, c, seg);
+}
+
+/** Folders "Always allow" never adds (R4-S2 and the round 5 nit): they or their contents hold secrets or settings. */
+const SHELL_STARTUP = [
+  '.bashrc',
+  '.bash_profile',
+  '.bash_login',
+  '.bash_aliases',
+  '.bash_logout',
+  '.profile',
+  '.zshrc',
+  '.zprofile',
+  '.zshenv',
+  '.config/fish',
+];
+
+/**
+ * Why `dir` may not be added to the allowed paths for good (null: it may). Never the home folder itself or `/`, a parent of
+ * the runner's folder, the policy folder, the card worktrees, a credential store, a shell start-up file, or a folder that
+ * CONTAINS any of those (for example `~/.config`, which holds `.config/gh` and the policy folder).
+ */
+export function alwaysPathRefusal(
+  dir: string,
+  o: {
+    home: string;
+    policyRoot?: string | undefined;
+    worktrees?: string | undefined;
+    runnerRoot?: string | undefined;
+  },
+): string | null {
+  const d = resolve(dir);
+  const home = resolve(o.home);
+  if (d === '/' || d === home) return 'the home folder or / as a whole';
+  const sensitive = [
+    ...(o.runnerRoot ? [resolve(o.runnerRoot)] : []),
+    ...(o.policyRoot ? [resolve(o.policyRoot)] : []),
+    ...(o.worktrees ? [resolve(o.worktrees)] : []),
+    ...HOME_SECRET_ENTRIES.map((e) => join(home, e)),
+    ...SHELL_STARTUP.map((e) => join(home, e)),
+  ];
+  for (const p of sensitive) {
+    if (d === p || inside(d, p)) return `${p} holds secrets or settings`;
+    if (inside(p, d)) return `it contains ${p}`;
+  }
+  return null;
+}
+
+/**
+ * gate-fixes-5 (req 3, S7): folders under the home folder a write grant (Allow once or Always in the outer box) never opens,
+ * with everything inside them and every folder containing one: settings and code the host runs later. Kept OUT of
+ * `alwaysPathRefusal` (and so out of `checkFolder` and the ceiling check): gate-fixes-3's tool folder write grant lives in
+ * `.local/share`.
+ */
+export const PATH_GRANT_DENY_REL: readonly string[] = [
+  '.config',
+  '.gitconfig',
+  '.local/bin',
+  'bin',
+  '.local/lib',
+  '.local/share',
+  '.cargo/bin',
+  'go/bin',
+  '.nvm',
+  '.bun',
+  '.deno',
+  '.volta',
+  '.pyenv',
+  '.rbenv',
+];
+
+/** gate-fixes-5 (B2): a base's real location (a link resolved), else the path as given (resolved). */
+export function realBase(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/**
+ * gate-fixes-5: why `dir` may never be a write grant folder (null: it may), in both spellings of every base (as given and
+ * real): `alwaysPathRefusal`, then `PATH_GRANT_DENY_REL` under each home, then `extraDeny` (each entry, inside it, or
+ * containing it).
+ */
+export function pathGrantRefusal(
+  dir: string,
+  o: {
+    home: string;
+    accountHome?: string | undefined;
+    policyRoot?: string | undefined;
+    worktrees?: string | undefined;
+    runnerRoot?: string | undefined;
+    extraDeny?: readonly string[] | undefined;
+  },
+): string | null {
+  const both = (p: string | undefined): string[] => (p ? [...new Set([resolve(p), realBase(p)])] : []);
+  const dirs = both(dir);
+  const homes = [...new Set([...both(o.home), ...both(o.accountHome)])];
+  for (const d of dirs)
+    for (const home of homes)
+      for (const policyRoot of both(o.policyRoot).concat(o.policyRoot ? [] : ['']))
+        for (const worktrees of both(o.worktrees).concat(o.worktrees ? [] : ['']))
+          for (const runnerRoot of both(o.runnerRoot).concat(o.runnerRoot ? [] : [''])) {
+            const why = alwaysPathRefusal(d, {
+              home,
+              policyRoot: policyRoot || undefined,
+              worktrees: worktrees || undefined,
+              runnerRoot: runnerRoot || undefined,
+            });
+            if (why) return why;
+          }
+  const deny = [
+    ...homes.flatMap((h) => PATH_GRANT_DENY_REL.map((e) => join(h, e))),
+    ...(o.extraDeny ?? []).flatMap((p) => both(p)),
+  ];
+  for (const d of dirs)
+    for (const p of deny) {
+      if (d === p || inside(d, p)) return `${p} holds settings or programs this computer runs`;
+      if (inside(p, d)) return `it contains ${p}`;
+    }
+  return null;
+}
+
+function offWorkstation(c: Ctx, seg: Segment, what: string): GuardVerdict {
+  if (approvedHere(c, seg)) return ok('off_workstation_approved');
   return refuse(
     'off_workstation',
     `${what} leaves this workstation, which needs the manager's approval. ${c.cfg.kind === 'chat' ? 'In a chat, tell the owner what you need and file a DevOps request (`aom devops "<request>"`) so it can be approved on the desk.' : ASK}`,
@@ -499,7 +1114,7 @@ function appRepoGit(words: string[], c: Ctx): GuardVerdict | null {
       return appRepoRefusal(
         app.label,
         app.remote,
-        'commits here must be made as the app; ask for this as a card request (it runs as the app), or use `aom hygiene run`.',
+        'commits here must be made as the app; ask for this as a card request (it runs as the app); the daily tidy-up commits as the app by itself.',
       );
   }
   return null;
@@ -613,10 +1228,12 @@ function gitSubcommand(
   return { sub: words[i], args: words.slice(i + 1), dir };
 }
 
-const frozenRefusal = (b: string): GuardVerdict =>
+const frozenRefusal = (b: string, shiftKind?: GuardConfig['shiftKind']): GuardVerdict =>
   refuse(
     'frozen_branch',
-    `Branch "${b}" is the release branch of this release prep and may not be pushed, reset, moved, checked out or deleted here. Release prep never pushes: write your files and finish with \`aom prep done\`.`,
+    shiftKind === 'release_prep'
+      ? `Branch "${b}" is the release branch of this release prep and may not be pushed, reset, moved, checked out or deleted here. Release prep never pushes: write your files and finish with \`aom prep done\`.`
+      : `Branch "${b}" may not be pushed, reset, moved, checked out or deleted in this request. Resolve on your conflict/ branch in a scratch worktree and finish with \`aom devops-done --summary "Resolved: ..."\`: the runner then moves ${b} forward itself.`,
   );
 
 /** Commands that move the branch checked out in their directory. */
@@ -642,15 +1259,16 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
   };
 
   if (sub === 'push') {
-    if (flags.some((f) => f === '--all' || f === '--mirror' || f === '--prune')) return frozenRefusal(first);
+    if (flags.some((f) => f === '--all' || f === '--mirror' || f === '--prune'))
+      return frozenRefusal(first, c.cfg.shiftKind);
     const refspecs = positional.slice(1);
-    if (refspecs.length === 0) return frozenRefusal(first);
+    if (refspecs.length === 0) return frozenRefusal(first, c.cfg.shiftKind);
     for (const spec of refspecs) {
       const s = spec.replace(/^\+/, '');
       const dst = (s.includes(':') ? s.slice(s.lastIndexOf(':') + 1) : s).replace(/^refs\/heads\//, '');
-      if (dst === 'HEAD' || dst === '') return frozenRefusal(first);
+      if (dst === 'HEAD' || dst === '') return frozenRefusal(first, c.cfg.shiftKind);
       const h = hit(dst);
-      if (h) return frozenRefusal(h);
+      if (h) return frozenRefusal(h, c.cfg.shiftKind);
     }
     return null;
   }
@@ -661,14 +1279,14 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
     if (!changes) return null;
     for (const p of positional) {
       const h = hit(p);
-      if (h) return frozenRefusal(h);
+      if (h) return frozenRefusal(h, c.cfg.shiftKind);
     }
     return null;
   }
   if (sub === 'update-ref') {
     for (const a of args) {
       const h = hit(a);
-      if (h) return frozenRefusal(h);
+      if (h) return frozenRefusal(h, c.cfg.shiftKind);
     }
     return null;
   }
@@ -680,7 +1298,7 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
       if (/^(-b|-B|-c|-C|--orphan)$/.test(a)) {
         creating = true;
         const h = hit(beforeDd[i + 1] ?? '');
-        if (h) return frozenRefusal(h);
+        if (h) return frozenRefusal(h, c.cfg.shiftKind);
         i++;
       } else if (a === '--detach' || a === '-d') creating = true;
       else if (a.startsWith('-') && a !== '-') continue;
@@ -688,7 +1306,7 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
     }
     // `git checkout <branch> -- <paths>` only reads the branch
     const h = target === undefined ? null : hit(target);
-    if (h && !creating && !(sub === 'checkout' && dd !== -1)) return frozenRefusal(h);
+    if (h && !creating && !(sub === 'checkout' && dd !== -1)) return frozenRefusal(h, c.cfg.shiftKind);
     return null;
   }
   if (sub === 'worktree') {
@@ -696,11 +1314,11 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
     const named = beforeDd.findIndex((a) => a === '-b' || a === '-B');
     if (named !== -1) {
       const h = hit(beforeDd[named + 1] ?? '');
-      return h ? frozenRefusal(h) : null;
+      return h ? frozenRefusal(h, c.cfg.shiftKind) : null;
     }
     for (const p of positional.slice(1)) {
       const h = hit(p);
-      if (h) return frozenRefusal(h);
+      if (h) return frozenRefusal(h, c.cfg.shiftKind);
     }
     return null;
   }
@@ -716,8 +1334,266 @@ function frozenGit(words: string[], c: Ctx): GuardVerdict | null {
   // null (detached) must stay null: only a missing lookup counts as unknown
   const head = dir === null || !c.deps.headBranch ? 'unknown' : c.deps.headBranch(dir);
   if (head === null) return null;
-  if (head === 'unknown') return frozenRefusal(first);
-  return frozen.has(head) ? frozenRefusal(head) : null;
+  if (head === 'unknown') return frozenRefusal(first, c.cfg.shiftKind);
+  return frozen.has(head) ? frozenRefusal(head, c.cfg.shiftKind) : null;
+}
+
+const CARD_FENCE_TEXT =
+  'The DevOps engineer never writes, installs or commits in a card worktree and never moves a card branch, whoever asks and whatever was approved (the runner reverts it after the shift). A builder that needs a package asks the runner with `aom devops install <npm|pnpm|yarn|bun> ...` from its own shift; tell the requester that, and report.';
+
+/** Commands that only read: allowed in a card worktree (with their read-only flags; `find` without -delete/-exec). */
+const READ_ONLY_CMDS = new Set([
+  'ls',
+  'cat',
+  'head',
+  'tail',
+  'less',
+  'more',
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+  'find',
+  'wc',
+  'stat',
+  'file',
+  'du',
+  'tree',
+  'pwd',
+  'echo',
+  'printf',
+  'test',
+  '[',
+  'diff',
+  'cmp',
+  'sha256sum',
+  'sha1sum',
+  'md5sum',
+  'realpath',
+  'readlink',
+  'basename',
+  'dirname',
+  'jq',
+  'true',
+  'false',
+  'aom',
+  'which',
+  'type',
+  'command',
+]);
+/** git subcommands that only read. */
+const GIT_READ_ONLY = new Set([
+  'status',
+  'log',
+  'diff',
+  'show',
+  'rev-parse',
+  'rev-list',
+  'cat-file',
+  'ls-files',
+  'ls-tree',
+  'merge-base',
+  'describe',
+  'for-each-ref',
+  'show-ref',
+  'blame',
+  'shortlog',
+  'grep',
+  'reflog',
+  'symbolic-ref',
+  'name-rev',
+]);
+
+export const isCardBranch = (name: string): boolean => {
+  const n = name.replace(/^\+/, '').replace(/^refs\/heads\//, '');
+  return CARD_BRANCH_PREFIXES.some((p) => n.startsWith(p));
+};
+
+/**
+ * uat-runner-fixes-3 finding 2: refuses a DevOps command that writes in a card worktree or moves a card branch. The
+ * request text, a prompt or a manager's approval cannot change it (it is configuration of the runner, not of the agent).
+ */
+function cardFence(cmd: string, words: string[], seg: Segment, c: Ctx): GuardVerdict | null {
+  const root = c.cfg.cardWorktreesRoot;
+  if (!root) return null;
+  const r = resolve(root);
+  const inCard = (p: string | null): boolean => p !== null && (p === r || inside(p, r));
+  const refuseFence = (what: string) => refuse('card_worktree', `${what}. ${CARD_FENCE_TEXT}`);
+  for (const t of seg.redirects)
+    if (inCard(resolveArg(t, c.cwd, c.cfg.home))) return refuseFence(`Writing ${t} (a card worktree)`);
+  if (cmd === 'git') {
+    const { sub, args, dir } = gitSubcommand(words, c.cwd, c.cfg.home);
+    if (sub === undefined) return null;
+    const flags = args.filter((a) => a.startsWith('-'));
+    const positional = args.filter((a) => !a.startsWith('-'));
+    const head = dir === null ? 'unknown' : (c.deps.headBranch?.(dir) ?? 'unknown');
+    // T7: no exception for a conflict request any more; the runner moves the card branch after "Resolved:"
+    // a card branch named anywhere (the clone too): pushed, moved, deleted or re-pointed
+    if (
+      sub === 'push' &&
+      positional.slice(1).some((spec) => isCardBranch(spec.slice(spec.lastIndexOf(':') + 1)))
+    )
+      return refuseFence('Pushing a card branch');
+    if (sub === 'update-ref' && args.some(isCardBranch)) return refuseFence('Moving a card branch');
+    if (
+      sub === 'branch' &&
+      flags.some((f) => /^--(delete|force|move|copy)$/.test(f) || /^-[a-zA-Z]*[dDfmMcC][a-zA-Z]*$/.test(f)) &&
+      positional.some(isCardBranch)
+    )
+      return refuseFence('Changing a card branch');
+    if (GIT_READ_ONLY.has(sub)) return null;
+    if (
+      sub === 'branch' &&
+      flags.every((f) =>
+        /^-(a|r|v|vv|l|-list|-all|-remotes|-show-current|-contains|-merged|-no-merged)$/.test(f),
+      )
+    )
+      return null;
+    if (
+      sub === 'config' &&
+      flags.some((f) => f === '--get' || f === '--get-all' || f === '--list' || f === '-l')
+    )
+      return null;
+    if (sub === 'worktree') {
+      // listing and scratch worktrees OUTSIDE the card folder (the conflict brief's step 1) are fine
+      if (positional[0] === 'list' || positional[0] === 'prune') return null;
+      if (positional[0] === 'add' || positional[0] === 'remove') {
+        const named = new Set<string>();
+        for (let i = 0; i < args.length; i++)
+          if (/^-(b|B)$/.test(args[i] as string)) named.add(args[++i] as string);
+        const target = args.slice(1).find((a) => !a.startsWith('-') && !named.has(a));
+        const abs = target === undefined ? null : resolveArg(target, dir ?? c.cwd, c.cfg.home);
+        if (abs !== null && !inCard(abs)) return null;
+        return refuseFence('A worktree in the card worktrees folder');
+      }
+    }
+    if (inCard(dir) || isCardBranch(head === null || head === 'unknown' ? '' : head))
+      return refuseFence(`\`git ${sub}\` in a card worktree`);
+    return null;
+  }
+  if (READ_ONLY_CMDS.has(cmd)) {
+    if (cmd === 'find' && words.some((w) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(w)))
+      return words.slice(1).some((w) => inCard(resolveArg(w, c.cwd, c.cfg.home))) || inCard(c.cwd)
+        ? refuseFence('`find` that changes files in a card worktree')
+        : null;
+    return null;
+  }
+  if (inCard(c.cwd)) return refuseFence(`\`${cmd}\` in a card worktree`);
+  for (const w of words.slice(1)) {
+    const v = w.includes('=') && w.startsWith('-') ? w.slice(w.indexOf('=') + 1) : w;
+    if (!v.startsWith('-') && inCard(resolveArg(v, c.cwd, c.cfg.home)))
+      return refuseFence(`\`${cmd}\` on ${v} (a card worktree)`);
+  }
+  return null;
+}
+
+const INSTALL_SCRIPTS_TEXT =
+  'Install scripts are off in DevOps sessions on this workstation (a builder may have written them). Add the script-free flag';
+
+/** Bun subcommands that install, update or link packages (and so run lifecycle scripts unless `--ignore-scripts`). */
+const BUN_INSTALLING = new Set(['install', 'i', 'add', 'a', 'update', 'upgrade', 'remove', 'rm', 'link']);
+/** Yarn subcommands that install (a bare `yarn` installs too). */
+const YARN_INSTALLING = new Set(['install', 'add', 'upgrade', 'up', 'upgrade-interactive', 'import', 'link']);
+const COMPOSER_INSTALLING = new Set([
+  'install',
+  'update',
+  'upgrade',
+  'require',
+  'create-project',
+  'reinstall',
+]);
+
+/**
+ * T4 (S-A, S-B): while install scripts are off, the package managers without a safe environment switch must carry the
+ * script-free flag: Bun `--ignore-scripts` (and never `bun pm trust`, which runs dependency scripts on purpose), Yarn 1
+ * `--ignore-scripts` or Yarn 2+ `--mode=skip-build`, Composer `--no-scripts --no-plugins`. npm and pnpm are covered by
+ * the environment. Bundler and pip still run code (residual, stated in the design).
+ */
+function installScriptGuard(cmd: string, words: string[]): GuardVerdict | null {
+  const args = words.slice(1);
+  const sub = args.find((a) => !a.startsWith('-'));
+  if (cmd === 'bun') {
+    if (sub === 'pm' && args[args.indexOf('pm') + 1] === 'trust')
+      return refuse(
+        'install_scripts',
+        '`bun pm trust` runs dependency install scripts, which are off in DevOps sessions on this workstation.',
+      );
+    if (sub && BUN_INSTALLING.has(sub) && !args.includes('--ignore-scripts'))
+      return refuse('install_scripts', `${INSTALL_SCRIPTS_TEXT}: \`bun ${sub} --ignore-scripts ...\`.`);
+    return null;
+  }
+  if (cmd === 'yarn') {
+    const installing =
+      sub === undefined || YARN_INSTALLING.has(sub) || (sub === 'global' && args.includes('add'));
+    if (installing && !args.includes('--ignore-scripts') && !args.includes('--mode=skip-build'))
+      return refuse(
+        'install_scripts',
+        `${INSTALL_SCRIPTS_TEXT}: \`yarn ${sub ?? 'install'} --ignore-scripts\` (Yarn 1) or \`--mode=skip-build\` (Yarn 2+).`,
+      );
+    return null;
+  }
+  if (cmd === 'composer' || cmd === 'composer.phar') {
+    if (
+      sub &&
+      COMPOSER_INSTALLING.has(sub) &&
+      !(args.includes('--no-scripts') && args.includes('--no-plugins'))
+    )
+      return refuse(
+        'install_scripts',
+        `${INSTALL_SCRIPTS_TEXT}: \`composer ${sub} --no-scripts --no-plugins\`.`,
+      );
+  }
+  return null;
+}
+
+/** The runner CLI's verbs that only read (T2, S3): `policy` prints (`policy accept` is refused), the rest list. */
+const RUNNER_CLI_READ_ONLY = new Set([
+  'policy',
+  'pending',
+  'status',
+  'version',
+  'help',
+  '--version',
+  '--help',
+  '-h',
+  '-V',
+]);
+const RUNNER_CLIS = new Set(['guildwise-runner', 'aom-runner']);
+const POLICY_FENCE_TEXT =
+  "The local approval settings of this computer are the owner's alone: no agent reads, changes or approves them, whatever it is asked. Tell the requester the owner must do it on this computer.";
+
+/**
+ * T2: refuses a command that reads, writes or runs in the local authority's folder, or runs the runner CLI beyond its
+ * read-only verbs (`guildwise-runner approve`, `policy accept`, `devops grant`, `approvals pair`, ...). Direct commands
+ * only: a script the agent wrote is the recorded D1 leftover.
+ */
+function policyFence(cmd: string, words: string[], seg: Segment, c: Ctx): GuardVerdict | null {
+  const root = c.cfg.policyRoot;
+  if (RUNNER_CLIS.has(cmd)) {
+    const args = words.slice(1);
+    const verb = args[0];
+    const printOnly =
+      verb !== undefined && RUNNER_CLI_READ_ONLY.has(verb) && (verb !== 'policy' || args.length === 1);
+    if (!printOnly)
+      return refuse(
+        'policy_fence',
+        `\`${cmd} ${args.join(' ')}\` changes or approves local settings. ${POLICY_FENCE_TEXT}`,
+      );
+  }
+  if (!root) return null;
+  const r = resolve(root);
+  const inPolicy = (p: string | null): boolean => p !== null && (p === r || inside(p, r));
+  for (const t of seg.redirects)
+    if (inPolicy(resolveArg(t, c.cwd, c.cfg.home)))
+      return refuse('policy_fence', `Writing ${t} (the local approval settings). ${POLICY_FENCE_TEXT}`);
+  if (inPolicy(resolve(c.cwd)))
+    return refuse('policy_fence', `\`${cmd}\` in the local approval settings folder. ${POLICY_FENCE_TEXT}`);
+  for (const w of words.slice(1)) {
+    const v = w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
+    if (v && !v.startsWith('-') && inPolicy(resolveArg(v, c.cwd, c.cfg.home)))
+      return refuse('policy_fence', `\`${cmd}\` on ${v} (the local approval settings). ${POLICY_FENCE_TEXT}`);
+  }
+  return null;
 }
 
 /** The verdict for one simple command. */
@@ -727,11 +1603,8 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   for (const t of seg.redirects) {
     if (BLOCK_DEVICE.test(t))
       return refuse('disk_tools', `Writing to the block device ${t} is never allowed.`);
-    if (SYSTEM_FILES.test(t) && !c.viaAomSudo)
-      return refuse(
-        'user_admin',
-        `${t} holds accounts or sudo rules; change them through \`aom sudo -- <command>\`.`,
-      );
+    if (SYSTEM_FILES.test(t))
+      return refuse('user_admin', `${t} holds accounts or sudo rules; ${OWNER_TEXT}.`);
   }
   // variable assignments in front of the command (DOCKER_HOST=tcp://remote docker ps)
   while (words.length > 0 && isAssign(words[0] as string)) {
@@ -797,26 +1670,30 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
     cmd = baseName(words[0] as string);
   }
 
-  // privileged work goes through `aom sudo -- <command>`: the inner command is judged, the user rule is lifted
+  const policyFenced = policyFence(cmd, words, seg, c);
+  if (policyFenced) return policyFenced;
+  const fenced = cardFence(cmd, words, seg, c);
+  if (fenced) return fenced;
+  if (c.cfg.installScriptsOff) {
+    const scripts = installScriptGuard(cmd, words);
+    if (scripts) return scripts;
+  }
+  // T10: the owner's switches (installs, Docker, paths); a refusal asks
+  const switched = switchVerdict(cmd, words, c, seg);
+  if (switched && switched.decision === 'refused') return switched;
+
+  // `aom sudo` was removed in 1.10.0 (no standing root path): refused like raw sudo
   if (cmd === 'aom') {
-    if (words[1] === 'sudo') {
-      const inner = words.slice(2)[0] === '--' ? words.slice(3) : words.slice(2);
-      if (inner.length === 0) return ok('aom');
-      const v = judgeLine(inner.map(shellQuote).join(' '), { ...c, viaAomSudo: true });
-      return v.decision === 'allowed' && v.rule === 'ok' ? ok('aom_sudo') : v;
-    }
+    if (words[1] === 'sudo') return refuse('user_admin', `aom sudo was removed in 1.10.0; ${OWNER_TEXT}.`);
     return ok('aom');
   }
   if (PRIVILEGE_WRAPPERS.has(cmd))
     return refuse(
       'user_admin',
-      'sudo/su is not available in your shell. Run privileged commands as `aom sudo -- <command> [args]` (the runner supplies the password; the manager must have granted sudo).',
+      `sudo/su is not available in your shell; install stack tools in your own home, and for a system package ${OWNER_TEXT}.`,
     );
-  if (USER_TOOLS.has(cmd) && !c.viaAomSudo)
-    return refuse(
-      'user_admin',
-      `${cmd} changes users, groups or passwords on this machine; if it is part of the request, run it as \`aom sudo -- ${cmd} ...\`.`,
-    );
+  if (USER_TOOLS.has(cmd))
+    return refuse('user_admin', `${cmd} changes users, groups or passwords on this machine; ${OWNER_TEXT}.`);
   if (DISK_TOOLS.has(cmd) || /^mkfs(\.|$)/.test(cmd) || /^(mke2fs|mkntfs|mkdosfs)$/.test(cmd))
     return refuse(
       'disk_tools',
@@ -831,13 +1708,9 @@ function judgeSegment(seg: Segment, c: Ctx): GuardVerdict {
   }
   if (
     ['tee', 'sed', 'cp', 'mv', 'install', 'ln', 'truncate', 'rm'].includes(cmd) &&
-    !c.viaAomSudo &&
     words.slice(1).some((w) => SYSTEM_FILES.test(w))
   )
-    return refuse(
-      'user_admin',
-      'Accounts and sudo rules are not edited from this session; use `aom sudo -- <command>`.',
-    );
+    return refuse('user_admin', `Accounts and sudo rules are not edited from this session; ${OWNER_TEXT}.`);
 
   // dropping databases: any command that carries the statement or the tool
   if (
@@ -964,9 +1837,46 @@ function judgeLine(line: string, c: Ctx): GuardVerdict {
   }
   let verdict: GuardVerdict = ok();
   // `cd x && rm -rf y`: the following commands run where the `cd` went (unknown places count as outside)
-  const here: Ctx = { ...c };
+  const here: Ctx = { ...c, homeVars: new Set(c.homeVars ?? []) };
   for (const seg of splitSegments(line)) {
     const first = baseName(seg.words[0] ?? '');
+    // gate-fixes-5 Rework 2: `D=~/x` (also after export/local/declare/readonly): remember whether D may name the box home
+    if (c.cfg.pathGrant) {
+      const assigns = /^(export|local|declare|readonly|typeset)$/.test(first)
+        ? seg.words.slice(1)
+        : seg.words;
+      if (assigns.length && assigns.every((w) => isAssign(w) || /^-[a-zA-Z]+$/.test(w))) {
+        for (const w of assigns.filter((x) => isAssign(x))) {
+          const name = w.slice(0, w.indexOf('='));
+          const value = w.slice(w.indexOf('=') + 1);
+          if (mayBeHome(value, here.homeVars)) here.homeVars?.add(name);
+          else here.homeVars?.delete(name);
+        }
+      }
+    }
+    // gate-fixes-5 (B1, Rework 1): in the outer box a bare `cd`, `cd -`, `cd ~...`, `popd` or a target the guard cannot
+    // resolve leaves the shell somewhere the guard cannot know (the box home, an earlier folder): a relative write after
+    // it is `path_spelling` (write the full path), never judged against a guessed folder
+    if (c.cfg.pathGrant && (first === 'cd' || first === 'pushd' || first === 'popd')) {
+      const arg = seg.words.slice(1).find((w) => w !== '--' && !/^-[LPe@]+$/.test(w));
+      if (first === 'popd' || arg === undefined || arg === '-' || mayBeHome(arg, here.homeVars)) {
+        here.tildeCwd = true;
+        here.unknownCwd = false;
+        continue;
+      }
+      const abs = resolveArg(arg, here.cwd, c.cfg.home);
+      if (abs === null) {
+        // Rework 2: `cd "$(mktemp -d)"`, `cd "$DIR"`: unknown, but not the box home (unless already there)
+        if (!here.tildeCwd) here.unknownCwd = true;
+        continue;
+      }
+      here.cwd = abs;
+      if (arg.startsWith('/')) {
+        here.tildeCwd = false;
+        here.unknownCwd = false;
+      }
+      continue;
+    }
     if ((first === 'cd' || first === 'pushd') && seg.words[1] !== undefined) {
       here.cwd = resolveArg(seg.words[1], here.cwd, c.cfg.home) ?? '/nonexistent-unknown';
       continue;
@@ -989,16 +1899,34 @@ export function classifyCommand(
     const scan = scanVerdict(command, cfg, cwd);
     if (scan) return scan;
   }
-  // a whole-command approval matches however the line is built
-  const c: Ctx = { cfg, cwd, viaAomSudo: false, usedApproval: false, deps };
+  // T10 (R3-B2): `curl ... | sh` installs
+  if (
+    cfg.access &&
+    !cfg.access.allowInstall &&
+    /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(command)
+  ) {
+    const whole = normWs(command);
+    if (!cfg.approvedCommands.some((a) => normWs(a) === whole))
+      return switchRefusal(
+        { cfg, cwd, usedApproval: false, deps },
+        { words: [], raw: command, redirects: [] },
+        'install_off',
+        'Running a downloaded installer (`curl | sh`)',
+      );
+  }
+  // a whole-command approval matches however the line is built: the line is judged again with only the lift-able rules
+  // lifted, and passes only when nothing else refuses it
+  const c: Ctx = { cfg, cwd, usedApproval: false, deps };
   const whole = normWs(command);
   const v = judgeLine(command, c);
   if (
     v.decision === 'refused' &&
-    v.rule === 'off_workstation' &&
+    APPROVAL_LIFTS.has(v.rule) &&
     cfg.approvedCommands.some((a) => normWs(a) === whole)
-  )
-    return ok('off_workstation_approved');
+  ) {
+    const again = judgeLine(command, { cfg, cwd, usedApproval: false, deps, lift: true });
+    return again.decision === 'allowed' ? ok(`${v.rule}_approved`) : again;
+  }
   return v;
 }
 
@@ -1818,6 +2746,8 @@ export function auditEntry(
     decision: v.decision,
     rule: v.rule,
     command: redactCommand(command),
+    ...(v.target ? { target: v.target.slice(0, 4000) } : {}),
+    ...(v.target && v.targetIsDir ? { targetIsDir: true } : {}),
   };
 }
 

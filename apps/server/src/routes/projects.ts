@@ -7,6 +7,7 @@ import {
   DeleteProjectRequestSchema,
   FullSuiteRequestSchema,
   IdParamsSchema,
+  InitialCommitRequestSchema,
   MarkFindingRequestSchema,
   PatchProjectRequestSchema,
   PatchRepoRequestSchema,
@@ -41,6 +42,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg, requireOrgRole, requireUser } from '../auth/guards.ts';
 import { orgRoleOf } from '../auth/org-context.ts';
+import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject, projectRole } from '../authz/scope.ts';
 import { setArchitectSettings } from '../commands/architect.ts';
 import { setRepoComponentRules, setRepoReleaseName } from '../commands/component-rules.ts';
@@ -64,6 +66,7 @@ import { pauseProject, resumeProject } from '../commands/project-pause.ts';
 import {
   addRepo,
   archiveProject,
+  createInitialCommit,
   createProject,
   deleteProject,
   projectImpact,
@@ -493,6 +496,7 @@ export function projectRoutes(ctx: Ctx) {
       { schema: { params: IdParamsSchema, body: SetClaudeAccountRequestSchema } },
       async (req) => {
         const a = await requireOrg(ctx, req);
+        requireStepUp(ctx, a.session);
         await setClaudeAccount(ctx, a.session.user, { id: a.orgId, role: a.role }, req.params.id, req.body);
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },
@@ -504,6 +508,7 @@ export function projectRoutes(ctx: Ctx) {
       { schema: { params: ProviderAccountParamsSchema, body: SetProviderAccountRequestSchema } },
       async (req) => {
         const a = await requireOrg(ctx, req);
+        requireStepUp(ctx, a.session);
         await setProviderAccount(
           ctx,
           a.session.user,
@@ -727,6 +732,17 @@ export function projectRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await retryRepoClone(ctx, s.user, req.params.id, req.params.repoId);
         return getProjectDetail(ctx, s.user.id, req.params.id);
+      },
+    );
+
+    /** An empty repository: the first (empty) commit on its working branch, made by the workstation that reported it. */
+    app.post(
+      '/api/projects/:id/repos/:repoId/initial-commit',
+      { schema: { params: RepoParamsSchema, body: InitialCommitRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await createInitialCommit(ctx, s.user, req.params.id, req.params.repoId, req.body.workstationId);
+        return { queued: true };
       },
     );
 

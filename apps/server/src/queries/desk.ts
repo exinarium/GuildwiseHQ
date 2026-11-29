@@ -8,6 +8,7 @@ import {
   isPhaseDeskSubkind,
   isProjectMember,
   isProjectOwner,
+  localCommandOk,
   type OrgRole,
   type ProjectRole,
 } from '@aom/shared';
@@ -200,6 +201,47 @@ export function toDeskDto(
                     commit: typeof r.data.design.commit === 'string' ? r.data.design.commit : null,
                     summary: String(r.data.design.summary ?? ''),
                   },
+                }
+              : {}),
+            // easy-runner-setup: the copy-paste command of a step waiting on the workstation (checked by the grammar)
+            ...(r.subkind === 'workstation_local_step' &&
+            typeof r.data.command === 'string' &&
+            localCommandOk(r.data.command)
+              ? {
+                  command: r.data.command,
+                  ...(typeof r.data.stepKind === 'string' ? { stepKind: r.data.stepKind } : {}),
+                  // gate-fixes-5 (R7): the held item's local deny command (same grammar check) and the workstation
+                  ...(typeof r.data.denyCommand === 'string' && localCommandOk(r.data.denyCommand)
+                    ? { denyCommand: r.data.denyCommand }
+                    : {}),
+                  ...(typeof r.data.workstationName === 'string'
+                    ? { workstationName: r.data.workstationName.slice(0, 200) }
+                    : {}),
+                }
+              : {}),
+            // UAT 1.10.0 finding 3: a DevOps request waiting for a workstation switch (and the local Install command)
+            ...(r.subkind === 'devops' && typeof r.data.devopsSwitch === 'string'
+              ? {
+                  devopsSwitch: r.data.devopsSwitch,
+                  ...(typeof r.data.switchLabel === 'string' ? { switchLabel: r.data.switchLabel } : {}),
+                  ...(typeof r.data.workstationName === 'string'
+                    ? { workstationName: r.data.workstationName }
+                    : {}),
+                  // gate-fixes-3 (d): the data the "Allow once / Always allow" buttons need (the Desk showed only Approve)
+                  ...(typeof r.data.requestId === 'string' ? { requestId: r.data.requestId } : {}),
+                  // REVIEW S-1: never a cut command next to "Allow once" (it approves the whole stored one): a longer one
+                  // is left out, and the item keeps the plain Approve and the full text in its body
+                  ...(typeof r.data.exactCommand === 'string' && r.data.exactCommand.length <= 8000
+                    ? { exactCommand: r.data.exactCommand }
+                    : {}),
+                  ...(typeof r.data.allowOnce === 'boolean' ? { allowOnce: r.data.allowOnce } : {}),
+                  ...(typeof r.data.allowAlways === 'boolean' ? { allowAlways: r.data.allowAlways } : {}),
+                  ...(typeof r.data.alwaysPath === 'string'
+                    ? { alwaysPath: r.data.alwaysPath.slice(0, 4000) }
+                    : {}),
+                  ...(typeof r.data.command === 'string' && localCommandOk(r.data.command)
+                    ? { command: r.data.command, stepKind: 'devops.install' }
+                    : {}),
                 }
               : {}),
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'

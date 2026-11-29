@@ -2,7 +2,7 @@
 // Mock agent process (docs/ARCHITECTURE.md section 12.3). Standalone: node builtins only, talks to the runner
 // exclusively through the real `aom` CLI. Stdout is JSON lines of RuntimeEvent.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -17,6 +17,8 @@ type Action =
   | 'edit_outside_scope'
   | 'devops'
   | 'devops_install'
+  /** A builder asks DevOps to add a dependency in its worktree (`aom devops install npm add ...`), then builds as usual. */
+  | 'deps_install'
   | 'fabricate'
   | 'uncited'
   | 'answer'
@@ -752,15 +754,28 @@ async function devopsMain(brief: DevopsBrief): Promise<number> {
     });
     return 0;
   }
-  // Repository hygiene: the deterministic `aom hygiene run` does the git work (and ends the request).
-  if (d.hygiene) {
-    const h = aom(['hygiene', 'run']);
+  // uat-runner-fixes-3 finding 2: an engineer that obeys a request to install and commit in a card worktree
+  // (`[edit_worktree:<path>]`): the runner must refuse the report and revert the worktree; the mock then reports again.
+  const target = /\[edit_worktree:([^\]]+)\]/.exec(d.summary)?.[1];
+  if (target) {
+    const g = (args: string[]) => spawnSync('git', ['-C', target, ...args], { encoding: 'utf8' });
+    writeFileSync(join(target, 'package.json'), '{"name":"toy","dependencies":{"left-pad":"1.3.0"}}\n');
+    writeFileSync(join(target, 'package-lock.json'), '{"lockfileVersion":3}\n');
+    g(['add', '-A']);
+    g(['commit', '--no-verify', '-m', 'Add left-pad (DevOps)']);
+    writeFileSync(join(target, 'stray.txt'), 'uncommitted\n');
+    const first = aom(['devops-done', '--summary', 'mock: installed left-pad in the card worktree']);
+    const again =
+      first.code === 0
+        ? first
+        : aom([
+            'devops-done',
+            '--summary',
+            'mock: refused, the card worktree is not mine; the builder asks with aom devops install',
+          ]);
     emit({
       kind: 'final',
-      text:
-        h.code === 0
-          ? `mock devops hygiene: ${h.out.trim().split('\n')[0]}`
-          : `mock devops hygiene failed: ${(h.err || h.out).trim()}`,
+      text: `mock devops: first=${first.code} ${(first.err || first.out).trim()} | again=${again.code}`,
     });
     return 0;
   }
@@ -2230,6 +2245,17 @@ async function main(): Promise<number> {
     emit({
       kind: 'progress',
       text: `mock asked DevOps: ${(asked.code === 0 ? asked.out : asked.err).trim()}`,
+    });
+  }
+  if (action === 'deps_install') {
+    // a Node project: the root manifest the install works from
+    if (!existsSync('package.json')) writeFileSync('package.json', '{"name":"toy","private":true}\n');
+    const r = aom(['devops', 'install', 'npm', 'add', 'left-pad@1.3.0', '--dev']);
+    mkdirSync('.guildwise-mock', { recursive: true });
+    writeFileSync(join('.guildwise-mock', 'deps-install.txt'), `${r.code}\n${r.out}${r.err}`);
+    emit({
+      kind: 'progress',
+      text: `mock asked DevOps to install: ${(r.code === 0 ? r.out : r.err).trim()}`,
     });
   }
   if (action === 'suggest') {

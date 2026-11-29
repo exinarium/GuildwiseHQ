@@ -114,15 +114,20 @@ const BOOLEAN_FLAGS = new Set([
   'allow-free-text',
   'no-free-text',
   'tests-only',
+  'dev',
 ]);
 
 /** Verbs whose JSON body can be passed inline (`--json '<json>'`): there `--json` takes a value instead of being a switch. */
 const takesInlineJson = (verb: string | undefined, argv: string[]): boolean =>
   (verb === 'card' && (argv[0] === 'create' || argv[0] === 'update')) || verb === 'org';
 
+/** What `aom sudo` answers since 1.10.0. */
+export const SUDO_REMOVED =
+  "aom sudo was removed in 1.10.0: nothing on the runner runs as root. Install stack tools in your own home (~/.local/share/guildwise/toolchains); a system package is the machine owner's job, so tell them the exact package and command.";
+
 export function parseArgs(argv: string[], verb?: string): Parsed {
-  // `aom sudo -- <command> [args...]`: everything after the verb is the command, flags included.
-  if (verb === 'sudo') return { flags: new Map(), positionals: argv[0] === '--' ? argv.slice(1) : argv };
+  // `aom sudo` was removed in 1.10.0: take everything as positionals so the verb can say so instead of a flag error.
+  if (verb === 'sudo') return { flags: new Map(), positionals: argv };
   // `aom run step|service ... -- <command> [args...]`: the command after `--` is taken as it is, flags included.
   if (verb === 'run' && argv.includes('--')) {
     const at = argv.indexOf('--');
@@ -1992,6 +1997,21 @@ const VERBS: Record<string, Verb> = {
     throw new UsageError(usage);
   },
   devops: async (ctx, p) => {
+    // `aom devops install <npm|pnpm|yarn|bun> [add|remove <pkg>... [--dev]]`: a package install in your worktree, run by DevOps
+    if (p.positionals[0] === 'install') {
+      const usage =
+        'usage: aom devops install <npm|pnpm|yarn|bun>                      (install the locked dependencies)\n       aom devops install <npm|pnpm|yarn|bun> add <pkg>[@range]... [--dev]\n       aom devops install <npm|pnpm|yarn|bun> remove <pkg>...';
+      const [, tool, action = 'install', ...packages] = p.positionals;
+      if (!tool) throw new UsageError(usage);
+      const r = (await rpc(ctx, 'devops.install', {
+        tool,
+        action,
+        packages,
+        dev: has(p, 'dev'),
+      })) as { message?: string };
+      ctx.io.out(`${r.message ?? 'Done.'}\n`);
+      return 0;
+    }
     const text = p.positionals[0] ?? one(p, 'text');
     if (!text?.trim()) throw new UsageError('usage: aom devops "<what you need from the DevOps engineer>"');
     const r = (await rpc(ctx, 'devops.request', { text })) as { requestId?: string; message?: string };
@@ -2028,7 +2048,7 @@ const VERBS: Record<string, Verb> = {
    */
   git: async (ctx, p) => {
     const usage =
-      'usage: aom git status [<provider>] [--host <host>] | aom git connect <github|gitlab|azure-devops|bitbucket-cloud> [--host <host>]\n       aom git push --repo <dir> [--delete] [--tags] <refspec>... | aom git fetch --repo <dir>   (the DevOps engineer: the runner pushes and fetches)\n       aom git fetch | merge-main | verify-merge   (the architect: the runner fetches origin, merges the latest main, checks a conflict resolution; agents never push)';
+      'usage: aom git status [<provider>] [--host <host>] | aom git connect <github|gitlab|azure-devops|bitbucket-cloud> [--host <host>]\n       aom git push --repo <dir> [--delete] <refspec>... | aom git fetch --repo <dir>   (the DevOps engineer: the runner pushes and fetches)\n       aom git fetch | merge-main | verify-merge   (the architect: the runner fetches origin, merges the latest main, checks a conflict resolution; agents never push)';
     const sub = p.positionals[0];
     const host = one(p, 'host');
     // The DevOps engineer's push and fetch of a repository: the runner talks to origin (an app repository with the app's
@@ -2071,18 +2091,47 @@ const VERBS: Record<string, Verb> = {
   'devops-approval': async (ctx, p) => {
     const action = one(p, 'action');
     const reason = one(p, 'reason');
-    if (!action || !reason)
-      throw new UsageError(
-        'usage: aom devops-approval --action "<action>" --reason "<why>" [--command "<cmd>"]...',
-      );
+    const USAGE =
+      'usage: aom devops-approval --action "<action>" --reason "<why>" [--command "<cmd>"]... [--switch install|docker|paths]';
+    if (!action || !reason) throw new UsageError(USAGE);
+    // UAT 1.10.0 finding 3 / T10: the workstation switch that is off and blocks the request (the runner checks it against
+    // the guard's own refusal of the command before the owner sees it); `--blocked-by` is the older spelling
+    const by = one(p, 'switch') ?? one(p, 'blocked-by');
+    const SWITCH = { install: 'allowInstall', docker: 'allowDocker', paths: 'allowedPaths' } as const;
+    if (by !== undefined && !(by in SWITCH)) throw new UsageError(USAGE);
     return report(
       ctx,
       outcome('devops_approval', `Needs approval: ${action}`, {
         action,
         reason,
         commands: many(p, 'command'),
+        ...(by ? { blockedBy: SWITCH[by as keyof typeof SWITCH] } : {}),
       }),
     );
+  },
+  /**
+   * quiet-approvals R1: `aom devops-outside --needs "<what>" --why "<why>"` (the DevOps engineer inside the box): ends this
+   * session and asks the owner once, on the workstation, to run the request outside the box.
+   */
+  'devops-outside': async (ctx, p) => {
+    const needs = one(p, 'needs');
+    const why = one(p, 'why');
+    if (!needs?.trim() || !why?.trim())
+      throw new UsageError(
+        'usage: aom devops-outside --needs "<what the box does not allow>" --why "<why the request needs it>"',
+      );
+    const r = (await rpc(ctx, 'devops.outside', { needs, why })) as { message?: string };
+    ctx.io.out(`${r.message ?? 'Asked. Stop now.'}\n`);
+    return 0;
+  },
+  /** quiet-approvals S6: `aom test-services up <recipe.json>` (DevOps, after a local yes): the runner starts them. */
+  'test-services': async (ctx, p) => {
+    const recipe = p.positionals[1];
+    if (p.positionals[0] !== 'up' || !recipe)
+      throw new UsageError('usage: aom test-services up <recipe.json>');
+    const r = (await rpc(ctx, 'test.services.up', { recipe })) as { message?: string };
+    ctx.io.out(`${r.message ?? 'Done.'}\n`);
+    return 0;
   },
   'devops-question': async (ctx, p) => {
     const text = one(p, 'text');
@@ -2110,9 +2159,11 @@ const VERBS: Record<string, Verb> = {
     const r = await runGuardHook({
       stdin: ctx.readFile('-'),
       cfg: guardCfg,
-      // only a session with frozen branches asks git which branch is checked out
+      // only a session with frozen branches or the card worktree fence asks git which branch is checked out
       deps: {
-        ...(guardCfg.frozenBranches?.length ? { headBranch: gitHeadBranch } : {}),
+        ...(guardCfg.frozenBranches?.length || guardCfg.cardWorktreesRoot
+          ? { headBranch: gitHeadBranch }
+          : {}),
         ...(guardCfg.appRepos?.length ? { originUrl: gitOriginUrl } : {}),
       },
       report: async (entries) => {
@@ -2209,24 +2260,6 @@ const VERBS: Record<string, Verb> = {
   'devops-done': async (ctx, p) => {
     const summary = textFlag(ctx, p, 'summary', true) as string;
     return report(ctx, outcome('devops_done', summary, { summary, commands: many(p, 'command') }));
-  },
-  /**
-   * `aom hygiene run` (the DevOps engineer, repository hygiene request): tidies the repositories of the request with
-   * deterministic git (commit to the confirmed working branch, pull, push, delete merged agent branches), reports what it
-   * could not resolve and ends the request like `aom devops-done`.
-   */
-  hygiene: async (ctx, p) => {
-    if (p.positionals[0] !== 'run') throw new UsageError('usage: aom hygiene run [--note "<text>"]');
-    // Hygiene runs in the runner: it reads the spec from its own copy of the brief, and an app repository reaches
-    // origin with the app's token, which never enters this process.
-    const run = (await rpc(ctx, 'hygiene.run', {})) as HygieneRun;
-    const note = textFlag(ctx, p, 'note', false)?.trim();
-    const summary = `${run.summary}${note ? `\n\n${note}` : ''}`;
-    ctx.io.out(`${summary}\n`);
-    return report(
-      ctx,
-      outcome('devops_done', summary, { summary, commands: run.commands, hygiene: run.report }),
-    );
   },
   answer: async (ctx, p) => {
     const itemId = one(p, 'item');
@@ -2364,17 +2397,10 @@ const VERBS: Record<string, Verb> = {
     throw new UsageError(PREP_USAGE);
   },
   report: async (ctx, p) => reportVerb(ctx, p),
-  /** `aom sudo -- <command> [args...]` (DevOps engineer): the runner runs it with administrator rights. */
-  sudo: async (ctx, p) => {
-    if (p.positionals.length === 0) throw new UsageError('usage: aom sudo -- <command> [args...]');
-    const r = (await rpc(ctx, 'sudo.run', { argv: p.positionals })) as {
-      exitCode: number;
-      stdout: string;
-      stderr: string;
-    };
-    if (r.stdout) ctx.io.out(r.stdout.endsWith('\n') ? r.stdout : `${r.stdout}\n`);
-    if (r.stderr) ctx.io.err(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`);
-    return r.exitCode === 0 ? 0 : 1;
+  /** `aom sudo` was removed in 1.10.0 (no standing root path): say what to do instead. */
+  sudo: async (ctx) => {
+    ctx.io.err(`${SUDO_REMOVED}\n`);
+    return 1;
   },
   /** `aom run info|status|logs|step|service|ready|fail` (DevOps engineer of a "run this branch" request): the runner starts and supervises the services. */
   run: async (ctx, p) => {
@@ -2452,10 +2478,18 @@ const VERBS: Record<string, Verb> = {
   toolchain: async (ctx, p) => {
     const sub = p.positionals[0] ?? 'list';
     const usage =
-      'usage: aom toolchain list | add <name> --bin <dir> [--bin <dir>]... [--read <dir>]... [--env KEY=VALUE]... | remove <name>';
+      'usage: aom toolchain list | ensure <tool> | add <name> --bin <dir> [--bin <dir>]... [--read <dir>]... [--env KEY=VALUE]... | remove <name>';
     if (sub === 'list') {
       const r = (await rpc(ctx, 'toolchain.list')) as { text?: string };
       ctx.io.out(`${r.text ?? ''}\n`);
+      return 0;
+    }
+    // quiet-approvals [B1]: inside the box, the checksum-verified download of one tool the project needs
+    if (sub === 'ensure') {
+      const tool = p.positionals[1];
+      if (!tool) throw new UsageError(usage);
+      const r = (await rpc(ctx, 'toolchain.ensure', { tool })) as { message?: string };
+      ctx.io.out(`${r.message ?? 'Done.'}\n`);
       return 0;
     }
     const name = p.positionals[1];
@@ -2911,9 +2945,9 @@ export const USAGE = `usage: aom <verb> [options]
   devops-approval --action "<a>" --reason "<r>" [--command "<c>"]...   DevOps engineer: ask the manager
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)
   devops-done --summary "<text>" [--command "<c>"]...                  DevOps engineer: request completed
-  sudo -- <command> [args...]                 DevOps engineer: run a command as administrator (only when the manager granted sudo; the password stays on the runner)
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
-  hygiene run [--note "<text>"]               DevOps engineer: repository hygiene request (commit to the working branch, pull, push, tidy), ends the request
+  devops-outside --needs "<what>" --why "<why>"  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
+  toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
@@ -2964,9 +2998,9 @@ const isEntry = (() => {
   }
 })();
 
-/** Shown when neither the IPC socket nor the loopback endpoint can be reached (typically: called inside the sandbox). */
+/** Shown when neither the IPC socket, the loopback endpoint nor the sandbox's proxy reaches the runner. */
 export const SANDBOX_HINT =
-  'aom cannot reach the runner from inside the shell sandbox. Run aom as a standalone command (no pipes, redirects, `;`, `&&` or `cd`) so it runs outside the sandbox';
+  'aom cannot reach the runner from this shell (the IPC socket, the loopback endpoint and the sandbox proxy all failed). Run aom as a standalone command (no pipes, redirects, `;`, `&&` or `cd`); if it still fails, the runner may have restarted: say so in your report';
 
 /** `fetch` over a Unix socket (`AOM_IPC_SOCKET`): the agent sandbox has no network route to the loopback endpoint. */
 export function socketFetch(socketPath: string, fallback?: typeof fetch): typeof fetch {
@@ -2988,6 +3022,9 @@ export function socketFetch(socketPath: string, fallback?: typeof fetch): typeof
           );
         },
       );
+      // the socket connected: from here on a byte of the call may have reached the runner, so it is never sent again
+      let connected = false;
+      req.on('socket', (s) => s.once('connect', () => (connected = true)));
       req.on('error', (err) => {
         const fail = (e: unknown) =>
           reject(
@@ -2995,11 +3032,139 @@ export function socketFetch(socketPath: string, fallback?: typeof fetch): typeof
               `${SANDBOX_HINT} (${(err as NodeJS.ErrnoException).code ?? err.message}${e === err ? '' : `; ${e instanceof Error ? e.message : String(e)}`})`,
             ),
           );
-        if (fallback) fallback(input as string, init).then(resolve, fail);
+        // only a socket that could not be reached at all falls back (a handoff or an install must never run twice)
+        const code = (err as NodeJS.ErrnoException).code;
+        if (fallback && !connected && code && CONNECT_ERRORS.has(code))
+          fallback(input as string, init).then(resolve, fail);
         else fail(err);
       });
       req.end(typeof init?.body === 'string' ? init.body : undefined);
     })) as typeof fetch;
+}
+
+/** Errors of the connect phase: nothing reached the runner, so trying the next route cannot run a call twice. */
+const CONNECT_ERRORS = new Set([
+  'ECONNREFUSED',
+  'EPERM',
+  'EACCES',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EADDRNOTAVAIL',
+  'ENOENT',
+]);
+const errCodeOf = (err: unknown): string | undefined => {
+  for (
+    let e: unknown = err, i = 0;
+    e && typeof e === 'object' && i < 4;
+    e = (e as { cause?: unknown }).cause, i++
+  ) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return undefined;
+};
+
+/** Hosts a proxy may have to carry a shift's call: this machine only. */
+const LOOPBACK_PROXY_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/**
+ * The HTTP proxy of Claude Code's shell sandbox (`HTTP_PROXY`, with its per-session credential), when the shell has one.
+ * NO_PROXY is ignored on purpose: the sandbox lists loopback there, and the loopback endpoint is what the proxy is for here.
+ * Only a proxy on loopback counts (Claude Code's always is): an inherited proxy on another host (a company proxy) never
+ * gets the shift token or a call's body.
+ */
+export function sandboxProxy(env: Record<string, string | undefined>): URL | undefined {
+  for (const k of ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy']) {
+    const v = env[k];
+    if (!v) continue;
+    try {
+      const u = new URL(v);
+      if (u.protocol === 'http:' && LOOPBACK_PROXY_HOSTS.has(u.hostname.toLowerCase())) return u;
+    } catch {
+      // not a URL: try the next one
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `fetch` of an `http://` URL through an HTTP proxy (absolute-form request). In Claude Code's Linux sandbox (every Bash
+ * call when the credential scrub is on, `aom` included) the shell has no route out but the sandbox's proxy, which lets
+ * through only the `host:port` entries of `sandbox.network.allowedDomains`; the runner lists exactly its own IPC endpoint
+ * there (claude-policy.ts `ipcDomains`). The shift token travels to Claude Code's own proxy process, which started the
+ * session with it.
+ */
+export function proxyFetch(proxy: URL): typeof fetch {
+  const auth =
+    proxy.username || proxy.password
+      ? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}`
+      : undefined;
+  return ((input: unknown, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      const target = new URL(String(input));
+      if (target.protocol !== 'http:') {
+        reject(new Error(`the sandbox proxy route carries http:// only, not ${target.protocol}`));
+        return;
+      }
+      const req = httpRequest(
+        {
+          host: proxy.hostname,
+          port: Number(proxy.port || 80),
+          path: target.href,
+          method: init?.method ?? 'GET',
+          headers: {
+            ...(init?.headers as Record<string, string>),
+            host: target.host,
+            ...(auth ? { 'proxy-authorization': auth } : {}),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            const body = Buffer.concat(chunks);
+            // the proxy's own refusal (not the runner's answer): a plain-text body, never JSON from the runner
+            if (res.statusCode === 403 && !/json/i.test(String(res.headers['content-type'] ?? '')))
+              reject(
+                new Error(
+                  `the sandbox proxy refused the runner's endpoint ${target.host} (${body.toString('utf8').trim().slice(0, 120)})`,
+                ),
+              );
+            else resolve(new Response(body, { status: res.statusCode ?? 500 }));
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end(typeof init?.body === 'string' ? init.body : undefined);
+    })) as typeof fetch;
+}
+
+/** `first`, then `next` when `first` failed to connect at all (a call that may have reached the runner is never sent twice). */
+export function connectFallback(first: typeof fetch, next: typeof fetch): typeof fetch {
+  return (async (input: unknown, init?: RequestInit) => {
+    try {
+      return await first(input as string, init);
+    } catch (err) {
+      const code = errCodeOf(err);
+      if (!code || !CONNECT_ERRORS.has(code)) throw err;
+      try {
+        return await next(input as string, init);
+      } catch (err2) {
+        throw new Error(`${code}; ${err2 instanceof Error ? err2.message : String(err2)}`);
+      }
+    }
+  }) as typeof fetch;
+}
+
+/**
+ * How `aom` reaches the runner: the Unix socket (`AOM_IPC_SOCKET`), then the loopback endpoint, then the loopback endpoint
+ * through the sandbox's proxy. Claude Code 2.1.330 runs EVERY Bash call inside the sandbox once the credential scrub is on
+ * (`excludedCommands` no longer takes `aom` out), and its seccomp filter refuses Unix sockets there: the proxy is the route.
+ */
+export function ipcFetch(env: Record<string, string | undefined>, base: typeof fetch = fetch): typeof fetch {
+  const proxy = sandboxProxy(env);
+  const tcp = proxy ? connectFallback(base, proxyFetch(proxy)) : base;
+  return env.AOM_IPC_SOCKET ? socketFetch(env.AOM_IPC_SOCKET, tcp) : tcp;
 }
 
 /**
@@ -3076,7 +3241,7 @@ if (isEntry) {
     return runAom(process.argv.slice(2), {
       env: entryEnv,
       io: { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) },
-      fetch: entryEnv.AOM_IPC_SOCKET ? socketFetch(entryEnv.AOM_IPC_SOCKET, fetch) : fetch,
+      fetch: ipcFetch(entryEnv),
       readFile: (path) => (stdinText !== undefined && path === '-' ? stdinText : confined(path)),
       shiftEnvAttempts,
     });

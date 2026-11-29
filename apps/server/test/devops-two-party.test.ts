@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import { ok, pairWorkstation } from './helpers/world.ts';
+import { ok, pairWorkstation, worksFor } from './helpers/world.ts';
 
 let t: TestApp;
 beforeAll(async () => {
@@ -32,6 +32,7 @@ async function acme() {
   const org = await t.createOrg(owner.id, 'Acme');
   await t.addOrgMember(org, admin.id, 'admin');
   await t.addOrgMember(org, member.id, 'member');
+  await worksFor(t, member, member.workstationId, org); // R9: DevOps work happens there with the member's consent
   const as = (who: Person, method: string, url: string, body?: unknown) =>
     t.req(method, url, { cookie: who.cookie, headers: { 'x-aom-org': org }, body });
   return { owner, admin, member, org, as };
@@ -140,5 +141,49 @@ describe('DevOps approvals on a member workstation (G-Q8)', () => {
     );
     await ok(a.as(a.owner, 'POST', `/api/devops/requests/${id}/resolve`, { resolution: 'approved' }));
     expect(await statusOf(id)).toBe('queued');
+  });
+});
+
+describe('runner-authority-fixes T10: "Always allow" under G-Q8 needs every required approver', () => {
+  /** A request blocked by Install off (the runner checked the switch), waiting on the member's workstation. */
+  async function blocked(a: Awaited<ReturnType<typeof acme>>) {
+    const id = await waitingRequest(a);
+    await q(
+      `UPDATE devops_requests SET approval = approval || '{"blockedBy":"allowInstall","commands":["pipx install yt-dlp"]}'::jsonb WHERE id=$1`,
+      [id],
+    );
+    return id;
+  }
+  const installOn = async (ws: string) =>
+    (await q('SELECT devops_access FROM workstations WHERE id=$1', [ws]))[0]?.devops_access?.allowInstall ===
+    true;
+  const resolve = (a: Awaited<ReturnType<typeof acme>>, who: Person, id: string, scope: 'once' | 'always') =>
+    ok<any>(a.as(who, 'POST', `/api/devops/requests/${id}/resolve`, { resolution: 'approved', scope }));
+
+  it('Admin "always" then workstation user "once": Allow once (the switch stays off)', async () => {
+    const a = await acme();
+    const id = await blocked(a);
+    await resolve(a, a.admin, id, 'always');
+    await resolve(a, a.member, id, 'once');
+    expect(await statusOf(id)).toBe('queued');
+    expect(await installOn(a.member.workstationId)).toBe(false);
+  });
+
+  it('workstation user "once" then Admin "always": Allow once', async () => {
+    const a = await acme();
+    const id = await blocked(a);
+    await resolve(a, a.member, id, 'once');
+    await resolve(a, a.admin, id, 'always');
+    expect(await statusOf(id)).toBe('queued');
+    expect(await installOn(a.member.workstationId)).toBe(false);
+  });
+
+  it('both choose "always": the switch goes on', async () => {
+    const a = await acme();
+    const id = await blocked(a);
+    await resolve(a, a.member, id, 'always');
+    await resolve(a, a.admin, id, 'always');
+    expect(await statusOf(id)).toBe('queued');
+    expect(await installOn(a.member.workstationId)).toBe(true);
   });
 });

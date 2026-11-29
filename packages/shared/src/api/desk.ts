@@ -121,6 +121,23 @@ export const DeskItemDtoSchema = z.object({
       instanceId: z.string().optional(),
       recordId: z.string().optional(),
       stepId: z.string().optional(),
+      /** easy-runner-setup (`workstation_local_step`): the copy-paste command and the step kind for its sentence. */
+      command: z.string().max(900).optional(),
+      stepKind: z.string().max(60).optional(),
+      /** gate-fixes-5 (R7): a held item's notice: the local command that refuses it (`<cli> deny <id>`). */
+      denyCommand: z.string().max(900).optional(),
+      /** UAT 1.10.0 finding 3: a DevOps request waiting for this workstation switch (and the names the Desk shows). */
+      devopsSwitch: z.string().max(40).optional(),
+      switchLabel: z.string().max(80).optional(),
+      workstationName: z.string().max(200).optional(),
+      /**
+       * gate-fixes-3 (d): a DevOps switch item's "Allow once / Always allow" data (the request is `requestId`): the exact
+       * command the runner's guard refused, which buttons are offered, and the folder "Always allow" adds.
+       */
+      exactCommand: z.string().max(8000).optional(),
+      allowOnce: z.boolean().optional(),
+      allowAlways: z.boolean().optional(),
+      alwaysPath: z.string().max(4000).optional(),
       /** `gate` for an escalated gate (the desk hides "Continue the journey"). */
       waitKind: z.string().optional(),
       /** Runner-offline items (`form_offline_link`, `form_offline_hold_expired`): strings only, never an email address. */

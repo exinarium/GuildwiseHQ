@@ -1,5 +1,6 @@
 # ---------------------------------------------------------------------------------------------------------------------
-# Linux (and Windows via WSL2): Node 22, git, Claude Code, sandbox tools, the runner, a systemd user service.
+# Linux (and Windows via WSL2): Node 22, git, Claude Code, sandbox tools, the runner and its service: a system service for
+# the dedicated guildwise-runner user (the default for a new install), or a systemd user service for your own user.
 # ---------------------------------------------------------------------------------------------------------------------
 PKG=""
 SUDO=""
@@ -39,15 +40,6 @@ pkg_install() {
       ${SUDO} env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
     dnf) ${SUDO} dnf install -y -q "$@" >/dev/null ;;
     pacman) ${SUDO} pacman -S --noconfirm --needed "$@" >/dev/null ;;
-  esac
-}
-
-# Package names per tool (the program name is not always the package name).
-pkg_for() {
-  case "$1" in
-    bwrap) echo bubblewrap ;;
-    docker) if [ "${PKG}" = apt ]; then echo docker.io; else echo docker; fi ;;
-    *) echo "$1" ;;
   esac
 }
 
@@ -95,19 +87,83 @@ ensure_modern_git() {
   git_new_enough || die "git $(git --version | sed 's/git version //') is too old and a newer one could not be installed (the runner needs 2.40 or newer)." "Install a newer git from your distribution or from https://git-scm.com/downloads/linux, then run the command again."
 }
 
-install_system_packages() {
-  local missing=() tool
-  for tool in curl git tar gzip socat bwrap; do have "${tool}" || missing+=("$(pkg_for "${tool}")"); done
-  if [ "${#missing[@]}" -eq 0 ]; then
-    ensure_modern_git
-    step_ok "git $(git --version | sed 's/git version //'), curl and the sandbox tools (bubblewrap, socat) are ready"
-    return
-  fi
-  note "Installing: ${missing[*]} (this may ask for your password)"
-  pkg_install "${missing[@]}" || die "Installing ${missing[*]} failed." "Run the command again; if it repeats, install them by hand and run it once more."
-  for tool in curl git tar gzip socat bwrap; do have "${tool}" || die "${tool} is still missing after the install." "Install it by hand, then run the command again."; done
+# ---- the baseline (DESIGN deps-without-sudo §1): installed once, as root, in the one authorization ---------------------
+# One package-manager call per group, only for what is missing. The core group must succeed; the others warn and name
+# what is missing. With --skip-baseline nothing is installed: missing core tools stop the install, the rest warn.
+# Headless Chromium is not here: `runner pdf-renderer install` downloads it as the runner user.
+baseline_group() {
+  local group="$1"
+  case "${PKG}:${group}" in
+    apt:core) echo "ca-certificates curl git unzip zip tar gzip xz-utils bzip2 build-essential pkg-config python3 openssh-client jq socat bubblewrap" ;;
+    apt:playwright) echo "libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 libx11-6 libxcb1 libxext6 libglib2.0-0" ;;
+    apt:fonts) echo "fonts-liberation fonts-noto-core fonts-noto-color-emoji" ;;
+    apt:docker) echo "uidmap dbus-user-session iptables slirp4netns" ;;
+    dnf:core) echo "ca-certificates curl git unzip zip tar gzip xz bzip2 gcc gcc-c++ make pkgconf-pkg-config python3 openssh-clients jq socat bubblewrap" ;;
+    dnf:playwright) echo "nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm dbus-libs libxkbcommon libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib libX11 libxcb libXext glib2" ;;
+    dnf:fonts) echo "liberation-fonts google-noto-sans-fonts google-noto-color-emoji-fonts" ;;
+    dnf:docker) echo "shadow-utils dbus-daemon iptables slirp4netns" ;;
+    pacman:core) echo "ca-certificates curl git unzip zip tar gzip xz bzip2 base-devel pkgconf python openssh jq socat bubblewrap" ;;
+    pacman:playwright) echo "nss nspr at-spi2-core libcups libdrm dbus libxkbcommon libxcomposite libxdamage libxfixes libxrandr mesa pango cairo alsa-lib libx11 libxcb libxext glib2" ;;
+    pacman:fonts) echo "ttf-liberation noto-fonts noto-fonts-emoji" ;;
+    pacman:docker) echo "shadow iptables slirp4netns" ;;
+  esac
+}
+
+# apt t64 rename (Ubuntu 24.04+, Debian 13): use <name>t64 where the archive has it.
+apt_name() {
+  case "$1" in
+    libasound2|libatk1.0-0|libatk-bridge2.0-0|libcups2|libglib2.0-0|libatspi2.0-0)
+      if apt-cache show "$1t64" >/dev/null 2>&1; then echo "$1t64"; else echo "$1"; fi ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# pkg_present <package>: installed already (no root needed).
+pkg_present() {
+  case "${PKG}" in
+    apt) dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed' ;;
+    dnf) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+    pacman) pacman -Qq "$1" >/dev/null 2>&1 || pacman -Qqg "$1" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+baseline_missing() {
+  local p name out=()
+  for p in $(baseline_group "$1"); do
+    name="${p}"
+    [ "${PKG}" = apt ] && name="$(apt_name "${p}")"
+    pkg_present "${name}" || out+=("${name}")
+  done
+  [ "${#out[@]}" -eq 0 ] || printf '%s\n' "${out[@]}"
+}
+
+install_baseline() {
+  [ -n "${PKG}" ] || {
+    [ "${OPT_SKIP_BASELINE}" = 1 ] || die "This Linux uses a package manager the installer does not know (apt, dnf and pacman are supported)." "Install the baseline yourself (see the install guide) and run the command again with --skip-baseline."
+  }
+  local group missing all=()
+  for group in core playwright fonts docker; do
+    [ -n "${PKG}" ] || break
+    mapfile -t missing < <(baseline_missing "${group}")
+    [ "${#missing[@]}" -eq 0 ] && continue
+    if [ "${OPT_SKIP_BASELINE}" = 1 ]; then
+      [ "${group}" = core ] && die "These baseline packages are missing: ${missing[*]} (--skip-baseline installs nothing)." "Install them yourself, then run the command again."
+      step_warn "Missing ${group} packages (--skip-baseline installs nothing): ${missing[*]}"
+      continue
+    fi
+    note "Installing the ${group} packages: ${missing[*]}"
+    if ! pkg_install "${missing[@]}"; then
+      [ "${group}" = core ] && die "Installing the core packages failed: ${missing[*]}." "Run the command again; if it repeats, install them by hand and run it with --skip-baseline."
+      step_warn "Could not install the ${group} packages: ${missing[*]}. Install them yourself later."
+      continue
+    fi
+    all+=("${missing[@]}")
+  done
+  local tool
+  for tool in curl git tar gzip socat bwrap; do have "${tool}" || die "${tool} is still missing." "Install it by hand, then run the command again."; done
   ensure_modern_git
-  step_ok "Installed ${missing[*]}"
+  if [ "${#all[@]}" -gt 0 ]; then step_ok "Baseline installed: ${all[*]}"; else step_ok "The baseline packages are already installed"; fi
 }
 
 node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
@@ -155,40 +211,11 @@ install_claude_code() {
   step_ok "Claude Code installed"
 }
 
-install_ytdlp() {
-  if have yt-dlp; then good "yt-dlp is already installed"; return; fi
-  if ! ask_yn "Install yt-dlp? It lets agents read transcripts of YouTube and other videos. Optional." y GUILDWISE_WITH_YTDLP; then
-    note "Skipped. You can add it later."; report "yt-dlp" info "skipped"; return
-  fi
-  local asset=yt-dlp_linux
-  [ "$(uname -m)" = x86_64 ] || asset=yt-dlp_linux_aarch64
-  mkdir -p "${BIN_DIR}"
-  if curl -fsSL --retry 2 -o "${BIN_DIR}/yt-dlp" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}"; then
-    chmod +x "${BIN_DIR}/yt-dlp"; good "yt-dlp installed in ${BIN_DIR}"
-  else
-    rm -f "${BIN_DIR}/yt-dlp"; step_warn "Could not download yt-dlp; video transcripts will not work until it is installed."
-  fi
-}
-
-install_docker() {
-  if have docker; then good "Docker is already installed"; return; fi
-  if ! ask_yn "Install Docker? Only needed if your testers run containers. It needs administrator rights. Optional." n GUILDWISE_WITH_DOCKER; then
-    note "Skipped Docker. You can add it later."; report "Docker" info "skipped"; return
-  fi
-  pkg_install "$(pkg_for docker)" || { step_warn "Could not install Docker. Install it by hand if you need it."; return; }
-  if [ -n "${SUDO}" ]; then ${SUDO} usermod -aG docker "$(id -un)" 2>/dev/null || true; fi
-  good "Docker installed (log out and in again so your user may use it)"
-}
-
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
 install_pdf_renderer() {
   note "Installing the browser for PDF copies of form answers (a download of roughly 100 MB) ..."
-  if [ "${PKG}" = apt ] && { [ -n "${SUDO}" ] || [ "$(id -u)" -eq 0 ]; }; then
-    pkg_install fonts-noto-core >/dev/null 2>&1 || true
-    if runner pdf-renderer install --with-deps >/dev/null 2>&1; then good "PDF renderer installed"; return; fi
-  elif runner pdf-renderer install >/dev/null 2>&1; then
-    good "PDF renderer installed"; return
-  fi
+  # Its system libraries and fonts are in the baseline; the runner downloads the browser for itself, without root.
+  if runner pdf-renderer install >/dev/null 2>&1; then good "PDF renderer installed for ${RUNNER_NAME}"; return; fi
   step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`guildwise-runner pdf-renderer install\` succeeds."
 }
 
@@ -225,9 +252,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment="PATH=$(service_path)"
+$([ -n "${RUNNER_CA}" ] && printf 'Environment="NODE_EXTRA_CA_CERTS=%s"' "${RUNNER_CA}")
 ExecStart="${RUNNER_ROOT}/current/aom-runner" start
 Restart=always
 RestartSec=10
+# 78: the runner refused to start (R18-P); restarting would only repeat the refusal.
+RestartPreventExitStatus=78
 StandardOutput=journal
 StandardError=journal
 
@@ -250,6 +280,7 @@ write_fallback_launcher() {
 #!/bin/sh
 # Starts the ${APP_NAME} runner in the background (used when systemd is not available).
 export PATH="$(service_path)"
+$([ -n "${RUNNER_CA}" ] && printf 'export NODE_EXTRA_CA_CERTS="%s"' "${RUNNER_CA}")
 mkdir -p "${DATA_DIR}/logs"
 if [ -f "${DATA_DIR}/status.json" ] && kill -0 "\$(sed -n 's/.*"pid": *\\([0-9]*\\).*/\\1/p' "${DATA_DIR}/status.json")" 2>/dev/null; then exit 0; fi
 nohup "${RUNNER_ROOT}/current/aom-runner" start >>"${DATA_DIR}/logs/service.log" 2>&1 &
@@ -258,7 +289,38 @@ LAUNCH
   FALLBACK_LAUNCHER="${f}"
 }
 
+# The home folder of a user (from the user database).
+user_home() { getent passwd "$1" 2>/dev/null | cut -d: -f6; }
+
+# The dedicated user runs as a system service, so it needs systemd (a container or WSL without systemd cannot).
+dedicated_supported() {
+  { [ -d /run/systemd/system ] && have systemctl; } ||
+    die "The dedicated runner user needs systemd, which is not running here." "Use --runner-user current on this computer (or turn systemd on), then run the command again."
+}
+
+# Stops an old runner of your user: its systemd user service (any process left is stopped by the caller).
+stop_legacy_services() {
+  if user_systemd_works; then systemctl --user disable --now aom-runner >/dev/null 2>&1 || true; fi
+}
+
+# The system service of the dedicated user: guildwise-admin writes the unit (User=guildwise-runner, the runner root below)
+# and enables and starts it; a restart picks up an upgraded runner. A named instance (--instance <name>) has its own
+# service, guildwise-runner-<name>, and never touches another runner's.
+# Stops the dedicated user's system service (if there is one yet).
+stop_dedicated_service() { as_root systemctl stop "${DEDICATED_SERVICE}.service" >/dev/null 2>&1 || true; }
+
+install_dedicated_service() {
+  run_admin service install --runner-root "${RUNNER_ROOT}" ${RUNNER_CA:+--ca-file "${RUNNER_CA}"} --start ||
+    die "guildwise-admin could not install the ${DEDICATED_SERVICE} service." "Run: sudo ${ADMIN_HINT} service install --runner-root ${RUNNER_ROOT} --start   to see why, then run the command again."
+  as_root systemctl restart "${DEDICATED_SERVICE}.service" ||
+    die "The service could not be started." "Run \`sudo systemctl status ${DEDICATED_SERVICE}\` to see why, then run the command again."
+  good "Service enabled and started (system service \"${DEDICATED_SERVICE}\", running as ${RUNNER_NAME})"
+  SERVICE_MODE=systemd; record_service_mode systemd
+  report "Service" ok "systemd system service running as ${RUNNER_NAME}"
+}
+
 install_service() {
+  if [ -n "${RUNNER_AS}" ]; then install_dedicated_service; return; fi
   write_unit_file
   if user_systemd_works; then
     systemctl --user daemon-reload
@@ -283,25 +345,30 @@ install_service() {
 }
 
 main() {
-  case " $* " in *" --choose-folders "*) CHOOSE_FOLDERS=1 ;; esac
-  STEP_TOTAL=10
+  parse_flags "$@"
+  if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
+  STEP_TOTAL=15
   say "${C_BOLD}${APP_NAME}: set up this computer as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "linux"
 
   step "Checking this computer"; detect_system
-  step "Installing git and the sandbox tools"; install_system_packages
+  step "Looking for an older runner"; handle_legacy; choose_runner_user
+  step "Administrator rights (once)"; authorize_once; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
+  step "Installing the baseline"; install_baseline
   step "Installing Node 22"; install_node
-  step "Installing Claude Code"; install_claude_code
-  step "Optional extras"; install_ytdlp; install_docker
-  step "Downloading the runner"; install_runner_release
+  step "Downloading the runner"; stage_runner_release
+  step "Runner user"; setup_runner_user
+  step "Installing the runner"; place_runner_release
+  step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
   step "Installing the PDF renderer"; install_pdf_renderer
   step "Choosing your code folder"; add_repo_folders
   step "Signing in to Claude"; sign_in_to_claude
+  step "Setting local permissions"; set_local_permissions
   step "Starting the runner and checking everything"
   install_service
-  if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"
+  if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1

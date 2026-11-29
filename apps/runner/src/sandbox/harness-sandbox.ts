@@ -2,7 +2,7 @@ import { lstatSync, readlinkSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { gitAdminDirOf } from '../adapters/codex.ts';
 import { scanMasksFor } from '../adapters/read-only-dirs.ts';
-import { protectedGitPaths } from '../git/harden.ts';
+import { protectedGitPaths, refFence } from '../git/harden.ts';
 
 /**
  * An OS sandbox for a whole agent CLI (Gemini CLI, opencode): bubblewrap around the CLI process itself, so the CLI, its tools and
@@ -63,10 +63,24 @@ export interface HarnessSandboxInput {
   pnpmLockDirs?: string[];
   /** The `bwrap` binary (default: `bwrap` on PATH). */
   bwrap?: string;
+  /**
+   * quiet-approvals phase B: a DevOps box (inner or outer). No user namespace inside it (`--disable-userns`), no
+   * capabilities, and `/etc/ssh` left out; nothing in it may start a nested sandbox (no hidden-file shim with it).
+   */
+  devopsBox?: boolean;
+  /**
+   * quiet-approvals R5-B1: extra folders bound through an fd the runner opened and checked (`--bind-fd`/`--ro-bind-fd`); the
+   * fd is passed to bubblewrap at `fdIndex`.
+   */
+  fdBinds?: Array<{ fdIndex: number; real: string; writable: boolean }>;
+  /** gate-fixes-2 Rework 1 (S7 for S13): paths inside writable fd-bound folders bound read-only after them (the ref fence). */
+  fdFence?: string[];
 }
 
 /** System folders every program needs. Links (merged /usr) are recreated as links, real folders are bound read-only. */
 const SYSTEM_DIRS = ['/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32'];
+/** Bound read-only in every box, before anything else. */
+const BASE_RO_BINDS = ['/usr', '/etc'];
 
 function exists(p: string): boolean {
   try {
@@ -83,7 +97,34 @@ const inside = (parent: string, child: string): boolean => {
   return c === p || c.startsWith(`${p}/`);
 };
 
-type Mount = { kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null'; src?: string; dest: string };
+/** How the box shows one of `SYSTEM_DIRS` on this host: a link to the same target, a read-only bind, or not at all. */
+function systemDirEntry(d: string): { link: string } | 'ro' | null {
+  try {
+    if (lstatSync(d).isSymbolicLink()) return { link: readlinkSync(d) };
+    return exists(d) ? 'ro' : null;
+  } catch {
+    return null; // absent on this distribution
+  }
+}
+
+/**
+ * devops-box-access: the system folders every box binds read-only (`/usr`, `/etc` and the real `SYSTEM_DIRS` of this host; a
+ * merged-usr link is not a bind, it resolves into `/usr`). The single source of that part of the argv and of the boxed
+ * session's working directories.
+ */
+export function systemRoBinds(): string[] {
+  return [...BASE_RO_BINDS, ...SYSTEM_DIRS.filter((d) => systemDirEntry(d) === 'ro')];
+}
+
+export type Mount = { kind: 'bind' | 'ro-bind' | 'tmpfs' | 'ro-null'; src?: string; dest: string };
+
+/** What the mount list needs: the sandbox input, with the egress proxy socket optional (a box plan has none yet). */
+export type HarnessMountInput = Omit<
+  HarnessSandboxInput,
+  'proxySocket' | 'bridgePort' | 'hiddenFromShell'
+> & {
+  proxySocket?: string;
+};
 
 /**
  * The bubblewrap arguments (up to and excluding the `--` before the command). Pure apart from reading the host's system links and
@@ -107,20 +148,18 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
     '/tmp',
     '--tmpfs',
     '/run',
-    '--ro-bind',
-    '/usr',
-    '/usr',
-    '--ro-bind',
-    '/etc',
-    '/etc',
+    ...BASE_RO_BINDS.flatMap((d) => ['--ro-bind', d, d]),
   ];
+  if (i.devopsBox) {
+    if (i.shimDir || i.shellOverride || i.hiddenFromShell.length)
+      throw new Error('a DevOps box starts no nested sandbox (no hidden-file shim)');
+    args.splice(1, 0, '--disable-userns', '--cap-drop', 'ALL');
+    if (exists('/etc/ssh')) args.push('--tmpfs', '/etc/ssh');
+  }
   for (const d of SYSTEM_DIRS) {
-    try {
-      if (lstatSync(d).isSymbolicLink()) args.push('--symlink', readlinkSync(d), d);
-      else if (exists(d)) args.push('--ro-bind', d, d);
-    } catch {
-      // absent on this distribution
-    }
+    const e = systemDirEntry(d);
+    if (e === 'ro') args.push('--ro-bind', d, d);
+    else if (e) args.push('--symlink', e.link, d);
   }
   if (i.shellOverride) {
     args.push('--ro-bind', i.shellOverride.real, REAL_SHELL_IN_BOX);
@@ -134,6 +173,40 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
       }
     }
   }
+  const mounts = harnessMounts(i);
+  // parents before children, so a read-only parent never hides a writable child bound earlier
+  mounts.sort((a, b) => a.dest.length - b.dest.length);
+  // R5-B1: the checked folders last, by their fd (the inode the runner checked), never by a path bubblewrap resolves again
+  const fdArgs = (i.fdBinds ?? []).flatMap((f) => [
+    f.writable ? '--bind-fd' : '--ro-bind-fd',
+    String(f.fdIndex),
+    f.real,
+  ]);
+  const seen = new Set<string>();
+  for (const m of mounts) {
+    const key = `${m.kind}:${m.dest}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (m.kind === 'bind') args.push('--bind', m.src as string, m.dest);
+    else if (m.kind === 'ro-bind') args.push('--ro-bind', m.src as string, m.dest);
+    else if (m.kind === 'ro-null') args.push('--ro-bind', '/dev/null', m.dest);
+    else args.push('--tmpfs', m.dest);
+  }
+  args.push(...fdArgs);
+  for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind', p, p);
+  // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
+  // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
+  // and /dev keep their own modes.
+  if (i.devopsBox) args.push('--remount-ro', '/');
+  return args;
+}
+
+/**
+ * devops-box-access: the box's mounts (binds, read-only binds and masks) in the order they are listed, before the argv sorts
+ * parents first and drops duplicates. Without `proxySocket` (a plan not launched yet) its folder is simply not in the list.
+ * `harnessBwrapArgs` and the boxed session's working directories (`boundDirsOf`) both read it.
+ */
+export function harnessMounts(i: HarnessMountInput): Mount[] {
   const mounts: Mount[] = [];
   const bind = (p: string, writable: boolean): void => {
     if (exists(p)) mounts.push({ kind: writable ? 'bind' : 'ro-bind', src: p, dest: p });
@@ -149,7 +222,7 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
   for (const p of i.readonly) bind(p, false);
   if (i.nugetFallbackDir) bind(i.nugetFallbackDir, false);
   if (i.ipcSocket) bind(dirname(i.ipcSocket), false);
-  bind(dirname(i.proxySocket), false);
+  if (i.proxySocket) bind(dirname(i.proxySocket), false);
   if (i.shimDir) mounts.push({ kind: 'ro-bind', src: i.shimDir, dest: i.shimDir });
   // reference repositories: read-only, secret files masked; a clone too big to check is not opened at all
   for (const d of i.readDirs) {
@@ -167,6 +240,8 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
       for (const p of [admin, `${common}/objects`, `${common}/refs`, `${common}/logs`]) bind(p, true);
     }
   }
+  // gate-fixes-2 S7: the ref fence, read-only over the writable refs (bound after them)
+  if (i.gitDirs.length) for (const p of refFence(i.cwd)) bind(p, false);
   // The pointers and the configuration git reads (the worktree's `.git` file, `commondir`, `gitdir`, `config`, `hooks` of its
   // administrative folder) are read-only in the box whatever else is writable: git runs later outside the box and a
   // configuration the agent wrote (core.fsmonitor, a hook) would run there (security review, finding 9). A file bound read-only
@@ -174,19 +249,7 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
   for (const p of protectedGitPaths(i.cwd))
     if (inside(i.cwd, p) || i.gitDirs.some((g) => inside(g, p)))
       mounts.push({ kind: 'ro-bind', src: p, dest: p });
-  // parents before children, so a read-only parent never hides a writable child bound earlier
-  mounts.sort((a, b) => a.dest.length - b.dest.length);
-  const seen = new Set<string>();
-  for (const m of mounts) {
-    const key = `${m.kind}:${m.dest}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (m.kind === 'bind') args.push('--bind', m.src as string, m.dest);
-    else if (m.kind === 'ro-bind') args.push('--ro-bind', m.src as string, m.dest);
-    else if (m.kind === 'ro-null') args.push('--ro-bind', '/dev/null', m.dest);
-    else args.push('--tmpfs', m.dest);
-  }
-  return args;
+  return mounts;
 }
 
 /** Where the real shell lives inside a box whose `bash` is replaced by the shim. */
@@ -316,6 +379,9 @@ export function wrapInHarnessSandbox(
   const script = `${bridge} sleep 0.2; exec "$@"`;
   const env = { ...cmd.env };
   if (i.shimDir) env.PATH = `${i.shimDir}:${env.PATH ?? '/usr/bin:/bin'}`;
+  // runner-bare-bin (blocker 2): Claude Code's env scrub wraps every Bash call and hook in its own bubblewrap; under this box's
+  // `--disable-userns` that nested sandbox cannot start (ENOSPC). The box is the sandbox: the scrub is off in it, never nested.
+  if (i.devopsBox) env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '0';
   return {
     bin: i.bwrap ?? 'bwrap',
     // the launcher must not be the masking shim itself: with the shim over `bash`, it runs the real shell

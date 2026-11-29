@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { basename, dirname, join, relative } from 'node:path';
 import {
   type BlueskyFacet,
   composeCaption,
   defaultVideoCaption,
   HASHTAG_POOLS,
   type HashtagPools,
+  type ReelsCheck,
   SCHEDULE_DEFAULTS,
   TikTokOptionsSchema,
   VIDEO_CAPTION_LIMITS,
@@ -15,7 +16,11 @@ import {
   type VideoCaptions,
   type VideoPostMeta,
   type VideoScript,
+  WORKER_OUTDATED_CODE,
+  workerOutdated,
+  workerOutdatedMessage,
 } from '@aom/shared';
+import { appVersion } from '../app-version.ts';
 import { decryptSecret } from '../auth/secrets.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
@@ -30,11 +35,11 @@ import {
   nextFreeSlotOf,
   renderDir,
   renderStart,
+  serverVersion,
   slipVideoPost,
   videoActive,
   videoPostStream,
   videoSettings,
-  videoStorageUsed,
   withLock,
   workerHeartbeat,
 } from '../commands/video-posts.ts';
@@ -42,9 +47,27 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
+import {
+  type FileRejection,
+  isoOrNull,
+  readFileRejection,
+  rejectionReasons,
+  sameArtifact,
+} from './file-rejection.ts';
 import { libraryCatalog } from './library.ts';
 import { signedMediaUrl } from './media-url.ts';
-import { type PushDeps, pushArtifacts } from './push-client.ts';
+import { uploadSlotFile } from './push.ts';
+import {
+  claimRender,
+  durationOverLimit,
+  extendLease,
+  failTooLong,
+  IN_PROCESS_LEASE_MS,
+  markFailed,
+  markRendered,
+  releaseOutdatedWaits,
+} from './render-jobs.ts';
+import { renderWorkerWatch, reportServerRender } from './render-workers.ts';
 import { watchUrl, YouTubeError } from './youtube.ts';
 
 /**
@@ -60,7 +83,6 @@ import { watchUrl, YouTubeError } from './youtube.ts';
  */
 
 const adminScope = { orgId: null, projectId: null, audience: 'admin' } as const;
-const LEASE_MS = 40 * 60_000;
 const STALE_POSTING_MS = 30 * 60_000;
 const PUBLISH_AT_MARGIN_MS = 15 * 60_000;
 const DAY = 86_400_000;
@@ -88,11 +110,21 @@ export type RenderFn = (
 export interface SweepDeps {
   /** Defaults to `renderScript` of video/renders.ts (loaded on first use: it pulls in Playwright and ffmpeg). */
   render?: RenderFn;
-  /** The artifact push (fetch, sleep and backoff); tests inject fakes. */
-  push?: PushDeps;
   /** Overrides `AOM_VIDEO_ROLE`. */
   role?: 'render' | 'publish' | 'all';
+  /** This worker's application version; defaults to appVersion() (tests play an older worker with it). */
+  version?: string | null;
+  /** Checks a rendered MP4 against the Reels rules. Defaults to `checkReelsFile` of @aom/video (loaded on first use). */
+  reelsCheck?: (file: string) => Promise<ReelsCheck>;
 }
+
+const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
+  const { checkReelsFile } = await import('@aom/video');
+  return checkReelsFile(file);
+};
+
+/** A second try, after Instagram refused a file that meets every Reels rule (the one bounded extra attempt). */
+const FILE_RETRY_MS = 5 * 60_000;
 
 const defaultRender: RenderFn = async (script, opts) => {
   const { renderScript } = await import('./renders.ts');
@@ -152,77 +184,117 @@ async function healRenders(ctx: Ctx): Promise<void> {
   );
 }
 
-/** A render that may start: of an approved post once its `not_before` has passed, or an explicit preview in review. */
-const CLAIMABLE = `NOT x.library AND p.script IS NOT NULL
-  AND ((p.status='approved' AND (x.not_before IS NULL OR x.not_before <= $1))
-       OR (x.preview AND p.status IN ('draft','in_review')))
-  AND ((x.status='queued' AND (x.lease_until IS NULL OR x.lease_until <= $1))
-       OR (x.status='rendering' AND x.lease_until < $1))
-  AND x.attempts < $2`;
-
-async function claimRender(ctx: Ctx, previewsOnly = false): Promise<Row | undefined> {
+/**
+ * A failed destination was asked to be rendered again (`detail.rerender`: the new revision). Once that revision is
+ * rendered the destination is tried again with the new file; if the render failed the reason is kept on the destination
+ * (the render's own retry resumes it); the old file is never sent again through this path.
+ */
+export async function resumeRerenders(ctx: Ctx): Promise<void> {
   const now = ctx.clock.now();
-  const claimable = previewsOnly ? `${CLAIMABLE} AND x.preview` : CLAIMABLE;
-  // the disk budget: nothing starts while the rendered videos on disk plus room for one more pass the limit
-  const waiting = await one(
+  const marked = await rows(
     ctx.pool,
-    `SELECT 1 AS x FROM video_renders x JOIN video_posts p ON p.id = x.post_id AND p.revision = x.revision
-      WHERE ${claimable} LIMIT 1`,
-    [now, VIDEO_POST_LIMITS.maxAttempts],
+    `SELECT s.post_id, s.network, s.status, s.error, s.detail, p.status AS post_status, p.revision AS post_revision,
+            r.status AS render_status, r.error AS render_error, r.purged_at
+       FROM social_shares s
+       JOIN video_posts p ON p.id = s.post_id
+       LEFT JOIN video_renders r ON r.post_id = s.post_id AND r.revision = (s.detail->'rerender'->>'revision')::int
+      WHERE s.source='video' AND s.detail ? 'rerender'`,
   );
-  if (!waiting) return undefined;
-  const used = await videoStorageUsed(ctx);
-  if (used + VIDEO_POST_LIMITS.renderReserveBytes > ctx.config.videoMaxBytes) {
-    await alertVideoOnce(
-      ctx,
-      `storage:${now.toISOString().slice(0, 10)}`,
-      'The video disk is full',
-      `Rendered videos take ${Math.round(used / 1024 ** 2)} MB of the ${Math.round(ctx.config.videoMaxBytes / 1024 ** 2)} MB budget (AOM_VIDEO_MAX_BYTES), so no new render starts until published videos are cleaned up.`,
-    );
-    return undefined;
+  for (const s of marked) {
+    const detail = (s.detail ?? {}) as Record<string, any>;
+    const revision = Number(detail.rerender?.revision);
+    const key = [s.post_id, s.network];
+    const dropMarker = (error?: string) =>
+      exec(
+        ctx.pool,
+        `UPDATE social_shares SET detail = detail - 'rerender', error = COALESCE($3, error), updated_at=$4
+          WHERE post_id=$1 AND network=$2 AND source='video'`,
+        [...key, error ?? null, now],
+      );
+    if (s.status !== 'failed') {
+      await dropMarker();
+    } else if (s.post_status !== 'approved' || s.post_revision !== revision) {
+      await dropMarker('the render made for this retry was replaced; retry again');
+    } else if (s.render_status === 'rendered' && !s.purged_at) {
+      // `detail` is copied whole on purpose: it keeps `fileRejection`, so the pre-flight Reels check runs on the new file
+      const next: Record<string, any> = { ...detail, retryAt: now.toISOString() };
+      delete next.rerender;
+      delete next.dest;
+      if (s.network === 'youtube')
+        for (const k of [
+          'videoId',
+          'sessionUri',
+          'sessionStartedAt',
+          'uploadedAt',
+          'steps',
+          'warnings',
+          'publishAt',
+          'verifiedAt',
+          'rejected',
+        ])
+          delete next[k];
+      await exec(
+        ctx.pool,
+        `UPDATE social_shares SET status='pending', attempts=0, next_attempt_at=$3, error=NULL, updated_at=$3,
+                detail=$4::jsonb,
+                external_id = CASE WHEN network='youtube' THEN NULL ELSE external_id END,
+                url = CASE WHEN network='youtube' THEN NULL ELSE url END
+          WHERE post_id=$1 AND network=$2 AND source='video' AND status='failed'
+            AND detail->'rerender'->>'revision' = $5`,
+        [...key, now, JSON.stringify(next), String(revision)],
+      );
+    } else if (s.render_status === 'failed') {
+      const prefix = 'the new render failed: ';
+      if (!String(s.error ?? '').startsWith(prefix))
+        await exec(
+          ctx.pool,
+          `UPDATE social_shares SET error=$3, updated_at=$4 WHERE post_id=$1 AND network=$2 AND source='video'`,
+          [...key, `${prefix}${s.render_error ?? 'the render did not finish'}`.slice(0, 480), now],
+        );
+    }
   }
-  // one render at a time even with several render workers: the claim runs under a transaction-scoped advisory lock, so
-  // two workers cannot both see "nothing is rendering" (READ COMMITTED would let them)
-  const db = await ctx.pool.connect();
-  try {
-    await db.query('BEGIN');
-    await db.query(`SELECT pg_advisory_xact_lock(hashtext('video-render-claim'))`);
-    const claimed = await one(
-      db,
-      `UPDATE video_renders r SET status='rendering', lease_until=$3, attempts=r.attempts+1, error=NULL
-        WHERE r.id = (
-          SELECT x.id FROM video_renders x JOIN video_posts p ON p.id = x.post_id AND p.revision = x.revision
-           WHERE ${claimable}
-             AND NOT EXISTS (SELECT 1 FROM video_renders y WHERE y.status='rendering' AND y.lease_until >= $1)
-           ORDER BY x.not_before NULLS FIRST, p.slot_at NULLS LAST, x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)
-        RETURNING r.*`,
-      [now, VIDEO_POST_LIMITS.maxAttempts, new Date(now.getTime() + LEASE_MS)],
-    );
-    await db.query('COMMIT');
-    return claimed;
-  } catch (err) {
-    await db.query('ROLLBACK').catch(() => {});
-    throw err;
-  } finally {
-    db.release();
-  }
+}
+
+/** This worker's application version (deps.version in tests). */
+const workerVersionOf = (deps: SweepDeps): string | null =>
+  deps.version !== undefined ? deps.version : appVersion();
+
+/** The last "outdated" message this process logged: logged once per distinct message, not on every tick. */
+let loggedOutdated: string | null = null;
+function logOutdated(ctx: Ctx, message: string): void {
+  if (loggedOutdated === message) return;
+  loggedOutdated = message;
+  ctx.log.error({ code: WORKER_OUTDATED_CODE }, message);
+}
+function clearOutdated(ctx: Ctx, version: string | null): void {
+  if (loggedOutdated === null) return;
+  loggedOutdated = null;
+  ctx.log.info(`video worker ${version ?? '(no version)'} is up to date again; rendering resumes`);
 }
 
 /** Claims and renders one queued render (only previews with `previewsOnly`). Returns true when it did something. */
 export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = false): Promise<boolean> {
-  const r = await claimRender(ctx, previewsOnly);
+  // a worker older than the server claims nothing: it logs why and keeps beating, so the flag stays visible
+  const mine = workerVersionOf(deps);
+  const server = await serverVersion(ctx);
+  if (workerOutdated(mine, server)) {
+    logOutdated(ctx, workerOutdatedMessage(mine, server as string));
+    return false;
+  }
+  clearOutdated(ctx, mine);
+  // renders a refused push put back with a wait are free again now that a current worker asks
+  await releaseOutdatedWaits(ctx);
+  const r = await claimRender(ctx, { previewsOnly, leaseMs: IN_PROCESS_LEASE_MS, workerId: null });
   if (!r) return false;
+  await reportServerRender(ctx, r.id).catch((err) => ctx.log.error({ err }, 'server render report failed'));
   const post = await one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [r.post_id]);
   const root = ctx.config.videoDir;
   const outDir = join(root, renderDir(r.post_id, r.revision));
   const lines: string[] = [];
+  const held = { id: r.id as string, attempts: r.attempts as number };
   const beat = setInterval(() => {
-    void beatHeartbeat(ctx, 'render', { busy: 'render' }).catch(() => {});
-    void exec(
-      ctx.pool,
-      `UPDATE video_renders SET lease_until=$2 WHERE id=$1 AND status='rendering' AND attempts=$3`,
-      [r.id, new Date(ctx.clock.now().getTime() + LEASE_MS), r.attempts],
-    ).catch(() => {});
+    void beatHeartbeat(ctx, 'render', { busy: 'render', version: mine }).catch(() => {});
+    void extendLease(ctx, held, IN_PROCESS_LEASE_MS).catch(() => {});
   }, 30_000);
   try {
     const script = post?.script as VideoScript | null;
@@ -239,83 +311,30 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
         ctx.log.info({ postId: r.post_id, renderId: r.id }, `video render: ${l}`);
       },
     });
-    const max = VIDEO_LIMITS.maxSeconds[script.format];
-    if (out.durationSeconds > max) {
-      await exec(
-        ctx.pool,
-        `UPDATE video_renders SET status='failed', attempts=$3, error=$2, finished_at=$4, lease_until=NULL
-          WHERE id=$1 AND status='rendering' AND attempts=$5`,
-        [
-          r.id,
-          `the video is ${Math.round(out.durationSeconds)} seconds; the limit is ${max}. Shorten the script.`,
-          VIDEO_POST_LIMITS.maxAttempts,
-          ctx.clock.now(),
-          r.attempts,
-        ],
-      );
+    const tooLong = durationOverLimit(script.format, out.durationSeconds);
+    if (tooLong) {
+      await failTooLong(ctx, held, tooLong);
       return true;
     }
     const rel = (p: string | null) => (p ? relative(root, p) : null);
     const a = out.artifacts;
-    // a render worker that is not on the machine with the video volume pushes every file to production first; the render
-    // is `rendered` only once all of them are acknowledged, and the local copy goes after that
-    const pushing = !!(ctx.config.videoPushUrl && ctx.config.videoWorkerToken);
-    if (pushing) {
-      const files = Object.values(a).filter((f): f is string => !!f && existsSync(f));
-      await pushArtifacts(
-        { baseUrl: ctx.config.videoPushUrl as string, token: ctx.config.videoWorkerToken as string },
-        r.id,
-        files,
-        deps.push,
-      );
-    }
-    await exec(
-      ctx.pool,
-      `UPDATE video_renders SET status='rendered', lease_until=NULL, error=NULL, duration_s=$2, bytes=$3, artifacts=$4::jsonb, finished_at=$5
-        WHERE id=$1 AND status='rendering' AND attempts=$6`,
-      [
-        r.id,
-        out.durationSeconds,
-        out.bytes,
-        JSON.stringify(
-          Object.fromEntries(
-            Object.entries({
-              video: rel(a.video),
-              captionsVtt: rel(a.captionsVtt),
-              captionsSrt: rel(a.captionsSrt),
-              thumb: rel(a.thumb),
-              script: rel(a.script),
-              description: rel(a.description),
-              log: rel(a.log),
-            }).filter(([, v]) => v),
-          ),
-        ),
-        ctx.clock.now(),
-        r.attempts,
-      ],
-    );
-    if (pushing) {
-      await rm(outDir, { recursive: true, force: true });
-      await rmdir(join(root, r.post_id)).catch(() => {}); // the post's folder too, unless another revision is in it
-    }
+    // the in-process path renders on the CPU, exactly as before (GPU encoding is the remote worker's: R19)
+    await markRendered(ctx, held, {
+      durationSeconds: out.durationSeconds,
+      bytes: out.bytes,
+      artifacts: {
+        video: rel(a.video),
+        captionsVtt: rel(a.captionsVtt),
+        captionsSrt: rel(a.captionsSrt),
+        thumb: rel(a.thumb),
+        script: rel(a.script),
+        description: rel(a.description),
+        log: rel(a.log),
+      },
+      encoder: 'cpu',
+    });
   } catch (err) {
-    const message = (err instanceof Error ? err.message : String(err)).slice(0, 480);
-    const final = (r.attempts as number) >= VIDEO_POST_LIMITS.maxAttempts;
-    await exec(
-      ctx.pool,
-      // a stale worker (its lease ran out and the render was reclaimed) must not overwrite the new owner's row; a failed
-      // attempt waits attempts x 1 minute before the next one
-      `UPDATE video_renders SET status=$2, error=$3, lease_until=$6, finished_at=$4
-        WHERE id=$1 AND status='rendering' AND attempts=$5`,
-      [
-        r.id,
-        final ? 'failed' : 'queued',
-        message,
-        final ? ctx.clock.now() : null,
-        r.attempts,
-        final ? null : new Date(ctx.clock.now().getTime() + (r.attempts as number) * 60_000),
-      ],
-    );
+    await markFailed(ctx, held, err instanceof Error ? err.message : String(err));
     ctx.log.warn({ err, postId: r.post_id }, 'video render failed');
   } finally {
     clearInterval(beat);
@@ -399,6 +418,8 @@ type Detail = {
   lastCheckedAt?: string;
   steps?: Record<string, string>;
   warnings?: string[];
+  /** YouTube refused the uploaded video (the reason): a new file may be uploaded. */
+  rejected?: string;
 };
 
 async function saveDetail(
@@ -661,11 +682,13 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
     // YouTube may lock the video private (an API project that has not passed the audit): read back what it did. A video
     // scheduled for its slot is private WITH a publishAt; whether it really goes public is checked after the slot passes.
     const status = await call((t) => ctx.youtube.videoStatus(t, videoId));
-    if (status && (status.uploadStatus === 'rejected' || status.uploadStatus === 'failed'))
+    if (status && (status.uploadStatus === 'rejected' || status.uploadStatus === 'failed')) {
+      detail.rejected = status.rejectionReason ?? status.failureReason ?? status.uploadStatus;
       throw new YouTubeError(
         'final',
         `YouTube rejected the video: ${status.rejectionReason ?? status.failureReason ?? status.uploadStatus}`,
       );
+    }
     const locked =
       !!status && privacy !== 'private' && status.privacyStatus === 'private' && !status.publishAt;
     // unlisted/private need no check; a public video uploaded without a publishAt is verified when YouTube shows it public
@@ -766,7 +789,7 @@ export function destinationCaption(
   return composeCaption(network, text, c.tags, '', VIDEO_CAPTION_LIMITS[network]);
 }
 
-async function runDestination(ctx: Ctx, share: Row): Promise<void> {
+async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promise<void> {
   const now = ctx.clock.now();
   const network = share.network as ShortDestination;
   const post = await one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [share.post_id]);
@@ -805,8 +828,13 @@ async function runDestination(ctx: Ctx, share: Row): Promise<void> {
     detail.dest = state;
     await setShare(`detail=$4::jsonb`, [JSON.stringify(detail)]);
   };
-  const fail = async (message: string, alert: boolean) => {
-    await setShare(`status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1`, [message]);
+  const fail = async (message: string, alert: boolean, rejection?: FileRejection) => {
+    if (rejection)
+      await setShare(
+        `status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1, detail=$5::jsonb`,
+        [message, JSON.stringify({ ...detail, dest: state, fileRejection: rejection })],
+      );
+    else await setShare(`status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1`, [message]);
     await ctx.store.append([
       {
         streamId: stream,
@@ -820,6 +848,37 @@ async function runDestination(ctx: Ctx, share: Row): Promise<void> {
     ]);
     if (alert) await alertOnce(ctx, network, `A video failed for good: ${message}`, true);
   };
+  const reelsCheck = deps.reelsCheck ?? defaultReelsCheck;
+  const checked = (
+    renderId: string,
+    outcome: 'needs_rerender' | 'one_more_attempt' | 'check_failed' | 'preflight_ok',
+    check: ReelsCheck | null,
+    note?: string,
+  ) =>
+    ctx.store.append([
+      {
+        streamId: stream,
+        event: {
+          type: 'VideoFileChecked',
+          payload: {
+            postId: post.id,
+            network: 'instagram',
+            renderId,
+            passed: check?.passed ?? false,
+            failed: (
+              check?.failed.map((f) => ({ rule: f.rule, message: f.message })) ?? [
+                { rule: 'check', message: note ?? 'the check could not run' },
+              ]
+            ).slice(0, 20),
+            outcome,
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: adminScope,
+      },
+    ]);
+  // what the Instagram branch of the catch needs to know about the file that was sent
+  let ig: { file: string; fp: FileRejection['artifact']; rej: FileRejection | undefined } | undefined;
   try {
     if (Object.keys(state).length === 0 && now.getTime() > deadline)
       return void (await fail(
@@ -839,6 +898,49 @@ async function runDestination(ctx: Ctx, share: Row): Promise<void> {
         return;
       }
       return void (await fail('the video file was not found (the video volume)', true));
+    }
+    if (network === 'instagram') {
+      const fp = {
+        renderId: render.id as string,
+        finishedAt: isoOrNull(render.finished_at),
+        bytes: statSync(file).size,
+      };
+      const rej = readFileRejection(detail);
+      ig = { file, fp, rej };
+      if (rej && sameArtifact(rej.artifact, fp)) {
+        // the same file Instagram refused: it is never sent again, however the share got back to pending
+        if (rej.kind !== 'rejected_compliant' || rej.rejections >= 2)
+          return void (await fail(
+            `Instagram refused this video file and it is not sent again; it needs a new render: ${rejectionReasons(rej)}`.slice(
+              0,
+              480,
+            ),
+            false,
+          ));
+      } else if (rej) {
+        // a new file after a rejection: check it before it is sent
+        const check = await reelsCheck(file).catch((e: unknown) => {
+          ctx.log.warn({ postId: post.id, err: e }, 'the Reels check could not run before posting');
+          return null;
+        });
+        if (check && !check.passed) {
+          const message =
+            `The new video file does not meet the Instagram Reels rules; it needs a new render: ${check.failed.map((f) => f.message).join('; ')}`.slice(
+              0,
+              480,
+            );
+          await checked(render.id, 'needs_rerender', check);
+          return void (await fail(message, true, {
+            kind: 'needs_rerender',
+            artifact: fp,
+            rejections: 0,
+            at: now.toISOString(),
+            error: message,
+            check,
+          }));
+        }
+        if (check) await checked(render.id, 'preflight_ok', check);
+      }
     }
     const settings = await videoSettings(ctx);
     const meta = post.meta as VideoPostMeta;
@@ -915,6 +1017,76 @@ async function runDestination(ctx: Ctx, share: Row): Promise<void> {
       await alertOnce(ctx, network, message, true);
       return;
     }
+    if (kind === 'file' && ig) {
+      // the network refused this very file: the same bytes are never sent again for the same reason
+      const { fp, rej } = ig;
+      const base = { artifact: fp, at: now.toISOString(), error: message };
+      if (rej && sameArtifact(rej.artifact, fp)) {
+        // refused a second time although it meets every rule: the end of the bounded extra attempt
+        const second: FileRejection = { ...rej, ...base, rejections: rej.rejections + 1 };
+        return void (await fail(
+          `Instagram refused this file again although it meets the Reels rules; it is not sent again: ${message}`.slice(
+            0,
+            480,
+          ),
+          true,
+          second,
+        ));
+      }
+      let check: ReelsCheck | null = null;
+      let checkError = '';
+      try {
+        check = await reelsCheck(ig.file);
+      } catch (e) {
+        checkError = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+      }
+      if (!check) {
+        await checked(fp.renderId, 'check_failed', null, checkError);
+        const text =
+          `Instagram refused the video and the file could not be checked against the Reels rules (${checkError}): ${message}`.slice(
+            0,
+            480,
+          );
+        return void (await fail(text, true, {
+          kind: 'check_failed',
+          ...base,
+          rejections: 1,
+          error: text,
+          check: null,
+        }));
+      }
+      if (!check.passed) {
+        const text =
+          `Instagram could not process the video; it needs a new render: ${check.failed.map((f) => f.message).join('; ')}`.slice(
+            0,
+            480,
+          );
+        await checked(fp.renderId, 'needs_rerender', check);
+        return void (await fail(text, true, {
+          kind: 'needs_rerender',
+          ...base,
+          rejections: 1,
+          error: text,
+          check,
+        }));
+      }
+      const rec: FileRejection = { kind: 'rejected_compliant', ...base, rejections: 1, check };
+      await checked(fp.renderId, 'one_more_attempt', check);
+      ctx.log.warn(
+        { postId: post.id, check },
+        'Instagram rejected a file that meets the Reels rules; one more attempt',
+      );
+      if (now.getTime() + FILE_RETRY_MS > deadline)
+        return void (await fail(`gave up 6 hours after the slot: ${message}`, true, rec));
+      const { dest: _dropped, ...rest } = detail;
+      await setShare(`status='pending', attempts=$4, error=$5, next_attempt_at=$6, detail=$7::jsonb`, [
+        (share.attempts as number) + 1,
+        message,
+        new Date(now.getTime() + FILE_RETRY_MS),
+        JSON.stringify({ ...rest, fileRejection: rec }),
+      ]);
+      return;
+    }
     const attempts = (share.attempts as number) + 1;
     const wait = DEST_BACKOFF_MS[Math.min(attempts - 1, DEST_BACKOFF_MS.length - 1)] as number;
     // a retry the destination bounds itself (Instagram's processing failures) stops after its number of attempts
@@ -941,7 +1113,7 @@ async function runDestination(ctx: Ctx, share: Row): Promise<void> {
 }
 
 /** Claims and posts one due destination share (a slot that has come, a retry that is due). Returns true when it did something. */
-export async function postNextDestination(ctx: Ctx): Promise<boolean> {
+export async function postNextDestination(ctx: Ctx, deps: SweepDeps = {}): Promise<boolean> {
   const now = ctx.clock.now();
   const claimed = await one(
     ctx.pool,
@@ -957,7 +1129,7 @@ export async function postNextDestination(ctx: Ctx): Promise<boolean> {
     [now],
   );
   if (!claimed) return false;
-  await runDestination(ctx, claimed);
+  await runDestination(ctx, claimed, deps);
   return true;
 }
 
@@ -1091,6 +1263,8 @@ const HOUR = 3_600_000;
  */
 export async function videoWatch(ctx: Ctx): Promise<{ slipped: number; alerts: number }> {
   const out = { slipped: 0, alerts: 0 };
+  // remote render workers (R16, R23): "no render worker seen for 30 min while renders wait", and the log's pruning
+  if ((await renderWorkerWatch(ctx).catch(() => ({ alerted: false }))).alerted) out.alerts++;
   if (!(await videoActive(ctx))) return out;
   const now = ctx.clock.now();
   const send = async (key: string, heading: string, reason: string) => {
@@ -1144,6 +1318,22 @@ export async function videoWatch(ctx: Ctx): Promise<{ slipped: number; alerts: n
         'A video failed to render',
         `"${p.title}" goes out at ${new Date(p.slot_at).toISOString()} but its render failed: ${p.error ?? 'unknown error'}. Fix the script or retry the render.`,
       );
+  }
+  // 2b. a worker older than the server (the same path as "offline": one mail per worker version / server version pair,
+  // so a worker that misses another release is reported again)
+  const server = await serverVersion(ctx);
+  for (const role of ['render', 'publish'] as const) {
+    const b = await workerHeartbeat(ctx, role, server);
+    if (!b.running || !b.outdated || !server) continue;
+    await send(
+      `outdated:${role}:${b.version ?? 'none'}:${server}`,
+      `The video ${role} worker is out of date`,
+      `${workerOutdatedMessage(b.version, server)}. ${
+        role === 'render'
+          ? 'Until it is updated it renders nothing and the server refuses its files, so scheduled videos wait and may slip.'
+          : 'It runs older upload and posting code than the server.'
+      } Update the worker image and restart it; rendering resumes by itself on its next heartbeat.`,
+    );
   }
   // 3. an empty slot while scripts wait
   for (const format of ['long', 'short'] as const) {
@@ -1221,6 +1411,8 @@ export async function cleanupVideos(ctx: Ctx, opts: { force?: boolean } = {}): P
       const v = a[k];
       if (typeof v !== 'string' || !v || v.startsWith('/') || v.startsWith('lib:')) continue; // a help video, not ours
       await rm(join(root, v), { force: true });
+      // and its upload slot (render job API), so a re-render of this revision starts clean
+      await rm(uploadSlotFile(dirname(join(root, v)), basename(v)), { force: true });
       delete keep[k];
     }
     if (!onlyVideo) await rm(join(root, renderDir(r.post_id, r.revision)), { recursive: true, force: true });
@@ -1237,7 +1429,8 @@ export async function cleanupVideos(ctx: Ctx, opts: { force?: boolean } = {}): P
     ctx.pool,
     `SELECT r.* FROM video_renders r JOIN video_posts p ON p.id = r.post_id
       WHERE NOT r.library AND r.purged_at IS NULL AND r.revision < p.revision
-        AND COALESCE(r.finished_at, r.created_at) < $1 AND p.approved_render_id IS DISTINCT FROM r.id`,
+        AND COALESCE(r.finished_at, r.created_at) < $1 AND p.approved_render_id IS DISTINCT FROM r.id
+        AND NOT EXISTS (SELECT 1 FROM social_shares s WHERE s.post_id = p.id AND s.source='video' AND s.detail ? 'rerender')`,
     [ago(DAY)],
   ))
     await purge(r, false);
@@ -1294,38 +1487,7 @@ export async function cleanupVideos(ctx: Ctx, opts: { force?: boolean } = {}): P
 // ---- the loop
 
 /**
- * Render machines that push their files delete them after the push; a crash in between leaves a directory behind.
- * Remove local render directories older than a day whose render is not being worked on. At most once an hour.
- */
-let lastLocalSweep = 0;
-export async function cleanupLocalRenders(ctx: Ctx): Promise<number> {
-  const nowMs = ctx.clock.now().getTime();
-  if (nowMs - lastLocalSweep < 3_600_000) return 0;
-  lastLocalSweep = nowMs;
-  const root = ctx.config.videoDir;
-  let removed = 0;
-  const dirs = async (p: string) =>
-    (await readdir(p, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory());
-  for (const post of await dirs(root))
-    for (const rev of await dirs(join(root, post.name))) {
-      const dir = join(root, post.name, rev.name);
-      const age = nowMs - (await stat(dir)).mtimeMs;
-      if (age < DAY || !/^\d+$/.test(rev.name)) continue;
-      const busy = await one(
-        ctx.pool,
-        `SELECT 1 AS x FROM video_renders WHERE post_id::text=$1 AND revision=$2 AND status='rendering'`,
-        [post.name, Number(rev.name)],
-      );
-      if (busy) continue;
-      await rm(dir, { recursive: true, force: true });
-      removed++;
-    }
-  return removed;
-}
-
-/**
- * One pass of the worker, by role (`AOM_VIDEO_ROLE`): `render` beats `video_worker_render` and renders (plus clearing its
- * own leftovers when it pushes); `publish` beats `video_worker_publish` and does everything else (render rows, the watch,
+ * One pass of the worker, by role (`AOM_VIDEO_ROLE`): `render` beats `video_worker_render` and renders; `publish` beats `video_worker_publish` and does everything else (render rows, the watch,
  * destination rows, uploads, re-checks, cleanup); `all` does both. Returns what it did (for tests and the log).
  */
 export async function videoTick(
@@ -1335,8 +1497,9 @@ export async function videoTick(
   const role = deps.role ?? ctx.config.videoRole;
   const doRender = role !== 'publish';
   const doPublish = role !== 'render';
-  if (doRender) await beatHeartbeat(ctx, 'render');
-  if (doPublish) await beatHeartbeat(ctx, 'publish');
+  const beat = deps.version !== undefined ? { version: deps.version } : {};
+  if (doRender) await beatHeartbeat(ctx, 'render', beat);
+  if (doPublish) await beatHeartbeat(ctx, 'publish', beat);
   if (!(await videoActive(ctx))) {
     // no channel yet: a preview the owner asked for still renders (it uploads nothing), so the script can be checked
     // before YouTube is connected; scheduled renders wait for the channel
@@ -1346,28 +1509,27 @@ export async function videoTick(
   }
   if (doPublish) {
     await healRenders(ctx);
+    await resumeRerenders(ctx);
     await videoWatch(ctx).catch((err) => ctx.log.error({ err }, 'video watch failed'));
     await createMissingUploads(ctx);
   }
   let rendered = false;
   if (doRender) {
     rendered = await renderNext(ctx, deps);
-    if (rendered && doPublish) await createMissingUploads(ctx);
+    if (rendered && doPublish) {
+      await resumeRerenders(ctx);
+      await createMissingUploads(ctx);
+    }
   }
   let uploaded = false;
   let cleaned = 0;
   if (doPublish) {
     uploaded = await uploadNext(ctx);
     // the slots that have come: up to a handful of destinations per pass (each can take minutes)
-    for (let i = 0; i < 5 && (await postNextDestination(ctx)); i++) uploaded = true;
+    for (let i = 0; i < 5 && (await postNextDestination(ctx, deps)); i++) uploaded = true;
     await recheckPublished(ctx).catch((err) => ctx.log.error({ err }, 'video re-check failed'));
     cleaned = await cleanupVideos(ctx).catch((err) => {
       ctx.log.error({ err }, 'video cleanup failed');
-      return 0;
-    });
-  } else if (ctx.config.videoPushUrl) {
-    cleaned = await cleanupLocalRenders(ctx).catch((err) => {
-      ctx.log.error({ err }, 'local render cleanup failed');
       return 0;
     });
   }

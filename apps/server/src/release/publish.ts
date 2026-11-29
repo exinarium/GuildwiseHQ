@@ -7,6 +7,7 @@ import {
   RELEASE_PUBLISH_CAPABILITY,
   type ReleasePublishPayload,
   ReleasePublishPayloadSchema,
+  type ReleasePublishResult,
   ReleasePublishResultSchema,
   releaseTitle,
   streamId,
@@ -24,10 +25,22 @@ import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { closeRunningPrepForRelease } from './docs-prep.ts';
+import { requestReleaseFacts } from './facts.ts';
 import { appendReleaseFailure } from './ship.ts';
 
 const FIRST_DAY_SECONDS = 180;
 const LATER_SECONDS = 3600;
+
+/** The desk line about main merged back into the working branch after tagging; null when there is nothing to say. */
+export function mergeBackLine(mb: ReleasePublishResult['mergeBack'], tag: string): string | null {
+  if (!mb) return null;
+  if (mb.state === 'fast-forward' || mb.state === 'merged')
+    return `The main branch was merged back into ${mb.branch}${mb.sha ? ` (${mb.sha.slice(0, 7)})` : ''}.`;
+  if (mb.state === 'failed')
+    return `Could not merge the main branch back into ${mb.branch}: ${mb.reason ?? 'unknown reason'}. Merge it by hand; the next release still starts from ${tag}.`;
+  return null;
+}
 
 /** A workstation with the clone that announces `release-publish:1`: the ship's own first, then the one seen last. */
 async function publishWorkstation(db: Queryable, ship: Row): Promise<string | null> {
@@ -253,6 +266,7 @@ export async function applyReleasePublishResult(
   const parsed = ReleasePublishResultSchema.safeParse(result);
   const r = parsed.success ? parsed.data : undefined;
   void workstationId;
+  const published: { repoId: string | null } = { repoId: null };
   await withAppendTx(ctx.pool, async (tx) => {
     const ship = await one(tx, 'SELECT * FROM release_ships WHERE id=$1 FOR UPDATE', [shipId]);
     if (!ship || (ship.status !== 'committed' && ship.status !== 'tagged')) return;
@@ -354,6 +368,8 @@ export async function applyReleasePublishResult(
         ? pageText
         : `Release page ${rel.state === 'created' ? 'created' : 'already existed (not changed)'}: ${rel.url ?? ''}`,
       ...(rel.message && rel.state !== 'none' ? [rel.message] : []),
+      // display only: a merge-back push starts nothing (no deploy, no release prep)
+      mergeBackLine(r.mergeBack, tag),
     ];
     await ctx.store.append(
       [
@@ -406,5 +422,10 @@ export async function applyReleasePublishResult(
       ] as never,
       { tx },
     );
+    // a run started by hand while the release was landing belongs to it as well
+    await closeRunningPrepForRelease(ctx, tx, ship.project_id, ship.version);
+    published.repoId = ship.repo_id;
   });
+  // the facts are read again at once, so nothing waits on facts from before the release
+  if (published.repoId) await requestReleaseFacts(ctx, published.repoId, 'release').catch(() => undefined);
 }

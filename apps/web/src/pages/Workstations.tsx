@@ -1,6 +1,6 @@
 import type { WorkstationDto } from '@aom/shared';
 import { ChevronRight, Server, TriangleAlert } from 'lucide-react';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAgentHomes } from '../api/queries/agent-move.ts';
 import { useMe } from '../api/queries/auth.ts';
@@ -17,6 +17,7 @@ import { MoveAllAgentsDialog } from '../components/agents/MoveAllAgentsDialog.ts
 import { DevOpsPanel } from '../components/DevOpsPanel.tsx';
 import { GitConnectionsPanel } from '../components/GitConnections.tsx';
 import { JiraStatusLine } from '../components/JiraStatusLine.tsx';
+import { ApprovalsLink } from '../components/LocalCommand.tsx';
 import { RepoSyncLine } from '../components/RepoSync.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
 import { SandboxUnavailable, SandboxWarning } from '../components/SandboxWarning.tsx';
@@ -49,6 +50,8 @@ import { OrgSourceFolder } from '../components/workstations/OrgSourceFolder.tsx'
 import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
 import { RunnerUpdateBadge } from '../components/workstations/RunnerUpdateBadge.tsx';
 import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
+import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
+import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
 import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useCanManageOrg } from '../lib/orgRole.ts';
@@ -89,6 +92,28 @@ function useOpenRows(userId: string | undefined): [Set<string>, (id: string, ope
   return [open, set];
 }
 
+/** Offline this long and the card says so plainly (UAT 1.10.0 finding 4: a runner offline all day looked like a grey dot). */
+export const OFFLINE_NOTICE_MS = 5 * 60_000;
+
+/** The plain offline line of a workstation card, or null while connected or only briefly offline. */
+export function offlineNotice(
+  w: Pick<WorkstationDto, 'connected' | 'lastSeenAt'>,
+  now: number = Date.now(),
+): string | null {
+  if (w.connected) return null;
+  if (!w.lastSeenAt) return null;
+  const ms = now - Date.parse(w.lastSeenAt);
+  if (!(ms >= OFFLINE_NOTICE_MS)) return null;
+  const mins = Math.floor(ms / 60_000);
+  const span =
+    mins < 120
+      ? `${mins} minutes`
+      : mins < 48 * 60
+        ? `${Math.floor(mins / 60)} hours`
+        : `${Math.floor(mins / 1440)} days`;
+  return `Not connected for ${span}. The runner on this computer is not reaching the server, so nothing runs here. On the computer, run \`guildwise-runner doctor\` to see why; restarting the computer also restarts the runner.`;
+}
+
 export function pairCommand(code: string, origin: string = location.origin): string {
   return `guildwise-runner pair --server ${origin} --code ${code} --name "My workstation"`;
 }
@@ -101,6 +126,14 @@ export function Workstations() {
   const [pairOpen, setPairOpen] = useState(false);
   const [params] = useSearchParams();
   const [addOpen, setAddOpen] = useState(() => params.get('add') === '1');
+  // `?open=<id>` (the Desk's "Turn on ..." link for a DevOps switch) opens that workstation's card
+  const openParam = params.get('open');
+  const openedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openParam || openedFor.current === openParam) return;
+    openedFor.current = openParam;
+    setOpen(openParam, true);
+  }, [openParam, setOpen]);
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
@@ -150,7 +183,11 @@ export function Workstations() {
           }
         />
       )}
+      <ReinstallRequired onReinstall={() => setAddOpen(true)} />
       <CloudWorkstations canManage={canManageCloud} />
+      {q.data && !me.data?.activeOrg?.simulation && (
+        <NotServedNotice workstations={q.data.filter((w) => w.status === 'active')} />
+      )}
       <ul className="flex flex-col gap-3">
         {q.data
           ?.filter((w) => w.status === 'active')
@@ -358,6 +395,17 @@ export function WorkstationCard({
             <ConnectionDot connected={w.connected} />
             {!admin && (
               <ButtonLink
+                to={`/workstations/${w.id}/devops-log`}
+                variant="ghost"
+                size="sm"
+                data-testid="workstation-devops-log"
+                aria-label={`DevOps commands on ${w.name}`}
+              >
+                DevOps log
+              </ButtonLink>
+            )}
+            {!admin && (
+              <ButtonLink
                 to={integrationsLink(w.id)}
                 variant="secondary"
                 size="sm"
@@ -366,6 +414,34 @@ export function WorkstationCard({
               >
                 Integrations
               </ButtonLink>
+            )}
+            {!admin && (
+              <ButtonLink
+                to={`/workstations/${w.id}/approvals`}
+                variant="secondary"
+                size="sm"
+                data-testid="workstation-approvals"
+                aria-label={`Approvals of ${w.name}`}
+              >
+                Approvals
+              </ButtonLink>
+            )}
+            {!admin && w.localAuthority?.windowPort ? (
+              <ApprovalsLink port={w.localAuthority.windowPort} testId="workstation-approvals-window" />
+            ) : null}
+            {!admin && w.localAuthority?.windowError ? (
+              <span
+                role="status"
+                className="text-sm text-warning"
+                data-testid="workstation-approvals-window-error"
+              >
+                Approvals on this computer could not start: {w.localAuthority.windowError}
+              </span>
+            ) : null}
+            {offlineNotice(w) && (
+              <span role="status" className="text-sm text-warning" data-testid="workstation-offline-notice">
+                {offlineNotice(w)}
+              </span>
             )}
             {!w.connected && holdsAgents && (
               <Button
@@ -474,6 +550,7 @@ export function WorkstationCard({
             {w.lastSeenAt && (
               <p className="mt-1 text-xs text-subtle">Last seen {formatDateTime(w.lastSeenAt)}</p>
             )}
+            {!admin && <WorksFor w={w} />}
             {!admin && <OrgSourceFolder w={w} />}
             {!admin && <AgentToolchains w={w} />}
             {!admin && !business && <GitConnectionsPanel w={w} />}

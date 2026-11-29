@@ -12,12 +12,13 @@ import {
   type ReleaseShipResult,
   type ReleaseShipStep,
   releaseChangelog,
+  releaseCommitSubject,
   releaseSectionOf,
   replaceComponentVersion,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, revParse } from './git.ts';
+import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -28,7 +29,8 @@ import {
   requireCommitIdentity,
 } from './identity.ts';
 import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
-import { componentFactsAt } from './release-facts.ts';
+import { componentFactsAt, escapeRe } from './release-facts.ts';
+import { formatNotice, formatReleaseFiles, type ReleaseExec } from './release-format.ts';
 import { withRepoLock } from './repo-lock.ts';
 import type { GitAuth } from './worktrees.ts';
 
@@ -41,13 +43,23 @@ export interface ReleaseShipInput {
   /** Folder of the throwaway integration worktrees. */
   integrationDir: string;
   auth?: GitAuth;
+  /** Runs the repository's formatter on the files the release commit wrote (absent: that check is skipped). */
+  exec?: ReleaseExec;
+  /** Toolchain PATH folders, searched for the formatter after the clone's node_modules/.bin. */
+  toolPathDirs?: string[];
+  /** R18-S: the formatter runs only for a configuration approved locally (policy.json `formatterPins`). */
+  formatterPinned?: (configHash: string) => boolean;
+  /** easy-runner-setup: raises the `formatter.pin` step and returns its copy-paste command. */
+  onUnpinnedFormatter?: (configHash: string) => string | null;
 }
 
 type Bumps = ReleaseShipResult['components'];
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const firstLine = (s: string): string => s.trim().slice(0, 3500);
+/** The kind of line ending a text ends with (not its last characters: a VERSION file may end with the version). */
+const finalEol = (s: string): 'crlf' | 'lf' | 'none' =>
+  s.endsWith('\r\n') ? 'crlf' : s.endsWith('\n') ? 'lf' : 'none';
 
 function fail(
   step: ReleaseShipStep,
@@ -96,8 +108,8 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
     [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
     authEnv,
   );
-  const originRef = `refs/remotes/origin/${wb}`;
-  const tip = await revParse(repoPath, originRef);
+  // gate-fixes-2 Rule B: origin's tip from ls-remote, never refs/remotes/origin/<wb>
+  const tip = await ruleBTip(repoPath, wb, a);
   if (!tip) return fail('prepare', `the working branch '${wb}' does not exist on origin`);
 
   // 2. already released: the version section is on the working branch
@@ -226,6 +238,12 @@ async function commitRelease(
       if (text === null) return fail('components', `cannot read ${rule.versionFile}`);
       const out = replaceComponentVersion(rule, text, { version: b.to });
       if (!out.ok) return fail('components', `${rule.versionFile}: ${out.message}`);
+      // the only change may be the version value: same length delta and the same final line ending
+      if (
+        out.text.length - text.length !== out.to.length - out.from.length ||
+        finalEol(out.text) !== finalEol(text)
+      )
+        return fail('components', `${rule.versionFile}: the bump would change more than the version`);
       await writeFile(join(wt, rule.versionFile), out.text, 'utf8');
       written.push(rule.versionFile);
     }
@@ -247,15 +265,37 @@ async function commitRelease(
     const out = releaseChangelog(existing, { version: p.version, date: p.date, bumps });
     if (out.kind === 'error') return fail('changelog', out.message);
     section = out.section;
-    if (out.kind === 'rewritten') await writeFile(changelogPath, out.md, 'utf8');
+    if (out.kind === 'rewritten') {
+      await writeFile(changelogPath, out.md, 'utf8');
+      written.push('CHANGELOG.md');
+    }
   } else {
     if (!p.notes?.trim())
       return fail('changelog', 'the repository has no CHANGELOG.md and there are no release notes');
     const out = newChangelog(p.projectName, { version: p.version, date: p.date, bumps, notes: p.notes });
     section = out.section;
     await writeFile(changelogPath, out.md, 'utf8');
+    written.push('CHANGELOG.md');
   }
-  written.push('CHANGELOG.md');
+
+  // format check: the repository's own formatter on exactly the written files, before anything is committed
+  const fmt = await formatReleaseFiles({
+    worktree: wt,
+    files: written,
+    repoPath: input.repoPath,
+    pathDirs: input.toolPathDirs ?? [],
+    ...(input.exec ? { exec: input.exec } : {}),
+    ...(input.formatterPinned ? { formatterPinned: input.formatterPinned } : {}),
+    ...(input.onUnpinnedFormatter ? { onUnpinnedFormatter: input.onUnpinnedFormatter } : {}),
+  });
+  if (fmt.state === 'failed')
+    return fail(
+      'commit',
+      `the ${fmt.tool} check failed on ${fmt.failing.join(', ')}; nothing was committed or pushed. ` +
+        `Fix it on ${p.workingBranch}, then Retry.\n$ ${fmt.commands.at(-1)}\n${fmt.output}`,
+      { notices },
+    );
+  notices.push(formatNotice(fmt));
 
   // commit
   const add = await git(wt, ['add', '--', ...written]);
@@ -272,7 +312,7 @@ async function commitRelease(
     p.signOff === undefined ? await detectSignOff(wt) : { required: p.signOff, reason: 'requested' };
   const commit = await git(
     wt,
-    ['commit', '-m', `chore(release): ${p.version}`, ...(sign.required ? ['--signoff'] : [])],
+    ['commit', '-m', releaseCommitSubject(p.version), ...(sign.required ? ['--signoff'] : [])],
     { env: commitEnv(identity) },
   );
   if (commit.exitCode !== 0)

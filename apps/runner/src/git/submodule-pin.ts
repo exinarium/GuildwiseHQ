@@ -6,7 +6,7 @@ import {
   type RepoBumpSubmoduleResult,
 } from '@aom/shared';
 import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, revParse } from './git.ts';
+import { advanceLocalBranch, git, hasRemote, ruleBTip } from './git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -74,13 +74,17 @@ export function resolveRelativeSubmoduleUrl(originRaw: string, rel: string): str
 
 /**
  * The submodules a `.gitmodules` file declares: name, path, the clonable url and its normalized form. A relative url
- * (`../core.git`) is resolved against the url of D's own origin, the way git does.
+ * (`../core.git`) is resolved against the url of D's own origin, the way git does. With `at`, the file is read from that
+ * commit instead of the working tree.
  */
 export async function readSubmodules(
   worktree: string,
   originUrl: string,
+  opts: { at?: string } = {},
 ): Promise<Array<{ name: string; path: string; url: string; normalized: string }>> {
-  const r = await git(worktree, ['config', '--file', '.gitmodules', '--list', '-z']);
+  // `at`: read the file of that commit (no checkout) instead of the working tree's.
+  const source = opts.at ? ['--blob', `${opts.at}:.gitmodules`] : ['--file', '.gitmodules'];
+  const r = await git(worktree, ['config', ...source, '--list', '-z']);
   if (r.exitCode !== 0) return [];
   const byName = new Map<string, { path?: string; url?: string }>();
   for (const entry of r.stdout.split('\0')) {
@@ -148,9 +152,9 @@ async function attemptBump(input: BumpSubmoduleInput): Promise<RepoBumpSubmodule
     return fail(
       `could not fetch ${branch} from origin: ${(fetched.stderr || fetched.stdout).trim().slice(0, 300)}`,
     );
-  const startPoint = `origin/${branch}`;
-  if (!(await revParse(repoPath, startPoint)))
-    return fail(`the working branch '${branch}' does not exist on origin`);
+  // gate-fixes-2 Rule B: the pin commit is cut from origin's tip read with ls-remote (a sha)
+  const startPoint = await ruleBTip(repoPath, branch, a);
+  if (!startPoint) return fail(`the working branch '${branch}' does not exist on origin`);
 
   const tempBranch = integrationBranchName(`pin-${p.repoId.slice(0, 8)}`);
   const dir = join(input.integrationDir, `pin-${p.repoId.slice(0, 8)}`);
@@ -205,7 +209,9 @@ async function attemptBump(input: BumpSubmoduleInput): Promise<RepoBumpSubmodule
           path: found.path,
         });
       const newHead = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-      const push = await git(wt, [...a.args, 'push', 'origin', `HEAD:refs/heads/${branch}`], { env: a.env });
+      const push = await git(wt, [...a.args, 'push', 'origin', `${newHead}:refs/heads/${branch}`], {
+        env: a.env,
+      });
       if (push.exitCode !== 0) {
         const why = (push.stderr || push.stdout).trim();
         // checked first: a host that declines a push through a hook words the lost race the same way

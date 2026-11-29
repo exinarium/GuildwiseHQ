@@ -1,14 +1,16 @@
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   type ChatContext,
   type ChatSegment,
   capChatSegments,
   chatSegmentsText,
   chatToolsFor,
+  DEFAULT_DEVOPS_ACCESS,
   DELEGATE_RPC,
+  type DevOpsAccess,
   type IpcReportRequest,
   type IpcReportResponse,
   type IpcRpcRequest,
@@ -22,7 +24,6 @@ import {
   renderChatInstructions,
   renderDirectSystemPrompt,
   renderSessionTurnInstructions,
-  SESSION_PURPOSE_VERBS,
   type ServerToRunnerOf,
   sessionToolsFor,
   splitBackendModel,
@@ -31,6 +32,7 @@ import {
   type Usage,
 } from '@aom/shared';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
+import { holdWorktree, usedSince } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeSession } from '../adapters/types.ts';
 import {
   allowedJiraKeys,
@@ -56,10 +58,18 @@ import {
   stopDelegate,
 } from '../delegate/delegate.ts';
 import { recordDevopsAudit } from '../devops/audit.ts';
+import {
+  type CardWorktreeSnapshot,
+  enforceCardFence,
+  fenceViolation,
+  snapshotCardWorktrees,
+} from '../devops/card-fence.ts';
 import { redactCommand } from '../devops/guard.ts';
+import { withInstallScriptsOff } from '../devops/install-env.ts';
 import { type ExternalAdapters, formatSource, readScopedJira } from '../external/index.ts';
 import { confine } from '../fs-safe.ts';
 import { resolveCommitIdentity } from '../git/identity.ts';
+import { writerStart } from '../git/pushable-tips.ts';
 import { CHAT_GRAPH_NOTE } from '../graph/brief.ts';
 import type { GraphService } from '../graph/service.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
@@ -70,6 +80,7 @@ import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../re
 import type { RestartAfterReply } from '../restart-after-reply.ts';
 import { cleanAgentTmp, ensureSandbox, holdAgentTmp, type Sandbox, sandboxEnv } from '../sandbox/sandbox.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
+import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
 import { readVaultContext } from '../vaults/context.ts';
 
@@ -95,8 +106,12 @@ export interface ChatDeps {
   liveUsage?: () => boolean;
   /** The server accepts the live usage of a delegate (it announced `DELEGATE_GRANTS_FEATURE`). */
   delegateUsage?: () => boolean;
+  /** T10: narrows the server's DevOps access by policy.json (Docker); absent: Docker counts as off. */
+  narrowAccess?: (a: DevOpsAccess) => DevOpsAccess;
   /** The local opt-in `aom-runner ceo full-power on`, read fresh at each turn (default: off). */
   ceoFullPower?: () => boolean;
+  /** R18-S: consumes the one CEO owner turn a local action opened (`guildwise-runner ceo turn`); absent: none. */
+  takeOwnerTurn?: () => boolean;
   /** `ceo.ownerPermissions`, read fresh at each turn (default: `auto`). */
   ceoOwnerPermissions?: () => 'bypass' | 'auto';
   /** `aom runner status|logs` in a full-power owner turn: this workstation's status and logs, secrets masked. */
@@ -105,8 +120,6 @@ export interface ChatDeps {
   guardClones?: () => GuardClone[];
   /** `aom runner restart` in an owner turn: the restart that waits for the reply to be acknowledged. */
   restart?: RestartAfterReply;
-  /** `aom sudo` in the DevOps engineer's chat: runs a command with administrator rights (the stored password stays here). */
-  sudoRun?: (cmd: string, args: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /** M7: the ticket systems of this workstation (`aom source read`); credentials never leave it. */
   external?: ExternalAdapters;
   /** Text for the agent's instructions about granted MCP servers that need a sign-in here (empty: none). */
@@ -130,6 +143,12 @@ export interface ChatDeps {
 
 interface ActiveChat {
   msg: ChatStartMsg;
+  /** quiet-approvals R1: a DevOps chat turn inside the box (builder-like sandbox, no guard, no DevOps verbs). */
+  devopsBox?: boolean;
+  /** An @mention that works in a card worktree holds it for the turn (the DevOps fence never judges it, REVIEW B1). */
+  releaseWorktree?: () => void;
+  /** gate-fixes-2 D2: ends a work mention's writer count on the card's clone. */
+  releaseWriter?: () => Promise<void>;
   session?: RuntimeSession;
   token?: string;
   /** The token's env file; `revoke()` ends both (see session/shift-credential.ts). */
@@ -142,6 +161,8 @@ interface ActiveChat {
   turnDir?: string;
   /** What a delegate that reads shares with this turn (its working directory and read folders). */
   delegateWork?: DelegateWork;
+  /** T9: the card worktrees when this unsandboxed turn (DevOps chat, CEO full power) started. */
+  cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number };
   /** The runtime's session id, once it said (a Claude Code transcript folder is named after it). */
   runtimeSessionId?: string;
   /** The dispatch the frames of this turn answer (`chat.start.attemptId`); a re-dispatch of a running turn replaces it. */
@@ -187,6 +208,29 @@ const DEPLOY_CHAT_RPC = new Set(['deploy.run', 'deploy.status']);
 const GRAPH_CHAT_RPC = new Set(['graph.query', 'graph.explain']);
 /** G-Q1: the DevOps agent's chat can also turn an instruction into a DevOps task (`aom devops "<text>"`). */
 const DEVOPS_CHAT_RPC = new Set(['devops.request']);
+
+/** T10: the access a DevOps chat's guard enforces: absent means every switch off; Docker only where policy.json allows. */
+export function chatDevopsAccess(
+  a: DevOpsAccess | undefined,
+  narrow?: (a: DevOpsAccess) => DevOpsAccess,
+): { allowInstall: boolean; allowDocker: boolean; allowedPaths: string[] } {
+  const base = a ?? DEFAULT_DEVOPS_ACCESS;
+  const n = narrow ? narrow(base) : { ...base, allowDocker: false };
+  return { allowInstall: n.allowInstall, allowDocker: n.allowDocker, allowedPaths: n.allowedPaths };
+}
+
+/** `dir` is the folder `root` or inside it (real paths when they exist). */
+function insideDir(root: string, dir: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  const r = relative(real(root), real(dir));
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+}
 
 const zeroUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
@@ -287,6 +331,11 @@ export class ChatManager {
     }
   }
 
+  /** The runner's local gate refused this chat (R18-S: a DevOps chat without a local grant): it ends with chat.error. */
+  refuseStart(msg: ChatStartMsg, error: string): void {
+    this.error(msg, error);
+  }
+
   private error(msg: ChatStartMsg, error: string): void {
     this.terminal(
       msg.chatId,
@@ -312,7 +361,7 @@ export class ChatManager {
     }
   }
 
-  async handleStart(msg: ChatStartMsg): Promise<void> {
+  async handleStart(msg: ChatStartMsg, opts: { devopsBox?: boolean } = {}): Promise<void> {
     const running = this.active.get(msg.chatId);
     if (running) {
       // The server sent the turn again (it had lost track of it) while this runner still has it: the work goes on, and its
@@ -329,15 +378,23 @@ export class ChatManager {
       if (!msg.attemptId || msg.attemptId === this.attempts.get(msg.chatId)) return;
       this.recent.delete(msg.chatId);
     }
-    const chat: ActiveChat = { msg, ...(msg.attemptId ? { attemptId: msg.attemptId } : {}) };
+    const chat: ActiveChat = {
+      msg,
+      ...(msg.attemptId ? { attemptId: msg.attemptId } : {}),
+      ...(opts.devopsBox && msg.agent.isDevops ? { devopsBox: true } : {}),
+    };
     this.noteAttempt(msg.chatId, msg.attemptId);
     this.active.set(msg.chatId, chat);
+    // tool-pin-lib S6: a DevOps chat turn outside the box runs as the user and could write the Guildwise tool folder
+    const outside = msg.agent.isDevops === true && !chat.devopsBox;
+    if (outside) noteOutside(1);
     try {
       await this.run(chat);
     } catch (err) {
       this.log.error(`chat ${msg.chatId} failed unexpectedly`, err);
       this.error(msg, err instanceof Error ? err.message : String(err));
     } finally {
+      if (outside) noteOutside(-1);
       if (chat.credential) chat.credential.revoke();
       else if (chat.token) this.deps.ipc.revoke(chat.token);
       this.delegates.endCaller(msg.chatId, 'the turn ended');
@@ -345,6 +402,8 @@ export class ChatManager {
       this.remember(msg.chatId);
       if (chat.turnDir) removeTurnDir(chat.turnDir);
       this.deps.restart?.turnFinished(msg.chatId, this.terminalFrames.get(msg.chatId));
+      chat.releaseWorktree?.();
+      await chat.releaseWriter?.().catch(() => undefined);
       chat.releaseTmp?.();
       if (chat.sandbox) await cleanAgentTmp(chat.sandbox.tmp);
     }
@@ -482,6 +541,17 @@ export class ChatManager {
           : { accepted: false, message: `Rejected: ${r.error ?? 'failed'}`, error: r.error ?? 'failed' };
       },
       rpc: async (req: IpcRpcRequest): Promise<IpcRpcResponse> => {
+        // quiet-approvals [B1]: a DevOps chat turn in the box keeps no DevOps verb (it can file a request instead)
+        if (
+          chat.devopsBox &&
+          ((req.method.startsWith('toolchain.') && req.method !== 'toolchain.list') ||
+            req.method.startsWith('git.') ||
+            req.method === 'devops.outside')
+        )
+          return {
+            ok: false,
+            error: `\`${req.method}\` is not available in a DevOps chat inside the safety box: file a DevOps request (\`aom devops "<what is needed>"\`) for work outside it`,
+          };
         if (req.method === 'skill.show' || req.method === 'skill.list')
           return skillRpc(
             this.deps.capabilities,
@@ -556,9 +626,6 @@ export class ChatManager {
             send: (entries) => this.deps.send('devops.audit', { entries }),
             redact: redactCommand,
           });
-        // `aom sudo -- <command>` in the DevOps engineer's chat: the runner runs it with the stored password (the
-        // always-refused rules of the guard still apply to the command: the hook judged it before `aom` ran).
-        if (req.method === 'sudo.run') return this.sudoRun(chat, req.params);
         if (req.method === 'git.status' || req.method === 'git.connect')
           return chat.msg.agent.isDevops && this.deps.git
             ? this.deps.git.handle(req.method, req.params)
@@ -609,23 +676,6 @@ export class ChatManager {
     this.deps.restart.request(chat.msg.chatId, reason);
     await this.deps.rpc(chat.msg.chatId, 'ceo', { op: 'restart', ...(reason ? { reason } : {}) });
     return { ok: true, result: { message: 'Restart scheduled after this reply. Finish your reply now.' } };
-  }
-
-  /**
-   * `aom sudo -- <command>` in the DevOps engineer's chat. The owner is in the conversation, so there is no separate grant
-   * to check; the stored password exists only when the owner set it on this workstation (the runner refuses without it).
-   */
-  private async sudoRun(chat: ActiveChat, params: Record<string, unknown>): Promise<IpcRpcResponse> {
-    if (!chat.msg.agent.isDevops) return { ok: false, error: 'only the DevOps engineer may use sudo' };
-    const argv = Array.isArray(params.argv) ? params.argv.map(String) : [];
-    if (argv.length === 0 || !this.deps.sudoRun)
-      return { ok: false, error: 'usage: aom sudo -- <command> [args...]' };
-    const [cmd, ...args] = argv as [string, ...string[]];
-    const r = await this.deps.sudoRun(cmd, args);
-    return {
-      ok: true,
-      result: { exitCode: r.exitCode, stdout: r.stdout.slice(-20000), stderr: r.stderr.slice(-8000) },
-    };
   }
 
   /**
@@ -774,6 +824,15 @@ export class ChatManager {
         msg,
         `runtime ${msg.agent.runtime} is not available for the CEO's full-power turns on this workstation`,
       );
+    // T8: a server-chosen folder inside the card worktrees is refused (relative paths there would escape the floor)
+    const inCards = [msg.cwd, ...(msg.addDirs ?? [])].find(
+      (d): d is string => typeof d === 'string' && insideDir(paths.worktrees, d),
+    );
+    if (inCards)
+      return this.error(
+        msg,
+        `a full-power turn never works in a card's folder (${inCards}); ask the card's own agents, or read it from elsewhere`,
+      );
     chat.fullPower = mode;
     const permissionMode = this.deps.ceoOwnerPermissions?.() ?? 'auto';
     const effective = mode === 'owner' && permissionMode === 'bypass' ? 'bypass' : 'auto';
@@ -791,6 +850,7 @@ export class ChatManager {
       clones: this.deps.guardClones?.() ?? [],
     });
     const cwd = msg.cwd && existsSync(msg.cwd) ? msg.cwd : homedir();
+    await this.fenceStart(chat);
     chat.session = await adapter.startOwnerTurn({
       chatId: msg.chatId,
       mode,
@@ -814,14 +874,78 @@ export class ChatManager {
     });
   }
 
+  /**
+   * T9: a DevOps chat turn or a CEO full-power turn runs unsandboxed: the card worktrees are snapshotted at its start
+   * (`fenceStart`) and checked when it ends, whichever way (`fenceEnd`, from a `finally`). What it changed is reverted
+   * (commits kept under refs/guildwise/refused/, files under a kept commit), logged at WARN and audited; the reply or
+   * the error says so in one sentence. A worktree a shift used meanwhile is left alone.
+   */
+  private async fenceStart(chat: ActiveChat): Promise<void> {
+    if (!(chat.msg.agent.isDevops === true || chat.fullPower)) return;
+    try {
+      chat.cardFence = {
+        before: await snapshotCardWorktrees(this.deps.paths.worktrees),
+        startedAtMs: Date.now(),
+      };
+    } catch (err) {
+      this.log.warn(`chat ${chat.msg.chatId}: the card worktrees could not be recorded: ${String(err)}`);
+    }
+  }
+
+  private async fenceEnd(chat: ActiveChat): Promise<string> {
+    const fence = chat.cardFence;
+    if (!fence) return '';
+    chat.cardFence = undefined;
+    try {
+      const findings = await enforceCardFence({
+        root: this.deps.paths.worktrees,
+        before: fence.before,
+        shiftId: chat.msg.chatId,
+        usedByOthers: (p) => usedSince(p, fence.startedAtMs),
+      });
+      if (findings.length === 0) return '';
+      const v = fenceViolation(findings);
+      this.log.warn(`chat ${chat.msg.chatId.slice(0, 8)}: ${v.detail}`);
+      const who = chat.fullPower ? 'CEO full-power turn' : 'DevOps chat';
+      this.deps.send('devops.audit', {
+        entries: findings.map((f) => ({
+          at: new Date().toISOString(),
+          sessionRef: chat.msg.chatId.slice(0, 100),
+          kind: 'chat',
+          decision: 'refused',
+          rule: 'card_worktree',
+          command: redactCommand(`# ${who} changed ${f.path}: ${f.changed}`).slice(0, 2000),
+        })),
+      });
+      const all = findings.every((f) => f.reverted);
+      return `This ${chat.fullPower ? 'turn' : 'chat'} changed a card's folder, which it never may; the runner ${all ? 'put it back' : 'put back what it could (check it)'}: ${findings.map((f) => f.path).join(', ')}.`;
+    } catch (err) {
+      this.log.warn(`chat ${chat.msg.chatId}: the card worktree check failed: ${String(err)}`);
+      return '';
+    }
+  }
+
   /** Reads a session to its end and reports it: `chat.done` (or `chat.error`). */
   private async finishTurn(
     chat: ActiveChat,
     o: { fullPower: boolean; degraded?: string; permissionMode?: 'bypass' | 'auto' },
   ): Promise<void> {
+    try {
+      await this.readTurn(chat, o, () => this.fenceEnd(chat));
+    } finally {
+      // every exit, a thrown error and a stop included: the card worktrees are checked once
+      if (chat.cardFence) await this.fenceEnd(chat);
+    }
+  }
+
+  private async readTurn(
+    chat: ActiveChat,
+    o: { fullPower: boolean; degraded?: string; permissionMode?: 'bypass' | 'auto' },
+    fence: () => Promise<string>,
+  ): Promise<string> {
     const { msg } = chat;
     const session = chat.session;
-    if (!session) return;
+    if (!session) return '';
     let sessionId: string | undefined;
     let streamed = '';
     let finalText: string | undefined;
@@ -855,48 +979,54 @@ export class ChatManager {
       usageLimit?: { until: string };
     } = { code: null };
     let usageSentAt = 0;
-    for await (const ev of session.events()) {
-      if (ev.kind === 'usage' && this.deps.liveUsage?.() && Date.now() - usageSentAt >= 3000) {
-        // live usage for the provider caps (cumulative; the server stops the turn when the cap is reached)
-        usageSentAt = Date.now();
-        this.deps.send('run.usage', { kind: 'chat', id: msg.chatId, usage: ev.usage });
-      }
-      if (ev.kind === 'session') {
-        sessionId = ev.runtimeSessionId;
-        chat.runtimeSessionId = ev.runtimeSessionId;
-      } else if (ev.kind === 'delta') {
-        streamed += ev.text;
-        if (segments[segments.length - 1]?.type !== 'text') startText();
-        const last = segments[segments.length - 1];
-        if (last?.type === 'text') last.text += ev.text;
-        this.deps.send('chat.delta', { chatId: msg.chatId, threadId: msg.threadId, text: ev.text });
-      } else if (ev.kind === 'textstart') startText();
-      else if (ev.kind === 'thinking') {
-        segments.push({ type: 'thinking' });
-        activity(segments.length - 1, { type: 'thinking' });
-      } else if (ev.kind === 'final') finalText = ev.text;
-      else if (ev.kind === 'tool') {
-        this.countTool(ev, counts, commands);
-        // the segment is stored and shown: every tool summary goes through the same redaction as the audit
-        const summary = redactCommand(ev.summary).slice(0, 500);
-        const seg: ChatSegment = {
-          type: 'tool',
-          ...(ev.id ? { id: ev.id } : {}),
-          name: ev.name,
-          ...(summary ? { summary } : {}),
-          status: 'running',
-        };
-        segments.push(seg);
-        if (ev.id) toolAt.set(ev.id, segments.length - 1);
-        activity(segments.length - 1, seg);
-      } else if (ev.kind === 'toolresult') {
-        const i = toolAt.get(ev.id);
-        const seg = i === undefined ? undefined : segments[i];
-        if (i !== undefined && seg?.type === 'tool') {
-          seg.status = ev.refused ? 'refused' : ev.isError ? 'error' : 'ok';
-          activity(i, seg, true);
+    let fenceNote = '';
+    const withFence = (text: string): string => (fenceNote ? `${text}\n\n${fenceNote}` : text);
+    try {
+      for await (const ev of session.events()) {
+        if (ev.kind === 'usage' && this.deps.liveUsage?.() && Date.now() - usageSentAt >= 3000) {
+          // live usage for the provider caps (cumulative; the server stops the turn when the cap is reached)
+          usageSentAt = Date.now();
+          this.deps.send('run.usage', { kind: 'chat', id: msg.chatId, usage: ev.usage });
         }
-      } else if (ev.kind === 'exit') exit = ev;
+        if (ev.kind === 'session') {
+          sessionId = ev.runtimeSessionId;
+          chat.runtimeSessionId = ev.runtimeSessionId;
+        } else if (ev.kind === 'delta') {
+          streamed += ev.text;
+          if (segments[segments.length - 1]?.type !== 'text') startText();
+          const last = segments[segments.length - 1];
+          if (last?.type === 'text') last.text += ev.text;
+          this.deps.send('chat.delta', { chatId: msg.chatId, threadId: msg.threadId, text: ev.text });
+        } else if (ev.kind === 'textstart') startText();
+        else if (ev.kind === 'thinking') {
+          segments.push({ type: 'thinking' });
+          activity(segments.length - 1, { type: 'thinking' });
+        } else if (ev.kind === 'final') finalText = ev.text;
+        else if (ev.kind === 'tool') {
+          this.countTool(ev, counts, commands);
+          // the segment is stored and shown: every tool summary goes through the same redaction as the audit
+          const summary = redactCommand(ev.summary).slice(0, 500);
+          const seg: ChatSegment = {
+            type: 'tool',
+            ...(ev.id ? { id: ev.id } : {}),
+            name: ev.name,
+            ...(summary ? { summary } : {}),
+            status: 'running',
+          };
+          segments.push(seg);
+          if (ev.id) toolAt.set(ev.id, segments.length - 1);
+          activity(segments.length - 1, seg);
+        } else if (ev.kind === 'toolresult') {
+          const i = toolAt.get(ev.id);
+          const seg = i === undefined ? undefined : segments[i];
+          if (i !== undefined && seg?.type === 'tool') {
+            seg.status = ev.refused ? 'refused' : ev.isError ? 'error' : 'ok';
+            activity(i, seg, true);
+          }
+        } else if (ev.kind === 'exit') exit = ev;
+      }
+    } finally {
+      fenceNote = await fence();
     }
 
     // Native subagents this turn ran (Claude Code): booked as delegates of the turn from their transcripts.
@@ -904,19 +1034,31 @@ export class ChatManager {
       await this.delegates
         .bookNative(this.delegateCaller(chat), session.nativeSubagentUsage())
         .catch((err) => this.log.warn(`could not book the subagents of chat ${msg.chatId}: ${String(err)}`));
-    if (chat.stopReason) return this.error(msg, chat.stopReason);
+    if (chat.stopReason) {
+      this.error(msg, withFence(chat.stopReason));
+      return fenceNote;
+    }
     if (exit.code !== 0) {
       if (exit.authFailed)
-        return this.error(
+        this.error(
           msg,
-          'The Claude login on this workstation has expired. On that machine run `claude`, then `/login`; this conversation works again once you have.',
+          withFence(
+            'The Claude login on this workstation has expired. On that machine run `claude`, then `/login`; this conversation works again once you have.',
+          ),
         );
-      if (exit.usageLimit)
-        return this.error(
+      else if (exit.usageLimit)
+        this.error(
           msg,
-          `The Claude usage limit on this workstation has been reached. Conversations and agents work again at ${formatLimitTime(new Date(exit.usageLimit.until))}; nothing is lost, please try again then.`,
+          withFence(
+            `The Claude usage limit on this workstation has been reached. Conversations and agents work again at ${formatLimitTime(new Date(exit.usageLimit.until))}; nothing is lost, please try again then.`,
+          ),
         );
-      return this.error(msg, exit.error ?? `the ${msg.agent.runtime} process exited with code ${exit.code}`);
+      else
+        this.error(
+          msg,
+          withFence(exit.error ?? `the ${msg.agent.runtime} process exited with code ${exit.code}`),
+        );
+      return fenceNote;
     }
     for (const seg of segments) if (seg.type === 'tool' && seg.status === 'running') seg.status = 'ok';
     const turn = segments.filter((x) => x.type !== 'text' || x.text.trim());
@@ -929,7 +1071,7 @@ export class ChatManager {
       this.deps.send('chat.done', {
         chatId: msg.chatId,
         threadId: msg.threadId,
-        messageText: finalText ?? (chatSegmentsText(turn) || streamed),
+        messageText: withFence(finalText ?? (chatSegmentsText(turn) || streamed)),
         // Additive: the whole turn in order (older servers ignore it).
         ...(turn.length ? { segments: capChatSegments(turn) } : {}),
         usage,
@@ -946,6 +1088,7 @@ export class ChatManager {
         ...(usage.model ? { model: usage.model } : {}),
       }),
     );
+    return fenceNote;
   }
 
   /**
@@ -1129,7 +1272,10 @@ export class ChatManager {
     if (msg.session) return this.runSessionTurn(chat);
     const chosen = this.deps.adapters.get(msg.agent.runtime);
     if (chosen?.instructionStyle === 'tools') return this.runDirectChat(chat, chosen);
-    const profile = selectChatProfile(msg, { fullPower: this.deps.ceoFullPower?.() ?? false });
+    const profile = selectChatProfile(msg, {
+      fullPower: this.deps.ceoFullPower?.() ?? false,
+      ...(this.deps.takeOwnerTurn ? { takeLocalTurn: this.deps.takeOwnerTurn } : {}),
+    });
     if (profile.kind === 'refuse') return this.error(msg, profile.error);
     if (profile.kind === 'full') return this.runOwnerTurn(chat, profile.mode);
     const adapter = this.deps.adapters.get(msg.agent.runtime);
@@ -1169,6 +1315,9 @@ export class ChatManager {
     }
     const work = asksWork && workTools && hasWt;
     const readOnly = hasWt && !work;
+    if (work && wt) chat.releaseWorktree = holdWorktree(wt, `chat:${msg.chatId}`);
+    // gate-fixes-2 D2: a mention that works writes the clone's .git (its own branch): a writer until the turn ends
+    if (work && wt) chat.releaseWriter = await writerStart(wt);
     const cwd = hasWt && wt ? wt : sandbox.scratch;
     // Repositories this chat may read (read-only): the project's reference repositories, and when there is no card
     // worktree here also the project's own clones (a chat about the project, or about a card not started here). The
@@ -1223,12 +1372,12 @@ export class ChatManager {
         viewerOfChat(msg),
       ) ?? '';
     // Delegation (R3b): the agent's grants; a Claude Code chat also gets them as native subagents (read only, like the chat).
+    // review S3: the toolchains are resolved once per turn (each resolve checks the Guildwise tool folder)
+    const tc = this.deps.toolchains?.resolve();
     chat.delegateWork = {
       cwd,
       readDirs: folders.map((f) => f.path),
-      ...(this.deps.toolchains?.resolve()
-        ? { toolchainReadDirs: this.deps.toolchains.resolve()?.readDirs ?? [] }
-        : {}),
+      ...(tc ? { toolchainReadDirs: tc.readDirs } : {}),
     };
     const subagents =
       !devops &&
@@ -1257,6 +1406,8 @@ export class ChatManager {
         {
           jiraSkill: await this.jiraSkill(msg),
           readFolders: folders,
+          // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
+          ...(work && wt ? { work: { folder: wt } } : {}),
           ...(!devops && msg.context.vault
             ? {
                 vault: vaultCtx
@@ -1267,12 +1418,14 @@ export class ChatManager {
         },
       )}`,
     );
-    const tc = this.deps.toolchains?.resolve();
-    const env = {
+    const baseEnv = {
       ...sandboxEnv(sandbox, undefined, tc?.env),
       ...this.issueCredential(chat),
       PATH: tc ? agentPath(tc, paths.bin) : `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
     };
+    // T4: a DevOps chat always runs installs with scripts off (it names no repository the owner allowed)
+    const env = devops ? withInstallScriptsOff(baseEnv) : baseEnv;
+    await this.fenceStart(chat);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
       message: msg.ceoMode ? composeOwnerMessage(msg) : msg.message,
@@ -1292,7 +1445,17 @@ export class ChatManager {
       ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
       // the account the server chose for a chat about a project's card (absent: main)
       ...(msg.account && msg.account.key !== 'main' ? { account: msg.account.key } : {}),
-      ...(devops ? { devopsGuard: { sessionRef: msg.chatId } } : {}),
+      ...(chat.devopsBox ? { devopsBox: true } : {}),
+      ...(devops && !chat.devopsBox
+        ? {
+            devopsGuard: {
+              sessionRef: msg.chatId,
+              installScriptsOff: true,
+              // T10: the workstation's switches, narrowed by policy.json; an older server sends none: all off
+              access: chatDevopsAccess(msg.devopsAccess, this.deps.narrowAccess),
+            },
+          }
+        : {}),
       ...(subagents.length ? { subagents } : {}),
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
     });

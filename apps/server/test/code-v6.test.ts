@@ -350,6 +350,21 @@ describe('high risk', () => {
     expect((await cardRow(card.id)).stage).toBe('owner_approval');
   });
 
+  it('a diff touching only check configuration is high risk and needs the owner approval', async () => {
+    await team({ reviewers: ['Rex', 'Ria'] });
+    const card = await cardInBuild();
+    await p.runAt('Bea', handoffEv(), leanAttach(SHA1, ['apps/web/tsconfig.json']), SHA1);
+    let row = await cardRow(card.id);
+    expect(row.high_risk).toBe(true);
+    expect(row.high_risk_paths).toEqual(['apps/web/tsconfig.json']);
+    await p.runAt('Pre', verdict('approve'), {}, SHA1);
+    await p.runAt('Rex', verdict('approve'), {}, SHA1);
+    const second = await p.runAt('Ria', verdict('approve'), {}, SHA1);
+    expect(second.start.brief.highRisk?.labels.join(' ')).toMatch(/check configuration/);
+    row = await cardRow(card.id);
+    expect(row).toMatchObject({ stage: 'owner_approval', owner_approval_reason: 'high_risk' });
+  });
+
   it('a diff with no risky path stays low: the flag is recomputed at every handoff', async () => {
     await team();
     const card = await cardInBuild();
@@ -754,5 +769,39 @@ describe('a tests-only card (aom design --tests-only, BLOCKERS.md section 2)', (
     const row = await cardRow(card.id);
     expect(row.stage).toBe('build');
     expect(row.investigation.testsOnly).toBeUndefined();
+  });
+});
+
+// last in the file: it adds an EvidenceLapsed event, which earlier tests count
+describe('gate-fixes-4: a finalize refusal names its reason', () => {
+  it('gate-fixes-4: finalize refused at the reviewed commit (a local-only commit in it): the runner reason on the card, back to Build', async () => {
+    await team();
+    const card = await cardInPreReview({ title: 'Local-only refusal' });
+    await p.runAt('Pre', verdict('approve'), {}, SHA1);
+    await p.runAt('Rex', verdict('approve'), {}, SHA1);
+    await dispatcher().run();
+    await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy to finish');
+    await p.runAt('Tess', testPass(), {}, SHA1);
+    expect((await cardRow(card.id)).stage).toBe('finalize');
+    const from = r.received.length;
+    await call('POST', `/api/cards/${card.id}/finalize`, {});
+    const cmd = (await r.waitFor(
+      'command',
+      (f) => f.command === 'finalize.execute' && f.payload.cardId === card.id,
+      5000,
+      from,
+    )) as any;
+    const reason =
+      "the card branch carries 9a6c3fb51e hand commit: this commit is only on this clone's local main, not on origin (origin may have been rewritten); remove it from the card branch, or push main if it belongs there. Nothing was landed";
+    r.send('command.result', {
+      commandId: cmd.commandId,
+      ok: true,
+      result: { ok: false, action: 'merge', headMoved: true, headSha: SHA1, error: reason },
+    });
+    await until(async () => (await cardRow(card.id)).stage === 'build', 5000, 'back to Build');
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [card.id]);
+    const text = msgs.map((m) => String(m.body)).join('\n');
+    expect(text).toContain(`The reviewed commit ${SHA1.slice(0, 10)} was not landed: ${reason}`);
+    expect(text).not.toMatch(/but [0-9a-f]{10} was reviewed/);
   });
 });

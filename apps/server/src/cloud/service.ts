@@ -22,6 +22,7 @@ import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, HttpError, notFound, unprocessable } from '../errors.ts';
+import { pairingRelease } from '../runner-gateway/signed-sweep.ts';
 import { GithubError } from './github.ts';
 import { cloudProblemMail } from './mail.ts';
 import { SshError } from './ssh.ts';
@@ -378,6 +379,10 @@ export async function createCodespace(
 ): Promise<CloudWorkstation> {
   await assertSlotFree(ctx, orgId, input.projectId);
   const token = await tokenOf(ctx, user.id);
+  // O3: the GitHub login that creates the codespace is the only one that may enrol it later (a connection swapped
+  // after this point never re-points it).
+  const conn = await one(ctx.pool, 'SELECT login FROM cloud_github_connections WHERE user_id=$1', [user.id]);
+  if (!conn?.login) throw conflict('github_not_connected', 'connect your GitHub account first');
   const gh = ctx.services.cloud.github;
   let info: Awaited<ReturnType<typeof gh.create>>;
   try {
@@ -414,6 +419,7 @@ export async function createCodespace(
         ref: input.ref ?? null,
         devcontainerPath: input.devcontainerPath,
         codespaceName: info.name,
+        ghLogin: conn.login,
       }),
       input.authMode,
       now,
@@ -424,14 +430,14 @@ export async function createCodespace(
 
 /**
  * `aom-runner up` inside a codespace we created. The proof is the codespace's name plus the codespace's own GitHub
- * token, which must belong to the GitHub account that created it. Nothing secret is in the devcontainer file.
+ * token, which must belong to the GitHub account that created it (`config.ghLogin`, pinned at creation; a codespace
+ * from before that has none and is refused: recreate it). Nothing secret is in the devcontainer file.
  */
 export async function enrollCodespace(ctx: Ctx, input: RunnerEnrollRequest) {
   const deny = () => new HttpError(401, 'invalid_enrollment', 'this codespace is not known here');
   const cw = await one(
     ctx.pool,
-    `SELECT cw.*, g.login AS gh_login FROM cloud_workstations cw
-       LEFT JOIN cloud_github_connections g ON g.user_id = cw.user_id
+    `SELECT cw.*, cw.config->>'ghLogin' AS gh_login FROM cloud_workstations cw
       WHERE cw.provider='codespaces' AND cw.removed_at IS NULL AND cw.config->>'codespaceName' = $1`,
     [input.codespaceName],
   );
@@ -443,6 +449,8 @@ export async function enrollCodespace(ctx: Ctx, input: RunnerEnrollRequest) {
     throw deny();
   }
   if (login.toLowerCase() !== String(cw.gh_login).toLowerCase()) throw deny();
+  // Refused before anything changes (an earlier workstation of this codespace stays as it is) while signed runners are on.
+  await pairingRelease(ctx, input);
   // A second enrollment (the codespace was rebuilt) replaces the old workstation, but only while it is not connected.
   if (cw.workstation_id) {
     const ws = await one(ctx.pool, 'SELECT connected FROM workstations WHERE id=$1', [cw.workstation_id]);
@@ -458,6 +466,8 @@ export async function enrollCodespace(ctx: Ctx, input: RunnerEnrollRequest) {
     platform: input.platform,
     hostname: input.hostname,
     runnerVersion: input.runnerVersion,
+    // The proof the bootstrap kept beside the runner: checked like any pairing (403 while "Only signed runners" is on).
+    release: input.release,
   });
   const now = ctx.clock.now();
   await setState(ctx, cw.id, 'running', '', {

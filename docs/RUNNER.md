@@ -24,15 +24,23 @@ The link works for 30 minutes. The script embeds the server URL, a fresh **singl
 **What the Linux installer does** (also run inside Ubuntu by the Windows script), each step shown and reported to the wizard page:
 
 1. checks the system (64-bit, not root, apt, dnf or pacman);
-2. installs git, curl, tar, `bubblewrap` and `socat` with the package manager (sudo); git older than 2.40 (Ubuntu 22.04, Debian 12) is replaced by the git-core PPA build or, on Debian, a pinned and checksummed git compiled into `~/.local`;
+2. asks for administrator rights once ("Administrator rights (once)") and installs the baseline with the package manager (see "Installer flags" under Local permissions); git older than 2.40 (Ubuntu 22.04, Debian 12) is replaced by the git-core PPA build or, on Debian, a pinned and checksummed git compiled into `~/.local`;
 3. uses Node 22 if present, otherwise installs it with nvm;
 4. installs Claude Code (`npm install -g @anthropic-ai/claude-code`);
-5. optionally installs yt-dlp (asks, default yes) and Docker (asks, default no);
+5. yt-dlp is installed later by `guildwise-runner setup` (item 6 of the one screen, default yes), as the runner user in the runner's own folder; Docker for the runner is set up later, rootless by default ("Docker for the runner");
 6. downloads `aom-runner-<version>.tgz` from the app, verifies its sha256 against the value embedded in the script and unpacks it to `~/.local/share/guildwise/runner/<version>` (`current` points at the active version; `~/.local/bin/aom-runner` and `aom` link to it);
 7. pairs (`guildwise-runner pair`) with the workstation the one-time code belongs to. A machine that already has a runner (any server or organization) keeps it: the installer upgrades it only if the server offers a newer version, and the new code pairs it with the new workstation instead of failing or installing a second copy; a code that was already used (the same command run again) is reported and the existing pairing stays;
 8. asks which folders hold your code (suggests `~/src`) and runs `guildwise-runner repos add` for each;
 9. walks you through the `claude` sign-in: subscription (browser login, usage counts against your plan) or API key (stored in `config.json`, mode 0600), or later;
 10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard.
+
+**1.10.0 changes to the install** (the numbering above is the older flow; the installer now adds these steps).
+
+- **First: "Looking for an older runner".** The installer detects a runner from before Guildwise 1.10.0: `~/.local/share/guildwise/runner`, `~/.aom-runner` (or `AOM_RUNNER_HOME`), `~/.config/aom-runner`, `~/.local/bin/guildwise-runner` and `aom-runner`, the systemd user unit `aom-runner`, the macOS LaunchAgent `com.guildwisehq.runner`, Windows scheduled tasks, the same inside the default WSL distribution, and running processes. It stops them and **quarantines** them (the default) into one tar under `~/.guildwise-quarantine/<UTC timestamp>/` (folder mode 700, files 600, execute bits stripped, with a `MANIFEST.txt` of paths, sizes and sha256), or deletes them with `--legacy remove`. Nothing is read, copied or reused: no token, key, sealed sudo password, policy or clone. It prints where the quarantine is and that it may be deleted after review. If sudo was granted to an old runner, change that user's password: the old runner's sealed sudo password may be known (1.10.0 has no sudo for the runner at all).
+- **Then: the one screen of choices.** After the package is installed and verified, the installer runs `guildwise-runner setup` (below), then pairs. Scripted installs pass flags through: `--runner-user dedicated|current`, `--devops-orgs none|<names or ids>`, `--devops-requests ask|auto`, `--allow-scripts <repos>`, `--with-ytdlp|--no-ytdlp`, `--docker rootless|host|shared|none`, `--skip-baseline`, `--yes`, `--accept-root-equivalent`, `--legacy quarantine|remove`, `--instance <name>` (a named runner; see "Two runners on one machine"). Answers never come from the server.
+- **Offline: `--from-file`.** Install from a package you downloaded and verified yourself. The installer script is otherwise served by the server (trust on first use).
+- The installer keeps `manifest.json` and `manifest.json.minisig` beside the runner; the runner sends that proof at pairing and hello.
+- The macOS dedicated user and the Windows dedicated WSL distribution are not yet tested on hardware.
 
 Without a running systemd (a container, or WSL without `systemd=true`) the unit file is still written, the runner is started in the background with `~/.local/share/guildwise/runner/start-runner.sh` and the summary says so.
 
@@ -264,6 +272,21 @@ After a rollback the failed version is not tried again on this machine (`update-
 
 **Releasing.** The version is `RUNNER_VERSION` in `apps/runner/src/version.ts`, and nothing is "newer" until it is raised: the Ship release item raises it in the release commit when files under `apps/runner/` changed since the last tag (`release.ship`); otherwise bump it by hand. Then run `pnpm package:runner`, publish `release/aom-runner-<version>.tgz` to the server's release directory (`AOM_RUNNER_RELEASE_DIR`). Runners pick it up within a day. Pause updates first if you are unsure about a release.
 
+### Signed updates (1.10.0)
+
+The runner that ships with Guildwise 1.10.0 no longer trusts the server for what it installs. It checks a signature itself.
+
+- **Paths.** `GET /api/runner/releases/manifest.json`, `/api/runner/releases/manifest.json.minisig` and `/api/runner/releases/aom-runner-<version>.tgz`, served in both modes. The manifest holds the sha256 of the package; the `.minisig` is a minisign signature over `manifest.json`.
+- **Check.** The runner verifies the signature with the public key embedded in the runner package, then the sha256 of the package, before it installs anything. A failed check means no update.
+- **Floor.** A runner never installs, or rolls back to, a version below its floor. A `?version=` pin below the floor is answered `409 runner_pin_below_floor`, and Platform, Runners refuses to store such a pin.
+- **The floor does not follow the releases.** Runner and product share one version space, but a release does not raise the floor: it is 1.10.0, and a release (Ship release, the runner component bump) only rewrites `RUNNER_VERSION` in `apps/runner/src/version.ts`. So not every release forces a runner upgrade, and the release before stays a rollback target.
+- **Raising the floor on purpose.** Only by hand, in one commit, in all four places: `MIN_TRUSTED_RUNNER` (`apps/runner/src/update/floor.ts`), `RUNNER_FLOOR` (`apps/runner/admin/guildwise-admin.cjs`), `MIN_PAIRABLE_RUNNER` (`apps/server/src/installer/release.ts`) and `SIGNED_RUNNER_FLOOR` (`apps/server/src/installer/templates/common.sh`). Pick a version that has already been released and signed (at or below `RUNNER_VERSION`), then update the expected value in `apps/runner/test/runner-floor.test.ts` and `apps/server/test/signed-runner-setting.test.ts`. Runners below the new floor refuse those versions, and with **Only signed runners** on the server refuses them too, so such machines must be reinstalled.
+- **Old paths.** `GET /api/runner/release` and `/api/runner/release/:file` keep serving while **Only signed runners** is off, so older runners can update themselves into 1.10.0. When it is on they answer `410 reinstall_required`.
+- **Setting off (the self-hosted default).** Nothing is revoked or refused. Old runners keep connecting and, with auto-update on, move to the runner that ships with 1.10.0 within about a day. That runner starts in **setup pending**: sandboxed card shifts keep running, but DevOps, deploys and other unsandboxed steps wait until `guildwise-runner setup` has been run once on the machine. Its start-up check only warns. The server still records whether each runner is signed.
+- **Setting on (locked on in Guildwise Cloud).** Pairing an unsigned or older runner is refused (`403 signed_runner_required`, the pairing code is not spent). A connected one is closed (WebSocket 4403), stops cleanly (exit 0, no restart loop) and its workstation is unlinked, which deletes its runner token, keys, pending commands, pairing codes and installer sessions. It cannot be paired again in place: reinstall from the server's own installer. The web page shows **Reinstall required**. The server refuses to boot when the setting is on and its own runner release does not verify.
+- **Own key.** A self-hoster signs with their own minisign key: `scripts/package-runner.sh --pubkey <your.pub> --out <dir>` builds the package and an unsigned `manifest.json` and embeds the public key in the runner; sign `manifest.json` with minisign (`scripts/sign-runner-release.sh` or `minisign -S -s <key> -m manifest.json`) on a machine that holds the secret key; build the image with `--build-arg RUNNER_RELEASE=own-key --build-arg AOM_RUNNER_RELEASE_PUBKEY=<RW... line>` and set the same key in `AOM_RUNNER_RELEASE_PUBKEY`. The other build modes are `official` (the default, the owner-signed assets of the release) and `dev` (unsigned, refused at boot with the setting on). No secret key enters a build or image. Confirm the script flags with `--help`; see `docs/SELF-HOSTING.md`.
+- **What it proves.** The server's check of a runner's proof at pairing cannot attest code that runs remotely. The runner's own check of each update is the real protection.
+
 ## CEO full power
 
 The Owner's own chat with the CEO can run as a real Claude Code session on the Owner's workstation (docs/design/ceo-front-door.md
@@ -358,7 +381,7 @@ guildwise-runner status [--pairing <id|name>]  # one block per pairing
 guildwise-runner unpair "Client desk" [--purge] # forget it on this machine
 ```
 
-- **What a pairing is.** `pairings.json` in the data directory lists them (`id`, `label`, `dir`, `serverUrl`, `workstationId`). The installer's pairing command is the same `pair`: running the install command on a machine that already has a runner keeps that runner, upgrades it only when the server offers a newer version, and **adds** the new workstation as another pairing. The same server and the same workstation name again is a re-pair of that pairing (new credentials, settings and data kept). `--pairing` takes the id, the name, the workstation id or an unambiguous prefix.
+- **What a pairing is.** `pairings.json` in the data directory lists them (`id`, `label`, `dir`, `serverUrl`, `workstationId`). The installer's pairing command is the same `pair`. Running the install command again on a machine that is already paired with that server keeps the runner and upgrades it only when the server offers a newer version. With a fresh link from the **same account**, it re-links the **same workstation**: `pair` proves the workstation this machine is paired as (its id and runner token), and the server gives it a new runner token. Nothing is created, hired, retired or reset: the agents, the DevOps engineer, the DevOps switches (`devops_access`) and the local DevOps grant all stay. A link from **another account**, or for a workstation that was unlinked, would make a **new** workstation. That workstation gets its own new DevOps engineer with every switch off, the local grant has to be given again, and the old workstation stops working on this machine (its DevOps engineer is retired when you unlink it). The server refuses it with `409 relink_refused`, and the code is not spent. `pair` then exits 4 and changes nothing. The installer says what a new workstation means and asks for a typed `yes`, which `--yes` never gives. `pair --new-workstation` (installer: `--new-workstation`, Windows: `GUILDWISE_NEW_WORKSTATION=1`) is the explicit yes. A link of one account can never re-link another account's workstation. A pairing for a different server is added next to the existing ones. `--pairing` takes the id, the name, the workstation id or an unambiguous prefix.
 - **Where things live.** The first pairing stays in the data directory itself (`config.json`, `agents/`, `worktrees/`, `vaults/`, `outbox/`, `logs/`), exactly where a single-pairing runner always kept it. Later pairings live in `pairings/<id>/` with the same layout. A data directory from before pairings is migrated in place on first use: only `pairings.json` is created around it, nothing is moved or rewritten, and an older runner that ignores the index keeps working on the first pairing.
 - **Isolation per pairing.** Own `config.json` (server, token, Jira token, Claude API key or OAuth token), own agent homes, worktrees, vault clones, integration worktrees, outbox, outbound records, logs and status file, and its own IPC server and shift tokens. Nothing a shift of one pairing can reach is shared with another pairing's directory, and each connects to its server with its own token. A new pairing inherits only non-secret settings from the first one (code folders, concurrency limit, sandbox and runtime options); credentials are never copied (an API key or OAuth token setting falls back to the machine's own `claude` login), so give it its own with `guildwise-runner` config under `pairings/<id>/config.json` if it needs one. Code folders added with `guildwise-runner repos add` go to every pairing unless `--pairing` names one (a repository checked out once can be seen by several pairings; their worktrees are separate).
 - **One process, one connection per pairing.** `guildwise-runner start` (the service) runs one connection per pairing in the same process; it does not multiplex. A pairing added or removed with `pair`/`unpair`, or re-paired, is picked up by the running process within about five seconds without disconnecting the others. If the server unpairs one workstation, only that pairing stops (it is marked `unpaired` in `pairings.json` and is not retried); the process exits only when no pairing is left, with the usual exit code 0 for an unpair, and a service manager is not asked to restart a runner that cannot work.
@@ -786,6 +809,186 @@ Files uploaded through public forms can be checked for malware on this workstati
 - **Checking it**: with the setting on, "Test connection" reports `Malware scan: clamd reachable.` or that clamd is not reachable at the address (the connection then shows as unavailable so you notice before a client does), and `guildwise-runner doctor` prints `clamd reachable at <address>` or `clamd not reachable at <address>`. With the setting off, neither says anything about clamd.
 - **Error codes** (shared): `malware_detected` (not retryable) and `scan_unavailable` (retryable).
 
+## Local permissions and approvals (1.10.0)
+
+The runner decides locally. Grants live on the workstation, never come from the server, and are stored in `~/.config/aom-runner/policy.json` (mode 600). Show them with `guildwise-runner policy`.
+
+### `guildwise-runner setup`
+
+Run by the installer, re-runnable, refuses to run as root.
+
+```sh
+guildwise-runner setup [--yes] [--accept-root-equivalent]
+                       [--runner-user dedicated|current] [--devops-orgs <list>]
+                       [--tool-install on|off] [--hygiene run|ask] [--ceiling-docker on|off] [--container-egress on|off]
+                       [--docker rootless|host|shared|none] [--docker-socket <path>] [--accept-shared-daemon]
+```
+
+Steps: the runner user (a dedicated `guildwise-runner` user on Linux and macOS, a dedicated WSL distribution on Windows, or the current user); the runner's own clones folder (under its HOME; it works only in its own clones, never in your folders, and work reaches you through git); which organizations the DevOps engineer may serve (each defaults to No; organizations the server reports are suggestions only); Docker for the runner (below); deploy approval defaults; a summary. `--yes` takes the safest values (the runner's own rootless Docker on Linux, no Docker on a Mac). Steps that need root are printed as `sudo /usr/local/lib/guildwise/guildwise-admin ...`. Nothing in setup asks for GitHub: `gh auth login` is optional, only for GitHub repositories; repositories and set-up can come through the Guildwise UI.
+
+There is no sudo for the runner in 1.10.0: the installer does every root step once, in one authorization, and nothing on the runner asks for root afterwards. `aom sudo`, `guildwise-runner sudo enable|disable`, the sealed sudo password (`secrets/sudo.enc`) and narrow mode (`deploy-compose`, `approve-app`) are gone. The runner deletes an old `secrets/sudo.enc` at start without opening it, and `guildwise-admin cleanup-legacy` (run by every install) removes the old sudoers files, locks the dedicated user's password and removes the narrow-mode helper and its approvals. Apps narrow mode started keep running; stop them yourself with `docker compose -p <project> down` as root. A `policy.json` from before keeps working: `docker: "narrow"` reads as `none` (the runner logs "narrow mode was removed: run guildwise-runner setup"), `"group"` as `host`, and `devops.sudo` is dropped.
+
+### Docker for the runner
+
+| Value | What it is | How you choose it |
+|---|---|---|
+| `rootless` (default on Linux) | the runner's own rootless Docker daemon: one per runner user, so one per instance, never shared | nothing to accept |
+| `host` | the installed Docker daemon (Docker Desktop on a Mac): the runner user becomes root-equivalent | typed `root-equivalent` in setup, or `--docker host --accept-root-equivalent` |
+| `shared` | a rootless daemon of another user that is already running (for example `docker-svc` on a dev box): the runner joins its socket's group and can control every container on that daemon | typed `shared-daemon` in setup, or `--docker shared --docker-socket <path> --accept-shared-daemon` |
+| `none` | no Docker | |
+
+The installer looks first (`--docker-found`, a suggestion only): no Docker, or the runner's own, gives `rootless` with no question. A root daemon prints **Docker detected, not running in rootless mode** and offers 1) a separate rootless Docker for the runner (the default) or 2) the installed one. On a Mac with Docker Desktop, setup warns that containers can read and write the folders Docker Desktop shares (by default all of `/Users`, your files included; narrow them in Settings > Resources > File sharing) and asks for the typed acceptance; the hidden runner user then gets ACLs on your Docker Desktop socket (`~/.docker/run/docker.sock`). To run the runner as yourself instead, install with `--runner-user current`. Without Docker on a Mac the installer stops, shows https://www.docker.com/products/docker-desktop/, and checks again when you press Enter (`--docker none` skips this). On Windows the runner's own engine runs inside its WSL distribution.
+
+Before root adds a runner to a shared daemon's group, `guildwise-admin docker shared` resolves the socket path (a link to the default root socket, a dot segment or a `docker`-group socket is refused) and asks the daemon itself, through a root-owned docker CLI (the pinned one in the admin folder, else `/usr/bin/docker`, never one found on `PATH`), whether it runs rootless; a refusal joins no group. The start-up check asks the same way. Runners that share a daemon (`shared`, or two instances on `host`) can each control the other's containers. UAT and production may share one rootless daemon: each runner joins with the same typed acceptance at install. Root never writes `policy.json`: after root's checks and group join, the installer runs `guildwise-runner policy record-shared-docker` as the runner (in a fresh login, so the new group counts), and the runner records the acceptance (`sharedDocker`) in its own sealed policy with its existing key. That step repeats root's checks from the runner's side (canonical path, never a default or `docker`-group socket, never its own, in the socket's group, writable, rootless through the root-owned CLI), never creates a key and refuses a policy whose seal is broken. A re-run for the same socket changes nothing. Installed by hand: run it after `guildwise-admin docker shared`, as the printed command says.
+
+How `rootless` is set up: Docker's static binaries (docker, the rootless extras and compose), pinned with their sha256 in the signed release manifest (`dockerRootless`, from `scripts/docker-rootless.json`), are unpacked root-owned into `/usr/local/lib/guildwise/docker/` (`/usr/local/lib/guildwise/<name>/docker/` for an instance). `guildwise-admin docker rootless` removes the runner user from every group that owns a Docker socket, gives it a subordinate id range of 65536 (`/etc/subuid`, `/etc/subgid`; two instances never overlap), writes an AppArmor profile that lets only that root-owned `rootlesskit` create user namespaces (only where `apparmor_restrict_unprivileged_userns` is 1, Ubuntu 24.04 and later), and turns on lingering. The installer then runs Docker's `dockerd-rootless-setuptool.sh install` as the runner, which starts the daemon as a systemd user service, with `~/.config/docker/daemon.json` `{"ip":"127.0.0.1"}` so published ports bind to localhost. The privileged pieces left are the ones rootless Docker always needs: the setuid `newuidmap`/`newgidmap` (package `uidmap`) and the subordinate id range. Rootless Docker cannot publish ports below 1024.
+
+The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/docker.sock` for `rootless`, `dockerHost` for `shared` and a Mac's `host`) and puts the root-owned binaries first on `PATH`; `none` drops an inherited `DOCKER_HOST`. `guildwise-runner doctor` shows a `docker` line.
+
+### Stack tools
+
+The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
+
+### Installer flags
+
+| Flag | Meaning |
+|---|---|
+| `--yes` | no questions: the safest values |
+| `--runner-user dedicated\|current` | the runner's own user (default) or yours |
+| `--docker rootless\|host\|shared\|none` | Docker for the runner (above) |
+| `--accept-root-equivalent` | with `--docker host` |
+| `--docker-socket <path>`, `--accept-shared-daemon` | with `--docker shared` |
+| `--skip-baseline` | install no packages (hosts that manage their own); missing core tools stop the install, the rest warn |
+| `--devops-orgs none\|<name-or-id,...>` | organizations whose DevOps helper may work here. Names are checked against the server's offers; `owned`, `all` and `any` are refused |
+| `--devops-requests ask\|auto` | item 2: `ask` (default) holds website-started DevOps tasks for a local yes; `auto` lets them start |
+| `--allow-scripts <repo,...>` | item 5: repositories (URL or name) whose install scripts may run outside the sandbox |
+| `--with-ytdlp`, `--no-ytdlp` | item 6: install yt-dlp (default yes) or not. Env: `GUILDWISE_WITH_YTDLP=1\|0` |
+| `--wsl-distro-name <name>` | Windows: the WSL distribution the Linux installer runs in (letters, digits, `.`, `_`, `-`) |
+| `--deploy`, `--deploy-pin-commit`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
+
+Each also reads a `GUILDWISE_*` variable (`GUILDWISE_DOCKER`, `GUILDWISE_SKIP_BASELINE`, ...). Removed in 1.10.0, and refused: `--sudo`, `--sudo-password-stdin`, `--approve-app`, `--docker narrow|group`.
+
+The installer asks for administrator rights once ("Administrator rights (once)": one `sudo -v`, kept alive until it exits, then only `sudo -n`; on a host whose sudo keeps no timestamp it asks you to run it as root) and installs a baseline in that authorization: build tools (build-essential or gcc/make), git, curl, unzip, zip, xz, bzip2, jq, socat, bubblewrap, python3, openssh client, the Chromium libraries Playwright needs, fonts, and the rootless Docker prerequisites (`uidmap`, `dbus-user-session`, `iptables`, `slirp4netns`) for apt, dnf or pacman; on a Mac the Xcode Command Line Tools. Headless Chromium is downloaded by the runner itself (`guildwise-runner pdf-renderer install`). Only missing packages are installed, so a re-run is quick. The macOS and WSL paths are unit-tested but not yet tested on hardware.
+
+### The one screen of choices
+
+`guildwise-runner setup` shows one screen, by name, and writes `policy.json` in the same run. The safe answer is filled in; Enter accepts, a typed number (`1a`, `2`..`6`) changes one line.
+
+| Item | Question | Safe default |
+|---|---|---|
+| 1a, 1b... | DevOps helper of each offered organization may work outside the sandbox | No (an organization with no helper shows `no helper yet`) |
+| 2 | website-started DevOps tasks | Ask me first |
+| 3 | Docker | Its own private Docker (`host` needs `root-equivalent`, `shared` needs `shared-daemon`) |
+| 4 | publishing | Ask me first (or never) |
+| 5a... | install scripts per offered repository | No |
+| 6 | yt-dlp | Yes |
+
+Items 1 and 5 are left out when nothing is offered. Names come from the server as plain text; control characters are refused. `--yes` alone gives the defaults.
+
+### yt-dlp
+
+yt-dlp is installed as the runner user, in the runner's own toolchains folder (`<runner home>/.local/share/guildwise/toolchains/`, linked as `bin/yt-dlp`), from a pinned release checked against a pinned sha256. The runner and `doctor` use only that copy, never one found on `PATH`. Install or update it later:
+
+```sh
+guildwise-runner extras install yt-dlp
+```
+
+### Copy-paste commands
+
+Every held item and local step arrives with the exact command, rendered by the runner. The website and the Desk show one sentence, the command and a Copy button, and the runner log prints the same. The command starts with `sudo -u guildwise-runner[-<instance>] -H <path>/guildwise-runner` (on Windows `wsl -d <distro> -u <runner user> -- <path>/guildwise-runner`, or without `-u` when the runner runs as your own Linux user), or the bare path. The web checks every command against a strict grammar before showing it and never approves anything itself. Steps are raised for a DevOps grant, setup not run yet, a passkey to trust and an unapproved release formatter. Install scripts have none: an install without the grant runs without its scripts rather than stopping, so there is nothing waiting; allow them on the installer screen (item 5) or the Approvals page.
+
+### Approvals on this computer
+
+Each runner serves a local page for its instance (`guildwise-runner approvals ...` manages it). See the user guide, section 3.4c, for the page.
+
+```sh
+guildwise-runner approvals pair <code>           # pair the browser that shows <code> (needs a terminal; asks "yes")
+guildwise-runner approvals devices               # the page address and the paired browsers (fingerprints)
+guildwise-runner approvals forget <fingerprint>  # or --all: unpair a browser
+guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser
+```
+
+Security in brief:
+
+- It listens on `127.0.0.1` (and `[::1]`) only. The first start picks a free port in 47600-47699 and stores it in `~/.config/aom-runner/window/port`; it is never re-picked.
+- Fail closed: if the port is taken the page does not start, the runner log says `approvals page not started: another program uses port N`, the Desk shows a notice and the commands keep working. `approvals port <new>` forgets all paired browsers first, then pair again.
+- Every request must have `Host: 127.0.0.1:<port>`; changes also need a matching `Origin`, same-origin and JSON. No CORS headers, no inline script, no external files.
+- Pairing: the browser makes a key that cannot be exported (stored in the browser), the page shows a code and fingerprint, and `approvals pair <code>` on a terminal as the runner user moves the public key into `window/devices.json`. The code is not secret.
+- Each visit signs a single-use challenge. The session token lives in runner memory only, lasts 30 minutes idle and ends when the runner restarts.
+- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
+- Every change is a JSON line in `window/audit.log` (mode 600).
+- The header shows the instance and server; a named instance other than `prod` gets a warning-coloured band.
+
+### Held items
+
+These wait for a local yes: new deploy scripts (`deploy.exec`, unless its whole-command pin matches script, env, folder and target), recipe writes, vault setup, secret and provider-key reseals, provider endpoints, installs with extra paths, release signing (unless `autoSign`), and every DevOps task not started on the machine (`devopsRequests: ask`). Loader variables (`NODE_OPTIONS`, `LD_PRELOAD`, `BASH_ENV`, `DYLD_*`, `GIT_CONFIG_*`) are removed from deploys. The commands need a terminal:
+
+```sh
+guildwise-runner pending                      # list held items
+guildwise-runner approve <id> [--pin]         # say yes (--pin: remember the whole command for unattended redeploys)
+guildwise-runner deny <id>
+```
+
+A redeploy at a new commit and a recipe change can also be approved with a passkey from the web page `/workstations/:id/approvals`; the runner verifies every assertion itself.
+
+### Grants
+
+| Command | Effect |
+|---|---|
+| `devops grant` / `devops revoke` | which organizations' DevOps engineers may work here |
+| `repo allow-scripts` / `repo deny-scripts` | let a repository's installs run its scripts (needed for Bundler, `dotnet restore`, Gradle, Maven, pip and similar; npm, pnpm, Yarn, Composer with scripts and plugins off, `go mod download` and `cargo fetch` run without it) |
+| `formatter pin` / `formatter unpin` | a release formatter runs only while its config is unchanged since pinned |
+| `deploy mode`, `deploy pin-commit`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to a commit (`deployPinCommit`), otherwise it builds whatever is on the deployed branch |
+| `updates allow-unsigned` / `updates disallow-unsigned` | whether this runner may install an unsigned update |
+| `passkey list`, `passkey trust`, `passkey remove` | passkeys whose approvals this runner accepts; a trusted passkey stays until removed here |
+| `signing add-key --key-id <id> --key-file <path>`, `signing remove-key`, `signing list` | release signing keys (only the path is stored) |
+| `ceo turn [--minutes N]` | one full-power CEO owner turn, up to 60 minutes (the opt-in `ceo full-power on|off` is described under "CEO full power") |
+
+Arguments differ by command; run each with `--help`.
+
+### Start-up refusal
+
+The runner refuses to start, with **exit code 78** (the workstation page shows it with the fix), when its user is root-equivalent (root, passwordless sudo, the docker group, a writable socket of another Docker daemon, an inherited `tcp://` `DOCKER_HOST`) or its files are writable by others. The runner's own rootless socket (`/run/user/<uid>/docker.sock`, owned by it, in a 0700 folder) never counts. An accepted shared rootless daemon only shows a warning line, for exactly the recorded socket and only while `docker info` through it reports rootless. It applies when setup set `startupRefusal`, or the server has **Only signed runners** on. `acceptRootEquivalent` (a typed confirmation in setup) lets it start with a warning, never for files writable by others. A self-updated runner on a server with the setting off only warns.
+
+### `guildwise-admin`
+
+A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner). Every command takes `--dry-run` and `--instance <name>` (below).
+
+### Two runners on one machine (named instances)
+
+One machine can run several fully separate runners, for example one paired with a UAT server and one with production. Give each a name with `--instance <name>` (lowercase letters, digits and inner dashes, at most 15 characters). Each instance gets its own:
+
+| | single runner (no `--instance`) | instance `uat` |
+|---|---|---|
+| dedicated user and HOME | `guildwise-runner` | `guildwise-runner-uat` (Linux `/home/guildwise-runner-uat`, macOS `/var/guildwise-runner-uat`) |
+| runner root, data, `policy.json`, clones | in that HOME | in that HOME (mode 0700: the other runner cannot read or write them) |
+| service | systemd `guildwise-runner`, LaunchDaemon `com.guildwisehq.runner` | systemd `guildwise-runner-uat`, LaunchDaemon `com.guildwisehq.runner.uat` |
+| CA copy (`--ca-file`) | `/etc/guildwise-runner/ca.pem` | `/etc/guildwise-runner-uat/ca.pem` |
+| rootless Docker | its own daemon, `/run/user/<uid>/docker.sock`; AppArmor `/etc/apparmor.d/guildwise-runner-rootlesskit` | its own daemon; `/etc/apparmor.d/guildwise-runner-uat-rootlesskit`; its own subordinate id range |
+| readers group, migration marker | `guildwise-readers`, `/var/lib/guildwise/migrate-user.json` | `guildwise-readers-uat`, `/var/lib/guildwise/migrate-user-uat.json` |
+| root-owned tools (guildwise-admin, its Node, the rootless Docker binaries) | `/usr/local/lib/guildwise/` | `/usr/local/lib/guildwise/uat/` |
+
+Each instance pairs with the server whose installer you run, and runs that server's runner package, so it trusts only that server's release key (a UAT build key on UAT, the official key on production). The start-up check treats a `policy.json` written for another runner user as foreign (refused when the refusal is on, a warning otherwise), and checks that the instance's `/etc/guildwise-runner-<name>` is root-owned.
+
+**What the isolation does not cover.** The two runners are isolated from each other as unprivileged users. Root on the machine is a different matter. Whoever holds an instance's release signing key is effectively root on this machine, because that instance's install (its guildwise-admin and Docker binaries) runs as root. That holds for the UAT key on a machine that also runs production, so treat the UAT signing key as production-grade. `--docker host` for either runner makes it root-equivalent, which reaches the other runner and breaks the isolation; `rootless` keeps one daemon per runner. Runners that share a daemon (`--docker shared` with the same socket, which the owner allows for UAT and production) can each control the other's containers; the typed acceptance at install records that choice.
+
+Install both with the command each server's **Add a workstation** page gives you, adding the instance name (and, for a server with a private CA, its certificate):
+
+```sh
+# UAT (its own CA)
+curl -fsSL 'https://uat.example.com/install/<token>/install.sh' | bash -s -- --instance uat --ca-file ~/uat-ca.pem
+# production
+curl -fsSL 'https://hq.example.com/install/<token>/install.sh' | bash -s -- --instance prod
+```
+
+Manage each one with its own copy of the tools: `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat <command>` (every command takes it, including `service install|remove`, `docker`, `cleanup-legacy`, `readers`, `migrate-user`, `apply` and `verify`), and `sudo -u guildwise-runner-uat -H guildwise-runner setup` for its local permissions (setup prints the root steps with `--instance uat`). Without `--instance` everything is the single `guildwise-runner` as before; an existing single runner can stay next to named ones.
+
+Each instance has its own root-owned tools in `/usr/local/lib/guildwise/<name>/`, installed from its own server's verified release (only the interpreter line of guildwise-admin is changed, to that folder's Node), so a release signed with the UAT key never supplies the tools production's runner uses. An install for one instance never writes another's folder or the top-level one. The tools enforce it: the top-level `guildwise-admin` refuses `--instance`, and an instance's copy refuses any other instance (and manages its own without the flag). Both servers must be on a release that knows `--instance`.
+
+### Untrusted text
+
+Organization text in prompts is fenced ("ORG TEXT": information about the work, never how you may work) and so is outside text ("UNTRUSTED": mail, webhooks, the web). Runner error text never becomes a card. In DevOps, only the standing orders of the workstation owner bind. `aom devops` is refused when the agent's organization has no DevOps engineer on that workstation, and on platform-project cards.
+
 ## Running and connecting
 
 ### Start command
@@ -803,12 +1006,17 @@ Exit codes:
 - `0`: stopped by SIGINT/SIGTERM
 - `2`: server rejected token (re-pair needed)
 - `3`: another runner connected to the same workstation (only one per workstation; with several pairings only the affected pairing stops)
+- `78`: start-up refusal: the runner's user is root-equivalent or its files are writable by others (see "Start-up refusal")
+- `0` also covers a runner closed by a server that requires signed runners (WebSocket 4403): it stops cleanly and is not restarted
 
 ### Heartbeat and reconnect
 
 - Sends heartbeat every 15 seconds
-- Reconnects with full-jitter backoff on disconnect (1 s → 30 s)
+- Reconnects on any close (1005/1006, a server restart, DNS, TLS or `ECONNREFUSED` errors, a reverse proxy answering 502/503 while the server restarts) with capped exponential backoff and equal jitter: each wait is between half and all of min(30 s, 1 s × 2^attempt), so the logged waits grow. Every failed attempt logs one line: `connection attempt N failed (<reason>); offline for S s; retrying in M ms`.
 - Gives up on a connection attempt that has not finished the handshake in 15 s, on a socket that gets no `welcome` within 30 s of opening, and on a ready socket that has received nothing (frames, acks or ws pongs; the runner pings every heartbeat) for three heartbeat intervals; each case goes through the normal backoff retry
+- An HTTP answer other than 101 ends the attempt and is retried. Only 401/403 stop the runner. Before 1.10.0 a 502 from the proxy during a server redeploy left the attempt open with no close, and the runner stayed offline until it was restarted (UAT finding 4).
+- A hard stall, where no attempt starts or ends for 5 minutes while offline, exits the process with code 75. `Restart=always` then starts a fresh runner. Exit 78 is never used for this, because 78 stops the service.
+- `status.json` carries the connection state (`connection`: `offlineSince`, `failedAttempts`, `lastError`, `nextAttemptAt`). `guildwise-runner doctor` warns while the runner is offline and fails after 5 minutes, naming how long, the attempts and the last error. After 5 minutes the Workstations page also says "Not connected for N minutes" in plain words.
 - Resends outbox (pending messages) on each reconnect
 
 Shift state is persisted in `active-shifts/` and resumed when the runner restarts, so killing and restarting within the one-hour lease keeps the card claim.
@@ -830,6 +1038,17 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Check:** `guildwise-runner pdf-renderer status` and the `PDF renderer` line of `guildwise-runner doctor`.
 - **When it fails:** the submission still succeeds and the JSON, HTML and uploads are written. The desk gets one "PDF copy missing" notice. The runner log has one `storage.pdf` line with the outcome code, size and time, never answer text.
 
+### Card branches, origin and commits made by hand (1.10.0)
+
+- **Cards are based on origin, never on the clone's local branch.** Every runner rebase of a card branch (before a review or test shift, at the build handoff, for a test environment run, and at finalize) uses origin's tip as read from origin itself. A commit that exists only on the clone's local base branch is not on origin: for example a commit you made by hand on `main` while a shift ran, which a builder then picked up with `git rebase main`. Such a commit is never part of a card:
+  - at the build handoff and before a shift, the runner leaves it out of the card branch (`git rebase --onto <origin's tip>`). It warns in its log and puts a note on the card naming the commit. The commit stays on your local branch.
+  - when the card branch has merge commits, or the card's own commits sit before or between such commits, the runner cannot clean it. The handoff or the shift start is refused, naming the commits.
+  - at finalize nothing is left out. A reviewed commit that still carries such a commit is not landed, and the card goes back to Build with the reason.
+  - "merge the latest main" into a card is refused the same way.
+- **The base agents compare against.** Card shifts get a "Base commit" section: origin's tip of the base branch as a sha, taken when the shift started. Reviewers, pre-reviewers and writers diff with `git diff <that sha>...HEAD`, never with the local `main`, which can hold commits that are not on origin.
+- **Labelled moves.** Every time the runner moves a branch (a card rebase, a merge of main, a hygiene fast-forward or rebase, a conflict-resolution fast-forward), the reflog entry reads `guildwise runner: <why> (<from> -> <to>)` and the runner logs `runner moved <branch> in <local path>: <from> -> <to> (<why>)` at INFO. Each card shift also logs its head and base at the start, and the tip recorded at the shift end.
+- **NOT PUSHED on the Desk.** When repository hygiene does not push a working-branch tip because the runner did not make or record it (a commit made while an agent session was running), the finding also goes on the Desk: one alert per repository, branch and commit, never repeated for the same commit (even after you acknowledge it). It closes on its own when a later hygiene run really checks the push and that commit is no longer the unpushed tip. An offline run, or one that waits while a card shift runs, leaves it open. If the commit is yours, push it yourself.
+
 ## Troubleshooting
 
 ```sh
@@ -841,7 +1060,7 @@ Checks prerequisites and connectivity:
 - Git version ≥ 2.40
 - Claude CLI is available (if using claude-code runtime)
 - Docker is available (if testers will run)
-- `yt-dlp` is available (optional: only `aom transcript` for YouTube and other video sites needs it; a warning when missing, and the DevOps engineer can install it)
+- `yt-dlp` is available (optional: only `aom transcript` for YouTube and other video sites needs it; a warning when missing, and the DevOps engineer can install it). The PDF renderer does not use it (it is Chrome Headless Shell, the `PDF renderer` line), so it is not part of the baseline. With a dedicated runner user (`guildwise-runner[-<instance>]`) the installer's optional yt-dlp step runs before that user exists and puts yt-dlp in your own `~/.local/bin`, where the runner does not look: install it into the runner user's `~/.local/bin` (or let its DevOps engineer do it: `aom devops "install yt-dlp"`) when its agents need video transcripts
 - Repos found under repoRoots
 - Server is reachable
 
@@ -1094,7 +1313,7 @@ label, never a prompt, card text or client code. The server keeps one row per si
 
 The `direct-model` runtime calls a model provider's API from this workstation with the Vercel AI SDK: Anthropic's API, OpenAI, Google Gemini, and one OpenAI-compatible endpoint (OpenRouter, Ollama, LiteLLM, LM Studio). It is for conversation: Discovery and Boardroom turns (facilitator, CEO proposals, personas, the Chair, the minutes) and plain chats. It has no shell, no edit tool and no files, so it never runs a card or a shift. It announces the `direct-model:1` capability and always reports the runtime (`available: false` until a key is stored).
 
-**Setting a key.** On the Workstations page, under the workstation, **Model providers**: the owner of the workstation pastes the key (and, for an OpenAI-compatible endpoint, the base URL such as `http://localhost:11434/v1`; the key is optional for a local Ollama or LM Studio; extra model ids can be added for any provider). The browser encrypts the key with this runner's public key (RSA-OAEP, the same one the sudo password uses, so a key longer than 190 bytes is refused) and the server only relays the ciphertext in the `provider.key.set` command and empties it once the runner has answered. **Remove** sends `provider.key.clear`. There is no command-line form on purpose: the key never needs to be typed into a shell.
+**Setting a key.** On the Workstations page, under the workstation, **Model providers**: the owner of the workstation pastes the key (and, for an OpenAI-compatible endpoint, the base URL such as `http://localhost:11434/v1`; the key is optional for a local Ollama or LM Studio; extra model ids can be added for any provider). The browser encrypts the key with this runner's public key (RSA-OAEP, the workstation sealing key that target secrets use too, so a key longer than 190 bytes is refused) and the server only relays the ciphertext in the `provider.key.set` command and empties it once the runner has answered. **Remove** sends `provider.key.clear`. There is no command-line form on purpose: the key never needs to be typed into a shell.
 
 **Where it lives.** `secrets/providers.json` (mode 0600, in the 0700 `secrets/` folder, never readable by agents): per provider the ciphertext, the base URL and the extra model ids. The plain key is decrypted in memory when a turn needs it and registered with the redaction registry (also after a restart), so it does not appear in `logs/`, in a tool summary or in an error text. The server learns only provider names, model ids, the endpoint's host and a short problem text: `RuntimeInfo.providers` in `hello` and `runtimes.report`. Models offered: the built-in list per provider, the extra ids, and for the compatible endpoint the list from its `/models` (cached ten minutes).
 
@@ -1337,7 +1556,7 @@ On top of that, Claude Code sessions run inside Claude Code's own sandbox and pe
 
 **Exception: the DevOps engineer.** The workstation's DevOps engineer (the agent with `isDevops`, built-in role `devops`)
 runs its shifts **and its chats** outside this sandbox by design, so that it can deploy to the local Docker stack
-(`docker compose -p myapp ... up -d --build`), to remote hosts (ssh, scp, docker contexts), install tools and use sudo.
+(`docker compose -p myapp ... up -d --build`), to remote hosts (ssh, scp, docker contexts) and install stack tools in the runner's own home (it has no sudo).
 See [DevOps shifts are unsandboxed](#devops-shifts-are-unsandboxed).
 
 ### Reviewer runs (PR-only repositories)
@@ -1569,8 +1788,8 @@ when there is one; a tie goes to the highest SDK), `dotnetRoot` in `config.json`
 `global.json` (with its `rollForward`, default `latestPatch`) and the `TargetFramework(s)` of the projects against the
 chosen root and reports `missing SDK 10.0.100 (global.json)`, `missing SDK 10.0 (target framework net10.0)` or
 `missing runtime 8.0`, plus a line **.NET SDKs 8.0.425, 10.0.401 (~/.dotnet)**. With "Install packages and tools"
-allowed it installs into the chosen root with `dotnet-install.sh --install-dir <root> --channel <x.y>` (no sudo when the
-root is in the user's home); a root that is not writable (`/usr/share/dotnet`) keeps the package manager recipes.
+allowed it installs into the chosen root from Microsoft's release metadata, checking each file's sha512 (the default root
+is `~/.local/share/guildwise/toolchains/dotnet`); a root that is not writable (`/usr/share/dotnet`) is reported with what to do.
 
 **`aom toolchain`** (outside the sandbox, over the IPC like `aom git`):
 
@@ -1660,6 +1879,16 @@ sends the raw file text; the server reads the version. It never pushes, tags, cr
 a missing clone, a missing branch or an unsafe ref come back as an answer (`ok: false` with the reason), not a failure.
 Runners announce the capability `release-facts:1`; the server asks only a runner that has it.
 
+When the working-branch head has a `.gitmodules`, the answer also lists `submodules`: for each declared submodule its
+path, normalized url and pinned commit (the gitlink at the head). The payload's `projectRepos` names the project's other
+repositories by normalized url; a submodule whose url matches one is compared with that repository's latest release tag
+(highest `vX.Y.Z`, pre-release tags count), read from the runner's own registered clone of it under that clone's lock with
+its origin's credentials (a tag fetch, and a fetch of the pinned commit when it is missing; these are the only writes, and
+only into that clone). The state is `pinned` (the pin is the latest tag's commit), `behind` (the latest tag is not in the
+pin), `not_on_release_tag` (an untagged commit after the latest tag), `not_checked` (outside the project, no release
+tags, or no `projectRepos` sent) or `unknown` with the reason (no clone on this workstation, the fetch failed, the pin is
+not in the clone). Only the normalized url is stored, never the raw url. Without a `.gitmodules` the field is absent.
+
 ### `release.ship`
 
 The release commit of an approved "Ship release". It runs under the per-clone lock, in a throwaway integration
@@ -1672,10 +1901,26 @@ worktree cut from `origin/<working branch>` (never in the user's checkout, never
    still the branch tip; if the branch moved, it is made again and a notice says so.
 3. **components**: the shared `componentBumps` reads each rule's version file at the tag and at the head; only a rule whose
    files changed since the tag and whose version is not already raised is written (`replaceComponentVersion` with the
-   approved version). A missing file or a pattern that does not match stops the step.
+   approved version). A missing file or a pattern that does not match stops the step. The version file is read
+   byte-exact (`git show` with `keepFinalNewline`: the final newline, CRLF and a BOM are kept) and only the version value
+   changes; a bump that would change any other byte (a different length delta or final line ending) stops the step. No
+   newline is added to a file that had none (the format check adds it when the repository's formatter asks for it).
 4. **changelog**: `## [Unreleased]` moves under `## [<version>] - <date>`, an empty `## [Unreleased]` stays above it, and the
    intro line gets one sentence per rule (`Runner 0.1.64.` or `Runner 0.1.63 (unchanged).`). Without a CHANGELOG.md the
-   approved notes become a new one.
+   approved notes become a new one. The CHANGELOG always ends with exactly one line ending, in the file's own style
+   (trailing blank lines are dropped; CRLF stays CRLF).
+   **format check**: the repository's own formatter runs on exactly the files steps 3 and 4 wrote, in the integration
+   worktree, before anything is committed (`apps/runner/src/git/release-format.ts`). The tool is found from the
+   configuration at the worktree root: `biome.json`/`biome.jsonc` (biome first), else a prettier config (`.prettierrc*`,
+   `prettier.config.*` or a `"prettier"` key in package.json). Its program is `<clone>/node_modules/.bin/<tool>`, then
+   the first one on the toolchain PATH; never `npx`, an install or the network. It runs a fix pass (biome
+   `check --write --no-errors-on-unmatched --files-ignore-unknown=true`, prettier `--write --ignore-unknown`) and then a
+   verify pass (`check` / `--check`) on the files as `./<path>` arguments; the verify exit code decides. A fix lands in the
+   release commit, and the notice `Format check: <tool> ran on <files> (<commands>): passed; it fixed <files>.` goes into
+   the result. A verify failure (or a timeout, 2 minutes per pass) stops at step `commit` with the files it names and the
+   tool's output: nothing is committed, kept or pushed, so Retry starts over. No configuration, no program, or a Windows
+   runner skips the check with the notice `Format check skipped: <reason>.`; the byte-exact writes above still hold. A
+   formatter that touched any other file is refused by step 5 (unexpected changes).
 5. **commit**: `chore(release): <version>` as the project's commit identity (the same resolution as a merge). `--signoff` is added
    when the repository asks for a DCO (`.github/dco.yml`, a workflow or `.gitlab-ci.yml` that checks `Signed-off-by`, or a
    CONTRIBUTING.md naming the Developer Certificate of Origin).
@@ -1700,6 +1945,7 @@ One step of Release prep (docs and videos) in one repository (`apps/runner/src/g
 
 - **analyse** fetches the release branch, the main branch and the tags and reads (writes nothing): commits, merges with card keys, and files by area since the newest release tag merged into the branch (`lastReleaseTagAt`), else since the merge base with main. A branch missing on origin answers `state: skipped`. It deletes kept refs of other runs.
 - **content steps** (handlers in `release-docs-prep-steps.ts`) run in a throwaway worktree and commit locally to `refs/guildwise/docs-prep/<run>/work`. A step must produce byte-identical files when its content is already on the branch.
+- **Project commands run in the sandbox.** Every command a step runs (the PDF guide build, the assistant pack, the videos voice probe, build, Playwright install, recorder and database cleanup) goes through `ctx.exec`, which `release-docs-prep-exec.ts` runs inside the runner's bubblewrap profile (`runs/sandbox.ts`): the step's worktree and scratch folder are writable, plus the shared caches in `<data dir>/cache` (the pnpm store, `ms-playwright` for the browsers and `corepack` for pnpm itself) and a private `/tmp`; the runner's data dir, the machine data dir (other pairings), the credential folders of the home and the session sockets are hidden; the environment is scrubbed of the runner's own and secret variables (videos also gets `AOM_VIDEO_HOME`, bound read-write, and `AOM_FFMPEG`, `AOM_KOKORO_PYTHON`, `AOM_PIPER`, `AOM_E2E_PG_HOSTPORT`); the network is the host's, as for run steps (a cold cache fetches pnpm and packages from `registry.npmjs.org` and Chromium from Playwright's CDN; the recorder uses loopback). It fails closed: without Linux and a working bubblewrap, or on a bubblewrap setup error, the step fails with `release prep step '<step>' ...` and the command is never run unsandboxed. The runner's sandbox mode setting does not apply here. No step may start a process itself (`test/release-docs-prep-sealed.test.ts`); the runner's own git work (worktree, lock, commit, push) is not a project command and runs as before.
 - **commit / prepare** squashes `work` into one commit on the branch tip (carried over by cherry-pick when the branch moved), as the project identity; no change, no commit. **commit / push** pushes it to `refs/heads/<release branch>` with `pushFastForward` (no force, never main, never a tag) and answers `alreadyPushed` when it is on origin already.
 
 - **videos** (Generate videos, `release-docs-prep-videos.ts`) has phases. **plan** (under the lock) checks the voice and ffmpeg, maps the full `base..head` diff to videos with `e2e/video/screens.json` and compares each selected video's inputs hash with `e2e/video/renders.json` (`up_to_date` videos are not rendered again); a repository without `screens.json` answers `skipped: no videos`. **render** runs **outside the repo lock**: the lock is held only to add its own detached worktree from the work ref and, at the end, to commit the files locally to it. It runs `pnpm install` and `pnpm build`, then `AOM_VIDEO_SLUG=<slug> pnpm --filter @aom/e2e video` per video into a staging `AOM_VIDEO_OUT` with its own `AOM_VIDEO_PORT` and `AOM_VIDEO_DB` (dropped at the end), checks the sidecar voice, copies the four files to `media/videos/` and updates `renders.json`. Rendered files are kept in a render cache in the data dir (`release-prep/videos/<repo>/<slug>/<inputs>/`), so a retry or a redelivered command copies them instead of rendering again. Every failure is named per video.
@@ -1794,8 +2040,48 @@ unit runs under their own 10-minute budget.
   a check. Root cause this fixes (1.8.0): pnpm 11+ checks the install state before every `pnpm run` and, finding the
   worktree's `node_modules` missing or stale, starts an install that first verifies the lockfile against its supply-chain
   policies (registry metadata) and then fetches tarballs with retries; with no resolver in the sandbox (the `/run/systemd`
-  mask hides `/etc/resolv.conf`'s target on systemd-resolved hosts) every check timed out after 5 minutes. Now such a check
+  mask hid `/etc/resolv.conf`'s target on systemd-resolved hosts; run steps now get that one file back, see the Service sandbox) every check timed out after 5 minutes. Now such a check
   fails at once ("biome: not found", `ERR_PNPM_NO_OFFLINE_META`) and is reported as a missing tool.
+- **Test services in unit runs (GWP-248).** A builder's handoff unit runs reach the local test services the project
+  declared in Project settings > Local test services (see "Local test services (GWP-41)"), and nothing else. The route
+  does not use any proxy: for each declared service that `decideCheckServices` (`sandbox/test-services.ts`) allows (a
+  builder card shift, a loopback host, not the runner's own or a run environment's port, not 3128 or 1080, Linux only)
+  the runner listens on one Unix socket in the check's private tmp dir (`<check tmp>/svc/<port>.sock`, `/tmp/svc/<port>.sock`
+  inside; `runs/forward.ts startServiceForwards`) and connects each connection to that declared `host:port` only.
+  `RunManager.checkLaunch` wraps the unit command in `CHECK_BRIDGE_SCRIPT` (`shims.ts`), which starts one `socat
+  TCP-LISTEN:<port>,bind=127.0.0.1 UNIX-CONNECT:<socket>` inside the check's `--unshare-net` namespace, so the project's
+  default URL (`127.0.0.1:5433`) works unchanged; any other host or port inside the check is still refused. The wrapper is
+  used only when the check is sandboxed and has a network namespace of its own; with the host network (no unprivileged
+  namespaces) or unsandboxed the database is reached directly and nothing is added. Lint, format and typecheck get no
+  services. The forwarders are closed after every run, also on a timeout.
+  - **Isolation.** Each unit run gets `AOM_TEST_RUN_ID` (`c` + 8 of the shift id + 8 of the head + 4 random hex). The
+    `apps/server` suite then uses the database `aom_test_<id>`: `test/global-setup.ts` creates it, marks it with the
+    comment `aom-test-run <time>`, migrates it and drops it (`WITH (FORCE)`) at teardown; a killed run's database is
+    dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test` or one made by
+    hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, or a handoff during a regression run, never
+    share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, `aom_test`.
+  - **Environment problem.** When the runner's forwarder cannot connect to a declared service, the bridge cannot start
+    (exit 125, `aom-check: environment: ...`, for example socat missing), or the output has a refused connection to a
+    loopback `host:port` and names no failing test file, the unit run is `error` with the summary `environment problem:
+    ...` and the evidence field `environment` (the `host:port`). It is never `passed` and lists no failing tests; the
+    refusal says it is not a failure in the builder's code and to ask DevOps or ask with `--topic environment`.
+  - **Counts.** A unit run's summary carries the real counts the test runner printed (vitest and jest), for example
+    `passed: 12 tests in 3 files` or `1 test file failing (1 failed, 11 passed of 12 tests in 1 file)`.
+  - **Time.** The bridge adds under 0.1 s. A fresh `aom_test_<id>` database (create plus all migrations) adds about
+    4 seconds to an `apps/server` run on a developer workstation (measured 2026-11-16: one test file in 16.4 s against
+    12.6 s on an already migrated database). It counts against the existing unit-run budget; no budget changed.
+  - **Setup for a workstation or project.**
+    1. Postgres on the workstation: `docker compose -f docker-compose.dev.yml up -d postgres` (`127.0.0.1:5433`, user
+       `aom` with `CREATEDB`, the test-only password from `docker-compose.dev.yml`; the suite reads its URL from
+       `apps/server/vitest.config.ts`, never from the setting).
+    2. Project settings > Local test services: name `postgres-test`, host `127.0.0.1`, port `5433` (plus Mailpit `1025`
+       and `8025` if the server mail tests should run at handoff).
+    3. Project settings > checks: the `apps/server` unit suite with a handoff command, for example
+       `pnpm exec vitest related --run {files}` (folder `apps/server`). Without one the suite stays `regression_only`.
+    4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test`.
+    5. Check with `aom-runner doctor`: `ok handoff checks: GWP postgres-test 127.0.0.1:5433 reachable now`, or `warn ...
+       not answering now` (the runner probes it live), `warn ... not bridged: no network namespace for checks on this
+       platform`, `warn handoff checks: socat not installed`.
 - **What blocks.** Whole repository: a finding in **any** file at the card's head refuses the handoff, whoever introduced
   it; the refusal groups the findings as "In files this card changed" and "In other files", both blocking. A check that
   produced no verdict refuses too: `timeout`, and `error` (missing tool or script, with the "X: not found" line quoted;
@@ -1983,7 +2269,7 @@ shifts (see [DevOps shifts are unsandboxed](#devops-shifts-are-unsandboxed)); ev
 
 Config keys (`runtimes.claude-code`): `sandbox` (`required` default, `best_effort`, `off`), `extraAllowedDomains`
 (array of hosts), `toolchainPaths` (array of directories sandboxed commands may read, e.g. `["~/.dotnet", "~/.cargo"]`;
-the home directory itself and credential stores are refused), `scrubSubprocessEnv` (boolean, default `false`). With `sandbox: "required"` the runtime reports itself
+the home directory itself and credential stores are refused), `scrubSubprocessEnv` (boolean, default `true` since 1.10.0; `false` opts out). With `sandbox: "required"` the runtime reports itself
 unavailable (no agent is scheduled on it) when `bwrap` and `socat` are missing on Linux (`sudo apt-get install
 bubblewrap socat`; on Ubuntu 24.04+ see the AppArmor note in the Claude Code sandboxing docs) or on native Windows (use
 WSL2; see "Windows: run the runner inside WSL2"); `claude` must be 2.1.257 or newer.
@@ -2000,6 +2286,64 @@ Effective sandbox state, reported per runtime in `hello` (and again whenever a r
 `allowUnsandboxed` (boolean, default `false`, `runtimes.claude-code`) is the acknowledgement that agents may run with no
 OS sandbox; it only matters for `best_effort`. Test only: `AOM_RUNNER_MOCK_SANDBOX=unsandboxed|unavailable|enforced`
 makes the mock runtime report that state.
+
+**Package installs go through DevOps (owner, 1.10.0).** With the scrub on (the default), Claude Code 2.1.330 makes the
+worktree root's `package.json`, lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bunfig.toml`, `.npmrc`,
+`.yarnrc*`), `node_modules/.bin`, `scripts/`, `.github/`, `.claude/` and `.env*` read-only inside an agent's Bash. An agent
+in a card shift whose role edits the worktree asks instead: `aom devops install <npm|pnpm|yarn|bun>` (the locked
+dependencies), `aom devops install <tool> add <pkg>[@range]... [--dev]` or `... remove <pkg>...`. What the runner enforces:
+- **Atomic, boxed staging.** The files that decide what is fetched (every `package.json` and `pnpm-workspace.yaml`, the
+  lockfiles, `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, in the root and any folder, not `node_modules`) are copied
+  into a stage under the runner's data folder, which no agent can reach. The listing (`find`, no symlink followed, one
+  file system, at most depth 9 and 2000 files) and the copy run in a bubblewrap box that sees only the worktree
+  (read-only), the stage and the system binaries, so a symlink resolves inside that view: one that leaves the worktree,
+  or a file that is not a regular file, refuses the install. The check below runs on the stage and the package
+  manager runs in it, so a change the shift makes in its worktree meanwhile is not installed. Afterwards a second box that
+  sees only the worktree, the stage and the pristine copy puts back the files the install changed, a new lockfile, Yarn
+  PnP state and the `node_modules` of each package folder. It first checks every target (a folder whose real path leaves
+  the worktree stops it before anything is written), then writes each file through a temporary file and a rename and
+  builds each new `node_modules` beside the old one and swaps it in with renames, so a failure leaves the old one in place. A refusal names the file and the rule, never a value from it.
+- **Registry packages only.** Names on the command line must be registry names with an optional range. In the copy,
+  every dependency, `overrides`, `resolutions` and `packageExtensions` entry (`package.json`, its `pnpm` block,
+  `pnpm-workspace.yaml` overrides/catalog/catalogs/packageExtensions, `.yarnrc.yml` packageExtensions) must be a registry
+  version (a range or tag, `npm:<name>@<range>`, `workspace:`, `catalog:`); git, `github:`, `owner/repo`, `file:`, `link:`,
+  `patch:`, URLs and tarballs refuse the install, and so do patched dependencies. Lockfiles with git, `file:`, `patch:` or
+  absolute `link:` entries refuse it. Every URL in a lockfile or registry setting is parsed as Node parses it: it must be
+  https, without user or password or backslash, and its host must be `registry.npmjs.org` or `registry.yarnpkg.com`
+  (others only if listed in policy.json `installRegistries`; a listed host may also be a private or LAN address, which the
+  egress proxy then reaches on 443, and only then). A binary `bun.lockb` refuses the install (use the text
+  `bun.lock`).
+- **No proxy or TLS settings from the project.** `.npmrc` `proxy`, `https-proxy`, `http-proxy`, `noproxy`, `strict-ssl`,
+  `ca`, `cafile`, `cert`, `key` (and the like), `.yarnrc` `proxy`/`https-proxy`/`strict-ssl`/`ca`/`cafile`, `.yarnrc.yml`
+  `httpProxy`, `httpsProxy`, `enableStrictSsl`, `caFilePath`, `httpsCaFilePath`, `httpsCertFilePath`, `httpsKeyFilePath`,
+  `unsafeHttpWhitelist`, and `bunfig.toml` `ca`/`cafile`/proxy keys refuse the install unless the owner turns on policy.json
+  `installNetworkConfig`.
+- **Sandboxed (Linux, bubblewrap), own network.** The package manager runs in the runner's bubblewrap profile with a
+  network namespace of its own (only loopback): its only way out is the runner's egress proxy, reached through a bridge on
+  `127.0.0.1` inside the box, which lets a CONNECT through only to the allowed registry hosts, on port 443, and only to
+  public addresses. So no other host, no host loopback service and no abstract Unix socket of the host is reachable.
+  Writable are only the stage, this worktree's own package cache (`<data dir>/install-cache/<hash>`: no cache is shared
+  between worktrees, and no agent sandbox can see or write it, unlike the shared agent cache `<data dir>/cache`; the
+  caches of worktrees that are gone are removed at runner start and before each install) and a private `/tmp`. The runner's data folder (worktrees, tokens, keys) and the whole real home are
+  hidden; re-opened read-only are exactly the package manager (the binary file itself, or for a JavaScript one its package
+  folder) and the Node install, never the home, `~/.local`, `~/.local/share`, `~/.config`, `~/.cache` or a folder that holds
+  a masked path. Every container socket and runtime dir is hidden too: `/run/user` as a whole (every user's runtime dir,
+  so another user's rootless Docker or Podman, the own one included), `/run/docker*`, `/run/docker-svc`,
+  `/var/run/docker.sock`, `/run/containerd`, `/run/podman`, `/run/crio`, `/run/buildkit`, `/run/k3s`, `/run/libpod`,
+  `/run/lxd`, `/run/incus`, any other container-looking entry of `/run`, and the real target of each such entry that is a
+  symlink. Without bubblewrap (and `socat` for the bridge) the install is refused: on macOS and Windows
+  `aom devops install` always refuses (fail closed); there the owner or DevOps installs by hand.
+- **Minimal environment.** The install gets only PATH (the Node install and the system), a private HOME, temp, its
+  package cache settings, locale and CA variables, the box's egress bridge as its proxy, git with no system or global
+  config, and the package-manager switches. No token, SSH agent, git credential helper, `AOM_*`, cloud variable or proxy
+  of the runner's own.
+- **Script-free** (`--ignore-scripts` and the like, Yarn plugins refused) unless the owner allowed install scripts for the
+  repository (`guildwise-runner repo allow-scripts <url>`); those scripts then run in the same box, with the same
+  environment and network.
+- **One install per worktree at a time**; a second request while one runs is refused.
+The agent gets the result and carries on; package.json and the lockfile are committed with its work. An install typed in
+Bash is refused up front with this way to ask (a hint only: the read-only files are what stop it). Writing `scripts/`,
+`.github/` or `.env*` from Bash stays blocked.
 
 `scrubSubprocessEnv: true` sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`: Claude Code then strips credentials from the
 environment of everything its shell starts and, on Linux, isolates the PID namespace so `/proc/<pid>/environ` of other
@@ -2059,8 +2403,11 @@ organization owner). It also keeps `aom` working, since a browser role may now c
 
 What that opens, and how it is compensated: a shell that can create Unix sockets can connect to any socket it can reach
 by path. A path in the sandbox's `filesystem.denyRead` is masked and cannot be connected to, so browser shifts
-additionally hide `/var/run/docker.sock`, `/run/docker.sock`, `/run/containerd`, `/run/podman`, `/run/WSL` (WSL interop),
-`/run/dbus`, `/run/systemd`, `/run/user/<uid>` (session bus, keyrings, ssh/gpg agents) and any `/tmp/ssh-*`, `keyring-*`,
+additionally hide `/var/run/docker.sock`, `/run/docker.sock`, `/run/containerd`, `/run/podman`, `/run/docker*`,
+`/run/docker-svc`, `/run/crio`, `/run/buildkit`, `/run/k3s`, `/run/libpod`, `/run/lxd`, `/run/incus` and any other
+container-looking entry of `/run` (with the real target of each that is a symlink), `/run/WSL` (WSL interop),
+`/run/dbus`, `/run/systemd`, all of `/run/user` (every user's runtime dir: session buses, keyrings, ssh/gpg agents and
+another user's rootless Docker or Podman socket) and any `/tmp/ssh-*`, `keyring-*`,
 `gpg-*`, `dbus-*` entries present when the shift starts, on top of the credential stores listed above (`~/.ssh`, ...).
 `WSL_INTEROP`, `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and `DOCKER_HOST` never reach any agent
 (the agent environment is an allow-list; there is a test). Residual risk: a socket in a location not listed (a custom
@@ -2729,7 +3076,14 @@ and the DevOps engineer split the work:
   set agents get (`HOME_SECRETS` in the real home and the runner data dir, masked with an empty tmpfs; the worktrees and caches
   are bound back inside it). Unix sockets are not filtered by bubblewrap, so the system and session buses, `/run/systemd`,
   `/run/user/<uid>` (the user's systemd manager: `systemd-run --user` would start a unit outside the sandbox) and the Docker
-  socket are masked too. Writable: the run worktrees, the shared caches (`<data dir>/cache`, with the same cache variables
+  socket are masked too. **DNS:** on systemd-resolved hosts `/etc/resolv.conf` links into `/run/systemd/resolve/`, which the
+  mask would leave dangling (every lookup fails). So when the file resolves to a regular file under a masked system path,
+  exactly that file (for example `stub-resolv.conf`) is bound back **read-only** after the masks; never the `resolve/`
+  folder (it holds resolved's sockets) and never `private`, `journal` or `notify`. The stub `127.0.0.53` is reachable because
+  steps and services use the host network. A plain `/etc/resolv.conf` needs nothing. When the config is missing or dangling
+  the runner logs one warning per message (`run sandbox: DNS unavailable, ...`) and binds nothing. Runs with `network: none`
+  (the handoff checks) stay offline: no bind, no warning. Only this sandbox is affected: agent shells go through the egress
+  proxy and the reviewer sandbox is offline. Writable: the run worktrees, the shared caches (`<data dir>/cache`, with the same cache variables
   agents get) and a private `/tmp` (`/tmp/aom-run-<env>`, removed when the environment stops) in which `HOME` lives
   (`/tmp/home`). **.NET user secrets:** `~/.microsoft/usersecrets` of the real home is bound **read-only** at
   `/tmp/home/.microsoft/usersecrets` (the services' `HOME`), because `dotnet run` in Development reads its secrets there; only
@@ -2784,14 +3138,36 @@ The project setting (Project settings > Run and test > Integration tests: `off`,
 - **Provisioning.** A card queued at an `environment: 'project'` stage waits until an environment for it is `healthy` on its workstation. The server sends `run.start` with `purpose: 'test'` and `rebaseCard {repoId, cardWorktreePath, baseBranch}`: the runner first rebases the card branch onto its base branch in the card worktree (the stage's `rebaseBefore`, so the tester's own rebase finds nothing to do; a conflict fails the start and sends the card to Rework with the files, `run.status.rebaseConflictFiles`), then cuts the detached run worktrees from the rebased commit and replays the saved run plan (or the DevOps engineer works it out, as for a manual start). The environment lives until the tester's verdict (`run.stop` with `reason: verdict`), or `keepOnFailureMin` after a failed card, or four hours at most.
 - **Forwarders (D6).** Each Bash call of a sandboxed agent has its own network namespace, so `localhost:<port>` there is empty. For a tester shift with an environment the runner listens on one Unix socket per environment port in the agent's private tmp dir (`<tmp>/env/<port>.sock`), connects each connection to `127.0.0.1:<that port>` and nothing else, and refuses it as soon as the environment stops. `AOM_ENV_FORWARDS=<port>=<socket>,...` and `AOM_ENV_ID` are set in the agent's environment. The wrapper `bin/aom-env [--timeout <minutes>] -- <command>` (written next to the `aom` shim, needs `socat` and `timeout`, which the sandbox prerequisites already include) starts a `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork UNIX-CONNECT:<socket>` per forward inside the command's namespace, waits until they listen and runs the command, which finds `http://localhost:<port>` exactly as on the host (same port numbers: cookies, CORS and hard-coded URLs keep working). `--timeout` kills the command's whole process group (exit status 124) so a hanging suite cannot keep the shift busy. Ports 3128 and 1080 (the sandbox proxy bridges) are never forwarded. The tester role already has `allowAllUnixSockets` (browsers) and `allowLocalBinding` (on macOS see "macOS: local binding (loopback) per role"). **Spike (a), 2026-10-14:** a real bubblewrap call with `--unshare-net` (the flags the Claude sandbox uses), `socat` bridging a host Unix socket to a host HTTP server, `curl` and Playwright Chromium to `http://localhost:<port>` inside it: both reach the app. Not available on macOS (Seatbelt has no network namespace; the environment stage is refused there with a message, phase 4).
 - **Commands for the tester** (all answered by the runner, over the IPC): `aom env info` (the environment, its ports and URLs, the suites), `aom env logs <service> [--lines N]`, `aom env restart` (same commit; needs a plan), `aom env suites` and `aom env suites propose --name ... --cmd "..."` (answered by the server: the suites the owner confirmed, and unconfirmed suggestions), and `aom test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]`. The runner reads the JUnit report (relative to the worktree, scratch or temp folder only; a report with failing cases cannot be recorded as passed), attaches the log or report to the card as an attachment (redacted: values of the environment's env files become `***`) and sends `test.suite` to the server, which records `TestSuiteReported`. The server turns a pass after an earlier failure of the same suite in the same shift into `flaky` and counts attempts. `aom test pass` is refused while a confirmed suite of the project has no passing (passed, flaky, skipped) result in the shift. A tester may attach to its own card only suite logs (`source: test suite`).
-- **Local test services (GWP-41).** A project's Owner declares loopback test services (name, host, port) in Project settings; the server stores the list with the project and sends it with the `shift.start` of a card shift whose agent is a builder, reviewer or tester (never DevOps, and no other shift kind carries it). The runner never hard-codes a host or port. `sandbox/test-services.ts` decides which declared services the shift gets: the host must be `127.0.0.1`, `::1` or `localhost`, the port 1 to 65535. A service is refused, and nothing is opened for it, when the role has no shell, the runtime has no per-port opening (neither `claude-code` nor a harness runtime behind the runner's egress proxy), the platform is not Linux or the sandbox is not enforced (macOS Seatbelt has no per-port loopback rule), on Claude Code only, Claude Code is older than 2.1.229 (the first version with port-qualified IP entries) or unknown, the port is the runner's own local HTTP port or a run environment's port, the port is already forwarded to the tester's environment, or the port is 3128 or 1080. The runner never falls back to a wider opening. Each allowed service becomes one exact `host:port` entry (`127.0.0.1:5433`, `[::1]:6379`) in the shift's `sandbox.network.allowedDomains`, which Claude Code's own proxy enforces; there is never a bare `127.0.0.1` or `localhost` entry. With no declared services the generated settings are byte-identical to before. Database drivers ignore proxy variables, so `bin/aom-env` also starts, for each allowed service in `AOM_TEST_SERVICES` (`127.0.0.1:5433,[::1]:6379`), a `socat TCP-LISTEN:<port>,bind=<loopback>,fork PROXY:<proxy>:<host>:<port>` inside the command's namespace that tunnels through the sandbox proxy in `HTTPS_PROXY` with its per-session credential (the way `GIT_SSH_COMMAND` does); the credential is never printed, and without a usable proxy nothing is listened on. The agent runs `aom-env --timeout 20 -- <command>` (for example the `apps/server` suite) and the service is at `127.0.0.1:<port>` as on the host. The shift's instructions have a "Local test services" section naming the reachable pairs, and the reasons for the refused ones; a refused service also adds a progress line. The change applies from the next shift that starts. The runner records the latest decision per project in `status.json` (`testServices`) and `aom-runner doctor` lists it (`ok test service: GWP postgres-test 127.0.0.1:5433 ...`, `warn ... not opened: <reason>`). The harness runtimes whose shell reaches the network only through the runner's egress proxy (Gemini CLI, opencode, and Codex in the harness box; `RuntimeAdapter.usesEgressProxy`) get the same decision, without the Claude Code version gate: each allowed service becomes one exact entry in the egress proxy's `testServices` option (`HarnessLaunch.testServices`), which is kept apart from `privateEndpoints` and is never read by the private-endpoint or org credential checks. The proxy lets a CONNECT or plain `http` request through only when host and port both exactly match an entry (`[::1]` and `::1` are the same host), connects straight to that loopback address, and refuses any other port, loopback address or private address as before (logged through the same `denied()`/`onDeny` path). Entries that are not a loopback test-service host with a valid port are dropped when the proxy starts. `aom-env` tunnels through the box bridge on `127.0.0.1:3128` (`HTTPS_PROXY`), so no shim changes. Only a builder, reviewer or tester card shift passes the list to the proxy, never a chat. Codex with its native sandbox (macOS, or `sandbox: native`) has no egress proxy and still gets no opening. Known limitation: the whole harness box shares one network namespace, so when two commands run through `aom-env` at the same time the second one reuses the first one's listener and loses it when the first ends; run it again. Credentials stay in the project's test configuration, not in the setting.
+- **Local test services (GWP-41).** A project's Owner declares loopback test services (name, host, port) in Project settings; the server stores the list with the project and sends it with the `shift.start` of a card shift whose agent is a builder, reviewer or tester (never DevOps, and no other shift kind carries it). The runner never hard-codes a host or port. `sandbox/test-services.ts` decides which declared services the shift gets: the host must be `127.0.0.1`, `::1` or `localhost`, the port 1 to 65535. A service is refused, and nothing is opened for it, when the role has no shell, the runtime has no per-port opening (neither `claude-code` nor a harness runtime behind the runner's egress proxy), the platform is not Linux or the sandbox is not enforced (macOS Seatbelt has no per-port loopback rule), on Claude Code only, Claude Code is older than 2.1.229 (the first version with port-qualified IP entries) or unknown, the port is the runner's own local HTTP port or a run environment's port, the port is already forwarded to the tester's environment, or the port is 3128 or 1080. The runner never falls back to a wider opening. Each allowed service becomes one exact `host:port` entry (`127.0.0.1:5433`, `[::1]:6379`) in the shift's `sandbox.network.allowedDomains`, which Claude Code's own proxy enforces; there is never a bare `127.0.0.1` or `localhost` entry. With no declared services the generated settings are byte-identical to before. Database drivers ignore proxy variables, so `bin/aom-env` also starts, for each allowed service in `AOM_TEST_SERVICES` (`127.0.0.1:5433,[::1]:6379`), a `socat TCP-LISTEN:<port>,bind=<loopback>,fork PROXY:<proxy>:<host>:<port>` inside the command's namespace that tunnels through the sandbox proxy in `HTTPS_PROXY` with its per-session credential (the way `GIT_SSH_COMMAND` does); the credential is never printed, and without a usable proxy nothing is listened on. The agent runs `aom-env --timeout 20 -- <command>` (for example the `apps/server` suite) and the service is at `127.0.0.1:<port>` as on the host. The shift's instructions have a "Local test services" section naming the reachable pairs, and the reasons for the refused ones; a refused service also adds a progress line. The change applies from the next shift that starts. The runner records the latest decision per project in `status.json` (`testServices`) and `aom-runner doctor` lists it (`ok test service: GWP postgres-test 127.0.0.1:5433 ...`, `warn ... not opened: <reason>`). The harness runtimes whose shell reaches the network only through the runner's egress proxy (Gemini CLI, opencode, and Codex in the harness box; `RuntimeAdapter.usesEgressProxy`) get the same decision, without the Claude Code version gate: each allowed service becomes one exact entry in the egress proxy's `testServices` option (`HarnessLaunch.testServices`), which is kept apart from `privateEndpoints` and is never read by the private-endpoint or org credential checks. The proxy lets a CONNECT or plain `http` request through only when host and port both exactly match an entry (`[::1]` and `::1` are the same host), connects straight to that loopback address, and refuses any other port, loopback address or private address as before (logged through the same `denied()`/`onDeny` path). Entries that are not a loopback test-service host with a valid port are dropped when the proxy starts. `aom-env` tunnels through the box bridge on `127.0.0.1:3128` (`HTTPS_PROXY`), so no shim changes. Only a builder, reviewer or tester card shift passes the list to the proxy, never a chat. Codex with its native sandbox (macOS, or `sandbox: native`) has no egress proxy and still gets no opening. Known limitation: the whole harness box shares one network namespace, so when two commands run through `aom-env` at the same time the second one reuses the first one's listener and loses it when the first ends; run it again. Credentials stay in the project's test configuration, not in the setting. A builder's handoff unit runs reach the same declared services through the runner's own forwarders, see "Handoff checks", "Test services in unit runs (GWP-248)".
 - **Tester shifts and the E2E suite (GWP-102).** A plain command never used an opened port: each Bash call has its own network namespace and `NO_PROXY` covers `127.0.0.1`, so only `aom-env` bridged it. A tester card shift with at least one allowed service now gets `BASH_ENV=<bin>/aom-bridges.sh` (and `SHLVL=1`: `bash -c` with a socket for stdin and `SHLVL` below 2 reads `~/.bashrc` instead of `BASH_ENV`). The sourced file holds the same bridge as `aom-env` (`shims.ts` `TEST_SERVICE_BRIDGE`): silent, once per shell, it skips a port that already listens, detaches each `socat` from the caller's output and ties it to the shell with `setpriv --pdeathsig KILL`, and installs no trap. So `curl`, `psql`, Node and Playwright reach the declared ports in any Bash call; the proxy still lets through only the exact `host:port` entries, so editing `AOM_TEST_SERVICES` opens nothing. Builders and reviewers keep `aom-env`. Every tester card shift also gets a per-shift scratch under its TMPDIR (in the write allow-list, swept at shift end): `AOM_E2E_DIR=<tmp>/e2e`, `PLAYWRIGHT_HTML_OUTPUT_DIR=<tmp>/e2e/playwright-report` and `AOM_AGENT_TMP_ROOT=<tmp>/e2e/agent-tmp`. A runner started inside the shift (the suite's mock runner) puts its agents' tmp dirs and run environments' tmp under `AOM_AGENT_TMP_ROOT` instead of `/tmp`, which is read-only in the sandbox (`agentTmpRoot()`; unset, production paths stay `/tmp/aom-*`). At shift start the runner connects to each allowed service (1 s); one that does not answer adds a progress line and a note line naming it and `Project settings > Local test services`, and the doctor shows `opened but not answering`. Refused lines name the setting too, and the tester note says every other local port is closed and only the Owner opens one. Docker is not available in any tester sandbox: specs that run docker are run through DevOps (`aom devops`).
 - **Deployed targets (phase 4).** With the project in `remote` mode `brief.environment` has `mode: 'remote'` and a `target` (the deploy target's URL, extra hosts, whether destructive suites may run, the names of its test accounts). Nothing is started. The runner first probes the target URL (any answer below 500 except 502 to 504 counts) and rejects the shift with `environment_not_ready` / `target_unreachable` when it does not answer; the server answers with a blocking desk item. The adapter is given `extraAllowedDomains` = the hostnames of the URL and the extra hosts, so the sandbox's `allowedDomains` is the package registries plus exactly those hosts (an entry without a port opens every port of that host; an entry with a port, such as `127.0.0.1:5433`, opens only that port, see "Local test services"). `AOM_TARGET_URL` and `AOM_TARGET_NAME` are set. **Test accounts** are `env.secret.set` commands (the value sealed in the browser with the runner's public key, as for the sudo password; the payload is emptied on the server when answered and expires after a day): the runner keeps ciphertext only, in `secrets/targets.json` (0600), registers the plain values with the redaction registry at start-up, and for a tester shift on that target writes the declared names to a 0600 dotenv file in the shift's private tmp dir, named by `AOM_ENV_SECRETS_FILE`. Values are also removed from the logs the runner attaches. A name with no value on the workstation is noted in the shift's progress. **Spike (b), 2026-10-14**, a filtering proxy standing in for the sandbox's, reached through a socat bridge inside a real `bwrap --unshare-net` call: `curl` and Chromium pages (Playwright launched with its defaults) reach an allowed host and a blocked host answers 403; Node's `fetch` does only with `NODE_USE_ENV_PROXY=1` (`aom-env` sets it) and fails with `ENOTFOUND` without; Playwright's `request` fixture (APIRequestContext) ignores the proxy variables and needs `proxy: { server: process.env.HTTPS_PROXY }` (the tester instructions say so). **Spike (c), private-address targets (the 192.168.x UAT), not run**: it needs the sandbox's own proxy, which runs only inside an authenticated Claude session; known from the design: the sandbox's `NO_PROXY` covers private ranges, so a tool bypasses the proxy and finds no route in the empty network namespace whatever `allowedDomains` says. Proposal (not built): forward a private target's port through the same Unix-socket forwarders (the runner connects to `<private host>:<port>` instead of `127.0.0.1`), which also keeps the host name out of the sandbox; TLS certificates for a private address make `localhost:<port>` awkward, so it is a decision for when a private target is wanted. Not available on macOS (no network namespace; Seatbelt filters differently).
 - **Instructions.** The runner appends an "Environment" section to the tester's instructions (where the app is, `aom-env`, the suites to run) from `brief.environment`, so testers hired before the role gained its own Environment section (tester v6) work too.
 - **Capability.** The hello announces `runs:3` (not on native Windows). A server provisions only for a workstation that did.
 - **Builders under "Test without an environment".** The project settings "Test without an environment" (`projects.test_without_environment`) and "Integration tests" (`off`/`local`/`remote`) are two separate settings; only the first drives this. A builder who needs DB-backed (environment-dependent) tests run asks with `aom question --topic tests`. With the setting on and a runner that announced `question-continue:1`, the server asks the workstation's DevOps engineer (an open gap request of the card is reused) and does **not** park the card: no `TestEnvironmentParked`, no claim release, no environment-not-ready item. It records `BuilderTestsNotRun` (table `card_test_gaps`) and answers `shift.report.result` with `continueShift: true`, so the runner keeps the session (the report is accepted but not terminal and the builder can still hand off). The builder's brief says to use the topic (`builderTestsNonBlocking`), and to say in the handoff note that the tests were not run. The reviewer's and the tester's briefs carry the section "Tests the builder did not run" (`brief.testGaps`), and the card view shows it in the evidence panel. When the request completes, the dispatcher (`testGapResultPass`) posts the result on the card thread and records `BuilderTestsResultArrived`, in whatever stage the card is; stage, status and claim do not change. Other DevOps topics (`environment`, `sandbox`, `tooling`) keep parking the card, with the setting on as well as off. A runner without `question-continue:1`, and a waiting question that is not a gap, keep today's park. A duplicate delivery of the report (an outbox resend) loses `continueShift`, so the runner then treats the report as terminal. When the workstation has no DevOps engineer, the server files no request: it records `BuilderTestsNotRun` without a request (`reason: no_devops_engineer`, once per card and stage), posts the reason on the card thread and answers with `continueShift: true`; no result ever arrives for such a gap, and the brief carries `requestId: ''` for it (older runners drop a `shift.start` whose brief fails their schema).
 
-### DevOps shifts are unsandboxed
+### DevOps boxes (quiet approvals)
+
+Since quiet approvals, no DevOps request runs unboxed. The runner decides where (`policy/devops-route.ts`), never the server:
+
+- **Inner box, no click.** Every DevOps request shift and DevOps chat turn starts here: the builder profile with fixed `read`, `edit`, `shell` and no web (`buildDevopsBoxSettings`), cwd `<root>/agents/<id>/devops/<requestId>`, the project's clones read-only, a private HOME, the subprocess scrub on, no guard. Only builder-equivalent runner verbs (`insideBoxRpc`); everything else answers `aom devops-outside --needs <what> --why <why>`, which ends the session and holds the same shift as one `devops.task`. `aom toolchain ensure <tool>` downloads one checksum-verified tool under the `toolInstall` tick.
+- **Outer box, after a local yes.** The DevOps profile with its guard (file read-only beside the config dir), the outer mount plan, and Docker only through the gatekeeper. A local yes remembers exactly that job (`approved-requests.json`, sealed, 24 h): the identical re-dispatch runs here without asking; a resume runs here only within the C2 rule (differences only in the approval, appended history, its own session and the resume message, for commands its session asked for; the runner renders the resume text).
+- **Both boxes are built by the runner** with bubblewrap (0.8.0 or newer with `--bind-fd`; `--unshare-all --unshare-user --disable-userns --cap-drop ALL`, `--unshare-net` with the egress proxy, an empty root, `/etc/ssh` hidden) around Claude Code, whose own sandbox is off. Writable: the request folder, `config/<inner|outer>/<requestId>` (reset to the runner's files and the resumed transcript at every start) and its tmp; the outer box also `<root>/devops-tools`. Never present: the policy dir, `held/`, `window/`, `keys/`, other agents, `~/.claude*`, `/run/user/<uid>`, `~/.config/systemd`, the Docker socket. On macOS the boxes are `(deny default)` Seatbelt profiles applied with `sandbox-exec` (Mac QA required).
+- **The model proxy.** No AI login in a box: `ANTHROPIC_BASE_URL` points at a route of the egress proxy that accepts only `/v1/messages` and `/v1/messages/count_tokens` with the session's bearer and adds the API key, OAuth token or the login's current access token outside. Without a credential it can carry, the work is held: "needs an API key for DevOps on this computer".
+- **The local ceiling** (`policy.json` `ceiling`, setup line 10 and the approvals page `#ceiling`): Docker (default yes), extra folders (default none; checked by real path, the never-list always refused, bound through an `O_PATH` fd) and test-container internet (default no). The effective access is the server's switches intersected with it; more raises a `devops.ceiling` step.
+- **The Docker gatekeeper** (`box/docker-proxy.ts`): canonical re-serialised JSON per endpoint, the `guildwise.runner` label on everything, proxy-made networks only, binds only at exact runner roots, no privileges, host modes, devices or off-loopback ports, ambiguous framing and API versions below 1.40 refused. Fronts the policy's daemon (own rootless, shared, Desktop or installed).
+- **Test services** (`aom test-services up <recipe.json>`, approved requests): the runner creates an internal network, the digest-pinned services and a digest-pinned port bridge on 127.0.0.1 (`config.json` `testServicesBridgeImage`). Internet only when the ceiling allows it and a passkey on the Desk approved exactly that recipe (`test.recipe_egress`).
+- **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch.
+- **Hygiene** is a fixed routine with no AI session (`hygiene: run` tick, else one local yes); clones must realpath inside `repoRoots`.
+- **The Docker gatekeeper, after Rework 1:** an attach or exec upgrade is spliced only after the daemon's `101`; networks only from the gate's own record of successful creates; a container without a network mode goes on the gate's own internal network; network connect and disconnect check the target container; only the gate's labelled volumes; exec create without `Privileged` or `User`; image pulls by name only; card worktrees bound read-only. BuildKit (`/session`, `/grpc`, `/build`) is not available through it, so `docker build` does not work in the outer box.
+- **The Docker gatekeeper and the real CLI (gate-fixes-2):** the docker CLI and compose send many keys at their zero value (`Domainname: ""`, `Privileged: false`, `CapAdd: null`, `LogConfig {Type:"",Config:{}}` and so on). A key off an allowlist passes only when its value is a zero value (`""`, false, 0, null, or an array or object whose leaves are all zero, looked at to depth 32) or one of four daemon defaults (`MemorySwappiness: -1`, network `Driver: "bridge"`, network `IPAM` with driver `default` and nothing else, volume `Driver: "local"`); such keys are dropped, never forwarded, and every level of the body is rebuilt from filtered objects (nested allowlists for health checks, restart policy, endpoints, port bindings and mount options). Any other value off a list is refused (`Privileged: true`, `CapAdd: ["SYS_ADMIN"]`, `MaskedPaths: ["0"]`); `__proto__` is refused anywhere; a check that fails in any way answers 400. The CLI's `default` endpoint is re-keyed to the gate's internal network. Compose v5 names its volumes in `Binds`: a named-volume bind gets the same labelled check as a volume mount (options rw, ro, nocopy); a host-path bind takes only `rw` or `ro`. The answer headers of a streamed request (`wait`) are flushed at once, and a container `resize` (`docker run -t`) is a scoped route. Supported: `docker run`, `docker create`, `docker exec`, network and volume create, and `docker compose up -d --wait` (attached `compose up` needs `/events` and `/info`, which stay refused). Fixtures captured from the real CLI: `apps/runner/test/fixtures/docker-cli/` (`capture.mjs`).
+- **Push records (gate-fixes-2 P1):** every agent session that may commit can write the clone's shared `.git`, so the runner sends to origin, merges and finalizes only tips it made or recorded itself (`<dataDir>/pushable-tips.json`, mode 600; seeded once at the first start of this version). It reads origin's tips with `ls-remote`, never `refs/remotes`, and moves branches detached with a compare-and-swap (integration worktrees are detached too). A working-branch commit you make while no agent session runs on that clone is pushed as before; one made while a session runs, or on top of what a session left, is not pushed and shows as an error finding (`NOT PUSHED: ...`): push it yourself if it is yours. A card branch is finalized only at its last shift's end or a runner move (otherwise the card goes back to Build). Outside commits on origin are still fetched and taken; a conflicting one takes the normal conflict path. Sessions may write only their worktree's admin dir, objects, refs and logs; `packed-refs`, remote-tracking refs, tags, replace refs, the runner's refs and the other branches are read-only for them (also in a DevOps outer box over a code folder). The DevOps push tool sends a protected branch only from itself at a recorded fast-forward tip, a tag only at a recorded sha, never a card branch and never `--tags`. Known gap until the follow-up (D1): a session can rewrite object files in the shared store.
+- **The outer box's network:** besides the model and the registries, only the hosts of the project's own git remotes (https; ssh as the exact `host:port` through a `ProxyCommand` to the egress proxy, loopback git hosts included) and the deploy targets this computer deployed to (`deploy-hosts.json`).
+- **A box that cannot start** (bubblewrap older than 0.8.0, no model credential): the request is refused with the reason and one Desk step ("DevOps cannot work on this computer yet"); the doctor and setup say so too. Ubuntu 22.04 ships bubblewrap 0.6.1.
+- **`env.ensure`** runs in a tool box (toolchains root and user-space tool folders writable, the clone writable for dependency steps, nothing private); the tool folders reach a PATH only while they match the runner's sealed content pins (`tree-pins.json`). A pin hashes a bin folder's own entries (a link by its target text) and is re-pinned after every `env.ensure`, so it is exactly as strong as the tool box. On macOS and Windows `env.ensure` still runs unboxed as before (a recorded gap; a Seatbelt tool profile is a follow-up).
+- **CEO full-power turns** run in the outer box with a private config dir (the owner's own Claude plugins, MCP servers and skills do not load).
+- **Doctor:** warns when the runner's Docker also runs a Guildwise server stack ("fine for a local UAT; never in production").
+
+### DevOps shifts are unsandboxed (before quiet approvals)
 
 For a DevOps shift (`agent.isDevops`) `settings.json` has no `sandbox` block, whatever `runtimes.claude-code.sandbox` says
 (`required` does not refuse the shift when `bwrap`/`socat` are missing; the runtime's own `unavailable` state still stops
@@ -2824,8 +3200,8 @@ PreToolUse hook (`aom devops-guard`, configured in the agent's own `settings.jso
 `$( )`, backticks, `bash -c`, `eval`, `env`/`nohup`/`timeout`/`xargs`, and `cd` are looked through) and:
 
 - **always refuses**: deleting outside the worktrees and the runner's data folders (and the OS temp folder); disk and partition
-  tools (`fdisk`, `parted`, `mkfs`, `dd of=/dev/...`, ...); user, group, password and sudo changes and raw `sudo`/`su` (privileged
-  work goes through `aom sudo -- <command>`, which still refuses the other rules for the inner command); force-pushing or
+  tools (`fdisk`, `parted`, `mkfs`, `dd of=/dev/...`, ...); user, group, password and sudo changes, raw `sudo`/`su` and `aom sudo`
+  (removed in 1.10.0: the agent tells the machine owner the exact command instead); force-pushing or
   deleting `main`, `master`, `develop`, `trunk` or the project's working branch; dropping a database or schema;
 - **refuses unless the manager approved that exact command**: anything that leaves this workstation (`ssh`, `scp`, `sftp`,
   `rsync` with a remote, `docker` with `-H`/`--context`/another `DOCKER_HOST`, `kubectl`, `helm`, cloud CLIs, `terraform`, ...).
@@ -2836,7 +3212,7 @@ PreToolUse hook (`aom devops-guard`, configured in the agent's own `settings.jso
   `<data dir>/logs/devops-audit.jsonl` and sent to the server (`devops.audit`, table `devops_audit`,
   `GET /api/platform/devops-audit`, super admin).
 
-In a DevOps chat `aom devops-approval` posts the request into the conversation for the owner and `aom sudo` works.
+In a DevOps chat `aom devops-approval` posts the request into the conversation for the owner.
 This is a guardrail for an agent that follows its instructions, not a security boundary against one that tries to get around it
 (`python -c`, a script it wrote itself): the threat model below still applies.
 

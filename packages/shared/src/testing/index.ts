@@ -37,6 +37,11 @@ export const DESK_SUBKIND = {
   finalizeFailed: 'finalize_failed',
   prNotice: 'pr_notice',
   savedWork: 'saved_work',
+  /**
+   * gate-fixes-4 R7: repository hygiene did not push a working branch tip the runner did not make or record (NOT
+   * PUSHED). One item per repository, branch and sha (`subject_key` `not_pushed:<repoId>:<branch>:<sha>`).
+   */
+  notPushed: 'not_pushed',
   /** Repository hygiene removed branches of finished cards (a notice, one per run). */
   branchCleanup: 'branch_cleanup',
   outbound: 'outbound',
@@ -61,6 +66,16 @@ export const DESK_SUBKIND = {
   testerLoop: 'tester_loop',
   /** D5: a project environment needs access or failed on a workstation. */
   environmentAttention: 'environment_attention',
+  /**
+   * uat-runner-fixes-3: a project repository has no commit yet, so no card can start there. One item per repository with a
+   * one-click "Create the first commit on <branch>" (`data`: projectId, repoId, workstationId, branch).
+   */
+  repoEmpty: 'repo_empty',
+  /**
+   * uat-runner-fixes-3 Rework 2: the runner refused a DevOps shift's change in a card worktree and could not undo all of it
+   * (prior uncommitted work, ignored files that existed before, nothing could be kept): the owner checks by hand.
+   */
+  devopsCardWorktree: 'devops_card_worktree',
   /** G-Q2: DevOps is trying to resolve a rebase/merge conflict (a notice). */
   conflictAttempt: 'conflict_attempt',
   /** G-Q2: two DevOps attempts failed; the conflict needs a person. */
@@ -74,6 +89,10 @@ export const DESK_SUBKIND = {
   appIdentityFailed: 'app_identity_failed',
   /** The runtime's login (Claude Code `/login`) expired on a workstation; cleared when it works again (a notice). */
   claudeAuthExpired: 'claude_auth_expired',
+  /** easy-runner-setup: a step that waits on the workstation, with its copy-paste command (`data.command`). No mail. */
+  workstationLocalStep: 'workstation_local_step',
+  /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
+  workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */
   roleSmokeFailed: 'role_smoke_failed',
   /** The model usage limit (Claude subscription) was hit on a workstation; cleared when work can resume (a notice, backlog #73). */

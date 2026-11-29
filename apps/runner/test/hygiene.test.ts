@@ -2,11 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { HygieneRepoSpec, IpcRpcRequest, ShiftReport } from '@aom/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { type AomContext, runAom } from '../src/aom/aom-cli.ts';
+import type { HygieneRepoSpec } from '@aom/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hygieneRepo, runHygiene } from '../src/devops/hygiene.ts';
-import { IpcServer } from '../src/ipc/server.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -343,80 +341,6 @@ describe('repository hygiene: branches of finished cards', () => {
   });
 });
 
-describe('aom hygiene run', () => {
-  const servers: IpcServer[] = [];
-  afterEach(async () => {
-    await Promise.all(servers.splice(0).map((s) => s.stop()));
-  });
-
-  async function cli(hygiene: unknown) {
-    const reports: ShiftReport[] = [];
-    const rpcs: IpcRpcRequest[] = [];
-    const ipc = new IpcServer();
-    servers.push(ipc);
-    await ipc.start();
-    const token = ipc.registerShift({
-      report: async (r) => {
-        reports.push(r.report);
-        return { accepted: true, message: 'Recorded.' } as never;
-      },
-      rpc: async (r) => {
-        rpcs.push(r);
-        // The runner runs hygiene (supervisor `hygiene.run`) from its own copy of the brief.
-        if (r.method === 'hygiene.run')
-          return hygiene
-            ? { ok: true, result: await runHygiene(hygiene as Parameters<typeof runHygiene>[0]) }
-            : { ok: false, error: 'this request is not a repository hygiene request: nothing to run' };
-        return { ok: true, result: { devops: { hygiene } } };
-      },
-    });
-    const out: string[] = [];
-    const ctx: AomContext = {
-      env: { AOM_IPC_URL: ipc.url, AOM_SHIFT_TOKEN: token },
-      io: { out: (s) => out.push(s), err: (s) => out.push(s) },
-      fetch,
-      readFile: () => '',
-    };
-    return { run: (...a: string[]) => runAom(a, ctx), reports, out };
-  }
-
-  it('does the work and ends the request with devops_done carrying the structured report', async () => {
-    const good = makeRepo();
-    write(good, 'wip.txt', 'unsaved');
-    const unset = makeRepo();
-    write(unset, 'other.txt', 'unsaved');
-    const repoB = '019e3f6a-7b1c-7a2d-8c3e-0123456789b2';
-    const t = await cli({
-      trigger: 'manual',
-      repos: [
-        spec(good),
-        spec(unset, { repoId: repoB, name: 'notes', workingBranch: null, branchSource: null }),
-      ],
-    });
-    expect(await t.run('hygiene', 'run')).toBe(0);
-    expect(t.reports).toHaveLength(1);
-    const rep = t.reports[0] as Extract<ShiftReport, { kind: 'outcome' }>;
-    expect(rep.outcomeId).toBe('devops_done');
-    const data = rep.data as {
-      summary: string;
-      commands: string[];
-      hygiene: { repos: Array<{ repoId: string; problem: { kind: string } | null; commit?: string }> };
-    };
-    expect(data.summary).toContain('1 need attention');
-    expect(data.commands.some((c) => c.includes('stash store'))).toBe(true);
-    expect(data.hygiene.repos[0]?.problem).toBeNull();
-    expect((data.hygiene.repos[0] as { savedWork?: unknown }).savedWork).toBeDefined();
-    expect(data.hygiene.repos[1]?.problem?.kind).toBe('needs_branch');
-    expect(sh(unset.clone, 'git', ['status', '--porcelain'])).toContain('other.txt');
-  });
-
-  it('refuses a request that is not a hygiene request', async () => {
-    const t = await cli(undefined);
-    expect(await t.run('hygiene', 'run')).toBe(1);
-    expect(t.reports).toHaveLength(0);
-  });
-});
-
 /** Local commit, pushed: the old remote tip. */
 function pushedCommit(repo: TestRepo, file: string, text: string) {
   write(repo, file, text);
@@ -544,6 +468,124 @@ describe('repository hygiene: defers while a card shift runs in the repository',
 
     const later = await hygieneRepo(spec(repo), []);
     expect(later.result.savedWork?.stash).toBeTruthy();
+  });
+});
+
+describe('gate-fixes-2 F6a: while a card shift runs, hygiene still fetches, checks and pushes', () => {
+  /** A linked worktree with a running shift (the busy list the supervisor gives). */
+  const busyCard = (repo: TestRepo) => {
+    const wt = join(tmp(), 'card-wt');
+    sh(repo.clone, 'git', ['worktree', 'add', '-b', 'aom/toy-1-x', wt]);
+    return wt;
+  };
+  const localCommit = (repo: TestRepo, file: string) => {
+    write(repo, file, file);
+    sh(repo.clone, 'git', ['add', '-A']);
+    sh(repo.clone, 'git', ['commit', '-m', `local ${file}`]);
+  };
+
+  it('busy, current branch ahead of origin (a moved-forward resolution): pushed', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    localCommit(repo, 'resolution.txt');
+    const tip = sh(repo.clone, 'git', ['rev-parse', 'main']);
+
+    const { result } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem).toBeNull();
+    expect(result.pushed).toBe(true);
+    expect(originHead(repo)).toBe(tip);
+    expect(result.deferred).toEqual(['worktree prune']);
+  });
+
+  it('busy, another branch checked out, the working branch ahead: pushed', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    localCommit(repo, 'resolution.txt');
+    const tip = sh(repo.clone, 'git', ['rev-parse', 'main']);
+    sh(repo.clone, 'git', ['checkout', '-b', 'feature/x']);
+
+    const { result } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem).toBeNull();
+    expect(result.pushed).toBe(true);
+    expect(originHead(repo)).toBe(tip);
+  });
+
+  it('busy, another branch checked out, the working branch diverged: still a conflict, nothing pushed', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    localCommit(repo, 'local.txt');
+    remoteCommit(repo, 'theirs.txt', 't');
+    const before = originHead(repo);
+    sh(repo.clone, 'git', ['checkout', '-b', 'feature/x']);
+
+    const { result, commands } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem?.kind).toBe('conflict');
+    expect(originHead(repo)).toBe(before);
+    expect(commands.join('\n')).not.toMatch(/push/);
+  });
+
+  it('busy, current branch behind origin with unsaved edits: no push, no pull, no stash; the update waits', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    remoteCommit(repo, 'theirs.txt', 't');
+    write(repo, 'wip.txt', 'unsaved');
+    const head = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+
+    const { result, commands } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem).toBeNull();
+    expect(result.deferred).toEqual(['stash unsaved edits', 'update main from origin', 'worktree prune']);
+    expect(commands.join('\n')).not.toMatch(/ push | pull |stash|worktree prune/);
+    expect(commands.join('\n')).toMatch(/fetch/);
+    expect(sh(repo.clone, 'git', ['rev-parse', 'HEAD'])).toBe(head);
+    expect(sh(repo.clone, 'git', ['stash', 'list'])).toBe('');
+    expect(result.actions.join(' ')).toContain('deferred while 1 card shift(s) run in this repository');
+  });
+
+  it('busy, current branch diverged: no push attempt and no conflict; the update waits', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    localCommit(repo, 'local.txt');
+    remoteCommit(repo, 'theirs.txt', 't');
+    const before = originHead(repo);
+    const head = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+
+    const { result, commands } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem).toBeNull();
+    expect(result.deferred).toContain('update main from origin');
+    expect(commands.join('\n')).not.toMatch(/push|pull|rebase/);
+    expect(originHead(repo)).toBe(before);
+    expect(sh(repo.clone, 'git', ['rev-parse', 'HEAD'])).toBe(head);
+  });
+
+  it('busy, working branch rewritten on origin: not realigned, nothing pushed', async () => {
+    const repo = makeRepo();
+    pushedCommit(repo, 'stale1.txt', 'a');
+    forceRewrite(repo, 1);
+    const rewritten = originHead(repo);
+    const wt = busyCard(repo);
+    const head = sh(repo.clone, 'git', ['rev-parse', 'main']);
+
+    const { result, commands } = await hygieneRepo(spec(repo), [wt]);
+
+    expect(result.problem).toBeNull();
+    expect(result.deferred).toContain('realign rewritten main');
+    expect(result.pushed).toBe(false);
+    expect(commands.join('\n')).not.toMatch(/push/);
+    expect(originHead(repo)).toBe(rewritten);
+    expect(sh(repo.clone, 'git', ['rev-parse', 'main'])).toBe(head);
+  });
+
+  it('the summary shows what waited', async () => {
+    const repo = makeRepo();
+    const wt = busyCard(repo);
+    remoteCommit(repo, 'theirs.txt', 't');
+    const run = await runHygiene({ trigger: 'schedule', repos: [spec(repo)] }, [wt]);
+    expect(run.summary).toContain('DEFERRED (card shift running): update main from origin, worktree prune.');
   });
 });
 

@@ -22,10 +22,46 @@ export const DevopsDoneDataSchema = z.object({
 });
 export type DevopsDoneData = z.infer<typeof DevopsDoneDataSchema>;
 
+/** The workstation's DevOps switches a request can be blocked by (`workstations.devops_access`). */
+export const DEVOPS_SWITCHES = ['allowInstall', 'allowDocker', 'allowedPaths'] as const;
+export type DevopsSwitch = (typeof DEVOPS_SWITCHES)[number];
+/** The switch names exactly as the Workstations page shows them. */
+export const DEVOPS_SWITCH_LABEL: Readonly<Record<DevopsSwitch, string>> = {
+  allowInstall: 'Install packages and tools',
+  allowDocker: 'Docker',
+  allowedPaths: 'Writable paths outside the agent sandbox',
+};
+
 export const DevopsApprovalDataSchema = z.object({
   action: z.string().min(1).max(2000),
   reason: z.string().min(1).max(20000),
   commands: z.array(z.string()).default([]),
+  /**
+   * UAT 1.10.0 finding 3: the workstation switch that is off and blocks the request (`aom devops-approval --blocked-by
+   * install|docker|paths`). The request then waits for that switch instead of an approval.
+   */
+  blockedBy: z.enum(DEVOPS_SWITCHES).optional(),
+  /**
+   * runner-authority-fixes T10 (R4-S2): for `allowedPaths`, the folder "Always allow" would add (the refused target's own
+   * folder). The runner sets it only when that folder may be allowed for good; absent: the Desk offers "Allow once" only.
+   */
+  alwaysPath: z.string().max(4000).optional(),
+  /**
+   * gate-fixes-1 F3: `false` when an approval of the command cannot help (a boxed session's Docker: only the switch opens
+   * it, the runner's guard never lifts `docker_off` for an approved command). The Desk then offers only the switch.
+   * Absent: "Allow once" is offered as before.
+   */
+  onceOffered: z.literal(false).optional(),
+  /**
+   * gate-fixes-5 (req 4): why "Always" cannot be offered for this folder (the runner's reason: the home folder itself, a
+   * credential store, a settings folder). The Desk shows it in place of the generic sentence.
+   */
+  alwaysRefusal: z.string().max(300).optional(),
+  /**
+   * gate-fixes-5 (S2): the folder the outer box opens for writing on "Allow once" (made if missing), anything the request
+   * runs can write there; "Always" opens it for every DevOps request on this workstation.
+   */
+  grantFolder: z.string().max(4000).optional(),
 });
 /** A DevOps "approval" whose action starts with "Question:" is a question for the escalation chain, not an approval. */
 export const DEVOPS_QUESTION_PREFIX = 'Question:';
@@ -177,6 +213,16 @@ export const DevopsShiftSchema = z.object({
     })
     .optional(),
   workstationName: z.string(),
+  /**
+   * 1.10.0 (R18-T): the request text was written by the owner of this workstation (a person, not an agent or a schedule).
+   * Absent or false: the prompt fences the request as text from someone else.
+   */
+  fromWorkstationOwner: z.boolean().optional(),
+  /**
+   * 1.10.0 (R18-T): standing orders of the organization, its projects and the DevOps role that the workstation owner did
+   * not write. They are shown fenced, as context; only `brief.standingOrders` (the owner's own) bind a DevOps shift.
+   */
+  contextOrders: z.array(z.object({ title: z.string(), body: z.string() })).optional(),
   access: DevOpsAccessSchema,
   /** Set when the manager already approved the out-of-access action this request is resumed for. */
   approval: z
@@ -189,6 +235,24 @@ export const DevopsShiftSchema = z.object({
     .optional(),
   /** The card's project does not require the owner's approval for merges: merge conflicts in the card worktree are yours. */
   mergeApprovalWaived: z.boolean().optional(),
+  /**
+   * Set by the server only for a conflict request it filed itself (G-Q2, `origin = 'conflict'`), never from request text.
+   * runner-authority-fixes T7: DevOps resolves on `conflict/<ref>-a<n>`; after "Resolved:" the RUNNER moves this card
+   * branch forward, and only onto a conflict it recorded itself. DevOps never moves a card branch.
+   */
+  conflictCard: z.object({ ref: z.string().max(100), branch: z.string().max(300) }).optional(),
+  /**
+   * T7: a working-branch conflict hygiene found (`origin = 'conflict'`, no card). The working branch is frozen for DevOps;
+   * after "Resolved:" the runner moves it forward to DevOps's merge of origin, within the bound of conflict-ff.ts.
+   * Optional: older servers send none (then nothing is moved).
+   */
+  conflictRepo: z
+    .object({
+      repoId: z.string().max(100),
+      localPath: z.string().max(4000),
+      workingBranch: z.string().max(300),
+    })
+    .optional(),
   /** Repository hygiene: the repositories of this workstation to tidy (see `aom hygiene run`). */
   hygiene: HygieneSpecSchema.optional(),
   /** A `run` request: the environment to bring up (see `aom run`). */
@@ -223,6 +287,54 @@ export function devopsBriefOutcomes() {
       data: 'devopsApproval',
     },
   ];
+}
+
+/**
+ * Is this switch on in `access`? gate-fixes-5 (F1b): the paths switch is on only FOR a folder: `path` equals or is inside one
+ * of the allowed folders (normalized, separator-aware). Without a path it is off: one remembered folder never covers
+ * another.
+ */
+export function devopsSwitchOn(
+  access: z.infer<typeof DevOpsAccessSchema>,
+  sw: DevopsSwitch,
+  path?: string,
+): boolean {
+  if (sw !== 'allowedPaths') return access[sw] === true;
+  if (!path) return false;
+  const norm = (p: string): string => {
+    const parts: string[] = [];
+    for (const x of p.replace(/\\/g, '/').split('/')) {
+      if (!x || x === '.') continue;
+      if (x === '..') parts.pop();
+      else parts.push(x);
+    }
+    return `/${parts.join('/')}`;
+  };
+  const want = norm(path);
+  return access.allowedPaths.some((a) => {
+    const root = norm(a);
+    return want === root || want.startsWith(root === '/' ? '/' : `${root}/`);
+  });
+}
+
+/**
+ * The switch that is off and blocks a DevOps approval request (UAT 1.10.0 finding 3): the one the agent named
+ * (`blockedBy`), else Install or Docker when the request is about installing or about Docker and that switch is off.
+ * Null when nothing switched off explains it (then it is a real approval).
+ */
+export function blockedSwitch(
+  access: z.infer<typeof DevOpsAccessSchema>,
+  data: Pick<DevopsApprovalData, 'action' | 'reason' | 'commands' | 'blockedBy' | 'alwaysPath'>,
+): DevopsSwitch | null {
+  const t = `${data.action}\n${data.reason}\n${data.commands.join('\n')}`.toLowerCase();
+  // something destructive or that runs downloaded code is an approval whatever the switches say, also when the agent
+  // names a switch itself (REVIEW B1)
+  if (/\b(sudo|delete|destroy|wipe|format|rm|uninstall|drop|force|curl|wget)\b|\|\s*(sh|bash)\b/.test(t))
+    return null;
+  // runner-authority-fixes Rework 1 (S2, R4-S3): only the switch the runner checked against the guard's own refusal; the
+  // agent's words never pick one (a guess is an ordinary approval)
+  if (data.blockedBy) return devopsSwitchOn(access, data.blockedBy, data.alwaysPath) ? null : data.blockedBy;
+  return null;
 }
 
 /** True when `summary` asks for something the granted `access` does not cover (used by the mock DevOps agent). */

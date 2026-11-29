@@ -3,6 +3,7 @@ import { RightsReportSchema } from '../devops/environment.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
 import { McpAuthStateSchema } from '../mcp/index.ts';
+import { OrgRoleSchema } from '../orgs/index.ts';
 import {
   JiraStatusSchema,
   OrgFolderStateSchema,
@@ -14,6 +15,8 @@ import {
   ShiftLimitSourceSchema,
   ToolchainInfoSchema,
 } from '../protocol/runner.ts';
+import { HeldItemSchema, LocalStepSchema, SetupOffersWireSchema } from '../protocol/security.ts';
+import { SignedReleaseProofSchema } from '../security/index.ts';
 import { IsoTime } from './common.ts';
 
 /** Where a repository's working branch stands against origin on one workstation (the runner's last check). */
@@ -85,6 +88,29 @@ export const WorkstationDtoSchema = z.object({
     }),
   ),
   pairedAt: IsoTime,
+  /**
+   * 1.10.0 (R18-S): what the runner decides on the workstation itself, as it reports it. The server can request, narrow
+   * or revoke, never grant: with `localPolicy` true, DevOps, sudo and approval changes made here wait for a yes on the
+   * workstation ("confirm on the workstation"). `localPolicy` null: offline, or an older runner that decides nothing
+   * locally. `startupRefused` is kept while the runner is down (it exits after reporting it). `held`: what waits for
+   * `guildwise-runner approve` now (empty while offline).
+   */
+  localAuthority: z
+    .object({
+      localPolicy: z.boolean().nullable(),
+      setupPending: z.boolean(),
+      startupRefused: z.string().nullable(),
+      held: z.array(HeldItemSchema),
+      /** easy-runner-setup: local steps waiting on the machine, each with its copy-paste command. */
+      steps: z.array(LocalStepSchema).optional(),
+      /** The CLI prefix of this runner's commands (`sudo -u guildwise-runner -H <path>`), when it reported one. */
+      cli: z.string().nullable().optional(),
+      /** The approvals page on the workstation (`http://127.0.0.1:<port>/`), when it runs. */
+      windowPort: z.number().int().nullable().optional(),
+      /** Why the approvals page did not start (another program uses its port). */
+      windowError: z.string().nullable().optional(),
+    })
+    .optional(),
   /** M3: what this workstation's DevOps engineer may do without asking, and who it is. */
   devopsAccess: DevOpsAccessSchema.optional(),
   devopsAgentId: z.uuid().nullable().optional(),
@@ -108,15 +134,6 @@ export const WorkstationDtoSchema = z.object({
       state: z.enum(['idle', 'checking', 'failed', 'timed_out', 'unsupported']),
       message: z.string().nullable(),
       requestedAt: IsoTime.nullable(),
-    })
-    .optional(),
-  /** The sudo password: whether one is stored on the runner and the key it is encrypted with (never the password). */
-  sudo: z
-    .object({
-      keyId: z.string().nullable(),
-      passwordSet: z.boolean(),
-      setAt: IsoTime.nullable(),
-      works: z.boolean().nullable(),
     })
     .optional(),
   /** Which git providers this workstation is connected to (facts reported by the runner; never a credential). */
@@ -224,13 +241,6 @@ export const SudoKeyResponseSchema = z.object({
   sealAad: z.boolean().optional(),
 });
 export type SudoKeyResponse = z.infer<typeof SudoKeyResponseSchema>;
-/** `PUT /api/workstations/:id/sudo-password`: the password encrypted in the browser; the server cannot read it. */
-export const SetSudoPasswordRequestSchema = z.object({
-  ciphertext: z.string().min(1).max(2000),
-  keyId: z.string().min(1).max(64),
-});
-export type SetSudoPasswordRequest = z.infer<typeof SetSudoPasswordRequestSchema>;
-
 /** `PUT /api/workstations/:id/org-folder`: set (`path`) or clear (`path: null`) the organisation source folder. */
 export const SetOrgFolderRequestSchema = z.object({
   orgId: z.uuid(),
@@ -246,6 +256,28 @@ export type RemoveToolchainRequest = z.infer<typeof RemoveToolchainRequestSchema
 export const SetShiftLimitRequestSchema = z.object({ limit: ShiftLimitSettingSchema });
 export type SetShiftLimitRequest = z.infer<typeof SetShiftLimitRequestSchema>;
 
+/**
+ * "Works for" (R9, audit F4): the organizations a workstation of yours runs work for. A workstation works only for the
+ * organizations you own until you switch others on; joining an organization never switches it on by itself.
+ */
+export const WorkstationOrgServingSchema = z.object({
+  orgId: z.uuid(),
+  orgName: z.string(),
+  /** Your role in the organization; null when you only have project access there (a guest). */
+  role: OrgRoleSchema.nullable(),
+  serving: z.boolean(),
+});
+export type WorkstationOrgServing = z.infer<typeof WorkstationOrgServingSchema>;
+/** `GET /api/workstations/serving`: per active workstation of yours, the organizations it may work for. */
+export const WorkstationServingResponseSchema = z.object({
+  workstations: z.array(z.object({ workstationId: z.uuid(), orgs: z.array(WorkstationOrgServingSchema) })),
+});
+export type WorkstationServingResponse = z.infer<typeof WorkstationServingResponseSchema>;
+/** `PUT /api/workstations/:id/orgs/:orgId` (the workstation's owner only). */
+export const WorkstationOrgParamsSchema = z.object({ id: z.uuid(), orgId: z.uuid() });
+export const SetWorkstationServingRequestSchema = z.object({ serving: z.boolean() });
+export type SetWorkstationServingRequest = z.infer<typeof SetWorkstationServingRequestSchema>;
+
 export const PatchWorkstationRequestSchema = z.object({ name: z.string().min(1).max(80) });
 
 /** `POST /api/workstations/pairing-codes` -> `XXXX-XXXX` (Crockford base32), shown once, 10 min TTL. */
@@ -260,12 +292,28 @@ export const RunnerPairRequestSchema = z.object({
   platform: z.string(),
   hostname: z.string(),
   runnerVersion: z.string(),
+  /** 1.10.0 (R18-U, R27): the signed-release proof; required while "Only signed runners" is on (403 `signed_runner_required`). */
+  release: SignedReleaseProofSchema.optional(),
+  /**
+   * UAT 1.10.0 finding 5: a runner that is already paired with this server proves its current workstation (id and runner
+   * token). A code from the same account then re-links that SAME workstation (agents, DevOps engineer, switches and the
+   * local grant stay) instead of creating a new one. A code from another account, or a workstation that is gone, gets
+   * 409 `relink_refused` and the code is not spent; `newWorkstation: true` is the person's explicit yes to a new one.
+   */
+  previous: z
+    .object({ workstationId: z.uuid(), runnerToken: z.string().startsWith('aomr_').max(200) })
+    .optional(),
+  newWorkstation: z.boolean().optional(),
 });
 export type RunnerPairRequest = z.infer<typeof RunnerPairRequestSchema>;
 export const RunnerPairResponseSchema = z.object({
   workstationId: z.uuid(),
   /** `aomr_` + 32 random bytes base64url. */
   runnerToken: z.string().startsWith('aomr_'),
+  /** easy-runner-setup: the names the installer's one screen shows (organisations, DevOps helpers, repositories). */
+  setupOffers: SetupOffersWireSchema.optional().catch(undefined),
+  /** The code re-linked the workstation the runner proved (`previous`): nothing new was created or retired. */
+  relinked: z.boolean().optional(),
 });
 export type RunnerPairResponse = z.infer<typeof RunnerPairResponseSchema>;
 

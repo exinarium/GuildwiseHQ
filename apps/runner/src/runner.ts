@@ -1,9 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
-import { basename, delimiter, join } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import {
   APP_INTEGRATIONS_CAPABILITY,
+  ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
   CEO_FULL_POWER_CAPABILITY,
@@ -17,14 +29,21 @@ import {
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
+  DEPLOY_COMMIT_PROBE_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DEVOPS_SWITCH_LABEL,
+  type DeployExecPayload,
+  DeployExecPayloadSchema,
+  type DeployExecResult,
+  DevopsApprovalDataSchema,
   DIRECT_MODEL_CAPABILITY,
   defaultHost,
   type EnvEnsurePayload,
+  EnvEnsurePayloadSchema,
   INTEGRATIONS_VERSION,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -37,6 +56,8 @@ import {
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
   PACKS_CAPABILITY,
+  PasskeyOfferPayloadSchema,
+  PasskeyWithdrawPayloadSchema,
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
   type PostAsPlan,
@@ -63,6 +84,10 @@ import {
   RELEASE_REF_CLEANUP_CAPABILITY,
   RELEASE_SHIP_CAPABILITY,
   REPLAY_CAPABILITY,
+  type ReleasePreparePayload,
+  ReleaseSignPayloadSchema,
+  type RepoInitialCommitPayload,
+  type RepoInitialCommitResult,
   type RepoOpenPrPayload,
   type RepoOpenPrResult,
   type RepoReport,
@@ -83,6 +108,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
   shiftLimitSourceOf,
@@ -107,11 +133,40 @@ import {
   swapMainLoginAccount,
 } from './adapters/login-accounts.ts';
 import { buildAdapters } from './adapters/registry.ts';
+import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter } from './adapters/types.ts';
 import { appTokenProbe, checkAppAccess } from './apps/access-check.ts';
 import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
+import { probeBwrap } from './box/bwrap.ts';
+import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
+import { checkFolder, underRoot } from './box/folder-check.ts';
+import { recipeSha256 } from './box/recipe-approval.ts';
+import {
+  downTestServices,
+  parseRecipe,
+  planTestServices,
+  RECIPE_EGRESS_KIND,
+  RecipeApprovals,
+  recipeDigests,
+  runTestServices,
+  type TestRecipe,
+} from './box/test-services.ts';
+import {
+  allGuarded,
+  clearToolchainWriters,
+  depsBoxPlan,
+  type GuardRoots,
+  guardRoots,
+  type RootStatus,
+  recipeBoxPlan,
+  refusedCode,
+  runnerPinnable,
+  TreePins,
+  toolBoxExecutor,
+  toolchainWriteDir,
+} from './box/tool-box.ts';
 import { PackCredentialStore } from './capabilities/pack-credentials.ts';
 import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
@@ -120,6 +175,7 @@ import { ChatManager } from './chat/chat.ts';
 import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
+import { probeCommit } from './delivery/commit-probe.ts';
 import { DeployConnector } from './delivery/connect.ts';
 import { DeployKeys } from './delivery/deploy-keys.ts';
 import { DeployExecutor } from './delivery/exec.ts';
@@ -127,6 +183,13 @@ import { DeployMover } from './delivery/move.ts';
 import { DeployPreparer } from './delivery/prepare.ts';
 import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
+import {
+  installCacheRoot,
+  runDependencyChange,
+  sweepInstallCaches,
+  type ToolGate,
+} from './devops/dependency-install.ts';
+import { boxRefusal, type DevopsMode, OUTSIDE_HINT } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
@@ -159,11 +222,23 @@ import {
 import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
+import { BranchLedger } from './git/branch-ledger.ts';
 import { type CompletionInput, executeCompletion } from './git/completion.ts';
+import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
+import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { AppIdentityError, type AppTokenProbe, appIdentityWire } from './git/identity.ts';
+import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
+import {
+  AppIdentityError,
+  type AppTokenProbe,
+  appIdentityWire,
+  NO_IDENTITY_WIRE,
+  resolveCommitIdentity,
+} from './git/identity.ts';
 import { checkBranchMerged } from './git/merged.ts';
+import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
+import { sandboxedDocsPrepExec } from './git/release-docs-prep-exec.ts';
 import { readReleaseFacts } from './git/release-facts.ts';
 import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
@@ -171,7 +246,7 @@ import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
-import { SyncService } from './git/sync-service.ts';
+import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
@@ -194,6 +269,30 @@ import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-fol
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
+import { Approvals } from './policy/approvals.ts';
+import { ApprovedRequests } from './policy/approved-requests.ts';
+import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
+import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
+import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
+import { daemonSocket } from './policy/docker-env.ts';
+import {
+  beyondCeiling,
+  type GateDecision,
+  gateCommand,
+  gateDevopsShift,
+  localEnvEnsure,
+  narrowAccess,
+  plainText,
+  rememberVaultRemotes,
+  setupPending,
+} from './policy/gate.ts';
+import { type HeldRecord, HeldStore } from './policy/held.ts';
+import { sealMarkerFor } from './policy/integrity.ts';
+import { localCommand, runnerCli } from './policy/local-command.ts';
+import { PasskeyStore } from './policy/passkey-store.ts';
+import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
+import type { StartupDecision } from './policy/startup.ts';
+import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -207,32 +306,75 @@ import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-comman
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
 import { RunManager } from './runs/manager.ts';
-import { removeOrphanAgentTmps, sweepAgentTmps, wipeAgent } from './sandbox/sandbox.ts';
+import { ServiceLauncher } from './runs/sandbox.ts';
+import {
+  removeOrphanAgentTmps,
+  sandboxFor,
+  sharedCacheRoot,
+  sweepAgentTmps,
+  wipeAgent,
+} from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
-import { SudoVault } from './secrets/sudo.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
-import { type ShiftCap, ShiftSupervisor, type SupervisorDeps } from './shifts/supervisor.ts';
+import {
+  devopsRequestDir,
+  type ShiftCap,
+  ShiftSupervisor,
+  type SupervisorDeps,
+} from './shifts/supervisor.ts';
 import { writeShims } from './shims.ts';
+import { insideRoot, type PrepareExec, prepareRelease, RELEASE_PREP_DIR } from './signing/release-prepare.ts';
+import {
+  ArtefactIndex,
+  type MinisignRunner,
+  signArtefact,
+  verifyArtefactSignature,
+} from './signing/release-sign.ts';
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
 import { ensureEnvironment } from './toolchain/ensure.ts';
+import {
+  ensureBusy,
+  outsideState,
+  runningBefore,
+  setRunning,
+  withEnsureLock,
+} from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
-import { ToolchainRegistry } from './toolchain/registry.ts';
+import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
+import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
+import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
+import {
+  accountHome,
+  createUserInstaller,
+  installerExecutor,
+  toolchainsRoot,
+} from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
+import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
+  /** Test hook: the Guildwise tool folder (default: `<account home>/.local/share/guildwise/toolchains`). */
+  toolchainsRoot?: string;
+  /** Test hook: how often an open trust step's folder is checked again (default 60 s). */
+  treeRecheckMs?: number;
+  /** easy-runner-setup: the approvals page of this process (its port, or why it did not start). */
+  windowState?: () => { port?: number; error?: string } | undefined;
   config: RunnerConfig;
   dataDir: string;
   log?: Logger;
   backoff?: BackoffOptions;
   random?: () => number;
+  /** Connection timeouts for tests (the client's defaults otherwise). */
+  connection?: { handshakeTimeoutMs?: number; stallMs?: number };
   maxShiftMsOverride?: number;
   reportWaitMs?: number;
   exitGraceMs?: number;
@@ -282,7 +424,7 @@ export interface RunnerOptions {
   sharedCap?: () => number;
   /** Test seam: the fetch the runner uses for its own HTTP calls to the server (attachment bytes). */
   serverFetch?: typeof fetch;
-  /** Test hook: runs the commands of toolchain installs, rights checks and sudo (default: real processes). */
+  /** Test hook: runs the commands of toolchain installs and rights checks (default: real processes). */
   executor?: Executor;
   /**
    * Report the git-host connections (`git.report`). Default on, off with the mock runtime and under tests so nothing
@@ -321,6 +463,28 @@ export interface RunnerOptions {
   onRunnerPin?: (version: string | null) => void;
   /** "Check for updates" from the web: the self-updater checks now (one updater per process, whichever pairing asked). */
   onUpdateCheck?: () => Promise<RunnerUpdateCheckResult>;
+  /**
+   * The local authority (R18-S): policy.json and the local actions. Default: the files under `policyDir` (or
+   * `~/.config/aom-runner`). Tests inject their own.
+   */
+  authority?: LocalAuthority;
+  /** Where held items, passkey offers and the server narrowing live (default: `policyDir()`). */
+  policyDir?: string;
+  /** The signed-release proof this process sends at every hello (R18-U, R27); null or absent: none (unsigned build). */
+  releaseProof?: () => SignedReleaseProof | null;
+  /**
+   * The start-up check refused (R21): connect only to report it in `hello`, run nothing, and end with exit 78. The host
+   * sets it before starting the runner.
+   */
+  startupRefused?: string;
+  /** The start-up check again, after a welcome that says signed runners are required (R21). */
+  startupCheck?: (serverRequiresSigned: boolean) => Promise<StartupDecision>;
+  /** Test seam: how `release.prepare` runs the package step (default: bash). */
+  prepareExec?: PrepareExec;
+  /** Test seam: how `release.sign` runs minisign (default: the binary). */
+  minisign?: MinisignRunner;
+  /** Test hook: how often decisions of held items are looked for (default 2 s). */
+  approvalsPollMs?: number;
   /** Test seam: timings of the run supervision (see `runs/manager.ts`). */
   runTiming?: Partial<import('./runs/manager.ts').RunTiming>;
   /** Tests shorten the health polling of a deploy. */
@@ -371,14 +535,13 @@ export class Runner {
   /** The project graph: indexes repositories into the project vault and answers `aom graph` (docs/design/project-graphs.md). */
   readonly graph: GraphService;
   private readonly repoAccess: RepoAccessUpdater;
-  /** The key pair for secrets the manager sends (the sudo password) and the store that holds the password. */
+  /** The key pair for secrets the manager sends (provider keys, target secrets): the workstation sealing key. */
   readonly keys: RunnerKeys;
   /** Comment-only tokens reviewers post with: sealed here, only present/missing is ever reported. */
   readonly reviewerTokens: FileReviewerTokenStore;
   /** `pr_review.run` / `pr_review.post`: the first reviewer of a PR-only repository. */
   private readonly prReviews: PrReviewCommands;
   private readonly packCredentials: PackCredentialStore;
-  readonly sudo: SudoVault;
   /** Test accounts for deploy targets (docs/design/run-and-integration-tests.md D11): ciphertext only on disk. */
   readonly targetSecrets: TargetSecrets;
   readonly deploySecrets: DeploySecrets;
@@ -402,6 +565,8 @@ export class Runner {
   /** Run a branch (#58): detached run worktrees, setup steps and supervised services. */
   readonly runs: RunManager;
   private readonly exec: Executor;
+  /** Release prep's sandbox probe (bubblewrap is tried once per process). */
+  private readonly docsPrepLauncher = new ServiceLauncher();
   /** Keeps each repository's local working branch in step with origin (fetch, fast-forward when safe, report). */
   readonly sync: SyncService;
   private readonly log: Logger;
@@ -465,10 +630,110 @@ export class Runner {
 
   /** The connection state last written to the status file. */
   private connected = false;
+  /** UAT 1.10.0 finding 3: DevOps requests that wait for a switch of this workstation, one per request (memory). */
+  private blocked = new Map<string, import('./window/server.ts').BlockedDevops>();
+  /**
+   * Rework 2: DevOps requests refused on this workstation (request id -> when). A refusal that reached a shift the server
+   * had already ended as `lost` (a reconnect race) changed nothing there, and the request came back as a new held item.
+   * A new shift of such a request is now refused at once, as refused locally, for 24 hours.
+   */
+  private refusedRequests = new Map<string, number>();
+  /**
+   * e2e-found-fixes B1 (b): every DevOps request id this runner saw in a shift start, on any route (memory, capped at
+   * 5000). A request seen before never runs an exact job approved under another request outside the box.
+   */
+  private readonly seenDevopsRequests = new Set<string>();
+  /** quiet-approvals phase B: the content pins of the box-writable tool folders. */
+  private treePins!: TreePins;
+  /** quiet-approvals R2: the exact DevOps jobs approved on this computer (sealed, `<dataDir>/approved-requests.json`). */
+  private approvedRequests?: ApprovedRequests;
+  /** quiet-approvals R2/C2: outside-box runs by shift id -> the R2 key of the approved job they run (memory). */
+  private readonly outsideRuns = new Map<string, string>();
+  /** quiet-approvals R1: shifts whose box session already told the server they started (memory). */
+  private readonly leftBox = new Set<string>();
+  /** The local install choice last sent to the server on this connection (undefined: not yet). */
+  private sentInstall: boolean | undefined;
+  /** R18-S: policy.json and the local actions; held items and their approvals. */
+  readonly authority: LocalAuthority;
+  readonly approvals: Approvals;
+  /** easy-runner-setup: the approvals page on this computer (its port, or why it did not start). */
+  get windowState(): { port?: number; error?: string } | undefined {
+    return this.opts.windowState?.();
+  }
+  /** Shifts running now, for the approvals page (ids and start times only). */
+  runningShifts(): Array<{ shiftId: string; startedAt: string }> {
+    return this.supervisor.activeShifts().map((s) => ({ shiftId: s.shiftId, startedAt: s.startedAt }));
+  }
+  private cliText?: string;
+
+  /** The CLI part of every copy-paste command (`sudo -u <user> -H <home>/.local/bin/guildwise-runner`, ...). */
+  localCliText(): string {
+    if (this.cliText === undefined) this.cliText = runnerCli(this.authority?.policy());
+    return this.cliText;
+  }
+  private readonly narrowing: NarrowingStore;
+  private readonly artefacts: ArtefactIndex;
+  private readonly approvedBundles: ApprovedBundles;
+  /** Deploy commands whose approval text is being read before they are held (a re-delivery is not held twice). */
+  private readonly describing = new Set<string>();
+  /** R21: the reason this runner refuses to start (it then only reports it), or null. */
+  private refusedReason: string | null = null;
+  /** T2 (S4): when this process created the policy key (shown in status.json). */
+  private policyKeyCreatedAt: string | null = null;
+  /** The post-welcome start-up check is running: server messages wait in `checkQueue`. */
+  private startupChecking = false;
+  private readonly checkQueue: ServerToRunner[] = [];
 
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
+    setConflictRecords(ConflictRecords.forRoot(this.paths.root));
+    // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
+    setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
+    // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
+    setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    const pdir = opts.policyDir ?? policyDir();
+    this.authority =
+      opts.authority ??
+      defaultAuthority(pdir, {
+        sealMarker: sealMarkerFor(this.paths.root),
+        onKeyCreated: (f) => {
+          this.policyKeyCreatedAt = new Date().toISOString();
+          this.log.warn(
+            `created a new policy key ${f}: the local approval settings are sealed with it from now on`,
+          );
+        },
+      });
+    this.narrowing = new NarrowingStore(pdir);
+    this.artefacts = new ArtefactIndex(pdir);
+    this.approvedBundles = new ApprovedBundles(pdir);
+    this.refusedReason = opts.startupRefused ?? null;
+    const serverOrigin = (() => {
+      try {
+        return new URL(opts.config.serverUrl.replace(/^ws/, 'http')).origin;
+      } catch {
+        return opts.config.serverUrl;
+      }
+    })();
+    this.approvals = new Approvals({
+      policy: { get: () => this.authority.policy() },
+      held: new HeldStore(pdir),
+      passkeys: new PasskeyStore(pdir),
+      pairing: this.paths.root,
+      serverOrigin,
+      send: (type, payload) => {
+        if (this.client.isReady) this.client.send(type, payload);
+      },
+      execute: (r) => this.runApproved(r),
+      refuse: (r, reason) => this.refuseHeld(r, reason),
+      log: this.log,
+      ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
+      onTick: () => this.reportInstallChoice(),
+      // easy-runner-setup: every held item and local step carries the exact copy-paste command
+      cli: this.localCliText(),
+      windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
+    });
     // the app repositories of this root survive a restart: a registry entry only ever refuses a push
     appRepos.persist(this.paths.root);
     this.relay = new RelayDispatcher({
@@ -528,11 +793,6 @@ export class Runner {
       this.log.warn(
         'relay: a whatsapp_cloud entry in the config is ignored; use `guildwise-runner whatsapp-connect <integration-id>`',
       );
-    this.sudo = new SudoVault({
-      file: join(this.paths.secrets, 'sudo.enc'),
-      keys: this.keys,
-      exec: this.exec,
-    });
     this.targetSecrets = new TargetSecrets({
       file: join(this.paths.secrets, 'targets.json'),
       keys: this.keys,
@@ -552,21 +812,7 @@ export class Runner {
       findRepo: (n) => this.findRepo(n),
       busyWorktrees: () => this.supervisor.worktreePaths(),
       auth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
-      send: (r) =>
-        void this.client.send('repo.sync_status', {
-          status: {
-            repoId: r.repoId,
-            workingBranch: r.workingBranch,
-            state: r.state,
-            ahead: r.ahead,
-            behind: r.behind,
-            dirty: r.dirty,
-            onBranch: r.onBranch,
-            checkedOutBranch: r.checkedOutBranch,
-            ...(r.detail ? { detail: r.detail.slice(0, 400) } : {}),
-            checkedAt: r.checkedAt,
-          },
-        }),
+      send: (r) => void this.client.send('repo.sync_status', { status: toRepoSyncStatus(r) }),
       log: this.log,
     });
     this.claudeStore = new ClaudeCredentialStore(claudeFile(this.paths.secrets));
@@ -729,6 +975,7 @@ export class Runner {
       log: this.log,
       backoff: opts.backoff,
       random: opts.random,
+      ...(opts.connection ?? {}),
       buildHello: () => this.buildHello(),
       buildHeartbeat: () => ({
         activeShifts: this.supervisor.activeShifts().map((s) => s.shiftId),
@@ -766,9 +1013,34 @@ export class Runner {
       toolchainPaths: opts.config.runtimes['claude-code'].toolchainPaths,
       ...(opts.config.dotnetRoot ? { dotnetRoot: opts.config.dotnetRoot } : {}),
     }));
-    this.toolchains.onChange = () => this.reportToolchains(false);
+    // T2 (D2): a toolchain the DevOps engineer registered reaches other agents only once the owner pinned it
+    this.toolchains.pinned = (h) => this.authority.policy().toolchainPins.includes(h);
+    // quiet-approvals phase B: a box-writable tool folder goes on a PATH only while it matches the runner's tree pin, and the
+    // DevOps tool prefix never does
+    this.treePins = new TreePins(opts.policyDir ?? policyDir(), (m) => this.log.warn(m), {
+      toolchainsRoot: opts.toolchainsRoot ?? toolchainsRoot(),
+    });
+    // tool-pin-lib: the Guildwise tool folder is checked as a whole, the user's own folders by their bin pins (S1: every
+    // guard use takes both); a changed folder raises one trust step (never for a root an env.ensure in flight verified)
+    this.treePins.onStatus = (root, st) => this.noteTreeStatus(root, st);
+    this.toolchains.treeOk = (d) => {
+      if (underRoot(resolve(d), join(this.paths.root, 'devops-tools'))) return false;
+      const ok = this.treePins.ok(d, this.guard());
+      if (!ok) this.noteChangedBin(d);
+      return ok;
+    };
+    this.toolchains.pathOk = (p) => this.treePins.pathOk(p, this.guard());
+    this.toolchains.onDropped = (names) => this.toolsOffNote(names);
+    this.toolchains.onChange = () => {
+      this.reportToolchains(false);
+      this.askToolchainPins();
+    };
     this.runs = new RunManager({
       paths: this.paths,
+      localAllowDocker: () => {
+        const pol = this.authority.policy();
+        return pol.allowDocker && !setupPending(pol);
+      },
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
@@ -785,6 +1057,47 @@ export class Runner {
       ...(opts.runTiming ? { timing: opts.runTiming } : {}),
     });
     this.supervisor = new ShiftSupervisor({
+      onDevopsApproval: (msg, data, mode) => {
+        this.noteDevopsApproval(msg, data);
+        this.noteAskedCommands(msg, data, mode);
+      },
+      onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
+      toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      testServicesUp: (msg, text) => this.testServicesUp(msg, text),
+      deployHosts: () => new DeployHosts(this.paths.root).list(),
+      ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
+      // gate-fixes-5: a DevOps write above the ceiling raises the same local step as a Desk switch above it
+      ceilingStep: (requestId, shiftId, folder) =>
+        this.approvals.needStep({
+          key: `devops.ceiling:${requestId}`,
+          kind: 'devops.ceiling',
+          summary: `DevOps needs to write in ${folder}, above the limit set on this computer`,
+          verb: 'setup',
+          shiftId,
+        }),
+      toolchainWrite: () => this.toolchainWrite(),
+      dockerGate: () => {
+        const p = this.authority.policy();
+        const upstream = daemonSocket(p, process.getuid?.() ?? null);
+        // gate-fixes-1 F3: the local Docker gate of a DevOps request is `ceiling.docker` (default yes); the legacy
+        // `allowDocker` key (R18-L, set by nothing) no longer closes it. The access the shift carries decides as well.
+        if (!upstream || !p.ceiling.docker) return null;
+        return {
+          upstream,
+          instance: createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16),
+          containerEgress: p.ceiling.containerEgress,
+        };
+      },
+      dockerUnavailable: () => {
+        const p = this.authority.policy();
+        if (!p.ceiling.docker)
+          return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
+        if (!daemonSocket(p, process.getuid?.() ?? null))
+          return 'no Docker daemon was found on this computer';
+        return null;
+      },
+      windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
         if (this.serverFeatures.has(PACKS_CAPABILITY))
@@ -795,6 +1108,7 @@ export class Runner {
           });
       },
       paths: this.paths,
+      installScriptsAllowed: (remote) => this.authority.policy().installScripts[remote] === true,
       config: opts.config,
       adapters: this.adapters,
       appProbe: this.appProbe,
@@ -820,7 +1134,15 @@ export class Runner {
           ? Promise.resolve({ ok: true, result: { worktrees: this.supervisor.worktreePaths() } })
           : method === 'hygiene.change_state'
             ? this.changeState(params)
-            : this.rpc(shiftId, method, params),
+            : // R18-D: an agent's `aom devops` is refused here when the owner chose devopsAgentRequests "deny"; with
+              // "ask" the request goes on and the DevOps shift it causes waits for a local yes (the shift gate)
+              method === 'devops.request' && this.authority.policy().devopsAgentRequests === 'deny'
+              ? Promise.resolve({
+                  ok: false,
+                  error:
+                    'DevOps requests from agents are refused on this workstation (policy.json devopsAgentRequests: "deny")',
+                })
+              : this.rpc(shiftId, method, params),
       shiftCap: () => this.effectiveShiftLimit(),
       maxShiftMsOverride: opts.maxShiftMsOverride,
       ...(opts.idle ? { idle: opts.idle } : {}),
@@ -831,7 +1153,27 @@ export class Runner {
       ...(opts.prepareWorktree ? { prepareWorktree: opts.prepareWorktree } : {}),
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
-      sudoRun: (cmd, args) => this.sudo.run(cmd, args),
+      // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation
+      devopsInstall: (r) =>
+        runDependencyChange({
+          dir: r.dir,
+          repo: r.repo,
+          change: r.change,
+          exec: this.exec,
+          scriptsAllowed: this.authority.policy().installScripts[r.repo] === true,
+          allowedRegistries: this.authority.policy().installRegistries,
+          allowNetworkConfig: this.authority.policy().installNetworkConfig,
+          runnerRoot: this.paths.root,
+          realHome: homedir(),
+          // outside every agent sandbox (the data dir is denied to agents): never the shared agent cache
+          cacheRoot: installCacheRoot(this.paths),
+          tmpRoot: join(this.paths.root, 'install-stage'),
+          // a package manager DevOps installed and registered as an agent toolchain (uat-runner-fixes-3 finding 1)
+          toolchainDirs: this.toolchains.resolve().pathDirs,
+          // e2e-found-fixes B2: the agents' PATH pin check, read when the tool is looked up
+          toolGate: () => this.toolGate(),
+          log: (l) => process.stderr.write(`[devops] ${r.shiftId.slice(0, 8)} ${l}\n`),
+        }),
       git: this.agentGit,
       toolchains: this.toolchains,
       runs: this.runs,
@@ -874,7 +1216,10 @@ export class Runner {
     this.chat = new ChatManager({
       capabilities: this.capabilities,
       restart: this.restartAfterReply,
-      ceoFullPower: () => this.freshConfig().ceo.fullPower,
+      // R18-S: the opt-in must be in the local policy too, and each full-power turn needs a local action
+      narrowAccess: (a) => narrowAccess(this.authority.policy(), a, this.ceilingFolderOk),
+      ceoFullPower: () => this.freshConfig().ceo.fullPower && this.authority.policy().ceo.fullPower,
+      takeOwnerTurn: () => this.authority.takeOwnerTurn(),
       ceoOwnerPermissions: () => this.freshConfig().ceo.ownerPermissions,
       diagnostics: (request) => this.diagnostics(request),
       guardClones: () =>
@@ -896,7 +1241,6 @@ export class Runner {
       findLocal: (k) => this.findLocal(k),
       git: this.agentGit,
       toolchains: this.toolchains,
-      sudoRun: (cmd, args) => this.sudo.run(cmd, args),
       orgSourceFolder: (orgId) => this.orgSourceFolder(orgId),
       repoRoots: () => this.opts.config.repoRoots,
     });
@@ -935,6 +1279,11 @@ export class Runner {
       log: this.log,
     });
     this.deployExec = new DeployExecutor({
+      // R30: the folder of the signed runner release a signed deploy builds with (prepared and verified here)
+      signedReleaseDir: (p) => {
+        const a = p.signing && p.target.id ? this.artefacts.find(p.signing.releaseId, p.target.id) : null;
+        return a ? dirname(a.path) : null;
+      },
       keys: this.deployKeys,
       paths: this.paths,
       vaults: this.vaults,
@@ -976,9 +1325,35 @@ export class Runner {
       keyOf: (name) => this.keys.deriveFileKey(name),
       // Call id, status and duration only: never the URL, a header or the body.
       log: (line) => this.log.info(line),
+      // R18-L: private targets only where the owner listed them (the private-endpoint allow-list)
+      allowPrivate: () => this.providers.endpoints(),
     });
     this.client.on('message', (m) => this.onMessage(m));
     this.client.on('welcome', (w) => {
+      this.sentInstall = undefined;
+      this.reportInstallChoice();
+      if (this.refusedReason) {
+        // R21: the refusal is reported (hello.startupRefused); nothing runs, and the process ends with exit 78
+        this.log.error(`start-up refused, reported to the server: ${this.refusedReason}`);
+        this.fatalResolve?.(78);
+        return;
+      }
+      if (this.onWelcomeSecurity(w.requireSignedRunners === true)) return;
+      // easy-runner-setup: a runner that never ran setup says so with the exact command
+      if (setupPending(this.authority.policy()))
+        this.approvals.needStep({
+          key: 'setup',
+          kind: 'setup',
+          summary: 'finish the first-time questions on this computer',
+          verb: 'setup',
+        });
+      // easy-runner-setup: refresh the names `guildwise-runner setup` and the approvals page show
+      if (w.setupOffers)
+        try {
+          writeOffers(this.paths.root, w.setupOffers);
+        } catch (err) {
+          this.log.warn(`could not keep the setup offers: ${String(err)}`);
+        }
       this.serverFeatures = new Set(w.features ?? []);
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
@@ -995,6 +1370,7 @@ export class Runner {
       this.runs.reportAll();
       opts.onConnected?.();
       opts.onRunnerPin?.(w.runnerPin?.version ?? null);
+      this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
       this.writeStatus(true);
       this.scheduleStartupSweep();
@@ -1006,6 +1382,13 @@ export class Runner {
       void this.chat.cancelAll('workstation offline: the connection to the server dropped', {
         keepFullPower: true,
       });
+    });
+    // UAT 1.10.0 finding 4: every failed attempt updates status.json (doctor reads it); a hard stall exits non-zero so the
+    // service manager (Restart=always) starts a fresh process.
+    this.client.on('retry', () => this.writeStatus(false));
+    this.client.on('stalled', (why) => {
+      this.log.error(`exiting: the connection to the server stalled (${why})`);
+      this.fatalResolve?.(75);
     });
     this.client.on('fatal', (code, why) => {
       this.unpaired = why === UNPAIRED_MESSAGE;
@@ -1359,11 +1742,55 @@ export class Runner {
   }
 
   async start(): Promise<void> {
+    if (this.refusedReason) {
+      // R21: connect only to report the refusal; if the server cannot be reached, end anyway (exit 78, no restart loop)
+      this.log.error(`start-up refused: ${this.refusedReason}`);
+      this.client.start();
+      const t = setTimeout(() => this.fatalResolve?.(78), 60_000);
+      t.unref();
+      this.timers.push(t);
+      return;
+    }
+    this.adoptPolicySeal();
+    this.adoptTreePins();
+    // gate-fixes-3 (B1): writer entries of an earlier runner process are gone with its boxes
+    try {
+      clearToolchainWriters(this.opts.policyDir ?? policyDir());
+    } catch (err) {
+      this.log.warn(`could not clear the DevOps toolchain writer lock: ${String(err)}`);
+    }
+    {
+      // tool-pin-lib: a trust step disappears once its folder verifies again (the owner ran it)
+      const t = setInterval(() => this.recheckTreeSteps(), this.opts.treeRecheckMs ?? 60_000);
+      t.unref();
+      this.timers.push(t);
+    }
     await writeShims(this.paths.bin);
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     this.repairPdfRenderer();
     await this.scan();
+    // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
+    // idle tips (R3-B1), then the one-time seeding of this version (D3)
+    {
+      const store = tipStore();
+      if (store) {
+        // R3-B1: sessions an earlier runner process left running are killed first, so none writes after the recovery
+        const killed = killOrphanSessions(this.paths.root);
+        if (killed === null)
+          this.log.warn('push records: orphaned agent sessions cannot be looked for on this platform');
+        else if (killed > 0)
+          this.log.warn(`killed ${killed} process(es) of agent sessions an earlier runner left`);
+        await recoverActiveClones(store, (m) => this.log.warn(m)).catch((err) =>
+          this.log.warn(`push records: recovery failed: ${String(err)}`),
+        );
+        await seedOnce(
+          store,
+          this.catalog.map((r) => r.localPath),
+          (m) => this.log.info(m),
+        ).catch((err) => this.log.warn(`push records: seeding failed: ${String(err)}`));
+      }
+    }
     // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())
       .then(async (n) => {
@@ -1384,6 +1811,12 @@ export class Runner {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
+    // install caches of worktrees that are gone (`aom devops install`)
+    await sweepInstallCaches(installCacheRoot(this.paths))
+      .then((n) => {
+        if (n) this.log.info(`install cache sweep: removed ${n} cache(s) of worktrees that no longer exist`);
+      })
+      .catch((err) => this.log.warn(`install cache sweep failed: ${String(err)}`));
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
     this.startScratchSweeps();
@@ -1396,6 +1829,7 @@ export class Runner {
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
     this.client.start();
+    this.approvals.start();
     this.sync.start(this.opts.syncIntervalMs);
     const t = setInterval(() => void this.rescan(), this.opts.rescanMs ?? 600_000);
     t.unref();
@@ -1445,6 +1879,11 @@ export class Runner {
 
   async stop(): Promise<void> {
     for (const t of this.timers) clearInterval(t);
+    this.approvals.stop();
+    if (this.refusedReason) {
+      await this.client.stop();
+      return;
+    }
     this.integrations.stop();
     this.sync.stop();
     this.vaults.stop();
@@ -1485,7 +1924,7 @@ export class Runner {
     const done = (async () => {
       if ((await this.pdf.status()).ready || abort.signal.aborted) return;
       this.log.info('pdf renderer: browser missing, installing in the background');
-      await this.pdf.install({ withDeps: false, log: () => undefined, signal: abort.signal });
+      await this.pdf.install({ log: () => undefined, signal: abort.signal });
       this.log.info('pdf renderer: browser installed');
     })().catch(() => {
       if (!abort.signal.aborted)
@@ -1517,6 +1956,178 @@ export class Runner {
     });
   }
 
+  /**
+   * T2 (S4): a policy from before the seal is sealed once, at the first start of this version. The toolchains already
+   * registered are pinned (they stay on PATH), the paired browsers re-sealed, and held items written before the seal
+   * are refused so whoever asked asks again. Any other unsealed state is refused by the store (everything asks).
+   */
+  /**
+   * quiet-approvals phase B: once, on the first start of this version, the tool folders already installed are pinned as
+   * they are (like T2's one adoption); from then on only the runner's own installs re-pin them.
+   */
+  private adoptTreePins(): void {
+    try {
+      const g = this.guard();
+      const f = this.treePins.read();
+      if (f.version === 1) {
+        // Decision 1: an older pin file keeps the bin pins of the user's own folders; the Guildwise folder gets one trust
+        // step (never adopted silently: it may have changed before this version)
+        this.treePins.upgradeV1(g);
+        this.log.info(
+          'the tool folder pins were upgraded; the Guildwise tool folder waits for one yes on this computer',
+        );
+        return;
+      }
+      if (f.version !== 0) return;
+      const bins = g.legacy.flatMap((w) => [w, join(w, 'bin')]).filter((d) => existsSync(d));
+      // review S1: the first read of the whole folder (seconds per GB) runs asynchronously; meanwhile its tools are pending
+      // (off, no Desk step) and env.ensure waits for it. The pin itself then reads only the warmed cache.
+      this.adopting = (async () => {
+        // gate-fixes-3: a DevOps subroot is never adopted (only the owner's yes pins one)
+        for (const r of runnerPinnable(g)) await this.treePins.warm(r);
+        const pinned = this.treePins.pin(runnerPinnable(g), bins);
+        if (pinned.length || bins.length)
+          this.log.info(
+            `pinned ${pinned.length + bins.length} tool folder(s) as they are (first start of this version)`,
+          );
+      })()
+        .catch((err) => this.log.warn(`could not pin the tool folders: ${String(err)}`))
+        .finally(() => {
+          this.adopting = null;
+          this.treePins.clearMemo();
+        });
+    } catch (err) {
+      this.log.warn(`could not pin the tool folders: ${String(err)}`);
+    }
+  }
+
+  /** The one-time adoption of the tool folders while it runs (review S1). */
+  private adopting: Promise<void> | null = null;
+
+  /** tool-pin-lib: the guarded tool folders (the Guildwise folder whole, the user's own by their bin pins). */
+  private guard(): GuardRoots {
+    return guardRoots(homedir(), this.opts.toolchainsRoot ?? toolchainsRoot());
+  }
+
+  /** Open trust steps by root or bin folder -> the code they show. */
+  private readonly treeSteps = new Map<string, string>();
+
+  /**
+   * A whole root's fresh verdict: ok clears its trust step; changed, unpinned or refused raises one (with the code bound to
+   * exactly this content), unless an env.ensure in flight verified that root at its start (its tools are just off until
+   * it pins, review B3); pending raises nothing (the folder is still being read).
+   */
+  private noteTreeStatus(root: string, st: RootStatus): void {
+    if (st.state === 'ok' || st.state === 'absent') {
+      this.clearTreeStep(root);
+      return;
+    }
+    if (st.state === 'pending' || this.adopting) return;
+    if (runningBefore()?.has(root)) return;
+    // gate-fixes-3: a DevOps subroot raises a trust step only once it has a pin record (an unpinned one waits for
+    // `toolchain approve`, which shows it with its entry)
+    if (this.guard().subroots?.includes(root) && !this.treePins.read().roots[root]) {
+      this.clearTreeStep(root);
+      return;
+    }
+    const code = st.state === 'failed' ? refusedCode(root, st.reason ?? '') : st.hash;
+    if (!code) return;
+    this.raiseTreeStep(
+      root,
+      code,
+      st.state === 'failed'
+        ? `the Guildwise tool folder holds something that cannot be allowed (${st.reason ?? 'see the command'}): its tools are off`
+        : "the Guildwise tool folder changed outside Guildwise's own installs: the helpers stopped using it",
+    );
+  }
+
+  /** A pinned bin folder of the user's own tools that changed: one trust step for it. */
+  private noteChangedBin(dir: string): void {
+    const g = this.guard();
+    if (!g.legacy.some((r) => underRoot(resolve(dir), resolve(r)))) return;
+    const code = this.treePins.changedBin(dir);
+    if (code) this.raiseTreeStep(dir, code, `the tool folder ${dir} changed: the helpers stopped using it`);
+  }
+
+  private raiseTreeStep(key: string, code: string, summary: string): void {
+    const prev = this.treeSteps.get(key);
+    if (prev === code) return;
+    if (prev) this.approvals.clearStep(`toolchain.trust:${key}:${prev}`);
+    this.treeSteps.set(key, code);
+    this.log.warn(`${summary} (${key})`);
+    this.approvals.needStep({
+      key: `toolchain.trust:${key}:${code}`,
+      kind: 'toolchain.trust',
+      summary,
+      verb: 'toolchain trust',
+      args: [code],
+    });
+  }
+
+  private clearTreeStep(key: string): void {
+    const prev = this.treeSteps.get(key);
+    if (!prev) return;
+    this.treeSteps.delete(key);
+    this.approvals.clearStep(`toolchain.trust:${key}:${prev}`);
+  }
+
+  /** Re-checks the folders with an open trust step (the owner may have run it): clears the steps that verify now. */
+  private recheckTreeSteps(): void {
+    if (!this.treeSteps.size) return;
+    const g = this.guard();
+    this.treePins.clearMemo();
+    for (const key of [...this.treeSteps.keys()]) {
+      if (g.whole.includes(key)) this.treePins.status(key);
+      else if (this.treePins.ok(key, g)) this.clearTreeStep(key);
+    }
+  }
+
+  /** review S2: why a helper started now lacks some tools (logged, and in its toolchain note). */
+  private toolsOffNote(names: string[]): string | undefined {
+    const g = this.guard();
+    const inFlight = g.whole.some((r) => runningBefore()?.has(r));
+    const why = inFlight
+      ? 'an environment preparation is installing tools right now; they come back for sessions started after it ends'
+      : this.adopting || g.whole.some((r) => this.treePins.status(r).state === 'pending')
+        ? 'the Guildwise tool folder is still being checked after a start or an install'
+        : "a tool folder changed outside Guildwise's own installs (the owner is asked on this computer)";
+    this.log.info(`toolchains off for a new session (${names.join(', ')}): ${why}`);
+    return `Not available right now: ${names.join(', ')} (${why}).`;
+  }
+
+  private adoptPolicySeal(): void {
+    const auth = this.authority;
+    if (!(auth instanceof FileAuthority)) return;
+    try {
+      const store = auth.store;
+      const unsealedHeld = new HeldStore(store.dir).unsealed();
+      const devices = new DeviceStore(store.dir);
+      let trusted: ReturnType<DeviceStore['devices']> = [];
+      try {
+        const raw = JSON.parse(readFileSync(devices.devicesFile, 'utf8')) as { devices?: unknown };
+        if (!('integrity' in raw)) trusted = DevicesFileSchema.parse(raw).devices;
+      } catch {
+        // no paired browser
+      }
+      const hashes = this.toolchains.persisted().map((e) => toolchainHash(e));
+      // read before the key exists: afterwards an unsealed record is quarantined on read
+      const toRefuse = this.approvals.list().filter((r) => unsealedHeld.includes(r.id));
+      if (!store.adopt(hashes)) return;
+      this.log.warn(
+        `sealed the local approval settings (${store.file}); ${hashes.length} registered toolchain(s) stay approved`,
+      );
+      if (trusted.length) devices.writeDevices(trusted);
+      for (const r of toRefuse) {
+        this.refuseHeld(r, 'held before this version sealed the approval settings: ask again');
+        new HeldStore(store.dir).remove(r.id);
+      }
+    } catch (err) {
+      this.log.warn(
+        `sealing the local approval settings failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private writeStatus(connected: boolean): void {
     this.connected = connected;
     try {
@@ -1530,6 +2141,8 @@ export class Runner {
           repos: this.repos.length,
           outboxPending: this.outbox.count(),
           testServices: this.supervisor.testServices(),
+          connection: this.client.state(),
+          ...(this.policyKeyCreatedAt ? { policyKeyCreatedAt: this.policyKeyCreatedAt } : {}),
         }),
       );
     } catch {
@@ -1707,8 +2320,33 @@ export class Runner {
   }
 
   private async buildHello(): Promise<Record<string, unknown>> {
+    const proof = this.opts.releaseProof?.() ?? null;
+    if (this.refusedReason)
+      // R21: a refused runner connects only to say why; it reports nothing else and runs nothing
+      return {
+        runnerVersion: RUNNER_VERSION,
+        protocol: 1,
+        platform: platform(),
+        hostname: hostname(),
+        runtimes: [],
+        repos: [],
+        vaults: [],
+        activeShifts: [],
+        outboxPending: 0,
+        startupRefused: this.refusedReason.slice(0, 300),
+        ...(proof ? { release: proof } : {}),
+      };
     await this.scan();
     return {
+      ...(proof ? { release: proof } : {}),
+      // always sent (true or false): the server then knows grants are held locally (W7 `localAuthority`)
+      setupPending: setupPending(this.authority.policy()),
+      // easy-runner-setup: how this runner's copy-paste commands start, and its approvals page (or why it did not start)
+      local: {
+        cli: this.localCliText(),
+        ...(this.windowState?.port && !this.windowState.error ? { windowPort: this.windowState.port } : {}),
+        ...(this.windowState?.error ? { windowError: this.windowState.error.slice(0, 200) } : {}),
+      },
       runnerVersion: RUNNER_VERSION,
       protocol: 1,
       platform: platform(),
@@ -1766,6 +2404,8 @@ export class Runner {
         RUNNER_PIN_CAPABILITY,
         RUNNER_UPDATE_CHECK_CAPABILITY,
         DELIVERY_CAPABILITY,
+        // Reads the tip of a working branch, or checks a commit, for a deploy request
+        DEPLOY_COMMIT_PROBE_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
         DEPLOY_SETUP_CAPABILITY,
         // Finds stacks from container labels and home folders, reports where it looked, new update methods, key forget on remove
@@ -2039,18 +2679,164 @@ export class Runner {
   }
 
   /** `env.ensure`: detect the stacks of the project's repositories, verify and install their tools. */
-  private ensureEnv(p: EnvEnsurePayload) {
-    return ensureEnvironment(p, {
-      exec: this.exec,
-      platform: this.platform(),
-      root: this.sudo,
-      findRepo: (n) => this.findRepo(n),
-      logFile: join(this.paths.envLogs, `${p.projectId}.log`),
-      dotnet: () =>
-        selectDotnet({
-          ...(this.opts.config.dotnetRoot ? { override: this.opts.config.dotnetRoot } : {}),
-        }),
+  private async ensureEnv(
+    payload: EnvEnsurePayload,
+    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] } = {},
+  ) {
+    // R18-S: Docker only where granted locally, whatever the server's access says
+    const p = localEnvEnsure(this.authority.policy(), payload);
+    // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
+    return withEnsureLock(
+      () => this.ensureEnvLocked(p, opts),
+      () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
+    );
+  }
+
+  private async ensureEnvLocked(
+    p: EnvEnsurePayload,
+    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] },
+  ) {
+    const g = this.guard();
+    const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
+    // quiet-approvals phase B / tool-pin-lib: checks and installs run in the recipe box (Linux; fail closed without
+    // bubblewrap) with only the Guildwise tool folder writable; a project's own install steps run in its deps box with
+    // every tool folder read-only. Only folders that verified now (or do not exist yet) are mounted or pinned afterwards.
+    let exec = this.exec;
+    let depsExec: ((remote: string, localPath: string) => Executor) | undefined;
+    if (this.platform() === 'linux') {
+      const bw = probeBwrap();
+      if (!bw.ok) throw new Error(`the tool box for preparing environments cannot start: ${bw.reason}`);
+    }
+    // the box home of earlier versions held caches written with the user folders writable: started fresh once (inside
+    // the lock, so no other run uses it meanwhile)
+    const home = join(this.paths.root, 'toolbox-home');
+    if (!existsSync(join(home, '.v2'))) {
+      rmSync(home, { recursive: true, force: true });
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, '.v2'), '');
+    }
+    // review S1: the one-time adoption first
+    if (this.adopting) await this.adopting;
+    // S2: the verdict after an awaited warm(), never a budget-limited one
+    for (const r of g.whole) await this.treePins.warm(r);
+    this.treePins.clearMemo();
+    const oldPins = this.treePins.read().roots;
+    const before: string[] = [];
+    for (const r of g.whole) {
+      const st = this.treePins.status(r).state;
+      if (st === 'ok' || st === 'absent') before.push(r);
+      else if (!g.subroots?.includes(r))
+        this.log.warn(`env.ensure ${p.projectId}: ${r} did not verify (${st}): nothing is installed`);
+    }
+    // pre-review 1: a legacy root whose pinned bin folder changed is not mounted and not on the installer PATH either
+    for (const r of g.legacy) {
+      if (this.treePins.legacyRootOk(r)) before.push(r);
+      else
+        this.log.warn(
+          `env.ensure ${p.projectId}: ${r} has a changed tool folder: it is left out of this run`,
+        );
+    }
+    const allowInstalls = before.includes(tcRoot);
+    if (allowInstalls) mkdirSync(tcRoot, { recursive: true, mode: 0o755 });
+    setRunning(before.filter((r) => g.whole.includes(r)));
+    const outside0 = outsideState();
+    if (this.platform() === 'linux') {
+      const repoDirs: string[] = [];
+      for (const r of p.repos) {
+        const found = await this.findRepo(r.remoteUrlNormalized).catch(() => undefined);
+        if (found) repoDirs.push(found.localPath);
+      }
+      exec = toolBoxExecutor(this.exec, recipeBoxPlan(before, tcRoot, home));
+      depsExec = (remote, localPath) => {
+        const repoDir = repoDirs.find((d) => underRoot(resolve(localPath), resolve(d))) ?? localPath;
+        const depsHome = join(
+          this.paths.root,
+          'toolbox-deps-home',
+          createHash('sha256').update(remote).digest('hex').slice(0, 16),
+        );
+        mkdirSync(depsHome, { recursive: true, mode: 0o700 });
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+      };
+    }
+    const accHome = accountHome();
+    const userInstaller = createUserInstaller({
+      exec: installerExecutor(
+        this.exec,
+        before.map((r) => join(r, 'bin')),
+        accHome,
+      ),
+      guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
+    try {
+      return await ensureEnvironment(p, {
+        exec,
+        ...(depsExec ? { depsExec } : {}),
+        userInstaller,
+        toolchainsRoot: tcRoot,
+        allowInstalls,
+        // S6: while an approved run outside the box is active, nothing is installed outside a box
+        userInstallBlocked: () =>
+          outsideState().active > 0
+            ? 'an approved DevOps run outside the safety box is active: tools are installed once it ends (check again then)'
+            : null,
+        ...(opts.toolsOnly ? { toolsOnly: true } : {}),
+        ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
+        ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        platform: this.platform(),
+        findRepo: (n) => this.findRepo(n),
+        logFile: join(this.paths.envLogs, `${p.projectId}.log`),
+        dotnet: () =>
+          selectDotnet({
+            ...(this.opts.config.dotnetRoot ? { override: this.opts.config.dotnetRoot } : {}),
+          }),
+        // R18-S: installs run their scripts only for repositories allowed on this workstation
+        installScriptsAllowed: (remote) => this.authority.policy().installScripts[remote] === true,
+        // uat-runner-fixes-3: an empty repository (or a missing working branch) is told before any card is turned away
+        repoState: (localPath, workingBranch) =>
+          repoStartState(localPath, workingBranch, (url) => gitAuthFor(this.forgeEnv, url)),
+      });
+    } finally {
+      // N3: pinned even after a throw; only the roots that verified at the start. S6: when an approved outside run was
+      // active at any moment of the run, only roots that still equal their old pin are kept (the rest wait for the yes).
+      // Review S2: decided right before the synchronous pin, after the asynchronous warm, so there is no window
+      // gate-fixes-3: env.ensure never pins a DevOps subroot
+      const roots = before.filter((r) => runnerPinnable(g).includes(r));
+      try {
+        await this.treePins.pinAsync(roots, () => {
+          const outside1 = outsideState();
+          if (!(outside0.active > 0 || outside1.active > 0 || outside1.epoch !== outside0.epoch))
+            return undefined;
+          this.log.warn(
+            `env.ensure ${p.projectId}: an approved run outside the box overlapped it; changed tool folders are not approved again`,
+          );
+          return Object.fromEntries(roots.flatMap((r) => (oldPins[r] ? [[r, oldPins[r] as string]] : [])));
+        });
+      } catch (err) {
+        this.log.warn(`could not pin the tool folders: ${String(err)}`);
+      }
+      setRunning([]);
+      this.treePins.clearMemo();
+      for (const r of roots) this.treePins.status(r);
+    }
+  }
+
+  /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
+  private async initialCommit(p: RepoInitialCommitPayload): Promise<RepoInitialCommitResult> {
+    const repo = await this.findRepo(p.remoteUrlNormalized);
+    if (!repo) return { ok: false, error: 'this workstation has no clone of the repository' };
+    const identity = await resolveCommitIdentity(repo.localPath, p.commitAs ?? null);
+    if (!identity) return { ok: false, error: NO_IDENTITY_WIRE };
+    const r = await makeInitialCommit({
+      repo: repo.localPath,
+      branch: p.branch,
+      identity,
+      auth: (url) => gitAuthFor(this.forgeEnv, url),
+    });
+    if (r.ok) {
+      this.log.info(`first commit ${r.sha.slice(0, 8)} on ${r.branch} of ${repo.localPath}`);
+      await this.scan().catch(() => undefined);
+    }
+    return r.ok ? { ok: true, sha: r.sha, branch: r.branch } : { ok: false, error: r.error };
   }
 
   /** The repositories as reported to the server, each with whether a reviewer token is held (never the token). */
@@ -2169,15 +2955,29 @@ export class Runner {
   }
 
   private onMessage(msg: ServerToRunner): void {
+    // R21 (round-1 should-fix 1): a refused runner runs nothing at all; while the post-welcome start-up check runs,
+    // server messages wait and are replayed (or dropped on a refusal)
+    if (this.refusedReason) return;
+    if (this.startupChecking) {
+      if (this.checkQueue.length < 1000) this.checkQueue.push(msg);
+      return;
+    }
     switch (msg.type) {
       case 'shift.start': {
+        if (this.refusedReason) break;
         const urls = msg.kind === 'devops' ? devopsRepoUrls(msg.postAs) : payloadRepoUrls(msg);
         const refused = this.tripwireGate(urls, msg.postAs, 'shift start');
         if (refused) this.supervisor.refuseStart(msg.shiftId, refused);
-        else void this.supervisor.handleStart(msg);
+        else this.startShiftGated(msg);
         break;
       }
       case 'shift.stop':
+        this.approvals.withdraw(
+          (r) =>
+            r.replay.type === 'shift.start' &&
+            (r.replay.body as { shiftId?: string })?.shiftId === msg.shiftId,
+          'the server stopped the shift',
+        );
         void this.supervisor.handleStop(msg.shiftId, msg.reason);
         break;
       case 'shift.kill_tools':
@@ -2219,15 +3019,22 @@ export class Runner {
             break;
           }
         }
-        void this.runCommand(msg.commandId, msg.command, msg.payload);
+        if (this.refusedReason) break;
+        this.runCommandGated(msg.commandId, msg.command, msg.payload);
         break;
       case 'run.follow':
         this.runs.follow(msg.envId, msg.follow);
         break;
       case 'chat.start':
-        void this.chat.handleStart(msg);
+        if (this.refusedReason) break;
+        this.startChatGated(msg);
         break;
       case 'chat.cancel':
+        this.approvals.withdraw(
+          (r) =>
+            r.replay.type === 'chat.start' && (r.replay.body as { chatId?: string })?.chatId === msg.chatId,
+          'the server cancelled the chat',
+        );
         void this.chat.handleCancel(msg.chatId);
         break;
       case 'storage.write.open':
@@ -2249,6 +3056,11 @@ export class Runner {
           })
           .catch(() => this.log.warn(`relay request ${msg.requestId} could not be answered`));
         break;
+      case 'repo.commit.probe':
+        void probeCommit({ findRepo: (n) => this.findRepo(n) }, msg)
+          .then((r) => this.client.send('repo.commit.probe.result', { ...r }))
+          .catch(() => this.log.warn(`commit probe ${msg.requestId} could not be answered`));
+        break;
       case 'relay.serve.result':
         for (const r of msg.refused)
           this.log.warn(`relay integration ${r.integrationId} refused by the server: ${r.reason}`);
@@ -2256,6 +3068,1098 @@ export class Runner {
       default:
         break;
     }
+  }
+
+  // ---------------------------------------------------------------- local authority (R18-S, R21, R22, R30)
+
+  /**
+   * A welcome's security part (R21): cache "Only signed runners" (the next start then refuses before connecting) and run
+   * the start-up check again; when it now refuses, reconnect to report it and end. Returns true when refusing.
+   */
+  private onWelcomeSecurity(requireSigned: boolean): boolean {
+    try {
+      this.narrowing.setRequireSignedRunners(
+        new URL(this.opts.config.serverUrl.replace(/^ws/, 'http')).origin,
+        requireSigned,
+      );
+    } catch (err) {
+      this.log.warn(`could not cache the server's signed-runner setting: ${String(err)}`);
+    }
+    if (!requireSigned || !this.opts.startupCheck) return false;
+    this.startupChecking = true;
+    void this.opts
+      .startupCheck(true)
+      .then(async (d) => {
+        const queued = this.checkQueue.splice(0);
+        this.startupChecking = false;
+        if (d.action !== 'refuse' || this.refusedReason) {
+          for (const m of queued) this.onMessage(m);
+          return;
+        }
+        this.refusedReason = d.reason;
+        this.log.error(
+          `start-up refused after the welcome (the server requires signed runners): ${d.reason}`,
+        );
+        await this.supervisor.stopAll('manager').catch(() => undefined);
+        // reconnect so the hello carries the reason; the next welcome ends the process with exit 78
+        await this.client.stop();
+        this.client.start();
+      })
+      .catch((err) => {
+        // the probe itself failed: the check before connecting already passed, so go on and say so
+        this.log.warn(`the post-welcome start-up check failed to run: ${String(err)}`);
+        const queued = this.checkQueue.splice(0);
+        this.startupChecking = false;
+        for (const m of queued) this.onMessage(m);
+      });
+    return false;
+  }
+
+  /** A server command through the local gate: run it, hold it for `guildwise-runner approve`, or refuse it. */
+  private runCommandGated(
+    commandId: string,
+    command: RunnerCommandName,
+    payload: Record<string, unknown>,
+  ): void {
+    const repo = (payload as { repo?: { repoId?: unknown; remoteUrlNormalized?: unknown } | null }).repo;
+    if (repo) this.learnRepo(repo.repoId, repo.remoteUrlNormalized);
+    const repos = (payload as { repos?: unknown }).repos;
+    if (Array.isArray(repos))
+      for (const r of repos as Array<{ repoId?: unknown; remoteUrlNormalized?: unknown }>)
+        this.learnRepo(r.repoId, r.remoteUrlNormalized);
+    this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
+    const policy = this.authority.policy();
+    const d = gateCommand(policy, command, payload, { remoteOf: (id) => this.remoteOfRepo(id) });
+    // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
+    if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
+      void this.ensureToolsOnly(commandId, payload);
+      return;
+    }
+    if (d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind))) {
+      // only a deploy waits for its bundle snapshot; every other command is dispatched at once, in arrival order
+      if (command === 'deploy.exec')
+        void this.recordApprovedBundle(command, payload).then(() =>
+          this.runCommand(commandId, command, payload),
+        );
+      else void this.runCommand(commandId, command, payload);
+      return;
+    }
+    if (d.action === 'refuse') {
+      this.log.warn(`command ${command} refused by the local policy: ${d.reason}`);
+      this.client.send('command.result', { commandId, ok: false, error: d.reason });
+      return;
+    }
+    const body: Record<string, unknown> = { commandId, command, payload };
+    if (command === 'release.sign') {
+      const p = ReleaseSignPayloadSchema.parse(payload);
+      body.artefactPath = this.artefacts.find(p.releaseId, p.targetId)?.path ?? null;
+    }
+    if (command === 'deploy.exec') {
+      // the script, env names and diff go into the item BEFORE it is held, so an immediate approve sees them
+      if (this.describing.has(commandId)) return;
+      this.describing.add(commandId);
+      void this.describeDeploy(payload)
+        .then((extra) =>
+          this.holdOrAnswer(commandId, {
+            decision: { ...d, detail: `${d.detail}\n\n${extra}` },
+            commandId,
+            replay: { type: 'command', body },
+          }),
+        )
+        .finally(() => this.describing.delete(commandId));
+      return;
+    }
+    this.holdOrAnswer(commandId, { decision: d, commandId, replay: { type: 'command', body } });
+  }
+
+  /**
+   * quiet-approvals [D3]: `env.ensure` under the local `toolInstall` tick. The checksum-verified downloads run at once;
+   * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
+   * local yes (listing those), exactly as without the tick.
+   */
+  private async ensureToolsOnly(commandId: string, payload: Record<string, unknown>): Promise<void> {
+    let p: EnvEnsurePayload;
+    try {
+      p = CommandPayloadSchemas['env.ensure'].parse(payload);
+    } catch (err) {
+      this.client.send('command.result', { commandId, ok: false, error: String(err).slice(0, 500) });
+      return;
+    }
+    try {
+      const report = await this.ensureEnv(p, { toolsOnly: true });
+      if (!report.deferred?.length) {
+        const { deferred: _d, ...result } = report;
+        this.client.send('command.result', { commandId, ok: true, result });
+        return;
+      }
+      const held = gateCommand({ ...this.authority.policy(), toolInstall: false }, 'env.ensure', payload);
+      if (held.action !== 'hold') {
+        this.client.send('command.result', { commandId, ok: true, result: report });
+        return;
+      }
+      this.holdOrAnswer(commandId, {
+        decision: {
+          ...held,
+          detail: `${held.detail}\n\nThe checksum-verified tool downloads already ran. Still waiting for your yes:\n${report.deferred.map((x) => `  ${x}`).join('\n')}`,
+        },
+        commandId,
+        replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
+      });
+    } catch (err) {
+      this.client.send('command.result', {
+        commandId,
+        ok: false,
+        error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+      });
+    }
+  }
+
+  /** Holds a command; if it cannot be held, the server gets an error answer instead of silence (Follow-up 3). */
+  private holdOrAnswer(commandId: string, input: Parameters<Approvals['hold']>[0]): void {
+    try {
+      this.approvals.hold(input);
+    } catch (err) {
+      const why = `could not hold the command for a local approval: ${err instanceof Error ? err.message : String(err)}`;
+      this.log.error(why);
+      this.client.send('command.result', { commandId, ok: false, error: why.slice(0, 500) });
+    }
+  }
+
+  /** REVIEW blocker 3: the deploy prompt shows the script, the env names and the diff since the last approved deploy. */
+  private async describeDeploy(payload: Record<string, unknown>): Promise<string> {
+    const p = DeployExecPayloadSchema.parse(payload);
+    try {
+      const snap = await Promise.race([
+        this.deployExec.snapshot(p),
+        new Promise<never>((_, no) =>
+          setTimeout(() => no(new Error('reading the recipe took too long')), 60_000).unref(),
+        ),
+      ]);
+      return describeBundle(p, snap, this.approvedBundles.get(p));
+    } catch (err) {
+      return `WARNING: the recipe could not be read on this workstation (${err instanceof Error ? err.message : String(err)}); the run refuses anything but recipe hash ${p.hash}.`;
+    }
+  }
+
+  /** The bundle a deploy runs with, kept for the next approval's diff. Best effort; never blocks the run. */
+  private async recordApprovedBundle(command: string, payload: Record<string, unknown>): Promise<void> {
+    if (command !== 'deploy.exec') return;
+    // REVIEW S3: a deploy the local gate let run makes its target reachable from the outer box
+    try {
+      new DeployHosts(this.paths.root).record(DeployExecPayloadSchema.parse(payload).target.host);
+    } catch {
+      // advisory
+    }
+    try {
+      const p = DeployExecPayloadSchema.parse(payload);
+      const snap = await this.deployExec.snapshot(p);
+      if (snap.hash === p.hash) this.approvedBundles.put(p, snap);
+    } catch {
+      // the run itself reports why the bundle cannot be read
+    }
+  }
+
+  /** A shift start through the local gate: DevOps shifts need a local grant and (unless `auto`) a local yes [rv4-2]. */
+  private startShiftGated(msg: Extract<ServerToRunner, { type: 'shift.start' }>): void {
+    this.learnRepo(msg.worktree?.repoId, msg.worktree?.remoteUrlNormalized);
+    if (!msg.agent?.isDevops && msg.kind !== 'devops') {
+      void this.supervisor.handleStart(msg);
+      return;
+    }
+    const policy = this.authority.policy();
+    const orgId = msg.orgId ?? '';
+    const granted = this.authority.devopsGranted(orgId, msg.agent.agentId);
+    // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
+    // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
+    const beyond = msg.devops?.access ? beyondCeiling(policy, msg.devops.access, this.ceilingFolderOk) : [];
+    if (beyond.length && msg.devops?.requestId)
+      this.approvals.needStep({
+        key: `devops.ceiling:${msg.devops.requestId}`,
+        kind: 'devops.ceiling',
+        summary: `DevOps asked for ${beyond.join(', ')}, above the limit set on this computer`,
+        verb: 'setup',
+        shiftId: msg.shiftId,
+      });
+    if (beyond.length)
+      this.log.info(
+        `DevOps request ${msg.devops?.requestId?.slice(0, 8)}: ${beyond.join(', ')} needs a change on this computer (Approvals on this computer, "The most DevOps may get"); it runs without it`,
+      );
+    // gate-fixes-1 F3 (B1): decided ONCE, here: a request shift reaches Docker only through the gatekeeper (`proxy`), so held
+    // bodies and remembered (R2) jobs carry that value; the later re-narrowing can only lower it
+    msg = this.narrowShift(msg, isRequestShift(msg) ? 'proxy' : 'direct');
+    // e2e-found-fixes B1 (b): first sight, recorded synchronously before routing (two starts never both pass)
+    const requestId = msg.kind === 'devops' ? msg.devops?.requestId : undefined;
+    const firstSight = !!requestId && !this.seenDevopsRequests.has(requestId);
+    if (requestId) {
+      this.seenDevopsRequests.add(requestId);
+      while (this.seenDevopsRequests.size > 5000)
+        this.seenDevopsRequests.delete(this.seenDevopsRequests.values().next().value as string);
+    }
+    // e2e-found-fixes S4: one active shift per DevOps request: a second one (box or outside) would share its folder
+    if (this.busyRequest(msg)) return;
+    const route = routeDevopsShift(policy, msg, {
+      granted,
+      approved: this.approved(),
+      boxMissing: this.boxMissing(msg),
+      boxBroken: this.boxBroken(msg),
+      crossRequestOk: (id, agentId) => firstSight && id === requestId && this.crossRequestOk(id, agentId),
+    });
+    if (route.route === 'refuse') {
+      const broken = this.boxBroken(msg) ? this.boxMissing(msg) : null;
+      if (broken) this.askBoxFix(broken);
+      // what the server offers becomes a suggestion for `guildwise-runner setup` (W9), never a grant
+      // easy-runner-setup: the exact command that gives this grant, by name in the summary
+      if (orgId && msg.agent.agentId && /^[0-9a-f-]{36}$/i.test(orgId)) {
+        const offer = readSetupOffers(this.paths.root).find((o) => o.orgId === orgId);
+        this.approvals.needStep({
+          key: `devops.grant:${orgId}`,
+          kind: 'devops.grant',
+          summary: `let ${offer?.orgName ?? 'this organisation'}'s DevOps helper "${msg.agent.name}" work on this computer`,
+          verb: 'devops grant',
+          args: [orgId, '--agent', msg.agent.agentId],
+          shiftId: msg.shiftId,
+        });
+      }
+      if (orgId)
+        try {
+          recordSetupOffer(this.paths.root, {
+            orgId,
+            orgName: `organization ${orgId.slice(0, 8)}`,
+            role: 'unknown',
+            devopsAgentId: msg.agent.agentId,
+          });
+        } catch (err) {
+          this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
+        }
+      this.supervisor.refuseStart(msg.shiftId, route.reason);
+      return;
+    }
+    switch (route.route) {
+      case 'asBefore':
+      case 'scan':
+        void this.supervisor.handleStart(this.narrowShift(msg));
+        return;
+      case 'box':
+        // REVIEW B-2: a box run writes the request folder an outside run would work in: it voids the request's remembered yes
+        if (requestId)
+          try {
+            this.approved().drop(requestId);
+          } catch (err) {
+            this.log.warn(
+              `could not forget the approved DevOps job of a request that ran in the box: ${String(err)}`,
+            );
+          }
+        void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, { devopsMode: 'box' });
+        return;
+      case 'outside':
+        this.log.info(
+          `DevOps shift ${msg.shiftId.slice(0, 8)} runs outside the box: ${route.why === 'r2' ? 'the exact job approved on this computer' : 'the resume of a job approved on this computer, for commands its session asked for'}`,
+        );
+        if (route.adopt && requestId)
+          try {
+            this.approved().adopt(route.adopt, requestId, route.msg);
+          } catch (err) {
+            this.log.warn(`could not note the approved DevOps job under its new request: ${String(err)}`);
+          }
+        this.outsideRuns.set(msg.shiftId, route.key);
+        void this.supervisor.handleStart(this.narrowShift(route.msg, 'proxy'), undefined, {
+          devopsMode: 'outside',
+        });
+        return;
+      case 'hygiene':
+        if (
+          route.decision.action === 'run' ||
+          (route.decision.action === 'hold' && this.authority.autoApprove?.(route.decision.kind))
+        ) {
+          void this.supervisor.handleStart(msg, undefined, { devopsMode: 'hygiene' });
+          return;
+        }
+        if (route.decision.action === 'hold') this.holdDevopsShift(msg, route.decision);
+        return;
+      case 'hold':
+        if (this.authority.autoApprove?.(route.decision.kind)) {
+          void this.supervisor.handleStart(this.narrowShift(msg));
+          return;
+        }
+        this.holdDevopsShift(msg, route.decision);
+        return;
+    }
+  }
+
+  /**
+   * quiet-approvals R5-B1: a folder a Desk click asks for passes only by its real location under a ceiling root, never on
+   * the never-list.
+   */
+  private readonly ceilingFolderOk = (path: string, roots: readonly string[]): boolean =>
+    checkFolder(
+      path,
+      roots,
+      {
+        home: homedir(),
+        policyRoot: this.opts.policyDir ?? policyDir(),
+        worktrees: this.paths.worktrees,
+        runnerRoot: this.paths.root,
+      },
+      // gate-fixes-5: an Always folder that does not exist yet passes (the outer box makes it, under the ceiling only)
+      { allowMissing: true },
+    ).ok;
+
+  /**
+   * e2e-found-fixes B1 (a) and (c): an exact job approved under another request may run outside under `requestId` only
+   * when the owner did not refuse this request here (24 h) and its request folder is new: the folder is created here,
+   * without `recursive`, at the path the supervisor uses (an existing one, or an existing temp folder, means the box).
+   * (b), first sight, is checked by the caller before this. The folder is claimed last, so a refused request never
+   * claims one.
+   */
+  private crossRequestOk(requestId: string, agentId: string): boolean {
+    const refusedAt = this.refusedRequests.get(requestId);
+    if (refusedAt !== undefined && Date.now() - refusedAt < 24 * 3_600_000) return false;
+    if (!/^[0-9a-f-]{36}$/i.test(requestId) || !agentId) return false;
+    try {
+      const sb = sandboxFor(this.paths, agentId);
+      if (existsSync(join(sb.tmp, requestId))) return false;
+      const dir = devopsRequestDir(sb.root, requestId);
+      mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+      mkdirSync(dir, { mode: 0o700 });
+      return true;
+    } catch {
+      // EEXIST (the request ran here before) or any other failure: the box
+      return false;
+    }
+  }
+
+  /**
+   * e2e-found-fixes B2: the pin check of the agents' PATH, for `aom devops install`: the toolchains DevOps registered that
+   * wait for the owner's yes, the tree pin of the box-writable tool folders, and which of those roots a path lies under.
+   */
+  private toolGate(): ToolGate {
+    // tool-pin-lib S1: every guarded root, the Guildwise folder and the user's own
+    const roots = allGuarded(this.guard()).flatMap((r) => {
+      try {
+        return [realpathSync(r)];
+      } catch {
+        return [];
+      }
+    });
+    return {
+      waiting: this.toolchains.waiting().map(({ entry, hash }) => ({
+        name: entry.name,
+        hash,
+        dirs: [...entry.binDirs, ...entry.readDirs],
+      })),
+      treeOk: (d) => (this.toolchains.treeOk ? this.toolchains.treeOk(d) : true),
+      guardedRootOf: (p) => {
+        let real: string;
+        try {
+          real = realpathSync(p);
+        } catch {
+          return null;
+        }
+        return roots.find((r) => underRoot(real, r)) ?? null;
+      },
+    };
+  }
+
+  /**
+   * e2e-found-fixes S4 (REVIEW S-1): one active shift per DevOps request, also on the paths that start a shift after a
+   * hold. True when it answered busy.
+   */
+  private busyRequest(msg: Extract<ServerToRunner, { type: 'shift.start' }>): boolean {
+    const requestId = msg.kind === 'devops' ? msg.devops?.requestId : undefined;
+    if (!requestId || !this.supervisor.devopsRequestActive(requestId, msg.shiftId)) return false;
+    this.supervisor.refuseBusy(
+      msg.shiftId,
+      `another shift of DevOps request ${requestId.slice(0, 8)} is still running on this workstation`,
+    );
+    return true;
+  }
+
+  /** The exact-job memory (R2), created on first use. */
+  private approved(): ApprovedRequests {
+    this.approvedRequests ??= ApprovedRequests.forRoot(
+      this.paths.root,
+      this.opts.policyDir ?? policyDir(),
+      (m) => this.log.warn(m),
+    );
+    return this.approvedRequests;
+  }
+
+  /** quiet-approvals [B2] (fail closed): why the DevOps box cannot start for this shift here, or null. */
+  /** REVIEW S4: the runtime builds the box but cannot here (an approved run would fail the same way). */
+  private boxBroken(msg: { agent: { runtime: string } }): boolean {
+    const adapter = this.adapters.get(msg.agent.runtime);
+    return !!adapter?.boxMissing && adapter.boxMissing() !== null;
+  }
+
+  /** REVIEW S4: one Desk step that says why DevOps cannot work here and how to fix it. */
+  private askBoxFix(reason: string): void {
+    this.approvals.needStep({
+      key: 'devops.box',
+      kind: 'devops.box',
+      summary: `DevOps cannot work on this computer yet: ${reason}`.slice(0, 300),
+      verb: 'setup',
+    });
+  }
+
+  private boxMissing(msg: { agent: { runtime: string } }): string | null {
+    const adapter = this.adapters.get(msg.agent.runtime);
+    if (!adapter) return `the ${msg.agent.runtime} runtime is not set up on this computer`;
+    if (!adapter.boxMissing) return `the ${msg.agent.runtime} runtime has no safety box`;
+    return adapter.boxMissing();
+  }
+
+  /**
+   * One held `devops.task` for a DevOps shift (UAT 1.10.0 finding 3): accepted (it waits here, for the person at the
+   * machine), one held item per request, and a request refused here stays refused for 24 hours.
+   */
+  private holdDevopsShift(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    d: Extract<GateDecision, { action: 'hold' }>,
+  ): void {
+    const requestId = msg.devops?.requestId;
+    const refusedAt = requestId ? this.refusedRequests.get(requestId) : undefined;
+    if (requestId && refusedAt !== undefined) {
+      if (Date.now() - refusedAt < 24 * 3_600_000) {
+        this.supervisor.refuseStart(msg.shiftId, 'refused on this workstation earlier', {
+          refusedLocally: true,
+        });
+        return;
+      }
+      this.refusedRequests.delete(requestId);
+    }
+    this.client.send('shift.accepted', { shiftId: msg.shiftId });
+    if (requestId) this.blocked.delete(requestId);
+    // gate-fixes-3 (S1): a local yes on a DevOps request can run it outside the box (runApproved): say what that adds
+    const grant = requestId ? this.outsideGrantLines() : '';
+    this.approvals.hold({
+      decision: grant ? { ...d, detail: `${d.detail}\n${grant}` } : d,
+      replay: { type: 'shift.start', body: msg },
+      ...(requestId ? { requestKey: `devops:${requestId}` } : {}),
+    });
+  }
+
+  /**
+   * gate-fixes-3 (c): what an approved outside run may write in the Guildwise tool folder: new `<tool>/<version>` folders
+   * in `<tcRoot>/devops`, only with the local "download tools" tick and setup done, Linux only; the pinned DevOps subroots
+   * stay read-only. Null: no toolchain write.
+   */
+  private toolchainWrite(): import('./adapters/types.ts').ToolchainWrite | null {
+    if (this.platform() !== 'linux') return null;
+    const root = this.opts.toolchainsRoot ?? toolchainsRoot();
+    const dir = toolchainWriteDir(this.authority.policy(), root);
+    return dir ? { root, dir, pinned: this.treePins.pinnedSubroots() } : null;
+  }
+
+  /**
+   * gate-fixes-3 (S1): the runner's own lines about what an approved outside run gets beyond what the helper wrote (never
+   * built from its words): GitHub's download hosts and the DevOps tools folder, both only with the "download tools" tick.
+   */
+  private outsideGrantLines(): string {
+    const w = this.toolchainWrite();
+    if (!w) return '';
+    return [
+      '',
+      'Outside the box it may also (set by this computer, not by the helper):',
+      `  - reach GitHub's download hosts: ${GITHUB_ASSET_HOSTS.join(', ')}`,
+      `  - write new tools in ${w.dir}/<tool>/<version>; they wait for \`toolchain approve\``,
+    ].join('\n');
+  }
+
+  /**
+   * quiet-approvals R1: a box session asked to work outside the box (`aom devops-outside`). The same shift start is held
+   * as one `devops.task` naming what it needs and why; `devopsRequests: auto` runs it outside at once (the owner's
+   * opt-out). Approving runs it outside the box and remembers the exact job (R2).
+   */
+  private holdOutside(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    ask: { why: string; needs: string },
+  ): void {
+    this.leftBox.add(msg.shiftId);
+    const policy = this.authority.policy();
+    const orgId = msg.orgId ?? '';
+    const d = gateDevopsShift(
+      policy,
+      devopsShiftInput(msg),
+      this.authority.devopsGranted(orgId, msg.agent.agentId),
+    );
+    if (d.action === 'refuse') {
+      this.supervisor.refuseStart(msg.shiftId, d.reason);
+      return;
+    }
+    if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
+      if (this.busyRequest(msg)) return;
+      void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, {
+        devopsMode: 'outside',
+        startedSent: true,
+      });
+      return;
+    }
+    this.holdDevopsShift(msg, {
+      ...d,
+      summary: `DevOps helper ${msg.agent.name} needs to work outside the safety box: ${ask.needs}`.slice(
+        0,
+        300,
+      ),
+      detail: `asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
+    });
+  }
+
+  /**
+   * quiet-approvals S6/D9: test services from a recipe, on the runner's own Docker (never from a box). No internet unless
+   * the local ceiling allows it AND this exact recipe (sha256 + image digests) was approved by a Desk click (the passkey
+   * kind `test.recipe_egress`); a recipe that asks for it otherwise raises the matching step and runs without it.
+   */
+  private async testServicesUp(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    text: string,
+  ): Promise<IpcRpcResponse> {
+    const policy = this.authority.policy();
+    const socket = daemonSocket(policy, process.getuid?.() ?? null);
+    const bridgeImage = this.opts.config.testServicesBridgeImage;
+    // gate-fixes-1 S1: this job's own Docker access (the website switch AND the local ceiling, re-checked now); the legacy
+    // `policy.allowDocker` key is not consulted
+    const access = msg.devops?.access
+      ? narrowAccess(policy, msg.devops.access, this.ceilingFolderOk, 'proxy')
+      : undefined;
+    if (!socket || !policy.ceiling.docker)
+      return { ok: false, error: 'Docker is not allowed for DevOps on this computer' };
+    if (!access?.allowDocker)
+      return {
+        ok: false,
+        error:
+          'Docker is off for this workstation (the Docker switch of the DevOps engineer on the Workstations page)',
+      };
+    if (!bridgeImage)
+      return {
+        ok: false,
+        error: 'no port bridge image is set on this computer (config.json testServicesBridgeImage)',
+      };
+    let recipe: TestRecipe;
+    try {
+      recipe = parseRecipe(text);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `the recipe is not valid: ${err instanceof SyntaxError ? 'not JSON' : err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    const projectKey = msg.brief?.project?.key ?? 'project';
+    const projectId = msg.brief?.project?.id ?? projectKey;
+    const approvals = new RecipeApprovals(this.opts.policyDir ?? policyDir());
+    const plan = planTestServices({
+      instance: createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16),
+      projectKey,
+      recipe,
+      recipeText: text,
+      bridgeImage,
+      ceilingEgress: policy.ceiling.containerEgress,
+      ...(approvals.get(projectId) ? { approved: approvals.get(projectId) } : {}),
+    });
+    let note = '';
+    if (recipe.egress && !plan.egress) {
+      if (!policy.ceiling.containerEgress) {
+        this.approvals.needStep({
+          key: `devops.ceiling:recipe:${projectId}`,
+          kind: 'devops.ceiling',
+          summary: `the test services of ${projectKey} ask for internet, above the limit set on this computer`,
+          verb: 'setup',
+        });
+        note =
+          ' The recipe asked for internet: that needs a change on this computer; the services run without it.';
+      } else {
+        this.approvals.hold({
+          decision: {
+            action: 'hold',
+            kind: RECIPE_EGRESS_KIND,
+            summary: `internet for the test services of ${projectKey} (exactly this recipe)`.slice(0, 300),
+            detail: `test services recipe of ${projectKey}\n  sha256 ${recipeSha256(text)}\n  images ${recipe.services.map((s) => s.image).join(', ')}\n\nApproving lets these containers reach the internet. Any change to the recipe or an image asks again.`,
+            commandHash: recipeSha256(text),
+          },
+          replay: { type: 'test.recipe', body: { projectId, text, digests: recipeDigests(recipe) } },
+        });
+        note =
+          ' The recipe asked for internet: approve it on the Desk (passkey); the services run without it until then.';
+      }
+    }
+    try {
+      const services = await runTestServices(socket, plan);
+      return {
+        ok: true,
+        result: { message: `Test services up at ${services.join(', ')}.${note}`, services },
+      };
+    } catch (err) {
+      await downTestServices(socket, plan).catch(() => undefined);
+      return {
+        ok: false,
+        error: `the test services could not start: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /** quiet-approvals C2: commands an OUTSIDE-box session asked for (after the guard's R4-S3 check), for its resume. */
+  private noteAskedCommands(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    data: Record<string, unknown>,
+    mode: DevopsMode | undefined,
+  ): void {
+    if (mode !== 'outside') return;
+    const key = this.outsideRuns.get(msg.shiftId);
+    const requestId = msg.devops?.requestId;
+    const parsed = DevopsApprovalDataSchema.safeParse(data);
+    if (!key || !requestId || !parsed.success || !parsed.data.blockedBy) return;
+    try {
+      this.approved().noteAsked(requestId, key, parsed.data.commands);
+    } catch (err) {
+      this.log.warn(`could not record the commands a DevOps session asked for: ${String(err)}`);
+    }
+  }
+
+  /** quiet-approvals C2: the Claude session an approved outside-box run created (a resume must name exactly it). */
+  private noteOutsideSession(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    sessionId: string,
+    mode: DevopsMode | undefined,
+  ): void {
+    if (mode !== 'outside') return;
+    const key = this.outsideRuns.get(msg.shiftId);
+    const requestId = msg.devops?.requestId;
+    if (!key || !requestId) return;
+    try {
+      this.approved().noteSession(requestId, key, sessionId);
+    } catch (err) {
+      this.log.warn(`could not record the session of an approved DevOps run: ${String(err)}`);
+    }
+  }
+
+  /**
+   * quiet-approvals [B1]: `aom toolchain ensure <tool>` inside the box. Only with the local `toolInstall` tick and setup
+   * done; only a tool the request's project needs, by its signed checksum recipe (`toolsOnly`); no dependency step.
+   * Without the tick it is refused with the way out (one local yes through `aom devops-outside`).
+   */
+  private async toolchainEnsure(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    tool: string,
+  ): Promise<IpcRpcResponse> {
+    const policy = this.authority.policy();
+    if (policy.toolInstall !== true || setupPending(policy))
+      return {
+        ok: false,
+        error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
+      };
+    // tool-pin-lib N2: env.ensure runs one at a time and can take up to 30 minutes; the box's request is answered now
+    // instead of timing out silently behind it
+    if (ensureBusy())
+      return {
+        ok: false,
+        error: 'waiting for another environment preparation on this computer: ask again in a few minutes',
+      };
+    const urls = new Set<string>();
+    if (msg.devops?.card?.remoteUrlNormalized) urls.add(msg.devops.card.remoteUrlNormalized);
+    for (const r of msg.postAs?.repos ?? []) if (r.remoteUrlNormalized) urls.add(r.remoteUrlNormalized);
+    // gate-fixes-3 (S2): a catalogued tool whose version is fixed in code is installed even when the project does not
+    // use it (no repository needed); any other tool only when the project needs it
+    const id = catalogueToolId(tool);
+    const spec = id ? TOOLS[id] : undefined;
+    const pinnedTool = !!(id && spec?.versionPinned && spec.userInstall);
+    if (urls.size === 0 && !pinnedTool)
+      return {
+        ok: false,
+        error: id
+          ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+          : 'this request names no project repository to prepare',
+      };
+    // the payload needs one repository: a tools-only run of a pinned tool without one names none that exists
+    if (urls.size === 0) urls.add('none.invalid/no-repository');
+    const repos = [...urls].map((u, i) => ({
+      repoId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      name: u.split('/').pop() ?? u,
+      remoteUrlNormalized: u,
+      projectPath: '',
+    }));
+    try {
+      const report = await this.ensureEnv(
+        EnvEnsurePayloadSchema.parse({
+          requestId: msg.shiftId,
+          projectId: msg.brief?.project?.id ?? '00000000-0000-4000-8000-000000000000',
+          repos,
+          access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+        }),
+        {
+          toolsOnly: true,
+          onlyTools: [id ?? tool],
+          ...(pinnedTool && id ? { extraTools: [id] } : {}),
+        },
+      );
+      const t = report.tools.find((x) => x.stack !== 'repository');
+      if (!t)
+        return {
+          ok: false,
+          error: id
+            ? `${spec?.name ?? tool} is not needed by this project: use \`${OUTSIDE_HINT}\``
+            : `the project needs no tool "${tool}" (${report.summary})`,
+        };
+      if (t.status === 'ok' || t.status === 'installed')
+        return { ok: true, result: { message: `${t.tool}: ${t.status}${t.version ? ` ${t.version}` : ''}` } };
+      return {
+        ok: false,
+        error: `${t.tool}: ${t.detail ?? t.status}${t.fix ? ` (${t.fix})` : ''}`.slice(0, 1500),
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
+  blockedDevops(): import('./window/server.ts').BlockedDevops[] {
+    const now = Date.now();
+    for (const [k, b] of this.blocked) if (now - Date.parse(b.at) > 24 * 3_600_000) this.blocked.delete(k);
+    return [...this.blocked.values()];
+  }
+
+  /**
+   * A DevOps shift asked for approval (`aom devops-approval`): when a switch of this workstation that is off explains it,
+   * the request waits for that switch (the server holds it), and Approvals on this computer shows it as one item.
+   */
+  private noteDevopsApproval(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    data: Record<string, unknown>,
+  ): void {
+    const requestId = msg.devops?.requestId;
+    const access = msg.devops?.access;
+    const parsed = DevopsApprovalDataSchema.safeParse(data);
+    if (!requestId || !access || !parsed.success) return;
+    const sw = blockedSwitch(access, parsed.data);
+    if (!sw) return;
+    const label = DEVOPS_SWITCH_LABEL[sw];
+    this.blocked.set(requestId, {
+      requestId,
+      switch: sw,
+      switchLabel: label,
+      // REVIEW S3: server text without control or bidi characters
+      agentName: plainText(msg.agent.name).slice(0, 100),
+      summary: plainText(msg.devops?.summary ?? parsed.data.action).slice(0, 300),
+      at: new Date().toISOString(),
+    });
+    const command =
+      sw === 'allowInstall' ? localCommand(this.localCliText(), 'devops install', ['on']) : null;
+    this.log.info(
+      `DevOps request ${requestId.slice(0, 8)} waits: "${label}" is off for this workstation. Turn it on on the Workstations page${command ? `, or run on this computer: ${command}` : ''}. It continues by itself once the switch is on.`,
+    );
+  }
+
+  /** Sends the local install choice to the server when it is set and not sent yet on this connection. */
+  private reportInstallChoice(): void {
+    if (!this.client.isReady) return;
+    const on = this.authority.policy().devopsInstall;
+    if (on === undefined || on === this.sentInstall) return;
+    this.client.send('devops.install.local', { on });
+    this.sentInstall = on;
+    if (on) for (const [k, b] of this.blocked) if (b.switch === 'allowInstall') this.blocked.delete(k);
+  }
+
+  /**
+   * A DevOps chat turn runs as the user, outside the sandbox (REVIEW blocker 1): the same local grant and local yes as a
+   * DevOps shift. Without a grant it is refused; with one each turn waits for `guildwise-runner approve` unless the owner
+   * chose `devopsRequests: auto`. Other chats are not affected.
+   */
+  private startChatGated(msg: Extract<ServerToRunner, { type: 'chat.start' }>): void {
+    if (!msg.agent?.isDevops) {
+      void this.chat.handleStart(msg);
+      return;
+    }
+    const orgId = msg.context?.orgId ?? '';
+    const d = gateDevopsShift(
+      this.authority.policy(),
+      {
+        orgId,
+        agentId: msg.agent.agentId,
+        agentName: msg.agent.name,
+        shiftId: msg.chatId,
+        cardTitle: 'DevOps chat turn',
+        request: msg.message.slice(0, 4000),
+      },
+      this.authority.devopsGranted(orgId, msg.agent.agentId),
+    );
+    if (d.action === 'refuse') {
+      this.chat.refuseStart(msg, d.reason);
+      return;
+    }
+    // quiet-approvals R1: every DevOps chat turn runs inside the box, without asking
+    const missing = this.boxMissing(msg);
+    if (!missing) {
+      void this.chat.handleStart(msg, { devopsBox: true });
+      return;
+    }
+    // REVIEW S4: a runtime that builds the box but cannot here: refused with the reason (an approved run would fail too)
+    if (this.boxBroken(msg)) {
+      this.askBoxFix(missing);
+      this.chat.refuseStart(msg, boxBrokenText(missing));
+      return;
+    }
+    // fail closed: a runtime without a box: the turn waits for one local yes (and then runs as before, outside it)
+    const held = gateDevopsShift(
+      { ...this.authority.policy(), devopsRequests: 'ask' },
+      {
+        orgId,
+        agentId: msg.agent.agentId,
+        agentName: msg.agent.name,
+        shiftId: msg.chatId,
+        cardTitle: 'DevOps chat turn',
+        request: msg.message.slice(0, 4000),
+      },
+      this.authority.devopsGranted(orgId, msg.agent.agentId),
+    );
+    if (held.action === 'refuse') {
+      this.chat.refuseStart(msg, held.reason);
+      return;
+    }
+    if (held.action !== 'hold') return;
+    if (this.authority.autoApprove?.(held.kind)) {
+      void this.chat.handleStart(msg);
+      return;
+    }
+    this.approvals.hold({
+      decision: {
+        ...held,
+        summary: `DevOps chat turn for ${msg.agent.name}: ${msg.message}`.slice(0, 300),
+        detail: `${held.detail}\n\nThe safety box cannot start on this computer (${missing}): approving runs this turn outside it.`,
+      },
+      replay: { type: 'chat.start', body: msg },
+    });
+  }
+
+  /**
+   * The server's DevOps access flags narrowed to what policy.json grants (Docker; never sudo); never widened. `docker`:
+   * see `narrowAccess` (gate-fixes-1 F3: `proxy` for a request shift, `direct` for everything else).
+   */
+  private narrowShift(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    docker: 'direct' | 'proxy' = 'direct',
+  ): typeof msg {
+    if (!msg.devops) return msg;
+    return {
+      ...msg,
+      devops: {
+        ...msg.devops,
+        access: narrowAccess(this.authority.policy(), msg.devops.access, this.ceilingFolderOk, docker),
+      },
+    };
+  }
+
+  /** T2 (D2): one local step per toolchain that waits for the owner's yes (with its copy-paste command). */
+  private askToolchainPins(): void {
+    for (const { entry, hash } of this.toolchains.waiting())
+      this.approvals.needStep({
+        key: `toolchain.approve:${hash}`,
+        kind: 'toolchain.approve',
+        summary: `allow the tool "${entry.name}" the DevOps helper installed for the other helpers`,
+        verb: 'toolchain approve',
+        args: [hash],
+      });
+  }
+
+  /** Runs a held item once it was approved (locally, or by a passkey for the two routine kinds). */
+  private async runApproved(r: HeldRecord): Promise<void> {
+    // quiet-approvals D9: a Desk click (verified passkey) or a local yes approved exactly this recipe's internet
+    if (r.replay.type === 'test.recipe') {
+      const b = r.replay.body as { projectId: string; text: string; digests: string[] };
+      new RecipeApprovals(this.opts.policyDir ?? policyDir()).approve(b.projectId, b.text, b.digests);
+      this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
+      return;
+    }
+    if (r.replay.type === 'shift.start') {
+      const msg = r.replay.body as Extract<ServerToRunner, { type: 'shift.start' }>;
+      // quiet-approvals [B4]: an approved tidy-up is still the fixed routine, never an AI session
+      if (msg.kind === 'devops' && msg.agent?.isDevops && msg.devops?.hygiene) {
+        await this.supervisor.handleStart(msg, undefined, { devopsMode: 'hygiene' });
+        return;
+      }
+      // quiet-approvals R2: a LOCAL yes for a DevOps request remembers exactly this job (never a passkey decision)
+      const request = msg.kind === 'devops' && msg.agent?.isDevops ? msg.devops?.requestId : undefined;
+      // REVIEW S-1/B-3: a shift of the same request started while this one waited for the yes: answered busy BEFORE the
+      // yes is remembered, so the yes is spent and a re-send asks again or goes into the box (that shift wrote its folder)
+      if (request && this.busyRequest(msg)) return;
+      if (request && r.decidedBy === 'local')
+        try {
+          this.outsideRuns.set(msg.shiftId, this.approved().record(request, msg).key);
+        } catch (err) {
+          this.log.warn(`could not remember the approved DevOps job: ${String(err)}`);
+        }
+      const startedSent = this.leftBox.delete(msg.shiftId);
+      await this.supervisor.handleStart(
+        this.narrowShift(msg, request && isRequestShift(msg) ? 'proxy' : 'direct'),
+        undefined,
+        request ? { devopsMode: 'outside', ...(startedSent ? { startedSent: true } : {}) } : {},
+      );
+      return;
+    }
+    if (r.replay.type === 'chat.start') {
+      await this.chat.handleStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>);
+      return;
+    }
+    if (r.replay.type !== 'command') return;
+    const b = r.replay.body as {
+      commandId: string;
+      command: RunnerCommandName;
+      payload: Record<string, unknown>;
+      artefactPath?: string | null;
+    };
+    // easy-runner-setup: an approved vault set-up remembers its online locations (the same set-up then runs unattended)
+    if (b.command === 'vault.configure' && r.decidedBy === 'local')
+      try {
+        new PolicyStore(this.opts.policyDir ?? policyDir()).update((p) => rememberVaultRemotes(p, b.payload));
+      } catch (err) {
+        this.log.warn(`could not remember the approved vault locations: ${String(err)}`);
+      }
+    if (b.command === 'release.sign' && r.signature) {
+      // signed at the keyboard by `guildwise-runner approve` (a passphrase key signs only there)
+      const p = ReleaseSignPayloadSchema.parse(b.payload);
+      this.client.send('command.result', {
+        commandId: b.commandId,
+        ok: true,
+        result: { keyId: p.keyId, artefactSha256: p.artefactSha256, minisig: r.signature },
+      });
+      return;
+    }
+    await this.recordApprovedBundle(b.command, b.payload);
+    await this.runCommand(b.commandId, b.command, b.payload);
+  }
+
+  private refuseHeld(r: HeldRecord, reason: string): void {
+    if (r.replay.type === 'chat.start') {
+      this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
+      return;
+    }
+    if (r.replay.type === 'shift.start') {
+      // REVIEW S1: a local no (or no answer in 24 h) ends the request; it is not sent back to the queue
+      const requestId = (r.replay.body as { devops?: { requestId?: unknown } }).devops?.requestId;
+      if (typeof requestId === 'string') {
+        this.refusedRequests.set(requestId, Date.now());
+        while (this.refusedRequests.size > 1000)
+          this.refusedRequests.delete(this.refusedRequests.keys().next().value as string);
+      }
+      this.supervisor.refuseStart((r.replay.body as { shiftId: string }).shiftId, reason, {
+        refusedLocally: true,
+      });
+      return;
+    }
+    const commandId = (r.replay.body as { commandId?: string }).commandId;
+    if (commandId) this.client.send('command.result', { commandId, ok: false, error: reason });
+  }
+
+  /** repoId -> normalized remote, learned from server payloads that carry both (the runner has no other map). */
+  private learnRepo(repoId: unknown, remote: unknown): void {
+    if (typeof repoId !== 'string' || typeof remote !== 'string' || !repoId || !remote) return;
+    const file = join(this.paths.root, 'repo-ids.json');
+    let map: Record<string, string> = {};
+    try {
+      map = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+    } catch {
+      // first entry
+    }
+    if (map[repoId] === remote) return;
+    map[repoId] = remote;
+    try {
+      writeFileSync(file, `${JSON.stringify(map)}\n`, { mode: 0o600 });
+    } catch {
+      // advisory
+    }
+  }
+
+  private remoteOfRepo(repoId: string): string | null {
+    try {
+      const map = JSON.parse(readFileSync(join(this.paths.root, 'repo-ids.json'), 'utf8')) as Record<
+        string,
+        string
+      >;
+      return map[repoId] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** `release.prepare` after its local approval (R30, W14): package, record, report the exact manifest text. */
+  private async releasePrepare(
+    p: ReleasePreparePayload,
+  ): Promise<{ artefactSha256: string; version: string }> {
+    const remote = this.remoteOfRepo(p.repoId);
+    const repo = remote ? await this.findRepo(remote) : undefined;
+    if (!repo)
+      throw new Error(`repository ${p.repoId} has no clone on this workstation that the runner knows of`);
+    const r = await prepareRelease({
+      payload: p,
+      repoPath: repo.localPath,
+      workRoot: join(this.paths.root, RELEASE_PREP_DIR),
+      git: (cwd, args) => git(cwd, args, { timeoutMs: 300_000 }),
+      ...(this.opts.prepareExec ? { exec: this.opts.prepareExec } : {}),
+    });
+    this.artefacts.record({
+      releaseId: p.releaseId,
+      targetId: p.targetId,
+      path: r.artefactPath,
+      sha256: r.sha256,
+      version: p.version,
+    });
+    this.client.send('release.artefact.prepared', {
+      releaseId: p.releaseId,
+      targetId: p.targetId,
+      artefactSha256: r.sha256,
+      version: p.version,
+      manifest: r.manifest,
+    });
+    return { artefactSha256: r.sha256, version: p.version };
+  }
+
+  /**
+   * R30 gate on the workstation (W14 review item 3): a deploy to a target that requires a signed runner runs only when the
+   * signature verifies against the target's key and the prepared manifest on disk; it is then written beside it.
+   * Returns the refusal, or null to go on.
+   */
+  private checkDeploySignature(p: DeployExecPayload): DeployExecResult | null {
+    if (!p.signing) return null;
+    const refuse = (why: string): DeployExecResult => ({
+      outcome: 'refused',
+      refused: 'runner_signature_invalid',
+      summary: `refused: the runner signature does not hold (${why})`.slice(0, 500),
+      logTail: '',
+      durationMs: 0,
+    });
+    const found = p.target.id ? this.artefacts.find(p.signing.releaseId, p.target.id) : null;
+    if (!found) return refuse('the runner was not prepared for this target on this workstation');
+    if (!insideRoot(join(this.paths.root, RELEASE_PREP_DIR), found.path))
+      return refuse('the artefact is outside the prepared releases');
+    if (found.sha256 !== p.signing.artefactSha256)
+      return refuse('the prepared manifest is not the one that was signed');
+    const v = verifyArtefactSignature({
+      artefactPath: found.path,
+      minisig: p.signing.minisig,
+      targetPublicKey: p.signing.publicKey,
+      expectedSha256: p.signing.artefactSha256,
+      writeBeside: true,
+    });
+    if (!v.ok) return refuse(v.reason);
+    if (v.keyId !== p.signing.keyId) return refuse(`signed by ${v.keyId}, not ${p.signing.keyId}`);
+    return null;
+  }
+
+  /** `release.sign` that runs unattended (a local `autoSign` key without a passphrase) or after a local approval (R30). */
+  private async releaseSign(payload: Record<string, unknown>): Promise<unknown> {
+    const p = ReleaseSignPayloadSchema.parse(payload);
+    const key = this.authority.policy().signingKeys.find((k) => k.keyId === p.keyId);
+    if (!key) throw new Error(`this workstation holds no signing key ${p.keyId}`);
+    const artefact = this.artefacts.find(p.releaseId, p.targetId);
+    if (!artefact)
+      throw new Error(
+        `the artefact of release ${p.releaseId} for ${p.targetName} is not on this workstation`,
+      );
+    return signArtefact({
+      payload: p,
+      key,
+      artefactPath: artefact.path,
+      interactive: false,
+      allowedRoot: join(this.paths.root, RELEASE_PREP_DIR),
+      ...(this.opts.minisign ? { minisign: this.opts.minisign } : {}),
+    });
   }
 
   private async runCommand(
@@ -2285,6 +4189,27 @@ export class Runner {
             roots: [this.paths.worktrees],
           }),
         );
+      } else if (command === 'release.sign') {
+        done(true, await this.releaseSign(payload));
+      } else if (command === 'passkey.offer') {
+        const offer = PasskeyOfferPayloadSchema.parse(payload);
+        this.approvals.onPasskeyOffer(offer);
+        this.approvals.needStep({
+          key: `passkey.trust:${offer.credentialId.slice(0, 64)}`,
+          kind: 'passkey.trust',
+          summary: `trust your passkey "${offer.name}" for routine approvals`,
+          verb: 'passkey trust',
+          args: [offer.credentialId.slice(0, 64)],
+        });
+        done(true, { pending: true });
+      } else if (command === 'passkey.withdraw') {
+        const withdrawn = PasskeyWithdrawPayloadSchema.parse(payload).credentialId;
+        this.approvals.onPasskeyWithdraw(withdrawn);
+        this.approvals.clearStep(`passkey.trust:${withdrawn.slice(0, 64)}`);
+        done(true, {});
+      } else if (command === 'approval.passkey') {
+        const r = await this.approvals.onPasskeyAssertion(ApprovalPasskeyPayloadSchema.parse(payload));
+        done(r.ok, r, r.ok ? undefined : r.reason);
       } else if (command === 'runner.pin') {
         // Safe mode: the platform team pinned (or unpinned) this workstation's runner version.
         const p = CommandPayloadSchemas['runner.pin'].parse(payload);
@@ -2354,18 +4279,7 @@ export class Runner {
           remoteUrlNormalized: p.remoteUrlNormalized,
           workingBranch: p.workingBranch,
         });
-        done(true, {
-          repoId: r.repoId,
-          workingBranch: r.workingBranch,
-          state: r.state,
-          ahead: r.ahead,
-          behind: r.behind,
-          dirty: r.dirty,
-          onBranch: r.onBranch,
-          checkedOutBranch: r.checkedOutBranch,
-          ...(r.detail ? { detail: r.detail.slice(0, 400) } : {}),
-          checkedAt: r.checkedAt,
-        });
+        done(true, toRepoSyncStatus(r));
       } else if (command === 'run.start') {
         // A refusal (cap, no clone, unknown branch) is an answer: the server ends the environment as failed.
         done(true, await this.runs.startEnv(CommandPayloadSchemas['run.start'].parse(payload)));
@@ -2425,7 +4339,11 @@ export class Runner {
         done(true, await this.deployMover.run(CommandPayloadSchemas['deploy.move'].parse(payload)));
       } else if (command === 'deploy.exec') {
         // Runs an approved deploy outside any model. A refusal or a failed deploy is an ANSWER: the server never retries it.
-        done(true, await this.deployExec.run(CommandPayloadSchemas['deploy.exec'].parse(payload)));
+        const p = CommandPayloadSchemas['deploy.exec'].parse(payload);
+        const unsigned = this.checkDeploySignature(p);
+        done(true, unsigned ?? (await this.deployExec.run(p)));
+      } else if (command === 'release.prepare') {
+        done(true, await this.releasePrepare(CommandPayloadSchemas['release.prepare'].parse(payload)));
       } else if (command === 'deploy.secret.set') {
         // Ciphertext in, a fact out: the value is never in an answer, a log line or an event.
         done(true, this.deploySecrets.setFor(CommandPayloadSchemas['deploy.secret.set'].parse(payload)));
@@ -2455,19 +4373,26 @@ export class Runner {
           const sshRefusal = appOriginRefusal(scope, repo.remoteUrl);
           const completion = sshRefusal
             ? { ok: false, action: p.action, error: sshRefusal }
-            : await executeCompletion({
-                payload: p,
-                repoPath: repo.localPath,
-                appProbe: this.appProbe,
-                worktreePath: this.paths.worktreePath(p.projectKey, p.ref, p.projectId),
-                worktreesDir: this.paths.worktrees,
-                integrationDir: this.paths.integration,
-                pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
-                auth: scope.auth,
-                rules:
-                  this.opts.branchRules ??
-                  ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
-              });
+            : // the runner's own work on the card worktree, never the DevOps engineer's (REVIEW B1)
+              await withWorktreeHeld(
+                this.paths.worktreePath(p.projectKey, p.ref, p.projectId),
+                'finalize',
+                () =>
+                  executeCompletion({
+                    payload: p,
+                    repoPath: repo.localPath,
+                    appProbe: this.appProbe,
+                    worktreePath: this.paths.worktreePath(p.projectKey, p.ref, p.projectId),
+                    worktreesDir: this.paths.worktrees,
+                    integrationDir: this.paths.integration,
+                    ledger: BranchLedger.forRoot(this.paths.root, (m) => this.log.warn(m)),
+                    pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
+                    auth: scope.auth,
+                    rules:
+                      this.opts.branchRules ??
+                      ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
+                  }),
+              );
           done(true, completion);
           // The working branch on origin may have moved (a merge, or a pull request merged since): bring the local one along.
           if (completion.ok && (p.action === 'pr' || p.action === 'merge'))
@@ -2498,6 +4423,7 @@ export class Runner {
                 payload: p,
                 repoPath: repo.localPath,
                 auth: this.scopeFor(p.postAs).auth,
+                findRepo: (n) => this.findRepo(n),
               })
             : { ok: false, error: `no local clone for ${p.remoteUrlNormalized}` },
         );
@@ -2566,6 +4492,27 @@ export class Runner {
               appProbe: this.appProbe,
               integrationDir: this.paths.integration,
               auth: this.scopeFor(p.postAs).auth,
+              // The repository's own formatter on the files the release commit writes, with the toolchain PATH.
+              exec: async (cmd, args, o) => {
+                const tc = this.toolchains.resolve();
+                const r = await this.exec.run(cmd, args, {
+                  cwd: o.cwd,
+                  timeoutMs: o.timeoutMs,
+                  env: { ...tc.env, PATH: toolchainPathValue(tc.pathDirs, process.env.PATH) },
+                });
+                return { ...r, timedOut: false };
+              },
+              toolPathDirs: toolchainPathDirs(this.toolchains.resolve().pathDirs, process.env.PATH),
+              formatterPinned: (hash) => this.authority.policy().formatterPins.includes(hash),
+              // easy-runner-setup: the unapproved formatter becomes a local step with its copy-paste command
+              onUnpinnedFormatter: (hash) =>
+                this.approvals.needStep({
+                  key: `formatter.pin:${hash}`,
+                  kind: 'formatter.pin',
+                  summary: `approve the release formatting settings of ${p.projectName}`,
+                  verb: 'formatter pin',
+                  args: [hash],
+                }),
             })
           : {
               ok: false,
@@ -2601,16 +4548,15 @@ export class Runner {
               integrationDir: this.paths.integration,
               dataDir: this.paths.root,
               auth: this.scopeFor(p.postAs).auth,
-              // The repository's own build scripts (the PDF guide), with the toolchain PATH; output is redacted.
-              exec: async (cmd, args, o) => {
-                const tc = this.toolchains.resolve();
-                const r = await this.exec.run(cmd, args, {
-                  cwd: o.cwd,
-                  timeoutMs: o.timeoutMs,
-                  env: { ...tc.env, PATH: [...tc.pathDirs, process.env.PATH ?? ''].join(delimiter) },
-                });
-                return { ...r, timedOut: false };
-              },
+              // The repository's own commands (PDF guide, assistant pack, videos): always in the runner's sandbox.
+              execFor: sandboxedDocsPrepExec({
+                runnerRoot: this.paths.root,
+                realHome: homedir(),
+                cacheRoot: sharedCacheRoot(this.paths),
+                launcher: this.docsPrepLauncher,
+                toolchains: () => this.toolchains.resolve(),
+                log: this.log,
+              }),
             })
           : {
               ok: false,
@@ -2707,20 +4653,12 @@ export class Runner {
         done(true, await this.repoCloner.run(CommandPayloadSchemas['repo.clone'].parse(payload)));
       } else if (command === 'env.ensure') {
         done(true, await this.ensureEnv(CommandPayloadSchemas['env.ensure'].parse(payload)));
+      } else if (command === 'repo.initial_commit') {
+        // A refusal is an answer (ok:true, result.ok:false): the desk item says why.
+        done(true, await this.initialCommit(CommandPayloadSchemas['repo.initial_commit'].parse(payload)));
       } else if (command === 'rights.verify') {
         const p = CommandPayloadSchemas['rights.verify'].parse(payload);
-        done(
-          true,
-          await verifyRights(p.access, {
-            exec: this.exec,
-            root: this.sudo,
-            platform: this.platform(),
-            sudoPasswordStored: this.sudo.has(),
-          }),
-        );
-      } else if (command === 'sudo.set') {
-        // The payload is ciphertext; the answer never contains the password.
-        done(true, await this.sudo.set(CommandPayloadSchemas['sudo.set'].parse(payload)));
+        done(true, await verifyRights(p.access, { exec: this.exec, platform: this.platform() }));
       } else if (command === 'git.status') {
         await this.reportGit(true);
         done(true, { reported: true });
@@ -2776,9 +4714,6 @@ export class Runner {
       } else if (command.startsWith('storage.')) {
         // Typed errors are answers (ok:true with `error`), never a retry; no secret is ever in an answer.
         done(true, await this.storage.handle(command, payload));
-      } else if (command === 'sudo.clear') {
-        this.sudo.clear();
-        done(true, { cleared: true });
       } else if (command === 'env.secret.set') {
         // Ciphertext in, a fact out: the value is never in an answer, a log line or an event.
         done(true, this.targetSecrets.set(CommandPayloadSchemas['env.secret.set'].parse(payload)));

@@ -8,6 +8,7 @@ import {
 import { reachabilityTick } from '../src/delivery/reachability.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
+import { PASSWORD } from './helpers/app.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import {
@@ -55,6 +56,10 @@ beforeAll(async () => {
       cookie: d.w.owner.cookie,
       body: { mode: 'recipe' },
     }),
+  );
+  // setWeekday moved the clock past the step-up window; deploy-target writes (R5) and pairing (O3) need a fresh proof
+  await ok(
+    d.w.t.req('POST', '/api/auth/step-up', { cookie: d.w.owner.cookie, body: { password: PASSWORD } }),
   );
   doomed = await computer('Doomed');
   fresh = await computer('Fresh');
