@@ -138,11 +138,13 @@ import {
 } from '../devops/devops-git.ts';
 import {
   classifyCommand,
+  type GuardConfig,
   grantFolder,
   pathGrantRefusal,
   redactCommand,
   toolchainFixedPath,
   toolchainFixedReason,
+  writeTargetsOf,
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
@@ -4543,7 +4545,7 @@ export class ShiftSupervisor {
   private pointlessApproval(s: ActiveShift, report: ShiftReport): string | null {
     if (report.kind !== 'outcome' || (report as { outcomeId?: string }).outcomeId !== 'devops_approval')
       return null;
-    const data = (report as { data?: { action?: unknown; commands?: unknown } }).data;
+    const data = (report as { data?: { action?: unknown; commands?: unknown; blockedBy?: unknown } }).data;
     if (/^\s*question:/i.test(String(data?.action ?? ''))) return null;
     const commands = Array.isArray(data?.commands) ? data.commands.map(String).filter((c) => c.trim()) : [];
     if (!commands.length) return null;
@@ -4575,9 +4577,43 @@ export class ShiftSupervisor {
     const approved = new Set(
       (s.boxed && cfg ? cfg.approvedCommands : (s.msg.devops?.approval?.commands ?? [])).map(norm),
     );
+    // gate-fixes-6 (F1b): with folders the box opened for this shift, the answer says where it may write
+    const folders = s.boxed ? (s.session?.grantFolders ?? []) : [];
     if (!stillRefused && approved.size && commands.every((c) => approved.has(norm(c))))
-      return 'already approved: run it; if it failed, report the error (an approval cannot change why it failed)';
+      return folders.length && cfg && cwd
+        ? this.grantedFolderText(folders, commands, cfg, cwd, 'already approved: ')
+        : 'already approved: run it; if it failed, report the error (an approval cannot change why it failed)';
+    // gate-fixes-6: a `--switch paths` ask for commands the runner's guard allows changes nothing: answered here, never
+    // sent (an ordinary approval is never rejected this way)
+    if (!stillRefused && folders.length && cfg && cwd && data?.blockedBy === 'allowedPaths')
+      return this.grantedFolderText(folders, commands, cfg, cwd, '');
     return null;
+  }
+
+  /**
+   * gate-fixes-6 (S1): "<G> is writable for this shift" only when every named command writes only where the guard can see
+   * and inside a granted folder; otherwise the runner cannot tell where it writes.
+   */
+  private grantedFolderText(
+    folders: string[],
+    commands: string[],
+    cfg: GuardConfig,
+    cwd: string,
+    prefix: string,
+  ): string {
+    const list = folders.join(', ');
+    const within = (p: string) => folders.some((f) => p === f || p.startsWith(`${f}/`));
+    const clear = commands.every((c) => {
+      try {
+        const w = writeTargetsOf(c, cfg, cwd);
+        return !w.opaque && w.targets.every(within);
+      } catch {
+        return false;
+      }
+    });
+    return clear
+      ? `${prefix}${list} is writable for this shift: write inside it by its full path, with any command (appending \`; echo exit=$?\` is fine). If a write failed, report the error (an approval cannot change why it failed).`
+      : `${prefix}the runner cannot tell where this writes; write inside ${list} with a redirection (\`> /full/path\`) or a plain \`cp\`/\`mkdir\`/\`tee\` target. Nothing outside it can be opened from here.`;
   }
 
   /** The last card worktree check of a DevOps shift (its end, whichever way it ends). */

@@ -103,7 +103,17 @@ export interface GuardConfig {
    * and a grant folder that cannot be opened is refused by a rule no click lifts (`path_denied`, `path_unavailable`,
    * `path_beyond_limit`), never asked for.
    */
-  pathGrant?: { roots: string[]; unavailable?: string; boxHome?: string; deny?: string[] };
+  pathGrant?: {
+    roots: string[];
+    unavailable?: string;
+    boxHome?: string;
+    deny?: string[];
+    /**
+     * gate-fixes-6: the folders the box opened read-write for this shift (once and Always, every spelling). They are
+     * also in `writeRoots`; here they name the writable folder in refusals and fence `.git` inside them.
+     */
+    granted?: string[];
+  };
 }
 
 /** Lookups the classifier needs from the machine, injected so `classifyCommand` stays pure. */
@@ -649,15 +659,8 @@ function writable(abs: string, c: Ctx): boolean {
 }
 
 function pathsVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): GuardVerdict | null {
-  const targets: string[] = [...seg.redirects];
-  const args = words.slice(1).filter((a) => !a.startsWith('-'));
-  if (WRITE_LAST.has(cmd) && args.length >= 2) targets.push(args[args.length - 1] as string);
-  else if (WRITE_ALL.has(cmd)) targets.push(...args);
-  else if (cmd === 'sed' && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place')))
-    targets.push(...args.slice(1));
-  else if (cmd === 'dd') for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
   const isDir = cmd === 'mkdir';
-  for (const t of targets) {
+  for (const t of segmentWriteTargets(cmd, words, seg)) {
     const pg = c.cfg.pathGrant;
     // gate-fixes-5 (B1): FIRST, whatever else holds: in the box `~` is the private box home, never the real one the guard
     // resolves it to, so a `~` write would "succeed" into a folder that is wiped (a ghost)
@@ -673,15 +676,115 @@ function pathsVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): Guard
     const tc = toolchainVerdict(abs, t, c);
     if (tc === 'ok') continue;
     if (tc) return tc;
-    if (writable(abs, c)) continue;
+    if (writable(abs, c)) {
+      // gate-fixes-6: a git folder that appeared inside an opened grant folder is never written (its hooks and config
+      // would run in the owner's own git)
+      if (
+        pg?.granted?.some((g) => abs === resolve(g) || inside(abs, resolve(g))) &&
+        abs.split('/').includes('.git')
+      )
+        return refuse(
+          'path_denied',
+          `Writing ${abs}: a git folder (.git) inside a folder opened for writing is never written. Do not ask with \`aom devops-approval\` (no approval opens it); say the write was not done.${grantedNote(pg, false)}`,
+        );
+      continue;
+    }
     if (pg) {
       const refused = pathGrantVerdict(abs, isDir, c, pg);
       if (refused) return refused;
     }
     if (approvedHere(c, seg)) return ok('paths_approved');
-    return switchRefusal(c, seg, 'paths', `Writing ${t}`, abs, isDir);
+    const v = switchRefusal(c, seg, 'paths', `Writing ${t}`, abs, isDir);
+    return pg ? { ...v, reason: `${v.reason}${grantedNote(pg, true)}` } : v;
   }
   return null;
+}
+
+/** The write targets the guard parses in one segment (redirections, cp/mv/ln/install/rsync, tee/touch/mkdir/truncate, sed -i, dd of=). */
+function segmentWriteTargets(cmd: string, words: string[], seg: Segment): string[] {
+  const targets: string[] = [...seg.redirects];
+  const args = words.slice(1).filter((a) => !a.startsWith('-'));
+  if (WRITE_LAST.has(cmd) && args.length >= 2) targets.push(args[args.length - 1] as string);
+  else if (WRITE_ALL.has(cmd)) targets.push(...args);
+  else if (cmd === 'sed' && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place')))
+    targets.push(...args.slice(1));
+  else if (cmd === 'dd') for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
+  return targets;
+}
+
+/**
+ * gate-fixes-6 (B1): the sentence every write refusal ends with when the box opened folders for this shift: which folders
+ * are writable, by full path. `outside`: the refused path is outside them.
+ */
+export function grantedNote(pg: GuardConfig['pathGrant'] | undefined, outside: boolean): string {
+  const list = [...new Set(pg?.granted ?? [])];
+  if (!list.length) return '';
+  return ` Writable for this shift: ${list.join(', ')}. Write inside it by its full path.${outside ? ' This path is outside it.' : ''}`;
+}
+
+/**
+ * gate-fixes-6 (S1): the write targets of a command line as the guard parses them (absolute paths), and whether some part
+ * writes where the guard cannot see (`opaque`: `curl -o`, `wget -O`, `tar -C`/`-x`, `unzip -d`, `cp -t`, an interpreter's
+ * `-c`/`-e`, `sh -c`, `eval`, or a target it cannot resolve). The runner tells the helper "the folder is writable" only
+ * when nothing is opaque and every target is inside it.
+ */
+export function writeTargetsOf(
+  command: string,
+  cfg: Pick<GuardConfig, 'home'>,
+  cwd: string,
+): { targets: string[]; opaque: boolean } {
+  const targets: string[] = [];
+  let opaque = false;
+  const walk = (line: string, depth: number) => {
+    if (depth > 4) {
+      opaque = true;
+      return;
+    }
+    for (const inner of substitutions(line)) walk(inner, depth + 1);
+    let here = cwd;
+    for (const seg of splitSegments(line)) {
+      const words = [...seg.words];
+      while (words.length && isAssign(words[0] as string)) words.shift();
+      let cmd = baseName(words[0] ?? '');
+      let n = 0;
+      while (WRAPPERS.has(cmd) && n++ < 6) {
+        words.shift();
+        while (
+          words.length &&
+          ((words[0] as string).startsWith('-') ||
+            isAssign(words[0] as string) ||
+            /^\d/.test(words[0] as string))
+        )
+          words.shift();
+        cmd = baseName(words[0] ?? '');
+      }
+      if (cmd === 'cd' || cmd === 'pushd') {
+        const next = words[1] !== undefined ? resolveArg(words[1], here, cfg.home) : null;
+        if (next === null) opaque = true;
+        else here = next;
+        continue;
+      }
+      const has = (re: RegExp) => words.slice(1).some((w) => re.test(w));
+      if (
+        (cmd === 'curl' && has(/^(-o|--output|-O|--remote-name|-[a-zA-Z]*o)(=.*)?$/)) ||
+        (cmd === 'wget' && !has(/^(-O-|--output-document=-)$/)) ||
+        (cmd === 'tar' && (has(/^(-C|--directory)/) || has(/^(-?[a-zA-Z]*x[a-zA-Z]*|--extract|--get)$/))) ||
+        cmd === 'unzip' ||
+        (['cp', 'mv', 'install', 'ln'].includes(cmd) && has(/^(-t|--target-directory)/)) ||
+        (/^(python[0-9.]*|node|perl|ruby|php)$/.test(cmd) && has(/^-[a-zA-Z]*[ce]$/)) ||
+        (SHELLS.has(cmd) && has(/^-[a-z]*c[a-z]*$/)) ||
+        cmd === 'eval'
+      )
+        opaque = true;
+      for (const t of segmentWriteTargets(cmd, words, seg)) {
+        const abs = resolveArg(t, here, cfg.home);
+        if (abs === null) opaque = true;
+        else if (!/^\/dev\/(null|stdout|stderr|tty|fd\/)/.test(abs)) targets.push(abs);
+      }
+    }
+  };
+  walk(command, 0);
+  return { targets: [...new Set(targets)], opaque };
 }
 
 /** gate-fixes-5: a write target spelled with the home folder (`~`, `~/x`, `$HOME/x`, `${HOME}/x`). */
@@ -723,6 +826,7 @@ function pathGrantVerdict(
   pg: NonNullable<GuardConfig['pathGrant']>,
 ): GuardVerdict | null {
   const g = grantFolder(abs, isDir);
+  const note = grantedNote(pg, true);
   const deny = pathGrantRefusal(g, {
     home: c.cfg.home,
     policyRoot: c.cfg.policyRoot,
@@ -735,18 +839,18 @@ function pathGrantVerdict(
   if (deny)
     return refuse(
       'path_denied',
-      `Writing ${abs}: ${g} is never opened for writing on this computer (${deny}). ${NO_ASK}: say the write was not done.`,
+      `Writing ${abs}: ${g} is never opened for writing on this computer (${deny}). ${NO_ASK}: say the write was not done.${note}`,
     );
   if (pg.unavailable)
     return refuse(
       'path_unavailable',
-      `Writing ${abs}: ${pg.unavailable}. ${NO_ASK}: say the write was not done.`,
+      `Writing ${abs}: ${pg.unavailable}. ${NO_ASK}: say the write was not done.${note}`,
     );
   if (!pg.roots.some((r) => g === resolve(r) || inside(g, resolve(r))))
     return {
       ...refuse(
         'path_beyond_limit',
-        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (The most DevOps may get), then the request can run again.`,
+        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (The most DevOps may get), then the request can run again.${note}`,
       ),
       target: abs,
       ...(isDir ? { targetIsDir: true } : {}),

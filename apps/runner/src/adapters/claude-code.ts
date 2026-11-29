@@ -840,7 +840,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     /** gate-fixes-3 (c): the toolchain write the outer box really got (its fds opened), else absent. */
     toolchainWrite?: ToolchainWrite | null,
     /** gate-fixes-5: the outer box's write grants (opened Always folders join `writeRoots`) and the guard's `pathGrant`. */
-    grants?: { always: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
+    grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): { command: string; file: string; cfg: GuardConfig } | undefined {
     const cfg = this.guardConfigFor(guard, kind, sandbox, dockerRoute, toolchainWrite, grants);
     if (!cfg) return undefined;
@@ -864,7 +864,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     sandbox?: { home: string; scratch: string; tmp: string },
     dockerRoute?: { kind: 'outer'; docker: boolean } | { kind: 'none' },
     toolchainWrite?: ToolchainWrite | null,
-    grants?: { always: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
+    grants?: { dirs: string[]; pathGrant: NonNullable<GuardConfig['pathGrant']> },
   ): GuardConfig | undefined {
     if (!guard || !this.paths) return undefined;
     // the guard's Docker bit can only lower the access: it is on only where a socket will be there
@@ -885,8 +885,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // gate-fixes-3 (N3): the outer box never binds the detection roots writable, so its guard does not offer them
       ...(guard.access?.allowInstall && dockerRoute?.kind !== 'outer' ? detectionRoots(this.realHome()) : []),
       ...(toolchainWrite ? this.spellings(toolchainWrite.dir) : []),
-      // gate-fixes-5: an Always folder the box really opened (a once folder stays gated to its approved command)
-      ...(grants?.always ?? []).flatMap((g) => this.spellings(g)),
+      // gate-fixes-6: every folder the box opened read-write, once or Always (the fds of the bind plan, nothing else)
+      ...(grants?.dirs ?? []).flatMap((g) => this.spellings(g)),
     ];
     const cfg: GuardConfig = {
       sessionRef: guard.sessionRef,
@@ -919,7 +919,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         : {}),
       secretRoots: ['secrets', 'keys', 'config.json'].map((d) => join(this.paths?.root ?? '', d)),
       auditFile: join(this.paths.logs, 'devops-audit.jsonl'),
-      ...(grants ? { pathGrant: grants.pathGrant } : {}),
+      ...(grants
+        ? {
+            pathGrant: {
+              ...grants.pathGrant,
+              ...(grants.dirs.length ? { granted: grants.dirs.flatMap((g) => this.spellings(g)) } : {}),
+            },
+          }
+        : {}),
     };
     return cfg;
   }
@@ -1620,6 +1627,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const opened: Array<{ fd: number; real: string; close(): void; writable?: boolean }> = [];
     let grants: ReturnType<ClaudeCodeAdapter['openGrants']> | undefined;
     let grantContext: GrantContext | undefined;
+    let grantDirs: string[] = [];
     const boxHome = join(configDir, 'home');
     let guard: ReturnType<ClaudeCodeAdapter['devopsGuard']>;
     let policyCtx: ReturnType<ClaudeCodeAdapter['policy']>;
@@ -1645,7 +1653,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           input.sandbox,
           { kind: 'outer', docker: !!input.dockerGate },
           tcw?.write ?? null,
-          { always: [], pathGrant },
+          { dirs: [], pathGrant },
         );
         if (base) {
           grants = this.openGrants(input, base, grantContext);
@@ -1664,6 +1672,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         grants = this.openGrants(input, undefined, grantContext, input.alwaysWriteFolders);
         opened.push(...grants.always);
       }
+      // gate-fixes-6: the folders the box opened read-write (once and Always), by their real paths: the guard, Claude's
+      // Edit/Write tools and the runner's messages all use exactly these
+      grantDirs =
+        level === 'outer' ? [...(grants?.always ?? []), ...(grants?.once ?? [])].map((f) => f.real) : [];
       guard =
         level === 'outer'
           ? this.devopsGuard(
@@ -1673,13 +1685,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               input.sandbox,
               { kind: 'outer', docker: !!input.dockerGate },
               tcw?.write ?? null,
-              pathGrant ? { always: (grants?.always ?? []).map((f) => f.real), pathGrant } : undefined,
+              pathGrant ? { dirs: grantDirs, pathGrant } : undefined,
             )
           : undefined;
       if (level === 'outer' && !guard)
         throw new Error('the DevOps guard could not be attached to the outer box');
       if (guard) input = { ...input, env: { ...input.env, AOM_DEVOPS_GUARD: guard.file } };
-      // T10: Claude's own Edit and Write reach exactly the Always folders the box opened
+      // T10: Claude's own Edit and Write reach exactly the folders the box opened (gate-fixes-6: once and Always)
       const access = input.devopsGuard?.access;
       const forPolicy =
         level === 'outer' && access && input.devopsGuard
@@ -1687,7 +1699,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               ...input,
               devopsGuard: {
                 ...input.devopsGuard,
-                access: { ...access, allowedPaths: (grants?.always ?? []).map((f) => f.real) },
+                access: { ...access, allowedPaths: grantDirs },
               },
             }
           : input;
@@ -1910,7 +1922,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       launch = undefined;
       // B5: the guard the runner wrote, kept in memory for the runner's own judgement of a blocked command
       return guard
-        ? Object.assign(session, { guardConfig: guard.cfg, ...(grantContext ? { grantContext } : {}) })
+        ? Object.assign(session, {
+            guardConfig: guard.cfg,
+            ...(grantContext ? { grantContext } : {}),
+            ...(grantDirs.length ? { grantFolders: grantDirs } : {}),
+          })
         : session;
     } catch (err) {
       await launch?.cleanup();
@@ -1976,7 +1992,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             { kind: 'outer', docker: !!input.dockerGate },
             undefined,
             {
-              always: [],
+              dirs: [],
               pathGrant: {
                 roots: [],
                 unavailable,

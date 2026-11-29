@@ -1,7 +1,9 @@
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -294,6 +296,95 @@ function aroundPath(root: string, keep: string): string[] {
     return [root];
   }
   return out;
+}
+
+/**
+ * gate-fixes-6 R5: Claude Code (2.1.332) makes a linked worktree's whole common git dir writable in its sandbox, on top of
+ * the runner's `allowWrite`. So every top-level entry of the common dir outside the write scope is denied: what a listing at
+ * launch finds there, plus the names git (or an attacker) would use that may not exist yet. Kept writable: `objects`,
+ * `refs`, `logs` and `worktrees` (this card's own admin dir; the other cards' admin dirs are denied apart), and for a
+ * read-only role not even those. Transient lock and gc files are not listed (one that vanished during the session would
+ * break every Bash call: the sandbox cannot re-create its mount point). `info` and `packed-refs` are made first when
+ * missing (an empty one is valid), so the deny is a read-only bind git can still read, never an unreadable mask.
+ * Residual: a NEW top-level name git never reads can still be created (Claude Code binds denies after allows, so the
+ * common dir itself cannot be read-only while `objects`, `refs` and `logs` stay writable); git ignores such a file.
+ */
+export const COMMON_DIR_WRITABLE: ReadonlySet<string> = new Set(['objects', 'refs', 'logs', 'worktrees']);
+export const COMMON_DIR_DENIED_NAMES: readonly string[] = [
+  'info',
+  'shallow',
+  'rebase-merge',
+  'rebase-apply',
+  'FETCH_HEAD',
+  'ORIG_HEAD',
+  'MERGE_HEAD',
+  'MERGE_MSG',
+  'MERGE_MODE',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'BISECT_LOG',
+  'AUTO_MERGE',
+  'sequencer',
+  'packed-refs',
+  'index',
+  'config',
+  'config.worktree',
+  'hooks',
+  'modules',
+  'remotes',
+  'branches',
+  'rr-cache',
+  'description',
+  'commondir',
+  'HEAD',
+  'common',
+  'svn',
+  'lost-found',
+];
+/** Inside `objects` (writable for a writer): the files that would make git read objects from elsewhere. */
+export const OBJECTS_DENIED: readonly string[] = ['info/alternates', 'info/http-alternates'];
+const TRANSIENT_ENTRY = /\.lock$|^gc\.(pid|log)$|^index\.lock$/;
+
+export function commonDirFence(cwd: string, gitDirs: readonly string[], mayCommit: boolean): string[] {
+  const l = linkedAdmin(cwd);
+  if (!l) return [];
+  return gitDirs.flatMap((g) => {
+    if (resolve(g) !== resolve(l.common)) return [];
+    // what git reads from the common dir must stay readable under the deny: make the two that may be missing
+    try {
+      mkdirSync(join(g, 'info'));
+    } catch {
+      /* there already (or not makeable: then masked like any missing name) */
+    }
+    try {
+      closeSync(openSync(join(g, 'packed-refs'), 'wx'));
+    } catch {
+      /* there already */
+    }
+    try {
+      mkdirSync(join(g, 'objects', 'info'), { recursive: true });
+    } catch {
+      /* there already */
+    }
+    let names: string[] = [];
+    try {
+      names = readdirSync(g);
+    } catch {
+      names = [];
+    }
+    const out = new Set<string>();
+    for (const n of names) {
+      if (TRANSIENT_ENTRY.test(n)) continue;
+      if (COMMON_DIR_WRITABLE.has(n) && mayCommit) continue;
+      out.add(join(g, n));
+    }
+    for (const n of COMMON_DIR_DENIED_NAMES) out.add(join(g, n));
+    if (mayCommit) for (const n of OBJECTS_DENIED) out.add(join(g, 'objects', n));
+    if (!mayCommit)
+      for (const n of ['objects', 'refs', 'logs', 'worktrees'])
+        if (existsSync(join(g, n))) out.add(join(g, n));
+    return [...out];
+  });
 }
 
 /**

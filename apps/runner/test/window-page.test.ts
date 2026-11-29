@@ -108,6 +108,7 @@ function loadPage(): {
   renderState: (s: unknown) => FakeEl[];
   headerText: (h: unknown) => string;
   pairSteps: (p: unknown) => FakeEl[];
+  dialogChildren: (...a: unknown[]) => unknown[];
 } {
   const sandbox: Record<string, unknown> = { document: fakeDocument };
   sandbox.self = sandbox;
@@ -263,5 +264,25 @@ describe('rendering [S2]', () => {
     const text = out.texts.join('');
     expect(text).toContain('guildwise-runner approvals pair K7M2-Q9');
     expect(text).toContain('Fingerprint 3fa9c210');
+  });
+});
+
+describe('gate-fixes-6 (R4): the confirm dialog', () => {
+  it('has no "null" child when there is no detail or extra (the ceiling "Add folder" dialog showed "nullnull")', () => {
+    const page = loadPage();
+    const kids = page.dialogChildren(
+      'Let a Desk click give DevOps the folder /srv/qa?',
+      null,
+      undefined,
+      'ERR',
+      'ACT',
+    );
+    expect(kids).toHaveLength(3);
+    expect(kids).not.toContain(null);
+    // what a real DOM would render: append() stringifies null, so no child may be null
+    const rendered = kids.map((k) => (k instanceof FakeEl ? k.textContent : String(k))).join('');
+    expect(rendered).not.toContain('null');
+    expect(rendered).toContain('Let a Desk click give DevOps the folder /srv/qa?');
+    expect(page.dialogChildren('q', 'details', 'X', 'E', 'A')).toHaveLength(5);
   });
 });

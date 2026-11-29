@@ -281,6 +281,8 @@ export interface RuntimeSession {
    * own folders), kept in memory so an ask is judged by the same `grantPrecheck` as the launch. Absent: no grant possible.
    */
   grantContext?: GrantContext;
+  /** gate-fixes-6: the folders the outer box opened read-write (once and Always), real paths. Absent: none. */
+  grantFolders?: string[];
 }
 
 export interface ChatStartInput {

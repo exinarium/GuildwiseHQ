@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { type AgentPermissions, TEST_SERVICE_HOSTS, testServiceDomain } from '@aom/shared';
 import { HOME_SECRET_ENTRIES } from '../devops/home-secrets.ts';
-import { gitWriteScope, protectedGitPaths, refFence } from '../git/harden.ts';
+import { commonDirFence, gitWriteScope, protectedGitPaths, refFence } from '../git/harden.ts';
 import {
   TEST_SERVICE_ROLES,
   TEST_SERVICES_SETTING,
@@ -579,8 +579,10 @@ function sandboxBlock(
       // vault, or the runner's private state
       denyWrite: [
         ...ctx.gitDirs.flatMap((g) => [join(g, 'hooks'), join(g, 'config')]),
-        // the other cards' worktree admin dirs (index, HEAD, logs, pointers): only this card's own stays writable
-        ...otherWorktreeAdmins(ctx),
+        // the other cards' worktree admin dirs: NOT listed (gate-fixes-6 Rework 1). Claude Code (2.1.332) keeps
+        // `<common>/worktrees` read-only apart from this card's own admin dir by itself (real-sandbox test
+        // gate-fixes-6-git-common-real), and a listed one that another card's cleanup removed during the session made
+        // every Bash call fail ("bwrap: Can't create file at .../worktrees/<card>: Read-only file system").
         // the pointers and the configuration git reads when the runner (or the owner) next runs it in this worktree: the
         // `.git` file and the worktree's admin entries `commondir`, `gitdir`, `config`, `config.worktree`, `hooks`
         // (security review, finding 9)
@@ -589,6 +591,8 @@ function sandboxBlock(
         ...headFence(ctx.cwd, profile.movesBranch === true),
         // gate-fixes-2 S7: packed-refs, remote-tracking refs, tags, replace refs, the runner's refs and the other branches
         ...(ctx.gitDirs.length ? refFence(ctx.cwd) : []),
+        // gate-fixes-6 R5: every other top-level entry of the shared git dir (Claude Code makes all of it writable)
+        ...commonDirFence(ctx.cwd, ctx.gitDirs, !profile.readOnlyWorktree),
         ...ctx.addDirs,
         ...readDirs,
         ...runnerPrivate,
@@ -696,16 +700,6 @@ export function headFence(cwd: string, movesBranch: boolean): string[] {
   if (!admin || !/[\\/]worktrees[\\/][^\\/]+$/.test(admin)) return [];
   const common = resolve(admin, '..', '..');
   return [join(common, 'HEAD'), ...(movesBranch ? [] : [join(admin, 'HEAD')])];
-}
-
-/** `<common>/worktrees/<other>` of every other linked worktree: the shift may write only its own admin dir. */
-function otherWorktreeAdmins(ctx: Pick<ClaudePolicyContext, 'cwd' | 'gitDirs'>): string[] {
-  const admin = gitAdminDirOf(ctx.cwd);
-  if (!admin) return [];
-  return ctx.gitDirs.flatMap((g) => {
-    const wt = join(g, 'worktrees');
-    return inside(admin, wt) && admin !== wt ? denyAround(wt, admin) : [];
-  });
 }
 
 /**

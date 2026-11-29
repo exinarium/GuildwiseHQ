@@ -199,8 +199,8 @@ describe.skipIf(!bwrapOk)(
       expect(readFileSync(join(r.home, 'work', 'qa-extra', 'note.txt'), 'utf8')).toBe('qa');
       // made by the runner, private
       expect(lstatSync(join(r.home, 'work', 'qa-extra')).mode & 0o777).toBe(0o700);
-      // a once folder stays gated to its command: the guard does not treat it as writable
-      expect(r.guardCfg?.writeRoots).not.toContain(join(r.home, 'work', 'qa-extra'));
+      // gate-fixes-6: an opened once folder is writable for the guard too, for this shift (F1b)
+      expect(r.guardCfg?.writeRoots).toContain(join(r.home, 'work', 'qa-extra'));
       expect(r.guardCfg?.pathGrant?.roots).toContain(join(r.home, 'work'));
       expect(r.grantContext?.roots).toEqual([join(r.home, 'work')]);
     }, 60_000);

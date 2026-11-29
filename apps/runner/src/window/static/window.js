@@ -737,6 +737,20 @@
   }
 
   // ------------------------------------------------------------ confirm dialog
+  /**
+   * gate-fixes-6 (R4): the children of a confirm dialog, only the ones that exist. `Element.append(null)` renders the
+   * text "null", which showed "nullnull" in the ceiling dialog.
+   */
+  function dialogChildren(question, detail, extra, err, actions) {
+    return [
+      h('p', { class: 'q', text: question }),
+      detail ? h('pre', { class: 'detail', text: detail }) : null,
+      extra || null,
+      err,
+      actions,
+    ].filter(Boolean);
+  }
+
   function ask(question, detail, yes, onYes, extra) {
     const dlg = h('dialog', { class: 'dialog' });
     const close = () => {
@@ -758,15 +772,17 @@
       }
     });
     dlg.append(
-      h('p', { class: 'q', text: question }),
-      detail ? h('pre', { class: 'detail', text: detail }) : null,
-      extra || null,
-      err,
-      h(
-        'div',
-        { class: 'actions' },
-        yesBtn,
-        h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: close }),
+      ...dialogChildren(
+        question,
+        detail,
+        extra,
+        err,
+        h(
+          'div',
+          { class: 'actions' },
+          yesBtn,
+          h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: close }),
+        ),
       ),
     );
     dlg.addEventListener('cancel', () => {
@@ -880,6 +896,6 @@
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps };
+  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();

@@ -98,7 +98,9 @@ describe('own repository split off the read-only folders', () => {
       'builder',
     );
     const dw = settings.sandbox?.filesystem.denyWrite ?? [];
-    expect(dw).toContain(join(f.common, 'worktrees', 'Y'));
+    // gate-fixes-6 Rework 1: the other cards' admin dirs are fenced by Claude Code itself (gate-fixes-6-git-common-real),
+    // never listed: one removed during the session broke every Bash call
+    expect(dw).not.toContain(join(f.common, 'worktrees', 'Y'));
     expect(dw).toContain(join(f.common, 'hooks'));
     expect(dw).toContain(join(f.common, 'config'));
     expect(dw).not.toContain(join(f.common, 'worktrees', 'X'));
