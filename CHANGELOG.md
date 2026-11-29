@@ -4,6 +4,8 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-11-29
+
 Security hardening release (Guildwise 1.10.0). **Breaking for self-hosted installs:** read the entries marked BREAKING (self-hosted) under Changed before you upgrade. With the defaults nobody is locked out.
 
 ### Changed
