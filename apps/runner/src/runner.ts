@@ -274,7 +274,7 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
-import { daemonSocket } from './policy/docker-env.ts';
+import { daemonSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import {
   beyondCeiling,
   type GateDecision,
@@ -1089,14 +1089,7 @@ export class Runner {
           containerEgress: p.ceiling.containerEgress,
         };
       },
-      dockerUnavailable: () => {
-        const p = this.authority.policy();
-        if (!p.ceiling.docker)
-          return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
-        if (!daemonSocket(p, process.getuid?.() ?? null))
-          return 'no Docker daemon was found on this computer';
-        return null;
-      },
+      dockerUnavailable: () => this.dockerUnavailableReason(),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -2794,6 +2787,15 @@ export class Runner {
         // uat-runner-fixes-3: an empty repository (or a missing working branch) is told before any card is turned away
         repoState: (localPath, workingBranch) =>
           repoStartState(localPath, workingBranch, (url) => gitAuthFor(this.forgeEnv, url)),
+        // card 21: the runner asks its own daemon (policy socket), never a `docker` CLI (see pingDockerDaemon)
+        dockerDaemon: async () => {
+          const why = this.dockerUnavailableReason();
+          if (why) return { ok: false, cause: why };
+          const socket = daemonSocket(this.authority.policy(), process.getuid?.() ?? null);
+          return socket
+            ? pingDockerDaemon(socket)
+            : { ok: false, cause: 'no Docker daemon was found on this computer' };
+        },
       });
     } finally {
       // N3: pinned even after a throw; only the roots that verified at the start. S6: when an approved outside run was
@@ -3602,6 +3604,15 @@ export class Runner {
       ),
       detail: `asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
     });
+  }
+
+  /** Why DevOps has no Docker on this computer (the local ceiling, or no daemon for the policy), or null. */
+  private dockerUnavailableReason(): string | null {
+    const p = this.authority.policy();
+    if (!p.ceiling.docker)
+      return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
+    if (!daemonSocket(p, process.getuid?.() ?? null)) return 'no Docker daemon was found on this computer';
+    return null;
   }
 
   /**
