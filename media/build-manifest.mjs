@@ -2,6 +2,8 @@
 // Builds videos/manifest.json for the media image: slug -> files (with sha256 and size), captions, poster and duration.
 //   node build-manifest.mjs [videosDir]          writes <videosDir>/manifest.json
 //   node build-manifest.mjs [videosDir] --hash   prints the content hash only (what the image is labelled with)
+//   node build-manifest.mjs [mediaDir] --recipe-hash   prints the hash of the image recipe: every file under mediaDir
+//                                                      (default: this folder) except videos/, subfolders included
 // Deterministic: sorted, no timestamps. The content hash covers every file except manifest.json itself.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,9 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const hashOnly = args.includes('--hash');
-const dir = resolve(
-  args.find((a) => !a.startsWith('--')) ?? join(dirname(fileURLToPath(import.meta.url)), 'videos'),
-);
+const recipeOnly = args.includes('--recipe-hash');
+const here = dirname(fileURLToPath(import.meta.url));
+const dir = resolve(args.find((a) => !a.startsWith('--')) ?? (recipeOnly ? here : join(here, 'videos')));
 
 const TYPES = {
   webm: 'video/webm',
@@ -24,6 +26,23 @@ const TYPES = {
   webp: 'image/webp',
 };
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+
+// The recipe hash: "relative/path sha256" lines over every file in the tree, sorted, except the top-level videos/
+// folder and .DS_Store. Dotfiles such as .dockerignore count: they change what the image contains.
+if (recipeOnly) {
+  const lines = [];
+  const walk = (rel) => {
+    for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (path === 'videos' || e.name === '.DS_Store') continue;
+      if (e.isDirectory()) walk(path);
+      else if (e.isFile()) lines.push(`${path} ${sha(readFileSync(join(dir, path)))}\n`);
+    }
+  };
+  walk('');
+  process.stdout.write(`${sha(lines.sort().join(''))}\n`);
+  process.exit(0);
+}
 
 const names = readdirSync(dir)
   .filter((n) => n !== 'manifest.json' && !n.startsWith('.'))

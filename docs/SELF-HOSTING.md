@@ -366,7 +366,18 @@ curl https://guildwise.example.com/api/health
 
 Migrations run on boot. Downtime is usually a few seconds. Watch the logs with `docker compose -f docker-compose.prod.yml logs -f app`.
 
-- **Caddy image.** A release that changes the Caddy image tag is picked up with `docker compose -f docker-compose.prod.yml pull caddy` (or `up -d --pull always`).
+- **Caddy (the HTTPS proxy).** Since 1.10.1 the proxy is built from `media/` (Caddy with pinned, patched dependencies), not pulled, so `docker compose pull caddy` no longer updates it. The `up -d --build` above rebuilds it with the app. To rebuild only the proxy, and to pick up new Alpine security fixes, run:
+  ```bash
+  docker compose -f docker-compose.prod.yml build --no-cache caddy
+  docker compose -f docker-compose.prod.yml up -d caddy
+  ```
+  Certificates stay in the `caddy_data` volume. The image is tagged `aom-proxy:latest` (set `AOM_PROXY_IMAGE` to change it).
+- **A customised `deploy/Caddyfile`.** The proxy now contains only the Caddy modules the shipped `deploy/Caddyfile` uses: reverse proxy, headers, encode (gzip, zstd), request body limits, automatic HTTPS (ACME and the internal CA), certificate file storage and log filters. If you added a directive outside that set (for example `file_server`, `basic_auth`, `php_fastcgi`, `templates` or a plugin), the proxy stops with `unrecognized directive` and your site goes down. Check your Caddyfile against the new proxy before you restart it:
+  ```bash
+  docker compose -f docker-compose.prod.yml build caddy
+  docker compose -f docker-compose.prod.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+  ```
+  `Valid configuration` means it is safe to run `up -d`. On an error, move that part out of the Caddyfile first; `--no-deps` keeps the app and database untouched during the check.
 - **Keep runners in step.** When a release changes the runner, update the workstations too. Runners with auto-update on take the runner release your server ships by themselves; a re-run of the installer also upgrades them. With **Only signed runners** on, a runner from before 1.10.0 cannot update itself and must be reinstalled (section 13).
 - **Build from a release tag.** The image build verifies the official signed runner release of the version it builds (`RUNNER_RELEASE=official`). Build a release tag (`git checkout v1.10.0`). To build an unreleased commit, set `RUNNER_RELEASE=dev` (unsigned; fine while Only signed runners is off) or sign your own (`own-key`, section 13).
 - **Data migrations.** Some releases include data migrations. They are idempotent, and they run on boot unless `AOM_DATA_MIGRATIONS=false`. Some have a `--dry-run` preview, for example `node dist/orgs-migrate.mjs --dry-run`, run with `docker compose ... exec app`.

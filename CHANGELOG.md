@@ -4,6 +4,18 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Security
+
+- The help-video image (`aom-media`) and the HTTPS proxy of the self-hosted stack (the `caddy` service in `docker-compose.prod.yml`, the default, internet-facing front proxy with automatic HTTPS) have no fixable Trivy findings any more. Both run Caddy v2.11.9 built from one committed Go module (`media/caddy/`) with Go 1.27.4, `golang.org/x/net` 0.63.0, `golang.org/x/crypto` 0.59.0 and OpenTelemetry 1.47, on a digest-pinned `caddy:2.11.9-alpine` base that runs `apk upgrade` (OpenSSL 3.5.9-r1, zlib 1.4). The proxy has only the modules `deploy/Caddyfile` uses (reverse proxy, headers, encode, request body limits, automatic HTTPS with ACME and the internal CA, log filters); the help-video server keeps the standard modules. Same Caddyfiles and behaviour. One known issue remains; see Known issues.
+- Operator note: the proxy is now built, not pulled. `docker compose -f docker-compose.prod.yml up -d --build` builds it as `aom-proxy:latest` (`AOM_PROXY_IMAGE` to rename) from `media/`; `docker compose pull caddy` no longer updates it. Certificates stay in the `caddy_data` volume. **If you customised `deploy/Caddyfile`**, check it before you restart: the proxy has only the modules the shipped Caddyfile uses, and any other directive (for example `file_server`, `basic_auth`, `templates` or a plugin) stops it from starting. Run `docker compose -f docker-compose.prod.yml build caddy`, then `docker compose -f docker-compose.prod.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`; it must print `Valid configuration` (docs/SELF-HOSTING.md, upgrading).
+- Operator note: `scripts/media-changed.sh` now also compares a recipe label (`org.guildwise.media-recipe`, the hash of every file in `media/` except `videos/`), so the next deploy rebuilds the media image once although no video changed. `scripts/media-build.sh` reruns the `apk upgrade` layer on every build. A `docker compose build media` without `MEDIA_RECIPE` set always counts as changed.
+
+#### Known issues
+
+- Both images still have three `go-jose/v3` v3.0.5 findings with no fix released (CVE-2026-116587 HIGH, CVE-2026-116585 and CVE-2026-116586 MEDIUM, all denial of service). The library comes in through Caddy's internal CA (`caddypki`, via smallstep), not through Caddy's ACME client.
+  - Help-video image: not configured. `caddy adapt` of `media/Caddyfile` gives only the `http` app on `:80`, with automatic HTTPS and the admin API disabled, and no `tls` or `pki` app.
+  - Proxy: the internal CA is loaded (it issues the certificates for `localhost` and `tls internal`). Whether outside input can reach the vulnerable go-jose code there has not been established. These findings are an open exception until go-jose publishes a fix. The hosted Guildwise production runs behind nginx, not this proxy.
+
 ## [1.10.0] - 2026-11-29
 
 Security hardening release (Guildwise 1.10.0). **Breaking for self-hosted installs:** read the entries marked BREAKING (self-hosted) under Changed before you upgrade. With the defaults nobody is locked out.
