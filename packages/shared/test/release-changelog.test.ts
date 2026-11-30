@@ -160,19 +160,10 @@ describe('releaseChangelog', () => {
     );
   });
 
-  it('splits the real CHANGELOG.md head and releases it with the runner already set', () => {
-    // Reopen the newest release as Unreleased, so the test reads a real head (with its runner line) whatever the state of
-    // the file: right after a release the real Unreleased section is empty, between releases it has entries without one.
-    const raw = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
-    // A release being prepared has a heading without a date; leave it out, the test needs the dated releases.
-    const file = raw
-      .replace(/## \[\d+\.\d+\.\d+\]\n[\s\S]*?(?=## \[)/, '')
-      // entries waiting under Unreleased (between releases) are not part of the released head this test reads
-      .replace(/## \[Unreleased\]\n[\s\S]*?(?=## \[\d)/, '## [Unreleased]\n\n');
-    const real = file.replace(
-      /## \[Unreleased\]\n[\s\S]*?## \[\d+\.\d+\.\d+\] - (?:\d{4}-\d{2}-\d{2}|Unreleased)\n/,
-      '## [Unreleased]\n',
-    );
+  it('splits a real CHANGELOG.md head and releases it with the runner already set', () => {
+    // A frozen, reopened head (Unreleased with its runner line, then the previous release) rather than the live file: a
+    // release that moves the real Unreleased section must never break this test.
+    const real = readFileSync(new URL('./fixtures/changelog-head.md', import.meta.url), 'utf8');
     const split = splitUnreleased(real);
     expect(split).not.toBeNull();
     expect(split?.intro.startsWith('Runner 0.1.')).toBe(true);

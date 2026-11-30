@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type BundleEntry, bundleHash, type RecipeInspectResult } from '@aom/shared';
+import {
+  type BundleEntry,
+  bundleHash,
+  DEPLOY_COMMIT_PROBE_CAPABILITY,
+  type RecipeInspectResult,
+} from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Browser } from './helpers/browser.ts';
 import { act, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
@@ -13,7 +18,9 @@ import { ok, until } from './helpers/world.ts';
  * the scripting and the trial run to DevOps; DevOps saves the files into the project vault and trials them; only the Owner's
  * button approves. A trial is allowed only for a recipe request the CEO filed from the Owner's own turn.
  */
-const FULL_POWER = ['ceo:1', 'ceo-full-power:1', 'delivery:1'];
+// the beforeAll UPDATE replaces the capabilities the runner announced: keep the commit probe, or a trial is refused
+// commit_unresolved (the probe calls this runner outdated)
+const FULL_POWER = ['ceo:1', 'ceo-full-power:1', 'delivery:1', DEPLOY_COMMIT_PROBE_CAPABILITY];
 let d: DeliveryWorld;
 let r: FakeRunner;
 let b: Browser;
@@ -187,7 +194,10 @@ describe('the recipe request', () => {
   it('a trial runs the unapproved recipe on a non-production environment; production only gets a dry run', async () => {
     const local = await rpc(shiftId, 'deploy.trial', { env: 'local' });
     expect(local.ok, JSON.stringify(local)).toBe(true);
-    expect(local.result.runs[0]).toMatchObject({ status: 'queued', target: 'p5-local' });
+    expect(local.result.runs[0], JSON.stringify(local)).toMatchObject({
+      status: 'queued',
+      target: 'p5-local',
+    });
     await until(async () => execs().length === 1, 4000, 'trial exec');
     const { hash } = inspected();
     expect(execs()[0]!.payload).toMatchObject({ env: 'local', trial: true, dryRun: false, hash });

@@ -122,12 +122,13 @@ describe('install guide (docs/SELF-HOSTING.md): settings, signing and reinstall 
 describe('CHANGELOG and What’s New for 1.10.0 (R29)', () => {
   const changelog = read('CHANGELOG.md');
 
-  it('[Unreleased] marks the self-hosted breaking changes (BREAKING entries under Changed) with the exact changes', () => {
-    const unreleased = section(changelog, /^## \[Unreleased\]/i);
+  it('[1.10.0] marks the self-hosted breaking changes (BREAKING entries under Changed) with the exact changes', () => {
+    // the release moved the entries from [Unreleased] to [1.10.0]; this reads the released section
+    const released = section(changelog, /^## \[1\.10\.0\]/);
     // The intro says it, and the entries sit under a heading the release scanners know (an unknown heading would be read
     // as intro text on the public release page).
-    expect(unreleased).toMatch(/Breaking for self-hosted installs/);
-    const changed = section(unreleased, /^### Changed$/);
+    expect(released).toMatch(/Breaking for self-hosted installs/);
+    const changed = section(released, /^### Changed$/);
     const breaking = changed
       .split(/\n(?=- )/)
       .filter((e) => e.startsWith('- **BREAKING (self-hosted)'))
@@ -145,7 +146,8 @@ describe('CHANGELOG and What’s New for 1.10.0 (R29)', () => {
     ])
       expect(breaking).toContain(item);
     expect(breaking).toMatch(/to opt in/i);
-    const parsed = parseUnreleased(changelog);
+    // the release-page parser reads an [Unreleased] block: give it this section under that heading
+    const parsed = parseUnreleased(released.replace(/^## \[1\.10\.0\][^\n]*/, '## [Unreleased]'));
     expect(parsed?.breaking ?? 0).toBeGreaterThanOrEqual(5);
     // nothing of the entries leaks into the intro the release page shows
     expect(parsed?.intro).not.toContain('runners keep working');

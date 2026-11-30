@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
@@ -366,6 +366,11 @@ export interface RunnerOptions {
   toolchainsRoot?: string;
   /** Test hook: how often an open trust step's folder is checked again (default 60 s). */
   treeRecheckMs?: number;
+  /**
+   * Test hook: the Homebrew bin folders DevOps installs look for the package manager in last (default `BREW_BIN_DIRS`);
+   * a test passes `[]` so a package manager the host has in /usr/local/bin is not found.
+   */
+  packageManagerBrewDirs?: readonly string[];
   /** easy-runner-setup: the approvals page of this process (its port, or why it did not start). */
   windowState?: () => { port?: number; error?: string } | undefined;
   config: RunnerConfig;
@@ -1165,6 +1170,7 @@ export class Runner {
           toolchainDirs: this.toolchains.resolve().pathDirs,
           // e2e-found-fixes B2: the agents' PATH pin check, read when the tool is looked up
           toolGate: () => this.toolGate(),
+          ...(opts.packageManagerBrewDirs ? { brewDirs: opts.packageManagerBrewDirs } : {}),
           log: (l) => process.stderr.write(`[devops] ${r.shiftId.slice(0, 8)} ${l}\n`),
         }),
       git: this.agentGit,

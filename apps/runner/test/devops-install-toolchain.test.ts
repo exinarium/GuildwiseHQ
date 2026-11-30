@@ -47,7 +47,21 @@ describe('findPackageManager', () => {
       real: n.npmCli,
       nodeExec: realpathSync(join(n.bin, 'node')),
     });
-    expect(findPackageManager('npm', { toolchainDirs: [], realHome: tmp(), path: tmp() })).toBeNull();
+    // brewDirs [] : a host npm in a Homebrew folder (/usr/local/bin on the GitHub runner) is not what this test is about
+    expect(
+      findPackageManager('npm', { toolchainDirs: [], realHome: tmp(), path: tmp(), brewDirs: [] }),
+    ).toBeNull();
+  });
+
+  it('searches the given Homebrew folders last, and none when given an empty list', () => {
+    const brew = realpathSync(tmp('aom-brew-'));
+    writeFileSync(join(brew, 'npm'), '#!/bin/sh\n', { mode: 0o755 });
+    const o = { toolchainDirs: [], realHome: tmp(), path: tmp() };
+    expect(findPackageManager('npm', { ...o, brewDirs: [brew] })).toEqual({
+      toolPath: join(brew, 'npm'),
+      real: join(brew, 'npm'),
+    });
+    expect(findPackageManager('npm', { ...o, brewDirs: [] })).toBeNull();
   });
 });
 
@@ -85,6 +99,8 @@ describe('e2e-found-fixes B2: `aom devops install` applies the agents’ PATH pi
       realHome: tmp(),
       path: o.path ?? '/nonexistent',
       gate: () => o.gate,
+      // never the host's own npm in a Homebrew folder (/usr/local/bin on the GitHub runner)
+      brewDirs: [],
     });
 
   it('a tool in a toolchain that waits for the owner is not used, on PATH or in the toolchain list; the answer names the approve step', () => {
@@ -208,6 +224,7 @@ describe.skipIf(!bwrapOk)('e2e-found-fixes S1: the pin check is read when the to
       tmpRoot: tmp(),
       parentEnv: { PATH: '/nonexistent' },
       toolchainDirs: [n.bin],
+      brewDirs: [],
       toolGate: () => {
         gateReads++;
         return { waiting, treeOk: () => true, guardedRootOf: () => null };
@@ -326,7 +343,8 @@ describe.skipIf(!bwrapOk)('a builder gets npm through DevOps once DevOps registe
       },
     };
     process.env.PATH = '/usr/bin:/bin';
-    h = await startHarness({}, { executor });
+    // no Homebrew folder either: the GitHub runner has its own npm in /usr/local/bin
+    h = await startHarness({}, { executor, packageManagerBrewDirs: [] });
     // nothing is pinned on this computer: the entry DevOps registers waits for `guildwise-runner toolchain approve`
     h.runner.toolchains.pinned = () => false;
     const added = h.runner.toolchains.add({ name: 'node-26', bin: [n.bin] });

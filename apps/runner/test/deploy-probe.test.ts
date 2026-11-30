@@ -295,7 +295,8 @@ case "$1 $2" in
   *) ;;
 esac`,
     });
-    const r = await runDeployProbe(payload(), { env: fake.env, home: root });
+    // hintRoots: only this temp folder, never the compose files of the host's own /opt and /srv
+    const r = await runDeployProbe(payload(), { env: fake.env, home: root, hintRoots: [root] });
     expect(r.ok && r.report.composeFiles.map((c) => c.unreadable)).toEqual([
       expect.any(String),
       'the file is too big to read',
@@ -514,9 +515,16 @@ esac`,
     expect(rep.backups).toEqual([expect.objectContaining({ dir: join(app, 'backups'), count: 1 })]);
     expect(rep.composeFiles[0]?.project).toBe('guildwise');
     expect(rep.composeFiles[0]?.services.map((s) => s.name)).toEqual(['postgres', 'app']);
-    expect(rep.proxies).toEqual([
-      expect.objectContaining({ kind: 'caddy', via: 'container', name: 'caddy', sites: ['hq.example.com'] }),
-    ]);
+    // the fake ssh runs the script on this computer, which also reads this computer's own Caddyfiles: only the
+    // server's site is asserted, not that nothing else is there
+    expect(rep.proxies).toContainEqual(
+      expect.objectContaining({
+        kind: 'caddy',
+        via: 'container',
+        name: 'caddy',
+        sites: expect.arrayContaining(['hq.example.com']),
+      }),
+    );
     // the public address is asked from this computer, status only
     expect(rep.urls).toEqual([{ url: 'https://hq.example.com/ready', status: 200 }]);
     expect(asked).toEqual(['https://hq.example.com/ready']);

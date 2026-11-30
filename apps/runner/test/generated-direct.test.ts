@@ -33,8 +33,11 @@ const COMMIT = 'ccc882384f960d462ce4b64798c78dd2b53f6025';
 const SHORT = COMMIT.slice(0, 12);
 const OLD = 'a'.repeat(12);
 const here = dirname(fileURLToPath(import.meta.url));
-// the setup script copies a sqlite database with sqlite3 .backup; the tests that build one need the tool
-const hasSqlite = spawnSync('sqlite3', ['--version']).status === 0;
+// the setup script copies a sqlite database with sqlite3 .backup; the tests that build one need the tool where the
+// script looks for it: its own PATH (`/usr/bin:/bin` after the fake tools), not the PATH of this test process
+const SQLITE_SKIP = "sqlite3 not in /usr/bin or /bin (the script's PATH)";
+const hasSqlite =
+  spawnSync('sqlite3', ['--version'], { env: { ...process.env, PATH: '/usr/bin:/bin' } }).status === 0;
 
 interface World {
   root: string;
@@ -474,25 +477,23 @@ describe('review fixes: the lock, shared data, adopting a folder, restarts', () 
     expect(restarts(w)).toEqual([]);
   });
 
-  it.skipIf(!hasSqlite)(
-    'M2a: marked as shared, the same folder goes ahead (the database through sqlite3 .backup)',
-    () => {
-      const w = world();
-      const dir = plainWith(w);
-      mkdirSync(join(dir, 'uploads'));
-      writeFileSync(join(dir, 'uploads', 'a.png'), 'x');
-      writeFileSync(join(dir, '.env'), 'A=1\n');
-      const over = { currentLink: dir, adoptFolder: true, shared: ['.env'], database: undefined };
-      spawnSync('sqlite3', [join(dir, 'shop.sqlite'), 'create table t(a); insert into t values (1),(2);']);
-      const ok = run(w, script(w, { ...over, shared: ['.env', 'uploads', 'shop.sqlite'] }));
-      expect(ok.code, ok.out).toBe(0);
-      expect(readFileSync(join(w.app, 'shared', 'uploads', 'a.png'), 'utf8')).toBe('x');
-      const n = spawnSync('sqlite3', [join(w.app, 'shared', 'shop.sqlite'), 'select count(*) from t;'], {
-        encoding: 'utf8',
-      });
-      expect(n.stdout.trim()).toBe('2');
-    },
-  );
+  it('M2a: marked as shared, the same folder goes ahead (the database through sqlite3 .backup)', (ctx) => {
+    ctx.skip(!hasSqlite, SQLITE_SKIP);
+    const w = world();
+    const dir = plainWith(w);
+    mkdirSync(join(dir, 'uploads'));
+    writeFileSync(join(dir, 'uploads', 'a.png'), 'x');
+    writeFileSync(join(dir, '.env'), 'A=1\n');
+    const over = { currentLink: dir, adoptFolder: true, shared: ['.env'], database: undefined };
+    spawnSync('sqlite3', [join(dir, 'shop.sqlite'), 'create table t(a); insert into t values (1),(2);']);
+    const ok = run(w, script(w, { ...over, shared: ['.env', 'uploads', 'shop.sqlite'] }));
+    expect(ok.code, ok.out).toBe(0);
+    expect(readFileSync(join(w.app, 'shared', 'uploads', 'a.png'), 'utf8')).toBe('x');
+    const n = spawnSync('sqlite3', [join(w.app, 'shared', 'shop.sqlite'), 'select count(*) from t;'], {
+      encoding: 'utf8',
+    });
+    expect(n.stdout.trim()).toBe('2');
+  });
 
   it('M2b: shared files are copied at the switch (from what runs then), not when the files are prepared', () => {
     const w = world();
@@ -513,7 +514,8 @@ describe('review fixes: the lock, shared data, adopting a folder, restarts', () 
     expect(lstatSync(join(w.app, 'releases', SHORT, 'late.txt')).isSymbolicLink()).toBe(true);
   });
 
-  it.skipIf(!hasSqlite)('M2b: a sqlite database is copied with sqlite3 .backup (consistent)', () => {
+  it('M2b: a sqlite database is copied with sqlite3 .backup (consistent)', (ctx) => {
+    ctx.skip(!hasSqlite, SQLITE_SKIP);
     const w = world();
     const old = running(w);
     spawnSync('sqlite3', [join(old, 'app.db'), 'create table t(a); insert into t values (1),(2),(3);']);

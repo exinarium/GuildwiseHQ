@@ -307,7 +307,9 @@ validate_flags() {
     bad_flag "--from-file is a folder holding manifest.json, manifest.json.minisig and the runner .tgz (no manifest.json in ${OPT_FROM_FILE})."
   fi
   if [ -n "${OPT_CA_FILE}" ]; then
-    [ -f "${OPT_CA_FILE}" ] && [ -r "${OPT_CA_FILE}" ] || bad_flag "--ca-file is a readable PEM certificate file (cannot read ${OPT_CA_FILE})."
+    if [ ! -f "${OPT_CA_FILE}" ] || [ ! -r "${OPT_CA_FILE}" ]; then
+      bad_flag "--ca-file is a readable PEM certificate file (cannot read ${OPT_CA_FILE})."
+    fi
     grep -q -- '-----BEGIN CERTIFICATE-----' "${OPT_CA_FILE}" || bad_flag "--ca-file holds no PEM certificate (-----BEGIN CERTIFICATE-----): ${OPT_CA_FILE}."
   fi
   if [ -n "${OPT_INSTANCE}" ]; then

@@ -249,6 +249,13 @@ describe('script quality', () => {
     expect(r.status).toBe(0);
   });
 
+  // SC2015 (reported by shellcheck 0.9.0 on GitHub's ubuntu-24.04, not by newer ones): `[ A ] && [ B ] || C` is not
+  // if-then-else; only `|| return` and `|| exit`, which shellcheck accepts, may end that form
+  it('no `[ A ] && [ B ] || C` line other than with return or exit (SC2015)', () => {
+    for (const [name, text] of Object.entries(files))
+      expect(text, name).not.toMatch(/^\s*\[.*\] && \[.*\] \|\| (?!return\b|exit\b)/m);
+  });
+
   it('every installer ends by calling main as its last line (safe for curl | bash)', () => {
     for (const text of Object.values(files)) expect(text.trimEnd().split('\n').pop()).toBe('main "$@"');
   });
