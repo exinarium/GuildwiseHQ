@@ -2,7 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { CARD_BRANCH_PREFIXES, type DevopsAuditEntry, normalizeRemoteUrl } from '@aom/shared';
+import {
+  CARD_BRANCH_PREFIXES,
+  type DevopsAuditEntry,
+  isSafeGitRef,
+  normalizeRemoteUrl,
+  SWITCH_PLACES,
+} from '@aom/shared';
 import { redactSecrets } from '../redact.ts';
 import { HOME_SECRET_ENTRIES } from './home-secrets.ts';
 
@@ -557,8 +563,10 @@ function switchRefusal(
     c.cfg.kind === 'chat'
       ? `In a chat, tell the owner the exact command (\`${normWs(seg.raw)}\`): they file it as a DevOps request to allow it once, or turn the switch on to always allow it.`
       : `Ask with \`aom devops-approval --switch ${sw.word} --command "${cmd}" --action "<what>" --reason "<why>"\`; the owner allows it once or always.`;
+  // card 22: the paths switch is on the website, named where it lives
+  const place = rule === 'paths' ? ` The switch is in ${SWITCH_PLACES.paths}.` : '';
   return {
-    ...refuse(rule, `${what}: ${sw.label} on this computer. ${ask}`),
+    ...refuse(rule, `${what}: ${sw.label} on this computer.${place} ${ask}`),
     ...(target ? { target } : {}),
     ...(target && targetIsDir ? { targetIsDir: true } : {}),
   };
@@ -658,8 +666,92 @@ function writable(abs: string, c: Ctx): boolean {
   return roots.some((r) => abs === resolve(r) || inside(abs, resolve(r)));
 }
 
+/**
+ * card 22 (22-2): a `git clone` in one segment, judged on the words as written (`seg.words`, assignments and wrappers
+ * included). `exact`: the one shape that names a new folder and may get that folder opened for writing (a per-repo grant):
+ *
+ *   `git clone [-q|--quiet] [--depth <digits>] [-b|--branch <safe ref>] [--single-branch] [--filter=blob:none] [--] <url> <dir>`
+ *
+ * with nothing before `git` (no `GIT_*=` assignment, no wrapper), no global option before `clone` (no `-C`, no `-c`),
+ * a `https://`, `ssh://` or scp-form url, and an explicit `<dir>`. Any other clone (`-c`, `--config`, `--template`,
+ * `--separate-git-dir`, `--reference`, `--shared`, `-u`, `--bare`, `--mirror`, `--recurse-submodules`, ...) is `exact:
+ * false`: it can write `.git` content the guard cannot see, so it never gets a folder. Null: not a `git clone`.
+ */
+export function gitCloneShape(segWords: readonly string[]): { exact: boolean; dir: string | null } | null {
+  const words = [...segWords];
+  let i = 0;
+  while (i < words.length && isAssign(words[i] as string)) i++;
+  const assigned = i > 0;
+  // through wrappers (`env`, `timeout 60`, `nice -n 5`, ...): such a clone is never the exact shape
+  let wrapped = false;
+  let n = 0;
+  while (i < words.length && WRAPPERS.has(baseName(words[i] as string)) && n++ < 6) {
+    wrapped = true;
+    i++;
+    while (
+      i < words.length &&
+      (/^-/.test(words[i] as string) || isAssign(words[i] as string) || /^\d/.test(words[i] as string))
+    )
+      i++;
+  }
+  if (baseName(words[i] ?? '') !== 'git') return null;
+  let j = i + 1;
+  let globals = false;
+  while (j < words.length && (words[j] as string).startsWith('-')) {
+    globals = true;
+    const w = words[j] as string;
+    j += /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/.test(w) ? 2 : 1;
+  }
+  if (words[j] !== 'clone') return null;
+  const rest = words.slice(j + 1);
+  const inexact = { exact: false, dir: null };
+  if (assigned || wrapped || globals) return inexact;
+  // options only before the url (or before `--`); then exactly `<url> <dir>` and nothing after them
+  let k = 0;
+  while (k < rest.length) {
+    const w = rest[k] as string;
+    if (w === '--') {
+      k++;
+      break;
+    }
+    if (!w.startsWith('-')) break;
+    if (w === '-q' || w === '--quiet' || w === '--single-branch' || w === '--filter=blob:none') k++;
+    else if (w === '--depth') {
+      if (!/^\d{1,9}$/.test(rest[k + 1] ?? '')) return inexact;
+      k += 2;
+    } else if (/^--depth=\d{1,9}$/.test(w)) k++;
+    else if (w === '-b' || w === '--branch') {
+      const b = rest[k + 1] ?? '';
+      if (b.startsWith('-') || !isSafeGitRef(b)) return inexact;
+      k += 2;
+    } else return inexact;
+  }
+  const positional = rest.slice(k);
+  if (positional.length !== 2) return inexact;
+  const [url, dir] = positional as [string, string];
+  const urlOk =
+    !url.startsWith('-') &&
+    (/^https:\/\/[^\s/]+\/\S+$/i.test(url) ||
+      /^ssh:\/\/[^\s/]+\/\S+$/i.test(url) ||
+      /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s/:-][^\s]*$/.test(url));
+  if (!urlOk || dir.startsWith('-') || dir === '') return inexact;
+  return { exact: true, dir };
+}
+
+/** card 22 (22-2): the refusal of every `git clone` that cannot get a folder. */
+function cloneDenied(abs: string | null, pg: GuardConfig['pathGrant'] | undefined): GuardVerdict {
+  return refuse(
+    'path_denied',
+    `\`git clone\`${abs ? ` into ${abs}` : ''}: only \`git clone [--depth N] [-b name] <url> /full/path/<new folder>\` can get a folder (one new folder per repository; no other clone option, no \`-C\`/\`-c\` before \`clone\`, no \`GIT_*=\` in front). Run it in exactly that shape. Do not ask with \`aom devops-approval\` for another shape (no approval opens it).${grantedNote(pg, false)}`,
+  );
+}
+
 function pathsVerdict(cmd: string, words: string[], c: Ctx, seg: Segment): GuardVerdict | null {
-  const isDir = cmd === 'mkdir';
+  const clone = gitCloneShape(seg.words);
+  // card 22 (pre-review 1): any clone that is not the exact allowlisted shape, in full, is refused; its target is never
+  // guessed from the words (an option value after the folder would pass for it)
+  if (clone && !clone.exact) return cloneDenied(null, c.cfg.pathGrant);
+  const isDir = cmd === 'mkdir' || !!clone?.exact;
   for (const t of segmentWriteTargets(cmd, words, seg)) {
     const pg = c.cfg.pathGrant;
     // gate-fixes-5 (B1): FIRST, whatever else holds: in the box `~` is the private box home, never the real one the guard
@@ -708,7 +800,13 @@ function segmentWriteTargets(cmd: string, words: string[], seg: Segment): string
   else if (WRITE_ALL.has(cmd)) targets.push(...args);
   else if (cmd === 'sed' && words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place')))
     targets.push(...args.slice(1));
-  else if (cmd === 'dd') for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
+  else if (cmd === 'dd') {
+    for (const w of words) if (w.startsWith('of=')) targets.push(w.slice(3));
+  } else if (cmd === 'git') {
+    // card 22: the exact clone shape writes (creates) the folder it names
+    const clone = gitCloneShape(seg.words);
+    if (clone?.exact && clone.dir) targets.push(clone.dir);
+  }
   return targets;
 }
 
@@ -773,7 +871,9 @@ export function writeTargetsOf(
         (['cp', 'mv', 'install', 'ln'].includes(cmd) && has(/^(-t|--target-directory)/)) ||
         (/^(python[0-9.]*|node|perl|ruby|php)$/.test(cmd) && has(/^-[a-zA-Z]*[ce]$/)) ||
         (SHELLS.has(cmd) && has(/^-[a-z]*c[a-z]*$/)) ||
-        cmd === 'eval'
+        cmd === 'eval' ||
+        // card 22: a clone in any other shape can write `.git` content where the guard cannot see
+        gitCloneShape(seg.words)?.exact === false
       )
         opaque = true;
       for (const t of segmentWriteTargets(cmd, words, seg)) {
@@ -850,7 +950,7 @@ function pathGrantVerdict(
     return {
       ...refuse(
         'path_beyond_limit',
-        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (The most DevOps may get), then the request can run again.${note}`,
+        `Writing ${abs}: ${g} is not inside a folder this computer lets DevOps write in. ${NO_ASK}; the owner adds it on that computer (${SWITCH_PLACES.ceiling}), then the request can run again.${note}`,
       ),
       target: abs,
       ...(isDir ? { targetIsDir: true } : {}),

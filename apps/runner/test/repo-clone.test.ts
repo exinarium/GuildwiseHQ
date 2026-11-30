@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { scanRepos } from '../src/git/repo-scan.ts';
 import { dirNameFromUrl, RepoCloner } from '../src/repo/clone.ts';
 import { realExecutor } from '../src/toolchain/exec.ts';
-import { cleanupTmp, makeRepo, tmp } from './helpers.ts';
+import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -181,5 +181,71 @@ describe('repo.clone', () => {
     expect(a).toEqual(b);
     expect(a.ok).toBe(true);
     expect(readdirSync(root)).toEqual(['origin']);
+  });
+});
+
+describe('repo.clone fills the submodules of the new clone (card 22)', () => {
+  /** D ("cloud") holds X ("core") as a submodule at `core`; `.gitmodules` names `url` (default: X's origin). */
+  function cloudWithCore(url?: string) {
+    const x = makeRepo();
+    const d = makeRepo();
+    sh(d.clone, 'git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', x.origin, 'core']);
+    if (url) sh(d.clone, 'git', ['config', '--file', '.gitmodules', 'submodule.core.url', url]);
+    sh(d.clone, 'git', ['add', '-A']);
+    sh(d.clone, 'git', ['commit', '-m', 'add core']);
+    sh(d.clone, 'git', ['push', 'origin', 'main']);
+    return { x, d, pinned: sh(d.clone, 'git', ['rev-parse', 'HEAD:core']) };
+  }
+
+  it('clones cloud with core: the submodule is filled at its pin from the registered local clone', async () => {
+    const { x, d, pinned } = cloudWithCore();
+    const root = tmp('aom-clone-root-');
+    const cloner = new RepoCloner({
+      repoRoots: () => [root],
+      exec: realExecutor,
+      findExisting: async (n) => (n === x.remoteNormalized ? { localPath: x.clone } : undefined),
+      creator: { run: async () => ({ ok: false }) },
+    });
+    const r = await cloner.run(payload(d.origin));
+    expect(r).toMatchObject({ ok: true, state: 'cloned' });
+    expect(r.detail).toContain('submodules filled: core');
+    const local = r.localPath as string;
+    expect(sh(join(local, 'core'), 'git', ['rev-parse', 'HEAD'])).toBe(pinned);
+    expect(existsSync(join(local, 'core', 'README.md'))).toBe(true);
+    expect(sh(local, 'git', ['status', '--porcelain'])).toBe('');
+  });
+
+  it('a submodule that cannot be filled keeps the clone "cloned" and says why in detail', async () => {
+    const { d } = cloudWithCore('/nonexistent/core.git');
+    const root = tmp('aom-clone-root-');
+    const cloner = new RepoCloner({
+      repoRoots: () => [root],
+      exec: realExecutor,
+      findExisting: async () => undefined,
+      creator: { run: async () => ({ ok: false }) },
+    });
+    const r = await cloner.run(payload(d.origin));
+    expect(r).toMatchObject({ ok: true, state: 'cloned' });
+    expect(r.detail).toContain('Some submodules were not filled: core');
+  });
+
+  it('passes the clone credentials and the https retry, filling only uninitialised submodules', async () => {
+    const { d } = cloudWithCore();
+    const root = tmp('aom-clone-root-');
+    const calls: { deps: object; opts: object }[] = [];
+    const cloner = new RepoCloner({
+      repoRoots: () => [root],
+      exec: realExecutor,
+      findExisting: async () => undefined,
+      creator: { run: async () => ({ ok: false }) },
+      fillSubmodules: async (_wt, deps, opts) => {
+        calls.push({ deps, opts: opts ?? {} });
+        return [];
+      },
+    });
+    await cloner.run(payload(d.origin));
+    expect(calls).toHaveLength(1);
+    expect(Object.keys(calls[0]?.deps ?? {}).sort()).toEqual(['auth', 'findRepo', 'httpsRetry']);
+    expect(calls[0]?.opts).toMatchObject({ onlyUninitialised: true, skipLfsSmudge: true });
   });
 });

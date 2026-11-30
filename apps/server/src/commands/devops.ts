@@ -27,6 +27,7 @@ import {
   type RunnerToServerOf,
   randomAvatarSeed,
   streamId,
+  WRITE_PLACES_NOTE,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -1077,8 +1078,7 @@ export async function applyDevopsReport(
     if (!data.data.blockedBy && repeatsApprovedCommands(req.approval, data.data.commands))
       return {
         accepted: false,
-        error:
-          'already approved: run it; if it failed, report the error (an approval cannot change why it failed)',
+        error: `already approved: run it; if it failed, report the error (an approval cannot change why it failed). ${WRITE_PLACES_NOTE}`,
       };
     // A merge-conflict resolution in the card's own worktree of a project that does not require approval for merges.
     if (req.card_id && isCardMergeConflictApproval(data.data)) {

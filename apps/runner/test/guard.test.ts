@@ -48,6 +48,8 @@ async function setup(roleKey: string) {
       startSha,
       branchesAtStart,
       e2eGlobs: ['e2e/**'],
+      // as the supervisor passes it (card 9: an unprotected `main` would be judged by provenance like any other branch)
+      protectedBranches: ['main'],
     });
   return { repo, path, guard };
 }
@@ -107,6 +109,67 @@ describe('guard', () => {
     sh(repo.clone, 'git', ['add', '-A']);
     sh(repo.clone, 'git', ['commit', '-m', 'on main']);
     expect((await guard()).map((v) => v.rule)).toContain('commits_on_other_branch');
+  });
+
+  it("card 9: a person's commit on a non-card branch in the main clone passes with a WARN", async () => {
+    const repo = makeRepo();
+    const path = join(tmp(), 'wt');
+    sh(repo.clone, 'git', ['branch', 'feature/x', 'main']);
+    const w = await ensureWorktree({
+      repoPath: repo.clone,
+      roots: ['/'],
+      spec: {
+        mode: 'create',
+        repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+        remoteUrlNormalized: 'x',
+        baseBranch: 'main',
+        branchName: 'aom/toy-1-x',
+      },
+      defaultPath: path,
+    });
+    const branchesAtStart = await snapshotBranches(path);
+    const startedAtMs = Date.now();
+    const warns: string[] = [];
+    const guard = () =>
+      runGuard({
+        worktree: path,
+        roleKey: 'builder',
+        permissions: role('builder').permissions,
+        branchName: 'aom/toy-1-x',
+        startSha: w.headSha,
+        branchesAtStart,
+        e2eGlobs: ['e2e/**'],
+        cardRef: 'TOY-1',
+        projectKey: 'TOY',
+        startedAtMs,
+        onWarn: (m) => warns.push(m),
+      });
+    // the person checks out feature/x in their own clone and commits there while the shift runs
+    sh(repo.clone, 'git', ['checkout', 'feature/x']);
+    writeFileSync(join(repo.clone, 'hand.txt'), 'h');
+    sh(repo.clone, 'git', ['add', '-A']);
+    sh(repo.clone, 'git', ['commit', '-m', 'hand commit']);
+    expect(await guard()).toEqual([]);
+    expect(warns).toEqual(['feature/x gained commits during the shift outside this worktree; not counted']);
+    // the shift itself moving that branch to its own commits is still refused
+    writeFileSync(join(path, 'a.txt'), 'a');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-m', 'shift work']);
+    sh(path, 'git', ['branch', '-f', 'scratch', 'HEAD']);
+    const v = await guard();
+    expect(v.map((x) => x.rule)).toEqual(['commits_on_other_branch']);
+    expect(v[0]?.detail).toContain('scratch (commits made in this worktree)');
+  });
+
+  it('card 9: without a HEAD reflog a non-card branch move is still refused as provenance unknown', async () => {
+    const { repo, guard } = await setup('builder');
+    sh(repo.clone, 'git', ['config', 'core.logAllRefUpdates', 'false']);
+    sh(repo.clone, 'git', ['checkout', '-b', 'scratch']);
+    writeFileSync(join(repo.clone, 'hand.txt'), 'h');
+    sh(repo.clone, 'git', ['add', '-A']);
+    sh(repo.clone, 'git', ['commit', '-m', 'hand commit']);
+    const v = (await guard()).filter((x) => x.rule === 'commits_on_other_branch');
+    expect(v[0]?.detail).toContain('scratch (provenance unknown');
   });
 });
 
@@ -509,11 +572,12 @@ describe('guard: intake cards with ticket-named branches', () => {
     t.commit(t.bPath, 'b1.txt');
     sh(t.bPath, 'git', ['branch', 'feature/ABC-2-backup', 'HEAD']);
     expect(await t.guard()).toEqual([]);
-    // Without the prefix (an older server) the same branch is a non-card branch: stricter, still refused.
+    // Without the prefix (an older server) the same branch is a non-card branch: card 9, judged by provenance like
+    // another card's branch (its commits are not in this worktree's HEAD reflog), so it passes too.
     const u = await intakeCards({ cardBranchPrefix: null });
     u.commit(u.bPath, 'b1.txt');
     sh(u.bPath, 'git', ['branch', 'feature/ABC-2-backup', 'HEAD']);
-    expect((await u.guard())[0]?.detail).toContain('feature/ABC-2-backup');
+    expect(await u.guard()).toEqual([]);
   });
 
   it("the card's own leftover ticket branch stays strict, like its own key-named backups", async () => {

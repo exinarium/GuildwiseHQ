@@ -71,6 +71,7 @@ import {
   UNLIMITED_SHIFTS,
   uuidv7,
   type VaultWriteCommand,
+  WRITE_PLACES_NOTE,
 } from '@aom/shared';
 import { isReadOnlyWorktreeRole, type ScopedVault } from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
@@ -92,6 +93,7 @@ import {
 } from '../attachments/index.ts';
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
+import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -529,6 +531,8 @@ export interface SupervisorDeps {
   checksBudgetMs?: number;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
+  /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
+  submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
   /** Called after the local test services seen at a shift start changed (the runner writes them to its status file). */
   onTestServices?: () => void;
   /** Test accounts for deploy targets (the tester of a remote target gets them as a 0600 dotenv file). */
@@ -2650,10 +2654,13 @@ export class ShiftSupervisor {
     const started = Date.now();
     const fill = this.deps.initWorktreeSubmodules ?? initWorktreeSubmodules;
     let fills: Awaited<ReturnType<typeof initWorktreeSubmodules>>;
+    const auth = this.shiftAuth(s.msg);
+    const retry = this.deps.submoduleHttpsRetry;
     try {
       fills = await fill(wt.path, {
         findRepo: this.deps.findRepo,
-        ...(this.shiftAuth(s.msg) ? { auth: this.shiftAuth(s.msg) } : {}),
+        ...(auth ? { auth } : {}),
+        ...(auth && retry ? { httpsRetry: (url: string) => retry(url, auth) } : {}),
       });
     } catch (err) {
       fills = [{ name: '', path: '', status: 'failed', detail: redactGitError(String(err)) }];
@@ -2808,6 +2815,16 @@ export class ShiftSupervisor {
     };
   }
 
+  /** `aom toolchain ensure <tool>` of a DevOps shift (in the box, or outside it): the runner's recipe of one tool. */
+  private async toolchainEnsureRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const tool = typeof params.tool === 'string' ? params.tool.trim() : '';
+    if (!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(tool))
+      return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
+    return this.deps.toolchainEnsure
+      ? this.deps.toolchainEnsure(s.msg, tool)
+      : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
+  }
+
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
@@ -2823,15 +2840,11 @@ export class ShiftSupervisor {
           if (!insideBoxRpc(req.method))
             return { ok: false, error: boxRefusal(req.method) } as IpcRpcResponse;
           if (req.method === 'devops.outside') return this.devopsOutside(s, req.params);
-          if (req.method === 'toolchain.ensure') {
-            const tool = typeof req.params.tool === 'string' ? req.params.tool.trim() : '';
-            if (!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(tool))
-              return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
-            return this.deps.toolchainEnsure
-              ? this.deps.toolchainEnsure(s.msg, tool)
-              : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
-          }
-        } else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
+          if (req.method === 'toolchain.ensure') return this.toolchainEnsureRpc(s, req.params);
+        } else if (req.method === 'toolchain.ensure' && s.devopsMode === 'outside')
+          // card 22: an outside run uses the same signed, checksum-verified recipe (never a hand-built toolchain)
+          return this.toolchainEnsureRpc(s, req.params);
+        else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
           // gate-fixes-1 F3: the old refusal was right, its text was not (a shift read it as "ask again")
           return { ok: false, error: DEVOPS_ALREADY_OUTSIDE } as IpcRpcResponse;
         else if (req.method === 'devops.outside' || req.method === 'toolchain.ensure')
@@ -3314,7 +3327,11 @@ export class ShiftSupervisor {
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
-      onWarn: (m: string) => this.log.warn(`${msg.brief.card.ref}: ${m}`),
+      onWarn: (m: string) => {
+        this.log.warn(`${msg.brief.card.ref}: ${m}`);
+        // review 9-1: the owner sees it on the card's activity too, not only in the runner log
+        this.addProgress(s, 'status', `note: ${m}`);
+      },
     };
   }
 
@@ -3639,6 +3656,12 @@ export class ShiftSupervisor {
     if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
       return denied(
         `${repo} is not inside a repository folder, a worktree or the temporary folder of this runner`,
+      );
+    // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there
+    const granted = inGrantFolder(dir, grantFolders(this.deps.paths.root));
+    if (granted)
+      return denied(
+        `${repo} is in ${granted}, a folder opened for DevOps to write: the runner does not run git there. Work in the clone the runner made (it clones project repositories itself).`,
       );
     const refspecs = Array.isArray(params.refspecs)
       ? params.refspecs.filter((r): r is string => typeof r === 'string' && r.length > 0)
@@ -4670,7 +4693,7 @@ export class ShiftSupervisor {
     if (!stillRefused && approved.size && commands.every((c) => approved.has(norm(c))))
       return folders.length && cfg && cwd
         ? this.grantedFolderText(folders, commands, cfg, cwd, 'already approved: ')
-        : 'already approved: run it; if it failed, report the error (an approval cannot change why it failed)';
+        : `already approved: run it; if it failed, report the error (an approval cannot change why it failed). ${WRITE_PLACES_NOTE}`;
     // gate-fixes-6: a `--switch paths` ask for commands the runner's guard allows changes nothing: answered here, never
     // sent (an ordinary approval is never rejected this way)
     if (!stillRefused && folders.length && cfg && cwd && data?.blockedBy === 'allowedPaths')

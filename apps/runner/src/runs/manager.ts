@@ -132,6 +132,8 @@ export interface RunManagerDeps {
   repoRoots?(): string[];
   /** Credentials for git against a repository's host (submodules of the run worktrees are fetched with them). */
   gitAuth?: GitAuth;
+  /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
+  submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
 }
 
 interface ReplayCtx {
@@ -431,9 +433,15 @@ export class RunManager {
   private async initSubmodules(_clone: string, worktree: string, name: string): Promise<string | null> {
     if (!existsSync(join(worktree, '.gitmodules'))) return null;
     const timeoutMs = 15 * 60_000;
+    const auth = this.deps.gitAuth;
+    const retry = this.deps.submoduleHttpsRetry;
     const fills = await fillSubmodules(
       worktree,
-      { findRepo: this.deps.findRepo, ...(this.deps.gitAuth ? { auth: this.deps.gitAuth } : {}) },
+      {
+        findRepo: this.deps.findRepo,
+        ...(auth ? { auth } : {}),
+        ...(auth && retry ? { httpsRetry: (url: string) => retry(url, auth) } : {}),
+      },
       { timeoutMs },
     );
     const problems = fills

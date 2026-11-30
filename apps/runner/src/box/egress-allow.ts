@@ -6,9 +6,9 @@ import { writeFileAtomic } from '../policy/store.ts';
 /**
  * quiet-approvals Rework 1 (REVIEW S3, decision: build it now): the outer box's way out through the runner's egress proxy
  * is, besides the model proxy and the registries, exactly:
- * - the hosts of the project's own git remotes (https on 443/80; ssh as the exact `host:port`, loopback included, so a
- *   plain-git `ssh://uat-git@127.0.0.1` keeps working through the proxy);
- * - the deploy targets this computer ran an approved deploy to (`deploy-hosts.json`, recorded by the runner);
+ * - the hosts of the project's own git remotes (https on 443/80; ssh as the exact `host:port`; never an IP literal or
+ *   `localhost` since card 13 in 1.10.1, see `outerEgress`);
+ * - the deploy targets (by name) this computer ran an approved deploy to (`deploy-hosts.json`, recorded by the runner);
  * and nothing else. ssh goes through the proxy with a `ProxyCommand` (`socat ... PROXY:`), git over https through
  * `HTTPS_PROXY`.
  */
@@ -23,8 +23,8 @@ export interface OuterEgress {
    */
   endpoints: string[];
   /**
-   * Rework 2 (REVIEW B4): exact `ip:port` endpoints written as an IP literal (or `localhost`) in a clone's origin: the only
-   * private or loopback addresses the outer box may reach (UAT's `ssh://uat-git@127.0.0.1`).
+   * Rework 2 (REVIEW B4): exact `ip:port` endpoints written as an IP literal (or `localhost`). Card 13 (1.10.1): always
+   * empty, the outer box reaches no private or loopback address (kept so the type is unchanged).
    */
   privateEndpoints: string[];
 }
@@ -55,34 +55,33 @@ export function remoteEgress(url: string): { host?: string; endpoint?: string } 
   return null;
 }
 
+/**
+ * card 13 (1.10.1): an IP literal or `localhost` gives NO endpoint, from a git remote or a deploy host alike, so
+ * `privateEndpoints` is always empty (the field stays, the type is unchanged). An ssh session through the proxy cannot be
+ * limited to upload-pack/receive-pack (the channel is encrypted and the box holds `~/.ssh`), so a loopback or LAN
+ * endpoint was a tunnel to everything that host reaches. Only the agent side loses it: the runner's own git (clone,
+ * fetch, worktrees, the finalize merge and push) and `deploy.exec` run in the runner process, never through this proxy.
+ * Names stay public-only endpoints, resolved at every connect.
+ */
 export function outerEgress(remotes: readonly string[], deployHosts: readonly string[]): OuterEgress {
   const hosts = new Set<string>();
   const endpoints = new Set<string>();
-  const privateEndpoints = new Set<string>();
   const addEndpoint = (ep: string) => {
     const host = ep.slice(0, ep.lastIndexOf(':'));
-    (literalHost(host) ? privateEndpoints : endpoints).add(ep);
+    if (!literalHost(host)) endpoints.add(ep);
   };
   for (const r of remotes) {
     const e = remoteEgress(r);
-    if (e?.host) {
-      // a literal on 443/80 is an exact endpoint too (a name goes by name, public addresses only)
-      if (literalHost(e.host)) addEndpoint(`${e.host}:${/^http:/.test(r) ? '80' : '443'}`);
-      else hosts.add(e.host);
-    }
+    if (e?.host && !literalHost(e.host)) hosts.add(e.host);
     if (e?.endpoint) addEndpoint(e.endpoint);
   }
   for (const h of deployHosts) {
     const m = /^([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?$/.exec(h.trim());
-    if (!m?.[1]) continue;
-    if (!literalHost(m[1])) hosts.add(m[1]);
+    if (!m?.[1] || literalHost(m[1])) continue;
+    hosts.add(m[1]);
     addEndpoint(`${m[1]}:${m[2] ?? '22'}`);
   }
-  return {
-    hosts: [...hosts].sort(),
-    endpoints: [...endpoints].sort(),
-    privateEndpoints: [...privateEndpoints].sort(),
-  };
+  return { hosts: [...hosts].sort(), endpoints: [...endpoints].sort(), privateEndpoints: [] };
 }
 
 /**

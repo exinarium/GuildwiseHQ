@@ -1,3 +1,4 @@
+import { SWITCH_PLACES } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { repeatsApprovedCommands } from '../src/commands/devops.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -97,6 +98,9 @@ describe('gate-fixes-3 (d): the Desk list carries the Allow once / Always allow 
     });
     expect(repeat.accepted).toBe(false);
     expect(String(repeat.error ?? repeat.message)).toContain('already approved');
+    // card 22 (T22d): the answer names where both switches of a folder write live
+    expect(String(repeat.error ?? repeat.message)).toContain(SWITCH_PLACES.paths);
+    expect(String(repeat.error ?? repeat.message)).toContain(SWITCH_PLACES.ceiling);
     expect(await items()).toBe(before);
     expect(await statusOf(id)).not.toBe('needs_approval');
     // a new command next to it is a real ask (N1)

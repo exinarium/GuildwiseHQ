@@ -163,6 +163,57 @@ export async function repoSetupEvents(
   return events;
 }
 
+/**
+ * card 22: `repo.clone` for the project repositories that were added before this workstation paired (or were missed),
+ * returned as the events that record it. Only for a real (not simulated) active workstation, only in organizations it
+ * works for (`serves`; absent: its `workstation_org_serving` rows), only for projects its user is an active member of,
+ * only for repositories with no `repo_clones` row for this workstation yet, and never for a "create new" repository that
+ * no workstation has created or cloned yet (the creating workstation's result queues the rest). `projectId` limits it to
+ * one project ("Check again"). Each repository goes through `repoSetupEvents` for this one workstation.
+ */
+export async function existingRepoCloneEvents(
+  tx: Tx,
+  workstationId: string,
+  userId: string,
+  opts: { serves?: string[]; projectId?: string } = {},
+): Promise<AppendInput[]> {
+  const ws = await one(
+    tx,
+    `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active' AND simulation_org_id IS NULL`,
+    [workstationId, userId],
+  );
+  if (!ws) return [];
+  const serves =
+    opts.serves ??
+    (
+      await rows(tx, 'SELECT org_id FROM workstation_org_serving WHERE workstation_id=$1 AND serving', [
+        workstationId,
+      ])
+    ).map((r) => r.org_id as string);
+  if (!serves.length) return [];
+  const repos = await rows(
+    tx,
+    `SELECT pr.* FROM project_repos pr
+       JOIN projects p ON p.id = pr.project_id AND p.status = 'active'
+       JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $2 AND pm.status = 'active'
+      WHERE p.org_id = ANY($3::uuid[]) AND pr.removed_at IS NULL
+        AND ($4::uuid IS NULL OR p.id = $4::uuid)
+        AND NOT EXISTS (SELECT 1 FROM repo_clones rc WHERE rc.project_repo_id = pr.id AND rc.workstation_id = $1)
+        AND NOT (
+          EXISTS (SELECT 1 FROM repo_clones rc WHERE rc.project_repo_id = pr.id AND rc.create_spec IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM repo_clones rc WHERE rc.project_repo_id = pr.id AND rc.state IN ('cloned','created'))
+        )
+      ORDER BY pr.project_id, pr.id`,
+    [workstationId, userId, serves, opts.projectId ?? null],
+  );
+  const events: AppendInput[] = [];
+  for (const repo of repos) {
+    const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [repo.project_id]);
+    if (project) events.push(...(await repoSetupEvents(tx, project, repo, { only: [workstationId] })));
+  }
+  return events;
+}
+
 /** After the transaction that queued commands: hand them to the runners that are connected now. */
 export function deliver(ctx: Ctx, workstationIds: string[]): void {
   for (const id of workstationIds)

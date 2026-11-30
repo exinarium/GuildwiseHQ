@@ -10,11 +10,14 @@ import {
   type RepoCreateResult,
   remoteUrlForMethod,
 } from '@aom/shared';
+import { devopsWrittenFolderOf, devopsWrittenRoot, releaseAbsentGrantFolder } from '../box/grant-record.ts';
 import { forgeForUrl } from '../forge/index.ts';
 import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv, GitAuth } from '../forge/types.ts';
 import { emptyRepoDetail, repoStartState } from '../git/empty-repo.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
+import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
+import { httpsRetryFor } from '../git/submodule-https-retry.ts';
 import type { Executor } from '../toolchain/exec.ts';
 
 /** `https://github.com/acme/My-App.git` -> `My-App`; null when nothing safe is left. */
@@ -57,6 +60,8 @@ export class RepoCloner {
       forge?: () => ForgeEnv;
       /** Reread the repositories after a clone, so cards can be claimed at once. */
       afterClone?: () => Promise<void>;
+      /** Test hook: how a new clone's submodules are filled (default: `fillSubmodules`). */
+      fillSubmodules?: typeof fillSubmodules;
     },
   ) {}
 
@@ -105,6 +110,32 @@ export class RepoCloner {
       ],
       env: {},
     };
+  }
+
+  /** Fills the submodules of a new clone; '' when there are none or all filled, else a sentence for `detail`. */
+  private async fillClonedSubmodules(target: string, forge?: RepoClonePayload['forge']): Promise<string> {
+    if (!existsSync(join(target, '.gitmodules'))) return '';
+    const auth = async (url: string) => (await this.authFor(url, forge)) ?? { args: [], env: {} };
+    const fill = this.deps.fillSubmodules ?? fillSubmodules;
+    const fills = await fill(
+      target,
+      {
+        findRepo: this.deps.findExisting,
+        auth,
+        httpsRetry: (url) => httpsRetryFor(url, { ssh: this.deps.forge?.().ssh, auth }),
+      },
+      { onlyUninitialised: true, skipLfsSmudge: true, timeoutMs: 600_000 },
+    ).catch((err): SubmoduleFill[] => [
+      { name: '', path: '', status: 'failed', detail: redactGitError(String(err)) },
+    ]);
+    const bad = fills.filter((f) => f.status === 'failed' || f.status === 'skipped');
+    // kept short: `detail` is at most 2000 characters in the result schema (a longer one would fail the whole result)
+    if (!bad.length)
+      return fills.length ? `; submodules filled: ${fills.map((f) => f.path).join(', ')}`.slice(0, 600) : '';
+    return `. Some submodules were not filled: ${bad.map((f) => `${f.path || 'submodules'}: ${f.detail ?? f.status}`).join('; ')}`.slice(
+      0,
+      1000,
+    );
   }
 
   private git(args: string[], cwd?: string, timeoutMs = 600_000, env: Record<string, string> = {}) {
@@ -187,6 +218,16 @@ export class RepoCloner {
     if (!rel || rel.startsWith('..') || rel.includes(sep))
       return { ok: false, state: 'failed', error: 'the clone path is outside the repository folder' };
 
+    // review 22-3 B2: a target inside a folder a DevOps box was given for writing is never cloned into or used; an empty
+    // leftover is refused until it is removed, then the record is dropped (nothing a box wrote is left)
+    const written = devopsWrittenFolderOf(target);
+    const recordRoot = devopsWrittenRoot();
+    if (written && !(recordRoot && releaseAbsentGrantFolder(recordRoot, written)))
+      return {
+        ok: false,
+        state: 'failed',
+        error: `DevOps made ${target} in a folder it could write (${written}); the runner does not use it. Move it away (remove ${written}), then press Check again.`,
+      };
     if (existsSync(target)) {
       const entries = readdirSync(target);
       if (entries.length > 0)
@@ -225,6 +266,9 @@ export class RepoCloner {
             await this.git(['config', 'core.sshCommand', a.env.GIT_SSH_COMMAND], target);
         }
       }
+      // card 22: the clone's submodules at their pins (a registered local clone first, else the submodule's own url with
+      // its host's credentials, and the https retry for a hosted forge whose ssh url failed). Not fatal: told in `detail`.
+      const subs = await this.fillClonedSubmodules(target, p.forge);
       await this.deps.afterClone?.();
       // uat-runner-fixes-3 finding 5: an empty repository clones fine but cannot hold a card: say so now
       const start = await repoStartState(
@@ -237,10 +281,15 @@ export class RepoCloner {
           ok: true,
           state: 'cloned',
           localPath: realpathSync(target),
-          detail: `Cloned to ${target}. ${emptyRepoDetail(dir, start.branch)}`,
+          detail: `Cloned to ${target}. ${emptyRepoDetail(dir, start.branch)}${subs}`,
           empty: { branch: start.branch },
         };
-      return { ok: true, state: 'cloned', localPath: realpathSync(target), detail: `Cloned to ${target}` };
+      return {
+        ok: true,
+        state: 'cloned',
+        localPath: realpathSync(target),
+        detail: `Cloned to ${target}${subs}`,
+      };
     }
 
     if (p.create) {

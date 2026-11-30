@@ -433,7 +433,7 @@ export const WORKTREE_SUBMODULE_TIMEOUT_MS = 10 * 60_000;
  */
 export async function initWorktreeSubmodules(
   path: string,
-  deps: { findRepo: FindRepo; auth?: GitAuth },
+  deps: { findRepo: FindRepo; auth?: GitAuth; httpsRetry?: (url: string) => Promise<string | undefined> },
 ): Promise<SubmoduleFill[]> {
   if (!existsSync(join(path, '.gitmodules'))) return [];
   return fillSubmodules(path, deps, {

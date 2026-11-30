@@ -31,6 +31,7 @@ import { devopsRetireEvents, failDevopsRequestEvents } from './devops-retire.ts'
 import { sendQuietly } from './platform-settings.ts';
 import { setupOffersFor } from './setup-offers.ts';
 import { ownedOrgIds, servingEvent } from './workstation-serving.ts';
+import { deliver, existingRepoCloneEvents } from './workstation-setup.ts';
 
 const CODE_TTL_MS = 10 * 60_000;
 const MAX_ACTIVE_CODES = 3;
@@ -106,6 +107,7 @@ export async function pairRunner(
   let workstationId: string = randomUUID();
   let relinked = false;
   let ownerId: string | undefined;
+  let queuedClones = false;
   const hash = sha256Hex(normalizePairingCode(input.code));
   // The attempt counter is bumped in its own committed statement so a failure cannot roll it back.
   const bumped = await one(
@@ -148,6 +150,12 @@ export async function pairRunner(
         ],
         { tx },
       );
+      // card 22: a re-linked workstation also gets the clones it is missing (organizations it works for already)
+      const clones = await existingRepoCloneEvents(tx, prev.id, c.user_id as string);
+      if (clones.length) {
+        await ctx.store.append(clones, { tx });
+        queuedClones = true;
+      }
       return;
     }
     await exec(tx, 'UPDATE pairing_codes SET used_at=$2, workstation_id=$3 WHERE id=$1', [
@@ -199,6 +207,15 @@ export async function pairRunner(
       ],
       { tx },
     );
+    // card 22: the repositories of the projects this workstation works for that were added before it paired get their
+    // `repo.clone` now (the projections above ran in this transaction, so the workstation and its serving rows exist).
+    if (!input.simulationOrgId) {
+      const clones = await existingRepoCloneEvents(tx, workstationId, c.user_id as string, { serves });
+      if (clones.length) {
+        await ctx.store.append(clones, { tx });
+        queuedClones = true;
+      }
+    }
   });
   // Release-readiness O3: a new real workstation (not a re-link, not a simulated one) mails the account's owner. After
   // the commit and never awaited: a slow or failing mail relay never delays or fails the pairing; a failure is logged.
@@ -206,6 +223,7 @@ export async function pairRunner(
     void mailNewWorkstation(ctx, ownerId, input, now, meta.ip).catch((err) =>
       ctx.log.warn({ err, workstationId }, 'new-workstation mail was not sent'),
     );
+  if (queuedClones) deliver(ctx, [workstationId]);
   // easy-runner-setup: the names the installer's one screen shows; a failure here never fails the pairing
   const setupOffers = input.simulationOrgId
     ? undefined

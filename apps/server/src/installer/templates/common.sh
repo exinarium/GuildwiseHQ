@@ -1074,6 +1074,14 @@ install_claude_for_runner() {
 
 # ---- Claude sign-in ------------------------------------------------------------------------------------------------------
 claude_signed_in() {
+  # A dedicated runner user (card 17): its own sign-in, checked as that user (the file's existence only, or the key
+  # names in its config.json). The installing account's files and environment keys do not count: the service never sees them.
+  if [ -n "${RUNNER_AS}" ]; then
+    as_runner test -s "${RUNNER_HOME}/.claude/.credentials.json" 2>/dev/null && return 0
+    # shellcheck disable=SC2016 # the inner sh expands $1 itself
+    as_runner sh -c 'grep -Eq "\"(oauthToken|apiKey)\"" "$1"' guildwise "${DATA_DIR}/config.json" 2>/dev/null
+    return
+  fi
   [ -s "${HOME}/.claude/.credentials.json" ] && return 0
   [ -n "${ANTHROPIC_API_KEY:-}" ] && return 0
   [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && return 0
@@ -1099,7 +1107,7 @@ sign_in_runner_user() {
     step_warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until ${RUNNER_NAME} signs in."
     return
   fi
-  if as_runner test -s "${RUNNER_HOME}/.claude/.credentials.json" 2>/dev/null; then
+  if claude_signed_in; then
     step_ok "Claude is already signed in for ${RUNNER_NAME}"
     return
   fi
@@ -1131,7 +1139,7 @@ sign_in_runner_user() {
       else
         say "    Claude opens now. Choose \"Claude account with subscription\", finish in the browser, then type /exit."
         as_runner "${RUNNER_HOME}/.local/bin/claude" </dev/tty || true
-        if as_runner test -s "${RUNNER_HOME}/.claude/.credentials.json" 2>/dev/null; then step_ok "Signed in to Claude for ${RUNNER_NAME}"
+        if claude_signed_in; then step_ok "Signed in to Claude for ${RUNNER_NAME}"
         else step_warn "Could not confirm the sign-in. Later: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"; fi
       fi ;;
   esac

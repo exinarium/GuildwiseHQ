@@ -905,7 +905,7 @@ out="$PWD/out.txt"
 });
 
 describe('Rework 1 (REVIEW S3): the outer box reaches only the project’s git remotes and deploy targets', () => {
-  it('remotes and deploy hosts become the egress allowlist; ssh to loopback git hosts included', async () => {
+  it('remotes and deploy hosts become the egress allowlist; card 13: never a loopback git host', async () => {
     const { outerEgress, remoteEgress, sshThroughProxy } = await import('../src/box/egress-allow.ts');
     expect(remoteEgress('https://github.com/acme/app.git')).toEqual({ host: 'github.com' });
     expect(remoteEgress('git@gitlab.com:acme/app.git')).toEqual({ endpoint: 'gitlab.com:22' });
@@ -916,13 +916,13 @@ describe('Rework 1 (REVIEW S3): the outer box reaches only the project’s git r
     expect(outerEgress(['https://github.com/a/b', 'ssh://uat-git@127.0.0.1/x'], ['deploy.example'])).toEqual({
       hosts: ['deploy.example', 'github.com'],
       endpoints: ['deploy.example:22'],
-      privateEndpoints: ['127.0.0.1:22'],
+      privateEndpoints: [],
     });
     expect(sshThroughProxy(3128)).toContain('PROXY:127.0.0.1:%h:%p,proxyport=3128');
   });
 
   it.skipIf(!bwrapOk)(
-    'inside the box: the listed loopback git host answers through the proxy; another port does not',
+    'card 13: inside the box a loopback git host of a remote is no longer reachable through the proxy, nor another port',
     async () => {
       const { createServer: tcp } = await import('node:net');
       const { outerEgress } = await import('../src/box/egress-allow.ts');
@@ -974,7 +974,8 @@ describe('Rework 1 (REVIEW S3): the outer box reaches only the project’s git r
       await launch.cleanup();
       git.close();
       other.close();
-      expect(out.match(/SSH-2\.0-fake/g)?.length).toBe(1);
+      expect(egress.privateEndpoints).toEqual([]);
+      expect(out).not.toContain('SSH-2.0-fake');
       expect(out).toContain('OTHER-REFUSED');
     },
     60_000,
@@ -991,7 +992,7 @@ describe('Rework 2 (REVIEW nit 3): the folder open flag per platform (macOS: uni
 });
 
 describe('Rework 2 (REVIEW B4): a private exemption only for IP literals; names reach public addresses only', () => {
-  it('names (remotes and deploy hosts) are public-only endpoints; literals and localhost are the private ones', async () => {
+  it('names (remotes and deploy hosts) are public-only endpoints; card 13: literals and localhost give no endpoint', async () => {
     const { outerEgress } = await import('../src/box/egress-allow.ts');
     expect(
       outerEgress(
@@ -1007,8 +1008,15 @@ describe('Rework 2 (REVIEW B4): a private exemption only for IP literals; names 
     ).toEqual({
       hosts: ['deploy.example', 'deploy2.example'],
       endpoints: ['deploy.example:22', 'deploy2.example:2200', 'evil.example:5432', 'evil.example:8026'],
-      privateEndpoints: ['10.0.0.7:22', '10.1.1.1:22', '192.168.1.4:443', 'localhost:2222'],
+      privateEndpoints: [],
     });
+    // card 13 (T13): UAT's remote, LAN remotes and IP-literal deploy targets: none; the deploy name is unchanged
+    expect(
+      outerEgress(
+        ['ssh://uat-git@127.0.0.1/srv/uat-git/test.git', 'git@10.0.0.7:r', 'https://192.168.1.4/r'],
+        ['10.1.1.1', '127.0.0.1:2222', 'deploy.example'],
+      ),
+    ).toEqual({ hosts: ['deploy.example'], endpoints: ['deploy.example:22'], privateEndpoints: [] });
   });
 
   it('rebinding: a remote name that resolved publicly at clone time and now answers 127.0.0.1 is refused at every connect', async () => {
@@ -1059,8 +1067,9 @@ describe('Rework 2 (REVIEW B4): a private exemption only for IP literals; names 
       expect(r).not.toContain('SSH-2.0-internal');
     }
     expect(lookups).toBe(4);
-    // UAT's ssh://uat-git@127.0.0.1 still works (a literal, exempt as that exact ip:port)
-    expect(now[4]).toContain('SSH-2.0-internal');
+    // card 13: UAT's ssh://uat-git@127.0.0.1 is no longer an exemption either (the runner's own git still reaches it)
+    expect(now[4]).toContain('403');
+    expect(now[4]).not.toContain('SSH-2.0-internal');
     // the round-1 wiring (every endpoint exempt) let the rebound name through: the test fails without the fix
     lookups = 0;
     const before = await run({

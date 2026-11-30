@@ -29,6 +29,7 @@ import {
   openGrantFolder,
   openNamedFolder,
 } from '../box/folder-check.ts';
+import { recordGrantFolder } from '../box/grant-record.ts';
 import {
   type BoxPlanInput,
   boundDirsOf,
@@ -1079,6 +1080,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         out.refused.push({ g, reason: r.reason });
         process.stderr.write(`WARN DevOps box: ${r.reason}\n`);
         continue;
+      }
+      // review 22-3: recorded before the box can write it; a folder that cannot be recorded is not opened
+      if (this.paths) {
+        try {
+          recordGrantFolder(this.paths.root, r.folder.real);
+        } catch (err) {
+          r.folder.close();
+          out.refused.push({ g, reason: `could not record the folder (${String(err)})` });
+          continue;
+        }
       }
       if (existed) out.existed.push(g);
       // an Always folder covering a once folder makes it Always

@@ -142,6 +142,7 @@ import { ServerHttp } from './attachments/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
+import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
 import {
   downTestServices,
@@ -244,6 +245,7 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
@@ -692,6 +694,8 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
+    configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
     // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
     setConflictRecords(ConflictRecords.forRoot(this.paths.root));
     // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
@@ -1055,6 +1059,7 @@ export class Runner {
       pathDirs: () => this.toolchains.resolve().pathDirs,
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
+      submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
       sandboxMode: () => {
         const c = this.freshConfig().runtimes['claude-code'];
         return { mode: c.sandbox, allowUnsandboxed: c.allowUnsandboxed };
@@ -1181,6 +1186,7 @@ export class Runner {
       targetSecrets: this.targetSecrets,
       orgSourceFolder: (orgId) => this.orgSourceFolder(orgId),
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
+      submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
       shiftCredentials: (plan) => {
         const scope = this.scopeFor(plan);
         return {
@@ -2858,7 +2864,16 @@ export class Runner {
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */
   private async scan(): Promise<void> {
-    const all = await scanAllRepos(this.opts.config.repoRoots);
+    // review 22-3: a clone inside a folder a DevOps box was given for writing holds box-written config: never registered
+    const granted = grantFolders(this.paths.root);
+    const all = (await scanAllRepos(this.opts.config.repoRoots)).filter((r) => {
+      const g = inGrantFolder(r.localPath, granted);
+      if (g)
+        this.log.warn(
+          `not using the clone ${r.localPath}: it is in ${g}, a folder DevOps could write; the runner clones the repository itself`,
+        );
+      return !g;
+    });
     this.repos = withRemote(all);
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }

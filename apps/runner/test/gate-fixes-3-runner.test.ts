@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { uuidv7 } from '@aom/shared';
+import { SWITCH_PLACES, uuidv7 } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShiftStartInput } from '../src/adapters/types.ts';
 import type { GuardConfig } from '../src/devops/guard.ts';
@@ -156,6 +156,9 @@ describe('gate-fixes-3 AC4: a repeat of an approved command is answered by the r
     );
     expect(seen.repeat.json.accepted).toBe(false);
     expect(String(seen.repeat.json.message ?? seen.repeat.json.error)).toContain('already approved');
+    // card 22 (T22d): the answer names where both switches of a folder write live
+    expect(String(seen.repeat.json.message ?? seen.repeat.json.error)).toContain(SWITCH_PLACES.paths);
+    expect(String(seen.repeat.json.message ?? seen.repeat.json.error)).toContain(SWITCH_PLACES.ceiling);
     expect(approvalReports(r.harness, r.msg.shiftId)).toEqual([]);
   }, 120_000);
 
