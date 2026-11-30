@@ -107,15 +107,19 @@ const payload = (over: Partial<DeployProbePayload> = {}): DeployProbePayload => 
 });
 
 describe('deploy.probe: apps that run without Docker', () => {
+  // The probe reads /proc/<pid> for the real command line. Fake pids above the kernel's limit (PID_MAX_LIMIT, 4194304)
+  // never belong to a live process, so the fixture's names come from the fake ss output on every machine.
+  const PID_SHOP = 5004242;
+  const PID_WORKER = 5000777;
   const FAKE_SYSTEMCTL = `
 case "$*" in
   *"--user"*) exit 1 ;;
   *"list-units"*) printf 'shop.service loaded active running Shop\\nnginx.service loaded active running nginx\\n' ;;
-  *"show shop.service"*) printf 'MainPID=4242\\nUser=shop\\nWorkingDirectory=%s\\nExecStart={ path=/usr/bin/node ; argv[]=/usr/bin/node server.js --token=abc123 --port 3000 ; ignore_errors=no }\\n' "$FAKE_APP/current" ;;
+  *"show shop.service"*) printf 'MainPID=${PID_SHOP}\\nUser=shop\\nWorkingDirectory=%s\\nExecStart={ path=/usr/bin/node ; argv[]=/usr/bin/node server.js --token=abc123 --port 3000 ; ignore_errors=no }\\n' "$FAKE_APP/current" ;;
   *"show nginx.service"*) printf 'MainPID=1\\nUser=root\\nWorkingDirectory=\\nExecStart={ path=/usr/sbin/nginx ; argv[]=/usr/sbin/nginx ; }\\n' ;;
   *) exit 1 ;;
 esac`;
-  const FAKE_SS = `printf 'LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=4242,fd=19))\\nLISTEN 0 511 0.0.0.0:9100 0.0.0.0:* users:(("worker",pid=777,fd=3))\\n'`;
+  const FAKE_SS = `printf 'LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("node",pid=${PID_SHOP},fd=19))\\nLISTEN 0 511 0.0.0.0:9100 0.0.0.0:* users:(("worker",pid=${PID_WORKER},fd=3))\\n'`;
   const FAKE_PM2 = `printf '[{"name":"api","pm2_env":{"status":"online","pm_cwd":"%s","pm_exec_path":"%s/index.js","username":"shop"}}]' "$FAKE_APP2" "$FAKE_APP2"`;
 
   it('lists systemd units, pm2 processes and listening programs of the usual places, and app folders, without any secret', async () => {
@@ -130,8 +134,7 @@ esac`;
       systemctl: FAKE_SYSTEMCTL,
       ss: FAKE_SS,
       pm2: FAKE_PM2,
-      readlink:
-        'case "$1" in /proc/777/cwd) echo "$FAKE_ROOT_HOME/worker-dir" ;; /proc/4242/cwd) echo "$FAKE_APP/current" ;; *) /usr/bin/readlink "$@" ;; esac',
+      readlink: `case "$1" in /proc/${PID_WORKER}/cwd) echo "$FAKE_ROOT_HOME/worker-dir" ;; /proc/${PID_SHOP}/cwd) echo "$FAKE_APP/current" ;; *) /usr/bin/readlink "$@" ;; esac`,
     });
     mkdirSync(join(root, 'worker-dir'), { recursive: true });
     const env = {

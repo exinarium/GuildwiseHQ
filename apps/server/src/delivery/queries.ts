@@ -113,7 +113,8 @@ export async function deliverySettings(
 
 /**
  * The release queue of an organization: runs that wait for a releaser, grouped by (project, environment, commit), one row per
- * server. The gate is evaluated again for each group so the list says when a release is no longer allowed.
+ * server. The gate is evaluated again for each group so the list says when a release is no longer allowed. The runs of one
+ * request are appended in one batch and can share created_at: the server name breaks that tie, never the random run id.
  */
 export async function releaseQueue(ctx: Ctx, orgId: string): Promise<ReleaseQueueItem[]> {
   const waiting = await rows(
@@ -122,7 +123,7 @@ export async function releaseQueue(ctx: Ctx, orgId: string): Promise<ReleaseQueu
        FROM deploy_runs r JOIN projects p ON p.id = r.project_id
        LEFT JOIN workstations w ON w.id = r.workstation_id
        LEFT JOIN deploy_targets t ON t.id = r.target_id
-      WHERE r.org_id=$1 AND r.status='waiting_release' ORDER BY r.created_at, r.id`,
+      WHERE r.org_id=$1 AND r.status='waiting_release' ORDER BY r.created_at, r.target_name, r.id`,
     [orgId],
   );
   const groups = new Map<string, ReleaseQueueItem>();

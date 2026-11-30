@@ -426,8 +426,16 @@ describe('secure link refusals', () => {
 describe('five failed sends', () => {
   const failAll = (email: string) =>
     vi.spyOn(ctx().mailer, 'send').mockRejectedValue(new Error(`550 5.1.1 <${email}>: Recipient rejected`));
+  // Drives the case through its five failed sends. The server's own sweep (scheduled when the runner reconnects) runs
+  // beside these calls: a pass that finds the case claimed by it does nothing, so count the case, not the passes.
   const failFive = async (formId: string) => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 50; i++) {
+      const c = await caseOf(formId);
+      if (c.status === 'failed') return;
+      if (c.status === 'sending') {
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
       await q('UPDATE form_offline_requests SET next_attempt_at=NULL WHERE form_id=$1', [formId]);
       await sweep();
     }
