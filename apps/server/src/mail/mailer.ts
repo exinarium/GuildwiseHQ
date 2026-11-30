@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { smtpTransportUrl } from './smtp-url.ts';
 
 export interface MailMessage {
   to: string;
@@ -58,8 +59,11 @@ export interface Mailer {
   close(): void;
 }
 
+export { smtpTransportUrl };
+
+/** `smtp://...:465` is sent as `smtps://` (card 20, `smtp-url.ts`); `configWarnings` says so at boot. */
 export function createMailer(smtpUrl: string, from: string): Mailer {
-  const transport = nodemailer.createTransport(smtpUrl);
+  const transport = nodemailer.createTransport(smtpTransportUrl(smtpUrl).url);
   return {
     async send(msg) {
       await transport.sendMail({ from, ...transportMessage(msg) });

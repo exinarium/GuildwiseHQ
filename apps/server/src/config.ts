@@ -11,6 +11,7 @@ import {
   SUPER_ADMIN_IDLE_DEFAULT_SEC,
 } from '@aom/shared';
 import { z } from 'zod';
+import { smtpTransportUrl } from './mail/smtp-url.ts';
 import { parseTrustProxy, type TrustProxy } from './trust-proxy.ts';
 
 /**
@@ -337,6 +338,11 @@ export function configWarnings(config: Config): string[] {
   if (config.videoPushUrl)
     out.push(
       'AOM_VIDEO_PUSH_URL is set but no longer used: remote render workers use `video-worker --remote` with AOM_RENDER_SERVER_URL and their own token (Platform > Video > Render workers).',
+    );
+  // Card 20: smtp:// on 465 is upgraded to smtps:// (createMailer). Never put the URL here: it holds the SMTP password.
+  if (smtpTransportUrl(config.smtpUrl).upgraded)
+    out.push(
+      'AOM_SMTP_URL uses smtp:// with port 465: mail is sent over TLS as smtps://. Write smtps:// for port 465 (or smtp:// with port 587) to silence this warning.',
     );
   return out;
 }

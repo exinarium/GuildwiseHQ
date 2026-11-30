@@ -103,7 +103,10 @@ describe('O1: Works for off stops that organization’s run environments on the 
     expect((await envRow(y)).state).toBe('healthy');
 
     await q(`UPDATE shifts SET status='ended' WHERE status <> 'ended'`);
-    await call('PUT', `/api/workstations/${w.workstationId}/orgs/${orgX}`, { serving: false });
+    // card 15 "and says so": the answer counts X's stopped environment only. Y's healthy environment is live on the same
+    // workstation at this point, so `stoppedRuns: 1` is also the cross-tenant check (Y's is never counted).
+    const off = await call('PUT', `/api/workstations/${w.workstationId}/orgs/${orgX}`, { serving: false });
+    expect(off).toEqual({ workstationId: w.workstationId, orgId: orgX, serving: false, stoppedRuns: 1 });
 
     const stopped = await envRow(x.id);
     expect(stopped.state).toBe('stopping');
@@ -127,5 +130,25 @@ describe('O1: Works for off stops that organization’s run environments on the 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('workstation_not_serving');
     expect((await envRow(x.id)).state).toBe('stopped');
+  });
+
+  it('reports stoppedRuns 0 when switching on, when nothing changes, and when nothing of the org is live there', async () => {
+    const put = (serving: boolean) =>
+      call('PUT', `/api/workstations/${w.workstationId}/orgs/${orgX}`, { serving });
+    await q(`UPDATE shifts SET status='ended' WHERE status <> 'ended'`);
+    expect(await put(true)).toEqual({
+      workstationId: w.workstationId,
+      orgId: orgX,
+      serving: true,
+      stoppedRuns: 0,
+    });
+    expect((await put(true)).stoppedRuns).toBe(0);
+    await q(`UPDATE shifts SET status='ended' WHERE status <> 'ended'`);
+    expect(await put(false)).toEqual({
+      workstationId: w.workstationId,
+      orgId: orgX,
+      serving: false,
+      stoppedRuns: 0,
+    });
   });
 });

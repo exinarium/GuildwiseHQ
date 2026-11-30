@@ -16,6 +16,13 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
   - Help-video image: not configured. `caddy adapt` of `media/Caddyfile` gives only the `http` app on `:80`, with automatic HTTPS and the admin API disabled, and no `tls` or `pki` app.
   - Proxy: the internal CA is loaded (it issues the certificates for `localhost` and `tls internal`). Whether outside input can reach the vulnerable go-jose code there has not been established. These findings are an open exception until go-jose publishes a fix. The hosted Guildwise production runs behind nginx, not this proxy.
 
+### Fixed
+
+- Mail on port 465: `AOM_SMTP_URL=smtp://...:465` connected but every send failed with "Greeting never received". It is now sent over TLS as `smtps://`, and the server prints one warning at boot that names the variable but never the URL. `smtp://` with port 587 (STARTTLS) and every other port work as before; `?secure=false` keeps plain SMTP on 465.
+- Operator note: write `smtps://user:pass@host:465` (or `smtp://user:pass@host:587`) in `AOM_SMTP_URL` to silence the new warning.
+- Switching **Works for** off now says what it stopped: the confirmation names the organization's run environments running on that workstation, and the message after it counts them ("2 run environments stopped"). The PUT answer carries `stoppedRuns`.
+- Self-hosting guide and `scripts/sign-runner-release.sh`: no signed runner is published on the GitHub releases. Guildwise production builds in own-key mode with the official key line, and self-hosters sign their own runner with their own key (docs/SELF-HOSTING.md section 13).
+
 ## [1.10.0] - 2026-11-29
 
 Security hardening release (Guildwise 1.10.0). **Breaking for self-hosted installs:** read the entries marked BREAKING (self-hosted) under Changed before you upgrade. With the defaults nobody is locked out.

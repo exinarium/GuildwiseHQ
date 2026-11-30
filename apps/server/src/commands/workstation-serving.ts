@@ -194,7 +194,8 @@ export async function listWorkstationServing(
  * `PUT /api/workstations/:id/orgs/:orgId {serving}`: the workstation's owner only. On: the organization may place agents
  * and DevOps work there; an active member also gets its DevOps engineer. Off: refused while the organization has a
  * running shift there (409 `org_shift_running`); its agents there wait for a new home (`needs_rehome`, the CEO loses its
- * home), its open cards homed there are re-homed, and its DevOps engineer is retired.
+ * home), its open cards homed there are re-homed, its DevOps engineer is retired, and its run environments still live
+ * there are stopped. `stoppedRuns` counts those (card 15: the switch says so); 0 when switching on or nothing changed.
  */
 export async function setWorkstationServing(
   ctx: Ctx,
@@ -202,7 +203,7 @@ export async function setWorkstationServing(
   workstationId: string,
   orgId: string,
   serving: boolean,
-): Promise<{ changed: boolean }> {
+): Promise<{ changed: boolean; stoppedRuns: number }> {
   const stopped: string[] = [];
   const result = await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(
@@ -214,7 +215,7 @@ export async function setWorkstationServing(
     const org = await one(tx, 'SELECT id, simulation, status FROM organizations WHERE id=$1', [orgId]);
     const current = await servingOn(tx, workstationId, orgId);
     if (!org || org.simulation) throw notFound('organization not found', 'org_not_found');
-    if (current === serving) return { changed: false };
+    if (current === serving) return { changed: false, stoppedRuns: 0 };
     if (serving) {
       const member = await activeMember(tx, orgId, user.id);
       const guest =
@@ -237,7 +238,7 @@ export async function setWorkstationServing(
       }
       events.push(...(await ceoHomeEvents(tx, user.id, workstationId, orgId)));
       await ctx.store.append(events, { tx });
-      return { changed: true };
+      return { changed: true, stoppedRuns: 0 };
     }
     const running = await one(
       tx,
@@ -347,7 +348,7 @@ export async function setWorkstationServing(
       })),
     );
     await ctx.store.append(events, { tx });
-    return { changed: true };
+    return { changed: true, stoppedRuns: stopped.length };
   });
   if (stopped.length) {
     deliver(ctx, [workstationId]);

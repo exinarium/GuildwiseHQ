@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../components/ui.tsx';
 import { WorksFor } from '../components/workstations/WorksFor.tsx';
 import { AcceptInvite } from '../pages/AcceptInvite.tsx';
 import { Workstations } from '../pages/Workstations.tsx';
@@ -80,8 +81,11 @@ beforeEach(() => {
           })),
         });
       if (method === 'PUT' && url.startsWith(`/api/workstations/${ID(10)}/orgs/`)) {
-        serving[url.split('/').at(-1) as string] = (body as { serving: boolean }).serving;
-        return json({ ok: true });
+        const orgId = url.split('/').at(-1) as string;
+        const on = (body as { serving: boolean }).serving;
+        serving[orgId] = on;
+        // the real answer's shape (SetWorkstationServingResponseSchema): switching off stopped two run environments
+        return json({ workstationId: ID(10), orgId, serving: on, stoppedRuns: on ? 0 : 2 });
       }
       if (url.startsWith('/api/invitations/tok-1234567890abcdef') && method === 'GET')
         return json({
@@ -104,7 +108,9 @@ const wrap = (ui: React.ReactNode, path = '/') => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 };
@@ -128,7 +134,7 @@ describe('Works for', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Desk works for Initech' })).toBeChecked());
   });
 
-  it('switching off asks first and says what happens to the agents', async () => {
+  it('switching off asks first, says what happens to the agents and run environments, and counts the stopped ones', async () => {
     serving[ORG] = true;
     const user = userEvent.setup();
     wrap(<WorksFor w={ws(10, 'Desk') as never} />);
@@ -136,6 +142,7 @@ describe('Works for', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(/wait for a new home/);
+    expect(dialog).toHaveTextContent(/run environments running here are stopped/);
     await user.click(within(dialog).getByRole('button', { name: 'Switch off' }));
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -144,6 +151,9 @@ describe('Works for', () => {
         body: { serving: false },
       }),
     );
+    expect(
+      await screen.findByText('Desk no longer works for Initech: 2 run environments stopped'),
+    ).toBeTruthy();
   });
 
   it('is not shown on someone else’s workstation', async () => {

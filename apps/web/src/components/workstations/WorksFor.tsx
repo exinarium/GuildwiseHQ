@@ -9,7 +9,8 @@ const ROLE = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const;
 /**
  * "Works for" (R9, audit F4): the organizations this workstation runs work for. It works for the organizations you own
  * until you switch others on; joining an organization never does. Shown to the workstation's owner only. Switching one
- * off sends that organization's agents here to "needs a new home" and retires its DevOps engineer here.
+ * off sends that organization's agents here to "needs a new home", retires its DevOps engineer here and stops its run
+ * environments running here (the toast says how many).
  */
 export function WorksFor({ w }: { w: WorkstationDto }) {
   const me = useMe();
@@ -25,10 +26,14 @@ export function WorksFor({ w }: { w: WorkstationDto }) {
     set.mutate(
       { workstationId: w.id, orgId: o.orgId, serving },
       {
-        onSuccess: () => {
+        onSuccess: (r) => {
           setConfirmOff(null);
+          const n = r.stoppedRuns;
+          const stopped = n > 0 ? `: ${n} run environment${n === 1 ? '' : 's'} stopped` : '';
           toast.success(
-            serving ? `${w.name} now works for ${o.orgName}` : `${w.name} no longer works for ${o.orgName}`,
+            serving
+              ? `${w.name} now works for ${o.orgName}`
+              : `${w.name} no longer works for ${o.orgName}${stopped}`,
           );
         },
       },
@@ -76,7 +81,7 @@ export function WorksFor({ w }: { w: WorkstationDto }) {
         open={!!confirmOff}
         onOpenChange={(open) => !open && setConfirmOff(null)}
         title={confirmOff ? `Stop working for ${confirmOff.orgName} on ${w.name}?` : ''}
-        description="Its agents on this workstation wait for a new home and its DevOps engineer here is retired."
+        description="Its agents on this workstation wait for a new home, its DevOps engineer here is retired, and its run environments running here are stopped."
         confirmLabel="Switch off"
         pending={set.isPending}
         onConfirm={() => confirmOff && change(confirmOff, false)}

@@ -277,6 +277,17 @@ export type WorkstationServingResponse = z.infer<typeof WorkstationServingRespon
 export const WorkstationOrgParamsSchema = z.object({ id: z.uuid(), orgId: z.uuid() });
 export const SetWorkstationServingRequestSchema = z.object({ serving: z.boolean() });
 export type SetWorkstationServingRequest = z.infer<typeof SetWorkstationServingRequestSchema>;
+/**
+ * The PUT's answer. `stoppedRuns`: how many of the organization's run environments on this workstation the switch-off
+ * stopped (card 15); 0 when switching on or when nothing changed.
+ */
+export const SetWorkstationServingResponseSchema = z.object({
+  workstationId: WorkstationOrgParamsSchema.shape.id,
+  orgId: WorkstationOrgParamsSchema.shape.orgId,
+  serving: z.boolean(),
+  stoppedRuns: z.number().int().min(0),
+});
+export type SetWorkstationServingResponse = z.infer<typeof SetWorkstationServingResponseSchema>;
 
 export const PatchWorkstationRequestSchema = z.object({ name: z.string().min(1).max(80) });
 
