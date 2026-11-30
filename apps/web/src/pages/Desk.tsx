@@ -747,12 +747,12 @@ export function dismissText(item: DeskItemDto): {
   return deny
     ? {
         title: 'Close this notice?',
-        description: `This only closes the notice. The request keeps waiting on ${ws}; nobody is told you declined. To refuse it, run this on that computer:`,
+        description: `This only closes the notice. The request keeps waiting on ${ws}; nobody is told you declined. Dismiss never refuses or approves it. To refuse it, run this on that computer:`,
         denyCommand: deny,
       }
     : {
         title: 'Close this notice?',
-        description: `This only closes the notice. The step still waits on ${ws}, and the notice can come back while it does.`,
+        description: `This only closes the notice. The step still waits on ${ws}, and the notice can come back while it does. Dismiss never refuses or approves it.`,
         denyCommand: null,
       };
 }

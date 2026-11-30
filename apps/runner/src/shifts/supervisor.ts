@@ -141,6 +141,7 @@ import {
   type GuardConfig,
   grantFolder,
   pathGrantRefusal,
+  realBase,
   redactCommand,
   toolchainFixedPath,
   toolchainFixedReason,
@@ -387,7 +388,12 @@ export interface SupervisorDeps {
    * quiet-approvals R1: a box shift asked to leave the box (`aom devops-outside`). Its session has ended; the runner holds
    * the same shift start as one `devops.task` (no `shift.ended` is sent: the server keeps the claim).
    */
-  onDevopsOutside?: (msg: ShiftStartMsg, ask: { why: string; needs: string }) => void;
+  onDevopsOutside?: (msg: ShiftStartMsg, ask: { why: string; needs: string; writes?: string[] }) => void;
+  /**
+   * p3 card 8 (c): a box shift that asks to leave would run outside WITHOUT a local yes (`devopsRequests: auto`): its
+   * `--write` folders are then never opened, and the answer says so.
+   */
+  devopsOutsideUnasked?: (msg: ShiftStartMsg) => boolean;
   /** quiet-approvals R2/C2: the Claude session of a DevOps shift, with how it runs (an outside run's session is recorded). */
   onDevopsSession?: (msg: ShiftStartMsg, sessionId: string, mode: DevopsMode | undefined) => void;
   /**
@@ -601,7 +607,12 @@ interface ActiveShift {
    */
   docker?: DockerDecision;
   /** quiet-approvals R1: the box session asked to leave the box; at its end the runner holds the same shift. */
-  devopsOutside?: { why: string; needs: string };
+  devopsOutside?: { why: string; needs: string; writes?: string[] };
+  /**
+   * p3 card 8: the folders outside the box this run may write in (`aom devops-outside --write`), passed only by a LOCAL yes
+   * on the held item (`runApproved`); the box opens each one again through `openGrantFolder` (ceiling, deny lists).
+   */
+  onceWriteFolders?: string[];
   /** Set at the end of such a session: the runner is told after the shift's cleanup. */
   outsideHandover?: boolean;
   /** quiet-approvals S7: the scratch clone of a conflict request in the box (the runner fetches its handover refs). */
@@ -905,7 +916,7 @@ export class ShiftSupervisor {
       baseSha?: string;
       dirtyAtStart?: DirtySnapshot;
     },
-    opts: { devopsMode?: DevopsMode; startedSent?: boolean } = {},
+    opts: { devopsMode?: DevopsMode; startedSent?: boolean; onceWriteFolders?: string[] } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
     // The CEO's management shift has a slot of its own (one at a time, outside the owner's limit like a chat): a
@@ -957,6 +968,10 @@ export class ShiftSupervisor {
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
       ...(opts.devopsMode ? { devopsMode: opts.devopsMode } : {}),
+      // p3 card 8: once write folders only for an outside run (the outer box opens them; the inner box has none)
+      ...(opts.devopsMode === 'outside' && opts.onceWriteFolders?.length
+        ? { onceWriteFolders: [...opts.onceWriteFolders] }
+        : {}),
       // a shift that left the box: the server already saw it start
       ...(opts.startedSent ? { startedSent: true } : {}),
     };
@@ -2184,6 +2199,7 @@ export class ShiftSupervisor {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
               toolchainWrite: this.deps.toolchainWrite?.() ?? null,
+              ...(s.onceWriteFolders?.length ? { onceWriteFolders: s.onceWriteFolders } : {}),
             }
           : {}),
         // gate-fixes-5 Rework 2 (AC3): the inner box binds the remembered "Always" folders (narrowed to the ceiling)
@@ -3504,16 +3520,88 @@ export class ShiftSupervisor {
     const needs = clean(params.needs).slice(0, 500);
     if (!why || !needs) return { ok: false, error: `usage: ${OUTSIDE_HINT}` } as IpcRpcResponse;
     if (s.devopsOutside) return { ok: true, result: { message: 'Already asked. Stop now.' } };
-    s.devopsOutside = { why, needs };
+    // p3 card 8 (a, c): each `--write` folder is checked HERE, before anything is held: a folder no yes could open is never
+    // asked for (and one above the ceiling raises the local step, b)
+    const asked = Array.isArray(params.writes) ? (params.writes as unknown[]) : [];
+    if (asked.length > 8)
+      return { ok: false, error: 'at most 8 --write folders in one ask' } as IpcRpcResponse;
+    const writes: string[] = [];
+    const refused: string[] = [];
+    for (const w of asked) {
+      const r = this.outsideWriteCheck(s, w);
+      if ('refused' in r) refused.push(r.refused);
+      else if (!writes.includes(r.folder)) writes.push(r.folder);
+    }
+    if (asked.length && !writes.length)
+      return {
+        ok: false,
+        error: `${refused.join('\n')}\nNothing to approve: name it in \`aom devops-done\` and say the write was not done; ask again without \`--write\` for other outside work.`,
+      } as IpcRpcResponse;
+    const unasked = writes.length > 0 && this.deps.devopsOutsideUnasked?.(s.msg) === true;
+    s.devopsOutside = { why, needs, ...(writes.length && !unasked ? { writes } : {}) };
     this.addProgress(s, 'status', `asked to work outside the box: ${needs}`);
     setTimeout(() => void s.session?.stop('devops_outside'), 1_000).unref?.();
+    const notes = [
+      ...(refused.length ? [`Not asked for (no yes opens them): ${refused.join('; ')}.`] : []),
+      ...(unasked
+        ? [
+            'This computer runs DevOps requests outside the box without asking: the --write folders are NOT opened; name them in `aom devops-done`.',
+          ]
+        : []),
+    ];
     return {
       ok: true,
       result: {
-        message:
+        message: [
           'Asked. This session ends now; the owner is asked once on this computer, and the request then continues outside the box. Stop now.',
+          ...notes,
+        ].join(' '),
       },
     };
+  }
+
+  /**
+   * p3 card 8 (a, S2): one `--write` folder of `aom devops-outside`: a full path (no \`~\`, no $HOME, no control or bidi
+   * characters, at most 4000 characters, so the folder shown is the folder opened), not an existing file, never a refused
+   * folder (\`pathGrantRefusal\`), under a ceiling root (else the local "needs a change on your computer" step, b) and
+   * passing \`grantPrecheck\`, on Linux. The box checks it again when it opens it.
+   */
+  private outsideWriteCheck(s: ActiveShift, raw: unknown): { folder: string } | { refused: string } {
+    if (typeof raw !== 'string' || !raw) return { refused: '--write needs a full path' };
+    const shown = raw.slice(0, 200);
+    if (raw.length > 4000) return { refused: `${shown}...: longer than 4000 characters` };
+    if (/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(raw))
+      return { refused: `${JSON.stringify(shown)}: contains control or direction characters` };
+    if (!isAbsolute(raw) || /~|\$\{?HOME\b/.test(raw))
+      return {
+        refused: `${shown}: write the full path from / (\`~\` and $HOME are your private box home)`,
+      };
+    if (process.platform !== 'linux') return { refused: `${shown}: folders are opened only on Linux` };
+    const g = resolve(raw);
+    try {
+      if (existsSync(g) && !statSync(g).isDirectory())
+        return { refused: `${g}: an existing file; name the folder it is in` };
+    } catch {
+      return { refused: `${g}: cannot be checked` };
+    }
+    const nl = {
+      home: homedir(),
+      policyRoot: localPolicyDir(),
+      worktrees: this.deps.paths.worktrees,
+      runnerRoot: this.deps.paths.root,
+    };
+    const deny = pathGrantRefusal(g, { ...nl, accountHome: accountHome() });
+    if (deny) return { refused: `${g} is never opened for writing: ${deny}` };
+    const roots = this.deps.ceilingRoots?.() ?? [];
+    if (!roots.some((r) => underRoot(g, resolve(r)) || underRoot(realBase(g), realBase(r)))) {
+      if (s.msg.devops?.requestId) this.deps.ceilingStep?.(s.msg.devops.requestId, s.msg.shiftId, g);
+      return {
+        refused: `${g} is above the limit set on this computer: the owner was asked on the Desk to change it there`,
+      };
+    }
+    const why = grantPrecheck(g, { roots, nl, avoid: [], accountHome: accountHome() });
+    if (why) return { refused: why };
+    return { folder: g };
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */

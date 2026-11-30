@@ -20,6 +20,8 @@ import { reach, waitRelease } from './gates.ts';
  *   [scn:stubs]                architect: write the 0-byte sandbox stubs, one real docs report, report with `aom design`.
  *   [scn:deps]                 builder: `aom devops install npm add left-pad` first, then the mock builder.
  *   [scn:a8]                   builder (first shift only): commit the stubs, remove them again, hand off (A8).
+ *   [scn:outwrite=P1|P2]       DevOps in the box: `aom devops-outside --write P1 --write P2`; outside the box (after the
+ *                              local yes) it just reports done. A refused ask reports done without the write (p3 card 8).
  */
 export const PLACEHOLDERS = [
   '.idea',
@@ -272,6 +274,34 @@ export class ScenarioAdapter extends MockAdapter {
         exitCode: add.code === 0 && done.code === 0 ? 0 : 1,
         finalText: `scn: toolchain ${add.code}/${done.code}`,
       };
+    }
+    const outwrite = part(token, 'outwrite');
+    if (brief.devops && outwrite) {
+      // p3 card 8: DevOps names the folders outside the box it must write in, up front, in its one ask to leave the box
+      if (input.devopsBox === true) {
+        const args = [
+          'devops-outside',
+          '--needs',
+          'writes outside the box',
+          '--why',
+          'the report goes outside the box',
+        ];
+        for (const p of outwrite.split('|')) args.push('--write', p);
+        const ask = await aomIn(input, args);
+        note(
+          `scn: outside write ask -> ${ask.code} ${(ask.err || ask.out).trim().replace(/\s+/g, ' ').slice(0, 600)}`,
+        );
+        if (ask.code === 0) return { exitCode: 0, finalText: 'scn: asked for the outside' };
+        await aomIn(input, [
+          'devops-done',
+          '--summary',
+          'scn: the write outside the box was not done (refused)',
+        ]);
+        return { finalText: 'scn: devops done without the write' };
+      }
+      note('scn: running outside the box');
+      await aomIn(input, ['devops-done', '--summary', 'scn: done outside the box']);
+      return { finalText: 'scn: devops done outside' };
     }
     if (brief.devops && part(token, 'access') !== undefined) {
       // what access the shift was really given (the server's switches narrowed by the local limit)

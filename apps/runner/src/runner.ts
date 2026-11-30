@@ -1067,6 +1067,7 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
@@ -3523,6 +3524,7 @@ export class Runner {
   private holdDevopsShift(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     d: Extract<GateDecision, { action: 'hold' }>,
+    writes?: string[],
   ): void {
     const requestId = msg.devops?.requestId;
     const refusedAt = requestId ? this.refusedRequests.get(requestId) : undefined;
@@ -3541,7 +3543,8 @@ export class Runner {
     const grant = requestId ? this.outsideGrantLines() : '';
     this.approvals.hold({
       decision: grant ? { ...d, detail: `${d.detail}\n${grant}` } : d,
-      replay: { type: 'shift.start', body: msg },
+      // p3 card 8 (S3): the write folders beside the body, never inside it (the R2 record and `rebind` never carry them)
+      replay: { type: 'shift.start', body: msg, ...(writes?.length ? { writes } : {}) },
       ...(requestId ? { requestKey: `devops:${requestId}` } : {}),
     });
   }
@@ -3580,7 +3583,7 @@ export class Runner {
    */
   private holdOutside(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
-    ask: { why: string; needs: string },
+    ask: { why: string; needs: string; writes?: string[] },
   ): void {
     this.leftBox.add(msg.shiftId);
     const policy = this.authority.policy();
@@ -3596,20 +3599,39 @@ export class Runner {
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
       if (this.busyRequest(msg)) return;
+      // p3 card 8: no local yes here, so no `--write` folder is opened (the helper was told so at its ask)
       void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, {
         devopsMode: 'outside',
         startedSent: true,
       });
       return;
     }
-    this.holdDevopsShift(msg, {
-      ...d,
-      summary: `DevOps helper ${msg.agent.name} needs to work outside the safety box: ${ask.needs}`.slice(
-        0,
-        300,
-      ),
-      detail: `asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
-    });
+    // p3 card 8 (S2): the runner's own line on what the yes also opens comes FIRST, above the helper's untrusted text, and
+    // the one-line summary (lists, the Desk) says it too
+    const writes = ask.writes?.length ? ask.writes : undefined;
+    const mark = writes ? ` + writes ${writes.length} folder${writes.length === 1 ? '' : 's'}` : '';
+    const writeLine = writes
+      ? `Approving also opens for writing, for this request only:\n${writes.map((w) => `  ${w}`).join('\n')}\n\n`
+      : '';
+    this.holdDevopsShift(
+      msg,
+      {
+        ...d,
+        summary: `${`DevOps helper ${msg.agent.name} needs to work outside the safety box: ${ask.needs}`.slice(0, 300 - mark.length)}${mark}`,
+        detail: `${writeLine}asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
+      },
+      writes,
+    );
+  }
+
+  /** p3 card 8 (c): a box shift that asks to leave runs outside without a local yes (as `holdOutside` decides). */
+  private outsideRunsUnasked(msg: Extract<ServerToRunner, { type: 'shift.start' }>): boolean {
+    const d = gateDevopsShift(
+      this.authority.policy(),
+      devopsShiftInput(msg),
+      this.authority.devopsGranted(msg.orgId ?? '', msg.agent.agentId),
+    );
+    return d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind) === true);
   }
 
   /** Why DevOps has no Docker on this computer (the local ceiling, or no daemon for the policy), or null. */
@@ -4003,10 +4025,18 @@ export class Runner {
           this.log.warn(`could not remember the approved DevOps job: ${String(err)}`);
         }
       const startedSent = this.leftBox.delete(msg.shiftId);
+      // p3 card 8: the `--write` folders open only after a LOCAL yes on exactly this item (never a passkey decision)
+      const writes = request && r.decidedBy === 'local' ? r.replay.writes : undefined;
       await this.supervisor.handleStart(
         this.narrowShift(msg, request && isRequestShift(msg) ? 'proxy' : 'direct'),
         undefined,
-        request ? { devopsMode: 'outside', ...(startedSent ? { startedSent: true } : {}) } : {},
+        request
+          ? {
+              devopsMode: 'outside',
+              ...(startedSent ? { startedSent: true } : {}),
+              ...(writes?.length ? { onceWriteFolders: writes } : {}),
+            }
+          : {},
       );
       return;
     }

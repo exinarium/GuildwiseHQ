@@ -302,6 +302,11 @@ export async function createDevOpsRequestIn(
     strictOrg?: boolean;
     origin?: DevOpsRequestOrigin;
     context?: DevOpsRequestContext;
+    /**
+     * p3 card 4: a CEO request that repeats the job of an earlier one (`aom ceo devops --again`, checked in the CEO action).
+     * Used only with `origin: 'ceo'`.
+     */
+    repeatOf?: { id: string; jobRef: string; summary: string };
   },
 ): Promise<{ requestId: string; threadId: string }> {
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
@@ -342,6 +347,8 @@ export async function createDevOpsRequestIn(
             ...(input.hygiene ? { hygiene: input.hygiene } : {}),
             ...(input.origin ? { origin: input.origin } : {}),
             ...(input.context ? { context: input.context } : {}),
+            // p3 card 4: the job a CEO request runs (its own, or the repeated one's); never set for other origins
+            ...(input.origin === 'ceo' ? { jobRef: input.repeatOf?.jobRef ?? requestId } : {}),
           },
         },
         actor:
@@ -353,6 +360,19 @@ export async function createDevOpsRequestIn(
         scope: orgScope(agent.org_id),
       },
       threadMessage(requestId, agent.org_id, author, 'comment', input.summary),
+      // p3 card 4 (S1): the Owner sees that this request runs an earlier job (a system line: out of the runner's key)
+      ...(input.origin === 'ceo' && input.repeatOf
+        ? [
+            threadMessage(
+              requestId,
+              agent.org_id,
+              { kind: 'system' },
+              'system',
+              `Declared a repeat of request ${input.repeatOf.id.slice(0, 8)}: ${input.repeatOf.summary.replace(/\s+/g, ' ').slice(0, 200)}. If this workstation remembers your yes, that approved job runs as approved.`,
+              { repeatOf: input.repeatOf.id },
+            ),
+          ]
+        : []),
     ],
     { tx },
   );

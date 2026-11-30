@@ -1323,6 +1323,8 @@ export async function buildDevopsShiftStart(
         body: m.body,
         at: iso(m.created_at) as string,
       })),
+      // p3 card 4: the job a CEO request runs (the runner keys its remembered yes on it, not on the CEO's wording)
+      ...(req.origin === 'ceo' && typeof req.job_ref === 'string' ? { jobRef: req.job_ref } : {}),
     },
     vault: null,
   };

@@ -40,7 +40,16 @@ export const HeldRecordSchema = z.object({
   createdAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   /** What to replay once approved (the server message or command payload); stays on this machine. */
-  replay: z.object({ type: z.string().max(60), body: z.unknown() }),
+  replay: z.object({
+    type: z.string().max(60),
+    body: z.unknown(),
+    /**
+     * p3 card 8 (S3): the folders outside the box a held DevOps shift start asked to write in (`aom devops-outside
+     * --write`), checked by the runner at the ask. Beside `body`, never inside it: `record`, `rebind` and the R2 store never
+     * carry it, and only a LOCAL yes on this item opens them (`runApproved`).
+     */
+    writes: z.array(z.string().max(4000)).max(8).optional(),
+  }),
   /** Deploy pins this item can add with `approve --pin`: the hash without the commit, and with it. */
   pin: z.object({ base: z.string().length(64), bound: z.string().length(64).nullable() }).optional(),
   /** Why it is held beyond its kind (`setup pending`, ...), shown with it. */
@@ -187,6 +196,8 @@ export const JOB_KEY_FIELDS = {
     'scan',
     'scanKind',
     'history',
+    // p3 card 4: in the key only as a uuid (a CEO request), and then the CEO's wording is out (jobProjection)
+    'jobRef',
   ],
 } as const;
 
@@ -229,33 +240,66 @@ export const withoutIdentity = (body: unknown): Obj => without(body, IDENTITY);
  */
 export const withoutDispatchIdentity = (body: unknown): Obj => without(body, DISPATCH_IDENTITY);
 
-/** D2: the projection of a `shift.start` the R2 key is computed over (JOB_KEY_FIELDS only). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** p3 card 4: the job reference a CEO request carries (`devops.jobRef`), when it is a uuid; anything else is ignored. */
+export function jobRefOf(body: unknown): string | null {
+  const d = isObj(body) ? body.devops : undefined;
+  const ref = isObj(d) ? d.jobRef : undefined;
+  return typeof ref === 'string' && UUID.test(ref) ? ref : null;
+}
+
+/**
+ * D2: the projection of a `shift.start` the R2 key is computed over (JOB_KEY_FIELDS only).
+ *
+ * p3 card 4: with a uuid `devops.jobRef` (a CEO request; the CEO declares a repeat with `--again`) the CEO's WORDING is
+ * left out: `devops.summary`, `brief.card.title` and the first history entry of kind `comment` written by
+ * `devops.requestedBy.name` (the request text). `jobRef` is in instead. Everything else stays: access, approval, later
+ * entries (the owner's follow-ups), the agent, the org. Without one the projection is exactly the v2 one.
+ */
 export function jobProjection(body: unknown): Obj {
   if (!isObj(body)) return {};
+  const jobRef = jobRefOf(body);
   const out: Obj = {};
   for (const k of JOB_KEY_FIELDS.top) if (body[k] !== undefined) out[k] = body[k];
-  if (body.brief !== undefined) out.brief = withoutIdentity({ brief: body.brief }).brief;
+  if (body.brief !== undefined) {
+    out.brief = withoutIdentity({ brief: body.brief }).brief;
+    if (jobRef && isObj(out.brief) && isObj(out.brief.card)) delete out.brief.card.title;
+  }
   if (isObj(body.devops)) {
     const d = body.devops;
     const devops: Obj = {};
+    const requester = isObj(d.requestedBy) ? d.requestedBy.name : undefined;
     for (const k of JOB_KEY_FIELDS.devops) {
       if (d[k] === undefined) continue;
-      devops[k] =
-        k === 'history' && Array.isArray(d.history)
-          ? d.history
-              .filter((h) => !(isObj(h) && h.kind === BOOKKEEPING.historyKind))
-              .map((h) => (isObj(h) ? { authorName: h.authorName, kind: h.kind, body: h.body } : h))
-          : d[k];
+      if (k === 'jobRef' || (jobRef && k === 'summary')) continue;
+      if (k === 'history' && Array.isArray(d.history)) {
+        let entries = d.history.filter((h) => !(isObj(h) && h.kind === BOOKKEEPING.historyKind));
+        if (jobRef) {
+          const first = entries.findIndex(
+            (h) =>
+              isObj(h) && h.kind === 'comment' && typeof requester === 'string' && h.authorName === requester,
+          );
+          if (first >= 0) entries = entries.filter((_h, i) => i !== first);
+        }
+        devops[k] = entries.map((h) =>
+          isObj(h) ? { authorName: h.authorName, kind: h.kind, body: h.body } : h,
+        );
+      } else devops[k] = d[k];
     }
+    if (jobRef) devops.jobRef = jobRef;
     out.devops = devops;
   } else if (body.devops !== undefined) out.devops = body.devops;
   return out;
 }
 
-/** D2 (quiet-approvals R2): the key of a `shift.start`: sha256 of the canonical `{v: 2, job: jobProjection(body)}`. */
-export const r2Key = (body: unknown): string => sha256Hex(canonicalJson({ v: 2, job: jobProjection(body) }));
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * D2 (quiet-approvals R2): the key of a `shift.start`: sha256 of the canonical `{v: 2, job: jobProjection(body)}`. p3 card
+ * 4: a body with a uuid `devops.jobRef` is keyed `{v: 3, ...}`, so it never meets a v2 key; without one the key is
+ * byte-identical to before (owner-filed requests and existing entries are unchanged).
+ */
+export const r2Key = (body: unknown): string =>
+  sha256Hex(canonicalJson({ v: jobRefOf(body) ? 3 : 2, job: jobProjection(body) }));
 
 const at = (o: unknown, path: readonly string[]): unknown => {
   let v: unknown = o;
@@ -329,7 +373,14 @@ export function rebind(approved: Obj, next: unknown): Obj | null {
 /** S2: the version of a held item (what it runs, ids aside, for a shift start; otherwise everything it shows and replays). */
 export function heldVersion(r: Pick<HeldRecord, 'kind' | 'summary' | 'detail' | 'replay'>): string {
   if (r.replay.type === 'shift.start')
-    return sha256Hex(canonicalJson({ v: 2, start: withoutDispatchIdentity(r.replay.body) }));
+    return sha256Hex(
+      canonicalJson({
+        v: 2,
+        start: withoutDispatchIdentity(r.replay.body),
+        // p3 card 8 (S3): the write folders are part of what a yes approves (absent: the hash is unchanged)
+        ...(r.replay.writes?.length ? { writes: r.replay.writes } : {}),
+      }),
+    );
   return sha256Hex(canonicalJson({ kind: r.kind, summary: r.summary, detail: r.detail, replay: r.replay }));
 }
 

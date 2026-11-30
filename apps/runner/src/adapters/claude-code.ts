@@ -52,6 +52,7 @@ import {
   deleteRootsFor,
   type GuardConfig,
   grantFolder,
+  pathSpellingReason,
   realBase,
 } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
@@ -296,6 +297,66 @@ export function addInstallRedirect(settings: ClaudeSettings): void {
     PreToolUse: [
       ...(settings.hooks?.PreToolUse ?? []),
       { matcher: 'Bash', hooks: [{ type: 'command' as const, command, timeout: 5 }] },
+    ],
+  };
+}
+
+/**
+ * p3 card 8 (d): a write spelled with `~`, `$HOME` or `${HOME}` in a runner-built box lands in the private box home and is
+ * lost. This PreToolUse hook (plain shell, like `addInstallRedirect`) refuses it up front (exit 2) with the runner's "write
+ * the full path" message (`pathSpellingReason`):
+ * - Write/Edit/NotebookEdit with such a path, in both boxes;
+ * - inner box only: Bash where `>`, `>>`, `tee`, `mkdir` or `touch` (whole words) is followed by such a word.
+ * Reads (`cat ~/a`) and a copy FROM `~` (`cp ~/a /x`) pass. The input is only grepped and printed with `printf '%s'`,
+ * never evaluated. A hint, not a boundary: the box and the guard decide.
+ */
+export const TILDE_FILE_TOOL_RE =
+  '"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"(~|\\$HOME|\\$\\{HOME\\})(/[^"]*)?"';
+export const TILDE_BASH_WRITE_RE =
+  '(>|(^|[^[:alnum:]_.-])(tee|mkdir|touch)([[:space:]]+-[^[:space:]]*)*)[[:space:]]*(\\\\?["\'])?(~|\\$HOME|\\$\\{HOME\\})(/[^"[:space:];|&)<>\\\\\']*)?([[:space:]"\';|&)<>\\\\]|$)';
+const TILDE_WORD_RE = '(~|\\$HOME|\\$\\{HOME\\})(/[^"[:space:];|&)<>\\\\\']*)?';
+
+export function addTildeWriteHint(
+  settings: ClaudeSettings,
+  o: { level: 'inner' | 'outer'; boxHome: string; realHome: string },
+): void {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  const W = '\u0001';
+  const A = '\u0002';
+  const tail =
+    o.level === 'inner'
+      ? ' To write in a folder outside the box, ask `aom devops-outside --write <full path>`; a plain write error raises no step.'
+      : '';
+  const msg = `${pathSpellingReason(W, A, o.boxHome, o.realHome)}${tail}`;
+  const [p0 = '', rest = ''] = msg.split(W);
+  const [p1 = '', p2 = ''] = rest.split(A);
+  const home = o.realHome.replace(/\/+$/, '');
+  const command = (re: string) =>
+    [
+      'in=$(cat)',
+      `w=$(printf '%s' "$in" | grep -oE ${quote(re)} | head -n 1 | grep -oE ${quote(TILDE_WORD_RE)} | head -n 1)`,
+      '[ -n "$w" ] || exit 0',
+      `case "$w" in '\${HOME}'*) r=\${w#'\${HOME}'};; '$HOME'*) r=\${w#'$HOME'};; *) r=\${w#'~'};; esac`,
+      `printf '%s' ${quote(p0)} "$w" ${quote(p1)} ${quote(home)}"$r" ${quote(p2)} >&2`,
+      `printf '\\n' >&2`,
+      'exit 2',
+    ].join('; ');
+  settings.hooks = {
+    ...(settings.hooks ?? {}),
+    PreToolUse: [
+      ...(settings.hooks?.PreToolUse ?? []),
+      {
+        matcher: 'Write|Edit|NotebookEdit',
+        hooks: [{ type: 'command' as const, command: command(TILDE_FILE_TOOL_RE), timeout: 5 }],
+      },
+      ...(o.level === 'inner'
+        ? [
+            {
+              matcher: 'Bash',
+              hooks: [{ type: 'command' as const, command: command(TILDE_BASH_WRITE_RE), timeout: 5 }],
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -989,6 +1050,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         once.push(g);
         derive.writeRoots?.push(g);
       }
+    }
+    // p3 card 8: the `--write` folders of a locally approved outside run (outer box only: `cfg` is its guard config)
+    for (const w of cfg ? (input.onceWriteFolders ?? []) : []) {
+      if (!isAbsolute(w)) continue;
+      const g = resolve(w);
+      if (!once.includes(g)) once.push(g);
     }
     const always = alwaysPaths.filter((p) => isAbsolute(p)).map((p) => resolve(p));
     const inside = (c: string, p: string) => c === p || c.startsWith(`${p}/`);
@@ -1772,6 +1839,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // the box is the boundary: Claude Code's own sandbox is off inside it (never nested); gate-fixes-1 F1: the inner
       // box fences only the file tools, by a launch-only key in a read-only folder beside the config dir
       const rb = forRunnerBox(baseSettings, level);
+      // p3 card 8 (d): a `~` write gets the runner's "write the full path" hint, not a generic denial
+      addTildeWriteHint(rb.settings, { level, boxHome, realHome: this.realHome() });
       const launchFile = writeLaunchSettings(launchDir, rb.launch);
       resetBoxConfigDir(configDir, {
         settings: rb.settings,

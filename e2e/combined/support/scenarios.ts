@@ -152,6 +152,26 @@ export const SCENARIOS: Record<string, Handling> = {
     title:
       'The tool-download tick (row 8): without it an environment prepare with installs asks once, with it nothing asks',
   },
+  D9: {
+    kind: 'auto',
+    title:
+      'p3 card 8: a write outside the box is one local question (the folder first in it); a never-grantable one asks nobody; one above the limit raises the Desk step',
+  },
+  D10: {
+    kind: 'auto',
+    title:
+      'p3 card 3 (deploy 6): an Urgent CEO notice closes once the owner resolved its item; the CEO sees no stale notice and what closed',
+  },
+  D11: {
+    kind: 'auto',
+    title:
+      'p3 card 11: a Desk Dismiss of the held notice leaves the local hold as it was; a local yes still runs it',
+  },
+  D12: {
+    kind: 'auto',
+    title:
+      'p3 card 4 (DESIGN T4c): a reworded CEO repeat (--again) runs the approved job with no new yes; reworded without it is asked',
+  },
   'D-box': {
     kind: 'owner',
     title:

@@ -217,7 +217,7 @@ export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
 export const insideBoxRpc = (method: string): boolean =>
   INSIDE_BOX_RPC.has(method) || method.startsWith('graph.');
 
-export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why>';
+export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why> [--write <full path>]...';
 
 /** The one sentence a refused verb gets in the box. */
 export const boxRefusal = (what: string): string =>
@@ -240,6 +240,8 @@ install outside your folders, a remote host), do not try to work around it. Run:
     ${OUTSIDE_HINT}
 
 That ends this session and asks the owner once on this computer; after the yes the request continues outside the box.
+To write in a folder outside the box, name each one by its full path with \`--write <full path>\` (at most 8): the same yes
+then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual; \`aom devops-approval\` is not used here.`;
 
 /** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */

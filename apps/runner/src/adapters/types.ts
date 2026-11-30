@@ -207,6 +207,11 @@ export interface ShiftStartInput {
    * against `ceilingRoots`), so a remembered grant works on the next request without leaving the box.
    */
   alwaysWriteFolders?: string[];
+  /**
+   * p3 card 8: outer box only: the folders `aom devops-outside --write` named, given only after a LOCAL yes on that held
+   * item. The box opens each one as an Allow once folder through the same `openGrantFolder` (ceiling, deny lists, avoid).
+   */
+  onceWriteFolders?: string[];
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**

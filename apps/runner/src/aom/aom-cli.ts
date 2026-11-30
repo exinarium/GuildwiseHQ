@@ -864,11 +864,11 @@ const CEO_USAGE = `usage: aom ceo diag server|workstation <name> ... (diagnostic
        aom ceo act <action> [--<param> <value>]... --reason "<why>" --confidence 0.0-1.0 [--evidence ledger:<id>|memory:<id>|signal:<id>|hr:<id>]... [--dry-run] [--key <k>]
        aom ceo act move-workstation --agent <name|id> --to <workstation>  |  act move-agents-off --from <workstation> --to <workstation>   (+ --reason "..." --confidence ...)
        aom ceo recommend --item <desk id> [--option <o1>|--text "..."] --reason "..." --confidence 0.0-1.0  |  --action <name> [--<param> <value>]... --reason "..." --confidence ...
-       aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>]
+       aom ceo notify --kind needs_you|urgent|task_done --text "..." [--title "..."] [--task <id>] [--item <id>] [--request <devops request id>]
        aom ceo task create --title "..." [--request "..."] [--due <iso>] | task update --id <id> [--status s] [--note "..."] [--watch card:<id>]... | task list
        aom ceo memory propose --text "..." --source owner_chat|desk:<item id> [--kind rule|preference|fact] [--quote "..."]
        aom ceo review-reply --item <desk item id> --agree|--disagree --reflection "<what you got wrong and why>" --lesson "<rule for next time>" [--card-changes "<comments on the BA's proposed cards>"]   (a decision_review wake)
-       aom ceo devops (--project KEY | --env NAME | --workstation <name>) --text "<what DevOps should do>" [--card <ref>] [--wait <seconds>] [--reason "..." --confidence ...]
+       aom ceo devops (--project KEY | --env NAME | --workstation <name>) --text "<what DevOps should do>" [--card <ref>] [--again <earlier request id>] [--wait <seconds>] [--reason "..." --confidence ...]
        aom ceo draft-cards --project KEY --file cards.json   (up to 10 draft cards from a JSON array; nothing is specified)
        aom ceo correction record [--action <action id>] --text "<the owner's words>" --rule "<the rule, in his words>" [--undo]   (owner turns only)
        aom ceo job start --kind <slug> [--why "<owner's words>"] | job log --kind <slug> --title "..." --summary "..." [--project KEY] [--command "<the main shell command it was done with>"] | job repeats   (work you did yourself instead of through the board)
@@ -1206,6 +1206,7 @@ async function ceoVerb(ctx: AomContext, p: Parsed): Promise<number> {
           ...(one(p, 'title') ? { title: one(p, 'title') } : {}),
           ...(one(p, 'task') ? { task: one(p, 'task') } : {}),
           ...(one(p, 'item') ? { item: one(p, 'item') } : {}),
+          ...(one(p, 'request') ? { request: one(p, 'request') } : {}),
           ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
         }),
       );
@@ -2111,16 +2112,23 @@ const VERBS: Record<string, Verb> = {
   },
   /**
    * quiet-approvals R1: `aom devops-outside --needs "<what>" --why "<why>"` (the DevOps engineer inside the box): ends this
-   * session and asks the owner once, on the workstation, to run the request outside the box.
+   * session and asks the owner once, on the workstation, to run the request outside the box. p3 card 8: `--write <full
+   * path>` (repeatable, at most 8) names folders outside the box the same local yes opens for writing.
    */
   'devops-outside': async (ctx, p) => {
     const needs = one(p, 'needs');
     const why = one(p, 'why');
-    if (!needs?.trim() || !why?.trim())
+    // p3 card 8 (a): the folders outside the box this request writes in, each by its full path (checked by the runner)
+    const writes = many(p, 'write');
+    if (!needs?.trim() || !why?.trim() || writes.length > 8)
       throw new UsageError(
-        'usage: aom devops-outside --needs "<what the box does not allow>" --why "<why the request needs it>"',
+        'usage: aom devops-outside --needs "<what the box does not allow>" --why "<why the request needs it>" [--write <full path>]... (at most 8)',
       );
-    const r = (await rpc(ctx, 'devops.outside', { needs, why })) as { message?: string };
+    const r = (await rpc(ctx, 'devops.outside', {
+      needs,
+      why,
+      ...(writes.length ? { writes } : {}),
+    })) as { message?: string };
     ctx.io.out(`${r.message ?? 'Asked. Stop now.'}\n`);
     return 0;
   },
@@ -2946,7 +2954,7 @@ export const USAGE = `usage: aom <verb> [options]
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)
   devops-done --summary "<text>" [--command "<c>"]...                  DevOps engineer: request completed
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
-  devops-outside --needs "<what>" --why "<why>"  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
+  devops-outside --needs "<what>" --why "<why>" [--write <full path>]...  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)

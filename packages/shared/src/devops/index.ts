@@ -268,6 +268,12 @@ export const DevopsShiftSchema = z.object({
   history: z
     .array(z.object({ authorName: z.string(), kind: z.string(), body: z.string(), at: z.iso.datetime() }))
     .default([]),
+  /**
+   * p3 card 4: the job a CEO request runs (the request id of the first request of that job; a repeat declared with
+   * `aom ceo devops --again` carries the earlier one). Set only for CEO requests. With it the runner's remembered yes
+   * ignores the CEO's wording (summary, card title, first request comment) and runs exactly the approved body.
+   */
+  jobRef: z.uuid().optional(),
 });
 export type DevopsShift = z.infer<typeof DevopsShiftSchema>;
 
