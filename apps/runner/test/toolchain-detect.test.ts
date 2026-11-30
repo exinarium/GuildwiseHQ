@@ -141,6 +141,31 @@ describe('toolchain: stack detection', () => {
     expect(d[0]?.params.nodeMajor).toBe('20');
   });
 
+  it('card 21 (T3): the full Node.js pin, highest wins across .nvmrc, .node-version, .tool-versions and engines', () => {
+    const pin = (files: Record<string, string>) => detect({ 'package.json': '{}', ...files })[0]?.params;
+    expect(
+      pin({
+        'package.json': JSON.stringify({ engines: { node: '>=22.21' } }),
+        '.nvmrc': '22.20\n',
+        '.node-version': '22.23.1\n',
+      }),
+    ).toMatchObject({ nodeVersion: '22.23.1', nodeMajor: '22' });
+    // an upper bound never pins
+    expect(
+      pin({ 'package.json': JSON.stringify({ engines: { node: '<24 >=22' } }), '.nvmrc': '22.23' }),
+    ).toMatchObject({ nodeVersion: '22.23', nodeMajor: '22' });
+    expect(
+      pin({ 'package.json': JSON.stringify({ engines: { node: '<24' } }) })?.nodeVersion,
+    ).toBeUndefined();
+    // an alias pins nothing; engines still does
+    expect(
+      pin({ 'package.json': JSON.stringify({ engines: { node: '>=22.23' } }), '.nvmrc': 'lts/*\n' }),
+    ).toMatchObject({ nodeVersion: '22.23' });
+    expect(pin({ '.nvmrc': 'lts/*\n' })?.nodeVersion).toBeUndefined();
+    expect(pin({ '.tool-versions': 'python 3.12.1\nnode 22.23.0\n' })?.nodeVersion).toBe('22.23.0');
+    expect(pin({ '.nvmrc': 'v22.23\n' })?.nodeVersion).toBe('22.23');
+  });
+
   it('Python: uv, poetry and pipenv are told apart; the version comes from .python-version or requires-python', () => {
     expect(
       detect({ 'pyproject.toml': '[project]\nrequires-python = ">=3.11"\n', 'uv.lock': '' })[0]?.params,

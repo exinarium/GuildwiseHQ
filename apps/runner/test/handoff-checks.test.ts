@@ -209,17 +209,49 @@ describe('checks at aom handoff', () => {
       'exit 1',
     ].join('; ');
     const checks = { suites: [fmtCheck({ cmd: ['sh', '-c', out] })], detect: false };
-    await run(checks, async (wt, post) => {
-      execFileSync('mkdir', ['-p', join(wt, 'e2e', 'tests')]);
-      writeFileSync(join(wt, 'e2e', 'tests', 'x.spec.ts'), 'x\n');
-      sh(wt, 'git', ['add', '-A']);
-      execFileSync('git', ['commit', '-q', '-m', 'spec'], { cwd: wt });
-      commit(wt, 'a.txt', 'ok\n', 'product change');
-      expect((await post()).json.accepted).toBe(true);
+    const posts: Record<string, Post> = {};
+    // the tester writes the E2E spec (a builder may not: builder_edited_e2e); the builder then makes the product change
+    const adapter = new ScriptedAdapter(async (i, ctl) => {
+      const post = () =>
+        ctl.post('/v1/report', {
+          report: { kind: 'outcome', outcomeId: 'handoff', note: 'done', data: EVIDENCE },
+        });
+      if (i.agent.roleKey === 'tester') {
+        execFileSync('mkdir', ['-p', join(i.cwd, 'e2e', 'tests')]);
+        writeFileSync(join(i.cwd, 'e2e', 'tests', 'x.spec.ts'), 'x\n');
+        sh(i.cwd, 'git', ['add', '-A']);
+        execFileSync('git', ['commit', '-q', '-m', 'spec'], { cwd: i.cwd });
+        posts.tester = await post();
+        return;
+      }
+      commit(i.cwd, 'a.txt', 'ok\n', 'product change');
+      posts.builder = await post();
     });
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]) });
+    const tester = BUILTIN_ROLES.find((r) => r.key === 'tester')!;
+    const base = makeShiftStart({ stage: 'build', remoteNormalized: h.repo.remoteNormalized }) as {
+      agent: Record<string, unknown>;
+    };
+    h.server.send(
+      'shift.start',
+      makeShiftStart({
+        stage: 'build',
+        remoteNormalized: h.repo.remoteNormalized,
+        outcomes: OUTCOMES,
+        briefExtra: { checks },
+        startExtra: { agent: { ...base.agent, roleKey: 'tester', permissions: tester.permissions } },
+      }),
+    );
+    await h.server.waitFor('shift.ended', undefined, 60_000);
+    expect(posts.tester?.json.accepted).toBe(false);
+    expect(posts.tester?.json.error).toContain('tests/x.spec.ts');
+    // the builder: `src/a.txt` in the URL of the code frame does not make the tester's finding the builder's
+    await h.runShift({ stage: 'build', mode: 'reuse', outcomes: OUTCOMES, briefExtra: { checks } });
+    expect(posts.builder?.json).toMatchObject({ accepted: true });
     const reports = outcomes();
+    expect(reports).toHaveLength(1);
     expect(reports[0]?.checks?.[0]).toMatchObject({ status: 'deferred', owedBy: 'tester' });
-  }, 60_000);
+  }, 90_000);
 
   it('without brief.checks the report has no checks (an older server)', async () => {
     await run(undefined, async (wt, post) => {

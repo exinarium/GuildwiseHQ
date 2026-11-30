@@ -79,6 +79,10 @@ describe('provenance: the server decides, the runner enforces', () => {
     });
     // the static brief carries the routing rule and the verbs; the first turn carries the dynamic context
     expect(start.context.ceo.brief).toContain('Use the system first');
+    // card 22 (T22d): installs go in a DevOps request of their own
+    expect(start.context.ceo.brief).toContain(
+      'An install (a tool, a toolchain) goes in a request of its own, never together with deletes or writes outside the box',
+    );
     expect(start.context.ceo.brief).toContain('aom runner restart');
     expect(start.briefDelta).toContain("The owner's rules");
     expect(start.resumeSessionId).toBeUndefined();

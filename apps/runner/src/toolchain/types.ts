@@ -67,6 +67,11 @@ export interface ToolSpec {
   name: string;
   /** Tried in order; the first that exits 0 (and matches) proves the tool. */
   checks: (p: Params, platform: Platform) => Check[];
+  /**
+   * card 21: checks that must also exit 0 once a check proved the tool (npm beside Node.js); otherwise the tool counts as
+   * missing.
+   */
+  requires?: (p: Params, platform: Platform) => Check[];
   /** Minimal version (dotted numbers, compared segment by segment) the repository asks for. */
   minVersion?: (p: Params) => string | undefined;
   /**

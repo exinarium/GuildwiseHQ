@@ -12,6 +12,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { alwaysPathRefusal, pathGrantRefusal, realBase } from '../devops/guard.ts';
 import { clonesUnder } from '../git/harden.ts';
+import { codeFolderRefusal } from './grant-record.ts';
 
 /**
  * quiet-approvals phase B, R5-B1: the folder check of the local ceiling. A folder from a Desk click (`allowedPaths`) is
@@ -210,6 +211,9 @@ export function grantPrecheck(g: string, ctx: GrantContext): string | null {
     const deny = pathGrantRefusal(spelled, denyCtx);
     if (deny) return `${want} is never opened for writing: ${deny}`;
   }
+  // review 22-3 B2: never one of the runner's code folders (or above one): only a new folder inside it
+  const code = codeFolderRefusal(want);
+  if (code) return code;
   if (want.split(sep).includes('.git') || gReal.split(sep).includes('.git'))
     return `${want} is inside a git folder (.git)`;
   // the ceiling root, as given or real; G's real location must stay under the same root's real location

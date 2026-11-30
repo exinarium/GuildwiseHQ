@@ -4,6 +4,7 @@ import {
   type DevOpsAccess,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  grantPlace,
   normalizeRemoteUrl,
   ReleasePreparePayloadSchema,
   type ReleaseSignPayload,
@@ -11,6 +12,7 @@ import {
   redactUrlPassword,
 } from '@aom/shared';
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
+import { localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
 
 /**
@@ -480,7 +482,11 @@ export function gateDevopsShift(
   if (!granted)
     return {
       action: 'refuse',
-      reason: `DevOps is not granted to this agent on this workstation: run \`guildwise-runner devops grant ${s.orgId}\` on the workstation`,
+      // card 22: where the missing switch lives, with the exact command (the runner user's CLI, as the Desk step shows it)
+      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(
+        localCommand(runnerCli(policy), 'devops grant', [s.orgId, '--agent', s.agentId]),
+        s.orgId,
+      )}`,
     };
   const pending = setupPending(policy);
   if (policy.devopsRequests === 'auto' && !pending) return { action: 'run' };

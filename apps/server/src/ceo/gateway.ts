@@ -59,8 +59,16 @@ const WRITE_OPS = new Set([
 async function noticeSubject(
   ctx: Ctx,
   orgId: string,
-  rpc: { kind: string; item?: string | undefined; task?: string | undefined },
+  rpc: { kind: string; item?: string | undefined; task?: string | undefined; request?: string | undefined },
 ): Promise<{ key: string; state: string } | undefined> {
+  // p3 (card 3): a notice about a DevOps request; its state is the request status, so a newer state supersedes it
+  if (rpc.request) {
+    const d = await one(ctx.pool, 'SELECT status FROM devops_requests WHERE id=$1 AND org_id=$2', [
+      rpc.request,
+      orgId,
+    ]);
+    if (d) return { key: `devops:${rpc.request}:notify:${rpc.kind}`, state: d.status };
+  }
   if (rpc.item) {
     const d = await one(
       ctx.pool,
@@ -441,6 +449,7 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
           deskItemId: rpc.item,
           subject: key,
           ...(subject ? { once: subject } : {}),
+          ...(rpc.request && subject?.key.startsWith('devops:') ? { requestId: rpc.request } : {}),
         });
         if (r.suppressed)
           return [

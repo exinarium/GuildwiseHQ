@@ -836,10 +836,11 @@ async function cardHasOwnWork(input: GuardInput, now: BranchSnapshot, tip: strin
 }
 
 /**
- * commits_on_other_branch. Main, the working and base branch, the card's own other branches and non-card branches are
- * refused whenever they gain local commits. A branch of another card (its ref in the name, a card branch prefix, or
- * checked out in a sibling worktree) is refused only when this shift made the move (its commits are in this worktree's
- * HEAD reflog since the shift started); without a HEAD reflog it is refused too.
+ * commits_on_other_branch. Main, the working and base branch, and the card's own other branches are refused whenever
+ * they gain local commits. Any other branch (another card's: its ref in the name, a card branch prefix, or checked out in
+ * a sibling worktree; and, card 9, a non-card branch such as `scratch`) is refused only when this shift made the move
+ * (its commits are in this worktree's HEAD reflog since the shift started); without a HEAD reflog it is refused too. A
+ * non-card branch that passes is told as a WARN (`onWarn`: the runner log and the card's activity).
  */
 export async function otherBranchViolation(input: GuardInput): Promise<GuardViolation | null> {
   const now = await snapshotBranches(input.worktree);
@@ -876,16 +877,22 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
       );
       continue;
     }
+    // card 9: a branch that is not protected, not a card's and not in a sibling worktree (`scratch`, `feature/x` in the
+    // owner's checkout) is judged by provenance too: a person's hand commit there passes, with a WARN
+    let nonCard = false;
     if (protectedSet.has(b)) provenance = siblings.has(b);
     else if (siblings.has(b)) provenance = true;
     else {
       const ref = cardRefOfBranch(b, input.projectKey, ownTicket);
+      // the card's own other branches stay strict
       if (ref && ref === ownRef) provenance = false;
-      else
-        provenance =
-          ref !== null ||
-          CARD_BRANCH_PREFIXES.some((p) => b.startsWith(p)) ||
-          (!!input.cardBranchPrefix && b.startsWith(input.cardBranchPrefix));
+      else {
+        provenance = true;
+        nonCard =
+          ref === null &&
+          !CARD_BRANCH_PREFIXES.some((p) => b.startsWith(p)) &&
+          !(!!input.cardBranchPrefix && b.startsWith(input.cardBranchPrefix));
+      }
     }
     if (!provenance) {
       moved.push(b);
@@ -895,6 +902,8 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
     if (shas === null) moved.push(`${b} (provenance unknown: this worktree keeps no HEAD reflog)`);
     else if (await madeByThisShift(input, tip, before, shas))
       moved.push(`${b} (commits made in this worktree)`);
+    else if (nonCard)
+      input.onWarn?.(`${b} gained commits during the shift outside this worktree; not counted`);
   }
   if (moved.length === 0) return null;
   return {

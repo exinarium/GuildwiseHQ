@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { execa } from 'execa';
+import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
 import { clearLockStub } from './config-lock.ts';
 import { GIT_HARDEN_ENV, gitlinkExcludes, gitPointerProblem, hardenedGitArgs } from './harden.ts';
@@ -170,6 +171,15 @@ export async function git(cwd: string, args: string[], opts: GitOptions = {}): P
   // a worktree whose .git file points somewhere it should not is not a place to run git (docs/RUNNER.md, "the repository's configuration")
   const pointer = gitPointerProblem(cwd);
   if (pointer) return { stdout: '', stderr: `refusing to run git: ${pointer}`, exitCode: 128 };
+  // review 22-3: never in a clone inside a folder a DevOps box was given for writing (its config, hooks and attributes
+  // may be box-written); covers hygiene, completion, worktrees, the broker and every other entry point of git()
+  const written = devopsWrittenFolderOf(cwd);
+  if (written)
+    return {
+      stdout: '',
+      stderr: `refusing to run git: ${cwd} is in ${written}, a folder opened for DevOps to write`,
+      exitCode: 128,
+    };
   // no superproject command the runner starts looks inside a submodule or a nested repository
   const guarded = await withSubmoduleGuards(cwd, args, opts.env);
   if ('refused' in guarded)

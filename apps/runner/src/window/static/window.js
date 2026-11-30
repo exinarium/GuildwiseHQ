@@ -331,6 +331,15 @@
                 text: 'Look and approve',
                 onclick: () => confirmHeld(it, true),
               }),
+              // p8: only on an item that names folders to write in
+              it.writes && it.writes.length
+                ? h('button', {
+                    class: 'btn',
+                    type: 'button',
+                    text: 'Yes, and always for these folders',
+                    onclick: () => confirmHeld(it, true, true),
+                  })
+                : null,
               h('button', {
                 class: 'btn',
                 type: 'button',
@@ -452,6 +461,47 @@
           },
         }),
       ),
+    );
+  }
+
+  /**
+   * p8 (S2): the folders DevOps always writes, per organization, as text, each with Remove only. A folder is added only by
+   * "Yes, and always for these folders" on a waiting item; this page never adds one.
+   */
+  function writeFoldersSection(list, command) {
+    if (!list) return null;
+    return h(
+      'div',
+      { id: 'write-folders' },
+      h('h3', { text: 'Folders DevOps always writes' }),
+      list.length
+        ? list.map((o) =>
+            h(
+              'div',
+              { class: 'card' },
+              h('p', {
+                text: `${o.orgName}${o.inUse ? '' : ' (not used: this DevOps helper is not granted here now)'}`,
+              }),
+              o.folders.map((f) =>
+                h(
+                  'div',
+                  { class: 'actions' },
+                  h('code', { text: f }),
+                  h('button', {
+                    class: 'btn',
+                    type: 'button',
+                    text: 'Remove',
+                    onclick: () =>
+                      ask(`Stop letting DevOps write ${f} without asking?`, null, 'Yes, remove', async () =>
+                        send({ action: 'writeFolder.remove', orgId: o.orgId, path: f }),
+                      ),
+                  }),
+                ),
+              ),
+            ),
+          )
+        : h('p', { class: 'muted', text: 'None. A waiting DevOps item that names folders can add them.' }),
+      command ? commandBox(command) : null,
     );
   }
 
@@ -584,6 +634,7 @@
         ),
       ),
       ceilingSection(a.ceiling),
+      writeFoldersSection(a.writeFolders, a.writeFoldersCommand),
       h('h3', { text: 'Install scripts' }),
       repos.length
         ? repos
@@ -793,7 +844,7 @@
     S.dialogOpen = true;
     dlg.showModal();
   }
-  function confirmHeld(it, approve) {
+  function confirmHeld(it, approve, always) {
     if (!approve) {
       ask(`Deny "${it.what}"? It will not run.`, it.detail, 'Yes, deny', () =>
         send({ action: 'held.deny', id: it.id }),
@@ -809,6 +860,35 @@
           h('span', { text: 'Also allow unchanged re-publishes of this app without asking (pin)' }),
         )
       : null;
+    if (always) {
+      ask(
+        `${it.what}: run exactly this, and keep these folders writable for this organization's DevOps helper on every later request?`,
+        `${(it.writes || []).join('\n')}\n\n${it.detail}`,
+        'Yes, and always for these folders',
+        async () => {
+          const r = await sendFull({
+            action: 'held.approve',
+            id: it.id,
+            version: it.version,
+            alwaysWrites: true,
+          });
+          // review S: approved, but nothing remembered (another engineer is granted now, or the list filled): say why
+          if (r.ok && r.data?.notRemembered)
+            setTimeout(
+              () =>
+                ask(
+                  `Approved, but no folder was remembered: ${r.data.notRemembered}`,
+                  null,
+                  'OK',
+                  async () => null,
+                ),
+              0,
+            );
+          return r.error;
+        },
+      );
+      return;
+    }
     ask(
       `${it.what}: run exactly this?`,
       it.detail,
@@ -823,6 +903,18 @@
         }),
       extra,
     );
+  }
+  /** Sends one change; returns `{ ok, data, error }` (the answer's body, for messages beside a success). */
+  async function sendFull(change) {
+    let r = await api('POST', '/api/change', change);
+    if (r.status === 401 && (await signIn())) r = await api('POST', '/api/change', change);
+    if (r.status === 401) {
+      showSignIn('Signed out. Pair or sign in again.');
+      return { ok: false, data: null, error: null };
+    }
+    return r.status === 200
+      ? { ok: true, data: r.data, error: null }
+      : { ok: false, data: r.data, error: r.data?.error || `error ${r.status}` };
   }
   /** Sends one change; returns an error text, or null when it worked. */
   async function send(change) {

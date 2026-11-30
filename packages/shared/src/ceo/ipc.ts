@@ -146,6 +146,8 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
     title: z.string().trim().min(1).max(200).optional(),
     task: z.uuid().optional(),
     item: z.uuid().optional(),
+    /** p3 (card 3): the DevOps request the notice is about; the notice closes when a pending request ends. */
+    request: z.uuid().optional(),
     key: z.string().min(1).max(200).optional(),
   }),
   z.object({

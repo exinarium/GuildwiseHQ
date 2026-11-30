@@ -6,8 +6,17 @@
 #
 # Default key ~/.minisign/guildwise-runner-release.key (minisign asks for its passphrase). Writes <manifest.json>.minisig with
 # the trusted comment "guildwise-runner <version>", then verifies it with --pub (default ~/guildwise-runner-release.pub) when
-# that file exists. Upload the tgz, manifest.json and manifest.json.minisig to the core release afterwards, for example:
-#   gh release upload v<release> release/aom-runner-<v>.tgz release/manifest.json release/manifest.json.minisig
+# that file exists.
+#
+# Nothing goes to the GitHub release: no signed runner is published there. Put the tgz, manifest.json and
+# manifest.json.minisig in runner-release/ and build the image in own-key mode with the matching public key line:
+#   - Guildwise production: the owner signs with the Guildwise release key, and the image is built own-key with the
+#     official key line:
+#       --build-arg RUNNER_RELEASE=own-key
+#       --build-arg AOM_RUNNER_RELEASE_PUBKEY="$(tail -n 1 apps/runner/release-key/guildwise-runner-release.pub)"
+#     with the same line in .env. From guildwise-cloud the path is core/apps/runner/release-key/...;
+#   - self-hosters: sign your own runner with your own key pair (--key and --pub), RUNNER_RELEASE=own-key and
+#     AOM_RUNNER_RELEASE_PUBKEY set to your .pub's key line (docs/SELF-HOSTING.md section 13).
 set -euo pipefail
 MANIFEST="${1:-}"
 [ -n "$MANIFEST" ] && [ -f "$MANIFEST" ] || { echo "usage: $0 <manifest.json> [--key <secret key>] [--pub <public key>]" >&2; exit 2; }

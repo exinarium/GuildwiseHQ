@@ -2172,7 +2172,7 @@ Server env (`apps/server/src/config.ts`, zod-validated):
 
 First admin: `pnpm --filter @aom/server admin:create --email ... --name ...` (prompts for password) → `UserBootstrapped`.
 
-Production (`docker-compose.prod.yml`): services `postgres` (postgres:18, volume, not exposed), `server` (image from `Dockerfile`: stage 1 `pnpm install --frozen-lockfile && pnpm -r build`, stage 2 `node:22-slim` with `apps/server/dist/main.mjs` + `apps/web/dist`, runs migrations on boot, healthcheck `/api/health`), `caddy` (caddy:2, `reverse_proxy server:4600`, automatic TLS for `AOM_DOMAIN`; WS proxied transparently). Deviation from "app + Postgres": Caddy added because Secure cookies and `wss://` for runners require TLS; it is a config-only container. The runner is distributed separately (`pnpm --filter @aom/runner pack` → `aom-runner-<version>.tgz`; `npm i -g` it).
+Production (`docker-compose.prod.yml`): services `postgres` (postgres:18, volume, not exposed), `server` (image from `Dockerfile`: stage 1 `pnpm install --frozen-lockfile && pnpm -r build`, stage 2 `node:22-slim` with `apps/server/dist/main.mjs` + `apps/web/dist`, runs migrations on boot, healthcheck `/api/health`), `caddy` (built from `media/Dockerfile` target `proxy`: Caddy v2.11.9 from the pinned `media/caddy` Go module with only the modules `deploy/Caddyfile` uses; `reverse_proxy server:4600`, automatic TLS for `AOM_DOMAIN`; WS proxied transparently). Deviation from "app + Postgres": Caddy added because Secure cookies and `wss://` for runners require TLS; its only configuration is `deploy/Caddyfile`. The runner is distributed separately (`pnpm --filter @aom/runner pack` → `aom-runner-<version>.tgz`; `npm i -g` it).
 
 ## 23. Testing strategy
 

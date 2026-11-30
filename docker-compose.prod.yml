@@ -90,6 +90,7 @@ services:
       context: ./media
       args:
         MEDIA_HASH: ${MEDIA_HASH:-}
+        MEDIA_RECIPE: ${MEDIA_RECIPE:-}
     image: ${AOM_MEDIA_IMAGE:-aom-media:latest}
     restart: unless-stopped
     expose:
@@ -143,8 +144,13 @@ services:
     ports:
       - "127.0.0.1:${AOM_MAILPIT_PORT:-8025}:8025"
 
+  # The HTTPS front proxy: Caddy v2.11.9 built from the pinned module in media/caddy (media/Dockerfile target proxy),
+  # with only the modules deploy/Caddyfile uses. `up -d --build` rebuilds it with the app.
   caddy:
-    image: caddy:2.11
+    build:
+      context: ./media
+      target: proxy
+    image: ${AOM_PROXY_IMAGE:-aom-proxy:latest}
     restart: unless-stopped
     depends_on:
       app:

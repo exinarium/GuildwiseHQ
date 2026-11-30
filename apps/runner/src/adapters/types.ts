@@ -202,11 +202,16 @@ export interface ShiftStartInput {
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots; a Desk folder grant is bound by fd only under one of them. */
   ceilingRoots?: string[];
   /**
-   * gate-fixes-5 Rework 2 (AC3): the inner box of a DevOps request: the "Always" folders of the narrowed access
-   * (`allowedPaths`, already under the local ceiling). The box binds each one writable by checked fd (`openGrantFolder`
+   * gate-fixes-5 Rework 2 (AC3), p8: both boxes of a DevOps request: the "Always" folders of the narrowed access
+   * (`allowedPaths`) plus the locally remembered write folders (`rememberedWrites`), under the local ceiling. The box binds each one writable by checked fd (`openGrantFolder`
    * against `ceilingRoots`), so a remembered grant works on the next request without leaving the box.
    */
   alwaysWriteFolders?: string[];
+  /**
+   * p3 card 8: outer box only: the folders `aom devops-outside --write` named, given only after a LOCAL yes on that held
+   * item. The box opens each one as an Allow once folder through the same `openGrantFolder` (ceiling, deny lists, avoid).
+   */
+  onceWriteFolders?: string[];
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**

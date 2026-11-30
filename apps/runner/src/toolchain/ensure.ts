@@ -10,7 +10,7 @@ import {
   readSync,
   statSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   type DevOpsAccess,
   type EnvEnsurePayload,
@@ -31,7 +31,7 @@ import {
 import type { Executor } from './exec.ts';
 import { type DetectedManager, detectManagers, noManagerAdvice } from './managers.ts';
 import { dotnetUserInstall, rustEnv } from './sources.ts';
-import { DOCKER_BY_INSTALLER, STACKS, TOOLS } from './stacks.ts';
+import { DOCKER_BY_INSTALLER, ownNode, STACKS, TOOLS } from './stacks.ts';
 import type { Check, DepStep, Detection, Params, Platform, Step, ToolSpec } from './types.ts';
 import {
   createUserInstaller,
@@ -39,18 +39,9 @@ import {
   type UserInstaller,
   type UserInstallResolver,
 } from './user-install.ts';
+import { versionAtLeast } from './version.ts';
 
-/** `have >= want`, comparing dotted numbers segment by segment (`8` is satisfied by `8.0.100` and `9.0`). */
-export function versionAtLeast(have: string, want: string): boolean {
-  const h = have.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const w = want.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < w.length; i++) {
-    const a = h[i] ?? 0;
-    const b = w[i] ?? 0;
-    if (a !== b) return a > b;
-  }
-  return true;
-}
+export { versionAtLeast };
 
 /** What a tool that only a system package provides says (1.10.0: Guildwise never runs a package manager). */
 export const SYSTEM_DEPENDENCY = 'system dependency: Guildwise does not install system packages';
@@ -117,7 +108,15 @@ export interface EnsureDeps {
   allowInstalls?: boolean;
   /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
   userInstallBlocked?: () => string | null;
+  /**
+   * card 21: the Docker daemon check, done by the runner itself over the policy's daemon socket (`pingDockerDaemon`): no
+   * `docker` CLI and no box. Absent: the table's `docker info` check runs through `exec`.
+   */
+  dockerDaemon?: () => Promise<DockerDaemonResult>;
 }
+
+/** What the runner's own Docker daemon check found: the daemon's version and socket, or the cause of the failure. */
+export type DockerDaemonResult = { ok: true; version: string; socket: string } | { ok: false; cause: string };
 
 /** What each tool says when the Guildwise tool folder did not verify (tool-pin-lib B1). */
 export const TOOL_FOLDER_CHANGED =
@@ -602,7 +601,19 @@ async function probe(
   spec: ToolSpec,
   params: Params,
   deps: EnsureDeps,
-): Promise<{ ok: boolean; version?: string; output: string }> {
+): Promise<{ ok: boolean; version?: string; output: string; detail?: string }> {
+  // card 21: the runner asks the daemon itself (see `pingDockerDaemon`); a failure carries the real cause
+  if (spec.id === 'docker-daemon' && deps.dockerDaemon) {
+    const d = await deps.dockerDaemon().catch(
+      (e: unknown): DockerDaemonResult => ({
+        ok: false,
+        cause: e instanceof Error ? e.message : String(e),
+      }),
+    );
+    return d.ok
+      ? { ok: true, version: d.version, output: '', detail: `via ${d.socket}` }
+      : { ok: false, output: d.cause };
+  }
   if (spec.id === 'dotnet-sdk' && deps.dotnet) {
     const { sel, gap } = dotnetPlan(params, deps);
     const top = sel.chosen?.sdks.at(-1);
@@ -621,6 +632,16 @@ async function probe(
     const want = spec.minVersion?.(params);
     if (want && version && !versionAtLeast(version, want))
       return { ok: false, version, output: `found ${version}, need ${want} or newer` };
+    // card 21: a tool that needs a companion (npm beside Node.js) counts only with it
+    for (const q of spec.requires?.(params, deps.platform) ?? []) {
+      const rq = await deps.exec.run(q.cmd, q.args, { timeoutMs: 60_000, ...dotnetRunEnv(q.cmd, deps) });
+      if (rq.exitCode !== 0)
+        return {
+          ok: false,
+          ...(version ? { version } : {}),
+          output: `${basename(q.cmd)} is missing beside ${spec.name}${version ? ` ${version}` : ''}`,
+        };
+    }
     return { ok: true, ...(version ? { version } : {}), output };
   }
   return { ok: false, output: tail(output) || 'not found' };
@@ -657,14 +678,29 @@ async function ensureTool(
 
   const before = await probe(spec, params, deps);
   if (before.ok) {
-    log(`${spec.name}: ok${before.version ? ` ${before.version}` : ''}`);
-    return { ...base, status: 'ok', ...(before.version ? { version: before.version } : {}) };
+    log(
+      `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,
+    );
+    return {
+      ...base,
+      status: 'ok',
+      ...(before.version ? { version: before.version } : {}),
+      ...(before.detail ? { detail: before.detail } : {}),
+    };
+  }
+  // card 21 (strict): Guildwise's own Node.js is not there yet; say which system Node.js is passed over, if any
+  const strictNode = spec.id === 'node' && ownNode(params, deps.platform);
+  if (strictNode && !before.version) {
+    const sys = await deps.exec.run('node', ['--version'], { timeoutMs: 60_000 });
+    const v = sys.exitCode === 0 ? /(\d+(?:\.\d+){0,3})/.exec(sys.stdout)?.[1] : undefined;
+    before.output = `Node.js ${params.nodeVersion} is pinned: Guildwise's own Node.js is not installed yet (${v ? `the system Node.js ${v} is not used` : 'a system Node.js is not used'})`;
   }
   log(`${spec.name}: missing (${before.output})`);
   const manualBase = spec.manual?.(params, deps.platform);
-  // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it.
+  // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it. Not Guildwise's own Node.js
+  // (card 21): nobody installs that by hand.
   const manual =
-    manualBase && !spec.docker
+    manualBase && !spec.docker && !strictNode
       ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
           0,
           900,
@@ -674,7 +710,7 @@ async function ensureTool(
     ...base,
     status: 'needs_access',
     detail: why,
-    fix: manual && !fix.includes(manual) ? `${fix} Or do it yourself: ${manual}` : fix,
+    fix: manual && !strictNode && !fix.includes(manual) ? `${fix} Or do it yourself: ${manual}` : fix,
   });
 
   // Docker's daemon refusing the runner user is the installer's business, not something DevOps installs.
@@ -685,6 +721,9 @@ async function ensureTool(
       detail: 'the runner user may not use Docker (permission denied)',
       fix: DOCKER_BY_INSTALLER,
     };
+  // card 21: the runner's own daemon check failed: say why (no socket, not running, ...), not "system dependency"
+  if (spec.id === 'docker-daemon' && deps.dockerDaemon)
+    return { ...base, status: 'failed', detail: before.output, ...(manual ? { fix: manual } : {}) };
 
   // What may run: the user-space install (checksum verified) and steps the runner user runs itself.
   const recipes = spec.recipes(params, deps.platform);
@@ -731,7 +770,7 @@ async function ensureTool(
   if (!access.allowInstall)
     return needsAccess(
       before.output,
-      `Allow "Install packages and tools" for this workstation's DevOps engineer, then check again.`,
+      `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
     );
   if (spec.docker && !access.allowDocker)
     return needsAccess(

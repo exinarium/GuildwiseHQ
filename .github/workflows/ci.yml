@@ -39,7 +39,7 @@ jobs:
   audit:
     # Zero known vulnerabilities (owner standing order): a pull request that brings in a dependency with a published
     # advisory fails here. No new trigger: it runs on the pull_request and main pushes above, as every job does.
-    # Dependabot (.github/dependabot.yml) proposes the updates.
+    # Dependencies are updated by hand; Dependabot version updates are off (owner decision, 2026-11-29).
     name: Dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10

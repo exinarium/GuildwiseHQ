@@ -7,6 +7,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoNotifyMail } from '../mail/ceo.ts';
+import { closeNoticeItem } from './notice-supersede.ts';
 import { loadCeo } from './state.ts';
 
 const EMAIL_WINDOW_MS = 3_600_000;
@@ -40,6 +41,8 @@ export async function notifyOwner(
      * until the state changes, whatever the wording. Without it, an open notice of the same subject only gets a counter.
      */
     once?: { key: string; state: string } | undefined;
+    /** p3 (card 3): the DevOps request the notice is about (stored as `data.request`, with the state it was raised in). */
+    requestId?: string | undefined;
   },
 ): Promise<{
   notificationId: string;
@@ -52,6 +55,7 @@ export async function notifyOwner(
   if (!ceo || !ceo.agentId) return { notificationId: '', emailed: false };
   const ch = ceo.settings.notify[input.kind];
   const onceFlag = input.once ? `once:${input.once.key}` : undefined;
+  let seenState: string | undefined;
   if (onceFlag) {
     const seen = await one<{ value: string }>(
       ctx.pool,
@@ -60,6 +64,7 @@ export async function notifyOwner(
     );
     if (seen && seen.value === input.once?.state)
       return { notificationId: '', emailed: false, suppressed: true };
+    seenState = seen?.value;
   }
   const notificationId = randomUUID();
   const noticeEvent = (deskItemId?: string): AppendInput => ({
@@ -84,6 +89,22 @@ export async function notifyOwner(
   if (ch.desk) {
     // One desk item per subject: while it is open, the same subject only raises its counter.
     const subjectKey = `ceo_notice:${input.kind}:${input.once?.key ?? input.subject ?? input.title.slice(0, 80)}`;
+    // p3 (card 3, rule 3): a re-raise of the same full key (same kind, same subject) in a NEW state replaces the open
+    // notice instead of only counting on its stale text; the new one says what it replaced.
+    let earlier: string | undefined;
+    if (input.once) {
+      const open = await one<{ id: string; title: string; data: { state?: unknown } | null }>(
+        ctx.pool,
+        `SELECT id, title, data FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open'
+          ORDER BY created_at DESC LIMIT 1`,
+        [orgId, subjectKey],
+      );
+      const was = typeof open?.data?.state === 'string' ? open.data.state : seenState;
+      if (open && was !== undefined && was !== input.once.state) {
+        await closeNoticeItem(ctx, orgId, open.id, 'replaced by a newer notice');
+        earlier = open.title;
+      }
+    }
     const r = await raiseOrCoalesce(
       ctx,
       {
@@ -92,12 +113,14 @@ export async function notifyOwner(
         kind: 'alert',
         subkind: 'ceo_notice',
         title: input.title,
-        body: input.text,
+        body: earlier ? `Earlier: ${earlier}\n\n${input.text}` : input.text,
         pinned: input.kind !== 'task_done',
         data: {
           kind: input.kind,
           ...(input.taskId ? { taskId: input.taskId } : {}),
           ...(input.deskItemId ? { about: input.deskItemId } : {}),
+          ...(input.requestId ? { request: input.requestId } : {}),
+          ...(input.once ? { state: input.once.state } : {}),
         },
         askedBy: { kind: 'agent', agentId: ceo.agentId, role: 'ceo' },
         actor: agentActor(ceo.agentId),

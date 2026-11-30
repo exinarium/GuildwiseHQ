@@ -11,6 +11,13 @@ import * as grants from '../policy/grants.ts';
 import { type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { localCommand } from '../policy/local-command.ts';
 import type { Policy } from '../policy/schema.ts';
+import {
+  type AlwaysWritesTarget,
+  alwaysWritesTarget,
+  neverListFor,
+  rememberWriteFolders,
+  writeFoldersRoom,
+} from '../policy/write-folders.ts';
 import { freshestFirst, SETUP_OFFERS_FILE, SetupOfferSchema } from '../setup/offers.ts';
 import { audit } from './audit.ts';
 import type { ApprovalsWindowDeps } from './server.ts';
@@ -194,6 +201,8 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       createdAt: r.createdAt,
       expiresAt: r.expiresAt,
       canPin: !!r.pin,
+      // p8: the folders a "Yes, and always for these folders" would keep writable (only items that name them)
+      ...(r.replay.type === 'shift.start' && r.replay.writes?.length ? { writes: [...r.replay.writes] } : {}),
       ...(TERMINAL_ONLY.has(r.kind) ? { terminalOnly: true } : {}),
       command: cmd(ctx, 'approve', [r.id]),
     }));
@@ -232,6 +241,15 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
           ? { grantedOther: true, grantedAgentId: granted[o.orgId] }
           : {}),
       })),
+      // p8: remembered write folders per organization (shown read-only, each with Remove; never added here)
+      writeFolders: Object.entries(p.devops.writeFolders ?? {}).map(([orgId, e]) => ({
+        orgId,
+        orgName: offers.orgs.find((o) => o.orgId === orgId)?.orgName ?? orgId,
+        agentId: e.agentId,
+        inUse: granted[orgId] === e.agentId,
+        folders: [...e.folders],
+      })),
+      writeFoldersCommand: cmd(ctx, 'devops write-folders list'),
       devopsRequests: p.devopsRequests,
       devopsInstall: p.devopsInstall === true,
       // quiet-approvals rows 8 and 9; absent means never chosen here: they ask, and the page shows "New: fewer questions"
@@ -326,11 +344,21 @@ const CredId = z
 /** The fixed allowlist. `.strict()`: any field beyond these is refused. */
 export const ChangeSchema = z.discriminatedUnion('action', [
   z
-    .object({ action: z.literal('held.approve'), id: HeldId, version: Sha, pin: z.boolean().optional() })
+    .object({
+      action: z.literal('held.approve'),
+      id: HeldId,
+      version: Sha,
+      pin: z.boolean().optional(),
+      alwaysWrites: z.boolean().optional(),
+    })
     .strict(),
   z.object({ action: z.literal('held.deny'), id: HeldId }).strict(),
   z.object({ action: z.literal('devops.grant'), orgId: Uuid }).strict(),
   z.object({ action: z.literal('devops.revoke'), orgId: Uuid }).strict(),
+  // p8 (S2): remove only; a write folder is added only by a local yes on a held item that names it
+  z
+    .object({ action: z.literal('writeFolder.remove'), orgId: Uuid, path: z.string().min(1).max(4000) })
+    .strict(),
   z.object({ action: z.literal('devops.requests'), mode: z.enum(['ask', 'auto']) }).strict(),
   z.object({ action: z.literal('devops.install'), on: z.boolean() }).strict(),
   z.object({ action: z.literal('devops.toolInstall'), on: z.boolean() }).strict(),
@@ -406,6 +434,18 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
         if (TERMINAL_ONLY.has(r.kind))
           return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [r.id])}`);
         if (c.pin && !r.pin) return refuse(400, 'Only a deploy can be pinned.');
+        // p8: "always" only for an item that names folders, for its own organization and engineer; a full list refuses
+        let always: AlwaysWritesTarget | undefined;
+        const nl = neverListFor(r, deps.policy.dir);
+        if (c.alwaysWrites) {
+          try {
+            always = alwaysWritesTarget(r);
+          } catch (err) {
+            return refuse(400, err instanceof Error ? err.message : String(err));
+          }
+          const full = writeFoldersRoom(read.policy, always, nl);
+          if (full) return refuse(409, full);
+        }
         const extra: Partial<HeldRecord> = {};
         if (c.pin && r.pin) extra.pinned = true;
         try {
@@ -419,6 +459,15 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           const pin = r.pin;
           deps.policy.update((p) => grants.deployPinHeld(p, pin));
         }
+        // p8 (S1): the folders only after the compare-and-set, from the matched record (its version covers them)
+        let remembered: ReturnType<typeof rememberWriteFolders> | undefined;
+        let notRemembered: string | undefined;
+        if (always)
+          try {
+            remembered = rememberWriteFolders(deps.policy, always, nl);
+          } catch (err) {
+            notRemembered = err instanceof Error ? err.message : String(err);
+          }
         audit(
           dir,
           deps.log,
@@ -427,10 +476,20 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
             target: `${r.kind} ${r.id}`,
             device,
             ...(c.pin ? { after: { pinned: true } } : {}),
+            ...(remembered ? { after: { writeFolders: remembered.stored } } : {}),
           },
           ctx.now,
         );
-        return { status: 200, body: { ok: true } };
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            ...(remembered
+              ? { remembered: remembered.stored, refused: remembered.refused.map((x) => x.reason) }
+              : {}),
+            ...(notRemembered ? { notRemembered } : {}),
+          },
+        };
       }
       case 'devops.grant':
       case 'devops.revoke': {
@@ -449,6 +508,16 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           o.orgId,
           (p) => grants.devopsRevoke(p, o.orgId),
           (p) => p.devops.agents[o.orgId] ?? null,
+        );
+      }
+      case 'writeFolder.remove': {
+        const has = (p: Policy) => !!p.devops.writeFolders?.[c.orgId]?.folders.includes(c.path);
+        if (!has(deps.policy.get()))
+          return refuse(404, 'This folder is not remembered for that organization.');
+        return policyChange(
+          `${c.orgId} ${c.path}`.slice(0, 200),
+          (p) => grants.writeFolderRemove(p, c.orgId, c.path),
+          has,
         );
       }
       case 'devops.install':

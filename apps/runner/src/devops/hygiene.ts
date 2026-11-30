@@ -9,6 +9,7 @@ import {
   type HygieneSpec,
   isSafeGitRef,
 } from '@aom/shared';
+import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { recordWorkingConflict } from '../git/conflict-record.ts';
 import {
@@ -335,6 +336,16 @@ export async function hygieneRepo(
 
   if (deps.repoRoots && !insideRepoRoots(spec.localPath, deps.repoRoots)) {
     mark(res, 'missing', `${spec.localPath} is not inside this computer's code folders`);
+    return done();
+  }
+  // review 22-3 B1: a clone in a folder a DevOps box could write is never touched by the runner's git
+  const written = devopsWrittenFolderOf(spec.localPath);
+  if (written) {
+    mark(
+      res,
+      'missing',
+      `${spec.localPath} is in a folder DevOps could write (${written}): the runner does not run git there`,
+    );
     return done();
   }
   if (!existsSync(spec.localPath) || (await repo.git(['rev-parse', '--git-dir'])).exitCode !== 0) {

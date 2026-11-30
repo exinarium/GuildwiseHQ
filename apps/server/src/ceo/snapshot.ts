@@ -4,6 +4,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { landedSql } from '../dispatcher/dependencies.ts';
 import { computeRecommendations } from '../hr/recommendations.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
+import { closeSupersededNotices } from './notice-supersede.ts';
 import { loadCeo } from './state.ts';
 
 const MAX_CHARS = 22_000; // about 6k tokens
@@ -205,10 +206,12 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
   }
 
   if (want('desk')) {
+    // p3 (card 3): close notices the owner has acted on first, so the list below is what is open now
+    await closeSupersededNotices(ctx, orgId).catch(() => 0);
     const ds = await rows(
       ctx.pool,
       `SELECT d.id, d.kind, d.subkind, d.title, d.blocking, d.pinned, d.created_at, d.triage, d.routed_to, d.ceo_recommendation IS NOT NULL AS recommended
-         FROM desk_items d WHERE d.org_id=$1 AND d.status='open' AND COALESCE(d.subkind,'') NOT IN ('ceo_report','ceo_decision')
+         FROM desk_items d WHERE d.org_id=$1 AND d.status='open' AND COALESCE(d.subkind,'') NOT IN ('ceo_report','ceo_decision','ceo_notice')
         ORDER BY d.pinned DESC, d.blocking DESC, d.created_at LIMIT 30`,
       [orgId],
     );
@@ -222,6 +225,29 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
         renderCeoData(
           'Desk item titles (written by agents and systems)',
           ds.map((d) => `${d.id.slice(0, 8)}: ${clip(d.title, 140)}`).join('\n'),
+        ),
+      );
+  }
+
+  if (want('desk')) {
+    // p3 (card 3): your own notices to the owner are information, never a blocker: listed apart from the Desk items
+    const ns = await rows(
+      ctx.pool,
+      `SELECT d.id, d.title, d.created_at, d.data->>'kind' AS notice_kind FROM desk_items d
+        WHERE d.org_id=$1 AND d.status='open' AND d.subkind='ceo_notice' ORDER BY d.created_at DESC LIMIT 20`,
+      [orgId],
+    );
+    out.push(
+      `## Your open notices (information, never a blocker; close an outdated one with \`act resolve-notice\`)\n${
+        ns.map((n) => `item=${n.id} ${n.notice_kind ?? 'notice'} age=${ago(n.created_at, now)}`).join('\n') ||
+        'none'
+      }`,
+    );
+    if (ns.length)
+      out.push(
+        renderCeoData(
+          'Your notice titles',
+          ns.map((n) => `${n.id.slice(0, 8)}: ${clip(n.title, 140)}`).join('\n'),
         ),
       );
   }

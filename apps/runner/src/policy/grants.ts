@@ -1,7 +1,7 @@
 import { normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
 import type { HeldRecord } from './held.ts';
 import type { PasskeyOfferRecord } from './passkey-store.ts';
-import type { Policy } from './schema.ts';
+import { type Policy, WRITE_FOLDERS_MAX } from './schema.ts';
 
 /**
  * The pure operations on the local policy (easy-runner-setup): each takes a policy and returns the changed copy. The CLI
@@ -20,7 +20,68 @@ export function devopsGrant(p: Policy, orgId: string, agentId: string): Policy {
 export function devopsRevoke(p: Policy, orgId: string): Policy {
   const agents = { ...p.devops.agents };
   delete agents[orgId];
-  return { ...p, devops: { ...p.devops, agents } };
+  // p8 (B1): the organization's remembered write folders go with its grant
+  if (!p.devops.writeFolders?.[orgId]) return { ...p, devops: { ...p.devops, agents } };
+  const writeFolders = { ...p.devops.writeFolders };
+  delete writeFolders[orgId];
+  return { ...p, devops: { ...p.devops, agents, writeFolders } };
+}
+
+/**
+ * p8: adds checked write folders for (organization, DevOps engineer). The caller has re-checked each one (ceiling, deny
+ * lists) after the compare-and-set of a LOCAL yes. Only for the engineer granted the organization now (else
+ * `NotGrantedEngineer`); a leftover entry of an earlier engineer (unused) is replaced. Refuses, changing nothing, when the list would pass
+ * `WRITE_FOLDERS_MAX`: a remembered folder is never dropped silently.
+ */
+export function writeFoldersAdd(
+  p: Policy,
+  orgId: string,
+  agentId: string,
+  folders: readonly string[],
+): Policy {
+  if (!UUID_RE.test(orgId) || !UUID_RE.test(agentId))
+    throw new Error(
+      'the held item names no organization or DevOps engineer: nothing can be remembered for it',
+    );
+  // review S (grants.ts:44): only for the engineer granted now; a hold of an earlier engineer never replaces the current
+  // engineer's folders (the yes then counts as Allow once)
+  if (p.devops.agents[orgId] !== agentId) throw new NotGrantedEngineer();
+  const cur = p.devops.writeFolders?.[orgId];
+  const kept = cur && cur.agentId === agentId ? cur.folders : [];
+  const next = [...kept];
+  for (const f of folders) if (!next.includes(f)) next.push(f);
+  if (next.length > WRITE_FOLDERS_MAX)
+    throw new Error(
+      `DevOps already writes ${kept.length} remembered folder${kept.length === 1 ? '' : 's'} for this organization (at most ${WRITE_FOLDERS_MAX}); remove one on Approvals on this computer or with \`devops write-folders remove\` first. Nothing was remembered.`,
+    );
+  return {
+    ...p,
+    devops: {
+      ...p.devops,
+      writeFolders: { ...(p.devops.writeFolders ?? {}), [orgId]: { agentId, folders: next } },
+    },
+  };
+}
+
+/** p8: the held item's DevOps engineer is not the one granted the organization on this computer now. */
+export class NotGrantedEngineer extends Error {
+  constructor() {
+    super(
+      "this item's DevOps engineer is not the one granted this organization on this computer now, so its folders were not remembered: the yes counts for this request only",
+    );
+  }
+}
+
+/** p8: removes one remembered write folder (only narrows; the organization's entry goes when it is empty). */
+export function writeFolderRemove(p: Policy, orgId: string, path: string): Policy {
+  const cur = p.devops.writeFolders?.[orgId];
+  if (!cur?.folders.includes(path))
+    throw new Error(`${path} is not a remembered DevOps write folder of ${orgId}`);
+  const writeFolders = { ...(p.devops.writeFolders ?? {}) };
+  const folders = cur.folders.filter((f) => f !== path);
+  if (folders.length) writeFolders[orgId] = { ...cur, folders };
+  else delete writeFolders[orgId];
+  return { ...p, devops: { ...p.devops, writeFolders } };
 }
 
 /** quiet-approvals [D3]: checksum-checked tool downloads without asking (local only, never the website's switch). */

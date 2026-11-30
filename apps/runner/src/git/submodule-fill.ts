@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { redactSecrets } from '../redact.ts';
 import { git } from './git.ts';
@@ -13,6 +14,12 @@ export interface SubmoduleFillDeps {
   findRepo: FindRepo;
   /** Credentials per host (absent: the user's own git setup). */
   auth?: GitAuth;
+  /**
+   * card 22: a second url to try ONCE after the submodule's own `remote` fill failed (the runner's `httpsRetryFor`: the
+   * https form of a hosted forge's ssh url, only when its https login is proven). Undefined answer: no retry. The retry
+   * goes through `resolveSubmoduleSource` with `auth(<that url>)`; a fill that works is never retried or changed.
+   */
+  httpsRetry?: (url: string) => Promise<string | undefined>;
 }
 
 export interface SubmoduleSource {
@@ -135,6 +142,14 @@ function lexists(p: string): boolean {
   }
 }
 
+function isSymlink(p: string): boolean {
+  try {
+    return lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /** The folder is absent, or a plain, empty directory. */
 function emptyOrAbsent(p: string): boolean {
   let st: ReturnType<typeof lstatSync>;
@@ -211,12 +226,40 @@ async function fillOne(
     // An existing submodule repository (or anything in the folder) is left as it is: no git runs inside it.
     if (lexists(repo) || !emptyOrAbsent(join(worktree, s.path))) return { ...withPin, status: 'present' };
   }
+  // The submodule repository this fill may create (removed again when its clone fails; never through a symbolic link).
+  const modulesRoot = await gitPath(worktree, 'modules');
+  const modules =
+    modulesRoot && !isSymlink(modulesRoot) && !s.name.includes('/')
+      ? await gitPath(worktree, `modules/${s.name}`)
+      : null;
+  const hadModules = modules ? lexists(modules) : true;
+  const update = async (src: SubmoduleSource) => {
+    const env = { ...src.env, ...(opts.skipLfsSmudge ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}) };
+    const r = await git(worktree, [...src.args, 'submodule', 'update', '--', s.path], {
+      env,
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    });
+    // A failed clone must not leave a submodule repository behind that a later `onlyUninitialised` fill takes for present.
+    if (r.exitCode !== 0 && modules && !hadModules) await rm(modules, { recursive: true, force: true });
+    return r;
+  };
   const src = await resolveSubmoduleSource(s, pinned, deps);
-  const env = { ...src.env, ...(opts.skipLfsSmudge ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}) };
-  const r = await git(worktree, [...src.args, 'submodule', 'update', '--', s.path], {
-    env,
-    ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-  });
+  let r = await update(src);
+  if (r.exitCode !== 0 && src.via === 'remote' && deps.httpsRetry) {
+    const retryUrl = await deps.httpsRetry(s.url).catch(() => undefined);
+    if (retryUrl && retryUrl !== s.url) {
+      const again = await update(await resolveSubmoduleSource({ ...s, url: retryUrl }, pinned, deps));
+      if (again.exitCode === 0) r = again;
+      else
+        return {
+          ...withPin,
+          status: 'failed',
+          detail: redactGitError(
+            `the ssh url failed, and over https: ${again.stderr || again.stdout || `exit code ${again.exitCode}`}`,
+          ),
+        };
+    }
+  }
   if (r.exitCode !== 0)
     return {
       ...withPin,

@@ -9,6 +9,7 @@ import {
   type UserInstallPlan,
   type UserInstallResolver,
 } from './user-install.ts';
+import { versionAtLeast } from './version.ts';
 
 /**
  * Where each stack tool comes from and what proves the download (DESIGN §5 table). Vendor checksums are read from the
@@ -31,11 +32,22 @@ export const nodeUserInstall: UserInstallResolver = async (ctx) => {
   if (!posix(ctx.platform)) return null;
   const arch = ctx.arch === 'x64' || ctx.arch === 'arm64' ? ctx.arch : unsupported('Node.js', ctx);
   const index = JSON.parse(await ctx.fetchText('https://nodejs.org/dist/index.json')) as NodeIndexEntry[];
-  const major = ctx.params.nodeMajor?.split('.')[0];
-  const pick = major
-    ? index.find((e) => e.version.startsWith(`v${major}.`))
+  // card 21: the repository's full pin (`22.23`): the newest release of that major that meets it (index.json is newest
+  // first and its versions start with `v`)
+  const want = ctx.params.nodeVersion ?? ctx.params.nodeMajor;
+  const major = want?.split('.')[0];
+  const pick = want
+    ? index.find((e) => {
+        const v = e.version.replace(/^v/, '');
+        return v.split('.')[0] === major && versionAtLeast(v, want);
+      })
     : index.find((e) => e.lts !== false);
-  if (!pick) throw new UserInstallError(`no Node.js ${major ?? 'LTS'} release in nodejs.org/dist/index.json`);
+  if (!pick)
+    throw new UserInstallError(
+      want
+        ? `no Node.js release meets ${want} in nodejs.org/dist/index.json`
+        : 'no Node.js LTS release in nodejs.org/dist/index.json',
+    );
   const v = pick.version;
   const os = ctx.platform === 'darwin' ? 'darwin' : 'linux';
   const file = `node-${v}-${os}-${arch}.${os === 'darwin' ? 'tar.gz' : 'tar.xz'}`;

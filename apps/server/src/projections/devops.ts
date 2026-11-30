@@ -16,8 +16,9 @@ export const devopsProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind,
-         requested_by_id, requested_by_name, card_id, summary, hygiene, status, created_at, updated_at, origin, context)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb)`,
+         requested_by_id, requested_by_name, card_id, summary, hygiene, status, created_at, updated_at, origin, context,
+         job_ref)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15)`,
       [
         p.requestId,
         orgId,
@@ -33,6 +34,7 @@ export const devopsProjectors: Record<string, Projector> = {
         p.hygiene ? JSON.stringify(p.hygiene) : null,
         p.origin ?? null,
         p.context ? JSON.stringify(p.context) : null,
+        p.jobRef ?? null,
       ],
     );
     if (p.hygiene)

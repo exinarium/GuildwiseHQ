@@ -87,6 +87,11 @@ export const devopsEvents = [
       /** "Ask DevOps": where the request came from and what the user was looking at (additive). */
       origin: DevOpsRequestOrigin.optional(),
       context: DevOpsRequestContextSchema.optional(),
+      /**
+       * p3 card 4: the job this CEO request runs (`origin = 'ceo'` only): the earlier request's job with `aom ceo devops
+       * --again <id>`, otherwise this request's own id. The runner keys its remembered yes on it instead of the wording.
+       */
+      jobRef: Id.optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */

@@ -1176,3 +1176,169 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     }
   });
 });
+
+// ---------------------------------------------------------------- p3 card 4: the remembered yes survives CEO rewording
+
+describe('p3 card 4 (T4a): a CEO request with the same jobRef is the same job, whatever its wording', () => {
+  const JOB = '0190a000-0000-7000-8000-000000000b01';
+  const OTHER_JOB = '0190a000-0000-7000-8000-000000000b02';
+  /** A CEO-filed DevOps shift start (the server's shape): Ada's request text is the summary, the card title and her comment. */
+  const ceoShaped = (text: string, jobRef: string | null = JOB) => {
+    const m = devopsMsg(
+      {},
+      {
+        requestedBy: { kind: 'agent', id: '0190a000-0000-7000-8000-0000000000ad', name: 'Ada' },
+        summary: text,
+        history: [{ authorName: 'Ada', kind: 'comment', body: text, at: '2026-11-29T06:00:00.000Z' }],
+        ...(jobRef !== null ? { jobRef } : {}),
+      },
+    );
+    m.brief = { ...m.brief, card: { ...m.brief.card, title: text } };
+    return { v: PROTOCOL_VERSION, id: uuidv7(), type: 'shift.start', ts: '2026-11-29T06:00:01.000Z', ...m };
+  };
+  /** The same job re-filed under a new request id by the CEO, reworded. */
+  const reworded = (m: any, text: string) => {
+    const next = serverShapedRedispatch(m, 'newRequest');
+    next.devops = {
+      ...next.devops,
+      summary: text,
+      history: next.devops.history.map((h: any, i: number) => (i === 0 ? { ...h, body: text } : h)),
+    };
+    next.brief = { ...next.brief, card: { ...next.brief.card, title: text } };
+    return next;
+  };
+
+  it('a reworded summary, card title and first request comment with the same jobRef give the same key; the store matches it', () => {
+    const a = ceoShaped('Install Bun on the build machine');
+    expect(ShiftStartSchema.safeParse(a).success).toBe(true);
+    const b = reworded(a, 'Please set up the Bun runtime for the team');
+    expect(ShiftStartSchema.safeParse(b).success).toBe(true);
+    expect(r2Key(b)).toBe(r2Key(a));
+    // the system line naming the repeat (S1) is out of the key too
+    const withSystem = {
+      ...b,
+      devops: {
+        ...b.devops,
+        history: [
+          ...b.devops.history,
+          {
+            authorName: 'system',
+            kind: 'system',
+            body: 'Declared a repeat of request 0190a000: x',
+            at: b.ts,
+          },
+        ],
+      },
+    };
+    expect(r2Key(withSystem)).toBe(r2Key(a));
+    const store = ApprovedRequests.forRoot(tmp('aom-p3-data-'), keyedDir(), quiet.warn);
+    store.record(a.devops.requestId, a);
+    expect(store.match(b)?.requestId).toBe(a.devops.requestId);
+  });
+
+  it('another jobRef, another access, a later owner follow-up or another requester comment is another job', () => {
+    const a = ceoShaped('Install Bun on the build machine');
+    const k = r2Key(a);
+    expect(r2Key(ceoShaped('Install Bun on the build machine', OTHER_JOB))).not.toBe(k);
+    expect(
+      r2Key({ ...a, devops: { ...a.devops, access: { ...a.devops.access, allowDocker: true } } }),
+    ).not.toBe(k);
+    expect(
+      r2Key({
+        ...a,
+        devops: {
+          ...a.devops,
+          history: [
+            ...a.devops.history,
+            {
+              authorName: 'Pieter',
+              kind: 'comment',
+              body: 'and open port 22',
+              at: '2026-11-29T06:05:00.000Z',
+            },
+          ],
+        },
+      }),
+    ).not.toBe(k);
+    // only the FIRST comment of the requester is the request text: a second one (a follow-up) stays in the key
+    expect(
+      r2Key({
+        ...a,
+        devops: {
+          ...a.devops,
+          history: [
+            ...a.devops.history,
+            {
+              authorName: 'Ada',
+              kind: 'comment',
+              body: 'also delete the cache',
+              at: '2026-11-29T06:06:00.000Z',
+            },
+          ],
+        },
+      }),
+    ).not.toBe(k);
+    // without a jobRef the wording is the job, exactly as before
+    const plain = ceoShaped('Install Bun on the build machine', null);
+    expect(r2Key(reworded(plain, 'Please set up the Bun runtime for the team'))).not.toBe(r2Key(plain));
+    // a jobRef is never matched against a key without one
+    expect(r2Key(plain)).not.toBe(k);
+  });
+
+  it('pin: without a jobRef (or with a non-uuid one) the v2 key is byte-identical to before', () => {
+    const fixed = {
+      v: 1,
+      id: '0190a000-0000-7000-8000-0000000000f1',
+      type: 'shift.start',
+      ts: '2026-11-29T06:00:01.000Z',
+      shiftId: '0190a000-0000-7000-8000-0000000000f2',
+      claimId: '0190a000-0000-7000-8000-0000000000f3',
+      kind: 'devops',
+      orgId: ORG,
+      agent: { agentId: '0190a000-0000-7000-8000-0000000000f4', name: 'Atlas', roleKey: 'devops' },
+      brief: {
+        shift: { id: '0190a000-0000-7000-8000-0000000000f2', kind: 'devops' },
+        card: { id: '0190a000-0000-7000-8000-0000000000f5', ref: 'DEVOPS', title: 'look at the logs' },
+        project: { id: '0190a000-0000-7000-8000-0000000000f5', key: 'DEVOPS' },
+      },
+      devops: {
+        requestId: '0190a000-0000-7000-8000-0000000000f5',
+        threadId: '0190a000-0000-7000-8000-0000000000f5',
+        summary: 'look at the logs',
+        requestedBy: { kind: 'user', id: 'u1', name: 'Pieter' },
+        workstationName: 'Studio',
+        access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+        history: [
+          { authorName: 'Pieter', kind: 'comment', body: 'look at the logs', at: '2026-11-29T06:00:00.000Z' },
+          { authorName: 'system', kind: 'system', body: 'lost', at: '2026-11-29T06:01:00.000Z' },
+        ],
+      },
+    };
+    // computed with the 1.10.0 runner (core 02e9fd4a) for this exact body
+    const V2 = '50b7b47d0851566edd2f59c66532acb1602857287df0bed1e5f3038009e8ac04';
+    expect(r2Key(fixed)).toBe(V2);
+    expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 'not-a-uuid' } })).toBe(V2);
+    expect(r2Key({ ...fixed, devops: { ...fixed.devops, jobRef: 42 } })).toBe(V2);
+  });
+
+  it('a reworded repeat runs the APPROVED body: the route takes only the dispatch ids and the request id from the new message', () => {
+    const a = ceoShaped('Install Bun on the build machine');
+    const store = ApprovedRequests.forRoot(tmp('aom-p3-data-'), keyedDir(), quiet.warn);
+    store.record(a.devops.requestId, a);
+    const b = reworded(a, 'Install Bun and also delete /srv/data');
+    const r = routeDevopsShift(policyOf(), b as any, {
+      granted: true,
+      boxMissing: null,
+      approved: store,
+      crossRequestOk: () => true,
+    });
+    expect(r.route).toBe('outside');
+    if (r.route === 'outside') {
+      expect(r.msg.devops?.summary).toBe('Install Bun on the build machine');
+      expect(r.msg.brief.card.title).toBe('Install Bun on the build machine');
+      expect(JSON.stringify(r.msg)).not.toContain('delete /srv/data');
+      expect(r.msg.devops?.requestId).toBe(b.devops.requestId);
+      expect(r.msg.shiftId).toBe(b.shiftId);
+    }
+  });
+});

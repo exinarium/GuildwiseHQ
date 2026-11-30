@@ -1,15 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
  * Release-readiness O7: the CI fails a pull request that brings in a dependency with a known advisory (`pnpm audit`), on
- * the existing triggers only (pull requests and pushes to main: "CI only on PRs and main"), and Dependabot proposes the
- * updates for every ecosystem the repository uses. A text check: the workflow itself runs on GitHub.
+ * the existing triggers only (pull requests and pushes to main: "CI only on PRs and main"). Dependabot version updates
+ * are off (owner decision, 2026-11-29): dependencies are updated by hand, and the audit job is the gate. A text check:
+ * the workflow itself runs on GitHub.
  */
 const root = join(import.meta.dirname, '../../..');
 const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
-const dependabot = readFileSync(join(root, '.github/dependabot.yml'), 'utf8');
 
 const jobBlock = (name: string): string => {
   const start = ci.indexOf(`\n  ${name}:\n`);
@@ -42,18 +42,16 @@ describe('O7: dependency audit in CI', () => {
   });
 });
 
-describe('O7: Dependabot', () => {
-  it.each(['npm', 'github-actions', 'docker', 'docker-compose'])('updates the %s ecosystem', (eco) => {
-    expect(dependabot).toContain(`- package-ecosystem: ${eco}\n`);
+describe('O7: Dependabot version updates stay off (owner decision, 2026-11-29)', () => {
+  it('has no Dependabot configuration and no Dependabot workflow', () => {
+    const github = join(root, '.github');
+    expect(readdirSync(github).filter((f) => /^dependabot\.ya?ml$/i.test(f))).toEqual([]);
+    const workflows = readdirSync(join(github, 'workflows'));
+    expect(workflows.filter((f) => /dependabot/i.test(f))).toEqual([]);
   });
 
-  it('targets development with a cooldown, weekly', () => {
-    const entries = dependabot.split('- package-ecosystem:').slice(1);
-    expect(entries).toHaveLength(4);
-    for (const e of entries) {
-      expect(e).toContain('target-branch: development');
-      expect(e).toContain('interval: weekly');
-      expect(e).toContain('default-days: 3');
-    }
+  it('ci.yml names Dependabot in comments only', () => {
+    const code = ci.replace(/#.*$/gm, '');
+    expect(code).not.toMatch(/dependabot/i);
   });
 });

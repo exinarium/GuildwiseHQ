@@ -135,10 +135,10 @@ describe('once per subject', () => {
     await q(`UPDATE cards SET stage='review' WHERE id=$1`, [card.id]);
     const again = (await notify('The card moved to review and still waits for you.')) as any;
     expect(again.result.status).toBe('executed');
-    // one open desk item, with a counter (the same subject is one item)
-    const items = await q(`SELECT repeat_count FROM desk_items WHERE subkind='ceo_notice'`);
+    // one open desk item (the same subject is one item); p3 card 3: the new state replaces the stale text and names it
+    const items = await q(`SELECT body FROM desk_items WHERE subkind='ceo_notice' AND status='open'`);
     expect(items).toHaveLength(1);
-    expect(items[0]?.repeat_count).toBe(2);
+    expect(items[0]?.body).toMatch(/^Earlier: Card is waiting for you/);
     await finish(start.shiftId);
   });
 });

@@ -323,9 +323,15 @@ describe.skipIf(
     expect(r.stdout).not.toContain('Build succeeded');
   }, 180_000);
 
-  it('without write access to /tmp/.dotnet the build fails on the NuGet-Migrations mutex (the bug)', async () => {
+  it('without write access to /tmp/.dotnet the build fails on the NuGet-Migrations mutex (the bug)', async (ctx) => {
     const r = await run(false);
-    expect(r.stdout).not.toContain('Build succeeded');
+    // a negative control: a .NET SDK that no longer takes the mutex there builds fine, and then there is no bug to show
+    if (r.stdout.includes('Build succeeded')) {
+      const sdk = spawnSync(dotnet as string, ['--version'], { encoding: 'utf8' }).stdout.trim();
+      ctx.skip(
+        `the NuGet-Migrations mutex bug does not reproduce with .NET SDK ${sdk} (the build succeeded)`,
+      );
+    }
     expect(`${r.stdout}${r.stderr}`).toMatch(/NuGet-Migrations|cannot open the device or file/);
   }, 150_000);
 

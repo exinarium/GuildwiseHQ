@@ -23,7 +23,12 @@ export function workstationServingRoutes(ctx: Ctx) {
         const r = await setWorkstationServing(ctx, s.user, req.params.id, req.params.orgId, req.body.serving);
         // Switched on: waiting work of that organization may start there; switched off: its agents need a new home.
         if (r.changed) ctx.services.dispatcher.trigger();
-        return { workstationId: req.params.id, orgId: req.params.orgId, serving: req.body.serving };
+        return {
+          workstationId: req.params.id,
+          orgId: req.params.orgId,
+          serving: req.body.serving,
+          stoppedRuns: r.stoppedRuns,
+        };
       },
     );
   };

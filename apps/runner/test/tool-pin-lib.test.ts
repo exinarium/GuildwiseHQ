@@ -280,6 +280,8 @@ describe('S1: the user tool folders stay guarded by their bin pins', () => {
         realHome: tmp(),
         path: '/nonexistent',
         gate: () => gate,
+        // never the host's own npm in a Homebrew folder (/usr/local/bin on the GitHub runner)
+        brewDirs: [],
       }),
     ).toMatchObject({ refusal: expect.any(String) });
     // the owner's yes for exactly this content puts it back
@@ -334,6 +336,8 @@ describe('the edited toolchain npm is refused by `aom devops install` (AC2)', ()
         realHome: tmp(),
         path: '/nonexistent',
         gate: () => gate,
+        // never the host's own npm in a Homebrew folder (/usr/local/bin on the GitHub runner)
+        brewDirs: [],
       });
     expect(find()).toMatchObject({ toolPath: join(n.bin, 'npm'), real: realpathSync(n.npmCli) });
     writeFileSync(n.npmCli, 'changed');

@@ -71,6 +71,7 @@ import {
   UNLIMITED_SHIFTS,
   uuidv7,
   type VaultWriteCommand,
+  WRITE_PLACES_NOTE,
 } from '@aom/shared';
 import { isReadOnlyWorktreeRole, type ScopedVault } from '../adapters/claude-policy.ts';
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
@@ -92,6 +93,7 @@ import {
 } from '../attachments/index.ts';
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
+import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -141,6 +143,7 @@ import {
   type GuardConfig,
   grantFolder,
   pathGrantRefusal,
+  realBase,
   redactCommand,
   toolchainFixedPath,
   toolchainFixedReason,
@@ -387,7 +390,12 @@ export interface SupervisorDeps {
    * quiet-approvals R1: a box shift asked to leave the box (`aom devops-outside`). Its session has ended; the runner holds
    * the same shift start as one `devops.task` (no `shift.ended` is sent: the server keeps the claim).
    */
-  onDevopsOutside?: (msg: ShiftStartMsg, ask: { why: string; needs: string }) => void;
+  onDevopsOutside?: (msg: ShiftStartMsg, ask: { why: string; needs: string; writes?: string[] }) => void;
+  /**
+   * p3 card 8 (c): a box shift that asks to leave would run outside WITHOUT a local yes (`devopsRequests: auto`): its
+   * `--write` folders are then never opened, and the answer says so.
+   */
+  devopsOutsideUnasked?: (msg: ShiftStartMsg) => boolean;
   /** quiet-approvals R2/C2: the Claude session of a DevOps shift, with how it runs (an outside run's session is recorded). */
   onDevopsSession?: (msg: ShiftStartMsg, sessionId: string, mode: DevopsMode | undefined) => void;
   /**
@@ -403,6 +411,8 @@ export interface SupervisorDeps {
   deployHosts?: () => string[];
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots. */
   ceilingRoots?: () => string[];
+  /** p8: the write folders remembered by a local "always" for (organization, DevOps engineer), narrowed to the ceiling. */
+  rememberedWrites?: (orgId: string, agentId: string) => string[];
   /**
    * gate-fixes-5: a DevOps write needs a folder above the local ceiling: the "needs a change on your computer" step
    * (`devops.ceiling:<requestId>`), the same one a Desk switch above the ceiling raises.
@@ -523,6 +533,8 @@ export interface SupervisorDeps {
   checksBudgetMs?: number;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
+  /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
+  submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
   /** Called after the local test services seen at a shift start changed (the runner writes them to its status file). */
   onTestServices?: () => void;
   /** Test accounts for deploy targets (the tester of a remote target gets them as a 0600 dotenv file). */
@@ -601,7 +613,12 @@ interface ActiveShift {
    */
   docker?: DockerDecision;
   /** quiet-approvals R1: the box session asked to leave the box; at its end the runner holds the same shift. */
-  devopsOutside?: { why: string; needs: string };
+  devopsOutside?: { why: string; needs: string; writes?: string[] };
+  /**
+   * p3 card 8: the folders outside the box this run may write in (`aom devops-outside --write`), passed only by a LOCAL yes
+   * on the held item (`runApproved`); the box opens each one again through `openGrantFolder` (ceiling, deny lists).
+   */
+  onceWriteFolders?: string[];
   /** Set at the end of such a session: the runner is told after the shift's cleanup. */
   outsideHandover?: boolean;
   /** quiet-approvals S7: the scratch clone of a conflict request in the box (the runner fetches its handover refs). */
@@ -905,7 +922,7 @@ export class ShiftSupervisor {
       baseSha?: string;
       dirtyAtStart?: DirtySnapshot;
     },
-    opts: { devopsMode?: DevopsMode; startedSent?: boolean } = {},
+    opts: { devopsMode?: DevopsMode; startedSent?: boolean; onceWriteFolders?: string[] } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
     // The CEO's management shift has a slot of its own (one at a time, outside the owner's limit like a chat): a
@@ -957,6 +974,10 @@ export class ShiftSupervisor {
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
       ...(opts.devopsMode ? { devopsMode: opts.devopsMode } : {}),
+      // p3 card 8: once write folders only for an outside run (the outer box opens them; the inner box has none)
+      ...(opts.devopsMode === 'outside' && opts.onceWriteFolders?.length
+        ? { onceWriteFolders: [...opts.onceWriteFolders] }
+        : {}),
       // a shift that left the box: the server already saw it start
       ...(opts.startedSent ? { startedSent: true } : {}),
     };
@@ -2153,6 +2174,16 @@ export class ShiftSupervisor {
     const boxed = inBox || s.devopsMode === 'outside';
     if (boxed) s.boxed = true;
     const boxReadDirs = boxed ? await this.devopsCloneDirs(msg) : [];
+    // gate-fixes-5 Always (`allowedPaths`) plus p8's locally remembered folders: both boxes open them through `openGrants`
+    const alwaysWrite =
+      boxed && msg.devops
+        ? [
+            ...new Set([
+              ...(msg.devops.access?.allowedPaths ?? []),
+              ...(this.deps.rememberedWrites?.(msg.orgId ?? '', msg.agent.agentId) ?? []),
+            ]),
+          ]
+        : [];
     if (guardedShift(msg) && !devopsGuard && !inBox) {
       this.reject(msg.shiftId, 'internal', 'the DevOps guard could not be configured for this shift');
       return;
@@ -2184,12 +2215,14 @@ export class ShiftSupervisor {
               outerEgress: outerEgress(await this.remotesOf(boxReadDirs), this.deps.deployHosts?.() ?? []),
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
               toolchainWrite: this.deps.toolchainWrite?.() ?? null,
+              ...(s.onceWriteFolders?.length ? { onceWriteFolders: s.onceWriteFolders } : {}),
+              ...(alwaysWrite.length ? { alwaysWriteFolders: alwaysWrite } : {}),
             }
           : {}),
-        // gate-fixes-5 Rework 2 (AC3): the inner box binds the remembered "Always" folders (narrowed to the ceiling)
-        ...(inBox && msg.devops?.access?.allowedPaths?.length
+        // gate-fixes-5 Rework 2 (AC3), p8: the inner box binds the remembered "Always" folders (narrowed to the ceiling)
+        ...(inBox && alwaysWrite.length
           ? {
-              alwaysWriteFolders: msg.devops.access.allowedPaths,
+              alwaysWriteFolders: alwaysWrite,
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
             }
           : {}),
@@ -2634,10 +2667,13 @@ export class ShiftSupervisor {
     const started = Date.now();
     const fill = this.deps.initWorktreeSubmodules ?? initWorktreeSubmodules;
     let fills: Awaited<ReturnType<typeof initWorktreeSubmodules>>;
+    const auth = this.shiftAuth(s.msg);
+    const retry = this.deps.submoduleHttpsRetry;
     try {
       fills = await fill(wt.path, {
         findRepo: this.deps.findRepo,
-        ...(this.shiftAuth(s.msg) ? { auth: this.shiftAuth(s.msg) } : {}),
+        ...(auth ? { auth } : {}),
+        ...(auth && retry ? { httpsRetry: (url: string) => retry(url, auth) } : {}),
       });
     } catch (err) {
       fills = [{ name: '', path: '', status: 'failed', detail: redactGitError(String(err)) }];
@@ -2792,6 +2828,16 @@ export class ShiftSupervisor {
     };
   }
 
+  /** `aom toolchain ensure <tool>` of a DevOps shift (in the box, or outside it): the runner's recipe of one tool. */
+  private async toolchainEnsureRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const tool = typeof params.tool === 'string' ? params.tool.trim() : '';
+    if (!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(tool))
+      return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
+    return this.deps.toolchainEnsure
+      ? this.deps.toolchainEnsure(s.msg, tool)
+      : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
+  }
+
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
@@ -2807,15 +2853,11 @@ export class ShiftSupervisor {
           if (!insideBoxRpc(req.method))
             return { ok: false, error: boxRefusal(req.method) } as IpcRpcResponse;
           if (req.method === 'devops.outside') return this.devopsOutside(s, req.params);
-          if (req.method === 'toolchain.ensure') {
-            const tool = typeof req.params.tool === 'string' ? req.params.tool.trim() : '';
-            if (!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(tool))
-              return { ok: false, error: 'usage: aom toolchain ensure <tool>' } as IpcRpcResponse;
-            return this.deps.toolchainEnsure
-              ? this.deps.toolchainEnsure(s.msg, tool)
-              : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
-          }
-        } else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
+          if (req.method === 'toolchain.ensure') return this.toolchainEnsureRpc(s, req.params);
+        } else if (req.method === 'toolchain.ensure' && s.devopsMode === 'outside')
+          // card 22: an outside run uses the same signed, checksum-verified recipe (never a hand-built toolchain)
+          return this.toolchainEnsureRpc(s, req.params);
+        else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
           // gate-fixes-1 F3: the old refusal was right, its text was not (a shift read it as "ask again")
           return { ok: false, error: DEVOPS_ALREADY_OUTSIDE } as IpcRpcResponse;
         else if (req.method === 'devops.outside' || req.method === 'toolchain.ensure')
@@ -3298,7 +3340,11 @@ export class ShiftSupervisor {
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
-      onWarn: (m: string) => this.log.warn(`${msg.brief.card.ref}: ${m}`),
+      onWarn: (m: string) => {
+        this.log.warn(`${msg.brief.card.ref}: ${m}`);
+        // review 9-1: the owner sees it on the card's activity too, not only in the runner log
+        this.addProgress(s, 'status', `note: ${m}`);
+      },
     };
   }
 
@@ -3504,16 +3550,88 @@ export class ShiftSupervisor {
     const needs = clean(params.needs).slice(0, 500);
     if (!why || !needs) return { ok: false, error: `usage: ${OUTSIDE_HINT}` } as IpcRpcResponse;
     if (s.devopsOutside) return { ok: true, result: { message: 'Already asked. Stop now.' } };
-    s.devopsOutside = { why, needs };
+    // p3 card 8 (a, c): each `--write` folder is checked HERE, before anything is held: a folder no yes could open is never
+    // asked for (and one above the ceiling raises the local step, b)
+    const asked = Array.isArray(params.writes) ? (params.writes as unknown[]) : [];
+    if (asked.length > 8)
+      return { ok: false, error: 'at most 8 --write folders in one ask' } as IpcRpcResponse;
+    const writes: string[] = [];
+    const refused: string[] = [];
+    for (const w of asked) {
+      const r = this.outsideWriteCheck(s, w);
+      if ('refused' in r) refused.push(r.refused);
+      else if (!writes.includes(r.folder)) writes.push(r.folder);
+    }
+    if (asked.length && !writes.length)
+      return {
+        ok: false,
+        error: `${refused.join('\n')}\nNothing to approve: name it in \`aom devops-done\` and say the write was not done; ask again without \`--write\` for other outside work.`,
+      } as IpcRpcResponse;
+    const unasked = writes.length > 0 && this.deps.devopsOutsideUnasked?.(s.msg) === true;
+    s.devopsOutside = { why, needs, ...(writes.length && !unasked ? { writes } : {}) };
     this.addProgress(s, 'status', `asked to work outside the box: ${needs}`);
     setTimeout(() => void s.session?.stop('devops_outside'), 1_000).unref?.();
+    const notes = [
+      ...(refused.length ? [`Not asked for (no yes opens them): ${refused.join('; ')}.`] : []),
+      ...(unasked
+        ? [
+            'This computer runs DevOps requests outside the box without asking: the --write folders are NOT opened; name them in `aom devops-done`.',
+          ]
+        : []),
+    ];
     return {
       ok: true,
       result: {
-        message:
+        message: [
           'Asked. This session ends now; the owner is asked once on this computer, and the request then continues outside the box. Stop now.',
+          ...notes,
+        ].join(' '),
       },
     };
+  }
+
+  /**
+   * p3 card 8 (a, S2): one `--write` folder of `aom devops-outside`: a full path (no \`~\`, no $HOME, no control or bidi
+   * characters, at most 4000 characters, so the folder shown is the folder opened), not an existing file, never a refused
+   * folder (\`pathGrantRefusal\`), under a ceiling root (else the local "needs a change on your computer" step, b) and
+   * passing \`grantPrecheck\`, on Linux. The box checks it again when it opens it.
+   */
+  private outsideWriteCheck(s: ActiveShift, raw: unknown): { folder: string } | { refused: string } {
+    if (typeof raw !== 'string' || !raw) return { refused: '--write needs a full path' };
+    const shown = raw.slice(0, 200);
+    if (raw.length > 4000) return { refused: `${shown}...: longer than 4000 characters` };
+    if (/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(raw))
+      return { refused: `${JSON.stringify(shown)}: contains control or direction characters` };
+    if (!isAbsolute(raw) || /~|\$\{?HOME\b/.test(raw))
+      return {
+        refused: `${shown}: write the full path from / (\`~\` and $HOME are your private box home)`,
+      };
+    if (process.platform !== 'linux') return { refused: `${shown}: folders are opened only on Linux` };
+    const g = resolve(raw);
+    try {
+      if (existsSync(g) && !statSync(g).isDirectory())
+        return { refused: `${g}: an existing file; name the folder it is in` };
+    } catch {
+      return { refused: `${g}: cannot be checked` };
+    }
+    const nl = {
+      home: homedir(),
+      policyRoot: localPolicyDir(),
+      worktrees: this.deps.paths.worktrees,
+      runnerRoot: this.deps.paths.root,
+    };
+    const deny = pathGrantRefusal(g, { ...nl, accountHome: accountHome() });
+    if (deny) return { refused: `${g} is never opened for writing: ${deny}` };
+    const roots = this.deps.ceilingRoots?.() ?? [];
+    if (!roots.some((r) => underRoot(g, resolve(r)) || underRoot(realBase(g), realBase(r)))) {
+      if (s.msg.devops?.requestId) this.deps.ceilingStep?.(s.msg.devops.requestId, s.msg.shiftId, g);
+      return {
+        refused: `${g} is above the limit set on this computer: the owner was asked on the Desk to change it there`,
+      };
+    }
+    const why = grantPrecheck(g, { roots, nl, avoid: [], accountHome: accountHome() });
+    if (why) return { refused: why };
+    return { folder: g };
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */
@@ -3551,6 +3669,12 @@ export class ShiftSupervisor {
     if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
       return denied(
         `${repo} is not inside a repository folder, a worktree or the temporary folder of this runner`,
+      );
+    // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there
+    const granted = inGrantFolder(dir, grantFolders(this.deps.paths.root));
+    if (granted)
+      return denied(
+        `${repo} is in ${granted}, a folder opened for DevOps to write: the runner does not run git there. Work in the clone the runner made (it clones project repositories itself).`,
       );
     const refspecs = Array.isArray(params.refspecs)
       ? params.refspecs.filter((r): r is string => typeof r === 'string' && r.length > 0)
@@ -4582,7 +4706,7 @@ export class ShiftSupervisor {
     if (!stillRefused && approved.size && commands.every((c) => approved.has(norm(c))))
       return folders.length && cfg && cwd
         ? this.grantedFolderText(folders, commands, cfg, cwd, 'already approved: ')
-        : 'already approved: run it; if it failed, report the error (an approval cannot change why it failed)';
+        : `already approved: run it; if it failed, report the error (an approval cannot change why it failed). ${WRITE_PLACES_NOTE}`;
     // gate-fixes-6: a `--switch paths` ask for commands the runner's guard allows changes nothing: answered here, never
     // sent (an ordinary approval is never rejected this way)
     if (!stillRefused && folders.length && cfg && cwd && data?.blockedBy === 'allowedPaths')

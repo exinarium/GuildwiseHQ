@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DEVOPS_QUESTION_PREFIX, type DevopsApprovalData, streamId } from '@aom/shared';
+import { DESK_SUBKIND, DEVOPS_QUESTION_PREFIX, type DevopsApprovalData, streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -177,7 +177,9 @@ export async function resumeDevopsAfterQuestion(
   by: { userId?: string; agentId?: string },
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const item = await one(tx, `SELECT data FROM desk_items WHERE id=$1`, [deskItemId]);
+    const item = await one(tx, `SELECT subkind, data FROM desk_items WHERE id=$1`, [deskItemId]);
+    // p3 card 11: a step waiting on a workstation never resumes or refuses a request, whatever its data says
+    if (item?.subkind === DESK_SUBKIND.workstationLocalStep) return;
     const requestId = item?.data?.devopsRequestId as string | undefined;
     if (!requestId) return;
     const req = await one(tx, `SELECT * FROM devops_requests WHERE id=$1 FOR UPDATE`, [requestId]);

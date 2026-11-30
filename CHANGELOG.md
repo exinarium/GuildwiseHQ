@@ -4,6 +4,32 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-11-30
+
+### Security
+
+- The help-video image (`aom-media`) and the HTTPS proxy of the self-hosted stack (the `caddy` service in `docker-compose.prod.yml`, the default, internet-facing front proxy with automatic HTTPS) have no fixable Trivy findings any more. Both run Caddy v2.11.9 built from one committed Go module (`media/caddy/`) with Go 1.27.4, `golang.org/x/net` 0.63.0, `golang.org/x/crypto` 0.59.0 and OpenTelemetry 1.47, on a digest-pinned `caddy:2.11.9-alpine` base that runs `apk upgrade` (OpenSSL 3.5.9-r1, zlib 1.4). The proxy has only the modules `deploy/Caddyfile` uses (reverse proxy, headers, encode, request body limits, automatic HTTPS with ACME and the internal CA, log filters); the help-video server keeps the standard modules. Same Caddyfiles and behaviour. One known issue remains; see Known issues.
+- Operator note: the proxy is now built, not pulled. `docker compose -f docker-compose.prod.yml up -d --build` builds it as `aom-proxy:latest` (`AOM_PROXY_IMAGE` to rename) from `media/`; `docker compose pull caddy` no longer updates it. Certificates stay in the `caddy_data` volume. **If you customised `deploy/Caddyfile`**, check it before you restart: the proxy has only the modules the shipped Caddyfile uses, and any other directive (for example `file_server`, `basic_auth`, `templates` or a plugin) stops it from starting. Run `docker compose -f docker-compose.prod.yml build caddy`, then `docker compose -f docker-compose.prod.yml run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`; it must print `Valid configuration` (docs/SELF-HOSTING.md, upgrading).
+- Operator note: `scripts/media-changed.sh` now also compares a recipe label (`org.guildwise.media-recipe`, the hash of every file in `media/` except `videos/`), so the next deploy rebuilds the media image once although no video changed. `scripts/media-build.sh` reruns the `apk upgrade` layer on every build. A `docker compose build media` without `MEDIA_RECIPE` set always counts as changed.
+
+#### Known issues
+
+- Both images still have three `go-jose/v3` v3.0.5 findings with no fix released (CVE-2026-116587 HIGH, CVE-2026-116585 and CVE-2026-116586 MEDIUM, all denial of service). The library comes in through Caddy's internal CA (`caddypki`, via smallstep), not through Caddy's ACME client.
+  - Help-video image: not configured. `caddy adapt` of `media/Caddyfile` gives only the `http` app on `:80`, with automatic HTTPS and the admin API disabled, and no `tls` or `pki` app.
+  - Proxy: the internal CA is loaded (it issues the certificates for `localhost` and `tls internal`). Whether outside input can reach the vulnerable go-jose code there has not been established. These findings are an open exception until go-jose publishes a fix. The hosted Guildwise production runs behind nginx, not this proxy.
+
+### Fixed
+
+- Mail on port 465: `AOM_SMTP_URL=smtp://...:465` connected but every send failed with "Greeting never received". It is now sent over TLS as `smtps://`, and the server prints one warning at boot that names the variable but never the URL. `smtp://` with port 587 (STARTTLS) and every other port work as before; `?secure=false` keeps plain SMTP on 465.
+- Operator note: write `smtps://user:pass@host:465` (or `smtp://user:pass@host:587`) in `AOM_SMTP_URL` to silence the new warning.
+- Switching **Works for** off now says what it stopped: the confirmation names the organization's run environments running on that workstation, and the message after it counts them ("2 run environments stopped"). The PUT answer carries `stoppedRuns`.
+- DevOps "Always" for a write folder was not kept: after the one-question outside approval (`aom devops-outside --write`), the next request's first write failed inside the box with "No such file or directory" and asked again. A held DevOps item that names write folders now has a second local answer, **"Yes, and always for these folders"** (Approvals on this computer, or `guildwise-runner approve <id> --always-writes`). The folders stay writable for that organization's DevOps engineer on every later request, in the inner and the outer box, without asking. They are checked again at every shift against "The most DevOps may get" and the never-lists. Only a local yes adds folders, never a passkey or `devops requests auto`, and each organization can have at most 8. They are listed under "Folders DevOps always writes" with Remove only, or `guildwise-runner devops write-folders list|remove <organization-id> <path>`; `devops revoke` drops them.
+- Self-hosting guide and `scripts/sign-runner-release.sh`: no signed runner is published on the GitHub releases. Guildwise production builds in own-key mode with the official key line, and self-hosters sign their own runner with their own key (docs/SELF-HOSTING.md section 13).
+
+### Changed
+
+- Card and DevOps requests can no longer open SSH connections to a git server on this computer (loopback) or on the local network (private addresses). A self-hosted git server there is still used by the runner itself (clone, fetch, merge and push of card branches); only agents lose direct access. Repositories on GitHub and other public hosts are not affected. The broker that lets DevOps fetch and push to such a server through the runner comes in a later release.
+
 ## [1.10.0] - 2026-11-29
 
 Security hardening release (Guildwise 1.10.0). **Breaking for self-hosted installs:** read the entries marked BREAKING (self-hosted) under Changed before you upgrade. With the defaults nobody is locked out.

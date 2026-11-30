@@ -12,6 +12,8 @@ import {
   type RetireWorkstationRequest,
   RetireWorkstationResponseSchema,
   type SetShiftLimitRequest,
+  type SetWorkstationServingResponse,
+  SetWorkstationServingResponseSchema,
   UnlinkImpactResponseSchema,
   type UpdateCheckResponse,
   UpdateCheckResponseSchema,
@@ -57,15 +59,23 @@ export function useWorkstationServing(opts: { enabled?: boolean } = {}) {
   });
 }
 
-/** Switch an organization on or off for one of your workstations (off: its agents there need a new home). */
+/**
+ * Switch an organization on or off for one of your workstations (off: its agents there need a new home and its run
+ * environments there stop; the answer's `stoppedRuns` counts them).
+ */
 export function useSetWorkstationServing() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { workstationId: string; orgId: string; serving: boolean }) =>
-      put(`/workstations/${v.workstationId}/orgs/${v.orgId}`, { serving: v.serving }),
+      put<SetWorkstationServingResponse>(
+        `/workstations/${v.workstationId}/orgs/${v.orgId}`,
+        { serving: v.serving },
+        SetWorkstationServingResponseSchema,
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workstations'] });
       qc.invalidateQueries({ queryKey: ['agents'] });
+      qc.invalidateQueries({ queryKey: ['runs'] });
     },
   });
 }

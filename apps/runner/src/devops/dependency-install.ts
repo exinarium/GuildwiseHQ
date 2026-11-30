@@ -564,7 +564,14 @@ const OPEN_GATE: ToolGate = { waiting: [], treeOk: () => true, guardedRootOf: ()
  */
 export function findPackageManager(
   cmd: string,
-  o: { toolchainDirs: readonly string[]; realHome: string; path: string; gate?: () => ToolGate },
+  o: {
+    toolchainDirs: readonly string[];
+    realHome: string;
+    path: string;
+    gate?: () => ToolGate;
+    /** The Homebrew bin folders searched last (default `BREW_BIN_DIRS`); tests pass their own. */
+    brewDirs?: readonly string[];
+  },
 ): FoundPackageManager | null {
   const gate = o.gate ? o.gate() : OPEN_GATE;
   const skipped: Skip[] = [];
@@ -591,7 +598,11 @@ export function findPackageManager(
       ...(node ? { nodeExec: node.real } : {}),
     };
   }
-  const searchPath = [...userBinDirs(o.realHome), ...o.path.split(delimiter), ...BREW_BIN_DIRS]
+  const searchPath = [
+    ...userBinDirs(o.realHome),
+    ...o.path.split(delimiter),
+    ...(o.brewDirs ?? BREW_BIN_DIRS),
+  ]
     .filter((x, i, a) => x && a.indexOf(x) === i)
     .join(delimiter);
   const found = pick(cmd, searchPath);
@@ -775,6 +786,8 @@ export async function runDependencyChange(o: {
    * Absent: no check (tests of the install mechanics only; the runner always passes it).
    */
   toolGate?: () => ToolGate;
+  /** Test hook: the Homebrew bin folders the package manager is looked for in last (default `BREW_BIN_DIRS`). */
+  brewDirs?: readonly string[];
 }): Promise<IpcRpcResponse> {
   const plan = planDependencyChange(o.change, o.dir, o.repo, o.scriptsAllowed);
   if (!plan.ok) return { ok: false, error: `DevOps did not run it: ${plan.reason}` };
@@ -848,6 +861,7 @@ export async function runDependencyChange(o: {
       realHome: o.realHome,
       path: parent.PATH ?? '',
       ...(o.toolGate ? { gate: o.toolGate } : {}),
+      ...(o.brewDirs ? { brewDirs: o.brewDirs } : {}),
     });
     if (!found) return refuse(`${plan.cmd} is not installed on this workstation`);
     if ('refusal' in found) return refuse(found.refusal);

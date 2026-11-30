@@ -727,6 +727,11 @@ const DevopsP = z
     card: z.string().max(40).optional(),
     /** `recipe`: DevOps drafts the project's delivery recipe (scripts, a trial run) with the Owner (section 10). */
     kind: z.enum(['recipe']).optional(),
+    /**
+     * p3 card 4: this request repeats the job of an earlier request the CEO filed (`aom ceo devops --again <id>`). The
+     * workstation's remembered yes then runs exactly that approved job, whatever the new wording says.
+     */
+    again: z.uuid().optional(),
   })
   .refine((p) => p.workstation || p.project || p.env, {
     message: 'name a --project, an --env or a --workstation',
@@ -793,6 +798,51 @@ async function devopsWorkstation(
   return { ws, ...(project ? { project } : {}), ...(target ? { target } : {}) };
 }
 
+/** p3 card 4: how long an earlier request may be repeated with `--again` (the runner's remembered yes lasts 24 h too). */
+const AGAIN_MAX_AGE_MS = 24 * 3_600_000;
+
+/**
+ * p3 card 4 (`--again <id>`): the earlier request X this one repeats, or why it cannot be repeated. X must be a request of
+ * this organization that this CEO filed, for the same workstation, card, project and kind, done or failed, and under
+ * 24 h old. `reserved` (B1): the job is owner-reserved when X's wording, or that of any request of the same job, is
+ * destructive, or when the Owner accepted a reserved recommendation for one of them: a reworded repeat never gets past the
+ * `devops_destructive` check.
+ */
+async function againOf(
+  db: Queryable,
+  env: ActionEnv,
+  p: z.infer<typeof DevopsP>,
+  where: { wsId: string; cardId: string | null; projectId: string | null },
+): Promise<{ id: string; jobRef: string; summary: string; reserved: boolean } | string> {
+  const x = await one(db, `SELECT * FROM devops_requests WHERE id=$1 AND org_id=$2`, [p.again, env.orgId]);
+  const name = `request ${String(p.again).slice(0, 8)}`;
+  if (!x) return `--again: ${name} is not a DevOps request of this organization`;
+  if (x.origin !== 'ceo' || x.requested_by_kind !== 'agent' || x.requested_by_id !== env.agentId)
+    return `--again: ${name} was not filed by you (only your own earlier requests can be repeated)`;
+  if (x.status !== 'done' && x.status !== 'failed')
+    return `--again: ${name} is still ${x.status}; repeat it only once it is done or failed`;
+  if (env.now.getTime() - new Date(x.created_at).getTime() > AGAIN_MAX_AGE_MS)
+    return `--again: ${name} is older than 24 hours: file it as a new request (the Owner is asked again)`;
+  const c = (x.context ?? {}) as { projectId?: string; requestKind?: string };
+  if (x.workstation_id !== where.wsId) return `--again: ${name} ran on another workstation`;
+  if ((x.card_id ?? null) !== where.cardId) return `--again: ${name} was for another card`;
+  if ((c.projectId ?? null) !== where.projectId)
+    return `--again: ${name} was for another project or environment`;
+  if ((c.requestKind ?? null) !== (p.kind ?? null)) return `--again: ${name} was another kind of request`;
+  const jobRef = String(x.job_ref ?? x.id);
+  const family = await rows(
+    db,
+    `SELECT r.id, r.summary,
+            EXISTS (SELECT 1 FROM ceo_actions d JOIN ceo_actions rec ON rec.id = d.accepted_from AND rec.org_id = d.org_id
+                     WHERE d.org_id = r.org_id AND d.action = 'devops' AND d.result->>'requestId' = r.id::text
+                       AND rec.cause = 'reserved') AS accepted_reserved
+       FROM devops_requests r WHERE r.org_id=$1 AND (r.id=$2::uuid OR r.job_ref=$2::uuid OR r.id=$3::uuid)`,
+    [env.orgId, jobRef, x.id],
+  );
+  const reserved = family.some((r) => DESTRUCTIVE.test(String(r.summary)) || r.accepted_reserved === true);
+  return { id: String(x.id), jobRef, summary: String(x.summary), reserved };
+}
+
 const devops: ActionDef<z.infer<typeof DevopsP>> = {
   cls: 'devops.request',
   schema: DevopsP,
@@ -824,13 +874,25 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    const again = p.again
+      ? await againOf(tx, env, p, {
+          wsId: String(found.ws.id),
+          cardId: card ? String(card.id) : null,
+          projectId: found.project ? String(found.project.id) : null,
+        })
+      : undefined;
+    if (typeof again === 'string') return refuse(again);
+    // A recipe draft changes a scratch folder and the project vault only; running it takes the Owner's approval.
+    // p3 card 4 (B1): a repeat is reserved when the new text OR the job it repeats is destructive (the run is that job).
+    const reserved = again
+      ? DESTRUCTIVE.test(p.text) || again.reserved
+      : p.kind !== 'recipe' && DESTRUCTIVE.test(p.text);
     return {
       subjectKind: 'workstation',
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
-      // A recipe draft changes a scratch folder and the project vault only; running it takes the Owner's approval.
-      reservedKey: p.kind !== 'recipe' && DESTRUCTIVE.test(p.text) ? 'devops_destructive' : null,
-      data: { ws: found.ws, card, project: found.project, target: found.target },
+      reservedKey: reserved ? 'devops_destructive' : null,
+      data: { ws: found.ws, card, project: found.project, target: found.target, again },
     };
   },
   async execute(env, p, pr) {
@@ -838,6 +900,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     const card = pr.data?.card as Row | undefined;
     const project = pr.data?.project as Row | undefined;
     const target = pr.data?.target as Row | undefined;
+    const again = pr.data?.again as { id: string; jobRef: string; summary: string } | undefined;
     // 1.10.0 (R18-D): the CEO asks its own organization's engineer only, never another organization's.
     const agent = await devopsAgentOn(env.ctx.pool, ws.id, env.orgId, { strict: true });
     if (!agent) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
@@ -852,6 +915,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
             : p.text,
         requestedBy: { kind: 'agent', id: env.agentId, name: env.agentName },
         origin: 'ceo',
+        ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
         ...(project || target
           ? {

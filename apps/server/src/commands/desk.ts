@@ -3,6 +3,7 @@ import {
   type AnswerDeskItemRequest,
   BATCH_QUESTION_SUBKIND,
   CEO_PERMISSION_SUBKIND,
+  DESK_SUBKIND,
   type DeskActor,
   type DeskResolution,
   GATE_DESK_SUBKIND,
@@ -372,8 +373,13 @@ async function closeItem(
         throw forbidden('only the organization Owner can decide what is sent to Guildwise');
       topicsItem = item;
     }
-    // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
-    if (item.kind === 'approval' && item.subkind === 'devops') {
+    // p3 card 11: a step waiting on a workstation is a notice. Closing it (Dismiss or any other resolution) only resolves the
+    // item: no runner command, no DevOps resolve, so the local hold keeps its state and only the local CLI decides it ("the
+    // server can ask, never choose").
+    if (item.subkind === DESK_SUBKIND.workstationLocalStep) {
+      // notice-only: nothing else happens in this transaction
+    } else if (item.kind === 'approval' && item.subkind === 'devops') {
+      // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
       if (resolution === 'acknowledged')
         throw badRequest('wrong_resolution', 'a DevOps approval is approved or rejected');
       const req = await one(tx, `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1`, [

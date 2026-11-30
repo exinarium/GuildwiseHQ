@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
@@ -142,6 +142,7 @@ import { ServerHttp } from './attachments/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
+import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
 import {
   downTestServices,
@@ -244,6 +245,7 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
@@ -274,7 +276,7 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
-import { daemonSocket } from './policy/docker-env.ts';
+import { daemonSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import {
   beyondCeiling,
   type GateDecision,
@@ -366,6 +368,11 @@ export interface RunnerOptions {
   toolchainsRoot?: string;
   /** Test hook: how often an open trust step's folder is checked again (default 60 s). */
   treeRecheckMs?: number;
+  /**
+   * Test hook: the Homebrew bin folders DevOps installs look for the package manager in last (default `BREW_BIN_DIRS`);
+   * a test passes `[]` so a package manager the host has in /usr/local/bin is not found.
+   */
+  packageManagerBrewDirs?: readonly string[];
   /** easy-runner-setup: the approvals page of this process (its port, or why it did not start). */
   windowState?: () => { port?: number; error?: string } | undefined;
   config: RunnerConfig;
@@ -687,6 +694,8 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
+    configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
     // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
     setConflictRecords(ConflictRecords.forRoot(this.paths.root));
     // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
@@ -1050,6 +1059,7 @@ export class Runner {
       pathDirs: () => this.toolchains.resolve().pathDirs,
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
+      submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
       sandboxMode: () => {
         const c = this.freshConfig().runtimes['claude-code'];
         return { mode: c.sandbox, allowUnsandboxed: c.allowUnsandboxed };
@@ -1062,11 +1072,13 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
+      rememberedWrites: (orgId, agentId) => this.rememberedWrites(orgId, agentId),
       // gate-fixes-5: a DevOps write above the ceiling raises the same local step as a Desk switch above it
       ceilingStep: (requestId, shiftId, folder) =>
         this.approvals.needStep({
@@ -1089,14 +1101,7 @@ export class Runner {
           containerEgress: p.ceiling.containerEgress,
         };
       },
-      dockerUnavailable: () => {
-        const p = this.authority.policy();
-        if (!p.ceiling.docker)
-          return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
-        if (!daemonSocket(p, process.getuid?.() ?? null))
-          return 'no Docker daemon was found on this computer';
-        return null;
-      },
+      dockerUnavailable: () => this.dockerUnavailableReason(),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -1172,6 +1177,7 @@ export class Runner {
           toolchainDirs: this.toolchains.resolve().pathDirs,
           // e2e-found-fixes B2: the agents' PATH pin check, read when the tool is looked up
           toolGate: () => this.toolGate(),
+          ...(opts.packageManagerBrewDirs ? { brewDirs: opts.packageManagerBrewDirs } : {}),
           log: (l) => process.stderr.write(`[devops] ${r.shiftId.slice(0, 8)} ${l}\n`),
         }),
       git: this.agentGit,
@@ -1181,6 +1187,7 @@ export class Runner {
       targetSecrets: this.targetSecrets,
       orgSourceFolder: (orgId) => this.orgSourceFolder(orgId),
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
+      submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
       shiftCredentials: (plan) => {
         const scope = this.scopeFor(plan);
         return {
@@ -2794,6 +2801,15 @@ export class Runner {
         // uat-runner-fixes-3: an empty repository (or a missing working branch) is told before any card is turned away
         repoState: (localPath, workingBranch) =>
           repoStartState(localPath, workingBranch, (url) => gitAuthFor(this.forgeEnv, url)),
+        // card 21: the runner asks its own daemon (policy socket), never a `docker` CLI (see pingDockerDaemon)
+        dockerDaemon: async () => {
+          const why = this.dockerUnavailableReason();
+          if (why) return { ok: false, cause: why };
+          const socket = daemonSocket(this.authority.policy(), process.getuid?.() ?? null);
+          return socket
+            ? pingDockerDaemon(socket)
+            : { ok: false, cause: 'no Docker daemon was found on this computer' };
+        },
       });
     } finally {
       // N3: pinned even after a throw; only the roots that verified at the start. S6: when an approved outside run was
@@ -2849,7 +2865,16 @@ export class Runner {
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */
   private async scan(): Promise<void> {
-    const all = await scanAllRepos(this.opts.config.repoRoots);
+    // review 22-3: a clone inside a folder a DevOps box was given for writing holds box-written config: never registered
+    const granted = grantFolders(this.paths.root);
+    const all = (await scanAllRepos(this.opts.config.repoRoots)).filter((r) => {
+      const g = inGrantFolder(r.localPath, granted);
+      if (g)
+        this.log.warn(
+          `not using the clone ${r.localPath}: it is in ${g}, a folder DevOps could write; the runner clones the repository itself`,
+        );
+      return !g;
+    });
     this.repos = withRemote(all);
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }
@@ -3405,6 +3430,19 @@ export class Runner {
     ).ok;
 
   /**
+   * p8: the write folders a LOCAL "Yes, and always for these folders" remembered for (organization, DevOps engineer),
+   * only while that engineer is still granted the organization here, each re-checked against the current ceiling and
+   * never-list. The box start opens each one again through `openGrants` (deny lists, realpath, fd/fstat).
+   */
+  private rememberedWrites(orgId: string, agentId: string): string[] {
+    const policy = this.authority.policy();
+    if (!orgId || !agentId || policy.devops.agents[orgId] !== agentId) return [];
+    const e = policy.devops.writeFolders?.[orgId];
+    if (!e || e.agentId !== agentId) return [];
+    return e.folders.filter((p) => this.ceilingFolderOk(p, policy.ceiling.mountRoots));
+  }
+
+  /**
    * e2e-found-fixes B1 (a) and (c): an exact job approved under another request may run outside under `requestId` only
    * when the owner did not refuse this request here (24 h) and its request folder is new: the folder is created here,
    * without `recursive`, at the path the supervisor uses (an existing one, or an existing temp folder, means the box).
@@ -3515,6 +3553,7 @@ export class Runner {
   private holdDevopsShift(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     d: Extract<GateDecision, { action: 'hold' }>,
+    writes?: string[],
   ): void {
     const requestId = msg.devops?.requestId;
     const refusedAt = requestId ? this.refusedRequests.get(requestId) : undefined;
@@ -3533,7 +3572,8 @@ export class Runner {
     const grant = requestId ? this.outsideGrantLines() : '';
     this.approvals.hold({
       decision: grant ? { ...d, detail: `${d.detail}\n${grant}` } : d,
-      replay: { type: 'shift.start', body: msg },
+      // p3 card 8 (S3): the write folders beside the body, never inside it (the R2 record and `rebind` never carry them)
+      replay: { type: 'shift.start', body: msg, ...(writes?.length ? { writes } : {}) },
       ...(requestId ? { requestKey: `devops:${requestId}` } : {}),
     });
   }
@@ -3572,7 +3612,7 @@ export class Runner {
    */
   private holdOutside(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
-    ask: { why: string; needs: string },
+    ask: { why: string; needs: string; writes?: string[] },
   ): void {
     this.leftBox.add(msg.shiftId);
     const policy = this.authority.policy();
@@ -3588,20 +3628,48 @@ export class Runner {
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
       if (this.busyRequest(msg)) return;
+      // p3 card 8: no local yes here, so no `--write` folder is opened (the helper was told so at its ask)
       void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, {
         devopsMode: 'outside',
         startedSent: true,
       });
       return;
     }
-    this.holdDevopsShift(msg, {
-      ...d,
-      summary: `DevOps helper ${msg.agent.name} needs to work outside the safety box: ${ask.needs}`.slice(
-        0,
-        300,
-      ),
-      detail: `asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
-    });
+    // p3 card 8 (S2): the runner's own line on what the yes also opens comes FIRST, above the helper's untrusted text, and
+    // the one-line summary (lists, the Desk) says it too
+    const writes = ask.writes?.length ? ask.writes : undefined;
+    const mark = writes ? ` + writes ${writes.length} folder${writes.length === 1 ? '' : 's'}` : '';
+    const writeLine = writes
+      ? `Approving also opens for writing, for this request only:\n${writes.map((w) => `  ${w}`).join('\n')}\n\n`
+      : '';
+    this.holdDevopsShift(
+      msg,
+      {
+        ...d,
+        summary: `${`DevOps helper ${msg.agent.name} needs to work outside the safety box: ${ask.needs}`.slice(0, 300 - mark.length)}${mark}`,
+        detail: `${writeLine}asks to work outside the safety box (as received from the helper, untrusted):\n  needs: ${ask.needs}\n  why:   ${ask.why}\n\n${d.detail}`,
+      },
+      writes,
+    );
+  }
+
+  /** p3 card 8 (c): a box shift that asks to leave runs outside without a local yes (as `holdOutside` decides). */
+  private outsideRunsUnasked(msg: Extract<ServerToRunner, { type: 'shift.start' }>): boolean {
+    const d = gateDevopsShift(
+      this.authority.policy(),
+      devopsShiftInput(msg),
+      this.authority.devopsGranted(msg.orgId ?? '', msg.agent.agentId),
+    );
+    return d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind) === true);
+  }
+
+  /** Why DevOps has no Docker on this computer (the local ceiling, or no daemon for the policy), or null. */
+  private dockerUnavailableReason(): string | null {
+    const p = this.authority.policy();
+    if (!p.ceiling.docker)
+      return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
+    if (!daemonSocket(p, process.getuid?.() ?? null)) return 'no Docker daemon was found on this computer';
+    return null;
   }
 
   /**
@@ -3986,10 +4054,18 @@ export class Runner {
           this.log.warn(`could not remember the approved DevOps job: ${String(err)}`);
         }
       const startedSent = this.leftBox.delete(msg.shiftId);
+      // p3 card 8: the `--write` folders open only after a LOCAL yes on exactly this item (never a passkey decision)
+      const writes = request && r.decidedBy === 'local' ? r.replay.writes : undefined;
       await this.supervisor.handleStart(
         this.narrowShift(msg, request && isRequestShift(msg) ? 'proxy' : 'direct'),
         undefined,
-        request ? { devopsMode: 'outside', ...(startedSent ? { startedSent: true } : {}) } : {},
+        request
+          ? {
+              devopsMode: 'outside',
+              ...(startedSent ? { startedSent: true } : {}),
+              ...(writes?.length ? { onceWriteFolders: writes } : {}),
+            }
+          : {},
       );
       return;
     }

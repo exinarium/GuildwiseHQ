@@ -217,11 +217,19 @@ export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
 export const insideBoxRpc = (method: string): boolean =>
   INSIDE_BOX_RPC.has(method) || method.startsWith('graph.');
 
-export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why>';
+export const OUTSIDE_HINT = 'aom devops-outside --needs <what> --why <why> [--write <full path>]...';
 
 /** The one sentence a refused verb gets in the box. */
 export const boxRefusal = (what: string): string =>
   `\`${what}\` needs outside the box: \`${OUTSIDE_HINT}\` (the owner says yes once on this computer).`;
+
+/**
+ * card 22: the tool and clone lines of both DevOps notes (in the box and outside it): a pinned toolchain comes from
+ * \`aom toolchain ensure\`, never a hand-built one; the runner clones a project's repositories itself; a clone of DevOps's
+ * own asks for the exact new folder per repository (the only clone shape that can get a folder).
+ */
+const TOOLCHAIN_AND_CLONES = `- A tool the repository pins (Node, pnpm, Python, ...) comes from \`aom toolchain ensure <tool>\`, which reads the repository's pins. Never build a toolchain by hand (a folder or link you make yourself is refused by \`toolchain allow\`).
+- The runner clones a project's repositories on this computer itself: do not clone them. A clone of your own is for your own work only (the runner never uses it, and never clones into a folder you were given): it asks for the exact new folder, one per repository, never the repository's own name in the code folder, in this shape only: \`git clone [--depth N] [-b name] <url> /full/path/<new folder>\`.`;
 
 /** The runner's own section for a DevOps shift inside the box (replaces nothing the server wrote; added last). */
 export const DEVOPS_BOX_NOTE = `# You work inside the safety box
@@ -232,6 +240,7 @@ This request runs inside a sandbox like a builder's, without asking the owner:
 - \`aom toolchain ensure <tool>\` downloads a tool the project needs (checksum-verified), when this computer allows it.
   For a catalogued tool (${versionPinnedToolNames().join(', ')}) use it FIRST, even when the project does not use the tool:
   it needs no question. Any other download (a GitHub release, an installer script) goes to \`aom devops-outside\` at once.
+${TOOLCHAIN_AND_CLONES}
 - Inspections, reading logs and configuration, and preparing changes all work here.
 
 If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
@@ -240,6 +249,8 @@ install outside your folders, a remote host), do not try to work around it. Run:
     ${OUTSIDE_HINT}
 
 That ends this session and asks the owner once on this computer; after the yes the request continues outside the box.
+To write in a folder outside the box, name each one by its full path with \`--write <full path>\` (at most 8): the same yes
+then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual; \`aom devops-approval\` is not used here.`;
 
 /** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */
@@ -264,9 +275,12 @@ The owner said yes on this computer: this request already runs outside the box. 
 ${dockerLine}
 ${
   toolchainDir
-    ? `- Tools: install a downloaded tool into a NEW folder ${toolchainDir}/<tool>/<version> (GitHub's download hosts are reachable), then register it with \`aom toolchain add\`; it waits for the owner's \`toolchain approve\`. Nothing else in the Guildwise tool folder can be written, and no approval opens it.`
+    ? `- Tools: install a downloaded tool into a NEW folder ${toolchainDir}/<tool>/<version> (GitHub's download hosts are reachable), then register it with \`aom toolchain add\`; it waits for the owner's \`toolchain approve\`. Nothing else in the Guildwise tool folder can be written, and no approval opens it.
+- Versions: api.github.com is not reachable (by design). Find a release's version with \`curl -fsSI https://github.com/<owner>/<repo>/releases/latest\` (the tag is in the \`location:\` header) or \`git ls-remote --tags --refs https://github.com/<owner>/<repo>\`.
+- Checksums: check the published checksum when there is one. A tool without one still installs: the owner's \`toolchain approve\` (it hashes every file) is then the trust step; say so in \`aom devops-done\`.`
     : '- Tools: this computer does not let DevOps download tools into the Guildwise tool folder.'
 }
+${TOOLCHAIN_AND_CLONES}
 - Writing outside the box: only in a folder the owner allowed (Allow once or Always) under a folder this computer lets DevOps write in, always by its full path (\`~\` here is your private box home). /tmp is private to this shift and does not persist; /var/tmp cannot be written. A write anywhere else fails; never report it as done.
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual.`;
 }

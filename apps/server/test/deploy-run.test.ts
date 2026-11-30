@@ -398,6 +398,32 @@ describe('who releases (the recipe decides; the CEO is never the default)', () =
     expect(releaseDecision(owned, { kind: 'admin', id: 'a' }, true)).toMatchObject({ release: true });
     expect(releaseDecision(ceo, { kind: 'owner', id: 'o' }, true)).toMatchObject({ release: true });
   });
+
+  it('servers requested in the same millisecond keep a stable order in the queue (by name, not by random run id)', async () => {
+    // One request appends all its runs in one batch; two can share created_at. The id is a random UUID, so it must not
+    // decide the order: here the id order is the reverse of the name order.
+    const at = new Date('2026-06-01T10:00:00.000Z');
+    const runs = [
+      { id: 'ffffffff-ffff-4fff-bfff-ffffffffffff', target: 'tie-a' },
+      { id: '00000000-0000-4000-8000-000000000001', target: 'tie-b' },
+    ];
+    for (const x of runs)
+      await q(
+        `INSERT INTO deploy_runs (id, org_id, project_id, recipe_id, env, target_name, hash, commit, trigger, requested_by,
+           status, waiting_for, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,'tie-env',$5,'h','c0ffee','manual','{}'::jsonb,'waiting_release','owner',$6,$6)`,
+        [x.id, d.orgId, d.w.projectId, randomUUID(), x.target, at],
+      );
+    try {
+      const queue = await ok<{ items: Array<{ env: string; targets: Array<{ targetName: string }> }> }>(
+        owner('GET', '/api/delivery/queue'),
+      );
+      const item = queue.items.find((i) => i.env === 'tie-env');
+      expect(item?.targets.map((t) => t.targetName)).toEqual(['tie-a', 'tie-b']);
+    } finally {
+      await q('DELETE FROM deploy_runs WHERE id = ANY($1::uuid[])', [runs.map((x) => x.id)]);
+    }
+  });
 });
 
 describe('the CEO verb', () => {

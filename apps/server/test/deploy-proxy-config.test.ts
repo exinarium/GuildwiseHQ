@@ -225,8 +225,10 @@ describe('docker-compose.prod.yml', () => {
     'AOM_JOURNEY_HOOK_MAX_BYTES: ${AOM_JOURNEY_HOOK_MAX_BYTES:-65536}',
   ];
 
-  it('pins caddy to 2.11', () => {
-    expect(service('caddy')).toContain('image: caddy:2.11\n');
+  it('builds caddy from the pinned Caddy module (media/Dockerfile target proxy), not a pulled tag', () => {
+    expect(service('caddy')).toContain('build:\n      context: ./media\n      target: proxy\n');
+    expect(service('caddy')).toContain('image: ${AOM_PROXY_IMAGE:-aom-proxy:latest}\n');
+    expect(service('caddy')).not.toMatch(/image: caddy:/);
   });
 
   it('gives the app and the proxy the same limits', () => {

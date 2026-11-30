@@ -47,6 +47,7 @@ import { refreshSizeStatuses } from './pr-size-status.ts';
 import { ensureProjectVaultIn } from './vaults.ts';
 import {
   deliver,
+  existingRepoCloneEvents,
   projectWorkstations,
   queueInitialCommit,
   recheckProjectEnvironment,
@@ -1106,7 +1107,14 @@ export async function createInitialCommit(
 
 /** The manager asks to check the project's development environment again (after fixing something by hand). */
 export async function recheckEnvironment(ctx: Ctx, user: AuthSession['user'], projectId: string) {
-  await withAppendTx(ctx.pool, (tx) => ownedProject(tx, user.id, projectId));
+  await withAppendTx(ctx.pool, async (tx) => {
+    await ownedProject(tx, user.id, projectId);
+    // card 22: a repository a workstation of the project never got a `repo.clone` for is queued now
+    const events: AppendInput[] = [];
+    for (const w of await projectWorkstations(tx, projectId))
+      events.push(...(await existingRepoCloneEvents(tx, w.id, w.user_id, { projectId })));
+    if (events.length) await ctx.store.append(events, { tx });
+  });
   await recheckProjectEnvironment(ctx, projectId);
   deliver(
     ctx,

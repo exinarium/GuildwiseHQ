@@ -4,10 +4,8 @@ The settings this repository expects. The configuration is in the repository; th
 
 ## What the repository provides
 
-- [`.github/dependabot.yml`](../../.github/dependabot.yml): version updates for npm (the pnpm workspace), GitHub Actions,
-  Docker (the server and media images and the runner's ssh test fixtures) and Docker Compose. Weekly on Monday, minor
-  and patch updates grouped into one pull request per ecosystem, majors one by one, and a 3-day cooldown so updates
-  clear pnpm's minimum release age.
+- Dependabot version updates are off (owner decision, 2026-11-29): there is no `.github/dependabot.yml`; dependencies
+  are updated by hand and the CI `audit` job fails on any advisory.
 - [`.github/workflows/codeql.yml`](../../.github/workflows/codeql.yml): CodeQL code scanning for JavaScript/TypeScript and
   the GitHub Actions workflows, on every push and pull request to `main` and once a week.
 
@@ -19,9 +17,7 @@ order:
 - [ ] **Dependency graph** on. It is a prerequisite and is already on for public repositories.
 - [ ] **Dependabot alerts** on.
 - [ ] **Dependabot security updates** on.
-- [ ] Dependabot version updates need no switch: `.github/dependabot.yml` turns them on once it is on `main`. After the
-      first run, check Insights > Dependency graph > Dependabot for errors in each ecosystem's update log, especially
-      npm, because pnpm 12 writes the lockfile as two YAML documents.
+- [ ] Dependabot version updates stay off; do not add `.github/dependabot.yml`.
 - [ ] **Code scanning: advanced setup.** Leave "default setup" **off**. The CodeQL workflow is the advanced setup, and the
       two cannot run together. The first run on `main` or on a pull request creates the code scanning entry. Optionally
       add the CodeQL checks as required status checks in the `main` branch rule.

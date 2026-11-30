@@ -27,6 +27,7 @@ import type {
   ToolSpec,
 } from './types.ts';
 import { accountHome, toolchainsRoot } from './user-install.ts';
+import { versionAtLeast } from './version.ts';
 
 // ------------------------------------------------------------------------------------------------ helpers
 
@@ -230,6 +231,30 @@ const NODE_LOCKS: Array<[string, string]> = [
   ['package-lock.json', 'npm'],
 ];
 
+const PIN = /^v?(\d+(?:\.\d+){0,2})/;
+
+/**
+ * card 21: the Node.js version the repository pins, as written (`22.23`, `22.23.1`): the highest of `.nvmrc`,
+ * `.node-version`, `.tool-versions` (`nodejs` or `node`) and the lower bound of `engines.node`. An alias (`lts/*`) pins
+ * nothing, and neither does an upper bound (`<24`).
+ */
+function nodePin(repo: RepoView, engines: unknown): string | undefined {
+  const found: string[] = [];
+  for (const f of ['.nvmrc', '.node-version']) {
+    const v = PIN.exec((repo.read(f) ?? '').trim())?.[1];
+    if (v) found.push(v);
+  }
+  const tv = /^(?:nodejs|node)[ \t]+v?(\d+(?:\.\d+){0,2})/m.exec(repo.read('.tool-versions') ?? '')?.[1];
+  if (tv) found.push(tv);
+  if (typeof engines === 'string')
+    for (const m of engines.matchAll(/(<|>|=|~|\^)?=?\s*v?(\d+(?:\.\d+){0,2})/g))
+      if (m[1] !== '<' && m[2]) {
+        found.push(m[2]);
+        break;
+      }
+  return found.reduce<string | undefined>((hi, v) => (hi && versionAtLeast(hi, v) ? hi : v), undefined);
+}
+
 const node: StackSpec = {
   id: 'node',
   name: 'Node.js',
@@ -248,12 +273,11 @@ const node: StackSpec = {
     params.pm = pm ?? 'npm';
     const pinned = /^(?:pnpm|yarn)@(\d+(?:\.\d+)*)/.exec(pkg.packageManager ?? '')?.[1];
     if (pinned) params.pmVersion = pinned;
-    const nvmrc = (repo.read('.nvmrc') ?? repo.read('.node-version') ?? '').trim();
-    const toolVersions = /^nodejs\s+(\d+)/m.exec(repo.read('.tool-versions') ?? '')?.[1];
-    const fromNvm = /^v?(\d+)/.exec(nvmrc)?.[1];
-    const fromEngines = /(\d+)/.exec(pkg.engines?.node ?? '')?.[1];
-    const major = fromNvm ?? toolVersions ?? fromEngines;
-    if (major) params.nodeMajor = major;
+    const pin = nodePin(repo, pkg.engines?.node);
+    if (pin) {
+      params.nodeVersion = pin;
+      params.nodeMajor = pin.split('.')[0];
+    }
     return { id: 'node', name: 'Node.js', evidence: 'package.json', params };
   },
   tools: (d) => ['node', ...(d.params.pm === 'npm' ? [] : [`node-${d.params.pm}`])],
@@ -468,6 +492,18 @@ const one = (cmd: string, args: string[], version?: RegExp, contains?: string): 
   ...(contains ? { contains } : {}),
 });
 const VER = /(\d+(?:\.\d+){0,3})/;
+
+/**
+ * card 21 (strict, devbox decision): a repository that pins Node on Linux or macOS uses only Guildwise's own Node.js and
+ * npm from the toolchains folder (checksum-verified), never a system Node or npm. Windows has no user-space Node install
+ * (`nodeUserInstall`), so it keeps the Node.js found on PATH.
+ */
+export const ownNode = (p: Params, platform: Platform): boolean => !!p.nodeVersion && platform !== 'win32';
+
+/** The npm that goes with the accepted Node.js: Guildwise's own by absolute path when Node is pinned, else PATH's. */
+export const nodeNpm = (p: Params, platform: Platform): string =>
+  ownNode(p, platform) ? join(toolchainsRoot(), 'bin', 'npm') : 'npm';
+
 const pkg = (m: Manager, ...names: string[]): Partial<Record<Manager, Step[]>> => {
   switch (m) {
     case 'apt':
@@ -662,8 +698,12 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
       {
         id: 'node',
         name: 'Node.js',
-        checks: () => [one('node', ['--version'], VER)],
-        minVersion: (p) => p.nodeMajor,
+        // card 21 (strict): a pinned repository counts only Guildwise's own Node.js and its npm, by absolute path
+        checks: (p, platform) => [
+          one(ownNode(p, platform) ? join(toolchainsRoot(), 'bin', 'node') : 'node', ['--version'], VER),
+        ],
+        requires: (p, platform) => [one(nodeNpm(p, platform), ['--version'])],
+        minVersion: (p) => p.nodeVersion ?? p.nodeMajor,
         recipes: (p) =>
           merge(
             pkg('apt', 'nodejs', 'npm'),
@@ -675,7 +715,10 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
             pkg('winget', p.nodeMajor ? `OpenJS.NodeJS.${p.nodeMajor}` : 'OpenJS.NodeJS.LTS'),
           ),
         userInstall: nodeUserInstall,
-        manual: (p) => `Install Node.js ${p.nodeMajor ?? 'LTS'} (https://nodejs.org or nvm)`,
+        manual: (p, platform) =>
+          ownNode(p, platform)
+            ? `Guildwise installs Node.js ${p.nodeVersion} into ${toolchainsRoot()} itself (a system Node.js is not used for a repository that pins Node)`
+            : `Install Node.js ${p.nodeMajor ?? 'LTS'} (https://nodejs.org or nvm)`,
       },
       {
         id: 'node-pnpm',
@@ -683,10 +726,10 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         after: ['node'],
         checks: () => [one('pnpm', ['--version'], VER)],
         minVersion: (p) => p.pmVersion,
-        recipes: (p) => ({
+        recipes: (p, platform) => ({
           any: [
             {
-              cmd: 'npm',
+              cmd: nodeNpm(p, platform),
               args: [
                 'install',
                 '-g',
@@ -704,8 +747,8 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         name: 'Yarn',
         after: ['node'],
         checks: () => [one('yarn', ['--version'], VER)],
-        recipes: () => ({
-          any: [{ cmd: 'npm', args: ['install', '-g', '--prefix', toolchainsRoot(), 'yarn'] }],
+        recipes: (p, platform) => ({
+          any: [{ cmd: nodeNpm(p, platform), args: ['install', '-g', '--prefix', toolchainsRoot(), 'yarn'] }],
         }),
         manual: () => 'npm install -g yarn (or corepack enable)',
       },

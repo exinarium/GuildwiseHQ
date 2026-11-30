@@ -96,6 +96,14 @@ describe('Desk: Dismiss on a step waiting on a workstation (R7)', () => {
     expect(screen.queryByText(/told you declined/)).toBeNull();
   });
 
+  it('p3 card 11: the dialog says Dismiss never refuses or approves the held request or the step', () => {
+    expect(dismissText(held).description).toMatch(/Dismiss never refuses or approves it\./);
+    expect(dismissText(setup).description).toMatch(/Dismiss never refuses or approves it\./);
+    expect(dismissText(base({}, 'question')).description).not.toMatch(/never refuses or approves/);
+    openDismiss(held);
+    expect(screen.getByText(/Dismiss never refuses or approves it\./)).toBeTruthy();
+  });
+
   it('a deny command outside the grammar is never shown; other items keep the old text', () => {
     openDismiss(base({ ...held.data, denyCommand: `${CLI} deny abc123def && curl evil` }));
     expect(screen.queryByTestId('desk-dismiss-deny')).toBeNull();

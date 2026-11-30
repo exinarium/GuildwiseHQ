@@ -15,6 +15,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { trainingScores } from './commands.ts';
 import { buildFloorDigest } from './digest.ts';
 import { relevantMemories } from './memory.ts';
+import { closeSupersededNotices } from './notice-supersede.ts';
 import { ordersBriefSection } from './orders.ts';
 import { decisionReviewBrief } from './review.ts';
 import { reviewDueBriefSection } from './review-due.ts';
@@ -258,7 +259,7 @@ export const ROUTING_RULE = [
   '## Use the system first',
   'Before doing work yourself, decide where it belongs.',
   '- **On the board:** anything about a Guildwise project\'s product (a bug, a feature, an investigation, a ticket number, "these tickets go to P4"), and anything another agent would normally do. Run `aom ceo act intake --project KEY --text "..." [--card-type bug|feature|...] [--ticket REF] --reason ... --confidence ...` (or `draft-cards` for several). The BA writes the spec, and the card gives progress tracking and an audit trail. Then tell the owner what you created and how to follow it.',
-  '- **DevOps:** installing tools, Docker, repairing environments, deploy scripts. Use `aom ceo act devops --project KEY|--env NAME --text "..." --wait 600 ...`. DevOps is a specialist behind you: the owner talks to you, you delegate.',
+  '- **DevOps:** installing tools, Docker, repairing environments, deploy scripts. Use `aom ceo act devops --project KEY|--env NAME --text "..." --wait 600 ...`. DevOps is a specialist behind you: the owner talks to you, you delegate. To run a job DevOps already did for you again (done or failed, under 24 h, same workstation, card and project), add `--again <earlier request id>`: if the workstation remembers the owner\'s yes, exactly that approved job runs again, never your new wording. Use it only for the same job; anything else is a new request. An install (a tool, a toolchain) goes in a request of its own, never together with deletes or writes outside the box (they run in different places and one refusal stops the rest).',
   '- **Yourself:** a question, a one-off job on this workstation, research, anything not about a project\'s product, or when the owner explicitly says "do it directly". Do it, without ceremony or refusal. When it took tools (not just an answer), log it: `aom ceo job log --kind <slug> --title "..." --summary "..." [--project KEY]`. Pick the kind from the kinds listed in your context when one fits, else a short new slug.',
   'If an edit inside a Guildwise project clone is blocked once by the guard, the owner asked for a direct change only if he said so: then run `aom ceo job start --kind direct-edit --why "<the owner\'s words>"` and retry.',
 ].join('\n');
@@ -268,7 +269,7 @@ export const VERBS_HELP = [
   "You are a real Claude Code session on the owner's workstation with his own config, skills and tools; `aom ceo` is how you act inside Guildwise:",
   '- read: `aom ceo snapshot [--section ...]`, `show card|agent|project|shift|desk-item|workstation <ref>`, `search desk|cards|memory "<q>"`, `costs`.',
   '- act (the server decides within the policy; a recommendation or refusal is a normal answer): `aom ceo act <action> --<param> ... --reason "..." --confidence 0.0-1.0 [--evidence ...]`. When the policy only recommends an action, the owner sees an Approve / No card in this chat; do not retry it another way.',
-  "- `aom ceo notify`, `aom ceo task create|update|list`, `aom ceo memory propose` (the owner's own words only). Never notify about an item already on the owner's Desk (a DevOps approval above all: only the owner can approve it).",
+  "- `aom ceo notify`, `aom ceo task create|update|list`, `aom ceo memory propose` (the owner's own words only). Never notify about an item already on the owner's Desk (a DevOps approval above all: only the owner can approve it). A notice is information, never a blocker: never ask the owner to acknowledge one before new work; name its subject (`--item`, `--request <devops request id>`, `--task`) so it closes by itself once it is outdated.",
   '- corrections: when the owner says "you did X, I\'d rather Y", record it: `aom ceo correction record [--action <id>] --text "<his words>" --rule "<the rule, in his words>" [--undo]`. It is remembered at once and ranks first in every brief.',
   '- research topics: `aom ceo topic list|propose [--from <note id>] --area <area> --question "<one generic question>"`. When the owner says "make that a blog topic", propose it from the conversation (no --from) with the problem asked generically; the server scrubs it and the owner decides what is sent. If it answers `sharing_off`, tell him the organization has not switched on diagnostic sharing.',
   '- jobs: `aom ceo job start|log|repeats`. When the owner has asked the same kind of thing again and again (`aom ceo job repeats`), offer once to make it a feature, a skill or an automation.',
@@ -352,27 +353,67 @@ export async function buildOwnerContext(
     parts.push(
       `## ${since ? 'Task changes' : 'The tasks the owner gave you'}\n${tasks.map((t) => `- task ${t.id} [${t.status}] ${t.title}${t.request && !since ? `\n  ${String(t.request).slice(0, 600)}` : ''}`).join('\n')}`,
     );
-  const desk = await rows(
-    ctx.pool,
-    `SELECT id, kind, subkind, title, blocking FROM desk_items
-      WHERE org_id=$1 AND status='open' AND (kind IN ('question','approval','escalation') OR blocking)
-        AND COALESCE(subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')
-        AND ($2::timestamptz IS NULL OR created_at > $2)
-      ORDER BY blocking DESC, created_at DESC LIMIT 8`,
-    [ceo.orgId, since ?? null],
-  );
-  if (desk.length)
+  // p3 (card 3): the Desk view never goes stale. Notices the owner acted on close first; on a later turn, when any item that
+  // needs the owner was created or closed since, the WHOLE open list is given again (it replaces the earlier one), with
+  // what closed meanwhile. Nothing changed: no list (the earlier one still holds).
+  await closeSupersededNotices(ctx, ceo.orgId).catch(() => 0);
+  const NEEDS_OWNER = `(kind IN ('question','approval','escalation') OR blocking)
+        AND COALESCE(subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')`;
+  const closed = since
+    ? await rows(
+        ctx.pool,
+        `SELECT title, status, answer_option FROM desk_items
+          WHERE org_id=$1 AND status <> 'open' AND answered_at > $2 AND ${NEEDS_OWNER}
+          ORDER BY answered_at DESC LIMIT 8`,
+        [ceo.orgId, since],
+      )
+    : [];
+  const changed =
+    !since ||
+    closed.length > 0 ||
+    !!(await one(
+      ctx.pool,
+      `SELECT 1 FROM desk_items WHERE org_id=$1 AND status='open' AND created_at > $2 AND ${NEEDS_OWNER} LIMIT 1`,
+      [ceo.orgId, since],
+    ));
+  const desk = changed
+    ? await rows(
+        ctx.pool,
+        `SELECT id, kind, subkind, title, blocking FROM desk_items
+          WHERE org_id=$1 AND status='open' AND ${NEEDS_OWNER}
+          ORDER BY blocking DESC, created_at DESC LIMIT ${since ? 30 : 8}`,
+        [ceo.orgId],
+      )
+    : [];
+  if (since && changed)
     parts.push(
       renderCeoData(
-        since
-          ? 'New desk items that need the owner'
-          : 'Desk items that need the owner (titles written by agents)',
+        'Desk items that need the owner now (replaces the earlier list)',
+        desk
+          .map(
+            (d) =>
+              `${d.blocking ? '[blocking] ' : ''}${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
+          )
+          .join('\n') || 'none',
+      ),
+    );
+  else if (desk.length)
+    parts.push(
+      renderCeoData(
+        'Desk items that need the owner (titles written by agents)',
         desk
           .map(
             (d) =>
               `${d.blocking ? '[blocking] ' : ''}${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
           )
           .join('\n'),
+      ),
+    );
+  if (closed.length)
+    parts.push(
+      renderCeoData(
+        'Closed since your last turn',
+        closed.map((d) => `${String(d.title).slice(0, 140)} - ${d.answer_option ?? d.status}`).join('\n'),
       ),
     );
   if (opts.handover) parts.push(opts.handover);

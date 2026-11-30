@@ -249,6 +249,39 @@ describe('user-space installs per stack (fixture downloads)', () => {
     expect(existsSync(join(w.root, 'node', '22.4.0'))).toBe(true);
   });
 
+  it('card 21 (T4): the newest release of the pinned major that meets the full pin (index.json versions start with v)', async () => {
+    const index = JSON.stringify([
+      { version: 'v24.1.0', lts: false },
+      { version: 'v22.23.4', lts: 'Jod' },
+      { version: 'v22.22.1', lts: 'Jod' },
+      { version: 'v20.19.0', lts: 'Iron' },
+    ]);
+    const urls: string[] = [];
+    const ctx = (params: Record<string, string>) => ({
+      params,
+      platform: 'linux' as const,
+      arch: 'x64',
+      root: '/tc',
+      fetchText: async (url: string) => {
+        urls.push(url);
+        if (url.endsWith('index.json')) return index;
+        const v = /dist\/(v[\d.]+)\//.exec(url)?.[1] ?? '';
+        return `${'a'.repeat(64)}  node-${v}-linux-x64.tar.xz\n`;
+      },
+    });
+    const plan = await nodeUserInstall(ctx({ nodeVersion: '22.23', nodeMajor: '22' }));
+    expect(plan?.archives?.[0]).toMatchObject({
+      version: '22.23.4',
+      url: 'https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.xz',
+    });
+    expect(
+      (await nodeUserInstall(ctx({ nodeVersion: '22.22.1', nodeMajor: '22' })))?.archives?.[0]?.version,
+    ).toBe('22.23.4');
+    await expect(nodeUserInstall(ctx({ nodeVersion: '22.99', nodeMajor: '22' }))).rejects.toThrow(
+      'no Node.js release meets 22.99',
+    );
+  });
+
   it('node: a bad checksum is refused and nothing is unpacked', async () => {
     const w = world();
     nodeFixture(w, false);

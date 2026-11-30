@@ -21,6 +21,7 @@ import { buildCeoBrief } from './brief.ts';
 import { carrierProject } from './carrier.ts';
 import { buildFloorDigest } from './digest.ts';
 import { ceoGate } from './gate.ts';
+import { closeEpisodeNotice, closeSupersededNotices } from './notice-supersede.ts';
 import { notifyOwner } from './notify.ts';
 import { checkOrgBudget } from './orgbudget.ts';
 import { reportingOf } from './prefs.ts';
@@ -176,8 +177,11 @@ async function offlineNotice(
   if (!block || !waiting?.at) {
     // The episode ends only when a CEO shift has actually run since the notice: being reachable for a moment (or the urgent
     // wake being dropped) is not recovery, and clearing the flag then made the notice flap (33 times in production).
-    if (flag && (await ceoShiftSince(ctx, ceo.orgId, new Date(flag.at))))
+    if (flag && (await ceoShiftSince(ctx, ceo.orgId, new Date(flag.at)))) {
       await exec(ctx.pool, `DELETE FROM ceo_flags WHERE org_id=$1 AND flag='offline_notice'`, [ceo.orgId]);
+      // p3 (card 3, rule 4): the episode ended, so its own notice closes
+      await closeEpisodeNotice(ctx, ceo.orgId, 'offline');
+    }
     return;
   }
   if (flag || now.getTime() - new Date(waiting.at).getTime() < OFFLINE_NOTICE_MS) return;
@@ -213,8 +217,11 @@ async function failureNotice(
     orgId,
   ]);
   if (streak < FAILURE_NOTICE_AT) {
-    if (flag && streak === 0)
+    if (flag && streak === 0) {
       await exec(ctx.pool, `DELETE FROM ceo_flags WHERE org_id=$1 AND flag='start_failed'`, [orgId]);
+      // p3 (card 3, rule 4): the episode ended, so its own notice closes
+      await closeEpisodeNotice(ctx, orgId, 'start_failed');
+    }
     return;
   }
   if (flag) return;
@@ -290,6 +297,10 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
   for (const { org_id: orgId } of orgs) {
     const ceo = await loadCeo(ctx.pool, orgId);
     if (!ceo?.agentId) continue;
+    // p3 (card 3): notices the owner has acted on (or that a request ending made moot) close before anything reads the Desk
+    await closeSupersededNotices(ctx, orgId).catch((err) =>
+      ctx.log.error({ err, orgId }, 'closing superseded CEO notices failed'),
+    );
     // Old wakes are not worth a shift any more: the next report lists them as missed while offline.
     await exec(
       ctx.pool,
