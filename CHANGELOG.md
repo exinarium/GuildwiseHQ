@@ -4,6 +4,8 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-11-30
+
 ### Security
 
 - The help-video image (`aom-media`) and the HTTPS proxy of the self-hosted stack (the `caddy` service in `docker-compose.prod.yml`, the default, internet-facing front proxy with automatic HTTPS) have no fixable Trivy findings any more. Both run Caddy v2.11.9 built from one committed Go module (`media/caddy/`) with Go 1.27.4, `golang.org/x/net` 0.63.0, `golang.org/x/crypto` 0.59.0 and OpenTelemetry 1.47, on a digest-pinned `caddy:2.11.9-alpine` base that runs `apk upgrade` (OpenSSL 3.5.9-r1, zlib 1.4). The proxy has only the modules `deploy/Caddyfile` uses (reverse proxy, headers, encode, request body limits, automatic HTTPS with ACME and the internal CA, log filters); the help-video server keeps the standard modules. Same Caddyfiles and behaviour. One known issue remains; see Known issues.
@@ -23,6 +25,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 - Switching **Works for** off now says what it stopped: the confirmation names the organization's run environments running on that workstation, and the message after it counts them ("2 run environments stopped"). The PUT answer carries `stoppedRuns`.
 - DevOps "Always" for a write folder was not kept: after the one-question outside approval (`aom devops-outside --write`), the next request's first write failed inside the box with "No such file or directory" and asked again. A held DevOps item that names write folders now has a second local answer, **"Yes, and always for these folders"** (Approvals on this computer, or `guildwise-runner approve <id> --always-writes`). The folders stay writable for that organization's DevOps engineer on every later request, in the inner and the outer box, without asking. They are checked again at every shift against "The most DevOps may get" and the never-lists. Only a local yes adds folders, never a passkey or `devops requests auto`, and each organization can have at most 8. They are listed under "Folders DevOps always writes" with Remove only, or `guildwise-runner devops write-folders list|remove <organization-id> <path>`; `devops revoke` drops them.
 - Self-hosting guide and `scripts/sign-runner-release.sh`: no signed runner is published on the GitHub releases. Guildwise production builds in own-key mode with the official key line, and self-hosters sign their own runner with their own key (docs/SELF-HOSTING.md section 13).
+
+### Changed
+
+- Card and DevOps requests can no longer open SSH connections to a git server on this computer (loopback) or on the local network (private addresses). A self-hosted git server there is still used by the runner itself (clone, fetch, merge and push of card branches); only agents lose direct access. Repositories on GitHub and other public hosts are not affected. The broker that lets DevOps fetch and push to such a server through the runner comes in a later release.
 
 ## [1.10.0] - 2026-11-29
 
