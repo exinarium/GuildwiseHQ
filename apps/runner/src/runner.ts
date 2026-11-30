@@ -1078,6 +1078,7 @@ export class Runner {
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
+      rememberedWrites: (orgId, agentId) => this.rememberedWrites(orgId, agentId),
       // gate-fixes-5: a DevOps write above the ceiling raises the same local step as a Desk switch above it
       ceilingStep: (requestId, shiftId, folder) =>
         this.approvals.needStep({
@@ -3427,6 +3428,19 @@ export class Runner {
       // gate-fixes-5: an Always folder that does not exist yet passes (the outer box makes it, under the ceiling only)
       { allowMissing: true },
     ).ok;
+
+  /**
+   * p8: the write folders a LOCAL "Yes, and always for these folders" remembered for (organization, DevOps engineer),
+   * only while that engineer is still granted the organization here, each re-checked against the current ceiling and
+   * never-list. The box start opens each one again through `openGrants` (deny lists, realpath, fd/fstat).
+   */
+  private rememberedWrites(orgId: string, agentId: string): string[] {
+    const policy = this.authority.policy();
+    if (!orgId || !agentId || policy.devops.agents[orgId] !== agentId) return [];
+    const e = policy.devops.writeFolders?.[orgId];
+    if (!e || e.agentId !== agentId) return [];
+    return e.folders.filter((p) => this.ceilingFolderOk(p, policy.ceiling.mountRoots));
+  }
 
   /**
    * e2e-found-fixes B1 (a) and (c): an exact job approved under another request may run outside under `requestId` only

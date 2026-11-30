@@ -33,6 +33,13 @@ import { PasskeyStore } from './passkey-store.ts';
 import type { Policy } from './schema.ts';
 import { recordSharedDocker, type SharedDockerDeps, sharedDockerProbe } from './shared-docker.ts';
 import { PolicyStore, policyDir } from './store.ts';
+import {
+  alwaysWritesTarget,
+  alwaysWritesText,
+  neverListFor,
+  rememberWriteFolders,
+  writeFoldersRoom,
+} from './write-folders.ts';
 
 /**
  * The CLI of the local authority (R18-S, R18-D, R22, R30): the only writer of policy.json besides W9's `setup`. Every
@@ -133,7 +140,7 @@ export function pendingList(d: PolicyCliDeps): HeldRecord[] {
 export async function approve(
   d: PolicyCliDeps,
   id: string,
-  opts: { pin?: boolean } = {},
+  opts: { pin?: boolean; alwaysWrites?: boolean } = {},
 ): Promise<HeldRecord> {
   const r = d.held.find(id);
   if (!r) throw new Error(`no held item ${id} (guildwise-runner pending lists them)`);
@@ -145,6 +152,14 @@ export async function approve(
       'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
     );
   if (opts.pin && !r.pin) throw new Error(`--pin applies to deploys only, not to ${r.kind}`);
+  // p8: "Yes, and always for these folders" only on an item that names write folders, for its own organization and
+  // DevOps engineer; a full list refuses before anything is approved
+  const always = opts.alwaysWrites ? alwaysWritesTarget(r) : undefined;
+  const nl = neverListFor(r, d.store.dir);
+  if (always) {
+    const full = writeFoldersRoom(policy.policy, always, nl);
+    if (full) throw new Error(full);
+  }
   d.out(`Held ${r.kind} ${r.id} (received ${r.createdAt}):`);
   d.out(r.detail);
   d.out(`command hash: ${r.commandHash}`);
@@ -157,6 +172,7 @@ export async function approve(
         ? 'With --pin, redeploys of exactly this command AT THIS COMMIT run without asking.'
         : 'With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (`guildwise-runner deploy pin-commit on` binds pins to a commit).',
     );
+  if (always) d.out(alwaysWritesText(always));
   if (!(await confirm(d, `Run this ${r.kind}?`))) throw new Error('not approved');
   let signature: string | undefined;
   if (r.kind === 'release.sign') {
@@ -194,6 +210,18 @@ export async function approve(
   if (opts.pin && r.pin) {
     const pin = r.pin;
     d.store.update((p) => grants.deployPinHeld(p, pin));
+  }
+  // p8 (S1): only after the compare-and-set succeeded, from the matched record (its version covers writes and scope)
+  if (always) {
+    try {
+      const res = rememberWriteFolders(d.store, always, nl);
+      for (const f of res.stored) d.out(`Remembered for DevOps: ${f}`);
+      for (const x of res.refused) d.out(`Not remembered: ${x.reason}`);
+    } catch (err) {
+      d.out(`Approved, but no folder was remembered: ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof grants.NotGrantedEngineer)
+        d.out('It runs with the folders open for this request only.');
+    }
   }
   d.out(`Approved ${r.id}; the runner starts it within a few seconds.`);
   return done;
@@ -267,7 +295,27 @@ export function devopsGrant(d: PolicyCliDeps, orgId: string, agentIdArg?: string
 
 export function devopsRevoke(d: PolicyCliDeps, orgId: string): Policy {
   const p = d.store.update((p) => grants.devopsRevoke(p, orgId));
-  d.out(`DevOps grant for organization ${orgId} removed.`);
+  d.out(`DevOps grant for organization ${orgId} removed (with its remembered write folders).`);
+  return p;
+}
+
+/** p8: `devops write-folders list`: the remembered write folders per organization and DevOps engineer. */
+export function writeFoldersList(d: PolicyCliDeps): void {
+  const p = d.store.get();
+  const entries = Object.entries(p.devops.writeFolders ?? {});
+  if (!entries.length) d.out('DevOps has no remembered write folders on this computer.');
+  for (const [org, e] of entries) {
+    const unused =
+      p.devops.agents[org] !== e.agentId ? ' (not used: another or no DevOps engineer is granted now)' : '';
+    d.out(`organization ${org}, DevOps engineer ${e.agentId}${unused}`);
+    for (const f of e.folders) d.out(`  ${f}`);
+  }
+}
+
+/** p8: `devops write-folders remove <org> <path>`: remove only (adding needs a held item and a local yes). */
+export function writeFoldersRemove(d: PolicyCliDeps, orgId: string, path: string): Policy {
+  const p = d.store.update((p) => grants.writeFolderRemove(p, orgId, path));
+  d.out(`DevOps no longer writes ${path} for organization ${orgId} without asking (from its next shift).`);
   return p;
 }
 
@@ -461,7 +509,18 @@ export function registerPolicyCommands(
     .command('approve <id>')
     .description('show a held command exactly as the runner received it, and run it after your yes')
     .option('--pin', 'deploys: run unchanged redeploys of this command without asking from now on')
-    .action(run((id: string, o: { pin?: boolean }) => approve(make(), id, o)));
+    .option(
+      '--always-writes',
+      "DevOps items that name write folders: keep those folders writable for that organization's DevOps engineer",
+    )
+    .action(
+      run((id: string, o: { pin?: boolean; alwaysWrites?: boolean }) =>
+        approve(make(), id, {
+          ...(o.pin ? { pin: true } : {}),
+          ...(o.alwaysWrites ? { alwaysWrites: true } : {}),
+        }),
+      ),
+    );
   program
     .command('deny <id>')
     .description('refuse a held command')
@@ -497,6 +556,13 @@ export function registerPolicyCommands(
     .command('agent-requests <ask|deny>')
     .description('agent `aom devops` requests: wait for a local yes, or refuse them')
     .action(run((m: string) => devopsAgentRequests(make(), m)));
+  const wf = devops
+    .command('write-folders')
+    .description('folders DevOps always writes (added only by `approve --always-writes`; remove only)');
+  wf.command('list').action(run(() => writeFoldersList(make())));
+  wf.command('remove <organization-id> <path>').action(
+    run((org: string, path: string) => writeFoldersRemove(make(), org, path)),
+  );
   devops.command('pending').action(run(() => pendingList(make())));
   devops.command('approve <id>').action(run((id: string) => approve(make(), id)));
   devops.command('deny <id>').action(run((id: string) => deny(make(), id)));

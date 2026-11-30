@@ -27,6 +27,12 @@ const Origin = z
   }, 'an exact origin (scheme://host[:port], no path)');
 const Uuid = z.uuid();
 
+/**
+ * p8: the most remembered write folders per organization and DevOps engineer. With the server's `allowedPaths` and up to 8
+ * once folders a request stays within the 16 folders the box opens (`openGrants`); a full list refuses, never evicts.
+ */
+export const WRITE_FOLDERS_MAX = 8;
+
 /** A passkey trusted on this machine with `guildwise-runner passkey trust` (R22). */
 export const TrustedPasskeySchema = z.object({
   credentialId: z
@@ -85,6 +91,26 @@ export const PolicySchema = z
       .object({
         /** Organization id -> the DevOps agent id granted on this machine (`guildwise-runner devops grant <org>`). */
         agents: z.record(Uuid, Uuid).default({}),
+        /**
+         * p8: the write folders the owner said "Yes, and always for these folders" to, on a held DevOps item that named
+         * them (`approve <id> --always-writes`, or that button on Approvals on this computer). Only a LOCAL yes adds one,
+         * for the item's own organization and DevOps engineer; they are used only while `agents[orgId]` is still that
+         * engineer, re-checked against the ceiling and the deny lists at every shift, removed on Approvals or with
+         * `devops write-folders remove`, and dropped by `devops revoke`. At most `WRITE_FOLDERS_MAX` per organization.
+         * Absent (older policies): none.
+         */
+        writeFolders: z
+          .record(
+            Uuid,
+            z.object({
+              agentId: Uuid,
+              folders: z
+                .array(z.string().regex(/^\/[^\0]{0,3999}$/))
+                .max(WRITE_FOLDERS_MAX)
+                .default([]),
+            }),
+          )
+          .optional(),
       })
       .default({ agents: {} }),
     /** Deploys wait for `guildwise-runner approve` (`ask`) or are refused (`off`). */

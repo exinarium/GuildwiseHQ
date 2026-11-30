@@ -1734,7 +1734,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           { dirs: [], pathGrant },
         );
         if (base) {
-          grants = this.openGrants(input, base, grantContext);
+          // p8: the outer box opens the same Always list as the inner one (allowedPaths plus the remembered folders)
+          grants = this.openGrants(
+            input,
+            base,
+            grantContext,
+            input.alwaysWriteFolders ?? input.devopsGuard?.access?.allowedPaths ?? [],
+          );
           opened.push(...grants.always, ...grants.once);
         }
       } else if (input.alwaysWriteFolders?.length && (this.host.platform ?? process.platform) === 'linux') {

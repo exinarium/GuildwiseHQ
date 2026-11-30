@@ -926,8 +926,18 @@ These wait for a local yes: new deploy scripts (`deploy.exec`, unless its whole-
 ```sh
 guildwise-runner pending                      # list held items
 guildwise-runner approve <id> [--pin]         # say yes (--pin: remember the whole command for unattended redeploys)
+guildwise-runner approve <id> --always-writes # DevOps items that name write folders: yes, and keep those folders writable
 guildwise-runner deny <id>
 ```
+
+**Folders DevOps always writes.** A held DevOps item that asked to write outside the box (`aom devops-outside --write <folder>`) opens those folders for that one request. `approve <id> --always-writes`, or "Yes, and always for these folders" on Approvals on this computer, also remembers them in the sealed policy (`devops.writeFolders`) for that item's organization and DevOps engineer only. It is still one question. Every later DevOps request of that engineer then gets them in the inner and the outer box without asking, while the engineer still holds the grant. Each folder is checked again at every shift against the limit ("The most DevOps may get") and the never-lists, and is opened by checked folder handle. Only a local yes adds folders: a passkey decision and `devops requests auto` never do. Each organization and engineer can have at most 8 folders; when the list is full, "always" is refused and nothing is replaced. Removing is the only change: Remove on Approvals on this computer, or:
+
+```sh
+guildwise-runner devops write-folders list
+guildwise-runner devops write-folders remove <organization-id> <path>
+```
+
+`devops revoke <organization-id>` drops that organization's folders. A shift that is already running keeps a removed folder until it ends.
 
 A redeploy at a new commit and a recipe change can also be approved with a passkey from the web page `/workstations/:id/approvals`; the runner verifies every assertion itself.
 
@@ -935,7 +945,8 @@ A redeploy at a new commit and a recipe change can also be approved with a passk
 
 | Command | Effect |
 |---|---|
-| `devops grant` / `devops revoke` | which organizations' DevOps engineers may work here |
+| `devops grant` / `devops revoke` | which organizations' DevOps engineers may work here (revoke also drops their remembered write folders) |
+| `devops write-folders list` / `devops write-folders remove <org> <path>` | the folders DevOps always writes (added only by `approve --always-writes`; remove only) |
 | `repo allow-scripts` / `repo deny-scripts` | let a repository's installs run its scripts (needed for Bundler, `dotnet restore`, Gradle, Maven, pip and similar; npm, pnpm, Yarn, Composer with scripts and plugins off, `go mod download` and `cargo fetch` run without it) |
 | `formatter pin` / `formatter unpin` | a release formatter runs only while its config is unchanged since pinned |
 | `deploy mode`, `deploy pin-commit`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to a commit (`deployPinCommit`), otherwise it builds whatever is on the deployed branch |

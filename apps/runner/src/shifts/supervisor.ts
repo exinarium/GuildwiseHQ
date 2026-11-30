@@ -411,6 +411,8 @@ export interface SupervisorDeps {
   deployHosts?: () => string[];
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots. */
   ceilingRoots?: () => string[];
+  /** p8: the write folders remembered by a local "always" for (organization, DevOps engineer), narrowed to the ceiling. */
+  rememberedWrites?: (orgId: string, agentId: string) => string[];
   /**
    * gate-fixes-5: a DevOps write needs a folder above the local ceiling: the "needs a change on your computer" step
    * (`devops.ceiling:<requestId>`), the same one a Desk switch above the ceiling raises.
@@ -2172,6 +2174,16 @@ export class ShiftSupervisor {
     const boxed = inBox || s.devopsMode === 'outside';
     if (boxed) s.boxed = true;
     const boxReadDirs = boxed ? await this.devopsCloneDirs(msg) : [];
+    // gate-fixes-5 Always (`allowedPaths`) plus p8's locally remembered folders: both boxes open them through `openGrants`
+    const alwaysWrite =
+      boxed && msg.devops
+        ? [
+            ...new Set([
+              ...(msg.devops.access?.allowedPaths ?? []),
+              ...(this.deps.rememberedWrites?.(msg.orgId ?? '', msg.agent.agentId) ?? []),
+            ]),
+          ]
+        : [];
     if (guardedShift(msg) && !devopsGuard && !inBox) {
       this.reject(msg.shiftId, 'internal', 'the DevOps guard could not be configured for this shift');
       return;
@@ -2204,12 +2216,13 @@ export class ShiftSupervisor {
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
               toolchainWrite: this.deps.toolchainWrite?.() ?? null,
               ...(s.onceWriteFolders?.length ? { onceWriteFolders: s.onceWriteFolders } : {}),
+              ...(alwaysWrite.length ? { alwaysWriteFolders: alwaysWrite } : {}),
             }
           : {}),
-        // gate-fixes-5 Rework 2 (AC3): the inner box binds the remembered "Always" folders (narrowed to the ceiling)
-        ...(inBox && msg.devops?.access?.allowedPaths?.length
+        // gate-fixes-5 Rework 2 (AC3), p8: the inner box binds the remembered "Always" folders (narrowed to the ceiling)
+        ...(inBox && alwaysWrite.length
           ? {
-              alwaysWriteFolders: msg.devops.access.allowedPaths,
+              alwaysWriteFolders: alwaysWrite,
               ceilingRoots: this.deps.ceilingRoots?.() ?? [],
             }
           : {}),

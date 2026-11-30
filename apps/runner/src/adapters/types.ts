@@ -202,8 +202,8 @@ export interface ShiftStartInput {
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots; a Desk folder grant is bound by fd only under one of them. */
   ceilingRoots?: string[];
   /**
-   * gate-fixes-5 Rework 2 (AC3): the inner box of a DevOps request: the "Always" folders of the narrowed access
-   * (`allowedPaths`, already under the local ceiling). The box binds each one writable by checked fd (`openGrantFolder`
+   * gate-fixes-5 Rework 2 (AC3), p8: both boxes of a DevOps request: the "Always" folders of the narrowed access
+   * (`allowedPaths`) plus the locally remembered write folders (`rememberedWrites`), under the local ceiling. The box binds each one writable by checked fd (`openGrantFolder`
    * against `ceilingRoots`), so a remembered grant works on the next request without leaving the box.
    */
   alwaysWriteFolders?: string[];
