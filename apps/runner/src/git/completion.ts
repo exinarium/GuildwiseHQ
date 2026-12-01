@@ -33,6 +33,7 @@ import {
   ingest,
   isAncestorIn,
   type MergeRepo,
+  MergeRepoError,
   mergeTrees,
   originTipIn,
   pushFrom,
@@ -498,12 +499,18 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
         'merge',
         `git merge ${p.branchName} failed: ${(merged.kind === 'error' ? merged.message : '') || 'merge failed'}`,
       );
-    const mergeCommit = await commitMerge(mr, {
-      tree: merged.tree,
-      parents: [startPoint, sha],
-      message: mergeMessage(p),
-      env,
-    });
+    let mergeCommit: string;
+    try {
+      mergeCommit = await commitMerge(mr, {
+        tree: merged.tree,
+        parents: [startPoint, sha],
+        message: mergeMessage(p),
+        env,
+      });
+    } catch (err) {
+      if (err instanceof MergeRepoError) return fail('merge', err.message);
+      throw err;
+    }
     if (remote) {
       const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
       const a = input.auth && url ? await input.auth(url, p.forge) : { args: [], env: {} };
@@ -519,9 +526,31 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
     if (remote) await fetchBase(input, repoPath, base);
     // Back into the shared clone: the objects, then the local base branch by compare-and-swap. A refused move is not
     // pushed again (it landed on origin already); the local branch is left as it is, like a non-fast-forward one.
-    if ((await bringBack(mr, mergeCommit)).exitCode === 0 && expectedOld)
-      await casLocalRef(mr, base, mergeCommit, expectedOld, `merge ${p.branchName} into ${base}`);
-    return { ok: true, action: 'merge', mergeCommit };
+    // the old fast-forward skipped silently; the move is still never retried, but the owner is told it did not happen
+    const back = await bringBack(mr, mergeCommit);
+    let skipped: string | null = null;
+    if (back.exitCode !== 0)
+      skipped = `could not be brought into the local clone: ${(back.stderr || back.stdout).trim()}`;
+    else if (expectedOld) {
+      const moved = await casLocalRef(
+        mr,
+        base,
+        mergeCommit,
+        expectedOld,
+        `merge ${p.branchName} into ${base}`,
+      );
+      if (!moved.ok) skipped = moved.reason;
+    }
+    return {
+      ok: true,
+      action: 'merge',
+      mergeCommit,
+      ...(skipped
+        ? {
+            notice: `landed ${mergeCommit.slice(0, 10)} on ${base}, but the local ${base} branch was left as it is: ${skipped}`,
+          }
+        : {}),
+    };
   });
 }
 

@@ -36,6 +36,7 @@ import {
   gitReader,
   hasCommitIn,
   ingest,
+  MergeRepoError,
   mergeTrees,
   originTipIn,
   pushFrom,
@@ -432,13 +433,19 @@ async function landByMerge(
           ),
         };
       }
-      const sha = await commitMerge(mr, {
-        tree: merged.tree,
-        parents: [tip, R],
-        message,
-        signOff: signedOff,
-        env: commitEnv(identity),
-      });
+      let sha: string;
+      try {
+        sha = await commitMerge(mr, {
+          tree: merged.tree,
+          parents: [tip, R],
+          message,
+          signOff: signedOff,
+          env: commitEnv(identity),
+        });
+      } catch (err) {
+        if (err instanceof MergeRepoError) return { result: failed('land', err.message) };
+        throw err;
+      }
       const push = await pushFrom(mr, sha, `refs/heads/${base}`, a);
       if (push.exitCode !== 0) {
         const why = (push.stderr || push.stdout).trim();
