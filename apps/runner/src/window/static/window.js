@@ -404,7 +404,7 @@
         text: 'A click on the website can allow DevOps up to this limit and never past it. Only this page changes it.',
       }),
       check(
-        'Docker (only Guildwise’s own containers, through a gatekeeper)',
+        'Docker (DevOps: only Guildwise’s own containers, through a gatekeeper; run environments: the docker/compose steps of projects that allow Docker)',
         null,
         c.docker,
         toggle(

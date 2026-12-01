@@ -158,6 +158,28 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-expiry')).toHaveTextContent(/in 7 h 2\d min|in 7 h 30 min/);
   });
 
+  it('the Docker line says allowed, or not allowed with the switch that is off and where to change it', () => {
+    const line = (docker: unknown) => {
+      const { unmount } = wrap(<RunPanel env={env({ docker }) as never} />);
+      const el = screen.queryByTestId('run-docker');
+      const text = el?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(line(null)).toBeNull();
+    expect(line({ allowed: true, off: [] })).toContain('Docker: allowed');
+    const project = line({ allowed: false, off: ['project'] });
+    expect(project).toContain('not allowed');
+    expect(project).toContain('Branch code may use Docker');
+    expect(project).not.toContain('--ceiling-docker');
+    const ceiling = line({ allowed: false, off: ['ceiling'] });
+    expect(ceiling).toContain('--ceiling-docker');
+    expect(ceiling).not.toContain('Branch code may use Docker');
+    const both = line({ allowed: false, off: ['project', 'ceiling'] });
+    expect(both).toContain('Branch code may use Docker');
+    expect(both).toContain('--ceiling-docker');
+  });
+
   it('while it starts it says who is working on it, with no links', () => {
     wrap(
       <RunPanel

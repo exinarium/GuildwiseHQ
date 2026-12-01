@@ -33,7 +33,6 @@ describe('policy.json schema', () => {
       vaultRemotes: [],
       formatterPins: [],
       devopsAgentRequests: 'ask',
-      allowDocker: false,
       ceo: { fullPower: false },
       acceptRootEquivalent: false,
       passkeys: [],

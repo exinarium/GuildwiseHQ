@@ -308,6 +308,7 @@ import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
+import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
 import {
@@ -1049,10 +1050,7 @@ export class Runner {
     };
     this.runs = new RunManager({
       paths: this.paths,
-      localAllowDocker: () => {
-        const pol = this.authority.policy();
-        return pol.allowDocker && !setupPending(pol);
-      },
+      localDockerOff: () => localRunDockerOff(this.authority.policy()),
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
@@ -1095,8 +1093,8 @@ export class Runner {
       dockerGate: () => {
         const p = this.authority.policy();
         const upstream = daemonSocket(p, process.getuid?.() ?? null);
-        // gate-fixes-1 F3: the local Docker gate of a DevOps request is `ceiling.docker` (default yes); the legacy
-        // `allowDocker` key (R18-L, set by nothing) no longer closes it. The access the shift carries decides as well.
+        // gate-fixes-1 F3: the local Docker gate of a DevOps request is `ceiling.docker` (default yes). The access the
+        // shift carries decides as well. Run environments use the same ceiling (runs/docker-local.ts).
         if (!upstream || !p.ceiling.docker) return null;
         return {
           upstream,
@@ -3687,8 +3685,7 @@ export class Runner {
     const policy = this.authority.policy();
     const socket = daemonSocket(policy, process.getuid?.() ?? null);
     const bridgeImage = this.opts.config.testServicesBridgeImage;
-    // gate-fixes-1 S1: this job's own Docker access (the website switch AND the local ceiling, re-checked now); the legacy
-    // `policy.allowDocker` key is not consulted
+    // gate-fixes-1 S1: this job's own Docker access (the website switch AND the local ceiling, re-checked now)
     const access = msg.devops?.access
       ? narrowAccess(policy, msg.devops.access, this.ceilingFolderOk, 'proxy')
       : undefined;

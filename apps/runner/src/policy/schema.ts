@@ -187,8 +187,6 @@ export const PolicySchema = z
      * "Install packages and tools" switch to it. Absent: never chosen here (the website's switch stays as it is).
      */
     devopsInstall: z.boolean().optional(),
-    /** Containers for shifts (local only; privileged containers and host mounts are refused anyway) (R18-L). */
-    allowDocker: z.boolean().default(false),
     /** CEO owner turns with full power start only from this machine (R18-S). */
     ceo: z.object({ fullPower: z.boolean().default(false) }).default({ fullPower: false }),
     /** Typed local confirmation that a root-equivalent runner may start (with the warning) [R21]. */

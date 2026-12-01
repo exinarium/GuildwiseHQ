@@ -219,7 +219,7 @@ export function narrowAccess(
   /**
    * gate-fixes-1 F3: how this session would reach Docker. `proxy` (a DevOps request shift: the outer box, only through the
    * runner's filtering gatekeeper): the server switch AND `ceiling.docker`. `direct` (everything else: chat, release prep,
-   * the unboxed fallback, which would reach the real daemon): also the legacy local `allowDocker` (R18-L).
+   * the unboxed fallback, which would reach the real daemon): never Docker.
    */
   docker: 'direct' | 'proxy' = 'direct',
 ): DevOpsAccess {
@@ -228,7 +228,7 @@ export function narrowAccess(
     ...access,
     sudo: false,
     // quiet-approvals phase B: the local ceiling caps what any Desk click (a server switch) can give
-    allowDocker: access.allowDocker && policy.ceiling.docker && (docker === 'proxy' || policy.allowDocker),
+    allowDocker: access.allowDocker && policy.ceiling.docker && docker === 'proxy',
     allowedPaths: roots.length ? access.allowedPaths.filter((p) => folderOk(p, roots)) : [],
   };
 }

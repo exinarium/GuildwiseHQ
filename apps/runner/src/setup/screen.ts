@@ -81,7 +81,14 @@ export function renderScreen(c: Choices): string[] {
     ),
   );
   out.push(' 10  The most DevOps may get from a click on the website');
-  out.push(row('      ', '10a', 'Docker (only Guildwise’s own containers)', c.ceilingDocker ? 'Yes' : 'No'));
+  out.push(
+    row(
+      '      ',
+      '10a',
+      'Docker (DevOps: only Guildwise’s own containers; run environments: docker/compose steps)',
+      c.ceilingDocker ? 'Yes' : 'No',
+    ),
+  );
   out.push(row('      ', '10b', 'Internet for test containers', c.containerEgress ? 'Yes' : 'No'));
   out.push('');
   return out;

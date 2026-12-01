@@ -460,7 +460,7 @@ describe('guards', () => {
   });
 
   it('allows Docker when the project does and the workstation allows it locally', async () => {
-    const t = setup({ localAllowDocker: () => true });
+    const t = setup({ localDockerOff: () => [] });
     mgrs.push(t.mgr);
     const { p, envId } = t.start('main', { allowDocker: true });
     await t.mgr.startEnv(p);
@@ -473,9 +473,9 @@ describe('guards', () => {
     expect(r.ok).toBe(true); // it ran (docker may not exist: the step then failed, which is fine)
   });
 
-  it('the server flag alone never allows Docker: policy.json allowDocker off refuses the step (R18-L)', async () => {
-    for (const local of [undefined, () => false]) {
-      const t = setup(local ? { localAllowDocker: local } : {});
+  it('the server flag alone never allows Docker: the local ceiling off refuses the step', async () => {
+    for (const local of [undefined, () => ['ceiling' as const]]) {
+      const t = setup(local ? { localDockerOff: local } : {});
       mgrs.push(t.mgr);
       const { p, envId } = t.start('main', { allowDocker: true });
       await t.mgr.startEnv(p);
