@@ -31,6 +31,7 @@ import {
   type Seniority,
   type ServerToRunnerOf,
   type ShiftBrief,
+  scrubRemoteUrl,
   streamId,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
@@ -1181,6 +1182,41 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
   return { checks: { suites: checkSuites(integrationTestsOf(project), repoId), detect: false } };
 }
 
+/**
+ * The project repositories with a clone on a workstation, with their registered remote (credentials scrubbed). The
+ * runner uses it to broker fetch and push to a loopback or private git host. The server has no view of the
+ * workstation's network, so it sends all of them and the runner filters.
+ */
+export async function registeredReposOf(
+  db: Queryable,
+  workstationId: string,
+): Promise<NonNullable<DevopsShift['registeredRepos']>> {
+  const found = await rows<{
+    id: string;
+    name: string;
+    remote_url: string;
+    remote_url_normalized: string;
+    key: string;
+  }>(
+    db,
+    `SELECT DISTINCT pr.id, pr.name, pr.remote_url, pr.remote_url_normalized, p.key
+       FROM workstation_repos wr
+       JOIN project_repos pr ON pr.id = wr.project_repo_id AND pr.removed_at IS NULL
+       JOIN projects p ON p.id = pr.project_id
+      WHERE wr.workstation_id = $1
+      ORDER BY p.key, pr.name
+      LIMIT 200`,
+    [workstationId],
+  );
+  return found.map((r) => ({
+    repoId: r.id,
+    projectKey: r.key,
+    name: r.name,
+    remoteUrl: scrubRemoteUrl(r.remote_url),
+    remoteUrlNormalized: r.remote_url_normalized,
+  }));
+}
+
 export async function buildDevopsShiftStart(
   ctx: Ctx,
   requestId: string,
@@ -1325,6 +1361,7 @@ export async function buildDevopsShiftStart(
       })),
       // p3 card 4: the job a CEO request runs (the runner keys its remembered yes on it, not on the CEO's wording)
       ...(req.origin === 'ceo' && typeof req.job_ref === 'string' ? { jobRef: req.job_ref } : {}),
+      registeredRepos: await registeredReposOf(ctx.pool, req.workstation_id),
     },
     vault: null,
   };

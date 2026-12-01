@@ -1,5 +1,6 @@
 import {
   type BaTaskShift,
+  type BrokerClone,
   type CeoShift,
   type DevopsShift,
   dropSections,
@@ -124,8 +125,12 @@ export const questionOf = (msg: ShiftStartMsg): QuestionShift | undefined =>
   msg.kind === 'question' ? msg.question : undefined;
 
 /** The instructions file and the prompt of a shift (DevOps request, question or card), from the (vault-enriched) brief. */
-export function shiftTexts(msg: ShiftStartMsg, brief: ShiftBrief): { instructions: string; prompt: string } {
-  const { instructions, prompt } = rawShiftTexts(msg, brief);
+export function shiftTexts(
+  msg: ShiftStartMsg,
+  brief: ShiftBrief,
+  brokerClones?: readonly BrokerClone[],
+): { instructions: string; prompt: string } {
+  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones);
   // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift) stay out.
   return {
     instructions: dropSections(
@@ -136,10 +141,17 @@ export function shiftTexts(msg: ShiftStartMsg, brief: ShiftBrief): { instruction
   };
 }
 
-function rawShiftTexts(msg: ShiftStartMsg, brief: ShiftBrief): { instructions: string; prompt: string } {
+function rawShiftTexts(
+  msg: ShiftStartMsg,
+  brief: ShiftBrief,
+  brokerClones?: readonly BrokerClone[],
+): { instructions: string; prompt: string } {
   const devops = devopsOf(msg);
   if (devops) {
-    return { instructions: renderDevopsInstructions(brief, devops), prompt: renderDevopsPrompt(devops) };
+    return {
+      instructions: renderDevopsInstructions(brief, devops),
+      prompt: renderDevopsPrompt(devops, brokerClones ? { brokerClones } : {}),
+    };
   }
   const ceo = ceoOf(msg);
   if (ceo) return { instructions: renderCeoInstructions(brief, ceo), prompt: renderCeoPrompt(ceo) };

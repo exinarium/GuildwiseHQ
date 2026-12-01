@@ -274,6 +274,23 @@ export const DevopsShiftSchema = z.object({
    * ignores the CEO's wording (summary, card title, first request comment) and runs exactly the approved body.
    */
   jobRef: z.uuid().optional(),
+  /**
+   * The project repositories with a clone on this workstation, with the registered remote (raw, no credentials). The
+   * runner brokers `aom git fetch|push --repo` to a loopback or private origin only for these. Absent (an older
+   * server): such an origin is refused.
+   */
+  registeredRepos: z
+    .array(
+      z.object({
+        repoId: z.uuid(),
+        projectKey: z.string().max(40),
+        name: z.string().max(200),
+        remoteUrl: z.string().max(500),
+        remoteUrlNormalized: z.string().max(500),
+      }),
+    )
+    .max(200)
+    .optional(),
 });
 export type DevopsShift = z.infer<typeof DevopsShiftSchema>;
 

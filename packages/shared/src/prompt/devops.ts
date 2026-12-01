@@ -104,7 +104,7 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
       'Anything destructive (deleting data, wiping, formatting) or outside this access must NOT be run. Ask for approval instead with `aom devops-approval`; the shift then ends and resumes after the manager approves.',
       'The switches above are enforced on this computer: a command they do not allow is refused, and the refusal says how to ask. Ask with `aom devops-approval --switch install|docker|paths --command "<the exact command>" --action "<what>" --reason "<why>"`: the owner allows that exact command once, or always (the switch goes on).',
       'Tools for the agents: the sandboxed agents only see tools the runner knows. After you install a tool for them, register it with `aom toolchain add <name> --bin <dir> [--read <dir>] [--env KEY=VALUE]` (`aom toolchain list` shows what they have; `remove <name>` undoes it; no credentials in --env). Prefer user-space installs (~/.dotnet, ~/.local, ~/go/sdk, nvm, pyenv/uv, sdkman, mise/asdf) so no sudo is needed and the registered folder is not a system one.',
-      "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials. To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
+      "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
     ].join('\n'),
   );
   out.push('# How to report');
@@ -375,8 +375,33 @@ export function renderScanSection(scan: DevopsScan): string {
   return out.join('\n\n');
 }
 
+/** A project clone whose origin is a git server on this computer or the local network (brokered by the runner). */
+export interface BrokerClone {
+  projectKey: string;
+  repo: string;
+  dir: string;
+  /** `host:port` of the origin. */
+  endpoint: string;
+}
+
+/** The section that tells the agent to use the broker for self-hosted git servers; empty when there are none. */
+export function renderBrokerClones(clones: readonly BrokerClone[] | undefined): string {
+  if (!clones?.length) return '';
+  return [
+    '## Self-hosted git on this computer or network',
+    ...clones.map(
+      (c) =>
+        `- ${oneLineText(c.projectKey, 40)}/${oneLineText(c.repo, 200)}: ${oneLineText(c.dir, 500)} (origin ${oneLineText(c.endpoint, 200)})`,
+    ),
+    'Your box cannot reach these hosts directly (ssh or https to them is blocked). Fetch with `aom git fetch --repo <dir>` and push with `aom git push --repo <dir> <branch>`: the runner does it for you, after checking the clone. It refuses a clone whose configuration redirects or overrides origin.',
+  ].join('\n');
+}
+
 /** The prompt of a DevOps shift: the request, who asked, earlier thread messages and any granted approval. */
-export function renderDevopsPrompt(devops: DevopsShift): string {
+export function renderDevopsPrompt(
+  devops: DevopsShift,
+  extra: { brokerClones?: readonly BrokerClone[] } = {},
+): string {
   const out: string[] = [];
   out.push('# DevOps request');
   const by = oneLineText(devops.requestedBy.name ?? devops.requestedBy.kind, 80);
@@ -402,6 +427,8 @@ export function renderDevopsPrompt(devops: DevopsShift): string {
       `This project does not require the owner's approval for merges: resolve the conflict of card ${devops.conflictCard.ref} yourself as the request says (merge in a scratch worktree on your conflict/ branch; the runner then moves ${devops.conflictCard.branch} forward itself); do not ask for approval for that. Still ask (\`aom devops-approval\`) for anything destructive (deleting branches, force-push, reset of shared branches) or outside your granted access.`,
     );
   }
+  const broker = renderBrokerClones(extra.brokerClones);
+  if (broker) out.push(broker);
   if (devops.run) out.push(renderRunSection(devops.run));
   if (devops.scan) out.push(renderScanSection(devops.scan));
   if (devops.approval && isDevopsQuestion(devops.approval.action)) {
