@@ -3719,7 +3719,9 @@ export class ShiftSupervisor {
     } catch {
       // no agent folder yet
     }
-    const agentTmps = [s.msg.agent.agentId, ...agentIds].map((id) => real(agentTmpDir(this.deps.paths, id)));
+    const agentTmps = [s.msg.agent?.agentId, ...agentIds]
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      .map((id) => real(agentTmpDir(this.deps.paths, id)));
     if (inside(dir, real(this.deps.paths.agents)) || agentTmps.some((t) => inside(dir, t)))
       return denied(`${repo} is in a folder an agent can write: the runner does not run git there`);
     // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there

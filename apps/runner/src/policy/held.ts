@@ -203,7 +203,8 @@ export const JOB_KEY_FIELDS = {
 
 /** D2: the fields of `devops` and of its history entries that are bookkeeping (out of the key; the approved value runs). */
 export const BOOKKEEPING = {
-  devops: ['workstationName'],
+  // registeredRepos: the project repositories of this workstation as the server lists them (GWP-6); a repository added or removed is not a new job
+  devops: ['workstationName', 'registeredRepos'],
   historyEntry: ['at'],
   historyKind: 'system',
 } as const;
