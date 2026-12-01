@@ -8,6 +8,7 @@ import {
   readCloneConfig,
   registeredMatch,
   rewriteTargetRefusal,
+  runnerHelperOf,
   safeKeyName,
   tier1Refusal,
   tier2Refusal,
@@ -252,5 +253,25 @@ describe('readCloneConfig reads the raw file', () => {
     const plain = join(r2.root, 'plain');
     mkdirSync(plain);
     expect('error' in (await readCloneConfig(plain))).toBe(true);
+  });
+});
+
+describe('the runner credential helper (gh login) in a clone it made over https', () => {
+  const gh = '!gh auth git-credential';
+  const helper = runnerHelperOf(
+    ['-c', 'credential.https://github.com.helper=', '-c', `credential.https://github.com.helper=${gh}`],
+    'github.com',
+  );
+  it('accepts exactly the runner helper and the empty reset', () => {
+    expect(tier1Refusal([['credential.https://github.com.helper', gh]], null, helper)).toBeNull();
+    expect(tier1Refusal([['credential.https://github.com.helper', '']], null, helper)).toBeNull();
+  });
+  it('still refuses a foreign helper, another host and other credential keys', () => {
+    expect(tier1Refusal([['credential.https://github.com.helper', '!evil']], null, helper)).toContain(
+      'credential',
+    );
+    expect(tier1Refusal([['credential.https://evil.test.helper', gh]], null, helper)).toContain('credential');
+    expect(tier1Refusal([['credential.helper', gh]], null, helper)).toContain('credential');
+    expect(tier1Refusal([['credential.https://github.com.helper', gh]], null, null)).toContain('credential');
   });
 });

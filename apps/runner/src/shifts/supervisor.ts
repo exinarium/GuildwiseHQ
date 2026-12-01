@@ -122,6 +122,7 @@ import {
   readCloneConfig,
   registeredMatch,
   rewriteTargetRefusal,
+  runnerHelperOf,
   tier1Refusal,
   tier2Refusal,
 } from '../devops/broker-origin.ts';
@@ -3764,6 +3765,15 @@ export class ShiftSupervisor {
     const sshOf = async (): Promise<string | null> =>
       authFor ? ((await authFor(url).catch(() => null))?.env.GIT_SSH_COMMAND ?? null) : null;
     const runnerSsh = hasSshKey ? await sshOf() : null;
+    // the credential helper the runner wrote into a clone it made over https (the gh login), compared exactly
+    const hasCred = cfg.entries.some(([k]) => k.toLowerCase().startsWith('credential.'));
+    const helper =
+      hasCred && authFor && 'host' in origin && origin.scheme === 'https'
+        ? runnerHelperOf(
+            (await authFor(url).catch(() => null))?.args ?? [],
+            origin.port !== 443 ? `${origin.host}:${origin.port}` : origin.host,
+          )
+        : null;
     let strict: { args: string[]; env: Record<string, string> } | null = null;
     if ('host' in origin) {
       const cls = await classifyOriginHost(origin.host);
@@ -3772,13 +3782,13 @@ export class ShiftSupervisor {
         return refuse(
           `origin host ${origin.host} is an address the runner never reaches (link-local or reserved)`,
         );
-      const t1 = tier1Refusal(cfg.entries, runnerSsh);
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
       if (t1) return refuse(t1);
       if (cls === 'public') {
         const rw = await rewriteTargetRefusal(cfg.entries, allowLocalRemotes());
         if (rw) return refuse(rw);
       } else {
-        const t2 = tier2Refusal(cfg.entries, runnerSsh);
+        const t2 = tier2Refusal(cfg.entries, runnerSsh, helper);
         if (t2) return refuse(t2);
         const repos = s.msg.devops?.registeredRepos;
         if (!repos)
@@ -3791,7 +3801,7 @@ export class ShiftSupervisor {
       }
     } else {
       // a local origin (tests only) still must not carry a key that starts a program
-      const t1 = tier1Refusal(cfg.entries, runnerSsh);
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
       if (t1) return refuse(t1);
     }
     const brokered = async (): Promise<IpcRpcResponse> => {

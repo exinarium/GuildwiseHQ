@@ -222,13 +222,41 @@ export function safeKeyName(key: string): string {
   return key.toLowerCase();
 }
 
-function programKey(key: string, value: string, runnerSsh: string | null): boolean {
+/** The credential helper the runner itself writes into a clone it made over https: the key and the values it may hold. */
+export interface RunnerHelper {
+  key: string;
+  values: string[];
+}
+
+/** The runner's credential helper for an https origin, from the `-c credential.https://<host>.helper=...` pairs of its own git auth. */
+export function runnerHelperOf(args: string[], host: string): RunnerHelper {
+  const key = `credential.https://${host}.helper`.toLowerCase();
+  const values: string[] = [];
+  for (let i = 0; i + 1 < args.length; i++) {
+    const kv = args[i + 1];
+    if (args[i] !== '-c' || kv === undefined) continue;
+    const eq = kv.indexOf('=');
+    if (eq > 0 && kv.slice(0, eq).toLowerCase() === key) values.push(kv.slice(eq + 1));
+  }
+  return { key, values };
+}
+
+function programKey(
+  key: string,
+  value: string,
+  runnerSsh: string | null,
+  helper: RunnerHelper | null,
+): boolean {
   const { section, name } = parts(key.toLowerCase());
   if (section === 'include' || section === 'includeif') return true;
   if (section === 'remote' && ['uploadpack', 'receivepack', 'vcs'].includes(name)) return true;
   if (section === 'core' && (name === 'gitproxy' || name === 'askpass')) return true;
   if (section === 'core' && name === 'sshcommand') return runnerSsh === null || value !== runnerSsh;
-  if (section === 'credential') return true;
+  if (section === 'credential') {
+    if (helper && key.toLowerCase() === helper.key && (value === '' || helper.values.includes(value)))
+      return false;
+    return true;
+  }
   if (section === 'gpg' && name === 'program') return true;
   return false;
 }
@@ -237,16 +265,24 @@ function programKey(key: string, value: string, runnerSsh: string | null): boole
  * Tier 1, every brokered origin: the local keys that start a program on the workstation during a fetch or push. The
  * runner writes none of them except its own `core.sshCommand` (`runnerSsh`). Returns the refusal naming the key.
  */
-export function tier1Refusal(cfg: Array<[string, string]>, runnerSsh: string | null): string | null {
+export function tier1Refusal(
+  cfg: Array<[string, string]>,
+  runnerSsh: string | null,
+  helper: RunnerHelper | null = null,
+): string | null {
   for (const [k, v] of cfg)
-    if (programKey(k, v, runnerSsh))
+    if (programKey(k, v, runnerSsh, helper))
       return `the clone's configuration sets ${safeKeyName(k)}, which can start a program: the runner does not run git there`;
   return null;
 }
 
 /** Tier 2, a loopback or private origin: tier 1 plus every key that redirects, rewrites, proxies or authenticates. */
-export function tier2Refusal(cfg: Array<[string, string]>, runnerSsh: string | null): string | null {
-  const t1 = tier1Refusal(cfg, runnerSsh);
+export function tier2Refusal(
+  cfg: Array<[string, string]>,
+  runnerSsh: string | null,
+  helper: RunnerHelper | null = null,
+): string | null {
+  const t1 = tier1Refusal(cfg, runnerSsh, helper);
   if (t1) return t1;
   for (const [k] of cfg) {
     const { section, name } = parts(k.toLowerCase());
