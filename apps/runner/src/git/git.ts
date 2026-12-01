@@ -145,6 +145,7 @@ async function pushTripwire(
 ): Promise<string | null> {
   const at = subcommandIndex(args);
   if (at < 0 || args[at] !== 'push' || env?.[APP_GIT_MARKER]) return null;
+  const scoped = pushScopes.has(resolve(cwd));
   const scope = pushScopes.get(resolve(cwd)) ?? cwd;
   if (!appRepos.watches(scope)) return null;
   const rest = args.slice(at + 1);
@@ -156,10 +157,14 @@ async function pushTripwire(
       cwd,
       reject: false,
       stdin: 'ignore',
-      env: { ...GIT_HARDEN_ENV },
+      // a private repository is bare: name it explicitly (works with safe.bareRepository=explicit)
+      env: { ...GIT_HARDEN_ENV, ...(scoped ? { GIT_DIR: cwd } : {}) },
       extendEnv: true,
     });
     url = String(r.stdout ?? '').trim();
+    // an app-posting repository's private push whose target cannot be read is refused, never let through
+    if (scoped && (r.exitCode !== 0 || !url))
+      return `refusing to push: the remote '${target}' of the private merge repository could not be read`;
     if (r.exitCode !== 0 || !url) return null;
   }
   const normalized = normalizeRemoteUrl(url);

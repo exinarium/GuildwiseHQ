@@ -94,17 +94,39 @@ const completion = (
 };
 
 describe('D1 completion (mergeLocked)', () => {
-  it('a forged tree under origin’s id in the shared store never reaches origin', async () => {
+  it('a forged tree under origin’s id in the shared store never reaches origin (a real three-way merge)', async () => {
     const { repo, path } = await cardWorktree();
     mergeRoot();
-    const mainTree = sh(repo.clone, 'git', ['rev-parse', 'origin/main^{tree}']);
-    const expected = sh(path, 'git', ['rev-parse', 'HEAD^{tree}']);
-    forgeTree(repo.clone, mainTree);
-    const res = await completion(repo, path);
+    let expected = '';
+    let differs = false;
+    let done = false;
+    // The base moves on origin after the rebase step (which stays in the worktree), so the merge is a real three-way
+    // one; the new base tree is forged in the shared store. Credentials are asked once before the rebase (already
+    // landed?) and once when the merge reads origin's tip: the second ask is the moment.
+    let asks = 0;
+    const moveBase = async () => {
+      if (++asks !== 2) return { args: [], env: {} };
+      done = true;
+      const other = join(tmp(), 'other');
+      sh(repo.root, 'git', ['clone', repo.origin, other]);
+      writeFileSync(join(other, 'main-only.txt'), 'm\n');
+      sh(other, 'git', ['add', '-A']);
+      sh(other, 'git', ['commit', '-m', 'main moves']);
+      sh(other, 'git', ['push', 'origin', 'main']);
+      sh(repo.clone, 'git', ['fetch', 'origin']);
+      const head = sh(path, 'git', ['rev-parse', 'HEAD']);
+      expected = sh(repo.clone, 'git', ['merge-tree', '--write-tree', 'origin/main', head]);
+      forgeTree(repo.clone, sh(repo.clone, 'git', ['rev-parse', 'origin/main^{tree}']));
+      // in the shared store the same merge now differs: the attack is real
+      differs = sh(repo.clone, 'git', ['merge-tree', '--write-tree', 'origin/main', head]) !== expected;
+      return { args: [], env: {} };
+    };
+    const res = await completion(repo, path, moveBase);
+    expect(done).toBe(true);
+    expect(differs).toBe(true);
     expect(res.ok).toBe(true);
     expect(sh(repo.origin, 'git', ['ls-tree', '-r', '--name-only', 'main'])).not.toContain('evil.txt');
     expect(sh(repo.origin, 'git', ['rev-parse', 'main^{tree}'])).toBe(expected);
-    expect(sh(repo.origin, 'git', ['ls-tree', '--name-only', 'main^1^{tree}'])).not.toContain('evil.txt');
   });
 
   it('objects/info/alternates added to the shared clone has no effect on the private repository', async () => {

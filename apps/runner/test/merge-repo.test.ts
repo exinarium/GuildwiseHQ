@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RUNNER_PRIVATE } from '../src/adapters/claude-policy.ts';
+import { appRepos } from '../src/forge/app-repos.ts';
 import { setGitAfterHook } from '../src/git/git.ts';
 import {
   casLocalRef,
@@ -13,6 +14,7 @@ import {
   MERGE_REPO_DIR,
   MergeRepoError,
   mergeTrees,
+  pushFrom,
   setMergeRepoRoot,
   withMergeRepo,
 } from '../src/git/merge-repo.ts';
@@ -175,6 +177,43 @@ describe('D1: the private repository', () => {
       expect(r.ok).toBe(false);
       expect(sh(repo.clone, 'git', ['rev-parse', 'target'])).toBe(moved);
     });
+  });
+
+  it('a push from the private repository to an app repository is refused, also with safe.bareRepository=explicit', async () => {
+    const repo = makeRepo();
+    mergeRoot();
+    appRepos.forRoot(repo.root).set(repo.remoteNormalized, {
+      integrationId: '0b9f3c0e-1d2a-4c1b-9a51-6f0e2a7d8c11',
+      label: 'Guild Bot',
+    });
+    const tip = sh(repo.clone, 'git', ['rev-parse', 'main']);
+    const before = sh(repo.origin, 'git', ['for-each-ref']);
+    const saved = {
+      n: process.env.GIT_CONFIG_COUNT,
+      k: process.env.GIT_CONFIG_KEY_0,
+      v: process.env.GIT_CONFIG_VALUE_0,
+    };
+    process.env.GIT_CONFIG_COUNT = '1';
+    process.env.GIT_CONFIG_KEY_0 = 'safe.bareRepository';
+    process.env.GIT_CONFIG_VALUE_0 = 'explicit';
+    try {
+      await withMergeRepo(repo.clone, async (mr) => {
+        await ingest(mr, tip, { what: 'main' });
+        const r = await pushFrom(mr, tip, 'refs/heads/other');
+        expect(r.exitCode).toBe(128);
+        expect(r.stderr).toContain("posts as the app 'Guild Bot'");
+      });
+    } finally {
+      for (const [k, v] of [
+        ['GIT_CONFIG_COUNT', saved.n],
+        ['GIT_CONFIG_KEY_0', saved.k],
+        ['GIT_CONFIG_VALUE_0', saved.v],
+      ] as const)
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      appRepos.clear();
+    }
+    expect(sh(repo.origin, 'git', ['for-each-ref'])).toBe(before);
   });
 
   it('cloneRootOf finds the clone from a worktree', async () => {
