@@ -12,11 +12,13 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { userInfo } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { assertNotAgentSession, checkSeal, readPolicyKey, seal } from '../policy/integrity.ts';
 import { writeFileAtomic } from '../policy/store.ts';
 import type { ExecOptions, ExecResult, Executor } from '../toolchain/exec.ts';
 import { underRoot } from './folder-check.ts';
+import { type ResolverMount, resolverMount } from './resolver.ts';
 import {
   DigestCache,
   type Manifest,
@@ -621,6 +623,8 @@ export interface ToolBoxPlan {
   home: string;
   /** gate-fixes-3: read-only folders whose `bin` never goes on the box's PATH (`<tcRoot>/devops`: unpinned there). */
   noPath?: string[];
+  /** The resolver config to make reachable (default `/etc/resolv.conf`; a test hook). */
+  resolvConf?: string;
 }
 
 /**
@@ -663,6 +667,19 @@ export function depsBoxPlan(before: readonly string[], repoDir: string, home: st
   return { writable: [], readonly: before.filter((r) => existsSync(r)), repoDirs: [repoDir], home };
 }
 
+export const NO_DNS = 'no DNS inside the tool box';
+const BOX_SYSTEM_ROOTS = ['/usr', '/etc', '/bin', '/sbin', '/lib', '/lib32', '/lib64'];
+
+/** What name resolution needs in the tool box (empty root, `--share-net`): the resolver file to bind, or why there is none. */
+export function toolBoxResolver(plan: ToolBoxPlan): ResolverMount {
+  const conf = plan.resolvConf ?? '/etc/resolv.conf';
+  // the folder holding resolv.conf is bound (/etc), so a plain file or a link inside /etc needs nothing
+  const visible = [...new Set([...BOX_SYSTEM_ROOTS, dirname(conf)].map((p) => realOr(p) ?? p))];
+  // never re-opened: the user's runtime dir and the account home (runner data, credentials)
+  const other = ['/run/user', userInfo().homedir];
+  return resolverMount(conf, [], other, visible);
+}
+
 /** bubblewrap arguments of the tool box around one command (`--share-net`: installs download; nothing private present). */
 export function toolBoxArgs(plan: ToolBoxPlan, cwd: string | undefined): string[] {
   const args = [
@@ -695,6 +712,8 @@ export function toolBoxArgs(plan: ToolBoxPlan, cwd: string | undefined): string[
       // not on this distribution
     }
   }
+  const dns = toolBoxResolver(plan);
+  if (dns.bind) args.push('--ro-bind', dns.bind, dns.bind);
   if (existsSync('/etc/ssh')) args.push('--tmpfs', '/etc/ssh');
   // review N2: one list sorted by length, so a read-only folder inside a writable one stays read-only (and the other
   // way round); a folder in both lists is read-only. The working folder is bound only inside a clone of the plan.
@@ -718,6 +737,11 @@ export function toolBoxArgs(plan: ToolBoxPlan, cwd: string | undefined): string[
 export function toolBoxExecutor(base: Executor, plan: ToolBoxPlan, bwrap = 'bwrap'): Executor {
   return {
     run(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
+      if (opts.needsDns) {
+        const dns = toolBoxResolver(plan);
+        if (!dns.bind && dns.problem)
+          return Promise.resolve({ exitCode: 1, stdout: '', stderr: `${NO_DNS}: ${dns.problem}` });
+      }
       const env = {
         ...(opts.env ?? {}),
         HOME: plan.home,

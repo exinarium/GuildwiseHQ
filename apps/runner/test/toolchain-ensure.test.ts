@@ -8,7 +8,7 @@ import {
   ensureEnvironment,
   SYSTEM_DEPENDENCY,
 } from '../src/toolchain/ensure.ts';
-import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
+import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
 import { androidHome } from '../src/toolchain/stacks.ts';
 import type { Platform } from '../src/toolchain/types.ts';
 import {
@@ -60,14 +60,17 @@ class Machine implements Executor {
   calls: string[] = [];
   /** The working folder of each call, by command line. */
   cwds = new Map<string, string | undefined>();
+  /** The options of each call, by command line. */
+  opts = new Map<string, ExecOptions | undefined>();
   /** `cmd args` -> reply, consulted before anything else (mutated by installs). */
   answers = new Map<string, ExecResult>();
   installs = new Map<string, { effect: Record<string, ExecResult>; result?: ExecResult }>();
   managers: string[] = [];
 
-  async run(cmd: string, args: string[], opts?: { cwd?: string }): Promise<ExecResult> {
+  async run(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult> {
     const line = [cmd, ...args].join(' ');
     this.calls.push(line);
+    this.opts.set(line, opts);
     this.cwds.set(line, opts?.cwd);
     const install = this.installs.get(line);
     if (install) {
@@ -400,6 +403,28 @@ describe('env.ensure', () => {
     expect(r.state).toBe('ready');
     expect(r.tools.map((t) => [t.tool, t.status])).toContainEqual(['pnpm install', 'installed']);
     expect(r.logTail.join('\n')).toContain('pnpm install');
+  });
+
+  it('a dependency install that hits its timeout fails with a plain message naming the repository', async () => {
+    const { m, deps, payload } = setup(
+      { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' },
+      { dependencies: true },
+    );
+    answerAll(m, ownNode('v22.1.0'));
+    m.answers.set('pnpm --version', ok('9.12.0'));
+    m.answers.set('pnpm install', {
+      exitCode: 1,
+      stdout: 'Progress: resolved 10',
+      stderr: '',
+      timedOut: true,
+    });
+    const r = await ensureEnvironment(payload(access()), { ...deps, dependencyTimeoutMs: 1000 });
+    const t = r.tools.find((x) => x.tool === 'pnpm install');
+    expect(t?.status).toBe('failed');
+    expect(t?.detail).toMatch(/^dependency install for .+ stopped after 1 second: Progress: resolved 10$/);
+    expect(r.state).toBe('failed');
+    expect(r.summary).toContain('stopped after 1 second');
+    expect(m.opts.get('pnpm install')).toMatchObject({ timeoutMs: 1000, needsDns: true });
   });
 
   it('D6: a failing dependency install makes the environment failed, with the log tail and the command to run', async () => {

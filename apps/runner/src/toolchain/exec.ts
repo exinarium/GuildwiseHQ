@@ -7,6 +7,8 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** The command was killed at its timeout. */
+  timedOut?: boolean;
 }
 
 export interface ExecOptions {
@@ -17,6 +19,8 @@ export interface ExecOptions {
   env?: Record<string, string>;
   /** `env` is the whole environment: nothing inherited from the runner, no PATH or other additions (sandboxed installs). */
   exactEnv?: boolean;
+  /** The command resolves host names (downloads). A box without DNS refuses it at once. */
+  needsDns?: boolean;
 }
 
 /** Runs one command (no shell). Tests inject a scripted one; the runner uses `realExecutor`. */
@@ -69,6 +73,7 @@ export const realExecutor: Executor = {
         exitCode: typeof r.exitCode === 'number' ? r.exitCode : r.failed ? 1 : 0,
         stdout: redact(String(r.stdout ?? '')),
         stderr: redact(String(r.stderr ?? '')),
+        ...(r.timedOut ? { timedOut: true } : {}),
       };
     } catch (err) {
       const e = err as { code?: string; message?: string };
