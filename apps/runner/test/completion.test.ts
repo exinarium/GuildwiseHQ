@@ -115,8 +115,8 @@ describe('completion: merge', () => {
       },
     });
     expect(r.ok).toBe(true);
-    // gate-fixes-2 Rework 2 (B3): the integration worktree is detached, no temporary branch in the shared refs
-    expect(during).toMatch(/integration\/TOY-1\s+[0-9a-f]+ \(detached HEAD\)/);
+    // D1: the merge is made in the runner's private repository: no integration worktree (and no temporary branch) in the shared clone
+    expect(during).not.toMatch(/integration\/TOY-1/);
     expect(during).not.toContain('[guildwise/integration/');
     expect(during).not.toContain('[aom-integration/');
     const left = sh(repo.clone, 'git', ['branch', '--list', 'aom-integration/*', 'guildwise/integration/*']);
@@ -437,7 +437,7 @@ describe('completion: intake card uses the work reference, never the internal re
     const top = originLog(repo).split('\n')[0]!;
     expect(top).toBe('Merge ABC-1: Add thing');
     expect(top).not.toMatch(/TOY-1/i);
-    expect(during).toMatch(/integration\/TOY-1\s+[0-9a-f]+ \(detached HEAD\)/);
+    expect(during).not.toMatch(/integration\/TOY-1/);
   });
 
   it('refuses to land a branch whose commits name the internal ref: nothing pushed, merged or opened', async () => {

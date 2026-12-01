@@ -180,15 +180,15 @@ describe('Rework 2 (B3): the integration worktree is detached', () => {
     ]);
     const fired: string[] = [];
     setGitAfterHook(async (args) => {
-      if (args[0] === 'worktree' && args[1] === 'add' && !fired.includes('add')) fired.push('add');
-      else if (args[0] === 'merge' && args.includes('--no-ff') && !fired.includes('merge'))
-        fired.push('merge');
+      // D1: the merge is made in the runner's private repository (merge-tree, then commit-tree)
+      if (args.includes('merge-tree') && !fired.includes('merge-tree')) fired.push('merge-tree');
+      else if (args.includes('commit-tree') && !fired.includes('commit-tree')) fired.push('commit-tree');
       else return;
       // the name the integration branch had, and any ref a session can reach
       sh(repo.clone, 'git', ['update-ref', 'refs/heads/guildwise/integration/toy-2', forged]);
     });
     const res = await run(repo, payload(repo, b, 'merge'));
-    expect(fired).toEqual(['add', 'merge']);
+    expect(fired).toEqual(['merge-tree', 'commit-tree']);
     expect(res).toMatchObject({ ok: true, action: 'merge' });
     const main = sh(repo.origin, 'git', ['rev-parse', 'main']);
     expect(main).toBe(res.mergeCommit);
