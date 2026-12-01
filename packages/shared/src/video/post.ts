@@ -321,6 +321,11 @@ export const VideoWorkerBeatSchema = z.object({
   version: z.string().nullable().optional(),
   /** The worker reported a version older than the server's, or none. */
   outdated: z.boolean().optional(),
+  /** What the worker is doing right now (only while its heartbeats are fresh). */
+  activity: z
+    .object({ kind: z.enum(['render']), title: z.string().nullable() })
+    .nullable()
+    .optional(),
 });
 export type VideoWorkerBeat = z.infer<typeof VideoWorkerBeatSchema>;
 

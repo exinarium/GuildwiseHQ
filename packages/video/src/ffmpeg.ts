@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { runProcess } from './process.ts';
 import { VIDEO_HOME } from './voice.ts';
 
 function venvFfmpeg(): string[] {
@@ -172,6 +173,29 @@ export function runFfmpeg(args: string[], opts: { cwd?: string; bin?: string } =
   }
 }
 
+/** Runs ffmpeg (quiet) without blocking the event loop; a failure carries the tail of its output like `runFfmpeg`. */
+export async function runFfmpegAsync(
+  args: string[],
+  opts: { cwd?: string; bin?: string } = {},
+): Promise<void> {
+  const bin = opts.bin ?? findFfmpeg(RENDER_ENCODERS);
+  try {
+    await runProcess(bin, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+      ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      stderr: 'pipe',
+    });
+  } catch (e) {
+    const err = (e as { stderr?: string }).stderr?.slice(-2000) ?? String(e);
+    throw new Error(`ffmpeg failed: ${err}`);
+  }
+}
+
+function parseDuration(out: string, file: string): number {
+  const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(out);
+  if (!m) throw new Error(`cannot read the length of ${file}`);
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
 /** The length of a media file in seconds (read from `ffmpeg -i`, there is no ffprobe in the static build). */
 export function probeDuration(file: string, bin = findFfmpeg(RENDER_ENCODERS)): number {
   const out = (() => {
@@ -182,7 +206,16 @@ export function probeDuration(file: string, bin = findFfmpeg(RENDER_ENCODERS)): 
       return (e as { stderr?: Buffer }).stderr?.toString() ?? '';
     }
   })();
-  const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(out);
-  if (!m) throw new Error(`cannot read the length of ${file}`);
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  return parseDuration(out, file);
+}
+
+/** `probeDuration` without blocking the event loop. */
+export async function probeDurationAsync(file: string, bin = findFfmpeg(RENDER_ENCODERS)): Promise<number> {
+  let out = '';
+  try {
+    await runProcess(bin, ['-hide_banner', '-i', file], { stderr: 'pipe' });
+  } catch (e) {
+    out = (e as { stderr?: string }).stderr ?? '';
+  }
+  return parseDuration(out, file);
 }
