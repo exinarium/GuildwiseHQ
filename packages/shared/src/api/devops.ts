@@ -37,7 +37,7 @@ export const DevOpsRequestDtoSchema = z.object({
   createdAt: IsoTime,
   updatedAt: IsoTime,
   /** Which attempt this is (a Retry runs the same request again as attempt 2, 3 ...). */
-  attempt: z.number().int().min(1).default(1),
+  attempt: z.number().int().min(1).optional(),
   cancelled: z
     .object({
       byName: z.string(),
@@ -46,13 +46,13 @@ export const DevOpsRequestDtoSchema = z.object({
       reason: z.string().nullable(),
     })
     .nullable()
-    .default(null),
+    .optional(),
   /** The runner reports this request as held for a local yes right now. */
-  held: z.boolean().default(false),
+  held: z.boolean().optional(),
   /** What the viewer may do (computed by the server from the status and the viewer's rights). */
   actions: z
     .object({ cancel: z.boolean(), retry: z.boolean(), retryBlocked: z.string().nullable() })
-    .default({ cancel: false, retry: false, retryBlocked: null }),
+    .optional(),
 });
 export type DevOpsRequestDto = z.infer<typeof DevOpsRequestDtoSchema>;
 export const DevOpsRequestsResponseSchema = z.object({ requests: z.array(DevOpsRequestDtoSchema) });

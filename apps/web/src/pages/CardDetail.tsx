@@ -33,6 +33,7 @@ import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
+import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 import { BackoffBadge } from '../components/BackoffBadge.tsx';
 import {
   CompletionControl,
@@ -590,6 +591,7 @@ export function CardDetailView({
               />
             </Sec>
             <Sec t="shifts">
+              <CardDevOpsRequests cardId={card.id} />
               <SubworkflowsPanel data={data.subworkflows} />
             </Sec>
             <Sec t="thread">

@@ -17,6 +17,7 @@ import {
   useWorkstationPasskeys,
 } from '../api/queries/passkeys.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from '../components/LocalCommand.tsx';
 import {
   Badge,
@@ -260,6 +261,7 @@ function HeldRow({
           }
         />
       )}
+      {item.requestId && <DevOpsRequestActions requestId={item.requestId} source="approvals" />}
       {relay && <RelayStatus relay={relay} />}
       {error && (
         <p role="alert" className="text-sm text-danger">

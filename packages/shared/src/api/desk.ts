@@ -142,6 +142,8 @@ export const DeskItemDtoSchema = z.object({
       waitKind: z.string().optional(),
       /** Runner-offline items (`form_offline_link`, `form_offline_hold_expired`): strings only, never an email address. */
       requestId: z.string().optional(),
+      /** The DevOps request this item is about (the web app offers Cancel and Retry for it). */
+      devopsRequestId: z.string().optional(),
       formId: z.string().optional(),
       formTitle: z.string().optional(),
       clientReference: z.string().optional(),

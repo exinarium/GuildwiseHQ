@@ -45,6 +45,7 @@ import { EscalationTrail } from '../components/EscalationTrail.tsx';
 import { AgentAvatar, UserAvatar } from '../components/Face.tsx';
 import { isJourneyDeskSubkind, JourneyDeskItem } from '../components/JourneyDeskItem.tsx';
 import { LedgerForm } from '../components/LedgerForm.tsx';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from '../components/LocalCommand.tsx';
 import { MappingForm } from '../components/MappingForm.tsx';
 import { NeedsSplitSummary } from '../components/NeedsSplitPanel.tsx';
@@ -582,6 +583,11 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
             kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
             testId="desk-local-command"
           />
+        </div>
+      )}
+      {typeof item.data?.devopsRequestId === 'string' && (
+        <div className="mt-3" data-testid="desk-devops-actions">
+          <DevOpsRequestActions requestId={item.data.devopsRequestId} source="desk" />
         </div>
       )}
       {item.kind === 'rating' && item.interest && (

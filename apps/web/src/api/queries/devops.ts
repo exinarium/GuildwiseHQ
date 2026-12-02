@@ -1,5 +1,7 @@
 import {
+  type CancelDevOpsRequest,
   type CreateDevOpsRequest,
+  type DevOpsRequestActionResponse,
   type DevOpsRequestDetail,
   DevOpsRequestDetailSchema,
   DevOpsRequestsResponseSchema,
@@ -13,12 +15,46 @@ import { get, patch, post, put, qs } from '../client.ts';
 
 export { encryptForRunner };
 
-export function useDevOpsRequests(workstationId?: string) {
+export function useDevOpsRequests(filter?: string | { workstationId?: string; cardId?: string }) {
+  const f = typeof filter === 'string' ? { workstationId: filter } : (filter ?? {});
   return useQuery({
-    queryKey: ['devops', 'requests', workstationId ?? 'all'],
+    queryKey: ['devops', 'requests', f.workstationId ?? 'all', f.cardId ?? 'any'],
     queryFn: async () =>
-      (await get(`/devops/requests${qs({ workstationId })}`, DevOpsRequestsResponseSchema)).requests,
+      (
+        await get(
+          `/devops/requests${qs({ workstationId: f.workstationId, cardId: f.cardId })}`,
+          DevOpsRequestsResponseSchema,
+        )
+      ).requests,
     refetchInterval: 5000,
+  });
+}
+
+function invalidateAfterAction(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of ['devops', 'desk', 'card', 'cards', 'board', 'workstations'])
+    void qc.invalidateQueries({ queryKey: [key] });
+}
+
+/** Cancel a DevOps request (the same command from the card, the Desk, the requests list and the approvals page). */
+export function useCancelDevOpsRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string } & CancelDevOpsRequest) =>
+      post<DevOpsRequestActionResponse>(`/devops/requests/${v.id}/cancel`, {
+        source: v.source,
+        ...(v.note ? { note: v.note } : {}),
+      }),
+    onSuccess: () => invalidateAfterAction(qc),
+  });
+}
+
+/** Retry a failed or cancelled DevOps request: the same request, a new attempt. */
+export function useRetryDevOpsRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; source: CancelDevOpsRequest['source'] }) =>
+      post<DevOpsRequestActionResponse>(`/devops/requests/${v.id}/retry`, { source: v.source }),
+    onSuccess: () => invalidateAfterAction(qc),
   });
 }
 

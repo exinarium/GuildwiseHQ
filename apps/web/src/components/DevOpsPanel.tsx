@@ -20,6 +20,7 @@ import { openCeoChat } from '../lib/openCeoChat.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { useCeoName } from './ceo/useCeoName.ts';
 import { AskDevOpsButton } from './devops/AskDevOps.tsx';
+import { DevOpsRequestActions } from './devops/DevOpsRequestActions.tsx';
 import { FixWithDevOps } from './devops/FixWithDevOps.tsx';
 import { Badge, Button, ErrorBox, Select, TextArea, TextInput } from './ui.tsx';
 
@@ -29,6 +30,7 @@ const TONE = {
   needs_approval: 'amber',
   done: 'green',
   failed: 'red',
+  cancelled: 'neutral',
 } as const;
 
 const STATUS_LABEL: Record<DevOpsRequestDto['status'], string> = {
@@ -37,6 +39,7 @@ const STATUS_LABEL: Record<DevOpsRequestDto['status'], string> = {
   needs_approval: 'needs approval',
   done: 'done',
   failed: 'failed',
+  cancelled: 'cancelled',
 };
 
 /** A workstation's DevOps engineer: granted access, "Ask DevOps" and the request threads (docs/SPEC.md DevOps engineer). */
@@ -343,6 +346,15 @@ function RequestRow({ r }: { r: DevOpsRequestDto }) {
           {r.cardRef ? ` · ${r.cardRef}` : ''} · {formatDateTime(r.createdAt)}
         </span>
       </button>
+      {r.cancelled && (
+        <p className="mt-1 text-xs text-subtle" data-testid="devops-cancelled-note">
+          Cancelled by {r.cancelled.byName}, {formatDateTime(r.cancelled.at)}
+          {(r.attempt ?? 1) > 1 ? ` · attempt ${r.attempt}` : ''}
+        </p>
+      )}
+      <div className="mt-1">
+        <DevOpsRequestActions request={r} source="list" />
+      </div>
       {open && <RequestThread id={r.id} />}
     </li>
   );
