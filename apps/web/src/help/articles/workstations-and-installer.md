@@ -184,6 +184,8 @@ Steps that need root are printed as `sudo /usr/local/lib/guildwise/guildwise-adm
 
 ## Browser for end-to-end tests {#e2e-browser}
 
+Setup line 11 (opt-in) pre-installs Playwright Chromium for E2E tests.
+
 The installer can download the browser end-to-end tests use (Playwright Chromium, about 100 MB) while it sets up the computer: it is line 11 on the screen of choices, No unless you choose it (or pass `--with-playwright-browser`). On yes it goes into the runner's shared browser cache, checked against a pinned checksum, the same way the development environment check installs it, so the first tester shift does not wait and a later Check again downloads nothing. If Chromium's system libraries are missing, setup shows one message with the install command for the machine owner and still finishes; Guildwise installs no system packages. With No, the environment check installs the browser when a project needs it. The line appears only where this runner version has a pinned browser for your platform.
 
 ## Approvals on the workstation {#approvals}
