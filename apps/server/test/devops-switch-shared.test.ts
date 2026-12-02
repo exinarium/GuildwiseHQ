@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DESK_SUBKIND } from '@aom/shared';
-import { environmentQuestionAnswered } from '../src/commands/env-questions.ts';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { releaseSwitchItem, switchSubjectKey } from '../src/commands/devops.ts';
+import { environmentQuestionAnswered } from '../src/commands/env-questions.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
