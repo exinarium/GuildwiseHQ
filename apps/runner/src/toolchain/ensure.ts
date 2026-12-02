@@ -46,7 +46,32 @@ export { versionAtLeast };
 /** What a tool that only a system package provides says (1.10.0: Guildwise never runs a package manager). */
 export const SYSTEM_DEPENDENCY = 'system dependency: Guildwise does not install system packages';
 
+/** The most a project's dependency install step (`pnpm install` and its kin) may run before the check stops it. */
+export const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60_000;
+
+const NO_DNS_FIX =
+  'Name resolution does not work on this computer: make /etc/resolv.conf point at an existing file (is systemd-resolved running?), then check again.';
+const isNoDns = (text: string): boolean => text.startsWith('no DNS inside the tool box');
+
+const lastLine = (text: string): string => {
+  const l = text
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .pop();
+  return l ? l.slice(0, 200) : '';
+};
+
+const duration = (ms: number): string => {
+  const m = ms / 60_000;
+  return m >= 1
+    ? `${Math.round(m)} minute${Math.round(m) === 1 ? '' : 's'}`
+    : `${Math.max(1, Math.round(ms / 1000))} second${Math.round(ms / 1000) <= 1 ? '' : 's'}`;
+};
+
 export interface EnsureDeps {
+  /** Test hook: the dependency install timeout (default `DEPENDENCY_INSTALL_TIMEOUT_MS`). */
+  dependencyTimeoutMs?: number;
   /** Runs every check and install step, as the runner user (never with root). */
   exec: Executor;
   platform: Platform;
@@ -429,9 +454,11 @@ async function installDependencies(
         log(`$ (${run.name}) ${step.cmd} ${plan.args.join(' ')}`);
         const dotnetEnv = dotnetRunEnv(step.cmd, deps);
         const depsExec = deps.depsExec ? deps.depsExec(run.remote, run.localPath) : deps.exec;
+        const timeoutMs = deps.dependencyTimeoutMs ?? DEPENDENCY_INSTALL_TIMEOUT_MS;
         const r = await depsExec.run(depCommand(step, run.localPath), plan.args, {
           cwd: run.localPath,
-          timeoutMs: 30 * 60_000,
+          timeoutMs,
+          needsDns: true,
           ...dotnetEnv,
           ...(Object.keys(plan.env).length
             ? { env: { ...('env' in dotnetEnv ? dotnetEnv.env : {}), ...plan.env } }
@@ -443,12 +470,26 @@ async function installDependencies(
           out.push({ ...base, status: 'installed', detail: `ran in ${run.name}` });
           continue;
         }
+        if (r.timedOut) {
+          const last = lastLine(r.stderr) || lastLine(r.stdout) || 'no output';
+          const msg = `dependency install for ${run.name} stopped after ${duration(timeoutMs)}: ${last}`;
+          log(`  ${msg}`);
+          out.push({
+            ...base,
+            status: 'failed',
+            detail: msg.slice(0, 500),
+            fix: `Run "${step.cmd} ${step.args.join(' ')}" in ${run.localPath} to see why it is slow, then check again.`,
+          });
+          break;
+        }
         log(`  exit ${r.exitCode}`);
         out.push({
           ...base,
           status: 'failed',
           detail: tail(r.stderr || r.stdout) || `exit code ${r.exitCode}`,
-          fix: `Run "${step.cmd} ${step.args.join(' ')}" in ${run.localPath}, then check again.`,
+          fix: isNoDns(r.stderr)
+            ? NO_DNS_FIX
+            : `Run "${step.cmd} ${step.args.join(' ')}" in ${run.localPath}, then check again.`,
         });
         break; // later steps of this stack depend on this one
       }
@@ -572,14 +613,18 @@ async function ensureRustToolchain(
     ...req.targets.flatMap((t) => ['-t', t]),
   ];
   log(`$ rustup ${args.join(' ')}`);
-  const r = await deps.exec.run('rustup', args, { timeoutMs: 30 * 60_000, ...dotnetRunEnv('rustup', deps) });
+  const r = await deps.exec.run('rustup', args, {
+    timeoutMs: 30 * 60_000,
+    needsDns: true,
+    ...dotnetRunEnv('rustup', deps),
+  });
   for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-6))
     if (line.trim()) log(`  ${line.trim()}`);
   if (r.exitCode === 0) return null;
   return {
     status: 'failed',
     detail: tail(r.stderr || r.stdout) || `exit code ${r.exitCode}`,
-    fix: `Run "rustup ${args.join(' ')}" yourself, then check again.`,
+    fix: isNoDns(r.stderr) ? NO_DNS_FIX : `Run "rustup ${args.join(' ')}" yourself, then check again.`,
   };
 }
 
@@ -793,6 +838,7 @@ async function ensureTool(
       log(`$ ${step.cmd} ${step.args.join(' ')}`);
       const r = await deps.exec.run(step.cmd, step.args, {
         timeoutMs: 30 * 60_000,
+        needsDns: true,
         ...dotnetRunEnv(step.cmd, deps),
       });
       for (const line of `${r.stdout}\n${r.stderr}`.split('\n').slice(-12))
@@ -818,7 +864,7 @@ async function ensureTool(
     ...base,
     status: 'failed',
     detail: lastErr || after.output || 'still not found after installing',
-    ...(manual ? { fix: manual } : {}),
+    ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
 }
 

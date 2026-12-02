@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { delimiter, join, resolve as resolvePath, sep } from 'node:path';
 import {
   containerRuntimeMasks,
   DEVOPS_INHERITED_ENV,
   HOME_SECRETS,
   onPath,
 } from '../adapters/claude-policy.ts';
+import { resolverMount } from '../box/resolver.ts';
 import { SECRETISH } from '../toolchain/registry.ts';
 
 /**
@@ -103,50 +104,6 @@ function existingReal(all: string[]): string[] {
   return out;
 }
 
-const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + sep);
-
-/**
- * What name resolution needs in a sandbox that masks system paths. On systemd-resolved hosts `/etc/resolv.conf` links
- * into `/run/systemd/resolve/`, which the mask hides, so the link dangles and every lookup fails. When the file resolves
- * to a regular file under a masked system path, exactly that file is bound read-only (never its folder, which holds
- * resolved's sockets; never a file under the runner's root, home secrets or `/run/user`). A missing or dangling config
- * gives a warning and no bind.
- */
-export function resolverMount(
-  resolvConf: string,
-  systemMasked: string[],
-  otherMasked: string[],
-): { bind?: string; warning?: string } {
-  const unavailable = (why: string) => ({
-    warning: `run sandbox: DNS unavailable, ${resolvConf} ${why}`,
-  });
-  let real: string;
-  try {
-    real = realpathSync(resolvConf);
-  } catch {
-    try {
-      const target = resolvePath(dirname(resolvConf), readlinkSync(resolvConf));
-      const hidden = systemMasked.some((m) => under(target, m));
-      return unavailable(
-        hidden
-          ? `points into masked ${systemMasked.find((m) => under(target, m))} and the target is missing`
-          : `points at ${target}, which does not exist`,
-      );
-    } catch {
-      return unavailable('does not exist');
-    }
-  }
-  if (otherMasked.some((m) => under(real, m))) return unavailable(`points into a masked path (${real})`);
-  const dir = systemMasked.find((m) => under(real, m));
-  if (!dir) return {}; // a plain file or a link into the visible filesystem: nothing to do
-  try {
-    if (!statSync(real).isFile()) return unavailable(`points into masked ${dir} and is not a regular file`);
-  } catch {
-    return unavailable(`points into masked ${dir} and cannot be read`);
-  }
-  return { bind: real };
-}
-
 /** The bubblewrap arguments (without the command); the command follows `--`. */
 export function bwrapArgs(spec: SandboxSpec): string[] {
   return bwrapSetup(spec).args;
@@ -188,7 +145,7 @@ function bwrapSetup(spec: SandboxSpec): { args: string[]; warning?: string } {
     ]);
     const m = resolverMount(spec.resolvConf ?? '/etc/resolv.conf', systemMasked, otherMasked);
     if (m.bind) args.push('--ro-bind', m.bind, m.bind);
-    warning = m.warning;
+    warning = m.problem ? `run sandbox: DNS unavailable, ${m.problem}` : undefined;
   }
   // a re-open never exposes a masked path again: an entry that is a masked path or holds one is dropped
   const masks = maskedPaths(spec);
