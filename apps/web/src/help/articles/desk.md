@@ -11,7 +11,7 @@ The **desk** is where every question and approval reaches you. Cards that wait o
 
 Each item shows:
 
-- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's workstation both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
+- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's workstation both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Waiting for your approval on a workstation, Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
 - **Who asked**: the agent and its role.
 - **What they are doing**: which card or project.
 - **The question**: with options and a recommendation.
@@ -51,6 +51,16 @@ To answer a desk item:
 Your answer is recorded in the ledger (shared with future agents), the card is unblocked, and the asking agent's next shift includes your answer. **Dismiss** closes the item without an answer and tells the asker you declined.
 
 Only people who may answer see the form; on a card with the default policy only the card's owner can answer, and others see the item read only (see the decision policy on the card).
+
+## Waiting on a workstation {#workstation-holds}
+
+When one of your workstations holds something until you say yes (a DevOps task, an environment, a deploy, a recipe change), one pinned item appears on your desk: **Waiting for your approval on <workstation>**. Only you, as the workstation's owner, see it, in every organization you use. It shows what is asked, the card it is for, the workstation, how long it has waited and the exact command to approve it on that computer.
+
+- The **Workstations** link in the sidebar carries a number: how many such requests wait for you. Each workstation row shows its own count, and a card that waits shows **Waiting for approval on <workstation>** with a link to the approvals page.
+- **Deny** refuses it on the workstation (needs runner 1.10.2; on an older runner the dialog gives the command to run on that computer).
+- **Approve with passkey** appears only for the two kinds a passkey may approve (a redeploy at a new commit, a recipe change), and only when the workstation trusts one of your passkeys. Everything else is approved on that computer. **Open approvals page** is always there. The website never approves for you.
+- The item closes by itself when the request is approved or refused anywhere (here, the approvals page, the terminal, **Approvals on this computer**) or when the workstation drops it. If the workstation goes offline the item stays open and says so until it reports again.
+- You get a push notification once for each new request. Turn it off with **Workstation approvals** under your notification settings. The daily report lists requests that have waited more than an hour.
 
 ## Approve from a notification {#from-notification}
 
