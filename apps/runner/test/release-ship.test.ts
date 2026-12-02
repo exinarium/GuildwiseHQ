@@ -171,6 +171,33 @@ describe('release.ship', () => {
     expect(sh(s.repo.origin, 'git', ['log', '-1', '--format=%B', 'develop'])).not.toContain('Signed-off-by');
   });
 
+  it('sign-off setting on: exactly one trailer equal to the author identity, without any DCO file', async () => {
+    const s = setup();
+    const r = await ship(s, { postAs: { repos: [], signOff: [s.repo.remoteNormalized] } });
+    expect(r.ok).toBe(true);
+    expect(r.signedOff).toBe(true);
+    const log = sh(s.repo.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', 'develop']);
+    const author = log.split('\n')[0];
+    expect(author).toBe('Release Owner <owner@example.test>');
+    const trailers = log.split('\n').filter((l) => l.startsWith('Signed-off-by:'));
+    expect(trailers).toEqual([`Signed-off-by: ${author}`]);
+  });
+
+  it('sign-off setting off for the repository (project on, repository off: not in the plan) stays as today', async () => {
+    const s = setup();
+    const r = await ship(s, { postAs: { repos: [], signOff: ['example.test/other/repo'] } });
+    expect(r.signedOff).toBe(false);
+    expect(sh(s.repo.origin, 'git', ['log', '-1', '--format=%B', 'develop'])).not.toContain('Signed-off-by');
+  });
+
+  it('setting off keeps the detection: a DCO repository is still signed once', async () => {
+    const s = setup({ dco: true });
+    const r = await ship(s, { postAs: { repos: [], signOff: [] } });
+    expect(r.signedOff).toBe(true);
+    const body = sh(s.repo.origin, 'git', ['log', '-1', '--format=%B', 'develop']);
+    expect(body.match(/Signed-off-by:/g)).toHaveLength(1);
+  });
+
   it('is a no-op the second time: alreadyDone, still one release commit', async () => {
     const s = setup();
     const first = await ship(s);

@@ -1,6 +1,6 @@
 import { isSafeGitRef } from '@aom/shared';
 import { redactSecrets } from '../secrets/redact.ts';
-import { git, revParse } from './git.ts';
+import { type GitResult, git, revParse } from './git.ts';
 import { knowClone, latestTip } from './pushable-tips.ts';
 
 /**
@@ -23,9 +23,12 @@ const lines = (s: string) =>
     .map((l) => l.trim())
     .filter(Boolean);
 
+/** Runs git in the repository the commits are read from (default: `cwd`; the private merge repository for D1). */
+export type Run = (args: string[]) => Promise<GitResult>;
+
 /** Does `sha` change nothing against its first parent (an empty commit)? Never counted as a copy (two empty commits match). */
-async function emptyCommit(cwd: string, sha: string): Promise<boolean> {
-  const r = await git(cwd, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha]);
+async function emptyCommit(run: Run, sha: string): Promise<boolean> {
+  const r = await run(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha]);
   return r.exitCode === 0 && r.stdout.trim() === '';
 }
 
@@ -39,24 +42,30 @@ export async function localOnlyCommits(
   head: string,
   originSha: string,
   bases: string[],
+  /**
+   * For a repository other than the clone (the private one): `localTips` gives the tip of each local base branch as a
+   * sha (read instead of `refs/heads/<b>` of `cwd`), `run` runs git there instead of in `cwd`.
+   */
+  opts: { localTips?: Record<string, string>; run?: Run } = {},
 ): Promise<LocalOnlyCommit[]> {
+  const run: Run = opts.run ?? ((args) => git(cwd, args));
   if (!SHA.test(head) || !SHA.test(originSha)) return [];
-  const own = await git(cwd, ['rev-list', '--reverse', head, '--not', originSha]);
+  const own = await run(['rev-list', '--reverse', head, '--not', originSha]);
   if (own.exitCode !== 0) return [];
   const chain = lines(own.stdout);
   if (chain.length === 0) return [];
   const found = new Map<string, boolean>();
   for (const b of new Set(bases)) {
     if (!isSafeGitRef(b)) continue;
-    const local = await revParse(cwd, `refs/heads/${b}`);
+    const local = opts.localTips ? (opts.localTips[b] ?? null) : await revParse(cwd, `refs/heads/${b}`);
     if (!local) continue;
-    const onlyLocal = await git(cwd, ['rev-list', local, '--not', originSha]);
+    const onlyLocal = await run(['rev-list', local, '--not', originSha]);
     const localSet = new Set(onlyLocal.exitCode === 0 ? lines(onlyLocal.stdout) : []);
     if (localSet.size === 0) continue;
     // the local-only commits themselves
     for (const c of chain) if (localSet.has(c) && !found.has(c)) found.set(c, false);
     // rewritten copies: commits of head (not of the local base) whose patch equals a local-only commit
-    const marked = await git(cwd, [
+    const marked = await run([
       'rev-list',
       '--right-only',
       '--cherry-mark',
@@ -70,14 +79,14 @@ export async function localOnlyCommits(
       if (!l.startsWith('=')) continue;
       const sha = l.slice(1).trim();
       if (!SHA.test(sha) || found.has(sha)) continue;
-      if (await emptyCommit(cwd, sha)) continue;
+      if (await emptyCommit(run, sha)) continue;
       found.set(sha, true);
     }
   }
   const out: LocalOnlyCommit[] = [];
   for (const sha of chain) {
     if (!found.has(sha)) continue;
-    const s = await git(cwd, ['log', '-1', '--format=%s', sha]);
+    const s = await run(['log', '-1', '--format=%s', sha]);
     out.push({ sha, subject: redactSecrets(s.stdout.trim()).slice(0, 200), copy: found.get(sha) === true });
   }
   return out;

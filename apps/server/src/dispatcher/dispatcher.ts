@@ -14,7 +14,7 @@ import { platformPass } from '../platform-team/detectors.ts';
 import { orgCapPaused, type ProviderCapState } from '../provider-keys/caps.ts';
 import { releasePrepTaskPass } from '../release/docs-prep-tasks.ts';
 import { buildShiftStart } from '../runner-gateway/brief.ts';
-import { SLOT_KINDS_SQL } from '../runner-gateway/shift-limit.ts';
+import { takesSlotSql } from '../runner-gateway/shift-limit.ts';
 import { delegationSpecFor } from '../sessions/delegate-grants.ts';
 import { playbookGrantKeys } from '../sessions/playbooks.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
@@ -245,7 +245,7 @@ export class Dispatcher {
   private async shiftLoad(): Promise<Map<string, number>> {
     const list = await rows<{ workstation_id: string; n: number }>(
       this.ctx.pool,
-      `SELECT workstation_id, count(*)::int AS n FROM shifts WHERE status <> 'ended' AND ${SLOT_KINDS_SQL()} GROUP BY workstation_id`,
+      `SELECT workstation_id, count(*)::int AS n FROM shifts WHERE status <> 'ended' AND ${takesSlotSql()} GROUP BY workstation_id`,
     );
     return new Map(list.map((r) => [r.workstation_id, r.n]));
   }

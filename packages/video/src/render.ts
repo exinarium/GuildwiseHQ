@@ -16,7 +16,7 @@ import {
   DEFAULT_ENCODE_THREADS,
   findFfmpeg,
   MP4_MUX_ARGS,
-  probeDuration,
+  probeDurationAsync,
   RENDER_ENCODERS,
   resolveEncodeThreads,
   vtt,
@@ -33,7 +33,7 @@ import {
   XFADE_SECONDS,
   xfadeOffsets,
 } from './timeline.ts';
-import { type Spoken, speak, VOICE_LABEL, voiceAvailable } from './voice.ts';
+import { type Spoken, speakAsync, VOICE_LABEL, voiceAvailable } from './voice.ts';
 
 export type ClipScene = Extract<VideoScene, { type: 'clip' }>;
 
@@ -47,6 +47,9 @@ export interface ResolvedClip {
 }
 
 export type ClipResolver = (scene: ClipScene) => ResolvedClip | Promise<ResolvedClip>;
+
+/** The step a render is in (reported through `onStep`). */
+export type RenderStep = 'voice' | 'pictures' | 'thumbnail' | 'segments' | 'encode' | 'finish';
 
 export interface RenderOptions {
   /** Where the artifacts go (created). */
@@ -76,6 +79,8 @@ export interface RenderOptions {
   gpu?: { bin: string } | null;
   /** Called once when an NVENC encode failed and the render went on on the CPU, with the reason. */
   onGpuFailure?: (reason: string) => void;
+  /** Called at the start of each step. */
+  onStep?: (step: RenderStep) => void;
 }
 
 export interface RenderArtifacts {
@@ -251,7 +256,8 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
   let voice = VOICE_LABEL;
   if (voiceAvailable()) {
     log(`speaking ${cues.length} cues (${VOICE_LABEL})`);
-    spoken = speak(cues);
+    opts.onStep?.('voice');
+    spoken = await speakAsync(cues);
   } else if (opts.silentFallback) {
     voice = 'silent placeholder';
     log('voice not installed: silent placeholder audio');
@@ -283,19 +289,22 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
   );
 
   // 3. scene pictures
+  opts.onStep?.('pictures');
   const jobs: SceneJob[] = await browserJobsFor(tl, orient, work, opts.images, opts.clips);
   log(`rendering ${jobs.length} scene pictures`);
   await renderPngs(jobs.map((j) => j.png));
   const thumbPath = join(out, 'thumb.png');
   if (!short) {
+    opts.onStep?.('thumbnail');
     await renderPngs([thumbnailJob(script, thumbPath)]);
     log('thumbnail written');
   }
 
   // 4. one video-only segment per scene
+  opts.onStep?.('segments');
   const lens = streamDurations(tl);
   const segFiles: string[] = [];
-  jobs.forEach((job, i) => {
+  for (const [i, job] of jobs.entries()) {
     const seg = join(work, `seg-${String(i).padStart(3, '0')}.mp4`);
     const dur = lens[i] as number;
     const frames = Math.round(dur * fps);
@@ -324,7 +333,7 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
         '-t',
         dur.toFixed(3),
       ];
-      encode([...input, ...enc], [...input, ...nv]);
+      await encode([...input, ...enc], [...input, ...nv]);
     } else {
       const input = [
         '-i',
@@ -332,10 +341,10 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
         '-vf',
         `scale=${width * 2}:${height * 2}:flags=lanczos,zoompan=z='1+0.05*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps},format=yuv420p`,
       ];
-      encode([...input, ...enc], [...input, ...nv]);
+      await encode([...input, ...enc], [...input, ...nv]);
     }
     segFiles.push(seg);
-  });
+  }
   log(`${segFiles.length} segments encoded`);
 
   // 5. captions
@@ -377,12 +386,14 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
     out: final,
     threads,
   };
-  encode(encodeArgs(finalOpts), encodeArgs({ ...finalOpts, encoder: 'nvenc' }), work);
-  const durationSeconds = probeDuration(final, ff);
+  opts.onStep?.('encode');
+  await encode(encodeArgs(finalOpts), encodeArgs({ ...finalOpts, encoder: 'nvenc' }), work);
+  const durationSeconds = await probeDurationAsync(final, ff);
   const bytes = statSync(final).size;
   log(`encoded ${final}: ${durationSeconds.toFixed(1)}s, ${(bytes / 1e6).toFixed(1)} MB`);
 
   // 7. description, script, log
+  opts.onStep?.('finish');
   const descriptionText = buildDescription(script, tl.chapters, durationSeconds);
   const descFile = join(out, 'description.txt');
   writeFileSync(descFile, descriptionText);

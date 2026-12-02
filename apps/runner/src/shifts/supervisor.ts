@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,6 +17,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
   type BriefAttachment,
+  type BrokerClone,
   BuildHandoffDataSchema,
   baseCommitNote,
   buildEvidenceProblem,
@@ -65,6 +67,7 @@ import {
   ShiftReportSchema,
   type ShiftVault,
   scanReportForSecrets,
+  signOffFor,
   splitBackendModel,
   type TranscriptRef,
   takesShiftSlot,
@@ -114,6 +117,17 @@ import {
   delegateUsageReporter,
 } from '../delegate/delegate.ts';
 import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
+import {
+  classifyOriginHost,
+  hardenedBrokerEnv,
+  parseOrigin,
+  readCloneConfig,
+  registeredMatch,
+  rewriteTargetRefusal,
+  runnerHelperOf,
+  tier1Refusal,
+  tier2Refusal,
+} from '../devops/broker-origin.ts';
 import {
   type CardWorktreeSnapshot,
   enforceCardFence,
@@ -192,7 +206,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
-import { recordTip, writerStart } from '../git/pushable-tips.ts';
+import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
@@ -201,6 +215,7 @@ import {
   type PrepTaskWorktree,
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
+import { withRepoLock } from '../git/repo-lock.ts';
 import {
   makeScratchClone,
   promoteHandover,
@@ -210,6 +225,7 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
+import { sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { redactGitError } from '../git/submodule-fill.ts';
 import {
@@ -245,6 +261,7 @@ import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
 import type { RunManager } from '../runs/manager.ts';
 import {
+  agentTmpDir,
   agentTmpHeld,
   cleanAgentTmp,
   DEVOPS_MARKER,
@@ -265,6 +282,7 @@ import {
   TEST_SERVICE_ROLES,
   type TestServiceDecision,
   type TestServicesSeen,
+  testerBrowserNote,
   testerScratchNote,
   testerShiftEnv,
   testServiceDomains,
@@ -281,6 +299,8 @@ import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
+import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
+import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -302,11 +322,13 @@ import {
   transcriptPath,
 } from '../transcript/service.ts';
 import { readVaultContexts, withVaultContexts } from '../vaults/context.ts';
+import { allowLocalRemotes } from '../vaults/sync.ts';
 import {
   type AutoCommitResult,
   autoCommit,
   autoCommitRefusedNote,
   describeRefusal,
+  identityOfEnv,
   refusalAdvice,
   uncommittedFiles,
   unreportedWorkNote,
@@ -403,6 +425,15 @@ export interface SupervisorDeps {
    * request's project, under the local `toolInstall` tick (answered by the runner).
    */
   toolchainEnsure?: (msg: ShiftStartMsg, tool: string) => Promise<IpcRpcResponse>;
+  /**
+   * `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. `outDirs` are the
+   * folders `--out` may write below. Absent: the verb is not available.
+   */
+  fetchPinned?: (
+    msg: ShiftStartMsg,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ) => Promise<FetchBody>;
   /** quiet-approvals R4-B2: the Docker gatekeeper's settings for an outer-box shift with Docker allowed (null: no Docker). */
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
@@ -507,6 +538,8 @@ export interface SupervisorDeps {
    */
   shiftCredentials?: (plan: PostAsPlan | null | undefined) => {
     auth: GitAuth;
+    /** Drops a token the host refused for a push to `url` (app repositories). */
+    renew?(url: string, rejected: string): Promise<void>;
     originRefusal(url: string | null | undefined): string | null;
     /** The app a remote URL posts as under this plan (null = today's credentials and identity). No secret. */
     appFor?(url: string): { label: string; botName: string; botEmail: string } | null;
@@ -1642,6 +1675,7 @@ export class ShiftSupervisor {
       const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
+        const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;
         const synced = await syncMainIntoWorking({
           repoPath: repo.localPath,
           ...(msg.prepare.syncMain.mainBranch ? { mainBranch: msg.prepare.syncMain.mainBranch } : {}),
@@ -1650,7 +1684,9 @@ export class ShiftSupervisor {
           commitAs: msg.commitAs ?? null,
           postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
           integrationDir: paths.integration,
+          signOff: signOffFor(msg.postAs, msg.worktree.remoteUrlNormalized),
           ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+          ...(renewOf ? { renew: renewOf } : {}),
         }).catch((err) => {
           // A selected app that cannot mint stops the shift: the merge is never made under another identity.
           if (err instanceof AppIdentityError) return err;
@@ -1695,7 +1731,11 @@ export class ShiftSupervisor {
               boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
               // the fetch before the rebase goes with the app's token when the project posts as one
               msg.postAs ? this.shiftAuth(msg) : undefined,
-              { why: `before the ${msg.brief.shift.stage} shift`, report: preShift },
+              {
+                why: `before the ${msg.brief.shift.stage} shift`,
+                report: preShift,
+                signOff: this.signOffOn(s),
+              },
             ),
           );
           if (s.rebased)
@@ -1895,7 +1935,7 @@ export class ShiftSupervisor {
         this.deps.dockerGate?.(),
         this.deps.dockerUnavailable?.(),
       );
-    const texts = shiftTexts(msg, s.brief);
+    const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
@@ -2034,11 +2074,26 @@ export class ShiftSupervisor {
       else if (d.answering === false) this.addProgress(s, 'status', notAnsweringLine(d));
     this.recordTestServices(msg, testDecisions);
     // The tester's per-shift E2E scratch: under its own TMPDIR, so inside the write allow-list and swept at shift end.
-    const testerEnv = testerShiftEnv({ isTester, autoBridged, tmp: sandbox.tmp, binDir: paths.bin });
+    // The shared Playwright browser cache, only when the sandbox can read it (inside a tool folder the shift may read)
+    const cache = playwrightBrowsersPath();
+    const browsersPath =
+      isTester &&
+      existsSync(cache) &&
+      (tc?.readDirs ?? []).some((d) => cache === join(d, PLAYWRIGHT_BROWSERS_DIR))
+        ? cache
+        : undefined;
+    const testerEnv = testerShiftEnv({
+      isTester,
+      autoBridged,
+      tmp: sandbox.tmp,
+      binDir: paths.bin,
+      ...(browsersPath ? { browsersPath } : {}),
+    });
     if (testerEnv.AOM_E2E_DIR && testerEnv.AOM_AGENT_TMP_ROOT && testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR) {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
+      if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
     }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.
@@ -2471,6 +2526,8 @@ export class ShiftSupervisor {
     // gate-fixes-2 Rule D: the card's own committing shift ended (the process is dead, the runner's own commits are
     // made): the tip of its branch, measured here, is the record a finalize must match
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
+      // "Sign off commits (DCO)": the runner signs what the agent committed, before the tip is recorded
+      await this.sealSignOff(s);
       const ref = `refs/heads/${s.worktree.branchName}`;
       const tip = (await git(s.worktree.path, ['rev-parse', '--verify', '-q', ref])).stdout.trim();
       if (tip) {
@@ -2838,6 +2895,52 @@ export class ShiftSupervisor {
       : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
   }
 
+  /**
+   * `aom fetch-pinned` of a builder or DevOps shift (in the box too). The result always carries `ok:true` and the body, so the
+   * CLI can return the body's exit code. Every call is logged on the card and in `logs/fetch-pinned.jsonl`.
+   */
+  private async fetchPinnedRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const { msg } = s;
+    if (!mayFetchPinned(msg))
+      return { ok: false, error: '`aom fetch-pinned` is for builder and DevOps shifts' } as IpcRpcResponse;
+    if (!this.deps.fetchPinned)
+      return { ok: false, error: '`aom fetch-pinned` is not available on this runner' } as IpcRpcResponse;
+    const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
+    const body = await this.deps.fetchPinned(msg, params, { outDirs });
+    const url = body.file.url;
+    const key = body.ok ? body.verification.key : body.key;
+    const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : 'no key';
+    const note = fetchNote(body);
+    try {
+      appendFileSync(
+        join(this.deps.paths.logs, 'fetch-pinned.jsonl'),
+        `${JSON.stringify({
+          ts: new Date().toISOString(),
+          shiftId: msg.shiftId,
+          card: msg.kind === 'devops' ? undefined : msg.brief?.card?.ref,
+          url,
+          signature: body.ok ? (body.verification.signatureUrl ?? body.verification.checksumUrl) : undefined,
+          key: key ? keyText : undefined,
+          status: body.status,
+          sha256: body.ok ? body.file.sha256 : undefined,
+          size: body.ok ? body.file.size : undefined,
+        })}\n`,
+        { mode: 0o600 },
+      );
+    } catch (err) {
+      this.log.warn(
+        `could not write logs/fetch-pinned.jsonl: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      if (msg.kind === 'devops') await this.deps.rpc(msg.shiftId, 'card.comment', { note });
+      else await this.submit(s, { kind: 'comment', note });
+    } catch (err) {
+      this.log.warn(`could not post the fetch note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { ok: true, result: body } as IpcRpcResponse;
+  }
+
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
@@ -2865,6 +2968,7 @@ export class ShiftSupervisor {
             ok: false,
             error: `\`${req.method}\` is only for a DevOps shift inside the box`,
           } as IpcRpcResponse;
+        if (req.method === 'fetch.pinned') return this.fetchPinnedRpc(s, req.params);
         if (req.method === 'skill.show' || req.method === 'skill.list')
           return skillRpc(
             this.deps.capabilities,
@@ -3199,7 +3303,12 @@ export class ShiftSupervisor {
   private async leftoversCommit(s: ActiveShift, where: 'shift_end' | 'report'): Promise<AutoCommitResult> {
     const wt = s.worktree;
     if (!wt) return { committed: false, skipped: 'clean' };
-    const r = await autoCommit({ worktree: wt.path, ticket: ticketOf(s.msg), env: s.env });
+    const r = await autoCommit({
+      worktree: wt.path,
+      ticket: ticketOf(s.msg),
+      env: s.env,
+      signOff: this.signOffOn(s),
+    });
     if (r.refused) {
       const f = r.refused;
       this.log.warn(
@@ -3217,6 +3326,36 @@ export class ShiftSupervisor {
       this.log.warn(`could not auto-commit the leftovers of shift ${s.msg.shiftId}`);
     }
     return r;
+  }
+
+  /** "Sign off commits (DCO)" is in effect for the repository this shift commits in. */
+  private signOffOn(s: ActiveShift): boolean {
+    return (
+      !!s.msg.worktree &&
+      s.msg.agent.permissions.mayCommit &&
+      signOffFor(s.msg.postAs, s.msg.worktree.remoteUrlNormalized)
+    );
+  }
+
+  /**
+   * "Sign off commits (DCO)": signs the commits of the card branch that lack the line (the agent runs git itself, and no
+   * hook can force a trailer), with the identity the shift commits as (the author in `s.env`). Called at a handoff, before
+   * the diff is measured, and at the end of the shift, before the Rule D record. Never touches what is on origin.
+   */
+  private async sealSignOff(s: ActiveShift): Promise<void> {
+    const wt = s.worktree;
+    if (!wt || !this.signOffOn(s)) return;
+    const id = identityOfEnv(s.env);
+    if (!id) return;
+    try {
+      const r = await sealBranch(wt.path, { branch: wt.branchName, base: wt.baseBranch, id });
+      if (r.rewritten > 0)
+        this.log.info(`${s.msg.brief.card.ref}: signed off ${r.rewritten} commit(s) on ${wt.branchName}`);
+    } catch (err) {
+      this.log.warn(
+        `${s.msg.brief.card.ref}: could not sign off the commits on ${wt.branchName}: ${String(err)}`,
+      );
+    }
   }
 
   /**
@@ -3371,6 +3510,7 @@ export class ShiftSupervisor {
       ref: msg.brief.card.ref,
       commitAs: msg.commitAs ?? null,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
+      signOff: signOffFor(msg.postAs, msg.worktree?.remoteUrlNormalized),
       ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
     });
     if ('error' in r) {
@@ -3504,6 +3644,7 @@ export class ShiftSupervisor {
           }
         },
         ...this.devopsAppAuth(msg.postAs),
+        signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
       summary = run.summary;
@@ -3650,6 +3791,29 @@ export class ShiftSupervisor {
   }
 
   /**
+   * GWP-6: the registered project clones of this workstation whose origin is on this computer or the local network,
+   * for the DevOps prompt. The host is read from the registered url (the server's), the folder from the runner's scan.
+   */
+  private async brokerClonesOf(msg: ShiftStartMsg): Promise<BrokerClone[]> {
+    const out: BrokerClone[] = [];
+    for (const r of msg.devops?.registeredRepos ?? []) {
+      const o = parseOrigin(r.remoteUrl);
+      if (!('host' in o)) continue;
+      const cls = await classifyOriginHost(o.host).catch(() => null);
+      if (cls !== 'private' && cls !== 'loopback') continue;
+      const found = await this.deps.findRepo(r.remoteUrlNormalized).catch(() => undefined);
+      if (!found?.localPath) continue;
+      out.push({
+        projectKey: r.projectKey,
+        repo: r.name,
+        dir: found.localPath,
+        endpoint: `${o.host}:${o.port}`,
+      });
+    }
+    return out;
+  }
+
+  /**
    * `aom git push|fetch --repo <dir>` of the DevOps engineer: the runner talks to origin, so an app repository is
    * reached with the app's token (the agent never sees it), and a repository not on an app with plain git, exactly as
    * the engineer's own `git push` would. No force, no options in refspecs, no delete of a main branch.
@@ -3662,14 +3826,31 @@ export class ShiftSupervisor {
     const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
     const repo = typeof params.repo === 'string' ? params.repo : '';
     if (!repo) return denied('usage: aom git push|fetch --repo <dir> [<refspec>...]');
-    const dir = resolve(repo);
-    const roots = [...(this.deps.config.repoRoots ?? []), this.deps.paths.worktrees, tmpdir()].map((r) =>
-      resolve(r),
-    );
-    if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
-      return denied(
-        `${repo} is not inside a repository folder, a worktree or the temporary folder of this runner`,
-      );
+    const real = (p: string): string => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return resolve(p);
+      }
+    };
+    // GWP-6: by real path, and never the temporary folder: a DevOps box writes `<agentTmpRoot>/aom-<hash>` and so the
+    // `.git/config` of a clone there, which would start programs on this workstation
+    const dir = real(resolve(repo));
+    const inside = (p: string, r: string): boolean => p === r || p.startsWith(`${r}/`);
+    const roots = [...(this.deps.config.repoRoots ?? []), this.deps.paths.worktrees].map((r) => real(r));
+    if (!roots.some((r) => inside(dir, r)))
+      return denied(`${repo} is not inside a repository folder or a worktree of this runner`);
+    let agentIds: string[] = [];
+    try {
+      agentIds = readdirSync(this.deps.paths.agents);
+    } catch {
+      // no agent folder yet
+    }
+    const agentTmps = [s.msg.agent?.agentId, ...agentIds]
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      .map((id) => real(agentTmpDir(this.deps.paths, id)));
+    if (inside(dir, real(this.deps.paths.agents)) || agentTmps.some((t) => inside(dir, t)))
+      return denied(`${repo} is in a folder an agent can write: the runner does not run git there`);
     // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there
     const granted = inGrantFolder(dir, grantFolders(this.deps.paths.root));
     if (granted)
@@ -3688,30 +3869,113 @@ export class ShiftSupervisor {
       devopsGuardFor(s.msg)?.protectedBranches ?? [],
     );
     if ('error' in plan) return denied(plan.error);
-    const url = (await git(dir, ['remote', 'get-url', 'origin'])).stdout.trim();
+    // check first, then act: any refusal below runs no git network command
+    const refuse = (why: string): IpcRpcResponse => {
+      // `why` names a key (its subsection redacted) or a host, never a value of the configuration
+      this.addProgress(s, 'status', `aom git ${op} --repo ${repo}: refused (${why})`);
+      return denied(why);
+    };
+    // GWP-6: origin as written in the clone's own file (includes and insteadOf off), never `git remote get-url`
+    const cfg = await readCloneConfig(dir);
+    if ('error' in cfg) return refuse(cfg.error);
+    const url = cfg.origin.trim();
     if (!url) return denied(`${repo} has no origin`);
+    const origin = parseOrigin(url);
+    if ('error' in origin) return refuse(origin.error);
+    if ('local' in origin && !allowLocalRemotes())
+      return refuse('the origin is a local path: aom git serves a remote git host only');
     const creds = this.deps.shiftCredentials?.(s.msg.postAs);
-    const app = creds?.appFor?.(url) ?? null;
-    let auth = { args: [] as string[], env: {} as Record<string, string> };
-    if (creds && app) {
-      const refusal = creds.originRefusal(url);
-      if (refusal) return denied(refusal);
-      try {
-        auth = await creds.auth(url);
-      } catch (err) {
-        if (!(err instanceof AppIdentityError)) throw err;
-        const entry = postAsFor(s.msg.postAs, normalizeRemoteUrl(url));
-        return denied(
-          appIdentityWire(
-            inContext(err, {
-              ...(entry?.projectKey ? { projectKey: entry.projectKey } : {}),
-              operation: plan.operation,
-              repo: repoNameOf(normalizeRemoteUrl(url)),
-            }),
-          ),
+    const authFor = this.shiftAuth(s.msg);
+    // the runner's own ssh command for this url, asked only when a decision needs it (a core.sshCommand to compare, an ssh origin to run)
+    const hasSshKey = cfg.entries.some(([k]) => k.toLowerCase() === 'core.sshcommand');
+    const sshOf = async (): Promise<string | null> =>
+      authFor ? ((await authFor(url).catch(() => null))?.env.GIT_SSH_COMMAND ?? null) : null;
+    const runnerSsh = hasSshKey ? await sshOf() : null;
+    // the credential helper the runner wrote into a clone it made over https (the gh login), compared exactly
+    const hasCred = cfg.entries.some(([k]) => k.toLowerCase().startsWith('credential.'));
+    const helper =
+      hasCred && authFor && 'host' in origin && origin.scheme === 'https'
+        ? runnerHelperOf(
+            (await authFor(url).catch(() => null))?.args ?? [],
+            origin.port !== 443 ? `${origin.host}:${origin.port}` : origin.host,
+          )
+        : null;
+    let strict: { args: string[]; env: Record<string, string> } | null = null;
+    if ('host' in origin) {
+      const cls = await classifyOriginHost(origin.host);
+      if (typeof cls === 'object') return refuse(cls.error);
+      if (cls === 'forbidden')
+        return refuse(
+          `origin host ${origin.host} is an address the runner never reaches (link-local or reserved)`,
         );
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
+      if (t1) return refuse(t1);
+      if (cls === 'public') {
+        const rw = await rewriteTargetRefusal(cfg.entries, allowLocalRemotes());
+        if (rw) return refuse(rw);
+      } else {
+        const t2 = tier2Refusal(cfg.entries, runnerSsh, helper);
+        if (t2) return refuse(t2);
+        const repos = s.msg.devops?.registeredRepos;
+        if (!repos)
+          return refuse(
+            'this server does not send the registered repositories; update the server to use the broker for a self-hosted git server',
+          );
+        const registered = registeredMatch(origin, repos);
+        if ('error' in registered) return refuse(registered.error);
+        strict = hardenedBrokerEnv(origin, origin.scheme === 'ssh' ? await sshOf() : null);
       }
+    } else {
+      // a local origin (tests only) still must not carry a key that starts a program
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
+      if (t1) return refuse(t1);
     }
+    const brokered = async (): Promise<IpcRpcResponse> => {
+      if (strict && (await liveWriter(dir)))
+        return refuse(
+          'a card session is running in this clone (live writer); try again when it has finished',
+        );
+      const app = strict ? null : (creds?.appFor?.(url) ?? null);
+      let auth = strict ?? { args: [] as string[], env: {} as Record<string, string> };
+      if (creds && app) {
+        const refusal = creds.originRefusal(url);
+        if (refusal) return denied(refusal);
+        try {
+          auth = await creds.auth(url);
+        } catch (err) {
+          if (!(err instanceof AppIdentityError)) throw err;
+          const entry = postAsFor(s.msg.postAs, normalizeRemoteUrl(url));
+          return denied(
+            appIdentityWire(
+              inContext(err, {
+                ...(entry?.projectKey ? { projectKey: entry.projectKey } : {}),
+                operation: plan.operation,
+                repo: repoNameOf(normalizeRemoteUrl(url)),
+              }),
+            ),
+          );
+        }
+      }
+      return this.devopsGitRun(s, { dir, repo, op, plan, refspecs, params, auth, app });
+    };
+    return strict ? withRepoLock(cfg.cloneRoot, brokered) : brokered();
+  }
+
+  private async devopsGitRun(
+    s: ActiveShift,
+    c: {
+      dir: string;
+      repo: string;
+      op: 'push' | 'fetch';
+      plan: { args: string[]; operation: string };
+      refspecs: string[];
+      params: Record<string, unknown>;
+      auth: { args: string[]; env: Record<string, string> };
+      app: { label: string } | null;
+    },
+  ): Promise<IpcRpcResponse> {
+    const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    const { dir, repo, op, plan, refspecs, params, auth, app } = c;
     // gate-fixes-2 B4 / Rule A: protected branches and tags go by the shas the runner checked
     let args = plan.args;
     if (op === 'push' && params.delete !== true) {
@@ -4836,6 +5100,7 @@ export class ShiftSupervisor {
             msg.releasePrep,
             msg.commitAs,
             boundPostAsFor(msg.postAs, msg.releasePrep.remoteUrlNormalized, this.deps.appProbe),
+            signOffFor(msg.postAs, msg.releasePrep.remoteUrlNormalized),
           );
           toSend = done.ok
             ? { ...toSend, data: { ...toSend.data, commit: done.commit, files: done.files } }
@@ -4912,6 +5177,7 @@ export class ShiftSupervisor {
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
+            await this.sealSignOff(s);
           }
           const prepared = await this.prepareInvestigation(s, toSend.data as unknown as InvestigationData);
           if ('error' in prepared) return rejected(prepared.error);
@@ -4924,6 +5190,8 @@ export class ShiftSupervisor {
             // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
             const dropped = await this.dropLocalOnlyAtHandoff(s);
             if (typeof dropped === 'string') return rejected(dropped);
+            // "Sign off commits (DCO)": the evidence is bound to the signed tip
+            await this.sealSignOff(s);
           }
           const stats = await computeDiffStats({
             worktree: s.worktree.path,

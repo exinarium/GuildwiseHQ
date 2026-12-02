@@ -75,6 +75,33 @@ describe('repo.clone', () => {
     expect(again.detail).toContain('Already cloned');
   });
 
+  it('ends with the working branch present locally, tracking origin (fresh clone and known clone)', async () => {
+    const origin = makeRepo();
+    sh(origin.clone, 'git', ['checkout', '-b', 'development']);
+    sh(origin.clone, 'git', ['commit', '--allow-empty', '-m', 'dev']);
+    sh(origin.clone, 'git', ['push', 'origin', 'development']);
+    const { cloner } = setup();
+    const r = await cloner.run(payload(origin.origin, { workingBranch: 'development' }));
+    expect(r).toMatchObject({ ok: true, state: 'cloned' });
+    const dir = r.localPath as string;
+    const tip = sh(origin.origin, 'git', ['rev-parse', 'refs/heads/development']);
+    expect(sh(dir, 'git', ['rev-parse', 'refs/heads/development'])).toBe(tip);
+    expect(sh(dir, 'git', ['config', 'branch.development.remote'])).toBe('origin');
+    // a known clone that lacks it gets it too
+    sh(dir, 'git', ['branch', '-D', 'development']);
+    const again = await cloner.run(payload(origin.origin, { workingBranch: 'development' }));
+    expect(again).toMatchObject({ ok: true, existing: true });
+    expect(sh(dir, 'git', ['rev-parse', 'refs/heads/development'])).toBe(tip);
+  });
+
+  it('a working branch origin lacks never fails the clone; detail says so', async () => {
+    const origin = makeRepo();
+    const { cloner } = setup();
+    const r = await cloner.run(payload(origin.origin, { workingBranch: 'development' }));
+    expect(r).toMatchObject({ ok: true, state: 'cloned' });
+    expect(r.detail).toContain('the working branch development exists neither locally nor on origin');
+  });
+
   it('knows a clone anywhere under the repository folders (made by hand under another name)', async () => {
     const origin = makeRepo();
     const { root, cloner } = setup();

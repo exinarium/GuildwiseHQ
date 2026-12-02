@@ -4,6 +4,7 @@ import {
   type CeoActionName,
   type CeoInverse,
   type CeoRpc,
+  ceoLimitText,
   evaluatePolicy,
   type PolicyVerdict,
   streamId,
@@ -44,6 +45,10 @@ const canon = (v: unknown): string =>
 /** The provenance of a call; a call without one is a chat call (the owner) when it has a thread, else a wake. */
 export const originKind = (o: CallOrigin): 'owner' | 'order' | 'wake' =>
   o.kind ?? (o.chatThreadId ? 'owner' : 'wake');
+
+/** The owner's own chat message (a `ceo_turns` owner row, set by the server): exempt from the per-subject daily limit. */
+export const ownerRequested = (o: CallOrigin): boolean =>
+  originKind(o) === 'owner' && !!o.turnId && !o.order && !o.untrusted && !o.acceptedFrom;
 
 export const defaultKey = (scopeId: string, action: string, params: unknown): string =>
   createHash('sha256')
@@ -104,7 +109,12 @@ async function evidenceFound(ctx: Ctx, orgId: string, ids: string[]): Promise<nu
   return n;
 }
 
-async function genericLimit(env: ActionEnv, cls: string, prepared: Prepared): Promise<string | undefined> {
+async function genericLimit(
+  env: ActionEnv,
+  cls: string,
+  prepared: Prepared,
+  origin: CallOrigin,
+): Promise<string | undefined> {
   const lim = env.ceo.policy.limits;
   const hourAgo = new Date(env.now.getTime() - 3_600_000);
   const dayAgo = new Date(env.now.getTime() - 86_400_000);
@@ -113,15 +123,25 @@ async function genericLimit(env: ActionEnv, cls: string, prepared: Prepared): Pr
     `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND mode='decided' AND created_at > $2`,
     [env.orgId, hourAgo],
   );
-  if (Number(perHour?.n ?? 0) >= lim.maxActionsPerHour) return `${lim.maxActionsPerHour} actions per hour`;
+  if (Number(perHour?.n ?? 0) >= lim.maxActionsPerHour)
+    return ceoLimitText('maxActionsPerHour', lim.maxActionsPerHour, {
+      n: Number(perHour?.n ?? 0),
+      window: 'in the last hour',
+    });
   if (prepared.subjectId) {
-    const per = await one<{ n: string }>(
-      env.ctx.pool,
-      `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND mode='decided' AND subject_kind=$2 AND subject_id=$3 AND created_at > $4`,
-      [env.orgId, prepared.subjectKind, prepared.subjectId, dayAgo],
-    );
-    if (Number(per?.n ?? 0) >= lim.maxActionsPerSubjectPerDay)
-      return `${lim.maxActionsPerSubjectPerDay} actions per subject per day`;
+    if (!ownerRequested(origin)) {
+      const per = await one<{ n: string }>(
+        env.ctx.pool,
+        `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND mode='decided' AND subject_kind=$2 AND subject_id=$3 AND created_at > $4
+           AND NOT EXISTS (SELECT 1 FROM ceo_turns t WHERE t.id = ceo_actions.turn_id AND t.mode = 'owner')`,
+        [env.orgId, prepared.subjectKind, prepared.subjectId, dayAgo],
+      );
+      if (Number(per?.n ?? 0) >= lim.maxActionsPerSubjectPerDay)
+        return ceoLimitText('maxActionsPerSubjectPerDay', lim.maxActionsPerSubjectPerDay, {
+          n: Number(per?.n ?? 0),
+          window: `on ${prepared.subjectLabel} in the last 24 hours`,
+        });
+    }
     const undone = await one(
       env.ctx.pool,
       `SELECT 1 FROM ceo_actions WHERE org_id=$1 AND class=$2 AND subject_kind=$3 AND subject_id=$4 AND status='undone' AND undone_at > $5`,
@@ -435,7 +455,7 @@ export async function runAction(
       eff.cls === 'desk.answer_question' || prepared.needsEvidence
         ? await evidenceFound(ctx, env.orgId, rpc.evidence)
         : 1;
-    const limit = prepared.limitReached ?? (await genericLimit(env, eff.cls, prepared));
+    const limit = prepared.limitReached ?? (await genericLimit(env, eff.cls, prepared, origin));
     const verdict: PolicyVerdict = opts.force
       ? { verdict: 'allow', reason: 'the owner accepted this recommendation' }
       : opts.recommendOnly
@@ -479,7 +499,7 @@ export async function runAction(
         return {
           status: 'recommended',
           deskItemId: rec.duplicate,
-          message: 'The owner already has a recommendation for this on the desk.',
+          message: `The owner already has a recommendation for this on the desk (${verdict.reason}).`,
         };
       await ctx.store.append([
         auditEvent(env, origin, eff, call, prepared, 'recommended', verdict, key),

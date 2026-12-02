@@ -1,12 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
+import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
+import { APP_TOKEN_ENV } from '../forge/http.ts';
+import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
-import { casUpdateRef, type GitResult, git, revParse, setPushScope } from './git.ts';
+import { appPushEntry, casUpdateRef, type GitResult, git, originTip, revParse, setPushScope } from './git.ts';
+import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { SAFE_GIT_ENV } from './scratch-clone.ts';
+import { addSignOff } from './sign-off.ts';
 
 /**
  * The runner-private merge repository (D1). Card sessions can write the shared clone's object store, and git does not
@@ -157,8 +163,18 @@ export async function isAncestorIn(mr: MergeRepo, a: string, b: string): Promise
   return (await gitIn(mr, ['merge-base', '--is-ancestor', a, b])).exitCode === 0;
 }
 
-/** Rule B in the private repository: origin's tip from ls-remote, when it is a commit here (fetched). Else null. */
-export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
+const firstLine = (s: string) => s.trim().split('\n')[0]?.trim() ?? '';
+
+/**
+ * Rule B in the private repository, with the cause when there is no sha: `missing` (origin has no such branch), or an
+ * `error` naming what failed (origin could not be asked, or its tip could not be fetched; `fetched` is the fetch result).
+ */
+export async function originTipInOrWhy(
+  mr: MergeRepo,
+  branch: string,
+  auth?: Auth,
+  fetched?: GitResult,
+): Promise<{ sha: string } | { missing: true } | { error: string }> {
   const r = await gitIn(
     mr,
     [...(auth?.args ?? []), 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`],
@@ -167,10 +183,63 @@ export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): P
       timeoutMs: 120_000,
     },
   );
-  if (r.exitCode !== 0) return null;
+  if (r.exitCode === 2) return { missing: true };
+  if (r.exitCode !== 0)
+    return {
+      error: `origin could not be asked for ${branch} from the runner's merge repository: ${firstLine(r.stderr) || firstLine(r.stdout) || 'git failed'}`,
+    };
   const line = r.stdout.split('\n').find((l) => l.trim().endsWith(`\trefs/heads/${branch}`));
   const sha = line?.split('\t')[0]?.trim() ?? '';
-  return SHA.test(sha) && (await hasCommitIn(mr, sha)) ? sha : null;
+  if (!SHA.test(sha)) return { error: `origin gave no tip for ${branch}` };
+  if (await hasCommitIn(mr, sha)) return { sha };
+  const why = fetched && fetched.exitCode !== 0 ? `: ${firstLine(fetched.stderr) || 'fetch failed'}` : '';
+  return {
+    error: `origin's ${branch} (${sha.slice(0, 10)}) could not be fetched into the runner's merge repository${why}`,
+  };
+}
+
+/** Rule B in the private repository: origin's tip from ls-remote, when it is a commit here (fetched). Else null. */
+export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
+  const t = await originTipInOrWhy(mr, branch, auth);
+  return 'sha' in t ? t.sha : null;
+}
+
+/**
+ * Rule B in the private repository for callers whose messages depend on `originTip`: the same `ls-remote` and the same
+ * `GitError` (it throws when origin cannot be asked, null when the branch does not exist). The caller checks the commit.
+ */
+export const originTipStrictIn = (mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> =>
+  originTip(mr.path, branch, { args: auth?.args ?? [], env: { ...(auth?.env ?? {}), GIT_DIR: mr.path } });
+
+/**
+ * Runs `fn` in a throwaway worktree of the private repository, detached at `sha` (which must be in it). Leftovers of a
+ * crash are pruned first (calls run under the clone lock, so nothing live is removed); the worktree is always removed.
+ */
+export async function withPrivateWorktree<T>(
+  mr: MergeRepo,
+  sha: string,
+  fn: (worktree: string) => Promise<T>,
+): Promise<T> {
+  const dir = mr.path.replace(/\.git$/, '.wt');
+  await gitIn(mr, ['worktree', 'prune']);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const wt = join(dir, randomBytes(6).toString('hex'));
+  // the trees do not change: a git-lfs smudge filter must not download every LFS object into the private repository
+  const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', wt, sha], {
+    env: { GIT_LFS_SKIP_SMUDGE: '1' },
+  });
+  if (add.exitCode !== 0)
+    throw new MergeRepoError(`could not make a private worktree: ${(add.stderr || add.stdout).trim()}`);
+  try {
+    return await fn(wt);
+  } finally {
+    const rm = await gitIn(mr, ['worktree', 'remove', '--force', wt]);
+    if (rm.exitCode !== 0) {
+      rmSync(wt, { recursive: true, force: true });
+      await gitIn(mr, ['worktree', 'prune']);
+    }
+  }
 }
 
 export const revParseIn = async (mr: MergeRepo, ref: string): Promise<string | null> => {
@@ -206,7 +275,8 @@ export async function ingest(
       ok: false,
       reason: `${opts.what} is at ${sha.slice(0, 10)}, but this runner last recorded ${opts.recorded?.slice(0, 10) ?? 'nothing'}`,
     };
-  if (await hasCommitIn(mr, sha)) return { ok: true };
+  // always fetched: a failed fetch can leave a commit whose tree is incomplete, so presence proves nothing (git's own
+  // connectivity check skips the transfer when the whole closure is already here)
   const ref = `refs/guildwise/ingest/${sha}`;
   const f = await gitIn(
     mr,
@@ -283,7 +353,7 @@ export function cleanMessage(msg: string): string {
 }
 
 /** The clone's own signing settings (its local config is not writable by sessions), as `-c` options for commit-tree. */
-async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
+export async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
   const get = async (k: string) =>
     (await git(clone, ['config', '--local', '--get', k])).stdout.trim() || undefined;
   const conf: string[] = [];
@@ -314,9 +384,10 @@ export async function commitMerge(
   const msgs = [cleanMessage(o.message)];
   if (o.signOff) {
     const ident = (await gitIn(mr, ['var', 'GIT_COMMITTER_IDENT'], { env: o.env })).stdout.trim();
-    const who = /^(.*<[^>]*>)/.exec(ident)?.[1];
+    const who = /^(.*) <([^>]*)>/.exec(ident);
     if (!who) throw new MergeRepoError('the commit identity could not be read');
-    msgs.push(`Signed-off-by: ${who}`);
+    // one rule (sign-off.ts): the trailer of the commit identity, never twice
+    msgs[0] = addSignOff(msgs[0] as string, { name: who[1] as string, email: who[2] as string });
   }
   const sig = await signingArgs(mr.clone);
   const r = await gitIn(
@@ -340,15 +411,109 @@ export async function commitMerge(
   return sha;
 }
 
-/** `git push origin <sha>:<dst>` from the private repository (the app tripwire still applies: see `setPushScope`). */
-export const pushFrom = (mr: MergeRepo, sha: string, dst: string, auth?: Auth): Promise<GitResult> =>
-  gitIn(mr, [...(auth?.args ?? []), 'push', 'origin', '--', `${sha}:${dst}`], { env: auth?.env ?? {} });
+export interface PushCredentials {
+  /** Auth for the push target URL. Throws AppIdentityError when an app token cannot be minted. */
+  auth?: (url: string) => Promise<Auth>;
+  /** Drops `rejected` from the token cache so the next `auth` mints a fresh one (app repositories). */
+  renew?: (url: string, rejected: string) => Promise<void>;
+  /** The payload's plan: only used to say why no app credential was attached. */
+  plan?: PostAsPlan | null;
+}
 
-/** Fetches `sha` from the private repository into the shared clone (objects only, no ref). */
-export const bringBack = (mr: MergeRepo, sha: string): Promise<GitResult> =>
-  git(mr.clone, [...FILE_FETCH, 'fetch', '--no-tags', '--no-write-fetch-head', mr.path, sha], {
+export type PushResult = GitResult & { appFailure?: 'mint_failed' | 'not_attached' };
+
+const notAttached = (why: string): string => `the app token was not attached to the push (${why})`;
+
+/** git's words for a credential the host did not take (never a 403 permission or protected-branch refusal). */
+export const isCredentialRejection = (s: string): boolean =>
+  /Authentication failed|Invalid username or (token|password)|could not read (Username|Password)|returned error: 401|Repository not found/i.test(
+    s,
+  );
+
+/**
+ * `git push origin <sha>:<dst>` from the private repository: the one place an app push gets its credential. It reads the
+ * target from the merge repository's own origin, asks for auth for that URL right before the push (the caller holds the
+ * repo lock), never pushes an app repository without the app marker, and when the host refuses the credential it renews
+ * the token once and pushes once more. At most 2 auth calls and 2 pushes. Never falls back to another identity.
+ */
+export async function pushFrom(
+  mr: MergeRepo,
+  sha: string,
+  dst: string,
+  creds: PushCredentials = {},
+): Promise<PushResult> {
+  const url = (await gitIn(mr, ['remote', 'get-url', 'origin'])).stdout.trim();
+  if (!url)
+    return {
+      stdout: '',
+      stderr: 'the push target (origin of the merge repository) could not be read',
+      exitCode: 1,
+    };
+  const app = appPushEntry(mr.path, url);
+  const normalized = normalizeRemoteUrl(url);
+  const getAuth = async (): Promise<Auth> => (creds.auth ? creds.auth(url) : { args: [], env: {} });
+  let a: Auth = { args: [], env: {} };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      a = await getAuth();
+      // an app repository without the marker: ask once more, then refuse (the tripwire would, too)
+      if (app && !a.env[APP_GIT_MARKER] && attempt === 1) a = await getAuth();
+    } catch (err) {
+      if (!(err instanceof AppIdentityError)) throw err;
+      if (attempt === 1) continue;
+      throw new AppIdentityError(err.app, mintFailureText(err), err.ctx, err.mint);
+    }
+    if (app && !a.env[APP_GIT_MARKER]) {
+      const why =
+        postAsFor(creds.plan, normalized)?.source !== 'app'
+          ? `this request's plan does not put ${repoNameOf(normalized)} on the app`
+          : `no app credential came back for ${repoNameOf(normalized)}`;
+      return {
+        stdout: '',
+        stderr: `${notAttached(why)}\n${tripwireMessage(normalized, app.label)}`,
+        exitCode: 128,
+        appFailure: 'not_attached',
+      };
+    }
+    const r: PushResult = await gitIn(mr, [...a.args, 'push', 'origin', '--', `${sha}:${dst}`], {
+      env: a.env,
+    });
+    const token = a.env[APP_TOKEN_ENV];
+    if (r.exitCode === 0 || !a.env[APP_GIT_MARKER] || !isCredentialRejection(r.stderr)) return r;
+    if (attempt === 2) {
+      const first = redact(r.stderr.split('\n').find((l) => l.trim()) ?? '').trim();
+      return {
+        ...r,
+        stderr: `the app token was not attached to the push: the host did not accept it twice (${first})`,
+        appFailure: 'not_attached',
+      };
+    }
+    if (token && creds.renew) {
+      try {
+        await creds.renew(url, token);
+      } catch (err) {
+        if (!(err instanceof AppIdentityError)) throw err;
+        throw new AppIdentityError(err.app, mintFailureText(err), err.ctx, err.mint);
+      }
+    }
+  }
+  /* c8 ignore next */
+  return { stdout: '', stderr: 'the push was not made', exitCode: 1 };
+}
+
+/**
+ * Fetches `sha` from the private repository into the shared clone (objects only, no ref). The pack may be a thin one,
+ * a delta against an object the shared clone "has": when a writer swapped such an object the delta cannot be applied,
+ * so the fetch is run again without negotiation (no haves: a full pack, nothing deltaed against the shared store).
+ */
+export async function bringBack(mr: MergeRepo, sha: string): Promise<GitResult> {
+  const args = ['fetch', '--no-tags', '--no-write-fetch-head', mr.path, sha];
+  const first = await git(mr.clone, [...FILE_FETCH, ...args], { env: { ...SAFE_GIT_ENV } });
+  if (first.exitCode === 0) return first;
+  return git(mr.clone, [...FILE_FETCH, '-c', 'fetch.negotiationAlgorithm=noop', ...args], {
     env: { ...SAFE_GIT_ENV },
   });
+}
 
 /**
  * Moves a local branch of the shared clone to `next` (already fetched back) only when it still is `expectedOld` and

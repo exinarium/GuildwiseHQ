@@ -1,4 +1,10 @@
-import { isLiveRunState, type RunEnvironmentDto, type RunEnvState, type RunServiceState } from '@aom/shared';
+import {
+  isLiveRunState,
+  type RunEnvironmentDto,
+  type RunEnvState,
+  type RunServiceState,
+  runDockerLine,
+} from '@aom/shared';
 import { ArrowUpFromLine, ExternalLink, RefreshCw, RotateCw, Square, Timer, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -335,6 +341,15 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             </li>
           ))}
         </ul>
+
+        {runDockerLine(env.docker) && (
+          <p
+            className={env.docker?.allowed ? 'text-xs text-muted' : 'text-xs text-warning'}
+            data-testid="run-docker"
+          >
+            {runDockerLine(env.docker)}
+          </p>
+        )}
 
         {live && env.expiresAt && (
           <p className="text-xs text-muted" data-testid="run-expiry">

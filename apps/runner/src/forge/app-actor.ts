@@ -7,7 +7,8 @@ import {
   type PostAsPlan,
   postAsFor,
 } from '@aom/shared';
-import { type AccessCheckBroker, appAccessToken } from '../apps/access-check.ts';
+import { type AccessCheckBroker, appAccessToken, appRenewToken } from '../apps/access-check.ts';
+import { AppTokenError } from '../apps/types.ts';
 import { AppIdentityError, appIdentityWire, appReason, repoNameOf } from '../git/identity.ts';
 import type { AppRepoRoot } from './app-repos.ts';
 import { isHttps } from './http.ts';
@@ -29,10 +30,24 @@ export interface ActorScope {
   auth: (url: string, forge?: ForgeKind | null) => Promise<GitAuth>;
   /** The actor for one remote URL (null = today's credentials). */
   actorFor(url: string): AppActor | null;
+  /** Drops `rejected` (a token GitHub refused for a push to `url`) so the next `auth` mints a new one. No-op without an app. */
+  renew?(url: string, rejected: string): Promise<void>;
 }
 
 const SSH_REASON = (host: string, repo: string): string =>
   `The repository's origin uses SSH; an app can push over HTTPS only. Change the remote to https://${host}/${repo}.git.`;
+
+function wrapMint(app: PostAsAppIdentity, err: unknown): AppIdentityError {
+  const mint =
+    err instanceof AppTokenError
+      ? {
+          code: err.code,
+          message: err.message,
+          ...(err.opts.status !== undefined ? { status: err.opts.status } : {}),
+        }
+      : undefined;
+  return new AppIdentityError(app, appReason(err), undefined, mint);
+}
 
 function actorOf(
   app: PostAsAppIdentity,
@@ -48,7 +63,15 @@ function actorOf(
       try {
         return await appAccessToken(broker, app, repoName);
       } catch (err) {
-        throw new AppIdentityError(app, appReason(err));
+        throw wrapMint(app, err);
+      }
+    },
+    renew: async (rejected) => {
+      if (!broker) throw new AppIdentityError(app, APP_ERROR_TEXT.installation_not_found);
+      try {
+        await appRenewToken(broker, app, repoName, rejected);
+      } catch (err) {
+        throw wrapMint(app, err);
       }
     },
   };
@@ -68,7 +91,12 @@ export function actorScope(
       );
   const appEntries = plan?.repos.filter((e) => e.source === 'app') ?? [];
   if (!plan || appEntries.length === 0)
-    return { forgeEnv: base, auth: (u, f) => gitAuthFor(base, u, f), actorFor: () => null };
+    return {
+      forgeEnv: base,
+      auth: (u, f) => gitAuthFor(base, u, f),
+      actorFor: () => null,
+      renew: async () => undefined,
+    };
 
   const byNormalized = (normalized: string): AppActor | null => {
     const e = postAsFor(plan, normalized);
@@ -97,6 +125,9 @@ export function actorScope(
   return {
     forgeEnv,
     actorFor,
+    renew: async (url, rejected) => {
+      await actorFor(url)?.renew?.(rejected);
+    },
     auth: async (url, forge) => {
       const actor = actorFor(url);
       if (actor) assertAppTransport(actor, url);

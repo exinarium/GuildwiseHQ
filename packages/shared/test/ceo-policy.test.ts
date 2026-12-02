@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   ACTION_CLASSES,
   agreementScores,
+  CEO_COUNTED_SUBJECT_KINDS,
+  CEO_LIMIT_FIELDS,
+  CeoLimitsSchema,
   CeoPolicySchema,
+  ceoLimitText,
   clonePolicy,
   DEFAULT_CEO_POLICY,
   deskMode,
@@ -253,5 +257,46 @@ describe('full power: what the Owner present changes, and what no mode changes',
     expect(evaluatePolicy(P, 'card.move', reserved).inline).toBeUndefined();
     expect(evaluatePolicy(P, 'card.move', { confidence: 0.1, origin: owner }).inline).toBe(true);
     expect(evaluatePolicy(P, 'card.move', { confidence: 0.1 }).inline).toBeUndefined();
+  });
+});
+
+describe('the per-subject daily limit', () => {
+  const parse = (v: unknown) => CeoLimitsSchema.safeParse({ maxActionsPerSubjectPerDay: v });
+  it('accepts 1, 3, 50 and 200 and keeps the default 3', () => {
+    for (const v of [1, 3, 50, 200]) expect(parse(v).success).toBe(true);
+    expect(CeoLimitsSchema.parse({}).maxActionsPerSubjectPerDay).toBe(3);
+  });
+  it('rejects 0, 201, NaN and a fraction with a message naming the field and the range', () => {
+    for (const v of [0, 201, Number.NaN, 2.5]) {
+      const r = parse(v);
+      expect(r.success).toBe(false);
+      if (!r.success) {
+        expect(r.error.issues[0]?.path).toEqual(['maxActionsPerSubjectPerDay']);
+        expect(r.error.issues[0]?.message).toContain('Actions per subject per day must be 1 to 200');
+      }
+    }
+  });
+  it('the hint names every subject kind that is counted', () => {
+    const words: Record<(typeof CEO_COUNTED_SUBJECT_KINDS)[number], string> = {
+      card: 'card',
+      agent: 'agent',
+      project: 'project',
+      desk: 'desk item',
+      backlog_item: 'backlog item',
+      role: 'role',
+      workstation: 'workstation',
+      order: 'standing order',
+      hr: 'HR recommendation',
+      shift: 'shift',
+      pull_request: 'pull request',
+    };
+    const hint = CEO_LIMIT_FIELDS.maxActionsPerSubjectPerDay.hint;
+    for (const k of CEO_COUNTED_SUBJECT_KINDS) expect(hint).toContain(words[k]);
+  });
+  it('limit text names the label, the value, the use and where to change it', () => {
+    const t = ceoLimitText('maxActionsPerHour', 5, { n: 5, window: 'in the last hour' });
+    expect(t).toContain('"Actions per hour" is 5');
+    expect(t).toContain('5 used in the last hour');
+    expect(t).toContain('CEO settings > Authority');
   });
 });

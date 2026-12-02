@@ -55,7 +55,7 @@ The video worker (`node dist/video-worker.mjs --loop`) has two halves, picked wi
 | `publish` | render rows, the missed-slot watch, destination rows, uploads and slot posts, re-checks, cleanup | `video_worker_publish` |
 | `all` (default) | both, as a single container always did | both |
 
-`GET /api/platform/video/status` reports `render` and `publish` (`{ running, lastSeen, version, outdated }` each, see "Worker
+`GET /api/platform/video/status` reports `render` and `publish` (`{ running, lastSeen, version, outdated, activity }` each, see "Worker
 version" below) and `serverVersion`; `worker` stays as the combined view (running only when both are).
 
 Use it when the machine that publishes cannot render (for example a VPS without AVX): run `AOM_VIDEO_ROLE=publish` there and render on a machine that can, with the remote render worker below. The renderer never needs the database.
@@ -85,6 +85,12 @@ node apps/server/dist/video-worker.mjs --remote
 **What it refuses.** The worker will not start with `DATABASE_URL` or `AOM_SECRET_KEY` set, with a plain http server address, or with `NODE_TLS_REJECT_UNAUTHORIZED=0`. It receives only the script to render and short-lived signed upload links; the server does every database write.
 
 **Version check.** The worker-version rules below apply to this worker as well.
+
+### Limits and heartbeat
+
+- The hosted worker container runs with `--cpus 4 --memory 4g` (`render-worker.sh`). These limits are documented here, not changed.
+- During the voice step Kokoro uses every CPU the container has. The worker does not cap its threads or lower the priority of its children: the voice step is about three quarters of a render and a cap would slow every render. The worker stays responsive because every render child process (Kokoro, ffmpeg) runs asynchronously, outside the worker's event loop. `AOM_VIDEO_ENCODE_THREADS` bounds libx264 only (memory, see above); NVENC ignores it.
+- The worker heartbeats every 60 s while it holds a render, and once right after the claim. The Video page shows "busy" and "Rendering <post title>" while beats arrive, and offline once the last beat is more than 3 minutes old (a worker that was killed mid-render is never shown as busy). A heartbeat sent more than 90 s late is logged as `render worker: heartbeat delayed <N>s (render <id>, step <step>)`.
 
 ### GPU (NVENC)
 

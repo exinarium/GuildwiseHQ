@@ -383,7 +383,6 @@ describe('S6/D9 at runner level, on this computer’s real Docker (skipped witho
       store.write({
         ...store.get(),
         setupDone: true,
-        allowDocker: true,
         docker: 'shared',
         dockerHost: `unix://${SOCK}`,
         ceiling: { docker: true, mountRoots: [], containerEgress: true },
@@ -1108,7 +1107,7 @@ describe('gate-fixes-1 F3 (B1): Docker for an approved DevOps job is decided onc
   ) {
     const dir = tmp('aom-qa-policy-');
     const store = new PolicyStore(dir);
-    // the gate's setup: Docker shared, the ceiling at its default (yes), the legacy local `allowDocker` key unset
+    // the gate's setup: Docker shared, the ceiling at its default (yes)
     store.write({
       ...store.get(),
       setupDone: true,
@@ -1293,7 +1292,7 @@ describe('gate-fixes-1 S1: test services follow the website switch and the ceili
     const off = await up(devopsMsg(uuidv7(), 'services', { access: access(false) }), '{}');
     expect(off).toMatchObject({ ok: false });
     expect(off.error).toContain('Docker is off for this workstation');
-    // the legacy `allowDocker` key is unset: the switch check passes, the next check (no bridge image here) answers
+    // the switch check passes, the next check (no bridge image here) answers
     const on = await up(devopsMsg(uuidv7(), 'services', { access: access(true) }), '{}');
     expect(on.error).toContain('no port bridge image');
     store.update((p) => ({ ...p, ceiling: { ...p.ceiling, docker: false } }));

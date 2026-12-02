@@ -11,6 +11,7 @@ import * as grants from '../policy/grants.ts';
 import { type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { localCommand } from '../policy/local-command.ts';
 import type { Policy } from '../policy/schema.ts';
+import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
   alwaysWritesTarget,
@@ -123,6 +124,7 @@ const HELD_WHAT: Record<string, string> = {
   'release.sign': 'Sign a release',
   'release.prepare': 'Prepare a release',
   'vault.delivery': 'Send files out of a vault',
+  'vault.trust': 'Change the list of trusted download keys',
   'recipe.write': 'Change a deployment recipe',
   'vault.configure': 'Set up a vault',
   'env.secret': 'Store a secret for an app',
@@ -250,6 +252,10 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
         folders: [...e.folders],
       })),
       writeFoldersCommand: cmd(ctx, 'devops write-folders list'),
+      // A12: the trust profile (never set by the server); the page shows the contents and the phrase to widen
+      trustProfile: profileOf(p),
+      trustProfileContents: standardContents(),
+      trustProfilePhrase: STANDARD_ACCEPT_PHRASE,
       devopsRequests: p.devopsRequests,
       devopsInstall: p.devopsInstall === true,
       // quiet-approvals rows 8 and 9; absent means never chosen here: they ask, and the page shows "New: fewer questions"
@@ -320,7 +326,6 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
           value: p.installNetworkConfig ? 'Used' : 'Ignored (safe)',
           command: cmd(ctx, 'policy'),
         },
-        { label: 'Containers for shifts', value: p.allowDocker ? 'Yes' : 'No', command: cmd(ctx, 'policy') },
         {
           label: 'The account the runner uses',
           value: p.runnerUser ? `${p.runnerUser.name} (${p.runnerUser.mode})` : st.runnerUser,
@@ -362,6 +367,14 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('devops.requests'), mode: z.enum(['ask', 'auto']) }).strict(),
   z.object({ action: z.literal('devops.install'), on: z.boolean() }).strict(),
   z.object({ action: z.literal('devops.toolInstall'), on: z.boolean() }).strict(),
+  // A12: strict is one click; standard needs the exact typed sentence (checked in `applyChange`)
+  z
+    .object({
+      action: z.literal('trust.profile'),
+      profile: z.enum(['strict', 'standard']),
+      accept: z.string().max(200).optional(),
+    })
+    .strict(),
   z.object({ action: z.literal('devops.hygiene'), mode: z.enum(['run', 'ask']) }).strict(),
   z
     .object({
@@ -526,6 +539,17 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => grants.devopsInstall(p, c.on),
           (p) => p.devopsInstall ?? null,
         );
+      case 'trust.profile': {
+        if (c.profile === 'standard' && c.accept !== STANDARD_ACCEPT_PHRASE) {
+          audit(dir, deps.log, { action: 'refused', target: 'trust.profile', device }, ctx.now);
+          return refuse(400, 'Type the sentence exactly to switch to Standard.');
+        }
+        return policyChange(
+          'trustProfile',
+          (p) => grants.trustProfile(p, c.profile),
+          (p) => p.trustProfile ?? null,
+        );
+      }
       case 'devops.toolInstall':
         return policyChange(
           'toolInstall',

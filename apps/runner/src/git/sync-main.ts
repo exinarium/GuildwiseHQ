@@ -28,12 +28,14 @@ import {
   MergeRepoError,
   mergeTrees,
   originTipIn,
+  type PushCredentials,
   pushFrom,
   revParseIn,
   withMergeRepo,
 } from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**
@@ -54,10 +56,14 @@ export interface SyncMainInput {
   /** The runner's integration directory (a throwaway worktree is made below it). */
   integrationDir: string;
   auth?: GitAuth;
+  /** Drops the app token the host refused for a push to `url` (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /** The project's "Commit as" setting; absent: the repository's or the workstation's git identity. */
   commitAs?: CommitAs | null;
   /** This repository's entry of the project's post-as plan: with an app it is the app or nothing (fail closed). */
   postAs?: BoundPostAs | null;
+  /** "Sign off commits (DCO)" is on for the repository: the merge commit carries the identity's `Signed-off-by`. */
+  signOff?: boolean;
 }
 
 export type SyncMainOutcome =
@@ -79,12 +85,10 @@ async function pushWorking(
   mr: MergeRepo,
   head: string,
   working: string,
-  auth?: GitAuth,
+  creds: PushCredentials,
 ): Promise<{ ok: true } | { ok: false; why: string; protectedBranch: boolean }> {
-  const url = (await git(mr.clone, ['remote', 'get-url', 'origin'])).stdout.trim();
-  const a = auth && url ? await auth(url) : { args: [], env: {} };
   // gate-fixes-2: by the sha the runner just made in the private merge repository
-  const push = await pushFrom(mr, head, `refs/heads/${working}`, a);
+  const push = await pushFrom(mr, head, `refs/heads/${working}`, creds);
   if (push.exitCode === 0) return { ok: true };
   const why = (push.stderr || push.stdout).trim();
   return { ok: false, why, protectedBranch: isProtectedBranchRejection(why) };
@@ -139,9 +143,14 @@ export async function syncMainIntoWorking(input: SyncMainInput): Promise<SyncMai
           tree: merged.tree,
           parents: [workSha, mainSha],
           message,
+          ...(input.signOff ? { signOff: true } : {}),
           env,
         });
-        const pushed = await pushWorking(mr, commit, working, input.auth);
+        const pushed = await pushWorking(mr, commit, working, {
+          ...(input.auth ? { auth: input.auth } : {}),
+          ...(input.renew ? { renew: input.renew } : {}),
+          plan: input.postAs ? { repos: [input.postAs] } : null,
+        });
         if (pushed.ok) {
           // a push from the clone moved its `origin/<working>`; the push here is made elsewhere, so fetch it
           if (fa) await git(repoPath, [...fa.args, 'fetch', '--', 'origin', working], { env: fa.env });
@@ -196,6 +205,8 @@ export async function mergeMainIntoCard(
     commitAs?: CommitAs | null;
     postAs?: BoundPostAs | null;
     auth?: GitAuth;
+    /** "Sign off commits (DCO)" is on for the repository. */
+    signOff?: boolean;
   },
 ): Promise<CardMergeOutcome | { error: string }> {
   let main = opts.mainBranch;
@@ -265,7 +276,13 @@ export async function mergeMainIntoCard(
     const tm = await mergeTrees(mr, head, mainSha);
     if (tm.kind === 'error') return { error: `git merge ${mainSha} failed: ${tm.message.slice(0, 300)}` };
     if (tm.kind === 'clean') {
-      const result = await commitMerge(mr, { tree: tm.tree, parents: [head, mainSha], message, env });
+      const result = await commitMerge(mr, {
+        tree: tm.tree,
+        parents: [head, mainSha],
+        message,
+        ...(opts.signOff ? { signOff: true } : {}),
+        env,
+      });
       const back = await bringBack(mr, result);
       if (back.exitCode !== 0)
         return {
@@ -289,7 +306,12 @@ export async function mergeMainIntoCard(
       return {
         error: `the latest main could not be brought in: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
       };
-    const again = await git(worktree, ['merge', '--no-ff', '-m', message, mainSha], { env });
+    // a conflict-free retry here makes a merge commit in the worktree: signed with the author of `env` when asked
+    const signed =
+      opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
+        ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
+        : message;
+    const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
     if (again.exitCode === 0)
       return {
         result: 'merged_into_card',

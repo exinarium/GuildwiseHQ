@@ -4,6 +4,17 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Security
+
+- `aom git fetch|push --repo <dir>` (DevOps) no longer runs in the temporary folder. A DevOps box can write its own agent tmp folder (`/tmp/aom-<hash>`), so a clone made there could carry `remote.origin.uploadpack`, `core.sshCommand` or a credential helper that started programs on the workstation outside the box. The broker now serves only clones in a repository folder or the runner's worktrees (by real path), refuses agent folders, reads origin from the clone's own config file (never `git remote get-url`, which follows `insteadOf`), refuses local-path origins, and refuses the local config keys that start a program.
+- The same broker could reach a git server on loopback or the local network from any clone, registered or not. It now serves such an origin only for a repository registered to a project (see Added).
+
+### Added
+
+- Something a workstation holds until its owner says yes now shows everywhere in the web app: one pinned Desk item per request (Deny; Approve with passkey for the two passkey kinds; Open approvals page), a number on the Workstations link and on the workstation's row, a "Waiting for approval on <workstation>" line on the card, one push notification (new category **Workstation approvals**, on by default) and a section in the daily report for requests older than an hour. The server keeps a record of each request, so an offline workstation's requests stay on the Desk, marked offline. Deny from the Desk is relayed to the runner (`approval.deny`, runner 1.10.2); the server still never approves anything. The old per-organization "Waiting on <workstation>" notice for held items is replaced by this item.
+- Runner trust profile (Standard / Strict) in the sealed local policy (`trustProfile`; absent means Strict, as in 1.10.x). Under Standard, checksum-verified tool downloads and a "Check again" whose extra folders are new folders inside the runner's code folder run without a local yes; dependency installs, deploys, recipe writes and writes outside the code folder still ask, and the hold says what is beyond the profile. The local ceiling still wins. Change it on Approvals on this computer (one click to Strict, a typed sentence to Standard); the server cannot change it. See docs/RUNNER.md, "Trust profile".
+- DevOps can fetch from and push to a self-hosted git server on this computer (loopback) or the local network through the runner (`aom git fetch|push --repo <dir>`), for repositories registered to a project. This is the broker promised in 1.10.1 (Changed). The box still has no loopback or LAN access, and the DevOps prompt lists these clones. The runner checks the clone's configuration, that no card session is writing in it, and that the origin host, port and path are the registered repository's; see docs/RUNNER.md, "The DevOps git broker". The server sends the registered repositories with the DevOps request; an older server means these origins are refused.
+
 ## [1.10.1] - 2026-11-30
 
 ### Security

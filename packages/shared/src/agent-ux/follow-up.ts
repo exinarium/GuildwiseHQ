@@ -41,6 +41,11 @@ export function followUpAction(s: FollowUpState, now: Date, days: number): Follo
   return s.nudgeCount >= FOLLOW_UP_MAX_NUDGES ? null : 'nudge';
 }
 
+/** Items that must stay in sight: a size exception lapses after 2 working days, so it is never snoozed. */
+export const SNOOZE_REFUSED_SUBKINDS = ['size_exception'] as const;
+export const canSnoozeSubkind = (subkind: string | null | undefined): boolean =>
+  !(SNOOZE_REFUSED_SUBKINDS as readonly string[]).includes(subkind ?? '');
+
 export function clampFollowUpDays(n: number): number {
   return Math.min(FOLLOW_UP_MAX_DAYS, Math.max(FOLLOW_UP_OFF, Math.trunc(n)));
 }

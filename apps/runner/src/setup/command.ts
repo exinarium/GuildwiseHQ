@@ -65,6 +65,10 @@ export function registerSetupCommand(program: Command): void {
       '--accept-shared-daemon',
       'let the runner use a rootless Docker daemon of another user (it can control every container on it)',
     )
+    .option(
+      '--accept-docker-change',
+      'a re-run only: accept changing the Docker mode this computer already has to rootless or none',
+    )
     .option('--deploy <mode>', 'ask|off')
     .option('--deploy-pin-commit', 'bind approved redeploys to the commit')
     .option(

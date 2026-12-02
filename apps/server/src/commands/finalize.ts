@@ -13,6 +13,7 @@ import {
   guardsInternalRef,
   isLeanTeamWorkflow,
   isSafeGitRef,
+  ownerApprovalSwitchesOf,
   replaceInternalRef,
   type StoredCompletionAction,
   streamId,
@@ -42,15 +43,20 @@ import { spawnCardEvent } from './spawn.ts';
 export const isLargeMerge = (card: Row, action: StoredCompletionAction): boolean =>
   action === 'merge' && card.risk_tier === 'large';
 
-/** A merge of a change the reviewer rated high risk (backlog #70): always waits for the manager. */
+/**
+ * A merge of a change the reviewer rated high risk (backlog #70): waits for the manager unless the owner turned off
+ * owner approval for high-risk cards.
+ */
 export const isHighRiskMerge = (card: Row, action: StoredCompletionAction): boolean =>
   action === 'merge' && isHighRisk(card);
 
-export type MergeGate = 'none' | 'approval' | 'waived';
+export type MergeGate = 'none' | 'approval' | 'waived' | 'waived_high_risk';
 
 /**
  * Does finalizing `card` with `action` wait for the manager's desk approval? `waived`: it is a large merge but the
  * project's "merge large changes without my approval" setting (owner only, default off) skips the approval.
+ * `waived_high_risk`: a high-risk merge the project's owner approval for high-risk cards (owner only, default on) lets
+ * through; the full review already ran.
  */
 export async function mergeGate(
   db: Queryable,
@@ -58,19 +64,35 @@ export async function mergeGate(
   action: StoredCompletionAction,
 ): Promise<MergeGate> {
   // S-B1: an agent that built this card is set to ask before its work lands (merge, branch push or pull request): always the
-  // manager's approval, whatever the size, and the project's waiver does not apply. This gate is checked first: the lean team's
+  // manager's approval, whatever the size, and the project's switches do not apply. This gate is checked first: the lean team's
   // owner approval step below does not stand in for it (the gate applies whatever the workflow).
   if (await builderGatedForLanding(db, card)) return 'approval';
   // lean team: the owner approved (or the policy waived it) at the approval step after the review, bound to the reviewed
   // commit; the merge does not ask again (the lapse check below guards the commit).
   if (await hasOwnerApprovalStep(db, card)) return 'none';
-  if (isHighRiskMerge(card, action)) return 'approval'; // the project's waiver does not apply to a high risk
-  if (!isLargeMerge(card, action)) return 'none';
-  const p = await one(db, 'SELECT merge_large_without_approval AS waived FROM projects WHERE id=$1', [
-    card.project_id,
-  ]);
-  return p?.waived ? 'waived' : 'approval';
+  const high = isHighRiskMerge(card, action);
+  const large = isLargeMerge(card, action);
+  if (!high && !large) return 'none';
+  const p = await one(
+    db,
+    'SELECT merge_large_without_approval, owner_approval_high_risk FROM projects WHERE id=$1',
+    [card.project_id],
+  );
+  const sw = ownerApprovalSwitchesOf(p ?? {});
+  if (high && sw.highRisk) return 'approval';
+  if (large && sw.large) return 'approval';
+  return high ? 'waived_high_risk' : 'waived';
 }
+
+/** Which project switch a gate's waiver comes from (null: no waiver). */
+export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | null =>
+  g === 'waived' ? 'large' : g === 'waived_high_risk' ? 'high_risk' : null;
+
+/** The thread text of a merge that skipped the desk approval. */
+export const waiverText = (w: 'large' | 'high_risk'): string =>
+  w === 'high_risk'
+    ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
+    : 'merged without manager approval (project setting)';
 
 /** Is an agent that worked on the card (built or last touched it) gated on the `merge_push` class? */
 export async function builderGatedForLanding(db: Queryable, card: Row): Promise<boolean> {
@@ -310,6 +332,7 @@ export async function requestFinalize(
         scope,
       });
     const gate = await mergeGate(tx, card, action);
+    const waiver = gateWaiver(gate);
     if (gate === 'approval') {
       const approval = mergeApprovalEvents(card, action, {
         requestedBy: user.id,
@@ -331,7 +354,7 @@ export async function requestFinalize(
             cardId: card.id,
             action,
             requestedBy: user.id,
-            ...(gate === 'waived' ? { withoutApproval: true } : {}),
+            ...(waiver ? { withoutApproval: true, waiver } : {}),
           },
         },
         actor: userActor(user.id),
@@ -341,7 +364,7 @@ export async function requestFinalize(
         card,
         { kind: 'system' },
         'system',
-        `Finalize (${action}) requested by ${user.displayName}${gate === 'waived' ? ': merged without manager approval (project setting)' : ''}.`,
+        `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
       ),
     );
     workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);

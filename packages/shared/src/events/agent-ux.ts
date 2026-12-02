@@ -53,9 +53,11 @@ export const agentUxEvents = [
       nudgeNumber: z.number().int().min(1),
     }),
   ),
-  /** Somebody snoozed the chase of one item until `until`. */
+  /** `by` hid one item from their own Desk (list and counts) and its reminders until `until`. Others still see it. */
   defineEvent(
     'DeskItemSnoozed',
     z.object({ deskItemId: Id, orgId: Id, projectId: Id.optional(), until: IsoDate, by: Id }),
   ),
+  /** `by` ended their own snooze of one item: it is back on their Desk. */
+  defineEvent('DeskItemUnsnoozed', z.object({ deskItemId: Id, orgId: Id, projectId: Id.optional(), by: Id })),
 ] as const;

@@ -9,6 +9,7 @@ import { git } from './git.ts';
 import { type BoundPostAs, commitEnv, identityErrorWire, requireCommitIdentity } from './identity.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff } from './sign-off.ts';
 
 /**
  * A release prep task shift (GWP-92 5.4): a detached worktree from the run's work ref, a check at the end that the agent
@@ -73,6 +74,8 @@ export async function finishPrepTask(
   commitAs: CommitAs | null | undefined,
   /** The repository's entry of the post-as plan: with an app, the commit is the app's or none (fail closed). */
   postAs?: BoundPostAs | null,
+  /** "Sign off commits (DCO)" is on for the repository: the commit carries the identity's `Signed-off-by`. */
+  signOff = false,
 ): Promise<PrepTaskFinish> {
   const files = await changedFiles(wt);
   const outside = filesOutsideWritable(files, rp.writable);
@@ -97,7 +100,8 @@ export async function finishPrepTask(
     if (add.exitCode !== 0)
       return { ok: false, reason: `git add failed: ${(add.stderr || add.stdout).trim()}` };
     const label = rp.task.kind === 'new_video' ? `the ${rp.task.slug} video script` : rp.task.kind;
-    const commit = await git(wt.path, ['commit', '-m', `docs(release): ${label}`], {
+    const subject = `docs(release): ${label}`;
+    const commit = await git(wt.path, ['commit', '-m', signOff ? addSignOff(subject, identity) : subject], {
       env: commitEnv(identity),
     });
     if (commit.exitCode !== 0)

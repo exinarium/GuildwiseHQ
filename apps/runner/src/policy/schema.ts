@@ -187,8 +187,6 @@ export const PolicySchema = z
      * "Install packages and tools" switch to it. Absent: never chosen here (the website's switch stays as it is).
      */
     devopsInstall: z.boolean().optional(),
-    /** Containers for shifts (local only; privileged containers and host mounts are refused anyway) (R18-L). */
-    allowDocker: z.boolean().default(false),
     /** CEO owner turns with full power start only from this machine (R18-S). */
     ceo: z.object({ fullPower: z.boolean().default(false) }).default({ fullPower: false }),
     /** Typed local confirmation that a root-equivalent runner may start (with the warning) [R21]. */
@@ -216,6 +214,12 @@ export const PolicySchema = z
      * `devopsInstall`, which mirrors the website's "Install packages and tools" switch.
      */
     toolInstall: z.boolean().optional(),
+    /**
+     * A12: the trust profile chosen on this computer (Approvals on this computer). `standard`: the routine DevOps actions
+     * listed in `policy/trust-profile.ts` run without a local yes; `strict`: everything asks, as in 1.10.x. Absent:
+     * strict. Never taken from the server.
+     */
+    trustProfile: z.enum(['strict', 'standard']).optional(),
     /**
      * quiet-approvals [B4]: the daily repository tidy-up runs as a fixed routine (`run`: no AI session, only branches
      * this computer pushed) or waits for a local yes (`ask`). Absent: ask.

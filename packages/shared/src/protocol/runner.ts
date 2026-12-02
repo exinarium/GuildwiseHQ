@@ -183,6 +183,7 @@ import {
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
+  ApprovalDenyPayloadSchema,
   ApprovalPasskeyPayloadSchema,
   ApprovalsHeldPayloadSchema,
   HelloLocalSchema,
@@ -283,8 +284,28 @@ export const RepoReportSchema = z.object({
   identity: RepoIdentityFactSchema.nullable().optional(),
   /** Whether this workstation holds a comment-only reviewer token for the repository (never the token). Additive. */
   reviewerToken: ReviewerTokenFactSchema.optional(),
+  /** The clone asks for a DCO sign-off (for example a DCO workflow); only the hint in project settings uses it. Additive. */
+  signOffRequired: z
+    .object({ reason: z.string().max(200) })
+    .nullable()
+    .optional(),
 });
 export type RepoReport = z.infer<typeof RepoReportSchema>;
+
+/** Max length of a broken clone's git error on the wire (the runner trims to this; longer is cut, never refused). */
+export const BROKEN_REPO_ERROR_MAX = 300;
+
+/**
+ * A clone under the repoRoots where git fails (for example an empty `.git/commondir`): never a holder of the repository.
+ * `remoteUrlNormalized` is read from `.git/config` without git (null: unreadable or no origin). `error` is git's first
+ * line, trimmed, with the clone's own path removed and credentials redacted.
+ */
+export const BrokenRepoReportSchema = z.object({
+  remoteUrlNormalized: z.string().max(500).nullable(),
+  localPath: z.string().max(1000),
+  error: z.string().max(BROKEN_REPO_ERROR_MAX),
+});
+export type BrokenRepoReport = z.infer<typeof BrokenRepoReportSchema>;
 
 /**
  * A repository found on the workstation under a repoRoot, for the "reference repositories" picker: any clone, with or
@@ -1371,6 +1392,8 @@ export const UNLIMITED_SHIFTS = 100_000;
 export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
+export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
  * Announced by a runner that reports the shift limit it enforces (`heartbeat.load.maxShifts` and `limitSource`),
  * ignores the retired `pairings.json` `maxConcurrentShifts` and sends `capacity` with a `busy` rejection.
@@ -1540,6 +1563,8 @@ export const RunnerCommandNameSchema = z.enum([
   'passkey.offer',
   'passkey.withdraw',
   'approval.passkey',
+  // A24: refuse a held item from the web (never approves)
+  'approval.deny',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1677,6 +1702,8 @@ export const CommandPayloadSchemas = {
   'passkey.offer': PasskeyOfferPayloadSchema,
   'passkey.withdraw': PasskeyWithdrawPayloadSchema,
   'approval.passkey': ApprovalPasskeyPayloadSchema,
+  /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
+  'approval.deny': ApprovalDenyPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */
@@ -1763,6 +1790,8 @@ export const HelloSchema = msg('hello', {
   hostname: z.string(),
   runtimes: z.array(RuntimeInfoSchema),
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   /** Every repository under the repoRoots (with or without a remote), for the reference repositories picker. Absent from older runners. */
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
   vaults: z.array(z.object({ vaultId: z.string(), localPath: z.string(), clean: z.boolean() })).default([]),
@@ -1774,6 +1803,8 @@ export const HelloSchema = msg('hello', {
       startedAt: z.iso.datetime(),
     }),
   ),
+  /** DevOps shift starts held for a local yes; the server keeps them open across a reconnect. Absent from older runners. */
+  heldShifts: z.array(z.uuid()).max(200).optional(),
   /** Chats (CEO owner and order turns among them) the runner is running right now: the server fails the turns it holds as running but are not listed. Absent from older runners. */
   activeChats: z.array(z.string()).optional(),
   outboxPending: z.number().int().nonnegative(),
@@ -1931,6 +1962,8 @@ export const RunnerUpdateReportSchema = msg('runner.update', {
 });
 export const ReposReportSchema = msg('repos.report', {
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
 });
 export const ShiftAcceptedSchema = msg('shift.accepted', { shiftId: z.uuid() });

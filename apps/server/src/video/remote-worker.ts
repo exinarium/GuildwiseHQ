@@ -11,7 +11,7 @@ import {
   RenderJobInputSchema,
   WORKER_VERSION_HEADER,
 } from '@aom/shared';
-import type { EncoderChoice, RenderEncoderUsed } from '@aom/video';
+import type { EncoderChoice, RenderEncoderUsed, RenderStep } from '@aom/video';
 import { appVersion } from '../app-version.ts';
 import { parseEncodeThreads } from '../config.ts';
 import { type PushDeps, pushArtifacts, sha256File } from './push-client.ts';
@@ -117,6 +117,8 @@ export type RemoteRenderFn = (
     renderLabel?: string;
     gpu: { bin: string } | null;
     onGpuFailure: (reason: string) => void;
+    /** Called at the start of each render step. */
+    onStep?: (step: RenderStep) => void;
   },
 ) => Promise<RemoteRenderResult>;
 
@@ -130,6 +132,8 @@ export interface RemoteWorkerDeps {
   push?: PushDeps;
   /** Heartbeat interval (tests shorten it). */
   heartbeatMs?: number;
+  /** The clock (tests fake it). */
+  now?: () => number;
 }
 
 const defaultRender: RemoteRenderFn = async (script, opts) => {
@@ -141,6 +145,7 @@ const defaultRender: RemoteRenderFn = async (script, opts) => {
     renderLabel: opts.renderLabel,
     gpu: opts.gpu,
     onGpuFailure: opts.onGpuFailure,
+    ...(opts.onStep ? { onStep: opts.onStep } : {}),
   });
   return {
     artifacts: { ...r.artifacts },
@@ -297,7 +302,22 @@ export class RemoteWorker {
   private async runJob(job: RenderClaimResponse): Promise<TickOutcome> {
     const outDir = join(this.cfg.videoDir, job.renderId);
     let lost = false;
+    const intervalMs = this.deps.heartbeatMs ?? RENDER_HEARTBEAT_MS;
+    const now = this.deps.now ?? Date.now;
+    let step: RenderStep | 'input' | 'upload' | 'complete' = 'input';
+    let lastBeat = now();
+    let inFlight = false;
     const heartbeat = async () => {
+      const t = now();
+      const gap = t - lastBeat;
+      lastBeat = t;
+      // the renderer never blocks the event loop; a late beat means something did
+      if (gap > intervalMs * 1.5)
+        this.log(
+          `render worker: heartbeat delayed ${Math.round(gap / 1000)}s (render ${job.renderId}, step ${step})`,
+        );
+      if (inFlight) return; // a slow request is not doubled
+      inFlight = true;
       try {
         await this.call('POST', `/api/render/jobs/${job.renderId}/heartbeat`, {
           attempt: job.attempt,
@@ -306,12 +326,16 @@ export class RemoteWorker {
       } catch (err) {
         if (err instanceof HttpFailure && err.status === 409) lost = true;
         this.log(`render worker: heartbeat: ${(err as Error).message}`);
+      } finally {
+        inFlight = false;
       }
     };
-    const beat = setInterval(() => void heartbeat(), this.deps.heartbeatMs ?? RENDER_HEARTBEAT_MS);
+    const beat = setInterval(() => void heartbeat(), intervalMs);
     try {
       this.log(`render worker: claimed render ${job.renderId} (attempt ${job.attempt})`);
       const input: RenderJobInput = RenderJobInputSchema.parse((await this.call('GET', job.inputUrl)).json);
+      // one beat right away: the status turns to "rendering" now, not after the first interval
+      await heartbeat();
       await rm(outDir, { recursive: true, force: true });
       await mkdir(outDir, { recursive: true });
       const out = await (this.deps.render ?? defaultRender)(input.script, {
@@ -319,6 +343,9 @@ export class RemoteWorker {
         log: (l) => this.log(`video render: ${l}`),
         ...(this.cfg.encodeThreads ? { encodeThreads: this.cfg.encodeThreads } : {}),
         renderLabel: input.options.label,
+        onStep: (s) => {
+          step = s;
+        },
         gpu: this.encoder.encoder === 'nvenc' && this.encoder.bin ? { bin: this.encoder.bin } : null,
         // a GPU problem never fails a render: the renderer retried on the CPU; the worker stays on the CPU until restart
         onGpuFailure: (reason) => {
@@ -335,6 +362,7 @@ export class RemoteWorker {
       const files = Object.values(out.artifacts).filter(
         (f): f is string => !!f && !!job.uploadUrls[basename(f)],
       );
+      step = 'upload';
       await pushArtifacts(
         {
           token: this.cfg.token,
@@ -347,6 +375,7 @@ export class RemoteWorker {
       const artifacts: Record<string, { sha256: string; size: number }> = {};
       for (const f of files)
         artifacts[basename(f)] = { sha256: await sha256File(f), size: (await stat(f)).size };
+      step = 'complete';
       const done = await this.call('POST', `/api/render/jobs/${job.renderId}/complete`, {
         attempt: job.attempt,
         bytes: out.bytes,

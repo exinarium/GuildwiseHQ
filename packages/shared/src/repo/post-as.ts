@@ -8,6 +8,7 @@ import {
 } from '../apps/index.ts';
 import { type ForgeKind, ForgeKindSchema } from '../forge/index.ts';
 import type { CommitAs } from './commit-identity.ts';
+import { signOffInPlan } from './sign-off.ts';
 
 /**
  * "Post as" app selection: a project ticks which organization app integration (a GitHub App first) its shifts act as.
@@ -80,7 +81,14 @@ export const PostAsRepoSchema = z.object({
 export type PostAsRepo = z.infer<typeof PostAsRepoSchema>;
 
 /** Sent next to `commitAs` on every payload; absent when the project has no app selected. */
-export const PostAsPlanSchema = z.object({ repos: z.array(PostAsRepoSchema).max(200) });
+export const PostAsPlanSchema = z.object({
+  repos: z.array(PostAsRepoSchema).max(200),
+  /**
+   * Normalized remote URLs whose commits carry a Signed-off-by (the "Sign off commits" setting in effect is on);
+   * absent = none. The plan carries it because it already travels on every payload that commits.
+   */
+  signOff: z.array(z.string().min(1).max(500)).max(200).optional(),
+});
 export type PostAsPlan = z.infer<typeof PostAsPlanSchema>;
 
 /** Prefix of a shift rejection / command error when a selected app cannot be used. */
@@ -129,6 +137,14 @@ export function postAsFor(
 ): PostAsRepo | null {
   if (!plan || !remoteUrlNormalized) return null;
   return plan.repos.find((r) => r.remoteUrlNormalized === remoteUrlNormalized) ?? null;
+}
+
+/** Whether the repository with this normalized remote URL signs its commits off (the setting in effect). */
+export function signOffFor(
+  plan: PostAsPlan | null | undefined,
+  remoteUrlNormalized: string | null | undefined,
+): boolean {
+  return signOffInPlan(plan?.signOff, remoteUrlNormalized);
 }
 
 // ------------------------------------------------------------------------------------------- app.access_check
