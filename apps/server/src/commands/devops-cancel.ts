@@ -14,7 +14,7 @@ import { conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { cardMessage, orgScope, runnerActor, SYSTEM_ACTOR, userActor } from './common.ts';
-import { getDevOpsRequest, retryBlockedReason, threadMessage } from './devops.ts';
+import { getDevOpsRequest, retryBlockedReason, switchItemOnLeave, threadMessage } from './devops.ts';
 import { deliver } from './workstation-setup.ts';
 
 export interface CancelBy {
@@ -140,15 +140,21 @@ export async function cancelDevopsRequestIn(
     }
   }
   // Desk items about the request: its approval item and the held-item notice(s).
+  // A shared switch item (A12.3) stays open while other requests still wait on it; it is handed to the next request
+  // when this one was its primary.
   const deskIds = new Set<string>();
+  const keepOpen = new Set<string>();
   const ap = r.approval as { deskItemId?: string } | null;
-  if (ap?.deskItemId) deskIds.add(ap.deskItemId);
+  if (ap?.deskItemId) {
+    if ((await switchItemOnLeave(ctx, tx, ap.deskItemId, r.id)) === 'keep') keepOpen.add(ap.deskItemId);
+    else deskIds.add(ap.deskItemId);
+  }
   for (const d of await rows(
     tx,
     `SELECT id FROM desk_items WHERE status='open' AND data->>'devopsRequestId' = $1`,
     [r.id],
   ))
-    deskIds.add(d.id as string);
+    if (!keepOpen.has(d.id as string)) deskIds.add(d.id as string);
   for (const id of deskIds) {
     const item = await one(
       tx,

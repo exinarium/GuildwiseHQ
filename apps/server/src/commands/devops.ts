@@ -910,6 +910,7 @@ export async function handOverSwitchItem(
       return {
         ...rest,
         requestId: next.id,
+        devopsRequestId: next.id,
         allowOnce: onceOffered,
         allowAlways: sw !== 'allowedPaths' || !!alwaysPath,
         ...(alwaysPath ? { alwaysPath } : {}),
@@ -935,6 +936,27 @@ export async function handOverSwitchItem(
     });
   await ctx.store.append(events, { tx });
   return newId;
+}
+
+/**
+ * What becomes of a Desk item when `requestId` leaves it without an answer: 'close' for an item of its own, for a shared
+ * switch item nobody else waits on, or for a shared item it was the primary of (handed to the next request first);
+ * 'keep' when other requests still wait on a shared item it is only attached to.
+ */
+export async function switchItemOnLeave(
+  ctx: Ctx,
+  tx: Tx,
+  deskItemId: string,
+  requestId: string,
+): Promise<'close' | 'keep'> {
+  const item = await one(tx, `SELECT data FROM desk_items WHERE id=$1 AND status='open'`, [deskItemId]);
+  const data = item?.data as { devopsSwitch?: string; requestId?: string } | null | undefined;
+  if (!data?.devopsSwitch) return 'close';
+  const others = await requestsOnItem(tx, deskItemId, requestId);
+  if (!others.length) return 'close';
+  if (data.requestId !== requestId) return 'keep';
+  await handOverSwitchItem(ctx, tx, deskItemId, requestId);
+  return 'close';
 }
 
 /**

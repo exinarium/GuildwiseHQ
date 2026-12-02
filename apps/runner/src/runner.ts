@@ -673,6 +673,8 @@ export class Runner {
    * later (the server sends `shift.start` after it commits) is refused; a retry (a higher attempt) goes through.
    */
   private cancelledRequests = new Map<string, { attempt: number; by: string }>();
+  /** GWP-32: the highest attempt of each DevOps request that reached this runner (a late cancel of an older one is ignored). */
+  private startedAttempts = new Map<string, number>();
   /**
    * e2e-found-fixes B1 (b): every DevOps request id this runner saw in a shift start, on any route (memory, capped at
    * 5000). A request seen before never runs an exact job approved under another request outside the box.
@@ -3665,6 +3667,11 @@ export class Runner {
   ): boolean {
     const attempt = msg.devops?.attempt ?? 1;
     const cancelled = this.cancelledRequests.get(requestId);
+    if (attempt > (this.startedAttempts.get(requestId) ?? 0)) {
+      this.startedAttempts.set(requestId, attempt);
+      while (this.startedAttempts.size > 1000)
+        this.startedAttempts.delete(this.startedAttempts.keys().next().value as string);
+    }
     if (cancelled && attempt <= cancelled.attempt) {
       this.supervisor.refuseStart(msg.shiftId, `cancelled by ${cancelled.by}`);
       return true;
@@ -3681,12 +3688,21 @@ export class Runner {
 
   /**
    * GWP-32 `devops.cancel`: the request was cancelled in the web app. Drops its held item, forgets a remembered yes,
-   * stops a shift that is running for it and refuses a later start of the same attempt. Idempotent.
+   * stops a shift that is running for it and refuses a later start of the same attempt. Idempotent; a cancel of an
+   * attempt older than one already started here is ignored.
    */
   private cancelDevopsRequest(p: { requestId: string; attempt: number; by: string; shiftId?: string }): {
     dropped: number;
     stopped: boolean;
   } {
+    // a late cancel of an older attempt never touches a retry that already reached this runner
+    const started = this.startedAttempts.get(p.requestId);
+    if (started !== undefined && started > p.attempt) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)}: ignoring the cancel of attempt ${p.attempt} (attempt ${started} runs)`,
+      );
+      return { dropped: 0, stopped: false };
+    }
     const prev = this.cancelledRequests.get(p.requestId);
     if (!prev || prev.attempt < p.attempt) {
       this.cancelledRequests.set(p.requestId, { attempt: p.attempt, by: p.by });

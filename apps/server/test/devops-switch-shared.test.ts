@@ -237,6 +237,52 @@ describe('a request that leaves a shared item without an answer', () => {
   });
 });
 
+describe('cancelling a request that waits on a shared item', () => {
+  const cancel = (id: string) => post(`/api/devops/requests/${id}/cancel`, { source: 'desk' });
+
+  it('cancelling an attached request keeps the item open for the primary, which can still be answered', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    await cancel(b);
+    expect(await statusOf(b)).toBe('cancelled');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toBe(item);
+    expect(items[0]!.data).toMatchObject({ requestId: a, devopsRequestId: a });
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'once' });
+    expect(await statusOf(a)).toBe('queued');
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+
+  it('cancelling the primary hands the item to the next request, which can still be answered', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const oldItem = (await approvalOf(a)).deskItemId as string;
+    await cancel(a);
+    expect(await statusOf(a)).toBe('cancelled');
+    expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [oldItem]))[0]!.status).not.toBe('open');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({
+      requestId: b,
+      devopsRequestId: b,
+      exactCommand: 'git clone y /srv/app/b',
+    });
+    expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
+    expect(await statusOf(b)).toBe('needs_approval');
+    await post(`/api/devops/requests/${b}/resolve`, { resolution: 'approved', scope: 'once' });
+    expect(await statusOf(b)).toBe('queued');
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+
+  it('cancelling the only request on an item closes it', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    await cancel(a);
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+});
+
 describe('an environment question answered while requests wait on a shared item', () => {
   it('withdrawing one request leaves the item open for the other', async () => {
     const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
