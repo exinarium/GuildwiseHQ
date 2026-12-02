@@ -82,6 +82,16 @@ describe('an empty repository is told, not tried', () => {
     expect(again).toMatchObject({ ok: false, error: expect.stringContaining('not empty any more') });
   });
 
+  it('makeInitialCommit: with the sign-off setting on the message has exactly one trailer of the author identity', async () => {
+    const r = emptyRepo();
+    const id = { name: 'Owner', email: 'owner@example.com' };
+    const made = await makeInitialCommit({ repo: r.clone, branch: 'main', identity: id, signOff: true });
+    expect(made).toMatchObject({ ok: true });
+    expect(sh(r.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', 'main'])).toBe(
+      'Owner <owner@example.com>\nInitial commit\n\nSigned-off-by: Owner <owner@example.com>',
+    );
+  });
+
   it('refuses when someone pushed to origin meanwhile (the clone still looks empty)', async () => {
     const r = emptyRepo();
     const other = join(tmp(), 'other');
