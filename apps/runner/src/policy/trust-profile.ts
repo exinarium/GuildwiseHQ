@@ -77,4 +77,23 @@ export function beyondKind(p: Pick<Policy, 'trustProfile'>, kind: string): strin
   }
 }
 
+/**
+ * A12.4: the repositories of an env.ensure whose dependency installs run without a local yes: Standard, setup done, and
+ * the repository listed in `dependencyInstallRepos` (accepted at setup). Strict or setup pending: none.
+ */
+export function depsAllowedFor(
+  p: Pick<Policy, 'trustProfile' | 'setupDone' | 'dependencyInstallRepos'>,
+  repos: readonly { remoteUrlNormalized: string }[],
+): string[] {
+  if (profileOf(p) !== 'standard' || p.setupDone !== true) return [];
+  const ids = repos.map((r) => r.remoteUrlNormalized);
+  if (STANDARD_ALLOWS.dependencyInstalls) return ids;
+  const allowed = p.dependencyInstallRepos ?? {};
+  return ids.filter((id) => allowed[id] === true);
+}
+
+/** Beyond line for a repository whose dependency install still asks under Standard. */
+export const depsBeyond = (name: string): string =>
+  `install the dependencies of ${name}: this repository was added after the Standard profile was accepted, so its installs still ask`;
+
 export const SETUP_BEYOND = 'setup is not finished on this computer: the profile applies only after setup';

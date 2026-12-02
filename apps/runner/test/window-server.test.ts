@@ -549,6 +549,41 @@ describe('what the page may change [S1]', () => {
       expect((await change(e.port, token, body)).status).toBe(403);
   });
 
+  it('dependency install repositories: listed under Standard, removed one click at a time, dropped by Strict (A12.4)', async () => {
+    const { e, token } = await signedIn();
+    e.policy.update((p) => ({
+      ...p,
+      trustProfile: 'standard',
+      dependencyInstallRepos: { 'github.com/acme/api': true, 'github.com/acme/website': true },
+    }));
+    const repos = async () =>
+      ((await authed(e.port, token, '/api/state')).json().allows as { dependencyInstallRepos: string[] })
+        .dependencyInstallRepos;
+    expect(await repos()).toEqual(['github.com/acme/api', 'github.com/acme/website']);
+    const r = await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'github.com/acme/api' });
+    expect(r.status).toBe(200);
+    expect(e.policy.get().dependencyInstallRepos).toEqual({ 'github.com/acme/website': true });
+    expect(new PolicyStore(e.dir).read().error).toBeNull();
+    expect(readAudit(e.dir).find((l) => l.action === 'trust.depsRepo.remove')).toMatchObject({
+      target: 'dependencyInstallRepos',
+      before: ['github.com/acme/api', 'github.com/acme/website'],
+      after: ['github.com/acme/website'],
+    });
+    // an extra field or an add is not on the page's list
+    expect(
+      (await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'x', extra: 1 })).status,
+    ).toBe(403);
+    expect((await change(e.port, token, { action: 'trust.depsRepo.add', repo: 'x' })).status).toBe(403);
+    // removing the last one deletes the field
+    await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'github.com/acme/website' });
+    expect('dependencyInstallRepos' in e.policy.get()).toBe(false);
+    // narrowing to Strict drops a list
+    e.policy.update((p) => ({ ...p, dependencyInstallRepos: { 'github.com/acme/api': true } }));
+    expect((await change(e.port, token, { action: 'trust.profile', profile: 'strict' })).status).toBe(200);
+    expect('dependencyInstallRepos' in e.policy.get()).toBe(false);
+    expect(await repos()).toEqual([]);
+  });
+
   it('a stale grant (an old agent id) shows as such, and "Use the current helper" replaces it (UAT 1.10.0 finding 2)', async () => {
     const { e, token } = await signedIn();
     const OLD_AGENT = '45236b3a-0000-7000-8000-000000000000';

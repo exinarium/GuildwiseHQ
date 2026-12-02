@@ -1,6 +1,7 @@
 import { applyEdit, type Choices, editableKeys } from './choices.ts';
 import type { DockerMode } from './options.ts';
 import type { Prompter } from './prompt.ts';
+import { editTrustProfile } from './trust.ts';
 
 /**
  * Renders the installer's one screen (DESIGN "Installer screen", exact text) and reads the edits. Names from the server
@@ -29,6 +30,15 @@ export function renderScreen(c: Choices): string[] {
     'The safe choice is already filled in. You can change it later in Approvals on this computer.',
     '',
   ];
+  // A12.4 item 0: the trust profile (changed only by the typed sentence or narrowed to Strict)
+  out.push(
+    row(
+      ' ',
+      '0',
+      'How much DevOps may do without asking',
+      c.trustProfile === 'standard' ? 'Standard' : 'Strict (asks for everything)',
+    ),
+  );
   if (c.orgs.length > 0) {
     out.push(' 1  DevOps helpers that may work outside the safety box here');
     for (const o of c.orgs) {
@@ -69,7 +79,7 @@ export function renderScreen(c: Choices): string[] {
       ' ',
       '8',
       "DevOps may download the tools projects need (checksum-checked, into the runner's own folder)",
-      c.toolInstall ? 'Yes' : 'No',
+      c.trustProfile === 'standard' ? 'included in Standard' : c.toolInstall ? 'Yes' : 'No',
     ),
   );
   out.push(
@@ -221,8 +231,12 @@ export async function runScreen(start: Choices, p: Prompter, say: (l: string) =>
     for (const l of renderScreen(c)) say(l);
     const a = (await p.text(SCREEN_PROMPT)).trim().toLowerCase();
     if (a === '') return c;
+    if (a === '0') {
+      c = await editTrustProfile(c, p, say);
+      continue;
+    }
     if (!editableKeys(c).includes(a) && !c.orgs.some((o) => o.key === a)) {
-      say(`There is no item ${a} to change. Type one of: ${editableKeys(c).join(', ')}.`);
+      say(`There is no item ${a} to change. Type one of: 0, ${editableKeys(c).join(', ')}.`);
       continue;
     }
     c = await editItem(c, a, p, say);

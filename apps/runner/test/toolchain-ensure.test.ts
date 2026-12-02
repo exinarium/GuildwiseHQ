@@ -589,6 +589,67 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
     expect(r.deferred).toBeUndefined();
   });
 
+  describe('A12.4: dependency installs of the repositories accepted at setup', () => {
+    const twoRepos = () => {
+      const a = setup({ 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' }, { dependencies: true });
+      const webDir = fixture({ 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' });
+      a.deps.findRepo = async (remote: string) => ({
+        localPath: remote === 'github.com/acme/web' ? webDir : a.repoDir,
+      });
+      answerAll(a.m, ownNode('v22.1.0'));
+      a.m.answers.set('pnpm --version', ok('9.12.0'));
+      a.m.answers.set('pnpm install', ok('Done in 3s'));
+      const payload = a.payload(access());
+      payload.repos.push({ repoId: REPO_B, name: 'web', remoteUrlNormalized: 'github.com/acme/web' });
+      return { ...a, payload, webDir };
+    };
+
+    it('runs the allowed repository, defers the other and names its repository', async () => {
+      const { m, deps, payload, repoDir } = twoRepos();
+      const r = await ensureEnvironment(payload, {
+        ...deps,
+        toolsOnly: true,
+        depsAllowed: (remote) => remote === 'github.com/acme/app',
+      });
+      expect(m.calls.filter((c) => c === 'pnpm install')).toHaveLength(1);
+      expect(m.cwds.get('pnpm install')).toBe(repoDir);
+      expect(r.deferred).toEqual(['pnpm install (web)']);
+      expect(r.deferredDeps).toEqual({ 'pnpm install (web)': 'web' });
+    });
+
+    it('every repository allowed: nothing deferred', async () => {
+      const { m, deps, payload } = twoRepos();
+      const r = await ensureEnvironment(payload, { ...deps, toolsOnly: true, depsAllowed: () => true });
+      expect(m.calls.filter((c) => c === 'pnpm install')).toHaveLength(2);
+      expect(r.deferred).toBeUndefined();
+      expect(r.deferredDeps).toBeUndefined();
+    });
+
+    it('a deferred tool defers every dependency step, even an allowed one', async () => {
+      const { m, installer, deps, payload } = setup(
+        { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '22' },
+        { dependencies: true },
+      );
+      answerAll(m, ownNode('v18.19.0'));
+      installer.effects.set('node', { answers: ownNode('v22.4.0') });
+      const r = await ensureEnvironment(payload(access()), {
+        ...deps,
+        toolsOnly: true,
+        depsAllowed: () => true,
+      });
+      expect(m.calls).not.toContain('pnpm install');
+      expect(r.deferred).toContain('pnpm install');
+      expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBe(true);
+    });
+
+    it('without depsAllowed the report is the same as before', async () => {
+      const a = twoRepos();
+      const before = await ensureEnvironment(a.payload, { ...a.deps, toolsOnly: true });
+      expect(a.m.calls).not.toContain('pnpm install');
+      expect(before.deferred).toEqual(['pnpm install (app)', 'pnpm install (web)']);
+    });
+  });
+
   it('`onlyTools` prepares only the named tool (aom toolchain ensure in the box)', async () => {
     const { m, installer, deps, payload } = setup({
       'package.json': '{}',

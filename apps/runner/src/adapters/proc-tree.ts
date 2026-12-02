@@ -74,6 +74,17 @@ export function toolProcesses(agentPid: number, proc: ProcReader = realProc): nu
   return [...out];
 }
 
+/**
+ * The agent process under a wrapper that runs it as its only child (the main-clone shield's bwrap, without its own pid
+ * namespace, execs the agent in its one child). Undefined when the wrapper has no child or more than one: nothing is
+ * guessed, so no tool is killed then.
+ */
+export function wrappedAgent(wrapperPid: number, proc: ProcReader = realProc): number | undefined {
+  const kids: number[] = [];
+  for (const p of proc.pids()) if (proc.stat(p)?.ppid === wrapperPid) kids.push(p);
+  return kids.length === 1 ? kids[0] : undefined;
+}
+
 function signal(pid: number, sig: NodeJS.Signals): boolean {
   try {
     process.kill(pid, sig);
@@ -86,14 +97,17 @@ function signal(pid: number, sig: NodeJS.Signals): boolean {
 /**
  * Kills the tool processes of the agent process: SIGTERM, then SIGKILL for what is still there after `graceMs`.
  * The agent itself keeps running and sees its command fail. Returns how many processes were signalled.
+ * `wrapped`: `pid` is a wrapper around the agent (see `wrappedAgent`); the tools are looked for under the agent.
  */
 export async function killToolProcesses(
-  agentPid: number | undefined,
-  opts: { graceMs?: number; proc?: ProcReader; kill?: typeof signal } = {},
+  pid: number | undefined,
+  opts: { graceMs?: number; proc?: ProcReader; kill?: typeof signal; wrapped?: boolean } = {},
 ): Promise<number> {
-  if (!agentPid || process.platform === 'win32') return 0;
+  if (!pid || process.platform === 'win32') return 0;
   const proc = opts.proc ?? realProc;
   const kill = opts.kill ?? signal;
+  const agentPid = opts.wrapped ? wrappedAgent(pid, proc) : pid;
+  if (!agentPid) return 0;
   const targets = toolProcesses(agentPid, proc);
   if (targets.length === 0) return 0;
   for (const p of targets) kill(p, 'SIGTERM');
