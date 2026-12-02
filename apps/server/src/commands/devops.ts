@@ -309,6 +309,8 @@ export async function createDevOpsRequestIn(
      * Used only with `origin: 'ceo'`.
      */
     repeatOf?: { id: string; jobRef: string; summary: string };
+    /** The environment problem this request is about (an answered environment question withdraws it by this key). */
+    problemKey?: string;
   },
 ): Promise<{ requestId: string; threadId: string }> {
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
@@ -351,6 +353,7 @@ export async function createDevOpsRequestIn(
             ...(input.context ? { context: input.context } : {}),
             // p3 card 4: the job a CEO request runs (its own, or the repeated one's); never set for other origins
             ...(input.origin === 'ceo' ? { jobRef: input.repeatOf?.jobRef ?? requestId } : {}),
+            ...(input.problemKey ? { problemKey: input.problemKey } : {}),
           },
         },
         actor:

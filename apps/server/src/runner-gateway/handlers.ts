@@ -48,6 +48,7 @@ import {
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
+import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
@@ -1825,6 +1826,12 @@ export class RunnerHandlers {
         undefined,
         '`aom devops` is not available to the platform team: describe the need in your handoff',
       ];
+    // An environment problem with an open or recently answered question for the owner is not filed again here.
+    const problem = problemOfText(text, conn.workstationId);
+    const gate = problem
+      ? await environmentProblemGate(this.ctx.pool, agent.org_id, problem.key, this.ctx.clock.now())
+      : undefined;
+    if (gate) return [false, undefined, environmentGateRefusal(gate)];
     // Scoped to the agent's own organization: only that organization's DevOps engineer on this workstation takes it,
     // never another organization's (before 1.10.0 the oldest engineer on the machine did). Checked inside the append
     // transaction (`strictOrg`), so an engineer retired in between cannot make it fall back.
@@ -1838,6 +1845,7 @@ export class RunnerHandlers {
           cardId: shift.card_id ?? undefined,
           orgId: agent.org_id,
           strictOrg: true,
+          ...(problem ? { problemKey: problem.key } : {}),
         }),
       );
     } catch (err) {

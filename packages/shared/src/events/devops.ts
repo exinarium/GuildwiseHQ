@@ -108,6 +108,8 @@ export const devopsEvents = [
        * --again <id>`, otherwise this request's own id. The runner keys its remembered yes on it instead of the wording.
        */
       jobRef: Id.optional(),
+      /** The environment problem this request is about (`env:<workstation>:<target>:<signature>`), additive. */
+      problemKey: z.string().max(500).optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */

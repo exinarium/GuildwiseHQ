@@ -48,6 +48,7 @@ import { plannedVaultPath } from './decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
+import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
 import { resolveLargeMergeIn } from './finalize.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from './hygiene.ts';
@@ -276,6 +277,16 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       name: user.displayName,
     });
+    // An environment problem: "Let DevOps fix it" files the one request; any other answer withdraws the open ones.
+    await environmentQuestionAnswered(
+      ctx,
+      tx,
+      item,
+      req.optionId,
+      req.answer,
+      { user, actor: userActor(user.id) },
+      req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
+    );
     after.item = item;
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });

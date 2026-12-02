@@ -8,6 +8,7 @@ import {
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
   checkSuites,
+  DESK_SUBKIND,
   DevOpsAccessSchema,
   type DevopsShift,
   devopsBriefOutcomes,
@@ -1182,6 +1183,31 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
   return { checks: { suites: checkSuites(integrationTestsOf(project), repoId), detect: false } };
 }
 
+/** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
+async function environmentProblemBrief(
+  db: Queryable,
+  req: Row,
+): Promise<{ environmentProblem?: NonNullable<DevopsShift['environmentProblem']> }> {
+  const deskItemId = (req.context as { deskItemId?: string } | null)?.deskItemId;
+  const item = await one(
+    db,
+    `SELECT title, status, answer, answered_at FROM desk_items
+      WHERE org_id=$1 AND subkind=$2 AND (($3::text IS NOT NULL AND subject_key=$3) OR ($4::uuid IS NOT NULL AND id=$4))
+      ORDER BY (status='open') DESC, created_at DESC LIMIT 1`,
+    [req.org_id, DESK_SUBKIND.environmentProblem, req.problem_key ?? null, deskItemId ?? null],
+  );
+  if (!item || !['open', 'answered'].includes(item.status)) return {};
+  return {
+    environmentProblem: {
+      question: String(item.title).slice(0, 4000),
+      status: item.status,
+      ...(item.status === 'answered'
+        ? { answer: String(item.answer ?? '').slice(0, 4000), answeredAt: iso(item.answered_at) as string }
+        : {}),
+    },
+  };
+}
+
 /**
  * The project repositories with a clone on a workstation, with their registered remote (credentials scrubbed). The
  * runner uses it to broker fetch and push to a loopback or private git host. The server has no view of the
@@ -1364,6 +1390,7 @@ export async function buildDevopsShiftStart(
       // A retry is the same request again: the runner tells a retry from a late start of a cancelled attempt by this
       ...((req.attempt ?? 1) > 1 ? { attempt: req.attempt } : {}),
       registeredRepos: await registeredReposOf(ctx.pool, req.workstation_id),
+      ...(await environmentProblemBrief(ctx.pool, req)),
     },
     vault: null,
   };

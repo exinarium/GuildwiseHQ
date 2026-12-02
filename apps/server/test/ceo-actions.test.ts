@@ -268,3 +268,51 @@ describe('agent pause by managers', () => {
 });
 
 void ceo;
+
+describe('environment problems stay with the owner', () => {
+  const PROBLEM_TEXT =
+    'could not resize shared memory segment: No space left on device, on the test database at 127.0.0.1:5433';
+  const raiseEnvItem = async (status: string, key: string) => {
+    const id = randomUUID();
+    await q(
+      `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, subject_key, status, title, options, answered_at, answer, created_at, updated_at)
+       VALUES ($1,$2,$3,'question','environment_problem',$4,$5,'The test database is out of shared memory',
+               '[{"id":"env-fixed","label":"fixed"},{"id":"env-devops","label":"devops"}]'::jsonb,
+               CASE WHEN $5='answered' THEN now() END, CASE WHEN $5='answered' THEN 'fixed, rerun' END, now(), now())`,
+      [id, w.owner.id, w.projectId, key, status],
+    );
+    return id;
+  };
+
+  it('the CEO may not answer an environment question', async () => {
+    const id = await raiseEnvItem('open', `env:test:${randomUUID()}`);
+    const res = result(
+      await act(r, shiftId, 'answer', { item: id, option: 'env-devops' }, { key: 'env-ans' }),
+    );
+    expect(res.status).toBe('refused');
+    expect(JSON.stringify(res)).toMatch(/decided by the owner/);
+    expect((await q('SELECT status FROM desk_items WHERE id=$1', [id]))[0]!.status).toBe('open');
+  });
+
+  it('the CEO devops action is refused for a problem with an open question, and files nothing', async () => {
+    const wsRow = (await q('SELECT id, name FROM workstations LIMIT 1'))[0]!;
+    const ws = wsRow.id as string;
+    const { environmentProblemOf } = await import('@aom/shared');
+    const key = environmentProblemOf(PROBLEM_TEXT, ws)?.key;
+    expect(key).toBeTruthy();
+    await raiseEnvItem('open', key!);
+    const before = (await q('SELECT 1 FROM devops_requests')).length;
+    const res = result(
+      await act(
+        r,
+        shiftId,
+        'devops',
+        { workstation: wsRow.name, text: PROBLEM_TEXT },
+        { key: 'env-devops-1' },
+      ),
+    );
+    expect(res.status).toBe('refused');
+    expect(JSON.stringify(res)).toMatch(/open question/);
+    expect((await q('SELECT 1 FROM devops_requests')).length).toBe(before);
+  });
+});

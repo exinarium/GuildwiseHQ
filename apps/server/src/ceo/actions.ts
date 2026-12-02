@@ -19,6 +19,7 @@ import { patchCard, releaseBackoff, releaseCard } from '../commands/cards.ts';
 import { cardMessage, orgScope, projectScope, userActor } from '../commands/common.ts';
 import { needsSplitQuestionAnswered } from '../commands/design-size.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from '../commands/devops.ts';
+import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { mergedAnswerNotes } from '../commands/escalation.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from '../commands/hygiene.ts';
 import { testerLoopAnswered } from '../commands/tester-loop.ts';
@@ -131,6 +132,12 @@ const answer: ActionDef<z.infer<typeof AnswerP>> = {
       return { ...base, refuse: 'approvals and alerts are resolved, not answered' };
     if (p.option && !(item.options as Array<{ id: string }>).some((o) => o.id === p.option))
       return { ...base, refuse: `option ${p.option} is not one of the item's options` };
+    // An environment problem is the owner's: only they say it is fixed or send it to DevOps.
+    if (item.subkind === DESK_SUBKIND.environmentProblem)
+      return {
+        ...base,
+        refuse: 'an environment problem is decided by the owner on the desk, not by the CEO',
+      };
     // The cancel option of a tester-loop question cancels the card: the owner's `card.cancel` policy applies to it too.
     if (
       item.subkind === DESK_SUBKIND.testerLoop &&
@@ -878,6 +885,15 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     }
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
+    // An environment problem a card asked about waits for the owner's answer on the desk: never filed from here.
+    let problem: ReturnType<typeof problemOfText> | undefined;
+    if (p.kind !== 'recipe') {
+      problem = problemOfText(p.text, String(found.ws.id));
+      const gate = problem
+        ? await environmentProblemGate(tx, env.orgId, problem.key, env.ctx.clock.now())
+        : undefined;
+      if (gate) return refuse(environmentGateRefusal(gate));
+    }
     const again = p.again
       ? await againOf(tx, env, p, {
           wsId: String(found.ws.id),
@@ -896,7 +912,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
       reservedKey: reserved ? 'devops_destructive' : null,
-      data: { ws: found.ws, card, project: found.project, target: found.target, again },
+      data: { ws: found.ws, card, project: found.project, target: found.target, again, problemKey: problem?.key },
     };
   },
   async execute(env, p, pr) {
@@ -919,6 +935,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
             : p.text,
         requestedBy: { kind: 'agent', id: env.agentId, name: env.agentName },
         origin: 'ceo',
+        ...(pr.data?.problemKey ? { problemKey: String(pr.data.problemKey) } : {}),
         ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
         ...(project || target
