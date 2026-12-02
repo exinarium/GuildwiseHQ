@@ -74,8 +74,8 @@ describe('the Desk item of a hold', () => {
       card_id: null,
       project_id: null,
     });
-    expect(rows[0].desk_item_id).toBe(items[0].id);
-    expect(await q(`SELECT 1 FROM card_blockers WHERE desk_item_id=$1`, [items[0].id])).toHaveLength(0);
+    expect(rows[0]?.desk_item_id).toBe(items[0]?.id);
+    expect(await q(`SELECT 1 FROM card_blockers WHERE desk_item_id=$1`, [items[0]?.id])).toHaveLength(0);
   });
 
   it('the same hold reported again, or with a changed summary, updates the row and creates no second item', async () => {
@@ -86,10 +86,10 @@ describe('the Desk item of a hold', () => {
       item('hold000002', { summary: 'Install the toolchain and docker' }),
     ]);
     expect(await openRows()).toHaveLength(1);
-    expect((await openRows())[0].summary).toBe('Install the toolchain and docker');
+    expect((await openRows())[0]?.summary).toBe('Install the toolchain and docker');
     const items = await deskItems();
     expect(items).toHaveLength(1);
-    expect(items[0].id).toBe(first.id);
+    expect(items[0]?.id).toBe(first?.id);
   });
 
   it('two reports fired back to back never leave two open holds or items', async () => {
@@ -121,7 +121,7 @@ describe('the Desk item of a hold', () => {
     const runner = await w.connectRunner();
     runner.send('approvals.held', { items: [item('hold000006')] });
     await until(async () => (await openRows()).length === 1, 3000, 'the hold');
-    const itemId = (await deskItems())[0].id;
+    const itemId = (await deskItems())[0]?.id;
     let desk = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
     expect(desk.items.find((i: any) => i.id === itemId).hold.online).toBe(true);
     runner.close();
@@ -140,7 +140,7 @@ describe('the Desk item of a hold', () => {
       'seen',
     );
     expect(await deskItems()).toHaveLength(1);
-    expect((await deskItems())[0].id).toBe(itemId);
+    expect((await deskItems())[0]?.id).toBe(itemId);
     again.close();
   });
 });
@@ -181,7 +181,7 @@ describe('counts and the card line', () => {
       count: 1,
       mine: true,
     });
-    expect(detail.waitingOnWorkstations[0].deskItemId).toBe((await deskItems())[0].id);
+    expect(detail.waitingOnWorkstations[0].deskItemId).toBe((await deskItems())[0]?.id);
     await syncWorkstationHolds(ctx(), ws(), []);
     detail = await ok<any>(w.t.req('GET', `/api/cards/${card.id}`, { cookie: w.owner.cookie }));
     expect(detail.waitingOnWorkstations).toEqual([]);
@@ -236,7 +236,7 @@ describe('the daily report', () => {
 describe('refusing and approving from the web', () => {
   it('the Desk offers no way to resolve, dismiss or answer a hold', async () => {
     await syncWorkstationHolds(ctx(), ws(), [item('hold000013')]);
-    const id = (await deskItems())[0].id;
+    const id = (await deskItems())[0]?.id;
     for (const [path, body] of [
       ['resolve', { resolution: 'approved' }],
       ['dismiss', {}],
@@ -277,11 +277,11 @@ describe('refusing and approving from the web', () => {
     const r = await w.t.req('POST', url('hold000014'), { cookie: w.owner.cookie });
     expect(r.status).toBe(202);
     const cmds = await q(`SELECT type FROM runner_commands WHERE id=$1`, [r.body.commandId]);
-    expect(cmds[0].type).toBe('approval.deny');
+    expect(cmds[0]?.type).toBe('approval.deny');
     expect(
-      Number((await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='approval.deny'`))[0].n),
-    ).toBe(Number(before[0].n) + 1);
-    expect((await openRows())[0].deny_requested_at).not.toBeNull();
+      Number((await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='approval.deny'`))[0]?.n),
+    ).toBe(Number(before[0]?.n) + 1);
+    expect((await openRows())[0]?.deny_requested_at).not.toBeNull();
     // the runner's next report no longer holds it: the item closes
     runner.send('approvals.held', { items: [] });
     await until(async () => (await openRows()).length === 0, 3000, 'closed');
