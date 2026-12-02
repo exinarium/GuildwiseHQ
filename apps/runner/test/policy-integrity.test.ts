@@ -45,7 +45,7 @@ function makeBin(dir: string) {
 const runnerStarted = (dir: string) => ensurePolicyKey(dir);
 const granted = (s: PolicyStore) => {
   runnerStarted(s.dir);
-  return s.update((p) => ({ ...p, allowDocker: true, ceo: { fullPower: true }, setupDone: true }));
+  return s.update((p) => ({ ...p, installNetworkConfig: true, ceo: { fullPower: true }, setupDone: true }));
 };
 
 describe('AC3: a policy changed outside the runner is detected at load and everything asks', () => {
@@ -54,9 +54,9 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     const s = new PolicyStore(dir);
     granted(s);
     expect(existsSync(join(dir, POLICY_KEY_FILE))).toBe(true);
-    expect(s.read()).toMatchObject({ error: null, policy: { allowDocker: true } });
+    expect(s.read()).toMatchObject({ error: null, policy: { installNetworkConfig: true } });
     const text = readFileSync(s.file, 'utf8');
-    writeFileSync(s.file, text.replace('"allowDocker": true', '"allowDocker": false'));
+    writeFileSync(s.file, text.replace('"installNetworkConfig": true', '"installNetworkConfig": false'));
     const r = new PolicyStore(dir).read();
     expect(r.error).toMatch(/changed outside the runner/);
     expect(r.policy).toEqual(DEFAULT_POLICY);
@@ -79,31 +79,31 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     rmSync(join(dir, POLICY_KEY_FILE));
     const r = new PolicyStore(dir).read();
     expect(r.error).toMatch(/key is missing/);
-    expect(r.policy.allowDocker).toBe(false);
+    expect(r.policy.installNetworkConfig).toBe(false);
   });
 
   it('a policy from before the seal is adopted once (toolchains pinned, marker written); a second adoption is refused', () => {
     const dir = tmp();
     const data = tmp();
     const marker = sealMarkerFor(data);
-    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ allowDocker: true, setupDone: true }));
+    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ installNetworkConfig: true, setupDone: true }));
     const s = new PolicyStore(dir, { sealMarker: marker });
-    expect(s.read()).toMatchObject({ error: null, adoptable: true, policy: { allowDocker: true } });
+    expect(s.read()).toMatchObject({ error: null, adoptable: true, policy: { installNetworkConfig: true } });
     expect(s.adopt(['a'.repeat(64)])).toBe(true);
     expect(existsSync(marker)).toBe(true);
     expect(s.read()).toMatchObject({
       error: null,
-      policy: { allowDocker: true, toolchainPins: ['a'.repeat(64)] },
+      policy: { installNetworkConfig: true, toolchainPins: ['a'.repeat(64)] },
     });
     expect(s.read().adoptable).toBeUndefined();
     expect(s.adopt()).toBe(false);
     // somebody removes the key, the seal and the pins: the marker says this machine was sealed before
     rmSync(join(dir, POLICY_KEY_FILE));
-    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ allowDocker: true, setupDone: true }));
+    writeFileSync(join(dir, 'policy.json'), JSON.stringify({ installNetworkConfig: true, setupDone: true }));
     const again = new PolicyStore(dir, { sealMarker: marker });
     expect(again.read().error).toMatch(/key is missing/);
     expect(again.adopt()).toBe(false);
-    expect(again.get().allowDocker).toBe(false);
+    expect(again.get().installNetworkConfig).toBe(false);
   });
 
   it('`policy accept` shows the file and seals it after a typed yes (the way back)', async () => {
@@ -121,18 +121,24 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     await expect(policyAccept({ ...d, ask: async () => 'no' })).rejects.toThrow(/not accepted/);
     expect(s.read().error).toMatch(/key is missing/);
     await policyAccept({ ...d, ask: async () => 'yes' });
-    expect(out.join('\n')).toContain('"allowDocker": true');
-    expect(s.read()).toMatchObject({ error: null, policy: { allowDocker: true } });
+    expect(out.join('\n')).toContain('"installNetworkConfig": true');
+    expect(s.read()).toMatchObject({ error: null, policy: { installNetworkConfig: true } });
   });
 
   it("the installer's setup writes a sealed policy, and refuses to build on a file changed outside the runner", () => {
     const dir = tmp();
     const file = join(dir, 'policy.json');
     runnerStarted(dir);
-    writePolicy(file, { ...DEFAULT_POLICY, setupDone: true, allowDocker: true });
-    expect(new PolicyStore(dir).read()).toMatchObject({ error: null, policy: { allowDocker: true } });
-    expect(readPolicy(file).allowDocker).toBe(true);
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"allowDocker": true', '"allowDocker": false'));
+    writePolicy(file, { ...DEFAULT_POLICY, setupDone: true, installNetworkConfig: true });
+    expect(new PolicyStore(dir).read()).toMatchObject({
+      error: null,
+      policy: { installNetworkConfig: true },
+    });
+    expect(readPolicy(file).installNetworkConfig).toBe(true);
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace('"installNetworkConfig": true', '"installNetworkConfig": false'),
+    );
     expect(() => readPolicy(file)).toThrow(/changed outside the runner/);
   });
 
@@ -141,7 +147,10 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     const data = tmp();
     const file = join(dir, 'policy.json');
     runnerStarted(dir);
-    new PolicyStore(dir, { sealMarker: sealMarkerFor(data) }).update((p) => ({ ...p, allowDocker: true }));
+    new PolicyStore(dir, { sealMarker: sealMarkerFor(data) }).update((p) => ({
+      ...p,
+      installNetworkConfig: true,
+    }));
     rmSync(join(dir, POLICY_KEY_FILE));
     expect(() => readPolicy(file, sealMarkerFor(data))).toThrow(/changed outside the runner/);
     // a hand-edited copy without the seal field but with the pins is refused too
@@ -158,7 +167,7 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     const marker = sealMarkerFor(data);
     writePolicy(join(dir, 'policy.json'), { ...DEFAULT_POLICY, setupDone: true });
     const store = new PolicyStore(dir, { sealMarker: marker });
-    store.update((p) => ({ ...p, allowDocker: true }));
+    store.update((p) => ({ ...p, installNetworkConfig: true }));
     const now = new Date();
     new HeldStore(dir).put({
       id: 'cccccc1234',
@@ -173,13 +182,17 @@ describe('AC3: a policy changed outside the runner is detected at load and every
       state: 'held',
     });
     expect(existsSync(join(dir, POLICY_KEY_FILE))).toBe(false);
-    expect(store.read()).toMatchObject({ error: null, adoptable: true, policy: { allowDocker: true } });
+    expect(store.read()).toMatchObject({
+      error: null,
+      adoptable: true,
+      policy: { installNetworkConfig: true },
+    });
     expect(new HeldStore(dir).unsealed()).toEqual(['cccccc1234']);
     // the runner's first start adopts it: toolchains pinned, key and marker written
     expect(store.adopt(['b'.repeat(64)])).toBe(true);
     expect(store.read()).toMatchObject({
       error: null,
-      policy: { allowDocker: true, toolchainPins: ['b'.repeat(64)] },
+      policy: { installNetworkConfig: true, toolchainPins: ['b'.repeat(64)] },
     });
     expect(existsSync(marker)).toBe(true);
   });

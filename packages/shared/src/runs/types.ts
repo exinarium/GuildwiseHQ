@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
+import { RunDockerAccessSchema } from './docker.ts';
 import { RunPlanSchema, RunSettingsSchema } from './plan.ts';
 
 /**
@@ -203,6 +204,8 @@ export const RunStatusSchema = z.object({
   rebaseConflictFiles: z.array(z.string().max(500)).max(200).optional(),
   /** A test environment whose card branch could not be rebased for a reason other than a conflict (never a conflict). */
   rebaseError: RebaseErrorInfoSchema.optional(),
+  /** Whether docker/compose steps may run in this environment and which switch is off (absent: an older runner). */
+  docker: RunDockerAccessSchema.optional(),
 });
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
@@ -291,6 +294,8 @@ export const RunEnvironmentDtoSchema = z.object({
   /** "Try again" (same selection) and "Dismiss" are offered on a failed environment. */
   canRetry: z.boolean().default(false),
   canDismiss: z.boolean().default(false),
+  /** Docker for this environment's steps and which switch is off; null when the runner did not say. */
+  docker: RunDockerAccessSchema.nullable().default(null),
 });
 export type RunEnvironmentDto = z.infer<typeof RunEnvironmentDtoSchema>;
 export const RunEnvironmentsResponseSchema = z.object({ environments: z.array(RunEnvironmentDtoSchema) });

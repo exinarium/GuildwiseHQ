@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join } from 'node:path';
 import type {
   RebaseErrorInfo,
+  RunDockerOff,
   RunEndReason,
   RunEnvState,
   RunPlan,
@@ -80,6 +81,8 @@ export interface EnvState {
   portRange: { from: number; to: number };
   ttlAt: string;
   allowDocker: boolean;
+  /** Why Docker is not allowed (the switches that are off). Absent on environments saved by an older runner. */
+  dockerOff?: RunDockerOff[];
   /** The project's "Build guide" setting: absolute paths that replace the discovery of BUILD.md. */
   buildGuides?: string[];
   state: RunEnvState;

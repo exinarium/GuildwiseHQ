@@ -8,6 +8,8 @@ import {
   isSafeRelativeDir,
   RUN_WORKTREE_KEEP_HOURS,
   type RunDeclaredService,
+  type RunDockerAccess,
+  type RunDockerOff,
   type RunEndReason,
   type RunExtendPayload,
   type RunHealth,
@@ -21,6 +23,9 @@ import {
   type RunStartPayload,
   type RunStatus,
   type RunStopPayload,
+  runDockerAccess,
+  runDockerLine,
+  runDockerOffText,
   runOrder,
   validateRunPlan,
   withDependencies,
@@ -103,10 +108,11 @@ export const DEFAULT_TIMING: RunTiming = {
 export interface RunManagerDeps {
   paths: RunnerPaths;
   /**
-   * R18-L, DIAGNOSIS 7: the workstation allows docker/compose run steps outside the sandbox (policy.json `allowDocker`, setup
-   * done). The server's `run.start.allowDocker` is ANDed with it and can never widen it. Absent: Docker is never allowed.
+   * The workstation side of Docker for run steps (outside the sandbox): `ceiling.docker`, Docker mode not none, setup
+   * done; empty = allowed here. The server's `run.start.allowDocker` is ANDed with it and can never widen it. Absent:
+   * closed (`['ceiling']`).
    */
-  localAllowDocker?: () => boolean;
+  localDockerOff?: () => RunDockerOff[];
   /** This runner's app token probe (its own key store and broker); none: a rebase for a selected app fails closed. */
   appProbe?: AppTokenProbe | null;
   findRepo(normalized: string): Promise<{ localPath: string } | undefined>;
@@ -156,6 +162,12 @@ const sandboxNote = (k: 'sandboxed' | 'docker' | 'off'): string =>
   k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the sandbox: Docker)' : ' (no sandbox)';
 const isDockerCommand = (cmd: string[]): boolean =>
   DOCKER_CMDS.has(basename(cmd[0] ?? '')) || (cmd[1] === 'compose' && basename(cmd[0] ?? '') === 'docker');
+
+/** The environment's Docker decision as reported; undefined for an environment saved by an older runner (reason unknown). */
+function dockerOf(env: EnvState): RunDockerAccess | undefined {
+  if (env.allowDocker) return { allowed: true, off: [] };
+  return env.dockerOff ? { allowed: false, off: env.dockerOff } : undefined;
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const slug = (s: string) =>
@@ -325,6 +337,7 @@ export class RunManager {
         ok: false,
         error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
       };
+    const docker = runDockerAccess(p.allowDocker, this.deps.localDockerOff?.() ?? ['ceiling']);
     const env: EnvState = {
       envId: p.envId,
       projectId: p.projectId,
@@ -336,7 +349,8 @@ export class RunManager {
       wanted: p.services,
       portRange: p.portRange,
       ttlAt: p.ttlAt,
-      allowDocker: p.allowDocker && (this.deps.localAllowDocker?.() ?? false),
+      allowDocker: docker.allowed,
+      dockerOff: docker.off,
       ...(p.buildGuides?.length ? { buildGuides: p.buildGuides } : {}),
       state: 'preparing',
       activity: 'creating the worktrees',
@@ -954,6 +968,7 @@ export class RunManager {
       ...(env.endReason && !isLiveEnv(env) ? { endReason: env.endReason } : {}),
       ...(env.rebaseConflictFiles ? { rebaseConflictFiles: env.rebaseConflictFiles.slice(0, 200) } : {}),
       ...(env.rebaseError ? { rebaseError: env.rebaseError } : {}),
+      ...(dockerOf(env) ? { docker: dockerOf(env) } : {}),
     };
   }
 
@@ -1097,7 +1112,7 @@ export class RunManager {
       `Environment ${env.envId} of ${env.projectName} (${env.projectKey}): ${env.state}`,
       `Expires: ${env.ttlAt}`,
       `Port range for allocated ports: ${env.portRange.from}-${env.portRange.to} (a service's default port is used when it is free)`,
-      `Docker: ${env.allowDocker ? 'allowed (docker/compose steps run outside the sandbox)' : 'not allowed'}`,
+      runDockerLine(dockerOf(env)) ?? 'Docker: not allowed',
       'Steps and services run in the runner sandbox: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the runner data are unreadable.',
       'Repositories (detached run worktrees, no branch; your own commands may read and build there):',
       ...env.sources.map(
@@ -1159,10 +1174,13 @@ export class RunManager {
   }
 
   private checkDocker(env: EnvState, cmd: string[], flagged: boolean): void {
-    if ((isDockerCommand(cmd) || flagged) && !env.allowDocker)
+    if ((isDockerCommand(cmd) || flagged) && !env.allowDocker) {
+      // an environment saved by an older runner has no reason: name both places
+      const off: readonly RunDockerOff[] = env.dockerOff?.length ? env.dockerOff : ['project', 'ceiling'];
       throw new Error(
-        'this command uses Docker, which is not allowed for this project (Project settings > Run & test > "Branch code may use Docker"). End with `aom run fail --reason` if it cannot run without it',
+        `this command uses Docker, which is not allowed here: ${runDockerOffText(off)}. End with \`aom run fail --reason\` if it cannot run without it`,
       );
+    }
   }
 
   private cwdIn(src: SourceState, cwd: string): string {

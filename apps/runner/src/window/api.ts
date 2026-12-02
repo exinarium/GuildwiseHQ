@@ -320,7 +320,6 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
           value: p.installNetworkConfig ? 'Used' : 'Ignored (safe)',
           command: cmd(ctx, 'policy'),
         },
-        { label: 'Containers for shifts', value: p.allowDocker ? 'Yes' : 'No', command: cmd(ctx, 'policy') },
         {
           label: 'The account the runner uses',
           value: p.runnerUser ? `${p.runnerUser.name} (${p.runnerUser.mode})` : st.runnerUser,
