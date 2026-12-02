@@ -33,6 +33,7 @@ import { mcpServerCandidates } from '../commands/mcp-servers.ts';
 import { loadPrReviewStatus } from '../commands/pr-only.ts';
 import { sizeStatusDtoOf } from '../commands/pr-size-status.ts';
 import { UPDATE_CHECK_MIN_INTERVAL_MS, UPDATE_CHECK_TIMEOUT_MS } from '../commands/update-check.ts';
+import { heldCountsFor } from '../commands/workstation-holds.ts';
 import { RUNNER_NOT_STARTED } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { budgetDto, canEditBudget, monthSpendByProject, orgCostCtx, seesAmounts } from '../costs/index.ts';
@@ -787,8 +788,14 @@ export async function workstationDtos(
       };
     return { state: 'checking' as const, message: null, requestedAt };
   };
+  const heldCounts = await heldCountsFor(
+    ctx.pool,
+    list.map((x) => x.id as string),
+    ctx.clock.now(),
+  );
   return list.map((w) => ({
     id: w.id,
+    heldCount: heldCounts.get(w.id) ?? 0,
     userId: w.user_id,
     name: w.name,
     platform: w.platform,

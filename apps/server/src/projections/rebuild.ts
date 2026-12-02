@@ -65,6 +65,12 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   { table: 'runner_commands', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   // The runner's public key for the sudo password (migration 1370): announced in `hello`, not an event.
   { table: 'workstation_keys', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
+  // Local approval holds a runner reported (migration 3028): operational, not events.
+  {
+    table: 'workstation_holds',
+    restoreWhere:
+      'workstation_id IN (SELECT id FROM workstations) AND user_id IN (SELECT id FROM users) AND (card_id IS NULL OR card_id IN (SELECT id FROM cards))',
+  },
   // The Integrations page (migration 1870): facts the runner reported and short-lived requests; not events.
   { table: 'workstation_integrations', restoreWhere: 'workstation_id IN (SELECT id FROM workstations)' },
   {

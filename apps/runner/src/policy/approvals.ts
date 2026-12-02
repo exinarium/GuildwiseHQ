@@ -355,6 +355,25 @@ export class Approvals {
     return { ok: true };
   }
 
+  /**
+   * The server relays a refusal from the web (A24). It can only refuse: the item becomes `denied` and the next tick
+   * refuses and drops it. Approving stays a local or passkey decision.
+   */
+  async onRemoteDeny(itemId: string): Promise<{ ok: boolean; reason?: string }> {
+    const r = this.deps.held.get(itemId);
+    if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
+      return { ok: false, reason: 'no such held item' };
+    this.deps.held.put({
+      ...r,
+      state: 'denied',
+      decidedAt: new Date(this.now()).toISOString(),
+      decidedBy: 'web',
+    });
+    this.deps.log.info(`held ${r.kind} ${r.id} refused from the web`);
+    await this.tick();
+    return { ok: true };
+  }
+
   onPasskeyOffer(o: PasskeyOfferPayload): void {
     this.deps.passkeys.addOffer(o, this.deps.pairing, this.deps.serverOrigin, new Date(this.now()));
     this.deps.log.info(

@@ -5,8 +5,7 @@ import { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
- * gate-fixes-5 (R7): a held item's "waiting on the workstation" notice carries its local deny command, so the Desk's
- * Dismiss dialog can say how to refuse it (dismissing only closes the notice). A setup step has none, and a command outside
+ * gate-fixes-5 (R7): a held item's deny command (A24: carried by its hold item on the Desk). A setup step has none, and a command outside
  * the grammar is dropped.
  */
 const CLI = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
@@ -69,17 +68,27 @@ describe('the held notice on the Desk', () => {
     await until(
       async () =>
         (await q(`SELECT 1 FROM desk_items WHERE subkind='workstation_local_step' AND status='open'`))
-          .length === 2,
+          .length === 1,
       3000,
-      'two notices',
+      'the setup notice',
     );
     const desk = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
     const list = (desk.items ?? desk) as Array<{ subkind: string; data?: Record<string, unknown> }>;
     const local = list.filter((i) => i.subkind === 'workstation_local_step');
-    const heldItem = local.find((i) => String(i.data?.command).includes('approve'));
     const setup = local.find((i) => String(i.data?.command).endsWith(' setup'));
-    expect(heldItem?.data?.denyCommand).toBe(`${CLI} deny abcdef5555`);
-    expect(typeof heldItem?.data?.workstationName).toBe('string');
+    // A24: a held item is no local-step notice any more: it is a `workstation_hold` item with its own live deny command
+    expect(local.find((i) => String(i.data?.command).includes('approve'))).toBeUndefined();
     expect(setup?.data?.denyCommand).toBeUndefined();
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM desk_items WHERE subkind='workstation_hold' AND status='open'`)).length === 1,
+      3000,
+      'the hold item',
+    );
+    const hold = (await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }))).items.find(
+      (i: { subkind: string }) => i.subkind === 'workstation_hold',
+    );
+    expect(hold.hold.denyCommand).toBe(`${CLI} deny abcdef5555`);
+    expect(typeof hold.hold.workstationName).toBe('string');
   });
 });
