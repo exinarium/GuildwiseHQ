@@ -24,6 +24,34 @@ import { policyDir, writeFileAtomic } from './store.ts';
 
 export const HELD_TTL_MS = 24 * 3_600_000;
 
+/** A grouped approval's id: `g` and 9 hex digits (in the held-id alphabet; item ids are hex only, so never equal). */
+export const GROUP_ID = /^g[0-9a-f]{9}$/;
+export const newGroupId = (): string => `g${randomBytes(5).toString('hex').slice(0, 9)}`;
+
+/** One exact action a held item will run: what a yes approves. A changed field is a different action. */
+export const HeldActionSchema = z.object({
+  kind: z.enum(['tool.install', 'deps.install', 'path.write', 'devops.run', 'internet', 'item']),
+  /** One plain line ("install Node.js 22.23.5 (checksum-verified download)"). Never a secret. */
+  label: z.string().max(300),
+  /** The exact details shown and hashed: url, version, checksum, repo, dir, command, lockfile, path, ... */
+  fields: z.record(z.string().max(40), z.string().max(2000)),
+  /** sha256(canonicalJson({ kind, fields })). */
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type HeldAction = z.infer<typeof HeldActionSchema>;
+
+export const actionHash = (kind: HeldAction['kind'], fields: Record<string, string>): string =>
+  sha256Hex(canonicalJson({ kind, fields }));
+
+/** Builds an action with its hash. */
+export function heldAction(
+  kind: HeldAction['kind'],
+  label: string,
+  fields: Record<string, string>,
+): HeldAction {
+  return { kind, label: label.slice(0, 300), fields, hash: actionHash(kind, fields) };
+}
+
 export const HeldRecordSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{6,32}$/),
   /** The runner's name for what is held (`deploy.exec`, `deploy.commit_redeploy`, `recipe.write`, `devops.task`, ...). */
@@ -79,6 +107,17 @@ export const HeldRecordSchema = z.object({
       expiresAt: z.iso.datetime(),
       usedNonce: z.boolean().default(false),
     })
+    .optional(),
+  /** The exact actions a yes on this item approves (absent: the item as a whole, as before). */
+  actions: z.array(HeldActionSchema).max(50).optional(),
+  /** Lines for "runs without your yes" (already done, inside the trust profile, clones by the runner). */
+  ranWithout: z.array(z.string().max(300)).max(20).optional(),
+  /** The group this item waits in: `key` decides who joins, `id` is what people approve. Not part of the version. */
+  group: z.object({ id: z.string().regex(GROUP_ID), key: z.string().max(200) }).optional(),
+  /** Set at a group decision: the group hash the owner saw. */
+  groupHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
     .optional(),
 });
 export type HeldRecord = z.infer<typeof HeldRecordSchema>;
@@ -374,7 +413,15 @@ export function rebind(approved: Obj, next: unknown): Obj | null {
 }
 
 /** S2: the version of a held item (what it runs, ids aside, for a shift start; otherwise everything it shows and replays). */
-export function heldVersion(r: Pick<HeldRecord, 'kind' | 'summary' | 'detail' | 'replay'>): string {
+export function heldVersion(
+  r: Pick<HeldRecord, 'kind' | 'summary' | 'detail' | 'replay'> &
+    Partial<Pick<HeldRecord, 'actions' | 'ranWithout'>>,
+): string {
+  // exact actions are part of what a yes approves (absent: the hash is unchanged, so older records keep their version)
+  const extra = {
+    ...(r.actions?.length ? { actions: r.actions.map((a) => a.hash) } : {}),
+    ...(r.ranWithout?.length ? { ranWithout: r.ranWithout } : {}),
+  };
   if (r.replay.type === 'shift.start')
     return sha256Hex(
       canonicalJson({
@@ -382,9 +429,33 @@ export function heldVersion(r: Pick<HeldRecord, 'kind' | 'summary' | 'detail' | 
         start: withoutDispatchIdentity(r.replay.body),
         // p3 card 8 (S3): the write folders are part of what a yes approves (absent: the hash is unchanged)
         ...(r.replay.writes?.length ? { writes: r.replay.writes } : {}),
+        ...extra,
       }),
     );
-  return sha256Hex(canonicalJson({ kind: r.kind, summary: r.summary, detail: r.detail, replay: r.replay }));
+  return sha256Hex(
+    canonicalJson({ kind: r.kind, summary: r.summary, detail: r.detail, replay: r.replay, ...extra }),
+  );
+}
+
+/**
+ * The hash of a group as shown: the pairing, the group id and every member's id, kind, version and action hashes, in id
+ * order. Any change to a member, or a member added or gone, changes it.
+ */
+export function groupHash(pairing: string, id: string, members: readonly HeldRecord[]): string {
+  const sorted = [...members].sort((a, b) => a.id.localeCompare(b.id));
+  return sha256Hex(
+    canonicalJson({
+      v: 1,
+      pairing,
+      group: id,
+      members: sorted.map((m) => ({
+        id: m.id,
+        kind: m.kind,
+        version: m.version ?? heldVersion(m),
+        actions: (m.actions ?? []).map((a) => a.hash),
+      })),
+    }),
+  );
 }
 
 /** S2: the item changed after it was shown (the page answers 409, the CLI aborts). */
@@ -580,6 +651,71 @@ export class HeldStore {
       };
       this.put(next);
       return next;
+    });
+  }
+
+  /** The held members of one group, oldest first. */
+  group(id: string, pairing?: string): HeldRecord[] {
+    return this.list(pairing).filter((r) => r.state === 'held' && r.group?.id === id);
+  }
+
+  /** Runs `fn` holding the locks of every id, taken in sorted order (two deciders never deadlock). */
+  withLocks<T>(ids: readonly string[], fn: () => T): T {
+    const sorted = [...new Set(ids)].sort();
+    const step = (i: number): T =>
+      i >= sorted.length ? fn() : this.withLock(sorted[i] as string, () => step(i + 1));
+    return step(0);
+  }
+
+  /**
+   * A decision on a whole group, as a compare-and-set over what the owner saw: every shown member must still be held in
+   * this group and, to approve, at its shown version, with the recomputed group hash equal to the shown one. Otherwise
+   * nothing is written and `HeldVersionMismatch` is thrown. A deny refuses every shown member still held (refusing never
+   * widens). Members that joined after display are not covered: they move to a fresh group and ask again. A crash
+   * between member writes leaves a subset decided, all of it inside what was shown, so nothing is widened.
+   */
+  decideGroup(
+    id: string,
+    state: 'approved' | 'denied',
+    by: 'local' | 'passkey',
+    shown: { hash?: string; members: ReadonlyArray<{ id: string; version?: string }> },
+  ): HeldRecord[] {
+    if (!GROUP_ID.test(id)) throw new Error(`not a group id: ${id}`);
+    const ids = [...new Set(shown.members.map((m) => m.id))].sort();
+    if (ids.length === 0) throw new HeldVersionMismatch(id);
+    return this.withLocks(ids, () => {
+      const cur = ids.map((i) => this.get(i));
+      if (state === 'approved') {
+        if (cur.some((r) => !r || r.state !== 'held' || r.group?.id !== id))
+          throw new HeldVersionMismatch(id);
+        const members = cur as HeldRecord[];
+        for (const r of members) {
+          const want = shown.members.find((m) => m.id === r.id)?.version;
+          if (want === undefined || (r.version ?? heldVersion(r)) !== want) throw new HeldVersionMismatch(id);
+        }
+        const pairing = members[0]?.pairing ?? '';
+        if (members.some((r) => r.pairing !== pairing)) throw new HeldVersionMismatch(id);
+        if (!shown.hash || groupHash(pairing, id, members) !== shown.hash) throw new HeldVersionMismatch(id);
+      }
+      const live = cur
+        .filter((r): r is HeldRecord => !!r && r.state === 'held' && r.group?.id === id)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      if (live.length === 0) throw new HeldVersionMismatch(id);
+      const decidedAt = new Date().toISOString();
+      const out = live.map((r) => ({
+        ...r,
+        state,
+        decidedAt,
+        decidedBy: by,
+        ...(shown.hash ? { groupHash: shown.hash } : {}),
+      }));
+      for (const r of out) this.put(r);
+      const rest = this.list().filter((r) => r.state === 'held' && r.group?.id === id && !ids.includes(r.id));
+      if (rest.length) {
+        const gid = newGroupId();
+        for (const r of rest) this.put({ ...r, group: { key: r.group?.key ?? '', id: gid } });
+      }
+      return out;
     });
   }
 }

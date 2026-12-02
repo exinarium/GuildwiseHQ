@@ -384,6 +384,27 @@ export function gateEnvEnsure(
 }
 
 /**
+ * Grouped approvals: the paths of an `env.ensure` that are outside the runner code folder under Standard (setup done),
+ * each with the gate's plain line. Empty under Strict, with setup pending, or when every path is inside.
+ */
+export function outsidePaths(
+  policy: Policy,
+  payload: unknown,
+  codeRoots: readonly string[] = [],
+): Array<{ path: string; line: string }> {
+  const parsed = EnvEnsurePayloadSchema.safeParse(payload);
+  if (!parsed.success || profileOf(policy) !== 'standard' || setupPending(policy)) return [];
+  return parsed.data.access.allowedPaths
+    .filter((x) => !inCodeFolder(x, codeRoots))
+    .map((x) => ({
+      path: x,
+      line: codeRoots.length
+        ? `write to ${x} is outside the runner code folder (${codeRoots.join(', ')})`
+        : `write to ${x}: this computer has no runner code folder`,
+    }));
+}
+
+/**
  * `env.ensure` held after its allowed part (the checksum-verified downloads) ran: the same hold as without the tick,
  * plus what is left. Under Standard each left item says why it is beyond the profile.
  */

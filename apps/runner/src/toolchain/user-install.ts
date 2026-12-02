@@ -452,11 +452,25 @@ export interface UserInstaller {
     params: Params,
     log: (l: string) => void,
   ): Promise<UserInstallResult | null>;
+  /**
+   * The plan the resolver gives now (release metadata and checksum files only; nothing is downloaded or installed).
+   * `install` with a resolver that returns this plan installs exactly it.
+   */
+  resolve?(resolver: UserInstallResolver, params: Params): Promise<UserInstallPlan | null>;
 }
 
 export function createUserInstaller(over: Partial<UserInstallDeps> = {}): UserInstaller {
   const deps: UserInstallDeps = { ...defaultUserInstallDeps(), ...over };
   return {
+    async resolve(resolver, params) {
+      return resolver({
+        params,
+        platform: deps.platform,
+        arch: deps.arch,
+        root: checkAccount(deps),
+        fetchText: deps.fetchText,
+      });
+    },
     async install(toolId, resolver, params, log) {
       try {
         const root = checkAccount(deps);

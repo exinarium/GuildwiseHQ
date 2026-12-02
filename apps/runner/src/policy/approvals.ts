@@ -16,7 +16,18 @@ import {
   SETUP_PENDING_NOTE,
   setupPending,
 } from './gate.ts';
-import { capDetail, HELD_TTL_MS, type HeldRecord, type HeldStore, heldVersion, newHeldId } from './held.ts';
+import {
+  capDetail,
+  GROUP_ID,
+  HELD_TTL_MS,
+  type HeldAction,
+  type HeldRecord,
+  type HeldStore,
+  heldVersion,
+  newGroupId,
+  newHeldId,
+} from './held.ts';
+import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
 import { localCommand } from './local-command.ts';
 import { checkPasskeyAssertion, newPasskeyChallenge } from './passkey.ts';
 import { passkeyMayApprove } from './passkey-kinds.ts';
@@ -56,6 +67,13 @@ export interface ApprovalsDeps {
   windowPort?: () => number | undefined;
   /** Called on each poll (the runner sends its local install choice when it changed). */
   onTick?: () => void;
+}
+
+/** One line of the local audit log (written by the approvals page, the CLI and the runner). */
+export interface ApprovalAuditEntry {
+  action: string;
+  target: string;
+  after?: unknown;
 }
 
 /** A local step that is not a held item (a DevOps grant, install scripts, setup, ...), kept in memory with a TTL. */
@@ -112,6 +130,42 @@ export interface HoldInput {
    * updates that item's replay (same id, no new log line or Desk item) instead of holding a second one.
    */
   requestKey?: string;
+  /** The exact actions a yes on this item approves (shown and hashed). */
+  actions?: HeldAction[];
+  /** Steps that run (or ran) without a yes, shown with it. */
+  ranWithout?: string[];
+}
+
+/** The project of a held `env.ensure` command (null for anything else). */
+const envProjectOf = (r: Pick<HeldRecord, 'kind' | 'replay'>): string | null => {
+  const k = groupKeyOf(r);
+  return k?.startsWith('env:') && r.replay.type === 'command' ? k.slice(4) : null;
+};
+
+/**
+ * The audit lines of a group decision: one for the group, and one per member with the group, its hash and every action
+ * by hash and label, so each action stays recorded on its own.
+ */
+export function groupAuditEntries(
+  gid: string,
+  state: 'approved' | 'denied',
+  hash: string | undefined,
+  summary: string,
+  members: readonly HeldRecord[],
+): ApprovalAuditEntry[] {
+  const verb = state === 'approved' ? 'approve' : 'deny';
+  return [
+    { action: `group.${verb}`, target: gid, after: { hash, members: members.map((m) => m.id), summary } },
+    ...members.map((m) => ({
+      action: `held.${verb}`,
+      target: `${m.kind} ${m.id}`,
+      after: {
+        group: gid,
+        groupHash: hash,
+        actions: (m.actions ?? []).map((a) => ({ hash: a.hash, label: a.label })),
+      },
+    })),
+  ];
 }
 
 /** The DevOps request a held shift start belongs to. */
@@ -232,6 +286,20 @@ export class Approvals {
           this.deps.held.remove(r.id);
           this.deps.log.info(`held ${r.kind} ${r.id} replaced by a newer vault set-up from the server`);
         }
+    // a newer check of a project replaces the older held one: env.ensure means "prepare project P now"
+    const project = envProjectOf({ kind: d.kind, replay: input.replay });
+    if (project)
+      for (const old of this.list())
+        if (old.state === 'held' && envProjectOf(old) === project) {
+          this.deps.held.remove(old.id);
+          this.deps.refuse(old, 'replaced by a newer check of the same project');
+          this.deps.log.info(`held ${old.kind} ${old.id} replaced by a newer check (same project)`);
+        }
+    const key = groupKeyOf({ kind: d.kind, replay: input.replay });
+    const open = key ? this.list() : [];
+    const joined = key
+      ? (groupFor({ kind: d.kind, replay: input.replay }, open) ?? { id: newGroupId(), key })
+      : null;
     const at = this.now();
     const r: HeldRecord = {
       id: newHeldId(),
@@ -246,13 +314,45 @@ export class Approvals {
       replay: input.replay,
       ...(d.pin ? { pin: d.pin } : {}),
       ...(d.note ? { note: d.note } : {}),
+      ...(input.actions?.length ? { actions: input.actions.slice(0, 50) } : {}),
+      ...(input.ranWithout?.length ? { ranWithout: input.ranWithout.slice(0, 20) } : {}),
+      ...(joined ? { group: joined } : {}),
       state: 'held',
     };
     r.version = heldVersion(r);
     this.deps.held.put(r);
-    this.deps.log.info(this.holdLine(r));
+    const g = joined
+      ? groupsOf(this.list(), this.deps.pairing).groups.find((x) => x.id === joined.id)
+      : undefined;
+    this.deps.log.info(
+      g
+        ? `${this.holdLine(r)}. It waits in group ${g.id}: ${this.holdLine({ kind: 'group', id: g.id, summary: `${g.summary} (${g.members.length} steps)` })}`
+        : this.holdLine(r),
+    );
     this.publish(true);
     return r;
+  }
+
+  /**
+   * One decision on a whole group, as shown (`HeldStore.decideGroup`), with the audit lines when a writer is given.
+   * Refused before setup, like a single decision.
+   */
+  decideGroup(
+    gid: string,
+    state: 'approved' | 'denied',
+    by: 'local' | 'passkey',
+    shown: { hash?: string; members: ReadonlyArray<{ id: string; version?: string }> },
+    audit?: (e: ApprovalAuditEntry) => void,
+  ): HeldRecord[] {
+    if (state === 'approved' && setupPending(this.deps.policy.get())) throw new Error(SETUP_PENDING_NOTE);
+    const view = groupsOf(this.list(), this.deps.pairing).groups.find((g) => g.id === gid);
+    const out = this.deps.held.decideGroup(gid, state, by, shown);
+    for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out)) audit?.(e);
+    this.deps.log.info(
+      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} on the workstation (${out.length} steps)`,
+    );
+    void this.tick();
+    return out;
   }
 
   /** The copy-paste command that approves a held item (null without a CLI part or outside the grammar). */
@@ -340,6 +440,7 @@ export class Approvals {
 
   /** The server relays a passkey assertion for a held item (R22). Anything that does not check out stays held. */
   async onPasskeyAssertion(a: ApprovalPasskeyPayload): Promise<{ ok: boolean; reason?: string }> {
+    if (GROUP_ID.test(a.itemId)) return { ok: false, reason: 'a group is approved on this computer' };
     const r = this.deps.held.get(a.itemId);
     if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
       return { ok: false, reason: 'no such held item' };
@@ -377,6 +478,20 @@ export class Approvals {
    * refuses and drops it. Approving stays a local or passkey decision.
    */
   async onRemoteDeny(itemId: string): Promise<{ ok: boolean; reason?: string }> {
+    if (GROUP_ID.test(itemId)) {
+      const members = this.deps.held.group(itemId, this.deps.pairing);
+      if (members.length === 0) return { ok: false, reason: 'no such held item' };
+      for (const m of members)
+        this.deps.held.put({
+          ...m,
+          state: 'denied',
+          decidedAt: new Date(this.now()).toISOString(),
+          decidedBy: 'web',
+        });
+      this.deps.log.info(`group ${itemId} refused from the web (${members.length} steps)`);
+      await this.tick();
+      return { ok: true };
+    }
     const r = this.deps.held.get(itemId);
     if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
       return { ok: false, reason: 'no such held item' };
@@ -424,8 +539,11 @@ export class Approvals {
         this.running.add(r.id);
         this.deps.held.remove(r.id);
         this.deps.log.info(
-          `running ${r.kind} ${r.id}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
+          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
         );
+        if (r.kind === 'env.ensure' || r.actions?.length)
+          for (const a of r.actions ?? [])
+            this.deps.log.info(`  approved step: ${a.label} [${a.hash.slice(0, 12)}]`);
         try {
           await this.deps.execute(r);
         } catch (err) {
@@ -455,8 +573,34 @@ export class Approvals {
     const credentialIds = policy.passkeys.map((p) => p.credentialId);
     const now = this.now();
     const items: HeldItem[] = [];
+    const { groups } = groupsOf(this.list(), this.deps.pairing);
+    const inGroup = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
+    for (const g of groups) {
+      const command = this.commandFor(g.id);
+      const shiftIds = g.members
+        .map((m) =>
+          m.replay?.type === 'shift.start' ? (m.replay.body as { shiftId?: unknown }).shiftId : undefined,
+        )
+        .filter((x): x is string => typeof x === 'string');
+      items.push({
+        id: g.id,
+        kind: 'group',
+        summary: g.summary,
+        commandHash: g.hash,
+        createdAt: g.createdAt,
+        expiresAt: g.expiresAt,
+        ...(command ? { command } : {}),
+        ...(shiftIds[0] ? { shiftId: shiftIds[0] } : {}),
+        group: {
+          members: g.members.map((m) => ({ id: m.id, kind: m.kind, summary: m.summary })),
+          actions: g.actions.map((a) => a.label),
+          ranWithout: g.ranWithout,
+          shiftIds,
+        },
+      });
+    }
     for (const r of this.list()) {
-      if (r.state !== 'held') continue;
+      if (r.state !== 'held' || inGroup.has(r.id)) continue;
       let rec = r;
       if (passkeyMayApprove(r.kind) && credentialIds.length > 0) {
         // a fresh challenge (new nonce) when there is none or it has less than a minute left
