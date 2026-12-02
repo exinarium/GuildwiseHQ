@@ -39,11 +39,20 @@ export const HeldItemSchema = z.object({
   /** Held commands expire after 24 h. */
   expiresAt: z.iso.datetime(),
   /**
-   * Present only for a passkey-approvable kind with a trusted passkey: the WebAuthn challenge
-   * `base64url(sha256(commandHash || nonce || expiry))`, valid `PASSKEY_CHALLENGE_TTL_SEC`.
+   * What a yes covers (sha256 hex): the item's version over everything shown and run, or the group hash for a group.
+   * Bound into the v2 passkey challenge.
+   */
+  requestHash: Sha256Hex.optional(),
+  /** The full detail of a passkey-eligible single item, so the Desk shows what is approved (never a secret). */
+  detail: z.string().max(8000).optional(),
+  /**
+   * Present only for an item a passkey may approve, with a trusted passkey: the WebAuthn challenge (v2)
+   * `base64url(sha256(approvalChallengePreimage({workstationId, itemId, kind, requestHash, nonce, expiresAt})))`,
+   * valid `PASSKEY_CHALLENGE_TTL_SEC`.
    */
   passkey: z
     .object({
+      v: z.literal(2).optional(),
       challenge: B64Url.max(128),
       nonce: B64Url.max(64),
       expiresAt: z.iso.datetime(),
@@ -195,6 +204,8 @@ export const ApprovalPasskeyPayloadSchema = z.object({
   clientDataJSON: B64Url.max(8192),
   signature: B64Url.max(2048),
   userHandle: B64Url.max(512).optional(),
+  /** The request hash the browser showed; the runner compares it to say "changed after it was shown". */
+  requestHash: Sha256Hex.optional(),
 });
 export type ApprovalPasskeyPayload = z.infer<typeof ApprovalPasskeyPayloadSchema>;
 
