@@ -124,7 +124,7 @@ export async function resetLean(): Promise<void> {
 export async function freshKeepDevops(): Promise<void> {
   await q(
     `TRUNCATE cards, card_dependencies, card_handoffs, card_transitions, shifts, threads, thread_messages,
-       desk_items, card_blockers, ledger_entries, devops_requests, runner_commands, runner_inbox,
+       desk_items, card_blockers, ledger_entries, devops_requests, devops_parks, runner_commands, runner_inbox,
        run_environments, run_plans, test_suite_results, card_groups, card_diffs CASCADE`,
   );
   await q('DELETE FROM agents WHERE NOT is_devops');

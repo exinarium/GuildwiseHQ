@@ -1273,6 +1273,8 @@ export function devopsShiftEndEvents(
   orgId: string,
   finalText?: string,
   refusedLocally = false,
+  /** A20: the request waits in a park: the thread gets this one message (`''`: none, a probe was refused again). */
+  parkedMessage?: string,
 ): AppendInput[] {
   if (req.status !== 'running') return [];
   // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
@@ -1294,7 +1296,11 @@ export function devopsShiftEndEvents(
       actor: SYSTEM_ACTOR,
       scope: orgScope(orgId),
     },
-    threadMessage(req.thread_id, orgId, { kind: 'system' }, 'system', text),
+    ...(parkedMessage === undefined
+      ? [threadMessage(req.thread_id, orgId, { kind: 'system' }, 'system', text)]
+      : parkedMessage
+        ? [threadMessage(req.thread_id, orgId, { kind: 'system' }, 'system', parkedMessage)]
+        : []),
   ];
 }
 
@@ -1311,6 +1317,8 @@ export async function endDevopsShift(
     guardViolations?: { rule: string; detail: string }[];
     /** REVIEW S1: the person at the workstation refused the held shift (the request ends, it is not re-queued). */
     refusedLocally?: boolean;
+    /** A20: the work is parked (grant or box setup missing): one thread message at the start, none later. */
+    parkedMessage?: string;
   } = {},
 ): Promise<AppendInput[]> {
   const req = await runningRequestOfShift(tx, shift.id);
@@ -1334,7 +1342,16 @@ export async function endDevopsShift(
     },
   ];
   if (req)
-    events.push(...devopsShiftEndEvents(req, outcome, shift.org_id, extra.finalText, extra.refusedLocally));
+    events.push(
+      ...devopsShiftEndEvents(
+        req,
+        outcome,
+        shift.org_id,
+        extra.finalText,
+        extra.refusedLocally,
+        extra.parkedMessage,
+      ),
+    );
   events.push(...cardFenceNotice(shift, extra.guardViolations ?? []));
   return events;
 }
