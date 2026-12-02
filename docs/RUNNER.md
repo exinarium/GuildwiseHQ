@@ -32,7 +32,8 @@ The link works for 30 minutes. The script embeds the server URL, a fresh **singl
 7. pairs (`guildwise-runner pair`) with the workstation the one-time code belongs to. A machine that already has a runner (any server or organization) keeps it: the installer upgrades it only if the server offers a newer version, and the new code pairs it with the new workstation instead of failing or installing a second copy; a code that was already used (the same command run again) is reported and the existing pairing stays;
 8. asks which folders hold your code (suggests `~/src`) and runs `guildwise-runner repos add` for each;
 9. walks you through the `claude` sign-in: subscription (browser login, usage counts against your plan) or API key (stored in `config.json`, mode 0600), or later;
-10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard.
+10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard;
+11. **Preparing your projects**: waits for the projects' clones and development environments with `guildwise-runner ready --wait 900` and ends with **Ready**, or with exactly what is still missing and how to fix it (see "Ready command").
 
 **1.10.0 changes to the install** (the numbering above is the older flow; the installer now adds these steps).
 
@@ -1083,6 +1084,29 @@ guildwise-runner status [--data-dir <path>]
 ```
 
 Shows config summary and whether a runner process is alive (with PID, connection state, active shifts, pending outbox). With several pairings it prints one block per pairing (`--pairing <id|name>` picks one); `guildwise-runner pairings` lists them in one line each.
+
+### Ready command
+
+```sh
+guildwise-runner ready [--wait <seconds>] [--quiet-for <seconds>] [--pairing <id|name>] [--data-dir <path>]
+```
+
+Says whether the projects of this workstation are ready. The running runner records in `<pairing dir>/readiness.json` (mode 0600, written atomically, at most 100 projects and 200 clones) what it did since it connected: each `repo.clone` (cloning, cloned, failed with the reason) and each `env.ensure` (preparing, ready, failed or needs access with the summary and the first fix, or held for a local yes with what is beyond the trust profile). A reconnect keeps the log; a restart of the runner starts a new one.
+
+Without `--wait` it prints the state as it is. With `--wait` it polls every 3 s until the projects have settled: the runner is connected, nothing is cloning or preparing, nothing new happened for `--quiet-for` seconds (default 30), and at least 60 s passed since the connection (time for the server's queued commands to arrive). It prints doctor-style lines:
+
+```
+ok    project website, api: Ready: Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0
+wait  project website: still preparing
+held  project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): …
+FAIL  repository api: could not clone: authentication failed. Fix: see the Repositories tab of the project, then press Try again
+FAIL  project website: Docker is not available to the runner. Fix: …
+ok    projects: none for this workstation yet (add a repository to a project; this computer prepares it by itself)
+```
+
+Exit codes: 0 when every project is ready or there are none; 1 for any `FAIL` or `held` line (also when the runner is not connected); 4 when the wait ran out while something was still preparing.
+
+The Linux installer (and the Windows installer through Ubuntu) runs `guildwise-runner ready --wait 900` as its last step, **Preparing your projects**, after `guildwise-runner doctor` passed. It reports each line to the wizard as a health check and prints **"<App> is ready."** only when the doctor and every project are ok. A `FAIL` or `held` line ends with "installed, but these are still missing:" and the lines (exit 2); a timeout ends with "installed and still preparing your projects" (exit 0, the wizard is not told success). A runner release without `ready` gets a note and the earlier summary. The macOS installer and `install.ps1` itself are unchanged.
 
 ### PDF copy of form answers
 
