@@ -1,4 +1,5 @@
 import {
+  type BrokenRepoReport,
   type HeldItem,
   type HelloLocal,
   type LocalStep,
@@ -18,9 +19,13 @@ export interface RunnerConn {
   /** True once the post-reconnect reconciliation ran (docs/ARCHITECTURE.md section 11.2). */
   reconciled: boolean;
   helloShiftIds: string[];
+  /** DevOps shifts the runner holds for a local yes (`hello.heldShifts`): it knows them, so they are not ended as lost. */
+  helloHeldShiftIds?: string[];
   /** Chats (CEO owner and order turns) the runner reported as running in `hello`. */
   helloChatIds?: string[];
   lastRepos: RepoReport[];
+  /** Clones where git fails, as last reported (never holders; A25b). */
+  lastBrokenRepos: BrokenRepoReport[];
   /** shiftId -> consecutive heartbeats that did not report it. */
   missing: Map<string, number>;
   stopSentAt: Map<string, number>;

@@ -140,6 +140,29 @@ describe('card workability (could any agent ever take the current stage)', () =>
     expect((await detail(card.id))?.ok ?? true).toBe(true);
   });
 
+  it('a broken clone is named in the reason; a healthy holder keeps the card workable', async () => {
+    await freshState();
+    await hireTeam(w);
+    const card = await w.card({ title: 'Repo broken' });
+    await q('DELETE FROM workstation_repos WHERE workstation_id=$1', [w.workstationId]);
+    await q(
+      `INSERT INTO workstation_broken_repos (workstation_id, project_repo_id, local_path, error, broken_since, reported_at)
+       VALUES ($1,$2,'/tmp/x','failed to read .git/commondir: No such file or directory',now(),now())`,
+      [w.workstationId, w.repoId],
+    );
+    const wk = await detail(card.id);
+    expect(wk).toMatchObject({ ok: false, level: 'waiting' });
+    expect(wk.reason).toMatch(
+      /^Waiting: the clone of .+ on .+ is broken: failed to read \.git\/commondir: No such file or directory\.$/,
+    );
+    await q(
+      `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`,
+      [w.workstationId, w.repoId],
+    );
+    expect((await detail(card.id))?.ok ?? true).toBe(true);
+    await q('DELETE FROM workstation_broken_repos WHERE workstation_id=$1', [w.workstationId]);
+  });
+
   it('busy agents are reported only after the card waited a while', async () => {
     await freshState();
     await hireTeam(w);

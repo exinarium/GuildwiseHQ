@@ -30,6 +30,8 @@ export const DESK_SUBKIND = {
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
   handoffCheckBroken: 'handoff_check_broken',
   bugReported: 'bug_reported',
+  /** A clone on a workstation where git fails (for example an empty `.git/commondir`) stayed broken for minutes: one item per clone. */
+  brokenClone: 'broken_clone',
   /** A suite or regression run found the target app on another commit than the one it tests: no bug was filed. */
   regressionTargetMismatch: 'regression_target_mismatch',
   /** The regression loop stopped (redeploy failed, no DevOps engineer, cap, ...) or a rerun went green. */

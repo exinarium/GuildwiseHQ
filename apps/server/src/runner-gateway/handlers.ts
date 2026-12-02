@@ -132,6 +132,8 @@ import {
   queueVaultConfigure,
 } from '../commands/vaults.ts';
 import {
+  type BrokenCloneHit,
+  syncBrokenCloneNotices,
   syncClaudeAuthNotice,
   syncClaudeUsageNotice,
   syncLocalStepNotices,
@@ -187,6 +189,7 @@ import {
 } from './commands-queue.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
+import { syncLocalHolds } from './local-holds.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
@@ -289,6 +292,7 @@ export class RunnerHandlers {
         return this.heartbeat(conn, msg);
       case 'repos.report':
         conn.lastRepos = msg.repos;
+        conn.lastBrokenRepos = msg.brokenRepos ?? [];
         await this.matchRepos(conn);
         await recordRepoCatalog(this.ctx.pool, conn.workstationId, msg.repoCatalog, this.ctx.clock.now());
         return;
@@ -1156,6 +1160,7 @@ export class RunnerHandlers {
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
     conn.pushesDevopsState = (msg.capabilities ?? []).includes(DEVOPS_STATE_CAPABILITY);
     conn.lastRepos = msg.repos;
+    conn.lastBrokenRepos = msg.brokenRepos ?? [];
     // 1.10.0 (R18-S): what the runner decides itself. A runner that reports any of it keeps its grants locally, so the
     // web shows "confirm on the workstation" for them. The held list arrives with `approvals.held`.
     conn.setupPending = msg.setupPending === true;
@@ -1165,6 +1170,7 @@ export class RunnerHandlers {
     conn.local = msg.local ?? undefined;
     conn.localPolicy = msg.setupPending !== undefined || msg.startupRefused !== undefined;
     conn.helloShiftIds = msg.activeShifts.map((s) => s.shiftId);
+    conn.helloHeldShiftIds = msg.heldShifts ?? [];
     conn.helloChatIds = msg.activeChats ?? [];
     await exec(
       ctx.pool,
@@ -1345,7 +1351,8 @@ export class RunnerHandlers {
     }
     // Shifts the runner still runs but the server no longer holds.
     for (const shiftId of known) await this.stopIfClaimLost(conn, shiftId);
-    await this.reconcileDevops(conn, known, helloAt);
+    // Shifts the runner holds for a local yes stay open: they are not running, but the runner still knows them.
+    await this.reconcileDevops(conn, new Set([...known, ...(conn.helloHeldShiftIds ?? [])]), helloAt);
     await this.reconcileQuestions(conn, known, helloAt);
     await this.reconcileBaTasks(conn, known, helloAt);
     await this.reconcileCeo(conn, known, helloAt);
@@ -1586,6 +1593,7 @@ export class RunnerHandlers {
       ).map((r) => r.project_repo_id as string),
     );
     const matched = new Set<string>();
+    const brokenHits: BrokenCloneHit[] = [];
     await withAppendTx(ctx.pool, async (tx) => {
       await exec(tx, 'DELETE FROM workstation_repos WHERE workstation_id=$1', [conn.workstationId]);
       for (const r of conn.lastRepos) {
@@ -1616,7 +1624,47 @@ export class RunnerHandlers {
           );
         }
       }
+      // clones where git fails: stored apart from workstation_repos, so no reader counts them as holders
+      for (const b of conn.lastBrokenRepos) {
+        if (!b.remoteUrlNormalized) continue; // cannot be tied to a project repo
+        const matches = await rows(
+          tx,
+          `SELECT pr.id, pr.name AS repo_name, p.name AS project_name, p.org_id FROM project_repos pr
+             JOIN projects p ON p.id = pr.project_id
+             JOIN project_members pm ON pm.project_id = pr.project_id AND pm.user_id = $2 AND pm.status = 'active'
+            WHERE pr.remote_url_normalized = $1 AND pr.removed_at IS NULL`,
+          [normalizeRemoteUrl(b.remoteUrlNormalized), conn.userId],
+        );
+        for (const m of matches) {
+          const row = await one<{ broken_since: Date }>(
+            tx,
+            `INSERT INTO workstation_broken_repos (workstation_id, project_repo_id, local_path, error, broken_since, reported_at)
+             VALUES ($1,$2,$3,$4,$5,$5)
+             ON CONFLICT (workstation_id, project_repo_id, local_path) DO UPDATE
+               SET error=EXCLUDED.error, reported_at=EXCLUDED.reported_at
+             RETURNING broken_since`,
+            [conn.workstationId, m.id, b.localPath, b.error, now],
+          );
+          brokenHits.push({
+            repoId: m.id as string,
+            repoName: m.repo_name as string,
+            projectName: m.project_name as string,
+            orgId: m.org_id as string,
+            localPath: b.localPath,
+            error: b.error,
+            brokenSince: row?.broken_since ?? now,
+          });
+        }
+      }
+      await exec(tx, 'DELETE FROM workstation_broken_repos WHERE workstation_id=$1 AND reported_at <> $2', [
+        conn.workstationId,
+        now,
+      ]);
     });
+    // a notice failure never fails the repository match
+    await syncBrokenCloneNotices(ctx, { id: conn.workstationId, userId: conn.userId }, brokenHits).catch(
+      (err) => ctx.log.warn({ err }, 'could not sync the broken clone notices'),
+    );
     if (conn.setupCapable)
       await this.prepareNewProjects(
         conn,
@@ -1668,6 +1716,11 @@ export class RunnerHandlers {
   private approvalsHeld(conn: RunnerConn, msg: RunnerToServerOf<'approvals.held'>): void {
     conn.localPolicy = true;
     conn.heldItems = msg.items;
+    void syncLocalHolds(this.ctx, conn.workstationId, msg.items)
+      .then((changed) => {
+        if (changed) this.ctx.services.dispatcher.trigger();
+      })
+      .catch((err) => this.ctx.log.warn({ err }, 'local holds not synced'));
     if (msg.steps !== undefined) conn.localSteps = msg.steps;
     // easy-runner-setup: each step and each held item with a command becomes a desk notice (no mail); the card that
     // waits gets it. Commands already passed the shared grammar in the schema; an invalid one was dropped there.

@@ -11,6 +11,7 @@ import {
   localCommandOk,
   type OrgRole,
   type ProjectRole,
+  SNOOZE_REFUSED_SUBKINDS,
 } from '@aom/shared';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { userAvatarOf } from '../dto.ts';
@@ -29,8 +30,9 @@ SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.s
          WHERE x.id = d.ceo_action_id) AS ceo_action,
        (SELECT ca2.name FROM ceo_settings cs2 JOIN agents ca2 ON ca2.id = cs2.agent_id WHERE cs2.org_id = d.org_id) AS ceo_name,
        (SELECT json_build_object('id', ii.id, 'name', ii.name) FROM interests ii WHERE ii.project_id = d.project_id AND d.kind = 'rating') AS interest,
-       (SELECT json_build_object('nudgedAt', f.last_nudge_at, 'nudgeCount', f.nudge_count, 'snoozedUntil', f.snoozed_until)
-          FROM desk_follow_ups f WHERE f.desk_item_id = d.id AND (f.nudge_count > 0 OR f.snoozed_until IS NOT NULL)) AS follow_up
+       (SELECT json_build_object('nudgedAt', f.last_nudge_at, 'nudgeCount', f.nudge_count)
+          FROM desk_follow_ups f WHERE f.desk_item_id = d.id AND f.nudge_count > 0) AS follow_up,
+       (SELECT s.until FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1::uuid) AS my_snoozed_until
   FROM desk_items d
   LEFT JOIN cards c ON c.id = d.card_id
   LEFT JOIN projects p ON p.id = d.project_id
@@ -54,6 +56,13 @@ export const DESK_VISIBLE = `((d.project_id IN (SELECT project_id FROM project_m
    OR (d.project_id IS NULL AND (d.addressee_user_id = $1
         OR EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = d.org_id AND om.user_id = $1
                      AND om.status = 'active' AND om.role IN ('owner','admin'))))) AND d.triage <> 'pending')`;
+
+/**
+ * The item is snoozed by the person `$1` until after `nowParam` (alias `d`): hidden from that person's Desk list and counts
+ * only. Never part of DESK_VISIBLE: answering, approving, sweeps and the CEO still see it.
+ */
+export const snoozedForUserSql = (nowParam: string) =>
+  `EXISTS (SELECT 1 FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1 AND s.until > ${nowParam}::timestamptz)`;
 
 /**
  * May `userId` answer this item? (docs/ARCHITECTURE.md section 17.2) `orgRole` is the user's role in the item's
@@ -259,7 +268,15 @@ export function toDeskDto(
         }
       : {}),
     ...(r.interest ? { interest: r.interest } : {}),
-    ...(r.follow_up ? { followUp: r.follow_up } : {}),
+    ...(r.follow_up || r.my_snoozed_until
+      ? {
+          followUp: {
+            nudgedAt: r.follow_up?.nudgedAt ?? null,
+            nudgeCount: r.follow_up?.nudgeCount ?? 0,
+            snoozedUntil: iso(r.my_snoozed_until) ?? null,
+          },
+        }
+      : {}),
     dedupEntries: (r.dedup_ledger_ids as string[]).flatMap((id) => {
       const e = dedup.get(id);
       return e ? [e] : [];
@@ -407,25 +424,39 @@ export async function listDesk(
   db: Queryable,
   userId: string,
   orgId: string | null,
-  opts: { projectId?: string | undefined; status: 'open' | 'closed' | 'all' },
+  opts: {
+    projectId?: string | undefined;
+    status: 'open' | 'closed' | 'all';
+    /** Only the items the user has snoozed (the Snoozed view), soonest back first. */
+    snoozed?: boolean | undefined;
+    now?: Date | undefined;
+  },
 ): Promise<DeskListResponse> {
   const params = [userId, opts.projectId ?? null, orgId];
+  // Postgres rejects a parameter no statement uses, so each query gets only the ones it names.
+  const openParams = [...params, opts.now ?? new Date()];
+  const snoozedParams = [...openParams, [...SNOOZE_REFUSED_SUBKINDS]];
   // The tab's organization, plus the projects of organizations where the user is only a guest.
   const scope = `${DESK_VISIBLE} AND ($2::uuid IS NULL OR d.project_id = $2)
     AND (d.org_id = $3::uuid OR NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = d.org_id AND om.user_id = $1 AND om.status = 'active'))`;
+  // Items the user snoozed: manager-routed open items that may be snoozed at all.
+  const snoozedWhere = `${scope} AND d.status = 'open' AND d.routed_to = 'manager'
+    AND COALESCE(d.subkind, '') <> ALL($5::text[]) AND ${snoozedForUserSql('$4')}`;
   const open =
-    opts.status === 'closed'
-      ? []
+    opts.snoozed || opts.status === 'closed'
+      ? opts.snoozed
+        ? await rows(db, `${SELECT} WHERE ${snoozedWhere} ORDER BY my_snoozed_until ASC, d.id`, snoozedParams)
+        : []
       : await rows(
           db,
           // Next to the open items: what the CEO decided on a question or stop-loss (resolved, the decision on the item) until the owner reviews it.
-          `${SELECT} WHERE ${scope} AND ((d.status = 'open' AND d.routed_to = 'manager')
+          `${SELECT} WHERE ${scope} AND ((d.status = 'open' AND d.routed_to = 'manager' AND NOT ${snoozedForUserSql('$4')})
               OR (d.status <> 'open' AND d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}' AND ${UNREVIEWED_CEO_DECISION_SQL}))
             ORDER BY d.pinned DESC, d.blocking DESC, cardinality(d.affected_card_ids) DESC, d.created_at ASC, d.id`,
-          params,
+          openParams,
         );
   const closed =
-    opts.status === 'open'
+    opts.snoozed || opts.status === 'open'
       ? []
       : await rows(
           db,
@@ -449,6 +480,15 @@ export async function listDesk(
         r,
       ),
     );
+  if (opts.snoozed) return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length } };
+  const snoozedCount =
+    opts.status === 'closed'
+      ? undefined
+      : Number(
+          (
+            await rows(db, `SELECT count(*)::int AS n FROM desk_items d WHERE ${snoozedWhere}`, snoozedParams)
+          )[0]?.n ?? 0,
+        );
   const openItems = items.filter((i) => i.status === 'open');
   // CEO decisions are for review, not decisions waiting on the user: they are not part of the open count.
   const decisions = items.filter((i) => i.ceoDecision && !i.ceoDecision.reviewed).length;
@@ -460,6 +500,7 @@ export async function listDesk(
       ...(decisions > 0 ? { ceoDecisions: decisions } : {}),
       blocking: openItems.filter((i) => i.blocking).length,
       urgent: openItems.filter((i) => i.urgent).length,
+      ...(snoozedCount ? { snoozed: snoozedCount } : {}),
     },
   };
 }

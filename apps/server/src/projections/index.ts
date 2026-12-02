@@ -372,6 +372,7 @@ export const PROJECTION_TABLES = [
   'card_mentions',
   'org_follow_up',
   'desk_follow_ups',
+  'desk_snoozes',
   'delegate_grants',
   'delegate_exclusions',
   'role_pack_offers',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ownerApprovalDecision } from '../src/cards/lean-v6.ts';
+import { DEFAULT_OWNER_APPROVAL_SWITCHES, ownerApprovalDecision } from '../src/cards/lean-v6.ts';
 import { classifyDeployRisk } from '../src/platform/index.ts';
 import {
   highRiskByCategory,
@@ -90,7 +90,13 @@ describe('check-config high-risk category', () => {
 
   it('feeds the owner approval and the deploy risk', () => {
     expect(
-      ownerApprovalDecision({ highRisk: isHighRiskPaths(['apps/web/tsconfig.json']) } as never).reason,
+      ownerApprovalDecision({
+        policy: 'large_or_high_risk',
+        highRisk: isHighRiskPaths(['apps/web/tsconfig.json']),
+        reviewerHighRisk: false,
+        riskTier: 'small',
+        switches: DEFAULT_OWNER_APPROVAL_SWITCHES,
+      }).reason,
     ).toBe('high_risk');
     expect(classifyDeployRisk(['package.json']).categories).toEqual(['check_configuration']);
   });

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { devopsLane, devopsQueuePosition } from '../src/dispatcher/devops.ts';
+import { devopsLane, devopsQueuePosition, devopsQueueText } from '../src/dispatcher/devops.ts';
+import { SLOT_KINDS_SQL, takesSlotSql } from '../src/runner-gateway/shift-limit.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import type { FakeRunner } from './helpers/fake-runner.ts';
+import { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, pairWorkstation, until, type World } from './helpers/world.ts';
 
 let w: World;
@@ -698,5 +699,151 @@ describe('DevOps queue: waited-on first, plus an express slot', () => {
     await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [envReq]);
     await q(`UPDATE cards SET status='queued', parked_request_id=NULL WHERE id=$1`, [p.id]);
     expect(a.request.id).toBeTruthy();
+  });
+});
+
+describe('DevOps queue: a request held on the workstation does not block the others', () => {
+  const heldItem = (id: string, shiftId: string, summary: string) => ({
+    id,
+    kind: 'devops.task',
+    summary,
+    commandHash: 'a'.repeat(64),
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    shiftId,
+  });
+  const holdOf = async (shiftId: string) =>
+    (await q('SELECT local_hold_at FROM shifts WHERE id=$1', [shiftId]))[0]?.local_hold_at ?? null;
+  const pos = (id: string) => devopsQueuePosition(w.t.app.ctx.pool, id, { now: w.t.clock.now() });
+
+  /** Starts a request, has the runner accept it and report it held: returns the request id and its shift. */
+  async function hold(summary: string, cardId?: string) {
+    const a = await request(summary);
+    if (cardId) await q('UPDATE devops_requests SET card_id=$2 WHERE id=$1', [a.request.id, cardId]);
+    const s = await nextDevopsShift(r.received.length);
+    expect(s.devops?.requestId).toBe(a.request.id);
+    r.accepted(s.shiftId);
+    r.send('approvals.held', { items: [heldItem(`item-${a.request.id.slice(0, 8)}`, s.shiftId, summary)] });
+    await until(async () => (await holdOf(s.shiftId)) !== null, 3000, 'shift marked held');
+    return { id: a.request.id as string, shiftId: s.shiftId as string };
+  }
+  async function clean() {
+    await q(
+      `UPDATE devops_requests SET status='failed' WHERE status IN ('queued','running','needs_approval')`,
+    );
+    await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
+    r.send('approvals.held', { items: [] });
+    await r.barrier();
+  }
+
+  it('devopsLane: a held shift takes no slot, and the express slot stays closed while one is held', () => {
+    const now = new Date('2026-12-02T12:00:00Z');
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    const held = { startedAt: ago(60 * 60_000), cardId: 'card-a', heldLocally: true };
+    const run = { startedAt: ago(10 * 60_000), cardId: 'card-b', heldLocally: false };
+    expect(devopsLane([held], { cardId: null, waited: false }, now)).toBe('normal');
+    expect(devopsLane([held, run], { cardId: null, waited: false }, now)).toBeNull();
+    expect(devopsLane([run, held], { cardId: 'card-c', waited: true }, now)).toBeNull();
+    expect(devopsLane([run], { cardId: 'card-c', waited: true }, now)).toBe('express');
+  });
+
+  it('an unrelated request runs while one is held; the held one is named nowhere else', async () => {
+    await clean();
+    const a = await hold('inspect the postgres-test container');
+    expect(await pos(a.id)).toEqual({ state: 'held' });
+    const b = await request('install Chromium for the testers');
+    const sB = await nextDevopsShift(r.received.length);
+    expect(sB.devops?.requestId).toBe(b.request.id);
+    await accept(sB);
+    expect(await statusOf(a.id)).toBe('running');
+    await report(sB.shiftId, done('chromium installed'));
+    r.ended(sB.shiftId, 'reported');
+    expect(await statusOf(b.request.id)).toBe('done');
+    expect(await statusOf(a.id)).toBe('running');
+  });
+
+  it('a request of the same card waits behind the held one, and the queue text names it', async () => {
+    await clean();
+    const card = await w.card({ title: 'Needs postgres' });
+    const a = await hold('recreate postgres', card.id);
+    const c = await request('then check the schema');
+    await q('UPDATE devops_requests SET card_id=$2 WHERE id=$1', [c.request.id, card.id]);
+    const d = await request('an unrelated tidy-up');
+    const mark = r.received.length;
+    const sD = await nextDevopsShift(mark);
+    expect(sD.devops?.requestId).toBe(d.request.id);
+    await dispatcher().run();
+    await r.barrier();
+    expect(await statusOf(c.request.id)).toBe('queued');
+    const p = await pos(c.request.id);
+    expect(p).toMatchObject({ state: 'queued', behind: { requestId: a.id } });
+    expect(devopsQueueText(p)).toContain(`waiting for DevOps request ${a.id.slice(0, 8)}`);
+    expect(devopsQueueText(await pos(a.id))).toContain('held on the workstation');
+    // The unrelated request is counted without the one that waits for the hold.
+    await accept(sD);
+    await q(`UPDATE devops_requests SET status='queued', shift_id=NULL WHERE id=$1`, [d.request.id]);
+    expect(await pos(d.request.id)).toEqual({ state: 'queued', position: 1, of: 1 });
+  });
+
+  it('the dependent request runs once the held one is approved and finished', async () => {
+    await clean();
+    const card = await w.card({ title: 'Needs postgres 2' });
+    const a = await hold('recreate postgres', card.id);
+    const c = await request('then check the schema');
+    await q('UPDATE devops_requests SET card_id=$2 WHERE id=$1', [c.request.id, card.id]);
+    await dispatcher().run();
+    await r.barrier();
+    expect(await statusOf(c.request.id)).toBe('queued');
+    // Approved on the computer: the item leaves the held list, the shift starts.
+    r.send('approvals.held', { items: [] });
+    r.started(a.shiftId);
+    await until(
+      async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [a.shiftId, 'running']))[0],
+      3000,
+      'running',
+    );
+    expect(await holdOf(a.shiftId)).toBeNull();
+    await dispatcher().run();
+    await r.barrier();
+    expect(await statusOf(c.request.id)).toBe('queued'); // one engineer, A is running now
+    await report(a.shiftId, done('postgres recreated'));
+    r.ended(a.shiftId, 'reported');
+    const sC = await nextDevopsShift(r.received.length);
+    expect(sC.devops?.requestId).toBe(c.request.id);
+    await accept(sC);
+    await report(sC.shiftId, done('schema ok'));
+    r.ended(sC.shiftId, 'reported');
+  });
+
+  it('a held shift does not count against the workstation limit', async () => {
+    await clean();
+    const a = await hold('held for a yes');
+    const rows = await q(
+      `SELECT count(*)::int AS n FROM shifts WHERE workstation_id=$1 AND status <> 'ended' AND ${takesSlotSql()}`,
+      [w.workstationId],
+    );
+    const all = await q(
+      `SELECT count(*)::int AS n FROM shifts WHERE workstation_id=$1 AND status <> 'ended' AND ${SLOT_KINDS_SQL()}`,
+      [w.workstationId],
+    );
+    expect(Number(all[0]!.n) - Number(rows[0]!.n)).toBe(1);
+    expect(a.shiftId).toBeTruthy();
+  });
+
+  it('a reconnect keeps a held shift open when the runner lists it, and ends it lost when it does not', async () => {
+    await clean();
+    const a = await hold('held across a reconnect');
+    r.close();
+    r = await FakeRunner.connect(w.baseUrl, w.runnerToken);
+    r.hello({ heldShifts: [a.shiftId] });
+    await r.waitFor('welcome');
+    await r.barrier();
+    expect(await statusOf(a.id)).toBe('running');
+    r.close();
+    r = await FakeRunner.connect(w.baseUrl, w.runnerToken);
+    r.hello({});
+    await r.waitFor('welcome');
+    await until(async () => (await statusOf(a.id)) !== 'running', 3000, 'held shift ended lost');
+    expect(await statusOf(a.id)).toBe('queued');
   });
 });
