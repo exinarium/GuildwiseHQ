@@ -535,6 +535,7 @@ export async function environmentNotReadyEvents(
       // 1.10.0 (R18-D): the card organization's own engineer only, never another organization's.
       orgId: card.org_id,
       strictOrg: true,
+      ...(known ? { problemKey: known.key } : {}),
     }));
   } catch {
     return hardStop('This workstation has no DevOps engineer to ask.');

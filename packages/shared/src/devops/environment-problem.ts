@@ -27,6 +27,11 @@ const SIGNATURES: ReadonlyArray<[string, RegExp]> = [
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '[::1]']);
 
+const FILE_EXTENSIONS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'sql', 'yml', 'yaml', 'toml', 'cs', 'py', 'go', 'rs', 'java',
+  'kt', 'rb', 'php', 'sh', 'css', 'scss', 'html', 'vue', 'svelte', 'c', 'h', 'cpp', 'hpp', 'txt', 'lock', 'xml', 'csproj', 'sln',
+]);
+
 function targetOf(text: string): string | undefined {
   const m =
     /(?<![\w.-])((?:\d{1,3}(?:\.\d{1,3}){3})|(?:\[::1\])|(?:[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*)):(\d{2,5})(?!\d)/i.exec(
@@ -34,6 +39,8 @@ function targetOf(text: string): string | undefined {
     );
   if (!m?.[1] || !m[2]) return undefined;
   const host = m[1].toLowerCase();
+  const last = host.split('.').pop() ?? '';
+  if (!/^\d+$/.test(last) && FILE_EXTENSIONS.has(last)) return undefined; // "testing.ts:468" is a file, not a host
   return `${LOOPBACK.has(host) ? '127.0.0.1' : host}:${m[2]}`;
 }
 

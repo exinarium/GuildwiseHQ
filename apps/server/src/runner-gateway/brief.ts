@@ -1183,11 +1183,6 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
   return { checks: { suites: checkSuites(integrationTestsOf(project), repoId), detect: false } };
 }
 
-/**
- * The project repositories with a clone on a workstation, with their registered remote (credentials scrubbed). The
- * runner uses it to broker fetch and push to a loopback or private git host. The server has no view of the
- * workstation's network, so it sends all of them and the runner filters.
- */
 /** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
 async function environmentProblemBrief(
   db: Queryable,
@@ -1213,6 +1208,11 @@ async function environmentProblemBrief(
   };
 }
 
+/**
+ * The project repositories with a clone on a workstation, with their registered remote (credentials scrubbed). The
+ * runner uses it to broker fetch and push to a loopback or private git host. The server has no view of the
+ * workstation's network, so it sends all of them and the runner filters.
+ */
 export async function registeredReposOf(
   db: Queryable,
   workstationId: string,

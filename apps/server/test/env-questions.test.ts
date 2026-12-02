@@ -321,3 +321,42 @@ describe('the other ways in are gated too', () => {
     expect(bea).toBeDefined();
   });
 });
+
+describe('a request filed before the question is withdrawn by the answer', () => {
+  it('a tester rejection files a request keyed to the problem; "fixed" then withdraws it', async () => {
+    await reset();
+    await w.hire('Bea', 'builder', 'junior');
+    const other = await w.card({ title: 'Card T' });
+    const card = (await q('SELECT * FROM cards WHERE id=$1', [other.id]))[0]!;
+    await withAppendTx(w.t.app.ctx.pool, async (tx) => {
+      const events = await environmentNotReadyEvents(
+        w.t.app.ctx,
+        tx,
+        { id: w.workstationId, userId: w.owner.id },
+        card as any,
+        { problem: 'app_not_deployed', detail: TEXT_A } as any,
+      );
+      await w.t.app.ctx.store.append(events, { tx });
+    });
+    const filed = await requests();
+    expect(filed).toHaveLength(1);
+    expect(filed[0]!.problem_key).toBe(problemKey());
+    await cardAsks('Card A', { text: TEXT_A });
+    const [item] = (await envItems()).filter((i) => i.status === 'open');
+    // the dispatcher may have picked it up already; withdrawal applies to a request still waiting
+    await q(`UPDATE devops_requests SET status='queued' WHERE id=$1`, [filed[0]!.id]);
+    await ok(ownerAnswer(item!.id, { answer: 'Fixed, rerun', optionId: 'env-fixed' }));
+    expect((await requests())[0]!.status).toBe('failed');
+  });
+
+  it('a design question that cites a source file and a quote is not an environment question', async () => {
+    await reset();
+    await w.hire('Bea', 'builder', 'junior');
+    const { res } = await cardAsks('Card Z', {
+      text: `In apps/server/src/commands/testing.ts:468 the card says "return 404 for a missing card". Should it be 410?`,
+      topic: 'design',
+    });
+    expect(res.accepted).toBe(true);
+    expect(await envItems()).toHaveLength(0);
+  });
+});

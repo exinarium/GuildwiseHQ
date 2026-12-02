@@ -1800,6 +1800,7 @@ export class RunnerHandlers {
           cardId: shift.card_id ?? undefined,
           orgId: agent.org_id,
           strictOrg: true,
+          ...(problem ? { problemKey: problem.key } : {}),
         }),
       );
     } catch (err) {

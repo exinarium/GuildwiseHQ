@@ -79,3 +79,15 @@ describe('DevOps prompt: re-check before more access', () => {
     expect(renderDevopsPrompt(devops)).not.toContain('## The environment problem');
   });
 });
+
+describe('environmentProblemOf: source file references are not hosts', () => {
+  it('ignores file:line references even with a quoted text', () => {
+    expect(
+      environmentProblemOf(
+        `In apps/server/src/commands/testing.ts:468 the card says "return 404 for a missing card"`,
+        WS,
+      ),
+    ).toBeNull();
+    expect(environmentProblemOf(`foo.ts:42 "something quoted here, long enough"`, WS)).toBeNull();
+  });
+});

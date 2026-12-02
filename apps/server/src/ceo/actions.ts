@@ -886,8 +886,9 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
     const card = p.card ? await cardOf(tx, env, p.card) : undefined;
     if (p.card && !card) return refuse(`card ${p.card} not found`);
     // An environment problem a card asked about waits for the owner's answer on the desk: never filed from here.
+    let problem: ReturnType<typeof problemOfText> | undefined;
     if (p.kind !== 'recipe') {
-      const problem = problemOfText(p.text, String(found.ws.id));
+      problem = problemOfText(p.text, String(found.ws.id));
       const gate = problem
         ? await environmentProblemGate(tx, env.orgId, problem.key, env.ctx.clock.now())
         : undefined;
@@ -911,7 +912,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
       reservedKey: reserved ? 'devops_destructive' : null,
-      data: { ws: found.ws, card, project: found.project, target: found.target, again },
+      data: { ws: found.ws, card, project: found.project, target: found.target, again, problemKey: problem?.key },
     };
   },
   async execute(env, p, pr) {
@@ -934,6 +935,7 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
             : p.text,
         requestedBy: { kind: 'agent', id: env.agentId, name: env.agentName },
         origin: 'ceo',
+        ...(pr.data?.problemKey ? { problemKey: String(pr.data.problemKey) } : {}),
         ...(again ? { repeatOf: again } : {}),
         ...(card ? { cardId: card.id } : {}),
         ...(project || target

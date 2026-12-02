@@ -120,7 +120,9 @@ export async function environmentQuestion(
   const topic = report.topic as QuestionTopic | undefined;
   const inTopic = Boolean(topic && DEVOPS_TOPICS.includes(topic));
   const wsId = String(shift.workstation_id);
-  const problem = environmentProblemOf(`${report.text}\n${report.doing ?? ''}`, wsId);
+  // An explicit non-environment topic (design, requirements, code...) is never reclassified from its text.
+  const problem =
+    topic && !inTopic ? null : environmentProblemOf(`${report.text}\n${report.doing ?? ''}`, wsId);
   if (!inTopic && !problem) return undefined;
   const options: DeskOption[] = [{ id: ENV_OPTION_FIXED, label: 'It is fixed: re-run' }];
   const team = await getPlatformTeam(tx);
