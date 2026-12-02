@@ -1087,7 +1087,9 @@ export async function markShiftAccepted(ctx: Ctx, ws: WsRef, shiftId: string) {
     'UPDATE shifts SET accepted_at=$3 WHERE id=$1 AND workstation_id=$2 AND accepted_at IS NULL',
     [shiftId, ws.id, ctx.clock.now()],
   );
-  // A20: a DevOps shift the runner accepted passed its grant gate: parked work of that key resumes
+  // A20: a DevOps shift the runner accepted passed its grant gate: parked work of that key resumes. The runner's hold
+  // path (holdDevopsShift) sends its accept only after the gate and the box route passed (refusals return earlier), so
+  // a held shift proves the grant and the box too.
   await resumeOnAccepted(ctx, ws, shiftId);
 }
 

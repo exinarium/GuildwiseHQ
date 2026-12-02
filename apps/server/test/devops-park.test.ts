@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { classifyDevopsRejection, devopsParkBackoffMs, parkedText } from '../src/commands/devops-park.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -72,7 +73,7 @@ describe('classifyDevopsRejection', () => {
 
 describe('devopsParkBackoffMs', () => {
   const min = (n: number, push: boolean) => devopsParkBackoffMs(n, push) / 60_000;
-  it('doubles and caps (push: 4 to 30 min, older runner: 2 to 15 min)', () => {
+  it('doubles and caps (push: 4 to 30 min, older runner: 3 to 15 min)', () => {
     expect([1, 2, 3, 4, 5, 50].map((n) => min(n, true))).toEqual([4, 8, 16, 30, 30, 30]);
     expect([1, 2, 3, 4, 5, 50].map((n) => min(n, false))).toEqual([3, 6, 12, 15, 15, 15]);
   });
@@ -267,5 +268,82 @@ describe('parking DevOps work', () => {
     );
     expect(await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).toHaveLength(0);
     expect((await statuses()).every((x) => x.endsWith(':queued'))).toBe(true);
+  });
+
+  it('box cause: parks on a broken box and resumes when devops.state reports that runtime working again', async () => {
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    w.t.clock.advance(31_000);
+    const [s1] = await pass();
+    expect(s1).toBeTruthy();
+    const row = (await q('SELECT org_id, agent_id FROM shifts WHERE id=$1', [s1.shiftId]))[0] as any;
+    r.rejected(s1.shiftId, 'devops_blocked', {
+      detail: 'DevOps cannot work on this computer yet: bubblewrap is missing.',
+      devopsBlocked: {
+        cause: 'box',
+        orgId: row.org_id,
+        agentId: row.agent_id,
+        missing: 'bubblewrap is missing',
+        command: 'guildwise-runner setup',
+      },
+    });
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`))[0],
+      3000,
+      'box park',
+    );
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`),
+    ).toHaveLength(1);
+    const runtime = ((await q('SELECT runtime FROM agents WHERE id=$1', [row.agent_id]))[0] as any).runtime;
+
+    // another runtime reported working, or this one still broken: the park stays
+    r.send('devops.state', {
+      grants: [],
+      boxes: [
+        { runtime: `${runtime}-other`, missing: null },
+        { runtime, missing: 'bubblewrap is missing' },
+      ],
+    });
+    await sleep(100);
+    expect(await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).toHaveLength(1);
+
+    r.send('devops.state', { grants: [], boxes: [{ runtime, missing: null }] });
+    await until(
+      async () => (await q(`SELECT 1 FROM devops_parks WHERE resumed_how='runner_state' AND cause='box'`))[0],
+      3000,
+      'box resumed',
+    );
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`),
+    ).toHaveLength(0);
+  });
+
+  it('isolation: a park of another key or workstation does not hold this one back', async () => {
+    // end the open shift of the previous test
+    await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
+    const org = ((await q('SELECT org_id FROM devops_requests LIMIT 1'))[0] as any).org_id;
+    const agent = ((await q('SELECT devops_agent_id FROM devops_requests LIMIT 1'))[0] as any)
+      .devops_agent_id;
+    const other = '99999999-9999-4999-8999-999999999999';
+    const ws2 = { workstationId: randomUUID() };
+    await q(
+      `INSERT INTO workstations (id, user_id, name, token_hash, status, paired_at, connected)
+       SELECT $1, user_id, 'Other', $2, 'active', now(), false FROM workstations WHERE id=$3`,
+      [ws2.workstationId, randomUUID(), w.workstationId],
+    );
+    const mk = (wsId: string, orgId: string, agentId: string) =>
+      q(
+        `INSERT INTO devops_parks (id, workstation_id, org_id, agent_id, cause, missing, next_probe_at, parked_at)
+         VALUES (gen_random_uuid(), $1,$2,$3,'grant','x',$4,$4)`,
+        [wsId, orgId, agentId, new Date(w.t.clock.now().getTime() + 3_600_000)],
+      );
+    await mk(w.workstationId, other, agent); // another organisation on W
+    await mk(w.workstationId, org, other); // another DevOps engineer on W
+    await mk(ws2.workstationId, org, agent); // another workstation
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    w.t.clock.advance(31_000);
+    const started = await pass();
+    expect(started).toHaveLength(1); // the unparked key on W still dispatches
   });
 });
