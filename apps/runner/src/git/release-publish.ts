@@ -46,7 +46,6 @@ import {
   MergeRepoError,
   mergeTrees,
   originTipIn,
-  type PushCredentials,
   pushFastForwardFrom,
   pushFrom,
   revParseIn,

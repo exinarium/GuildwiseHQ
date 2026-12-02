@@ -18,7 +18,7 @@ import {
   signOffFor,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
-import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
+import { appOfPlan } from './gh.ts';
 import { git, hasRemote, revParse } from './git.ts';
 import {
   type AppTokenProbe,
