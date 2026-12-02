@@ -23,6 +23,7 @@ const SKIP_DIRS = new Set([
 const MAX_FILES = 6000;
 const MAX_DEPTH = 3;
 const MAX_READ = 256 * 1024;
+const MAX_READ_LARGE = 16 * 1024 * 1024;
 
 /** The repository's files to depth 3 (relative, `/`-separated), build and dependency folders skipped. */
 export function scanRepoFiles(root: string): string[] {
@@ -51,11 +52,12 @@ export function viewOf(root: string, platform: Platform = process.platform as Pl
   return {
     files: scanRepoFiles(root),
     platform,
-    read(rel) {
+    read(rel, maxBytes) {
       try {
         const p = join(root, rel);
-        if (statSync(p).size > MAX_READ * 8) return null;
-        return readFileSync(p, 'utf8').slice(0, MAX_READ);
+        const cap = Math.min(Math.max(maxBytes ?? MAX_READ, 1), MAX_READ_LARGE);
+        if (statSync(p).size > Math.max(cap, MAX_READ * 8)) return null;
+        return readFileSync(p, 'utf8').slice(0, cap);
       } catch {
         return null;
       }

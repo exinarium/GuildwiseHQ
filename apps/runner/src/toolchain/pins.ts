@@ -63,3 +63,53 @@ export const YTDLP = {
     },
   },
 } as const;
+
+/**
+ * Playwright's Chrome Headless Shell (the browser a headless Playwright launch uses; Chrome for Testing builds served by
+ * cdn.playwright.dev). Neither Playwright nor Chrome for Testing publishes a checksum, so the sha256 of each file is pinned
+ * here, read at pin time: download the file from cdn.playwright.dev AND from
+ * storage.googleapis.com/chrome-for-testing-public, and pin it only when the two digests agree.
+ *
+ * `versions`: Playwright `x.y` (or an exact `x.y.z` override) -> browser revision, from that release's
+ * `playwright-core/browsers.json` (`chromium-headless-shell`). `builds`: revision -> the download. A file whose `sha256`
+ * is empty is not pinned yet: that platform is reported as "not managed" and nothing is downloaded for it.
+ */
+export const PLAYWRIGHT_CHROMIUM: {
+  versions: Record<string, string>;
+  builds: Record<
+    string,
+    {
+      browserVersion: string;
+      files: Record<string, { path: string; dir: string; sha256: string }>;
+    }
+  >;
+} = {
+  versions: { '1.65': '1254' },
+  builds: {
+    '1254': {
+      browserVersion: '158.0.8127.18',
+      files: {
+        'linux-x64': {
+          path: 'linux64/chrome-headless-shell-linux64.zip',
+          dir: 'chrome-headless-shell-linux64',
+          sha256: '',
+        },
+        'linux-arm64': {
+          path: 'linux-arm64/chrome-headless-shell-linux-arm64.zip',
+          dir: 'chrome-headless-shell-linux-arm64',
+          sha256: '',
+        },
+        'darwin-x64': {
+          path: 'mac-x64/chrome-headless-shell-mac-x64.zip',
+          dir: 'chrome-headless-shell-mac-x64',
+          sha256: '',
+        },
+        'darwin-arm64': {
+          path: 'mac-arm64/chrome-headless-shell-mac-arm64.zip',
+          dir: 'chrome-headless-shell-mac-arm64',
+          sha256: '',
+        },
+      },
+    },
+  },
+};

@@ -353,6 +353,7 @@ import {
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
+import { playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -1059,6 +1060,11 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      browsersPath: () => {
+        const root = opts.toolchainsRoot ?? toolchainsRoot();
+        const p = playwrightBrowsersPath(root);
+        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+      },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
       submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
@@ -2765,7 +2771,7 @@ export class Runner {
           createHash('sha256').update(remote).digest('hex').slice(0, 16),
         );
         mkdirSync(depsHome, { recursive: true, mode: 0o700 });
-        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome, tcRoot));
       };
     }
     const accHome = accountHome();

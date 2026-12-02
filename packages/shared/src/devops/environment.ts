@@ -124,6 +124,8 @@ export const EnvEnsurePayloadSchema = z.object({
     )
     .min(1),
   access: DevOpsAccessSchema,
+  /** The organisation has an active tester agent (its E2E browser is wanted, advisory). Absent: unknown, not asked. */
+  testerRole: z.boolean().optional(),
 });
 export type EnvEnsurePayload = z.infer<typeof EnvEnsurePayloadSchema>;
 
