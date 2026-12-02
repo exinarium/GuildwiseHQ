@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { isValidReportPath } from '../cards/fields.ts';
-import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { E2eAreaMapSchema, OwnerApprovalPolicySchema } from '../cards/lean-v6.ts';
 import {
   AccountKeySchema,
@@ -36,6 +35,7 @@ import {
   RepoVisibilitySchema,
   repoNameError,
 } from '../repo/index.ts';
+import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';

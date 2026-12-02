@@ -18,7 +18,6 @@ import {
   signOffFor,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
-import { addSignOff, signOffDecision } from './sign-off.ts';
 import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
 import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
 import {
@@ -34,6 +33,7 @@ import { integrationBranchName, withIntegrationWorktree } from './integration.ts
 import { componentFactsAt, escapeRe } from './release-facts.ts';
 import { formatNotice, formatReleaseFiles, type ReleaseExec } from './release-format.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff, signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleaseShipInput {

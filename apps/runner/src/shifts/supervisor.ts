@@ -194,7 +194,6 @@ import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
 import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
-import { sealBranch } from '../git/sign-off.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -225,6 +224,7 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
+import { sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { redactGitError } from '../git/submodule-fill.ts';
 import {
@@ -3255,7 +3255,11 @@ export class ShiftSupervisor {
 
   /** "Sign off commits (DCO)" is in effect for the repository this shift commits in. */
   private signOffOn(s: ActiveShift): boolean {
-    return !!s.msg.worktree && s.msg.agent.permissions.mayCommit && signOffFor(s.msg.postAs, s.msg.worktree.remoteUrlNormalized);
+    return (
+      !!s.msg.worktree &&
+      s.msg.agent.permissions.mayCommit &&
+      signOffFor(s.msg.postAs, s.msg.worktree.remoteUrlNormalized)
+    );
   }
 
   /**
@@ -3273,7 +3277,9 @@ export class ShiftSupervisor {
       if (r.rewritten > 0)
         this.log.info(`${s.msg.brief.card.ref}: signed off ${r.rewritten} commit(s) on ${wt.branchName}`);
     } catch (err) {
-      this.log.warn(`${s.msg.brief.card.ref}: could not sign off the commits on ${wt.branchName}: ${String(err)}`);
+      this.log.warn(
+        `${s.msg.brief.card.ref}: could not sign off the commits on ${wt.branchName}: ${String(err)}`,
+      );
     }
   }
 

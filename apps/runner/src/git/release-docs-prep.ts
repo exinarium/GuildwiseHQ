@@ -25,7 +25,6 @@ import {
 } from './identity.ts';
 import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
 import { dropTip, latestTip, recordTip } from './pushable-tips.ts';
-import { addSignOff, signOffDecision } from './sign-off.ts';
 import {
   type DocsPrepExec,
   type DocsPrepExecFactory,
@@ -39,6 +38,7 @@ import {
 import { lastReleaseTagAt } from './release-facts.ts';
 import { pushFastForward } from './release-ship.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff, signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleaseDocsPrepInput {

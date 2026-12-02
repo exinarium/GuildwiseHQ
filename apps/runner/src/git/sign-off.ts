@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { type SignOffDetection } from './dco.ts';
+import type { SignOffDetection } from './dco.ts';
 import { casUpdateRef, git } from './git.ts';
 
 /**

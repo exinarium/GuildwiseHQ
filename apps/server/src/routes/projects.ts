@@ -45,6 +45,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject, projectRole } from '../authz/scope.ts';
 import { setArchitectSettings } from '../commands/architect.ts';
+import { setRepoSignOff } from '../commands/commit-as.ts';
 import { setRepoComponentRules, setRepoReleaseName } from '../commands/component-rules.ts';
 import { cancelConversion, convertPreview, convertProject } from '../commands/convert.ts';
 import { setProjectDesignGate } from '../commands/design-gate.ts';
@@ -52,7 +53,6 @@ import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
-import { setRepoSignOff } from '../commands/commit-as.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
 import {

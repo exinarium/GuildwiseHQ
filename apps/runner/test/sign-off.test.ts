@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { signOffFor } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { addSignOff, signOffDecision, signOffLine, signOffRange, sealBranch } from '../src/git/sign-off.ts';
+import { addSignOff, sealBranch, signOffDecision, signOffLine, signOffRange } from '../src/git/sign-off.ts';
 import { cleanupTmp, makeRepo, sh } from './helpers.ts';
 
 cleanupTmp();
@@ -99,16 +98,18 @@ describe('signOffRange and sealBranch', () => {
     sh(clone, 'git', ['checkout', '-q', 'card']);
     sh(clone, 'git', ['merge', '-q', '--no-ff', '-m', 'merge side', 'side']);
     const before = sh(clone, 'git', ['rev-parse', 'HEAD^{tree}']);
-    const authors = sh(clone, 'git', ['log', '--format=%ae %ad', '--date=raw', 'main..card']).split('\n').sort();
+    const authors = sh(clone, 'git', ['log', '--format=%ae %ad', '--date=raw', 'main..card'])
+      .split('\n')
+      .sort();
 
     const r = await sealBranch(clone, { branch: 'card', base: 'main', id: ID });
     expect(r.rewritten).toBe(5);
 
     expect(sh(clone, 'git', ['rev-parse', 'HEAD^{tree}'])).toBe(before);
     expect(sh(clone, 'git', ['status', '--porcelain'])).toBe('');
-    expect(sh(clone, 'git', ['log', '--format=%ae %ad', '--date=raw', 'main..card']).split('\n').sort()).toEqual(
-      authors,
-    );
+    expect(
+      sh(clone, 'git', ['log', '--format=%ae %ad', '--date=raw', 'main..card']).split('\n').sort(),
+    ).toEqual(authors);
     for (const c of log(clone, 'main..card')) {
       const body = c.split('\x1f')[3] ?? '';
       expect(body.split('\n').filter((l) => l === LINE)).toHaveLength(1);
@@ -138,7 +139,7 @@ describe('signOffRange and sealBranch', () => {
     expect(await sealBranch(clone, { branch: 'card', base: 'main', id: ID })).toEqual({ rewritten: 0 });
     expect(sh(clone, 'git', ['rev-parse', 'HEAD'])).toBe(tip);
     writeFileSync(join(clone, '.git', 'MERGE_HEAD'), `${tip}\n`);
-    commitFile; // (a merge in progress is skipped, whatever the branch holds)
+    // a merge in progress is skipped, whatever the branch holds
     expect((await sealBranch(clone, { branch: 'card', base: 'main', id: ID })).skipped).toBe('in_progress');
   });
 
@@ -151,6 +152,5 @@ describe('signOffRange and sealBranch', () => {
     expect(sh(clone, 'git', ['rev-parse', 'refs/heads/card'])).toBe(tip);
     const again = await signOffRange(clone, { tip: r.tip, exclude: ['main'], id: ID });
     expect(again).toEqual({ tip: r.tip, rewritten: 0 });
-    execFileSync('git', ['--version']);
   });
 });

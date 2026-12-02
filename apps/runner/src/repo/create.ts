@@ -256,7 +256,9 @@ export class RepoCreator {
           `user.email=${who.email}`,
           'commit',
           '-m',
-          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl)) ? addSignOff('Initial commit', who) : 'Initial commit',
+          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl))
+            ? addSignOff('Initial commit', who)
+            : 'Initial commit',
           '--allow-empty',
         ],
         commitEnv(who),
@@ -381,7 +383,9 @@ export class RepoCreator {
           `user.email=${who.email}`,
           'commit',
           '-m',
-          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl)) ? addSignOff('Initial commit', who) : 'Initial commit',
+          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl))
+            ? addSignOff('Initial commit', who)
+            : 'Initial commit',
           '--allow-empty',
         ],
         commitEnv(who),

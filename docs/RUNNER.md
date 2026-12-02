@@ -1850,6 +1850,27 @@ The runner reports the identity each clone would use (`identity: {name, email, s
 web app shows it in Project settings. Tests set `GIT_CONFIG_GLOBAL` to a temporary file (`test/setup-git.ts`); nothing reads
 the real `~/.gitconfig`.
 
+### Sign off commits (DCO), capability `sign-off:1`
+
+The project setting **Sign off commits (DCO)** (default off, with a per-repository override) reaches the runner as
+`postAs.signOff`: the normalized remote URLs whose value in effect is on (`signOffFor(plan, url)` in `packages/shared`).
+The plan is `null` when no app is selected and nothing signs off, so payloads of everyone else are unchanged. One rule
+lives in `src/git/sign-off.ts`: the setting on means every commit gets `Signed-off-by: <name> <email>` of the identity
+resolved above (the author; never another one, and no identity still fails as before). The setting off means every path
+does what it did before: the release paths (`landByMerge`, `mergeBack`, `commitRelease`, `commitPrepare`) use the explicit
+request, else `detectSignOff` (`dco.ts`), the submodule pin always signs, and everything else adds nothing. `addSignOff`
+never adds an identical line twice.
+
+Agents run git themselves and no hook can force a trailer (`--no-verify`, `commit-tree`, `core.hooksPath`), so the runner
+signs what they made, with no agent process running: `sealBranch` rewrites the commits of the card branch that lack the
+line (same tree, author, committer and dates; merges included) and moves the branch by compare-and-swap. It runs at a
+build handoff, before the diff and the evidence head are measured, at the end of a shift before the shift-end tip is
+recorded, and again at finalize after the rebase, before anything is merged or pushed. Commits that are on origin or on the
+base branch are never rewritten. The runner's own commits (leftovers, merges, syncs of main, rebases, release and docs-prep
+commits, saved-work stashes, the first commit of `repo.create`) carry the trailer when they are made. The server refuses a
+command with `runner_too_old` when a repository signs off and the workstation lacks `sign-off:1`. The repository scan
+reports `signOffRequired` (from `detectSignOff`) for the hint in project settings.
+
 ### Acting as the project's app (push, fetch, `gh`)
 
 A project that posts as a GitHub App sends its post-as plan (`postAs`) with `shift.start`, `finalize.execute`,

@@ -7,7 +7,6 @@ import {
   type IpcRpcResponse,
   isSafeRelativeDir,
   RUN_WORKTREE_KEEP_HOURS,
-  signOffFor,
   type RunDeclaredService,
   type RunDockerAccess,
   type RunDockerOff,
@@ -28,6 +27,7 @@ import {
   runDockerLine,
   runDockerOffText,
   runOrder,
+  signOffFor,
   validateRunPlan,
   withDependencies,
 } from '@aom/shared';
