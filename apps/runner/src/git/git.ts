@@ -132,6 +132,12 @@ async function withSubmoduleGuards(
  * (`forge/app-repos.ts`), or null. The push target is the first non-option word after `push` (a url, or a remote
  * name read with `git remote get-url`), `origin` when there is none.
  */
+/** A runner-private repository (merge-repo.ts) -> the clone it serves: its pushes are checked as that clone's. */
+const pushScopes = new Map<string, string>();
+export const setPushScope = (privatePath: string, clone: string): void => {
+  pushScopes.set(resolve(privatePath), clone);
+};
+
 async function pushTripwire(
   cwd: string,
   args: string[],
@@ -139,7 +145,9 @@ async function pushTripwire(
 ): Promise<string | null> {
   const at = subcommandIndex(args);
   if (at < 0 || args[at] !== 'push' || env?.[APP_GIT_MARKER]) return null;
-  if (!appRepos.watches(cwd)) return null;
+  const scoped = pushScopes.has(resolve(cwd));
+  const scope = pushScopes.get(resolve(cwd)) ?? cwd;
+  if (!appRepos.watches(scope)) return null;
   const rest = args.slice(at + 1);
   const words = rest.includes('--') ? rest.filter((a) => a !== '--') : rest.filter((a) => !a.startsWith('-'));
   const target = words[0] ?? 'origin';
@@ -149,14 +157,18 @@ async function pushTripwire(
       cwd,
       reject: false,
       stdin: 'ignore',
-      env: { ...GIT_HARDEN_ENV },
+      // a private repository is bare: name it explicitly (works with safe.bareRepository=explicit)
+      env: { ...GIT_HARDEN_ENV, ...(scoped ? { GIT_DIR: cwd } : {}) },
       extendEnv: true,
     });
     url = String(r.stdout ?? '').trim();
+    // an app-posting repository's private push whose target cannot be read is refused, never let through
+    if (scoped && (r.exitCode !== 0 || !url))
+      return `refusing to push: the remote '${target}' of the private merge repository could not be read`;
     if (r.exitCode !== 0 || !url) return null;
   }
   const normalized = normalizeRemoteUrl(url);
-  const hit = appRepos.find(cwd, normalized);
+  const hit = appRepos.find(scope, normalized);
   return hit ? tripwireMessage(normalized, hit.label) : null;
 }
 

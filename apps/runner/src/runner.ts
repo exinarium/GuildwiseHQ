@@ -236,6 +236,7 @@ import {
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
 } from './git/identity.ts';
+import { MERGE_REPO_DIR, setMergeRepoRoot } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
@@ -700,6 +701,8 @@ export class Runner {
     setConflictRecords(ConflictRecords.forRoot(this.paths.root));
     // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
+    // D1: the runner's private merge repositories (the only place it merges and pushes from)
+    setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
     const pdir = opts.policyDir ?? policyDir();

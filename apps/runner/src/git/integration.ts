@@ -19,6 +19,26 @@ async function dropLegacyBranch(repoPath: string, tempBranch: string): Promise<v
 }
 
 /**
+ * Removes what an earlier runner left of an integration: its worktree at `dir`, the temporary branch of that name and the
+ * legacy `aom-integration/` one. Merges no longer run in such a worktree (they run in the private merge repository); this
+ * only tidies a clone an older runner used.
+ */
+export async function sweepIntegrationLeftovers(input: {
+  repoPath: string;
+  dir: string;
+  root: string;
+  tempBranch: string;
+}): Promise<void> {
+  await removeWorktree({
+    path: input.dir,
+    branchName: input.tempBranch,
+    deleteBranch: true,
+    roots: [input.root],
+  });
+  await dropLegacyBranch(input.repoPath, input.tempBranch);
+}
+
+/**
  * Runs `fn` inside a throwaway worktree of the clone, DETACHED at `startPoint` (a merge into the working branch is made
  * here, never in the card's worktree or the user's checkout). gate-fixes-2 Rework 2 (B3): no branch in the shared refs,
  * which an agent session could rewrite between the runner's merge and its `rev-parse HEAD`; the detached HEAD lives in
@@ -30,15 +50,7 @@ export async function withIntegrationWorktree<T>(
   input: { repoPath: string; dir: string; root: string; tempBranch: string; startPoint: string },
   fn: (integration: string) => Promise<T>,
 ): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
-  const cleanup = async () => {
-    await removeWorktree({
-      path: input.dir,
-      branchName: input.tempBranch,
-      deleteBranch: true,
-      roots: [input.root],
-    });
-    await dropLegacyBranch(input.repoPath, input.tempBranch);
-  };
+  const cleanup = () => sweepIntegrationLeftovers(input);
   await cleanup();
   await mkdir(dirname(input.dir), { recursive: true });
   const add = await git(input.repoPath, ['worktree', 'add', '--detach', '--', input.dir, input.startPoint]);

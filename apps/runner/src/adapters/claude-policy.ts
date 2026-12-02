@@ -340,6 +340,8 @@ export const RUNNER_PRIVATE = [
   'conflicts.json',
   // quiet-approvals R2: the exact DevOps jobs approved on this computer
   'approved-requests.json',
+  // D1: the runner's private merge repositories (one bare repository per clone)
+  'merge',
 ];
 
 /**

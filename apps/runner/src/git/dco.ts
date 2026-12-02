@@ -9,37 +9,48 @@ export interface SignOffDetection {
 
 const DCO_TEXT = /Developer Certificate of Origin|Signed-off-by/i;
 
-async function read(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
+/** Where the repository's files are read from: a checkout, or a commit of a git repository. */
+export interface FileReader {
+  read(path: string): Promise<string | null>;
+  /** Names in a directory (`.github/workflows`); empty when there is none. */
+  list(path: string): Promise<string[]>;
 }
+
+const fsReader = (dir: string): FileReader => ({
+  async read(path) {
+    try {
+      return await readFile(join(dir, path), 'utf8');
+    } catch {
+      return null;
+    }
+  },
+  async list(path) {
+    try {
+      return await readdir(join(dir, path));
+    } catch {
+      return [];
+    }
+  },
+});
 
 /**
  * Whether the repository at `dir` (a checkout) asks for a Developer Certificate of Origin sign-off: a DCO bot
  * configuration, a CI workflow that checks for `Signed-off-by`, or a contributing guide that names the DCO.
  */
-export async function detectSignOff(dir: string): Promise<SignOffDetection> {
-  if ((await read(join(dir, '.github', 'dco.yml'))) !== null)
-    return { required: true, reason: '.github/dco.yml' };
-  const workflows = join(dir, '.github', 'workflows');
-  let names: string[] = [];
-  try {
-    names = (await readdir(workflows)).filter((n) => /\.ya?ml$/i.test(n)).sort();
-  } catch {
-    // no workflows folder
-  }
+export async function detectSignOff(source: string | FileReader): Promise<SignOffDetection> {
+  const fs = typeof source === 'string' ? fsReader(source) : source;
+  const read = (p: string) => fs.read(p);
+  if ((await read('.github/dco.yml')) !== null) return { required: true, reason: '.github/dco.yml' };
+  const names = (await fs.list('.github/workflows')).filter((n) => /\.ya?ml$/i.test(n)).sort();
   for (const n of names) {
-    const text = await read(join(workflows, n));
+    const text = await read(`.github/workflows/${n}`);
     if (text !== null && /Signed-off-by/i.test(text))
       return { required: true, reason: `.github/workflows/${n}` };
   }
-  const gitlab = await read(join(dir, '.gitlab-ci.yml'));
+  const gitlab = await read('.gitlab-ci.yml');
   if (gitlab !== null && /Signed-off-by/i.test(gitlab)) return { required: true, reason: '.gitlab-ci.yml' };
   for (const f of ['CONTRIBUTING.md', '.github/CONTRIBUTING.md', 'docs/CONTRIBUTING.md']) {
-    const text = await read(join(dir, f));
+    const text = await read(f);
     if (text !== null && DCO_TEXT.test(text)) return { required: true, reason: f };
   }
   return { required: false };
