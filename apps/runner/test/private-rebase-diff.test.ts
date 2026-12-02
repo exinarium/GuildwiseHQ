@@ -14,6 +14,7 @@ import type { ReviewerRunSpec } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { computeCardDiff, DiffBaseError } from '../src/git/card-diff.ts';
 import { computeDiffStats } from '../src/git/diffstat.ts';
+import { setGitAfterHook } from '../src/git/git.ts';
 import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
 import { RebaseError, rebaseOntoBase, rebaseSeams } from '../src/git/rebase.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
@@ -24,6 +25,7 @@ import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 cleanupTmp();
 afterEach(() => {
   rebaseSeams.beforeBringBack = null;
+  setGitAfterHook(null);
 });
 
 const mergeRoot = (): string => {
@@ -186,6 +188,60 @@ describe('a runner rebase reads origin from the private repository (D1 part 2)',
     expect(sh(path, 'git', ['rev-parse', 'HEAD'])).toBe(head);
     expect(sh(path, 'git', ['status', '--porcelain'])).toBe('');
     expect(existsSync(join(path, '.git'))).toBe(true);
+  });
+
+  it('the clone’s signing settings reach the rebase in the private worktree', async () => {
+    mergeRoot();
+    const { repo, path } = await rebaseSetup();
+    sh(repo.clone, 'git', ['config', '--local', 'user.signingkey', 'KEY123']);
+    sh(repo.clone, 'git', ['config', '--local', 'gpg.program', '/bin/true']);
+    const seen: string[][] = [];
+    setGitAfterHook((args, cwd) => {
+      if (cwd.includes('.wt') && args.includes('rebase')) seen.push(args);
+    });
+    expect(await rebaseOntoBase(path, 'main')).toBe('rebased');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual(
+      expect.arrayContaining(['-c', 'user.signingkey=KEY123', '-c', 'gpg.program=/bin/true']),
+    );
+    expect(seen[0]).not.toContain('commit.gpgsign=true');
+  });
+
+  it('commit.gpgsign of the clone makes the rebase sign', async () => {
+    mergeRoot();
+    const { repo, path } = await rebaseSetup();
+    sh(repo.clone, 'git', ['config', '--local', 'commit.gpgsign', 'true']);
+    sh(repo.clone, 'git', ['config', '--local', 'gpg.program', '/bin/false']);
+    const seen: string[][] = [];
+    setGitAfterHook((args, cwd) => {
+      if (cwd.includes('.wt') && args.includes('rebase')) seen.push(args);
+    });
+    await rebaseOntoBase(path, 'main').catch(() => undefined);
+    expect(seen[0]).toEqual(expect.arrayContaining(['-c', 'commit.gpgsign=true']));
+  });
+
+  it('the private worktree and the rebase run with the git-lfs smudge filter off', async () => {
+    mergeRoot();
+    const { path } = await rebaseSetup();
+    const bin = mkdtempSync(join(tmp(), 'gitbin-'));
+    const log = join(bin, 'calls.log');
+    // a git in front of the real one that notes the smudge variable of the calls we care about
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\ncase " $* " in *" update-ref "*) ;; *" worktree add "*|*" rebase "*) echo "$* skip=\${GIT_LFS_SKIP_SMUDGE:-unset}" >> '${log}';; esac\nexec /usr/bin/git "$@"\n`,
+      { mode: 0o755 },
+    );
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath}`;
+    try {
+      expect(await rebaseOntoBase(path, 'main')).toBe('rebased');
+    } finally {
+      process.env.PATH = oldPath;
+    }
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls.some((c) => c.includes('worktree'))).toBe(true);
+    expect(calls.some((c) => c.includes('rebase'))).toBe(true);
+    for (const c of calls) expect(c).toMatch(/skip=1$/);
   });
 
   it('a dirty tracked file refuses the rebase with git’s own text and changes nothing', async () => {

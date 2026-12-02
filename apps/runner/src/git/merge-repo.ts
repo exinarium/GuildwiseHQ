@@ -194,7 +194,10 @@ export async function withPrivateWorktree<T>(
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const wt = join(dir, randomBytes(6).toString('hex'));
-  const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', wt, sha]);
+  // the trees do not change: a git-lfs smudge filter must not download every LFS object into the private repository
+  const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', wt, sha], {
+    env: { GIT_LFS_SKIP_SMUDGE: '1' },
+  });
   if (add.exitCode !== 0)
     throw new MergeRepoError(`could not make a private worktree: ${(add.stderr || add.stdout).trim()}`);
   try {
@@ -319,7 +322,7 @@ export function cleanMessage(msg: string): string {
 }
 
 /** The clone's own signing settings (its local config is not writable by sessions), as `-c` options for commit-tree. */
-async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
+export async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
   const get = async (k: string) =>
     (await git(clone, ['config', '--local', '--get', k])).stdout.trim() || undefined;
   const conf: string[] = [];

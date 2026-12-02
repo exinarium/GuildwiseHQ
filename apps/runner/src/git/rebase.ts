@@ -33,6 +33,7 @@ import {
   ingest,
   type MergeRepo,
   originTipStrictIn,
+  signingArgs,
   withMergeRepo,
   withPrivateWorktree,
 } from './merge-repo.ts';
@@ -414,8 +415,11 @@ async function rebaseInPrivate(
       how === 'merged' && !remote
         ? ['merge', '--no-edit', '-m', `Merge branch '${baseBranch}'`, '--', target]
         : args;
+    // the clone's own signing settings keep applying (the private repository has none); no LFS download for the trees
+    const sig = await signingArgs(mr.clone);
+    const signed = [...sig.conf, ...(sig.sign ? ['-c', 'commit.gpgsign=true'] : []), ...runArgs];
     const newSha = await withPrivateWorktree(mr, headBefore, async (pw) => {
-      const r = await git(pw, runArgs, { env });
+      const r = await git(pw, signed, { env: { ...env, GIT_LFS_SKIP_SMUDGE: '1' } });
       if (r.exitCode !== 0) await failAndRecord(pw, args, r);
       return (await git(pw, ['rev-parse', 'HEAD'])).stdout.trim();
     });
