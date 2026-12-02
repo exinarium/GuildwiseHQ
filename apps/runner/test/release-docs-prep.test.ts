@@ -155,6 +155,28 @@ describe('release.docs_prep commit', () => {
     expect(sh(s.repo.clone, 'git', ['for-each-ref', 'refs/guildwise/docs-prep'])).toBe('');
   });
 
+  it('sign-off setting on: the docs commit carries exactly one trailer of the author identity; off adds none', async () => {
+    const message = async (signOff: string[]) => {
+      const s = setup();
+      const plan = { postAs: { repos: [], signOff: signOff.map(() => s.repo.remoteNormalized) } };
+      const a = await run(s, plan);
+      const common = {
+        summary: a.summary,
+        base: { sha: a.baseSha as string, tag: a.baseTag ?? null },
+        ...plan,
+      };
+      await run(s, { ...common, step: 'guide' });
+      await run(s, { ...common, step: 'commit', phase: 'prepare' });
+      const push = await run(s, { ...common, step: 'commit', phase: 'push' });
+      expect(push.state).toBe('passed');
+      return sh(s.repo.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', 'release/1.4.0']);
+    };
+    const on = await message(['x']);
+    const trailers = on.split('\n').filter((l) => l.startsWith('Signed-off-by:'));
+    expect(trailers).toEqual(['Signed-off-by: Release Owner <owner@example.test>']);
+    expect(await message([])).not.toContain('Signed-off-by');
+  });
+
   it('makes no commit in a repository where no step produced a file', async () => {
     const s = setup();
     const head = originHead(s.repo.origin);

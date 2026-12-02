@@ -284,6 +284,11 @@ export const RepoReportSchema = z.object({
   identity: RepoIdentityFactSchema.nullable().optional(),
   /** Whether this workstation holds a comment-only reviewer token for the repository (never the token). Additive. */
   reviewerToken: ReviewerTokenFactSchema.optional(),
+  /** The clone asks for a DCO sign-off (for example a DCO workflow); only the hint in project settings uses it. Additive. */
+  signOffRequired: z
+    .object({ reason: z.string().max(200) })
+    .nullable()
+    .optional(),
 });
 export type RepoReport = z.infer<typeof RepoReportSchema>;
 

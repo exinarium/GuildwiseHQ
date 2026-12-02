@@ -110,6 +110,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -1920,7 +1921,9 @@ export class Runner {
     await this.pdfRepairRun?.done;
     await this.pdf.close();
     await this.ipc.stop();
-    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind
+    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
+    // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
+    // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
     this.writeStatus(false);
   }
@@ -2394,6 +2397,7 @@ export class Runner {
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
@@ -2861,6 +2865,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {

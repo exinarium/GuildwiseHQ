@@ -12,6 +12,7 @@ import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { SAFE_GIT_ENV } from './scratch-clone.ts';
+import { addSignOff } from './sign-off.ts';
 
 /**
  * The runner-private merge repository (D1). Card sessions can write the shared clone's object store, and git does not
@@ -344,9 +345,10 @@ export async function commitMerge(
   const msgs = [cleanMessage(o.message)];
   if (o.signOff) {
     const ident = (await gitIn(mr, ['var', 'GIT_COMMITTER_IDENT'], { env: o.env })).stdout.trim();
-    const who = /^(.*<[^>]*>)/.exec(ident)?.[1];
+    const who = /^(.*) <([^>]*)>/.exec(ident);
     if (!who) throw new MergeRepoError('the commit identity could not be read');
-    msgs.push(`Signed-off-by: ${who}`);
+    // one rule (sign-off.ts): the trailer of the commit identity, never twice
+    msgs[0] = addSignOff(msgs[0] as string, { name: who[1] as string, email: who[2] as string });
   }
   const sig = await signingArgs(mr.clone);
   const r = await gitIn(
