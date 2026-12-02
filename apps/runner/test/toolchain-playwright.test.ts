@@ -4,19 +4,27 @@ import { dirname, join } from 'node:path';
 import type { DevOpsAccess, EnvEnsurePayload } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 
-// a pinned digest for every platform, so the flows below do not depend on which digests the runner ships yet
+// a pinned file for every platform, so the flows below do not depend on which digests the runner ships
+// (the shipped table itself is checked in toolchain-playwright-pins.test.ts)
 vi.mock('../src/toolchain/pins.ts', async (orig) => {
   const real = await orig<typeof import('../src/toolchain/pins.ts')>();
+  const sha256 = 'ab'.repeat(32);
+  const files = {
+    'linux-x64': { path: 'linux64/chrome-headless-shell-linux64.zip', dir: 'chrome-headless-shell-linux64', sha256 },
+    'linux-arm64': {
+      path: 'linux-arm64/chrome-headless-shell-linux-arm64.zip',
+      dir: 'chrome-headless-shell-linux-arm64',
+      sha256,
+    },
+    'darwin-x64': { path: 'mac-x64/chrome-headless-shell-mac-x64.zip', dir: 'chrome-headless-shell-mac-x64', sha256 },
+    'darwin-arm64': {
+      path: 'mac-arm64/chrome-headless-shell-mac-arm64.zip',
+      dir: 'chrome-headless-shell-mac-arm64',
+      sha256,
+    },
+  };
   const builds = Object.fromEntries(
-    Object.entries(real.PLAYWRIGHT_CHROMIUM.builds).map(([rev, b]) => [
-      rev,
-      {
-        ...b,
-        files: Object.fromEntries(
-          Object.entries(b.files).map(([k, f]) => [k, { ...f, sha256: 'ab'.repeat(32) }]),
-        ),
-      },
-    ]),
+    Object.entries(real.PLAYWRIGHT_CHROMIUM.builds).map(([rev, b]) => [rev, { ...b, files }]),
   );
   return { ...real, PLAYWRIGHT_CHROMIUM: { ...real.PLAYWRIGHT_CHROMIUM, builds } };
 });
@@ -205,14 +213,16 @@ describe('the Chromium build of a Playwright version', () => {
     expect(chromiumBuildFor('1.65.0', 'win32', 'x64')).toMatchObject({ ok: false, reason: 'platform' });
   });
 
-  it('a platform whose digest is not pinned yet is not managed', () => {
-    const files = PLAYWRIGHT_CHROMIUM.builds['1254']?.files;
-    expect(files && Object.keys(files).sort()).toEqual([
-      'darwin-arm64',
-      'darwin-x64',
-      'linux-arm64',
-      'linux-x64',
-    ]);
+  it('a platform with no pinned file is not managed', () => {
+    const files = PLAYWRIGHT_CHROMIUM.builds['1254']?.files as Record<string, unknown>;
+    const saved = files['linux-arm64'];
+    delete files['linux-arm64'];
+    try {
+      expect(chromiumBuildFor('1.65.0', 'linux', 'arm64')).toMatchObject({ ok: false, reason: 'platform' });
+      expect(chromiumBuildFor('1.65.0', 'linux', 'x64')).toMatchObject({ ok: true });
+    } finally {
+      files['linux-arm64'] = saved;
+    }
   });
 
   it("keeps in step with the runner's own playwright-core revision", () => {

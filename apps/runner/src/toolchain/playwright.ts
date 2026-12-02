@@ -192,7 +192,7 @@ export function chromiumBuildFor(version: string, platform: Platform, arch: stri
     };
   }
   const file = build.files[key];
-  if (!file?.sha256) return notManaged();
+  if (!file) return notManaged();
   return {
     ok: true,
     revision,
