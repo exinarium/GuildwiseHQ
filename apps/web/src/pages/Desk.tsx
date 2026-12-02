@@ -30,6 +30,7 @@ import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
 import { PermissionDeskItem } from '../components/ceo/CeoChatExtras.tsx';
 import { CeoDecisionItem, CeoDecisionsSection, isCeoDecision } from '../components/ceo/CeoDecisions.tsx';
+import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import {
   CeoAnswered,
   CeoRecommendation,
@@ -635,8 +636,11 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.kind === 'approval' &&
         item.subkind === 'devops' &&
         typeof item.data?.devopsSwitch === 'string' && (
-          <DevopsSwitchBlock data={item.data as Record<string, unknown>} />
+          <DevopsSwitchBlock data={item.data as Record<string, unknown>} repeatCount={item.repeatCount ?? 1} />
         )}
+      {item.subkind === DESK_SUBKIND.devopsParked && item.data && (
+        <DevopsParkedBlock data={item.data as Record<string, unknown>} />
+      )}
       {item.subkind === DESK_SUBKIND.repoEmpty && item.data && (
         <EmptyRepoBlock data={item.data as Record<string, unknown>} />
       )}
@@ -1263,7 +1267,11 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                 resolve.mutate({ id: item.id, body: { resolution: 'acknowledged' } }, done('Acknowledged'))
               }
             >
-              {item.subkind === 'vault_conflict' ? t.reword('Conflict resolved, resume sync') : 'Acknowledge'}
+              {item.subkind === 'vault_conflict'
+                ? t.reword('Conflict resolved, resume sync')
+                : item.subkind === DESK_SUBKIND.devopsParked
+                  ? 'Hide'
+                  : 'Acknowledge'}
             </Button>
           </>
         )}
@@ -1321,7 +1329,14 @@ export function devopsAllowShown(item: Pick<DeskItemDto, 'kind' | 'subkind' | 'd
  * UAT 1.10.0 finding 3: a DevOps request that waits for a switch of the workstation. The text names the switch; this adds
  * the one-click way to the switch and, for Install, the copy-paste command for the computer itself.
  */
-export function DevopsSwitchBlock({ data }: { data: Record<string, unknown> }) {
+export function DevopsSwitchBlock({
+  data,
+  repeatCount = 1,
+}: {
+  data: Record<string, unknown>;
+  /** A12.3: how many requests wait on this one item (the item's counter). */
+  repeatCount?: number;
+}) {
   const label = typeof data.switchLabel === 'string' ? data.switchLabel : 'the switch';
   const name =
     typeof data.workstationName === 'string' && data.workstationName
@@ -1383,6 +1398,12 @@ export function DevopsSwitchBlock({ data }: { data: Record<string, unknown> }) {
             </p>
           )}
         </div>
+      )}
+      {repeatCount > 1 && (
+        <p className="text-xs text-muted" data-testid="desk-devops-switch-more">
+          {repeatCount - 1} more request{repeatCount - 1 === 1 ? '' : 's'} wait for the same switch. Turning it on (or
+          Always allow) lets all of them go on. Allow once applies to the command above only.
+        </p>
       )}
       <Link
         to={
