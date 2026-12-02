@@ -292,6 +292,9 @@ export function gateEnvEnsure(policy: Policy, payload: unknown): GateDecision {
 const touchesDelivery = (path: unknown): boolean =>
   typeof path === 'string' && path.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'delivery');
 
+const touchesTrust = (path: unknown): boolean =>
+  typeof path === 'string' && path.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'trust');
+
 /**
  * Vault writes that touch a `delivery/` folder change a deploy recipe without a `recipe.write` (REVIEW blocker 3): they
  * wait for a local yes like a recipe write. A merge from another vault can bring any path, so it always waits.
@@ -309,6 +312,20 @@ export function gateVaultWrite(
         : command === 'vault.merge'
           ? ['delivery']
           : [];
+  // the pinned-key list of `aom fetch-pinned` lives in a `trust/` folder: changing it widens what a shift may download
+  if (command !== 'vault.merge' && paths.some(touchesTrust))
+    return {
+      action: 'hold',
+      kind: 'vault.trust',
+      summary:
+        `${command} touching the pinned-key list (trust/): ${paths.filter((x) => typeof x === 'string').join(' -> ')}`.slice(
+          0,
+          300,
+        ),
+      detail: describeGeneric(command, payload),
+      commandHash: commandHashOf(command, payload),
+      ...(setupPending(policy) ? { note: SETUP_PENDING_NOTE } : {}),
+    };
   if (!paths.some(touchesDelivery)) return null;
   return {
     action: 'hold',

@@ -8,6 +8,7 @@ import {
   isSafeGitRef,
   maskSecrets,
   postAsFor,
+  signOffFor,
 } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import type { BranchRules } from '../forge/types.ts';
@@ -49,9 +50,10 @@ import {
   pushFrom,
   withMergeRepo,
 } from './merge-repo.ts';
-import { knowClone, latestTip } from './pushable-tips.ts';
+import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { baseTarget, RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { sealBranch } from './sign-off.ts';
 import { ensureWorktree } from './worktrees.ts';
 
 export interface CompletionInput {
@@ -247,7 +249,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       p.commitAs,
       boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
       p.postAs ? input.auth : undefined,
-      { why: 'finalize', dropLocalOnly: false },
+      { why: 'finalize', dropLocalOnly: false, signOff: signOffFor(p.postAs, p.remoteUrlNormalized) },
     );
   } catch (err) {
     if (err instanceof RebaseConflictError)
@@ -257,6 +259,28 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     if (err instanceof NoCommitIdentityError) return fail(action, err.message);
     if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
     return fail(action, `rebase failed: ${errMsg(err)}`);
+  }
+
+  // "Sign off commits (DCO)", the safety net: a commit that reached the card branch unsigned (outside a shift, or by an
+  // older runner) is signed before anything lands or is pushed, with the identity of this landing; normally nothing to do
+  if (signOffFor(p.postAs, p.remoteUrlNormalized)) {
+    try {
+      const ref = `refs/heads/${p.branchName}`;
+      const before = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+      const trusted = (await latestTip(wt, ref))?.sha === before;
+      const id = await requireCommitIdentity(
+        input.repoPath,
+        p.commitAs,
+        boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
+      );
+      const sealed = await sealBranch(wt, { branch: p.branchName, base: p.baseBranch, id });
+      if (sealed.rewritten > 0 && trusted)
+        await recordTip(wt, ref, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim(), 'rebased');
+    } catch (err) {
+      if (err instanceof NoCommitIdentityError) return fail(action, err.message);
+      if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
+      return fail(action, `could not sign off the commits: ${errMsg(err)}`);
+    }
   }
 
   const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
@@ -541,6 +565,7 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
         tree: merged.tree,
         parents: [startPoint, sha],
         message: mergeMessage(p),
+        signOff: signOffFor(p.postAs, p.remoteUrlNormalized),
         env,
       });
     } catch (err) {

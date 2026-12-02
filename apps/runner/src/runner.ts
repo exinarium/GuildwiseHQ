@@ -111,6 +111,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -118,6 +119,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
@@ -356,6 +358,8 @@ import {
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
+import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
+import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -1090,6 +1094,7 @@ export class Runner {
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      fetchPinned: (msg, params, shift) => this.fetchPinned(msg, params, shift),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
@@ -1146,7 +1151,8 @@ export class Runner {
       graph: () => this.graph,
       recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
-      writeVault: (cmd) => this.vaults.write(cmd),
+      // the pinned-key list (trust/) is never written by a shift: only the owner changes it
+      writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
       http: this.serverHttp,
       rpc: (shiftId, method, params) =>
         // Answered here, not by the server: which worktrees have a running shift (repository hygiene defers those repos).
@@ -1927,7 +1933,9 @@ export class Runner {
     await this.pdfRepairRun?.done;
     await this.pdf.close();
     await this.ipc.stop();
-    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind
+    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
+    // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
+    // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
     this.writeStatus(false);
   }
@@ -2402,6 +2410,7 @@ export class Runner {
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
@@ -2868,6 +2877,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {
@@ -3845,6 +3855,64 @@ export class Runner {
    * done; only a tool the request's project needs, by its signed checksum recipe (`toolsOnly`); no dependency step.
    * Without the tick it is refused with the way out (one local yes through `aom devops-outside`).
    */
+  /** `aom fetch-pinned`: one pinned upstream file, downloaded and checked here, outside the shift's sandbox. */
+  private async fetchPinned(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ): Promise<FetchBody> {
+    const str = (k: string): string | undefined =>
+      typeof params[k] === 'string' ? (params[k] as string) : undefined;
+    const limits = this.freshConfig().fetchPinned;
+    const file = { name: 'download', url: str('url') ?? '' };
+    if (!limits.enabled)
+      return {
+        ok: false,
+        status: 'refused',
+        exitCode: 5,
+        reason: '`aom fetch-pinned` is switched off on this computer (config fetchPinned.enabled)',
+        file,
+      };
+    const lower = (cfg: number, ask: unknown): number =>
+      typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? Math.min(cfg, ask) : cfg;
+    const list: PinnedLoad = msg.vault
+      ? await this.vaults
+          .exclusive(msg.vault.vaultId, async (dir) =>
+            loadPinnedKeys(dir, (msg.vault as { folder: string }).folder),
+          )
+          .catch(
+            (err): PinnedLoad => ({
+              ok: false,
+              reason: `the project vault is not available (${err instanceof Error ? err.message : String(err)})`,
+            }),
+          )
+      : { ok: false, reason: 'this project has no pinned-key list (no project vault); ask the owner' };
+    const quarantineRoot = join(this.paths.root, 'fetch-quarantine');
+    sweepQuarantine(quarantineRoot);
+    const url = str('url');
+    return fetchPinned(
+      {
+        url: url ?? '',
+        ...(str('sig') ? { sig: str('sig') as string } : {}),
+        ...(str('key') ? { key: str('key') as string } : {}),
+        ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
+        ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
+        ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('out') ? { out: str('out') as string } : {}),
+      },
+      {
+        list,
+        quarantineRoot,
+        limits: {
+          maxBytes: lower(limits.maxBytes, params.maxBytes),
+          timeoutMs: lower(limits.timeoutSec * 1000, params.timeoutMs),
+        },
+        outDirs: shift.outDirs,
+        shiftKey: msg.shiftId,
+      },
+    );
+  }
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,

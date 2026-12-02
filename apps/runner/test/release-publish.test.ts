@@ -242,6 +242,24 @@ describe('release.publish', () => {
     expect(originRef(s, 'main')).toBe(M);
   });
 
+  it('merge mode: the setting on signs the merge once with the author identity, without a DCO file; off adds none', async () => {
+    const on = setup();
+    const r = await run(on, {
+      land: { mode: 'merge' },
+      postAs: { repos: [], signOff: [on.repo.remoteNormalized] },
+    });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.land).toMatchObject({ mode: 'merge', signedOff: true });
+    const body = sh(on.repo.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', 'main']);
+    expect(body.split('\n').filter((l) => l.startsWith('Signed-off-by:'))).toEqual([
+      'Signed-off-by: Release Owner <owner@example.test>',
+    ]);
+    const off = setup();
+    const r2 = await run(off, { land: { mode: 'merge' }, postAs: { repos: [], signOff: [] } });
+    expect(r2.land).toMatchObject({ signedOff: false });
+    expect(sh(off.repo.origin, 'git', ['log', '-1', '--format=%B', 'main'])).not.toContain('Signed-off-by');
+  });
+
   it('merge mode: a conflict fails the land step and leaves main alone', async () => {
     const s = setup();
     const main = originRef(s, 'main');
@@ -341,6 +359,29 @@ describe('release.publish', () => {
       const again = await run(s, { land: { mode: 'merge' } });
       expect(again.mergeBack).toMatchObject({ branch: 'develop', state: 'already', sha: X });
       expect(allRefs(s)).toBe(before);
+    });
+
+    it('the setting on signs the merge-back once with the author identity without a DCO file; off adds none', async () => {
+      const on = setup();
+      developMoves(on, 'other.txt', 'other');
+      const r = await run(on, {
+        land: { mode: 'merge' },
+        postAs: { repos: [], signOff: [on.repo.remoteNormalized] },
+      });
+      expect(r.mergeBack).toMatchObject({ state: 'merged', signedOff: true });
+      const X = originRef(on, 'develop');
+      const body = sh(on.repo.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', X]);
+      expect(body.split('\n').filter((l) => l.startsWith('Signed-off-by:'))).toEqual([
+        'Signed-off-by: Release Owner <owner@example.test>',
+      ]);
+      expect(body.startsWith('Release Owner <owner@example.test>\n')).toBe(true);
+      const off = setup();
+      developMoves(off, 'other.txt', 'other');
+      const r2 = await run(off, { land: { mode: 'merge' }, postAs: { repos: [], signOff: [] } });
+      expect(r2.mergeBack?.state).toBe('merged');
+      expect(
+        sh(off.repo.origin, 'git', ['log', '-1', '--format=%B', originRef(off, 'develop')]),
+      ).not.toContain('Signed-off-by');
     });
 
     it('a conflict keeps the release shipped, reports the reason and leaves develop alone; the next facts still find the tag', async () => {
