@@ -469,7 +469,6 @@ export function renderSpendLines(sp: FloorDigest['spend']): string[] {
 
 const list = (xs: string[]): string => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- none');
 
-/** The daily report as a template: the facts the CEO starts from, and the whole report when the CEO cannot run. */
 /** "3 h 5 min" / "45 min" for a hold's age. */
 export function holdAgeText(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
@@ -477,6 +476,7 @@ export function holdAgeText(minutes: number): string {
   return minutes % 60 ? `${h} h ${minutes % 60} min` : `${h} h`;
 }
 
+/** The daily report as a template: the facts the CEO starts from, and the whole report when the CEO cannot run. */
 export function renderFloorReportFallback(d: FloorDigest): string {
   const out: string[] = [`# Daily report ${d.localDate}`, ''];
   out.push('## Phases');

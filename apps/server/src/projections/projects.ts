@@ -21,7 +21,7 @@ const PROJECT_COLUMNS: Record<string, string> = {
  * Removes every row that belongs to a project, in foreign-key order (the `ProjectDeleted` projector). Owned by the
  * project: its cards and everything hanging off them, its threads, desk items, ledger entries, schedules, feed and
  * research rows, repositories, vault registration and members. Other rows that merely point at its cards are detached
- * (a parent/worktree reference, a DevOps request, an intake mapping). Idempotent: a rebuild replays it after the events
+ * (a parent/worktree reference, a DevOps request, a workstation hold, an intake mapping). Idempotent: a rebuild replays it after the events
  * that created the rows.
  */
 export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void> {
@@ -41,6 +41,13 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     P,
   );
   await exec(tx, `UPDATE devops_requests SET card_id = NULL WHERE card_id IN (${cards})`, P);
+  // A workstation hold belongs to the workstation (its Desk item carries no card): keep it, without the project.
+  await exec(
+    tx,
+    `UPDATE workstation_holds SET card_id = NULL, project_id = NULL
+      WHERE project_id=$1 OR card_id IN (${cards})`,
+    P,
+  );
   // Run environments and plans of the project (migrations 1890, 1900).
   await exec(tx, 'DELETE FROM backlog_items WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_environments WHERE project_id=$1', P);
