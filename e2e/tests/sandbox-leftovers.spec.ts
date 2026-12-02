@@ -1,5 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
@@ -211,4 +221,87 @@ test('a writable empty commondir is not a sandbox file: it is kept, and the clon
 
   // leave the clone usable
   rmSync(join(GIT, 'commondir'));
+});
+
+test('real files at placeholder paths survive the start-up sweep: a merge in progress, a real .mcp.json, tracked and symlinked control files', async () => {
+  const head = git('rev-parse', 'HEAD');
+  expect(head.status, head.out).toBe(0);
+  // a merge in progress: git writes MERGE_HEAD with the other side's commit and an empty, writable MERGE_MODE
+  writeFileSync(join(GIT, 'MERGE_HEAD'), `${head.out.trim()}\n`);
+  chmodSync(join(GIT, 'MERGE_HEAD'), 0o444);
+  writeFileSync(join(GIT, 'MERGE_MODE'), '');
+  // the repository's own control files in the work tree: a real, read-only .mcp.json and a tracked empty read-only
+  // .claude/settings.json (it looks exactly like a stub; only the index says it is real)
+  writeFileSync(join(CLONE, '.mcp.json'), '{ "mcpServers": {} }\n');
+  chmodSync(join(CLONE, '.mcp.json'), 0o444);
+  stub(join(CLONE, '.claude/settings.json'));
+  const add = git('add', '-f', '.claude/settings.json');
+  expect(add.status, add.out).toBe(0);
+  // a symlink at a placeholder path, pointing at an empty read-only file outside the clone
+  const target = join(REPO_ROOT, 'empty-target');
+  stub(target);
+  symlinkSync(target, join(GIT, '.mcp.json'));
+  // and real leftovers next to them: the broken commondir and empty quarantine files in .git/.claude and the work tree
+  stub(join(GIT, 'commondir'));
+  const gitQuarantine = join(GIT, '.claude', 'settings.json.claude-sandbox-quarantine-0a0b0c0d0e0f');
+  mkdirSync(dirname(gitQuarantine), { recursive: true });
+  writeFileSync(gitQuarantine, '');
+  const treeQuarantine = join(CLONE, '.mcp.json.claude-sandbox-quarantine-1a1b1c1d1e1f');
+  writeFileSync(treeQuarantine, '');
+  expect(git('status').status).not.toBe(0);
+  const logBefore = readFileSync(LOG, 'utf8').length;
+
+  await restartRunner();
+  const line = await waitFor(
+    'the restarted runner logged its sweep',
+    async () =>
+      readFileSync(LOG, 'utf8')
+        .slice(logBefore)
+        .split('\n')
+        .find((l) => l.includes(`sandbox leftovers ${CLONE}: removed`)) ?? '',
+    (l) => l !== '',
+    60_000,
+  );
+  await waitFor('the restarted runner holds the toy repo again', holdsRepo, (h) => h, 60_000);
+
+  // only the leftovers went
+  const removed = /removed \d+ \[([^\]]*)\]/.exec(line)?.[1]?.split(', ').sort();
+  expect(removed).toEqual(
+    [join(GIT, '.claude'), gitQuarantine, join(GIT, 'commondir'), treeQuarantine].sort(),
+  );
+  expect(existsSync(join(GIT, 'commondir'))).toBe(false);
+  expect(existsSync(join(GIT, '.claude'))).toBe(false);
+  expect(existsSync(treeQuarantine)).toBe(false);
+
+  // every real file is untouched, and the reason is logged
+  expect(readFileSync(join(GIT, 'MERGE_HEAD'), 'utf8')).toBe(`${head.out.trim()}\n`);
+  expect(existsSync(join(GIT, 'MERGE_MODE'))).toBe(true);
+  expect(readFileSync(join(CLONE, '.mcp.json'), 'utf8')).toBe('{ "mcpServers": {} }\n');
+  expect(existsSync(join(CLONE, '.claude/settings.json'))).toBe(true);
+  expect(lstatSync(join(GIT, '.mcp.json')).isSymbolicLink()).toBe(true);
+  expect(existsSync(target)).toBe(true);
+  expect(line).toContain(`${join(GIT, 'MERGE_HEAD')}: not empty`);
+  expect(line).toContain(`${join(GIT, 'MERGE_MODE')}: writable: not a sandbox stub`);
+  expect(line).toContain(`${join(CLONE, '.mcp.json')}: not empty`);
+  expect(line).toContain(`${join(CLONE, '.claude/settings.json')}: tracked`);
+  expect(line).toContain(`${join(GIT, '.mcp.json')}: not a plain file (symlink)`);
+
+  // the clone works (git sees the merge in progress) and is reported as a normal repository
+  const status = git('status');
+  expect(status.status, status.out).toBe(0);
+  expect(status.out).toContain('merging');
+  expect(git('rev-parse', '--git-common-dir').out.trim()).toBe('.git');
+  expect(await brokenRows()).toEqual([]);
+
+  // leave the clone as it was
+  expect(git('rm', '-q', '--cached', '.claude/settings.json').status).toBe(0);
+  for (const p of [
+    join(GIT, 'MERGE_HEAD'),
+    join(GIT, 'MERGE_MODE'),
+    join(GIT, '.mcp.json'),
+    join(CLONE, '.mcp.json'),
+    join(CLONE, '.claude'),
+    target,
+  ])
+    rmSync(p, { recursive: true, force: true });
 });
