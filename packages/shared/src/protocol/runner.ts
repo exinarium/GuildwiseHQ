@@ -1774,6 +1774,8 @@ export const HelloSchema = msg('hello', {
       startedAt: z.iso.datetime(),
     }),
   ),
+  /** DevOps shift starts held for a local yes; the server keeps them open across a reconnect. Absent from older runners. */
+  heldShifts: z.array(z.uuid()).max(200).optional(),
   /** Chats (CEO owner and order turns among them) the runner is running right now: the server fails the turns it holds as running but are not listed. Absent from older runners. */
   activeChats: z.array(z.string()).optional(),
   outboxPending: z.number().int().nonnegative(),

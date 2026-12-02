@@ -42,6 +42,8 @@ Every command a DevOps shift ran is logged. The workstation owner sees all of th
 
 Requests are served in this order: first those somebody is waiting on (a card parked on the request, an agent still working on that card, or a card held at Test deploy), then any request older than 30 minutes, then the rest by arrival. One engineer runs one request at a time; while that run is 5 minutes old or more, a second one may start for a waited-on request of another card, so a short setup request does not wait behind a long run. A parked card tells you where its request stands, for example "number 2 of 3 in the DevOps queue" or "running now".
 
+A request that waits for your yes on the computer (Approvals on this computer) does not hold up the others: it takes no slot, and the next request runs. Only a request of the same card (or the same job asked again) waits for it, and the card says which request it is waiting for. Nothing is approved for you; the held request still needs your yes there.
+
 ## When two branches conflict {#conflicts}
 
 Conflict work now happens inside the safety box, in a copy of the repository the runner makes for it; when DevOps reports **Resolved:**, the runner itself moves the real branch forward, and only onto a conflict it saw.

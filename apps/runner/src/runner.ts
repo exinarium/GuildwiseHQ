@@ -2369,6 +2369,7 @@ export class Runner {
       repoCatalog: this.repoCatalog(),
       vaults: await this.vaults.report(),
       activeShifts: this.supervisor.activeShifts(),
+      heldShifts: this.approvals.heldShiftIds(),
       activeChats: this.chat.activeIds(),
       // "Runner's own value" on the Workstations page: config.json as it is now, not the limit in force
       maxConcurrentShifts: this.freshConfig().maxConcurrentShifts,
