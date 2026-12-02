@@ -43,7 +43,12 @@ export async function releaseClaimsOfAgentEvents(
 }
 
 /** Fail DevOps requests that can never run (completed as failed, thread message, desk item resolved). */
-export function failDevopsRequestEvents(requests: Row[], why: string, deskNote: string): AppendInput[] {
+export function failDevopsRequestEvents(
+  requests: Row[],
+  why: string,
+  deskNote: string,
+  opts: { keepSwitchItems?: boolean } = {},
+): AppendInput[] {
   const events: AppendInput[] = [];
   for (const r of requests) {
     events.push(
@@ -58,8 +63,10 @@ export function failDevopsRequestEvents(requests: Row[], why: string, deskNote: 
       },
       threadMessage(r.thread_id, r.org_id, { kind: 'system' }, 'system', why),
     );
-    const deskItemId = (r.approval as { deskItemId?: string } | null)?.deskItemId;
-    if (deskItemId)
+    const ap = r.approval as { deskItemId?: string; blockedBy?: string } | null;
+    const deskItemId = ap?.deskItemId;
+    // A switch item can be shared by other waiting requests: the caller releases it (releaseSwitchItem) instead.
+    if (deskItemId && !(opts.keepSwitchItems && ap?.blockedBy))
       events.push({
         streamId: streamId.desk(deskItemId),
         event: {

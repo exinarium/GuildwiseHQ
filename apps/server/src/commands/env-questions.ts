@@ -19,7 +19,7 @@ import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { getPlatformTeam } from '../platform-team/settings.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
-import { createDevOpsRequestIn, devopsAgentOn, threadMessage } from './devops.ts';
+import { createDevOpsRequestIn, devopsAgentOn, releaseSwitchItem, threadMessage } from './devops.ts';
 import { failDevopsRequestEvents } from './devops-retire.ts';
 import { releaseClaimEvents } from './shifts.ts';
 
@@ -259,6 +259,7 @@ export async function environmentQuestionAnswered(
       withdraw,
       `Withdrawn: the owner answered the environment question ${String(item.id).slice(0, 8)}: "${clip(answer, 300)}"`,
       'The owner answered that the problem is fixed.',
+      { keepSwitchItems: true },
     ),
     ...running.map((r) =>
       threadMessage(
@@ -272,4 +273,7 @@ export async function environmentQuestionAnswered(
     ),
   ];
   await ctx.store.append(events, { tx });
+  for (const r of withdraw)
+    if ((r.approval as { blockedBy?: string } | null)?.blockedBy)
+      await releaseSwitchItem(ctx, tx, r.id as string, { userId: by.user.id }, 'The request was withdrawn.');
 }

@@ -288,6 +288,7 @@ import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } fro
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import {
   beyondCeiling,
+  beyondCeilingItems,
   type GateDecision,
   gateCommand,
   gateDevopsShift,
@@ -771,6 +772,7 @@ export class Runner {
       },
       execute: (r) => this.runApproved(r),
       refuse: (r, reason, opts) => this.refuseHeld(r, reason, opts),
+      ceilingCovers: (path, p) => this.ceilingFolderOk(path, p.ceiling.mountRoots),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
       onTick: () => {
@@ -3426,14 +3428,24 @@ export class Runner {
     // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
     // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
     const beyond = msg.devops?.access ? beyondCeiling(policy, msg.devops.access, this.ceilingFolderOk) : [];
-    if (beyond.length && msg.devops?.requestId)
-      this.approvals.needStep({
-        key: `devops.ceiling:${msg.devops.requestId}`,
-        kind: 'devops.ceiling',
-        summary: `DevOps asked for ${beyond.join(', ')}, above the limit set on this computer`,
-        verb: 'setup',
-        shiftId: msg.shiftId,
-      });
+    // A12.3: one local step per missing folder (or Docker), whatever the number of requests that ask for it; it drops
+    // by itself once the ceiling covers it
+    if (msg.devops?.requestId && msg.devops.access)
+      for (const b of beyondCeilingItems(policy, msg.devops.access, this.ceilingFolderOk))
+        this.approvals.needStep({
+          key:
+            b.kind === 'docker'
+              ? 'devops.ceiling:docker'
+              : `devops.ceiling:folder:${createHash('sha256').update(b.path).digest('hex').slice(0, 16)}`,
+          kind: 'devops.ceiling',
+          summary:
+            b.kind === 'docker'
+              ? 'DevOps asked for Docker, above the limit set on this computer'
+              : `DevOps asked for the folder ${b.path}, above the limit set on this computer`,
+          verb: 'setup',
+          match: b.kind === 'docker' ? ['docker'] : ['folder', b.path],
+          shiftId: msg.shiftId,
+        });
     if (beyond.length)
       this.log.info(
         `DevOps request ${msg.devops?.requestId?.slice(0, 8)}: ${beyond.join(', ')} needs a change on this computer (Approvals on this computer, "The most DevOps may get"); it runs without it`,
