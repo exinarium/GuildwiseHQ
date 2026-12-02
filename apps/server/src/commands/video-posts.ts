@@ -220,7 +220,7 @@ export async function serverVersion(ctx: Ctx): Promise<string | null> {
 export async function beatHeartbeat(
   ctx: Ctx,
   role: VideoWorkerRole,
-  info: { busy?: string; version?: string | null } = {},
+  info: { busy?: string; renderId?: string; version?: string | null } = {},
 ): Promise<void> {
   const version = 'version' in info ? (info.version ?? null) : appVersion();
   await putSetting(ctx, null, heartbeatKey(role), { at: ctx.clock.now().toISOString(), ...info, version });
@@ -235,15 +235,37 @@ export async function workerHeartbeat(
   ctx: Ctx,
   role: VideoWorkerRole,
   server?: string | null,
-): Promise<{ running: boolean; lastSeen: string | null; version: string | null; outdated: boolean }> {
+): Promise<{
+  running: boolean;
+  lastSeen: string | null;
+  version: string | null;
+  outdated: boolean;
+  /** What the worker is doing, only while its beats are fresh (never for a worker that went quiet). */
+  activity: { kind: 'render'; title: string | null } | null;
+}> {
   const r = await one(ctx.pool, 'SELECT value FROM platform_settings WHERE key=$1', [heartbeatKey(role)]);
-  const value = (r?.value ?? undefined) as { at?: string; version?: unknown } | undefined;
+  const value = (r?.value ?? undefined) as
+    | { at?: string; version?: unknown; busy?: unknown; renderId?: unknown }
+    | undefined;
   const at = value?.at ?? null;
   const running =
     !!at && ctx.clock.now().getTime() - Date.parse(at) <= VIDEO_POST_LIMITS.heartbeatStaleSeconds * 1000;
   const version = cleanWorkerVersion(value?.version);
   const ref = server === undefined ? await serverVersion(ctx) : server;
-  return { running, lastSeen: at, version, outdated: !!at && workerOutdated(version, ref) };
+  let activity: { kind: 'render'; title: string | null } | null = null;
+  if (running && role === 'render' && value?.busy === 'render') {
+    if (typeof value.renderId === 'string') {
+      // no row: the render already finished (the next claim clears `busy` within one poll)
+      const p = await one(
+        ctx.pool,
+        `SELECT p.title FROM video_renders x JOIN video_posts p ON p.id = x.post_id
+          WHERE x.id=$1 AND x.status='rendering'`,
+        [value.renderId],
+      );
+      if (p) activity = { kind: 'render', title: (p.title as string | null) ?? null };
+    } else activity = { kind: 'render', title: null };
+  }
+  return { running, lastSeen: at, version, outdated: !!at && workerOutdated(version, ref), activity };
 }
 
 // ---- slots

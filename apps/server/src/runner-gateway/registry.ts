@@ -1,4 +1,5 @@
 import {
+  type BrokenRepoReport,
   type HeldItem,
   type HelloLocal,
   type LocalStep,
@@ -18,9 +19,13 @@ export interface RunnerConn {
   /** True once the post-reconnect reconciliation ran (docs/ARCHITECTURE.md section 11.2). */
   reconciled: boolean;
   helloShiftIds: string[];
+  /** DevOps shifts the runner holds for a local yes (`hello.heldShifts`): it knows them, so they are not ended as lost. */
+  helloHeldShiftIds?: string[];
   /** Chats (CEO owner and order turns) the runner reported as running in `hello`. */
   helloChatIds?: string[];
   lastRepos: RepoReport[];
+  /** Clones where git fails, as last reported (never holders; A25b). */
+  lastBrokenRepos: BrokenRepoReport[];
   /** shiftId -> consecutive heartbeats that did not report it. */
   missing: Map<string, number>;
   stopSentAt: Map<string, number>;
@@ -55,6 +60,10 @@ export interface RunnerConn {
   setupPending?: boolean;
   /** The runner refused to start and connected only to say why (R21); it runs nothing. */
   startupRefused?: string;
+  /** A24: the runner executes `approval.deny` (announced in `hello.capabilities`). */
+  relaysHeldDeny?: boolean;
+  /** A24: reports of held items are applied one after the other (the chain's tail). */
+  heldSync?: Promise<unknown>;
   /** What the runner holds until a local approval (`approvals.held`, the latest full list; in memory only). */
   heldItems?: HeldItem[];
   /** easy-runner-setup: local steps waiting on the machine (`approvals.held` `steps`), and `hello.local`. */

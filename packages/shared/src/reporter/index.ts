@@ -54,6 +54,8 @@ export const ROUTING_EXEMPT_SUBKINDS: readonly string[] = [
   /** The CEO's own output: its daily report, its recommendations and its notifications are never held or noted. */
   'ceo_report',
   'ceo_recommendation',
+  /** A24: a hold on a workstation goes straight to its owner. */
+  'workstation_hold',
   'ceo_notice',
   /** A decision the CEO took within its authority, put on the desk for review: never held, never a wake. */
   'ceo_decision',
@@ -277,6 +279,46 @@ export const FloorDigestSchema = z.object({
     .default([]),
   /** How many more high-risk cards finished than the list shows. */
   highRiskMergesMore: z.number().int().nonnegative().default(0),
+  /** A24: local holds on workstations that have waited more than an hour for an approval. */
+  localHolds: z
+    .array(
+      z.object({
+        workstation: z.string(),
+        kind: z.string(),
+        card: z.string().nullable(),
+        heldAt: z.string(),
+        ageMinutes: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
+  /** Projects whose owner turned off owner approval for high-risk cards (a standing warning). */
+  highRiskApprovalOff: z
+    .array(
+      z.object({
+        projectKey: z.string(),
+        projectName: z.string(),
+        byName: z.string(),
+        at: z.string().nullable(),
+      }),
+    )
+    .default([]),
+  /** High-risk cards finished since the last report without the owner approval because the project switch was off. */
+  highRiskWithoutApproval: z
+    .array(
+      z.object({
+        ref: z.string(),
+        title: z.string(),
+        projectKey: z.string(),
+        /** Readable risk categories ('rated high by the reviewer' when no path category matched). */
+        categories: z.array(z.string()),
+        /** The merge commit (short), the pull request or the pushed branch. */
+        landed: z.string().nullable(),
+        at: z.string(),
+      }),
+    )
+    .default([]),
+  /** How many more such cards finished than the list shows. */
+  highRiskWithoutApprovalMore: z.number().int().nonnegative().default(0),
   /** Failed shifts and other failures since the last report, by card. */
   failures: z.array(z.object({ ref: z.string(), title: z.string(), failedShifts: z.number().int() })),
   /**
@@ -338,10 +380,12 @@ export const floorDigestIsEmpty = (d: FloorDigest): boolean =>
   d.resolvedByBa.length === 0 &&
   d.failures.length === 0 &&
   (d.highRiskMerges ?? []).length === 0 &&
+  (d.localHolds ?? []).length === 0 &&
+  (d.highRiskWithoutApproval ?? []).length === 0 &&
   d.interests.highlights.length === 0 &&
   d.interests.failing.length === 0;
 // (spend alone does not make a day worth a report: it rides along when there is one, and a project near or over its
-// budget is a signal, which does.)
+// budget is a signal, which does. The same holds for the warning that owner approval for high-risk cards is off.)
 
 // ------------------------------------------------------------------------------------ BA reporter tasks (retired)
 
@@ -454,9 +498,26 @@ export function renderSpendLines(sp: FloorDigest['spend']): string[] {
 
 const list = (xs: string[]): string => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- none');
 
+/** "3 h 5 min" / "45 min" for a hold's age. */
+export function holdAgeText(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  return minutes % 60 ? `${h} h ${minutes % 60} min` : `${h} h`;
+}
+
 /** The daily report as a template: the facts the CEO starts from, and the whole report when the CEO cannot run. */
+/** The standing warning of a project whose owner turned off owner approval for high-risk cards. */
+export const highRiskApprovalOffText = (w: FloorDigest['highRiskApprovalOff'][number]): string =>
+  `Warning: owner approval for high-risk cards is off in ${w.projectKey}${w.at ? ` (turned off by ${w.byName} on ${w.at.slice(0, 10)})` : ''}.`;
+
+/** One line of "High-risk changes merged without owner approval". */
+export const highRiskWithoutApprovalText = (m: FloorDigest['highRiskWithoutApproval'][number]): string =>
+  `${m.ref} ${m.title} (${m.projectKey}): ${m.categories.join(', ') || 'high risk'}; landed${m.landed ? ` as ${m.landed}` : ''} at ${m.at}`;
+
 export function renderFloorReportFallback(d: FloorDigest): string {
   const out: string[] = [`# Daily report ${d.localDate}`, ''];
+  for (const w of d.highRiskApprovalOff ?? []) out.push(highRiskApprovalOffText(w));
+  if ((d.highRiskApprovalOff ?? []).length) out.push('');
   out.push('## Phases');
   out.push(
     list(
@@ -509,6 +570,27 @@ export function renderFloorReportFallback(d: FloorDigest): string {
       list([
         ...highRisk.map((m) => `${m.ref} ${m.title} (${m.projectKey})${m.analysis ? `: ${m.analysis}` : ''}`),
         ...(d.highRiskMergesMore ? [`and ${d.highRiskMergesMore} more`] : []),
+      ]),
+    );
+  }
+  const localHolds = d.localHolds ?? [];
+  if (localHolds.length) {
+    out.push('', '## Waiting for approval on a workstation (over 1 hour)');
+    out.push(
+      list(
+        localHolds.map(
+          (h) => `${h.kind} for ${h.card ?? '-'} on ${h.workstation}, waiting ${holdAgeText(h.ageMinutes)}`,
+        ),
+      ),
+    );
+  }
+  const withoutApproval = d.highRiskWithoutApproval ?? [];
+  if (withoutApproval.length) {
+    out.push('', '## High-risk changes merged without owner approval');
+    out.push(
+      list([
+        ...withoutApproval.map(highRiskWithoutApprovalText),
+        ...(d.highRiskWithoutApprovalMore ? [`and ${d.highRiskWithoutApprovalMore} more`] : []),
       ]),
     );
   }

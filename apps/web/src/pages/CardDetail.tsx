@@ -487,6 +487,41 @@ export function CardDetailView({
         </Callout>
       )}
 
+      {(data.waitingOnWorkstations ?? []).map((w) => (
+        <Callout
+          key={w.workstationId}
+          tone="warning"
+          role="status"
+          data-testid="card-waiting-workstation"
+          className="mb-4"
+        >
+          Waiting for approval on <span className="font-medium">{w.workstationName}</span>
+          {w.online ? '' : ' (offline)'}
+          {w.count > 1 ? `: ${w.count} requests` : ''}.{' '}
+          {w.mine ? (
+            <>
+              <Link
+                to={`/workstations/${w.workstationId}/approvals`}
+                className="font-medium underline"
+                data-testid="card-waiting-approvals-link"
+              >
+                Open approvals page
+              </Link>
+              {w.deskItemId && (
+                <>
+                  {' · '}
+                  <Link to={`/desk#desk-item-${w.deskItemId}`} className="font-medium underline">
+                    Desk item
+                  </Link>
+                </>
+              )}
+            </>
+          ) : (
+            'Its owner decides there.'
+          )}
+        </Callout>
+      ))}
+
       <NeedsSplitPanel needsSplit={data.needsSplit} />
       <SplitLinks splitInto={data.splitInto} splitFrom={data.splitFrom} />
       <SubworkflowWaitLine data={data.subworkflows} />

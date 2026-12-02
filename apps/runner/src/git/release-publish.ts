@@ -12,6 +12,7 @@ import {
   type ReleasePublishResult,
   type ReleasePublishStep,
   repoTagUrl,
+  signOffFor,
 } from '@aom/shared';
 import { errText, ForgeUnavailableError } from '../forge/http.ts';
 import { forgeForUrl } from '../forge/index.ts';
@@ -39,6 +40,7 @@ import {
   MergeRepoError,
   mergeTrees,
   originTipIn,
+  type PushCredentials,
   pushFrom,
   revParseIn,
   withMergeRepo,
@@ -48,6 +50,7 @@ import { recordTip } from './pushable-tips.ts';
 import { resolveReleaseBase } from './release-pr.ts';
 import { pushFastForward } from './release-ship.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleasePublishInput {
@@ -58,6 +61,8 @@ export interface ReleasePublishInput {
   integrationDir: string;
   forgeEnv: ForgeEnv;
   auth?: GitAuth;
+  /** Drops the app token the host refused for a push to `url` (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /** Opens the release PR when main is protected and Guildwise had to merge itself. */
   pr?: PrCreator;
 }
@@ -416,10 +421,14 @@ async function landByMerge(
             'the release commit is not in this clone (was the working branch rewritten?). Ship the release again.',
           ),
         };
-      const signedOff =
-        p.land.mode === 'merge' && p.land.signoff !== undefined
-          ? p.land.signoff
-          : (await detectSignOff(gitReader(mr, tip))).required;
+      // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+      const signedOff = (
+        await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+          p.land.mode === 'merge' && p.land.signoff !== undefined
+            ? { required: p.land.signoff, reason: 'requested' }
+            : detectSignOff(gitReader(mr, tip)),
+        )
+      ).required;
       const message = `Merge ${p.workingBranch} into ${base} for release ${p.version}`;
       const merged = await mergeTrees(mr, tip, R);
       if (merged.kind !== 'clean') {
@@ -446,7 +455,11 @@ async function landByMerge(
         if (err instanceof MergeRepoError) return { result: failed('land', err.message) };
         throw err;
       }
-      const push = await pushFrom(mr, sha, `refs/heads/${base}`, a);
+      const push = await pushFrom(mr, sha, `refs/heads/${base}`, {
+        ...(input.auth ? { auth: (u: string) => input.auth!(u, p.forge) } : {}),
+        ...(input.renew ? { renew: input.renew } : {}),
+        plan: p.postAs ?? null,
+      });
       if (push.exitCode !== 0) {
         const why = (push.stderr || push.stdout).trim();
         if (isProtectedBranchRejection(why) && input.pr) {
@@ -554,10 +567,13 @@ async function mergeBack(
         startPoint: tip,
       },
       async (wt): Promise<MergeBack> => {
-        const signedOff =
-          p.land.mode === 'merge' && p.land.signoff !== undefined
-            ? p.land.signoff
-            : (await detectSignOff(wt)).required;
+        const signedOff = (
+          await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+            p.land.mode === 'merge' && p.land.signoff !== undefined
+              ? { required: p.land.signoff, reason: 'requested' }
+              : detectSignOff(wt),
+          )
+        ).required;
         const merge = await git(
           wt,
           [

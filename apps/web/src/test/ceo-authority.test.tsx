@@ -111,6 +111,27 @@ describe('the CEO authority tab', () => {
     expect(screen.getByTestId('ceo-min-confidence')).toHaveValue('0.75');
   });
 
+  it('shows the allowed range for a per-subject limit outside 1 to 200, saves nothing, and saves 200', async () => {
+    const calls = stubApi('owner', [['GET /api/ceo/status', () => ceoStatus()], policyRoute()]);
+    renderCeoPage('?tab=authority');
+    const field = await screen.findByLabelText('Actions per subject per day');
+    const save = screen.getByTestId('ceo-policy-save');
+    expect(screen.getByText(/A subject is one card, agent, project/)).toBeInTheDocument();
+    for (const bad of ['201', '0']) {
+      await userEvent.clear(field);
+      await userEvent.type(field, bad);
+      expect(screen.getByText('1 to 200')).toBeInTheDocument();
+      expect(field).toBeInvalid();
+      expect(save).toBeDisabled();
+    }
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await userEvent.clear(field);
+    await userEvent.type(field, '200');
+    expect(screen.queryByText('1 to 200')).toBeNull();
+    await userEvent.click(save);
+    await waitFor(() => expect(putBody(calls)?.policy.limits.maxActionsPerSubjectPerDay).toBe(200));
+  });
+
   it('resets to the defaults after a confirmation', async () => {
     const calls = stubApi('owner', [['GET /api/ceo/status', () => ceoStatus()], policyRoute()]);
     renderCeoPage('?tab=authority');

@@ -99,6 +99,25 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     expect(t.sent.at(-1)).toEqual({ items: [] });
   });
 
+  it('heldShiftIds lists only the held DevOps shift starts', () => {
+    const t = env();
+    const d = gateCommand(t.store.get(), 'recipe.write', recipeWrite);
+    if (d.action !== 'hold') throw new Error('expected hold');
+    const shiftId = '0190a000-0000-7000-8000-0000000000aa';
+    t.approvals.hold({
+      decision: d,
+      commandId: 'devops-1',
+      replay: { type: 'shift.start', body: { shiftId, kind: 'devops' } } as never,
+    });
+    t.approvals.hold({
+      decision: d,
+      commandId: 'card-1',
+      replay: { type: 'shift.start', body: { shiftId: 'x', kind: 'card' } } as never,
+    });
+    t.approvals.hold({ decision: d, commandId: 'c2', replay: { type: 'command', body: {} } });
+    expect(t.approvals.heldShiftIds()).toEqual([shiftId]);
+  });
+
   it('held files are mode 600 and only the CLI decision makes them run', async () => {
     const t = env();
     const d = gateCommand(t.store.get(), 'vault.configure', GIT_VAULT);
@@ -314,5 +333,42 @@ describe('local grants are written only by the CLI (R18-S)', () => {
         { keyId: 'F0D6288B1CBE00A7', keyFile: join(FIXTURES, 'test.key') },
       ),
     ).rejects.toThrow(/minisign is not installed/);
+  });
+});
+
+describe('a refusal relayed from the web (A24)', () => {
+  const hold = (t: ReturnType<typeof env>, commandId: string) => {
+    const d = gateCommand(t.store.get(), 'vault.configure', GIT_VAULT);
+    if (d.action !== 'hold') throw new Error('expected hold');
+    return t.approvals.hold({ decision: d, commandId, replay: { type: 'command', body: {} } });
+  };
+
+  it('refuses the item, drops it from the next report and never runs it', async () => {
+    const t = env();
+    const a = hold(t, 'a');
+    const r = await t.approvals.onRemoteDeny(a.id);
+    expect(r).toEqual({ ok: true });
+    expect(t.refused).toEqual([`${a.id}:denied on the workstation`]);
+    expect(t.executed).toEqual([]);
+    expect(t.held.list()).toHaveLength(0);
+    expect(t.sent.at(-1)).toEqual({ items: [] });
+  });
+
+  it('answers ok:false for an unknown id, another pairing and an item already decided; it never sets approved', async () => {
+    const t = env();
+    expect(await t.approvals.onRemoteDeny('nothing000')).toMatchObject({ ok: false });
+    const a = hold(t, 'a');
+    await approve(t.cli, a.id);
+    expect(await t.approvals.onRemoteDeny(a.id)).toMatchObject({ ok: false });
+    expect(t.held.get(a.id)?.state).toBe('approved');
+    await t.approvals.tick();
+    expect(t.executed).toEqual([a.id]);
+    const b = hold(t, 'b');
+    t.held.put({
+      ...(t.held.get(b.id) as NonNullable<ReturnType<typeof t.held.get>>),
+      pairing: '/data/other',
+    });
+    expect(await t.approvals.onRemoteDeny(b.id)).toMatchObject({ ok: false });
+    expect(t.held.get(b.id)?.state).toBe('held');
   });
 });

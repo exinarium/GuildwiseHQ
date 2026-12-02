@@ -1,6 +1,7 @@
 import type { ProjectDetailResponse } from '@aom/shared';
 import { useState } from 'react';
 import { useSetMergePolicy } from '../api/queries/projects.ts';
+import { HighRiskApprovalSwitch } from './HighRiskApprovalSwitch.tsx';
 import { Badge, Button, ErrorBox, Panel } from './ui.tsx';
 
 const when = (iso: string) => new Date(iso).toLocaleString();
@@ -102,6 +103,12 @@ export function MergePolicyPanel({
         <p className="mt-3 text-sm text-subtle" data-testid="merge-policy-readonly">
           Only the project owner can change this setting.
         </p>
+      )}
+      {!project.leanTeam && (
+        <div className="mt-4 border-t border-border pt-3" data-testid="merge-policy-high-risk">
+          <h3 className="mb-2 text-sm font-semibold text-fg">Owner approval for high-risk cards</h3>
+          <HighRiskApprovalSwitch projectId={projectId} project={project} />
+        </div>
       )}
       {history.length > 0 && (
         <details className="mt-3 text-sm">

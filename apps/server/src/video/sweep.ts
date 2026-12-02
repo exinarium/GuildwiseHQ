@@ -293,7 +293,9 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
   const lines: string[] = [];
   const held = { id: r.id as string, attempts: r.attempts as number };
   const beat = setInterval(() => {
-    void beatHeartbeat(ctx, 'render', { busy: 'render', version: mine }).catch(() => {});
+    void beatHeartbeat(ctx, 'render', { busy: 'render', renderId: r.id as string, version: mine }).catch(
+      () => {},
+    );
     void extendLease(ctx, held, IN_PROCESS_LEASE_MS).catch(() => {});
   }, 30_000);
   try {

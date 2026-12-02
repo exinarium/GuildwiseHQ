@@ -185,6 +185,10 @@ export const ApprovalPasskeyPayloadSchema = z.object({
 });
 export type ApprovalPasskeyPayload = z.infer<typeof ApprovalPasskeyPayloadSchema>;
 
+/** Command `approval.deny` (A24): the server relays a refusal of a held item. It can only refuse, never approve. */
+export const ApprovalDenyPayloadSchema = z.object({ itemId: z.string().min(1).max(64) });
+export type ApprovalDenyPayload = z.infer<typeof ApprovalDenyPayloadSchema>;
+
 /** The kinds a passkey may approve, as a schema (the runner's own hard-coded list is the authority). */
 export const PasskeyApprovableKindSchema = z.enum(PASSKEY_APPROVABLE_KINDS);
 

@@ -356,7 +356,7 @@ describe('follow-up settings and desk reminders', () => {
     );
     expect(screen.getByTestId('reminded-badge')).toHaveTextContent('Reminded x2');
     expect(screen.getByTestId('snoozed-badge')).toHaveTextContent('Snoozed until');
-    await user.click(screen.getByRole('button', { name: 'Snooze reminders for Which provider?' }));
+    await user.click(screen.getByRole('button', { name: 'Snooze Which provider?' }));
     await user.click(await screen.findByRole('menuitem', { name: '3 days' }));
     await waitFor(() =>
       expect(sent().find((c) => c.url.endsWith('/snooze'))).toMatchObject({
@@ -373,7 +373,7 @@ describe('follow-up settings and desk reminders', () => {
         <SnoozeSelect item={item({ canAnswer: false })} />
       </>,
     );
-    expect(container.querySelector('button[aria-label^="Snooze reminders"]')).toBeNull();
+    expect(container.querySelector('button[aria-label^="Snooze "]')).toBeNull();
     expect(screen.queryByTestId('reminded-badge')).toBeNull();
   });
 });

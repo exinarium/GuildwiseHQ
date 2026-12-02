@@ -81,6 +81,10 @@ export function shiftLimitSync(conn: RunnerConn | undefined): ShiftLimitSync {
 export const SLOT_KINDS_SQL = (alias = ''): string =>
   `${alias ? `${alias}.` : ''}kind NOT IN (${SHIFT_KINDS_OUTSIDE_LIMIT.map((k) => `'${k}'`).join(',')})`;
 
+/** Like `SLOT_KINDS_SQL`, and not a shift the runner holds for a local yes (`shifts.local_hold_at`): that one runs nothing. */
+export const takesSlotSql = (alias = ''): string =>
+  `${SLOT_KINDS_SQL(alias)} AND ${alias ? `${alias}.` : ''}local_hold_at IS NULL`;
+
 /**
  * Drops `shifts.limit` commands still waiting for an answer: a newer value (or a `welcome`, which carries the setting)
  * replaces them, and replaying a stale one after a reconnect would undo the owner's latest choice.

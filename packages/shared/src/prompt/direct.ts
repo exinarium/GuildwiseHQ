@@ -2,6 +2,7 @@ import type { AgentRuntimeSpec, ChatContext } from '../protocol/runner.ts';
 import { renderDirectTurnInstructions, type SessionTurnSpec } from '../sessions/index.ts';
 import type { SessionToolDef } from '../sessions/tools.ts';
 import { renderToolMapping } from '../sessions/tools.ts';
+import { BOARD_REPORT_RULE } from './board-report.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 
 /**
@@ -53,6 +54,8 @@ function renderDirectChatInstructions(
       'You are not working a card in this conversation. You run on a model API without a shell or files: you cannot read the repositories, change anything or take actions for the organization here. Say so plainly when asked to, and suggest switching this conversation back to its default model.',
     ].join('\n'),
   );
+  out.push('# Reporting');
+  out.push(BOARD_REPORT_RULE);
   if (tools.length) {
     out.push('# Tools');
     out.push(tools.map((t) => `- \`${t.name}\`: ${t.description}`).join('\n'));

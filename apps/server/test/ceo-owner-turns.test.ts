@@ -79,6 +79,7 @@ describe('provenance: the server decides, the runner enforces', () => {
     });
     // the static brief carries the routing rule and the verbs; the first turn carries the dynamic context
     expect(start.context.ceo.brief).toContain('Use the system first');
+    expect(start.context.ceo.brief).toContain('read the board again and report each item as it is now');
     // card 22 (T22d): installs go in a DevOps request of their own
     expect(start.context.ceo.brief).toContain(
       'An install (a tool, a toolchain) goes in a request of its own, never together with deletes or writes outside the box',

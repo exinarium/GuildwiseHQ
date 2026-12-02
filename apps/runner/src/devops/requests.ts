@@ -223,6 +223,7 @@ export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
   'toolchain.list',
   'devops.audit',
   'toolchain.ensure',
+  'fetch.pinned',
   'devops.outside',
 ]);
 
@@ -241,7 +242,8 @@ export const boxRefusal = (what: string): string =>
  * own asks for the exact new folder per repository (the only clone shape that can get a folder).
  */
 const TOOLCHAIN_AND_CLONES = `- A tool the repository pins (Node, pnpm, Python, ...) comes from \`aom toolchain ensure <tool>\`, which reads the repository's pins. Never build a toolchain by hand (a folder or link you make yourself is refused by \`toolchain allow\`).
-- The runner clones a project's repositories on this computer itself: do not clone them. A clone of your own is for your own work only (the runner never uses it, and never clones into a folder you were given): it asks for the exact new folder, one per repository, never the repository's own name in the code folder, in this shape only: \`git clone [--depth N] [-b name] <url> /full/path/<new folder>\`.`;
+- The runner clones a project's repositories on this computer itself: do not clone them. A clone of your own is for your own work only (the runner never uses it, and never clones into a folder you were given): it asks for the exact new folder, one per repository, never the repository's own name in the code folder, in this shape only: \`git clone [--depth N] [-b name] <url> /full/path/<new folder>\`.
+- The SHA-256 of an upstream file to pin (a release tarball, a binary) comes from \`aom fetch-pinned --url <file> --sig <signature URL>\` (or \`--checksums <SHA256SUMS URL>\`): the runner downloads it outside your sandbox, checks it against the project's pinned keys and prints the verified hash. Never ask the owner for a hash; raise a Desk question only when it refuses an unknown key (name the fingerprint it prints) or a check fails.`;
 
 /** The runner's own section for a DevOps shift inside the box (replaces nothing the server wrote; added last). */
 export const DEVOPS_BOX_NOTE = `# You work inside the safety box

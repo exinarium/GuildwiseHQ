@@ -1,5 +1,6 @@
 import type { CeoShift } from '../ceo/ipc.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
+import { CEO_BOARD_REPORT_RULE } from './board-report.ts';
 import { commandForOutcome } from './commands.ts';
 
 /** The `aom ceo` verbs, as the CEO sees them (shift and chat). Kept short: the server explains refusals itself. */
@@ -35,6 +36,7 @@ export const CEO_RULES_TEXT = [
   'A card whose bug card for a builder cannot be fixed because the work is in the E2E spec, its fixtures or a screenshot/capture run (builders may not change E2E paths) belongs to the tester: use `send-to-tester` with a note saying what to do, never `cancel-card` on the bug card (that sends the card back to Test unchanged and the same failure creates a new bug card). A `tester_loop` question (the tester failed again after a bug card was cancelled, or asked for rework three times with no new commit) is YOURS: answer option `tester` (back to the tester; `raise-model` for that card first when it keeps failing), `builder` (a new bug card, when the product is really wrong) or `cancel`. The fourth time goes to the owner.',
   'Ask for a size exception only when the size is justified, with a concrete reason for the owner in --text. Never approve it yourself, never remind the owner about it, and accept the outcome.',
   'Never name or ask for a repository. In a project with several, the BA works out which one(s) a card touches and may split it into one card per repository or section. The parent is then cancelled as split; follow its children.',
+  CEO_BOARD_REPORT_RULE,
   'Run every `aom` command on its own: no pipes, redirects, `;`, `&&`, `cd` or `$(...)` around it.',
 ].join('\n');
 

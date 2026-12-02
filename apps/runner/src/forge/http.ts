@@ -50,6 +50,9 @@ export async function jsonCall<T = unknown>(f: typeof fetch, url: string, req: J
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+/** The env name the credential helper reads the token from. */
+export const APP_TOKEN_ENV = 'AOM_GIT_TOKEN';
+
 /** Credential env for git: a helper that reads the secret from the process environment (never from argv). */
 export function tokenHelperEnv(host: string, user: string, token: string): Record<string, string> {
   const k = `credential.https://${host}.helper`;
@@ -60,7 +63,7 @@ export function tokenHelperEnv(host: string, user: string, token: string): Recor
     GIT_CONFIG_KEY_1: k,
     GIT_CONFIG_VALUE_1: '!f() { echo "username=$AOM_GIT_USER"; echo "password=$AOM_GIT_TOKEN"; }; f',
     AOM_GIT_USER: user,
-    AOM_GIT_TOKEN: token,
+    [APP_TOKEN_ENV]: token,
   };
 }
 

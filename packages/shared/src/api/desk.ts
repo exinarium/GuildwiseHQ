@@ -9,6 +9,7 @@ import { FloorDigestSchema } from '../reporter/index.ts';
 import { IsoTime } from './common.ts';
 import { DigestItemDtoSchema } from './digest.ts';
 import { PhaseDeskBlockSchema } from './phases.ts';
+import { WorkstationHoldDtoSchema } from './workstation-holds.ts';
 
 export const DeskLedgerChoiceSchema = z.object({
   /** "Add to ledger as": feature (card requirement), decision (project log) or standing order (every agent). */
@@ -87,6 +88,8 @@ export const DeskItemDtoSchema = z.object({
   phase: PhaseDeskBlockSchema.nullable().optional(),
   /** A `ship_release` item: the live release proposal (recommendation, preview, component bumps). */
   release: ReleaseProposalViewSchema.nullable().optional(),
+  /** A24 (`workstation_hold`): the live state of the hold this item is about. */
+  hold: WorkstationHoldDtoSchema.nullable().optional(),
   /** Part B: the BA's note on this item (context, how often it was asked, a recommendation). */
   baNote: z.string().nullable().optional(),
   baNoteAt: IsoTime.nullable().optional(),
@@ -300,7 +303,7 @@ export const DeskItemDtoSchema = z.object({
     .optional(),
   /** False for members who may see but not answer (owner_only on a shared card). */
   canAnswer: z.boolean(),
-  /** S-B2 follow-up and chase: present once the item was nudged or snoozed. */
+  /** S-B2 follow-up and chase: present once the item was nudged or snoozed by you (`snoozedUntil` is your own snooze). */
   followUp: z
     .object({
       nudgedAt: IsoTime.nullable(),
@@ -315,6 +318,8 @@ export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
 export const DeskQuerySchema = z.object({
   projectId: z.uuid().optional(),
   status: z.enum(['open', 'closed', 'all']).default('open'),
+  /** `true`: only the items the caller has snoozed (the Snoozed view). */
+  snoozed: z.enum(['true', 'false']).optional(),
 });
 export type DeskQuery = z.infer<typeof DeskQuerySchema>;
 
@@ -327,6 +332,10 @@ export const DeskListResponseSchema = z.object({
     urgent: z.number().int(),
     /** CEO decisions waiting for the owner's review: informational, not part of `open`. */
     ceoDecisions: z.number().int().optional(),
+    /** A24: holds waiting for the user's approval on their own workstations (the Workstations nav badge). */
+    workstationHolds: z.number().int().optional(),
+    /** Open items you have snoozed (left out when none): hidden from the list and from the counts above until they come back. */
+    snoozed: z.number().int().optional(),
   }),
 });
 export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { assetPath } from './assets.ts';
+import { runProcess } from './process.ts';
 
 /**
  * Offline text to speech for the help videos: Kokoro-82M (kokoro-onnx, CPU) with the `af_heart` voice, no account and
@@ -118,4 +119,64 @@ export function speak(cues: SpeakCue[]): Spoken[] {
     }
     return { id: c.id, file, duration: wavSeconds(file) };
   });
+}
+
+function checkVoice(): void {
+  if (!voiceAvailable())
+    throw new Error(
+      ENGINE === 'piper'
+        ? `Piper or the voice is missing (${PIPER}, ${PIPER_MODEL}). Run e2e/video/setup-voice.sh first.`
+        : `Kokoro or the voice is missing (${KOKORO_PYTHON}, ${KOKORO_MODEL}, ${KOKORO_VOICES}). Run e2e/video/setup-voice.sh first.`,
+    );
+}
+
+const kokoroArgs = (part: string): string[] => [
+  KOKORO_SAY,
+  '--out',
+  part,
+  '--voice',
+  VOICE,
+  '--speed',
+  SPEED,
+  '--model',
+  KOKORO_MODEL,
+  '--voices',
+  KOKORO_VOICES,
+];
+
+/**
+ * `speak` without blocking the event loop (the worker keeps sending its heartbeat while the voice runs). Same cache, same
+ * files; the cues are spoken one after another, because Kokoro already uses every CPU.
+ */
+export async function speakAsync(
+  cues: SpeakCue[],
+  onCue?: (index: number, total: number) => void,
+): Promise<Spoken[]> {
+  checkVoice();
+  const dir = join(VIDEO_HOME, 'audio');
+  mkdirSync(dir, { recursive: true });
+  const spoken: Spoken[] = [];
+  for (const [i, c] of cues.entries()) {
+    onCue?.(i, cues.length);
+    const speech = c.speech ?? c.text;
+    const key = cacheKey(speech);
+    const file = join(dir, `${key}.wav`);
+    if (!existsSync(file)) {
+      const part = join(dir, `${key}.${process.pid}.part.wav`);
+      if (ENGINE === 'piper') {
+        const txt = join(dir, `${key}.${process.pid}.txt`);
+        writeFileSync(txt, speech);
+        await runProcess(
+          PIPER,
+          ['-m', PIPER_MODEL, '-i', txt, '-f', part, '--length-scale', SPEED, '--sentence-silence', '0.3'],
+          { stderr: 'ignore' },
+        );
+      } else {
+        await runProcess(KOKORO_PYTHON, kokoroArgs(part), { input: speech, stderr: 'inherit' });
+      }
+      renameSync(part, file);
+    }
+    spoken.push({ id: c.id, file, duration: wavSeconds(file) });
+  }
+  return spoken;
 }

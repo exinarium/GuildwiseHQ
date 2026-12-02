@@ -7,11 +7,13 @@ import { agentActor, cardMessage, projectScope } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import {
   builderGatedForLanding,
+  gateWaiver,
   mergeApprovalEvents,
   mergeGate,
   ownerApprovalLapse,
   ownerApprovalLapsedEvents,
   queueExecute,
+  waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
 
@@ -130,6 +132,7 @@ export async function baFinalizeEvents(
       action,
     };
   const gate = await mergeGate(tx, card, action);
+  const waiver = gateWaiver(gate);
   if (gate === 'approval') {
     const approval = mergeApprovalEvents(card, action, {
       requestedBy: agent.id,
@@ -160,7 +163,7 @@ export async function baFinalizeEvents(
           cardId: card.id,
           action,
           requestedBy: agent.id,
-          ...(gate === 'waived' ? { withoutApproval: true } : {}),
+          ...(waiver ? { withoutApproval: true, waiver } : {}),
         },
       },
       actor,
@@ -170,7 +173,7 @@ export async function baFinalizeEvents(
       card,
       { kind: 'system' },
       'system',
-      `Finalize (${action}) requested by ${by}${gate === 'waived' ? ' and merged without manager approval (project setting)' : ''}: ${input.note}`,
+      `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
     ),
   );
   return {

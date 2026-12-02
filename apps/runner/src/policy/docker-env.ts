@@ -1,6 +1,9 @@
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { delimiter, join } from 'node:path';
+import { adminCommand } from '../setup/admin-command.ts';
 import type { Policy } from './schema.ts';
+import { writeFileAtomic } from './store.ts';
 
 /**
  * The runner's Docker (DESIGN deps-without-sudo §3), applied to the runner's own environment in `start()` before
@@ -144,4 +147,94 @@ export function pingDockerDaemon(socket: string, timeoutMs = 10_000): Promise<Do
     });
     req.end();
   });
+}
+
+type DockerFields = Pick<Policy, 'docker'> & Partial<Pick<Policy, 'dockerHost' | 'runnerUser'>>;
+
+/** The guildwise-admin arguments that set up this policy's Docker mode (null: nothing to run). */
+export function dockerAdminArgs(
+  p: DockerFields,
+  platform: NodeJS.Platform = process.platform,
+): string[] | null {
+  const user = p.runnerUser?.mode === 'current' ? ['--user', p.runnerUser.name] : [];
+  const sock = p.dockerHost?.replace(/^unix:\/\//, '');
+  switch (p.docker) {
+    case 'rootless':
+      return ['docker', 'rootless', ...user];
+    case 'shared':
+      return sock ? ['docker', 'shared', '--docker-socket', sock, '--accept-shared-daemon', ...user] : null;
+    case 'host':
+      return [
+        'docker',
+        'host',
+        '--accept-root-equivalent',
+        ...(platform === 'darwin' && sock ? ['--desktop-socket', sock] : []),
+        ...user,
+      ];
+    default:
+      return null;
+  }
+}
+
+/** "policy says <mode> but there is no socket at <path>; run <command>", or null when the socket exists (or no Docker). */
+export function missingDockerSocket(
+  p: DockerFields,
+  o: {
+    uid: number | null;
+    instance: string | null;
+    exists?: (path: string) => boolean;
+    platform?: NodeJS.Platform;
+  },
+): string | null {
+  const socket = daemonSocket(p, o.uid);
+  if (!socket || (o.exists ?? existsSync)(socket)) return null;
+  const args = dockerAdminArgs(p, o.platform);
+  return args
+    ? `policy says ${p.docker} but there is no socket at ${socket}; run ${adminCommand(args, o.instance)}`
+    : null;
+}
+
+// ---------------------------------------------------------------- the Docker choice last accepted (visibility only)
+
+export interface DockerChoice {
+  docker: Policy['docker'];
+  dockerHost?: string;
+  at: string;
+  by: 'setup' | 'record-shared-docker' | 'start';
+}
+
+const CHOICE_FILE = 'docker-choice.json';
+const DOCKER_MODES = ['rootless', 'host', 'shared', 'none'];
+
+/** What `docker-choice.json` beside the policy holds; null when it is missing or unreadable. Not authority: it only warns. */
+export function readDockerChoice(dir: string): DockerChoice | null {
+  try {
+    const v = JSON.parse(readFileSync(join(dir, CHOICE_FILE), 'utf8')) as Partial<DockerChoice>;
+    if (!v || !DOCKER_MODES.includes(v.docker as string) || typeof v.at !== 'string') return null;
+    return v as DockerChoice;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDockerChoice(
+  dir: string,
+  p: DockerFields,
+  by: DockerChoice['by'],
+  at: string = new Date().toISOString(),
+): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const rec: DockerChoice = {
+    docker: p.docker,
+    ...(p.dockerHost ? { dockerHost: p.dockerHost } : {}),
+    at,
+    by,
+  };
+  writeFileAtomic(join(dir, CHOICE_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o600);
+}
+
+/** A notice when the sealed mode differs from the one last accepted; null otherwise. */
+export function dockerChoiceNotice(rec: DockerChoice | null, p: DockerFields): string | null {
+  if (!rec || rec.docker === p.docker) return null;
+  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run guildwise-runner setup to confirm it`;
 }
