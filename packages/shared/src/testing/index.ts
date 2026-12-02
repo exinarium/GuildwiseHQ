@@ -76,6 +76,8 @@ export const DESK_SUBKIND = {
    * (prior uncommitted work, ignored files that existed before, nothing could be kept): the owner checks by hand.
    */
   devopsCardWorktree: 'devops_card_worktree',
+  /** A20: DevOps cannot work on a workstation (grant or box setup missing); its requests are parked. */
+  devopsParked: 'devops_parked',
   /** G-Q2: DevOps is trying to resolve a rebase/merge conflict (a notice). */
   conflictAttempt: 'conflict_attempt',
   /** G-Q2: two DevOps attempts failed; the conflict needs a person. */

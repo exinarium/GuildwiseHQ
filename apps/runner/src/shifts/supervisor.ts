@@ -1261,7 +1261,17 @@ export class ShiftSupervisor {
   }
 
   /** Refuses a shift before it starts (the runner's post-as gate): nothing is prepared, the reason goes to the server. */
-  refuseStart(shiftId: string, detail: string, opts: { refusedLocally?: boolean } = {}): void {
+  refuseStart(
+    shiftId: string,
+    detail: string,
+    opts: {
+      refusedLocally?: boolean;
+      /** A20: what is missing (the DevOps grant, the box setup) and the command that fixes it. */
+      devopsBlocked?: { cause: string; orgId: string; agentId: string; missing: string; command?: string };
+      /** The server parks on `devops_blocked`: send that reason (an older server would not parse it). */
+      parkReason?: boolean;
+    } = {},
+  ): void {
     if (opts.refusedLocally) {
       this.log.warn(`shift ${shiftId} refused on this workstation: ${detail}`);
       this.deps.transport.send('shift.rejected', {
@@ -1272,7 +1282,20 @@ export class ShiftSupervisor {
       });
       return;
     }
-    this.reject(shiftId, 'internal', detail);
+    this.reject(
+      shiftId,
+      opts.devopsBlocked && opts.parkReason ? 'devops_blocked' : 'internal',
+      detail,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      opts.devopsBlocked,
+    );
   }
 
   private reject(
@@ -1286,6 +1309,7 @@ export class ShiftSupervisor {
       | 'environment_not_ready'
       | 'auth_expired'
       | 'usage_limited'
+      | 'devops_blocked'
       | 'internal',
     detail?: string,
     conflictedFiles?: string[],
@@ -1296,6 +1320,7 @@ export class ShiftSupervisor {
     capacity?: ShiftCapacity,
     rebaseError?: RebaseErrorInfo,
     guardViolations?: GuardViolation[],
+    devopsBlocked?: { cause: string; orgId: string; agentId: string; missing: string; command?: string },
   ): void {
     // Every rejection leaves a line here and a reason on the wire: "the runner refused" without either cost a day of
     // searching (backlog #79).
@@ -1313,6 +1338,7 @@ export class ShiftSupervisor {
       ...(capacity ? { capacity } : {}),
       ...(rebaseError ? { rebaseError } : {}),
       ...(guardViolations?.length ? { guardViolations: guardViolations.slice(0, 50) } : {}),
+      ...(devopsBlocked ? { devopsBlocked } : {}),
     });
   }
 

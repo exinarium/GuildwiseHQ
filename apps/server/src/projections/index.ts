@@ -281,6 +281,7 @@ export const PROJECTION_TABLES = [
   'shift_context_metrics',
   'org_graph_links',
   'devops_requests',
+  'devops_parks',
   'run_plans',
   'setup_proposals',
   'run_plan_consents',
