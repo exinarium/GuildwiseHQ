@@ -18,6 +18,7 @@ import {
   resolveDefaultBranch,
   revParse,
 } from './git.ts';
+import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
@@ -37,7 +38,7 @@ export class BaseBranchMissingError extends WorktreeError {
     readonly createFailed?: string,
   ) {
     super(
-      `working branch '${base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}${createFailed ? `; creating it failed: ${createFailed}` : ''}`,
+      `${branchNowhereMessage(base)}${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}${createFailed ? `; creating it failed: ${createFailed}` : ''}`,
     );
   }
 }
@@ -245,6 +246,13 @@ async function ensureWorktreeLocked(input: EnsureWorktreeInput): Promise<Worktre
   // Reuse mode with the branch gone everywhere (hygiene removed it, the clone lost it): the branch starts afresh from
   // the working branch below, and the shift says so on the card. Create mode starts from the working branch anyway.
   const recreated = spec.mode === 'reuse';
+
+  // A base that only origin has gets a local branch first (never moves an existing one). 'missing' falls through to
+  // the create-from-main fallback below.
+  const lb = await ensureLocalBranch(repoPath, base, input.auth ? { auth: input.auth } : {});
+  // An origin that cannot be asked falls through: the base then fails below with the reason in its message.
+  if (lb.status === 'error' && (lb.reason === 'unsafe-name' || lb.reason === 'create-failed'))
+    throw new WorktreeError(lb.message);
 
   let startPoint = base;
   if (await hasRemote(repoPath)) {
@@ -487,6 +495,10 @@ async function readOnlyCheckoutHeld(input: {
       await git(repoPath, ['worktree', 'remove', '--force', '--', path]);
       await rm(path, { recursive: true, force: true });
     }
+    const lb = await ensureLocalBranch(repoPath, base, input.auth ? { auth: input.auth } : {});
+    if (lb.status === 'missing') throw new BaseBranchMissingError(base, null, await branchNames(repoPath));
+    if (lb.status === 'error' && (lb.reason === 'unsafe-name' || lb.reason === 'create-failed'))
+      throw new WorktreeError(lb.message);
     let ref = base;
     if (await hasRemote(repoPath)) {
       const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();

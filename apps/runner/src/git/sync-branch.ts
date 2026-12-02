@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isSafeGitRef, maskSecrets, REPO_SYNC_REASON_MESSAGE_MAX, type RepoSyncReason } from '@aom/shared';
 import { displayDir, maskHomeIn } from '../home-path.ts';
 import { currentBranch, git, hasRemote, revParse } from './git.ts';
+import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { changedFiles } from './sweep.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -45,6 +46,8 @@ export interface SyncResult {
   reason?: RepoSyncReason;
   /** Short human-readable reason: secrets masked, the home folder as `~`, at most 400 characters. */
   reasonMessage?: string;
+  /** The local branch did not exist and was created from origin by this sync (runner-only; not on the wire). */
+  created?: true;
 }
 
 export interface SyncInput {
@@ -150,7 +153,7 @@ export async function syncWorkingBranchUnlocked(input: SyncInput): Promise<SyncR
     if (f.exitCode !== 0)
       fetchError = `git fetch failed: ${first(f.stderr) || first(f.stdout) || 'git failed'}`;
   }
-  const local = await revParse(repoPath, `refs/heads/${wb}`);
+  let local = await revParse(repoPath, `refs/heads/${wb}`);
   const remote = await revParse(repoPath, `refs/remotes/origin/${wb}`);
   if (!remote)
     return fetchError
@@ -165,17 +168,32 @@ export async function syncWorkingBranchUnlocked(input: SyncInput): Promise<SyncR
           withCheckout,
           'error',
           'origin-missing-branch',
-          `origin has no branch ${wb}`,
+          local ? `origin has no branch ${wb}` : branchNowhereMessage(wb),
           `origin has no branch ${wb}`,
         );
-  if (!local)
-    return early(
-      withCheckout,
-      'missing_branch',
-      'no-local-branch',
-      `there is no local branch ${wb}; shifts start from origin, so nothing was changed${fetchError ? `; the fetch also failed: ${fetchError.replace(/^git fetch failed: /, '')}` : ''}`,
-      fetchError,
-    );
+  let createdHere = false;
+  if (!local) {
+    if (input.readOnly)
+      return early(
+        withCheckout,
+        'missing_branch',
+        'no-local-branch',
+        `measured only; there is no local branch ${wb} (it is created on the next sync)`,
+        fetchError,
+      );
+    const made = await ensureLocalBranch(repoPath, wb, { ...(input.auth ? { auth: input.auth } : {}), home });
+    if (made.status === 'created' || made.status === 'exists') {
+      local = made.sha;
+      createdHere = made.status === 'created';
+    } else
+      return early(
+        withCheckout,
+        'missing_branch',
+        'no-local-branch',
+        `there is no local branch ${wb} and it could not be created: ${made.message}`,
+        fetchError,
+      );
+  }
 
   const counts = await git(repoPath, ['rev-list', '--left-right', '--count', `${local}...${remote}`]);
   const [aheadN, behindN] = counts.stdout.trim().split(/\s+/).map(Number);
@@ -198,10 +216,13 @@ export async function syncWorkingBranchUnlocked(input: SyncInput): Promise<SyncR
       checkedOutBranch: cur,
       ...(d ? { detail: safe(d) } : {}),
       ...(why ? { reason: why.reason, reasonMessage: safe(why.message) } : {}),
+      ...(createdHere ? { created: true as const } : {}),
     };
   };
   const fetchNote = fetchError ? `; ${fetchError}` : '';
 
+  if (createdHere && behind === 0 && ahead === 0)
+    return out('updated', `created ${wb} from origin/${wb}, tracking it`);
   if (behind === 0) {
     if (ahead > 0)
       return out('ahead', undefined, {

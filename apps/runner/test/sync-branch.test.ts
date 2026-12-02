@@ -240,16 +240,47 @@ describe('syncWorkingBranch reasons', () => {
     expect(tip('work')).toBe(before);
   });
 
-  it('no local branch', async () => {
+  it('no local branch: it is created from origin, tracking it, and later syncs keep it up to date', async () => {
     const { repo } = setup();
     const other = join(tmp(), 'third');
     sh(repo.root, 'git', ['clone', repo.origin, other]);
     sh(other, 'git', ['checkout', '-b', 'only']);
     sh(other, 'git', ['push', 'origin', 'only']);
     const r = await syncWorkingBranch({ repoPath: repo.clone, workingBranch: 'only' });
+    expect(r.state).toBe('updated');
+    expect(r.created).toBe(true);
+    expect(r.reason).toBeUndefined();
+    expect(tipOf(repo.clone, 'refs/heads/only')).toBe(tipOf(repo.origin, 'refs/heads/only'));
+    expect(sh(repo.clone, 'git', ['config', 'branch.only.remote'])).toBe('origin');
+    expect(sh(repo.clone, 'git', ['config', 'branch.only.merge'])).toBe('refs/heads/only');
+    // origin moves; the next sync fast-forwards and does not create again
+    sh(other, 'git', ['commit', '--allow-empty', '-m', 'next']);
+    sh(other, 'git', ['push', 'origin', 'only']);
+    const again = await syncWorkingBranch({ repoPath: repo.clone, workingBranch: 'only' });
+    expect(again.state).toBe('updated');
+    expect(again.created).toBeUndefined();
+    expect(tipOf(repo.clone, 'refs/heads/only')).toBe(tipOf(repo.origin, 'refs/heads/only'));
+  });
+
+  it('no local branch, read only: measured, nothing created', async () => {
+    const { repo } = setup();
+    const other = join(tmp(), 'third');
+    sh(repo.root, 'git', ['clone', repo.origin, other]);
+    sh(other, 'git', ['checkout', '-b', 'only']);
+    sh(other, 'git', ['push', 'origin', 'only']);
+    const r = await syncWorkingBranch({ repoPath: repo.clone, workingBranch: 'only', readOnly: true });
     expect(r.state).toBe('missing_branch');
     expectReason(r, 'no-local-branch');
     expect(tipOf(repo.clone, 'refs/heads/only')).toBe('');
+  });
+
+  it('missing locally and on origin: the plain message, nothing created', async () => {
+    const { repo } = setup();
+    const r = await syncWorkingBranch({ repoPath: repo.clone, workingBranch: 'nowhere', fetch: false });
+    expect(r.state).toBe('error');
+    expectReason(r, 'origin-missing-branch');
+    expect(r.reasonMessage).toContain('the working branch nowhere exists neither locally nor on origin');
+    expect(tipOf(repo.clone, 'refs/heads/nowhere')).toBe('');
   });
 
   it('up to date and local ahead carry quiet codes', async () => {
