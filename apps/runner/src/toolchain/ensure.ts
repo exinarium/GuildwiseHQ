@@ -128,7 +128,8 @@ export interface EnsureDeps {
   toolsOnly?: boolean;
   /**
    * A12.4: in a `toolsOnly` run, the repositories whose dependency steps may still run (Standard plus the
-   * per-repository allowance in policy.json). Absent: none, every dependency step is deferred.
+   * per-repository allowance in policy.json). Absent: none, every dependency step is deferred. In a run with
+   * `approvedActions`, these repositories' dependency steps run without being in the approved set.
    */
   depsAllowed?: (remoteUrlNormalized: string) => boolean;
   /** quiet-approvals [B1]: only these tool ids (`aom toolchain ensure <tool>` in the box). */
@@ -770,9 +771,9 @@ async function installDependencies(
           });
           break;
         }
-        // grouped approvals: a dependency step runs only as exactly approved (repo, folder, command, lockfile); the trust
-        // profile never covers one
-        if (deps.approvedActions) {
+        // grouped approvals: a dependency step runs only as exactly approved (repo, folder, command, lockfile), unless the
+        // repository's installs were accepted at setup (A12.4 `depsAllowed`, Standard only)
+        if (deps.approvedActions && deps.depsAllowed?.(run.remote) !== true) {
           const action = depsAction(run, step, plan.args, plan.scriptFree);
           if (!deps.approvedActions.has(action.hash)) {
             log(`  not run, ${CHANGED_SINCE_APPROVAL}: ${action.label}`);

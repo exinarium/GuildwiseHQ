@@ -287,14 +287,13 @@ describe('parking DevOps work', () => {
       },
     });
     await until(
-      async () =>
-        (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`))[0],
+      async () => (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`))[0],
       3000,
       'box park',
     );
-    expect(
-      await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`),
-    ).toHaveLength(1);
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`)).toHaveLength(
+      1,
+    );
     const runtime = ((await q('SELECT runtime FROM agents WHERE id=$1', [row.agent_id]))[0] as any).runtime;
 
     // another runtime reported working, or this one still broken: the park stays
@@ -314,9 +313,9 @@ describe('parking DevOps work', () => {
       3000,
       'box resumed',
     );
-    expect(
-      await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`),
-    ).toHaveLength(0);
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`)).toHaveLength(
+      0,
+    );
   });
 
   it('isolation: a park of another key or workstation does not hold this one back', async () => {

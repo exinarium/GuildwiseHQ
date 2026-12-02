@@ -253,4 +253,27 @@ describe('approvedActions at run time', () => {
     expect(m.calls).not.toContain('pnpm install --frozen-lockfile');
     expect(r.tools.find((t) => t.tool === 'pnpm install')?.detail).toBe(CHANGED_SINCE_APPROVAL);
   });
+
+  it('runs the dependency step of a repository accepted at setup without the set, no other one', async () => {
+    const m = new Machine();
+    m.present.add('fake');
+    const inst = new Installer(m);
+    const accepted = await ensureEnvironment(
+      payload(),
+      deps(repo(), m, inst, ['fake'], { approvedActions: new Set(), depsAllowed: (r) => r === REMOTE }),
+    );
+    expect(m.calls).toContain('pnpm install --frozen-lockfile');
+    expect(accepted.tools.find((t) => t.tool === 'pnpm install')?.detail).not.toBe(CHANGED_SINCE_APPROVAL);
+    const m2 = new Machine();
+    m2.present.add('fake');
+    const other = await ensureEnvironment(
+      payload(),
+      deps(repo(), m2, new Installer(m2), ['fake'], {
+        approvedActions: new Set(),
+        depsAllowed: (r) => r === 'example.com/other',
+      }),
+    );
+    expect(m2.calls).not.toContain('pnpm install --frozen-lockfile');
+    expect(other.tools.find((t) => t.tool === 'pnpm install')?.detail).toBe(CHANGED_SINCE_APPROVAL);
+  });
 });

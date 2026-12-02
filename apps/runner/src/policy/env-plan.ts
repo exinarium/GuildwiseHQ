@@ -19,6 +19,7 @@ export interface EnvPlanHold {
 }
 
 const STANDARD_DEPS = 'a dependency install: not part of the Standard profile';
+const STANDARD_DEPS_ACCEPTED = 'inside the Standard profile: this repository was accepted at setup';
 const STANDARD_NO_CHECKSUM = 'not part of the Standard profile';
 
 /**
@@ -27,7 +28,7 @@ const STANDARD_NO_CHECKSUM = 'not part of the Standard profile';
  * without a yes are held actions:
  * - checksum-verified tool downloads are left out when `toolDownloadsOk` (the Standard profile or the download tick; they
  *   run, or ran, first) and listed under `ranWithout`;
- * - dependency installs are always held (never part of a profile);
+ * - dependency installs are held, except under Standard for the repositories accepted at setup (`depsAllowed`);
  * - a path is held when `paths` names it (under Standard: only the ones outside the code folder; under Strict: all).
  */
 export function envPlanHold(
@@ -39,6 +40,11 @@ export function envPlanHold(
     toolDownloadsOk: boolean;
     /** The paths to hold, with the label each is shown with. */
     paths: Array<{ path: string; line: string }>;
+    /**
+     * Under Standard: the repositories whose dependency installs were accepted at setup (A12.4, `depsAllowedFor`); their
+     * steps run without a yes and are listed under `ranWithout`. Ignored under Strict.
+     */
+    depsAllowed?: (remoteUrlNormalized: string) => boolean;
     /** The checksum-verified downloads already ran (the tools-only part of the split). */
     ranFirst?: boolean;
     /** Why there is no plan (planning failed): the hold then carries no actions, and a yes installs nothing more. */
@@ -54,7 +60,10 @@ export function envPlanHold(
       continue;
     }
     if (!opts.standard) actions.push(a);
-    else if (a.kind === 'deps.install')
+    else if (a.kind === 'deps.install' && a.fields.repo && opts.depsAllowed?.(a.fields.repo) === true) {
+      ranWithout.push(`${a.label} (${STANDARD_DEPS_ACCEPTED})`);
+      continue;
+    } else if (a.kind === 'deps.install')
       actions.push({ ...a, label: `${a.label}, ${STANDARD_DEPS}`.slice(0, 300) });
     else if (a.kind === 'tool.install' && !a.fields.checksum)
       actions.push({ ...a, label: `${a.label}: ${STANDARD_NO_CHECKSUM}`.slice(0, 300) });

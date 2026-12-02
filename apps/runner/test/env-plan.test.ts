@@ -4,7 +4,7 @@ import { envPlanHold } from '../src/policy/env-plan.ts';
 import { commandHashOf, gateEnvEnsure, heldEnvEnsure, outsidePaths } from '../src/policy/gate.ts';
 import { actionHash, type HeldAction } from '../src/policy/held.ts';
 import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.ts';
-import { toolDownloadsAllowed } from '../src/policy/trust-profile.ts';
+import { depsAllowedFor, toolDownloadsAllowed } from '../src/policy/trust-profile.ts';
 
 const ORG = '0190a000-0000-7000-8000-000000000001';
 const AGENT = '0190a000-0000-7000-8000-000000000002';
@@ -143,6 +143,51 @@ describe('the hold of a planned environment preparation', () => {
     // labels are not hashed: the action a yes covers is the same exact step
     expect(h.actions[1]?.hash).toBe(DEPS.hash);
     expect(h.decision.commandHash).toBe(base.commandHash);
+  });
+
+  it('Standard: the dependency install of a repository accepted at setup is not in the group', () => {
+    const accepted = set({ trustProfile: 'standard', dependencyInstallRepos: { 'x/r': true } });
+    const p = env({ allowedPaths: ['/opt/foo'] });
+    const depsRepos = depsAllowedFor(accepted, p.repos);
+    expect(depsRepos).toEqual(['x/r']);
+    const h = envPlanHold(hold(gateEnvEnsure(accepted, p, ctx)), p, PLAN, {
+      standard: true,
+      toolDownloadsOk: toolDownloadsAllowed(accepted),
+      paths: outsidePaths(accepted, p, ctx.codeRoots),
+      depsAllowed: (r) => depsRepos.includes(r),
+    });
+    expect(h.actions.map((a) => a.kind)).toEqual(['tool.install', 'path.write']);
+    expect(h.ranWithout).toContain(
+      `${DEPS.label} (inside the Standard profile: this repository was accepted at setup)`,
+    );
+    // another repository's step is still held
+    const other = act('deps.install', 'install dependencies of Other (pnpm install)', {
+      ...DEPS.fields,
+      repo: 'x/o',
+    });
+    const h2 = envPlanHold(
+      hold(gateEnvEnsure(accepted, p, ctx)),
+      p,
+      { ...PLAN, actions: [other] },
+      {
+        standard: true,
+        toolDownloadsOk: true,
+        paths: [],
+        depsAllowed: (r) => depsRepos.includes(r),
+      },
+    );
+    expect(h2.actions.map((a) => a.fields.repo)).toEqual(['x/o']);
+  });
+
+  it('Strict ignores an accepted repository: its dependency install stays in the group', () => {
+    const p = env({ allowedPaths: ['/opt/foo'] });
+    const h = envPlanHold(hold(gateEnvEnsure(STRICT, p, ctx)), p, PLAN, {
+      standard: false,
+      toolDownloadsOk: false,
+      paths: [],
+      depsAllowed: () => true,
+    });
+    expect(h.actions.some((a) => a.kind === 'deps.install')).toBe(true);
   });
 
   it('Standard without outside folders lists no folder; the gate still refuses over the ceiling', () => {

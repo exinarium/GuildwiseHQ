@@ -307,7 +307,7 @@ import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
-import { profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
+import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -3296,7 +3296,13 @@ export class Runner {
         !setupPending(policy) &&
         outsidePaths(policy, payload, this.freshConfig().repoRoots).length
       ) {
-        void this.ensureToolsOnly(commandId, payload, [], d);
+        const repos = EnvEnsurePayloadSchema.safeParse(payload);
+        void this.ensureToolsOnly(
+          commandId,
+          payload,
+          repos.success ? depsAllowedFor(policy, repos.data.repos) : [],
+          d,
+        );
         return;
       }
       this.holdEnvPlanned(commandId, payload, d);
@@ -3371,7 +3377,12 @@ export class Runner {
       const held =
         holdBase?.action === 'hold'
           ? holdBase
-          : heldEnvEnsure(this.authority.policy(), payload, report.deferred ?? [], (item) => deferredDeps?.[item]);
+          : heldEnvEnsure(
+              this.authority.policy(),
+              payload,
+              report.deferred ?? [],
+              (item) => deferredDeps?.[item],
+            );
       if (held.action !== 'hold') {
         this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result: report });
@@ -3424,9 +3435,11 @@ export class Runner {
         planError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
         this.log.warn(`env.ensure ${p.projectId}: the plan could not be made: ${planError}`);
       }
+      const depsRepos = depsAllowedFor(policy, p.repos);
       const held = envPlanHold(base, p, plan, {
         standard,
         toolDownloadsOk: toolDownloadsAllowed(policy),
+        ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
         paths: standard
           ? outsidePaths(policy, payload, this.freshConfig().repoRoots)
           : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
@@ -5105,9 +5118,11 @@ export class Runner {
           done(true, r);
         } else {
           const policy = this.authority.policy();
+          const depsRepos = depsAllowedFor(policy, p.repos);
           const report = await this.ensureEnv(p, {
             approvedActions: approved,
             toolDownloadsOk: toolDownloadsAllowed(policy),
+            ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
           });
           const changed = report.tools.filter((t) => t.detail === CHANGED_SINCE_APPROVAL);
           const again = changed.length ? heldEnvEnsure(policy, payload, []) : null;
