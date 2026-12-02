@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SocialPanel } from '../components/blog/SocialPanel.tsx';
 import { ToastProvider } from '../components/ui.tsx';
+import { workerStates } from '../components/video/StatusStrip.tsx';
 import { ext } from '../extension/index.ts';
 import { weeklyCapText } from '../lib/video-schedule.ts';
 import { PlatformVideo } from '../pages/platform/PlatformVideo.tsx';
@@ -780,6 +781,37 @@ describe('status strip', () => {
     expect(strip.textContent).toContain('Publish worker');
     expect(strip.textContent).toContain('offline');
     expect(screen.getByTestId('strip-next').textContent).toContain('video');
+  });
+
+  it('a busy render worker shows "Rendering <title>" instead of online; a stale one is offline without the activity', async () => {
+    st = status({
+      render: { running: true, lastSeen: null, activity: { kind: 'render', title: 'Ship it' } },
+      publish: { running: false, lastSeen: null },
+    });
+    wrap(<PlatformVideo />);
+    const strip = await screen.findByTestId('video-strip');
+    expect(within(strip).getByTestId('strip-worker-activity').textContent).toBe('Rendering Ship it');
+    expect(strip.textContent).toContain('busy');
+    expect(strip.textContent).not.toContain('online');
+    expect(strip.textContent?.match(/offline/g)).toHaveLength(1); // the publish worker only
+  });
+
+  it('workerStates: activity only while running', () => {
+    const base = { worker: { running: false, lastSeen: null } };
+    const busy = { kind: 'render', title: 'Ship it' } as const;
+    expect(
+      workerStates({ ...base, render: { running: true, lastSeen: null, activity: busy } })[0]?.activity,
+    ).toBe('Rendering Ship it');
+    expect(
+      workerStates({
+        ...base,
+        render: { running: true, lastSeen: null, activity: { kind: 'render', title: null } },
+      })[0]?.activity,
+    ).toBe('Rendering');
+    expect(
+      workerStates({ ...base, render: { running: false, lastSeen: null, activity: busy } })[0]?.activity,
+    ).toBeNull();
+    expect(workerStates({ ...base, render: { running: true, lastSeen: null } })[0]?.activity).toBeNull();
   });
 
   it('shows each worker version; an outdated worker gets a badge and a Problems callout with both versions', async () => {
