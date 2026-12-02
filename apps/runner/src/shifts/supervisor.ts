@@ -147,6 +147,7 @@ import {
   parseDependencyChange,
 } from '../devops/dependency-install.ts';
 import {
+  brokerPushFromPrivate,
   devopsPushPlan,
   devopsRequestIdentity,
   resolveBrokerPush,
@@ -4019,6 +4020,7 @@ export class ShiftSupervisor {
     const { dir, repo, op, plan, refspecs, params, auth, app } = c;
     // gate-fixes-2 B4 / Rule A: protected branches and tags go by the shas the runner checked
     let args = plan.args;
+    let refspecsOut = refspecs;
     if (op === 'push' && params.delete !== true) {
       const resolved = await resolveBrokerPush(
         dir,
@@ -4029,8 +4031,13 @@ export class ShiftSupervisor {
       if ('error' in resolved) return denied(resolved.error);
       if (resolved.refspecs.length === 0) return { ok: true, result: { message: 'nothing to push' } };
       args = ['push', 'origin', '--', ...resolved.refspecs];
+      refspecsOut = resolved.refspecs;
     }
-    const r = await git(dir, [...auth.args, ...args], { env: auth.env });
+    // D1: a push leaves from the runner's private repository, never from the clone the DevOps session can write
+    const r =
+      op === 'push'
+        ? await brokerPushFromPrivate(dir, { refspecs: refspecsOut, del: params.delete === true, auth })
+        : await git(dir, [...auth.args, ...args], { env: auth.env });
     this.addProgress(s, 'status', `aom git ${op} --repo ${repo}: ${r.exitCode === 0 ? 'done' : 'failed'}`);
     if (r.exitCode !== 0) return denied(redactGitError(r.stderr || r.stdout || `git ${op} failed`));
     return {

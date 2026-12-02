@@ -14,6 +14,7 @@ What a workstation is, the Add a workstation wizard, installing by hand, Claude 
 - Works for: A workstation works only for the organizations you own when you pair it.
 - Reinstalling a runner: Reinstalling means running the Add a workstation command from your own server again.
 - Setting local permissions: At the end of the installer, guildwise-runner setup shows one screen with every choice, named in plain words, with the safe answer already filled in. Press Enter to accept, or type the number of a line (like 1a) to change it.…
+- Browser for end-to-end tests: Setup line 11 (opt-in) pre-installs Playwright Chromium for E2E tests.
 - Approvals on the workstation: The runner no longer believes everything the server sends. Some things are held until you say yes on the machine, in a terminal:
 - Passkey approvals: The Approvals button on a workstation card opens the approvals page. Waiting for your yes lists held items. Approve with passkey appears for only two kinds: a redeploy at a new commit and a recipe change. Everything else shows the guildwise-runner approve <id> command.…
 - Signed runners: A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.

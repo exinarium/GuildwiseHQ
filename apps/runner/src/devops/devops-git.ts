@@ -10,6 +10,7 @@ import {
   repoNameOf,
   resolveCommitIdentity,
 } from '../git/identity.ts';
+import { ingest, pushDeleteFrom, pushFrom, withMergeRepo } from '../git/merge-repo.ts';
 import { latestTip, ruleA } from '../git/pushable-tips.ts';
 import { isCardBranch, PROTECTED_BRANCHES } from './guard.ts';
 
@@ -197,4 +198,45 @@ export async function devopsRequestIdentity(
       }),
     );
   }
+}
+
+/**
+ * D1: the broker's push, from the runner's private repository. Every source is resolved to a sha in the clone and read
+ * into the private repository by upload-pack (re-hashed), then sent as `<sha>:<destination>`; a delete names plain
+ * branches. Stops at the first refusal. The clone is never the push source.
+ */
+export async function brokerPushFromPrivate(
+  dir: string,
+  o: { refspecs: string[]; del: boolean; auth: { args: string[]; env: Record<string, string> } },
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return withMergeRepo(dir, async (mr) => {
+    const out: string[] = [];
+    for (const r of o.refspecs) {
+      if (o.del) {
+        const name = r.replace(/^refs\/heads\//, '');
+        const d = await pushDeleteFrom(mr, name, o.auth);
+        if (d.exitCode !== 0) return d;
+        out.push((d.stderr || d.stdout).trim());
+        continue;
+      }
+      const [srcRaw = '', dstRaw] = r.split(':');
+      const src = srcRaw.replace(/^refs\/heads\//, '');
+      let dst = dstRaw ?? srcRaw;
+      if (!dst.startsWith('refs/')) dst = `refs/heads/${dst}`;
+      let sha = srcRaw;
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+        const rp = await git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${src}^{commit}`]);
+        sha = rp.stdout.trim();
+        if (!sha)
+          return { exitCode: 1, stdout: '', stderr: `src refspec ${srcRaw} does not match any`.trim() };
+      }
+      const kind = (await git(dir, ['cat-file', '-t', sha])).stdout.trim() === 'tag' ? 'tag' : 'commit';
+      const got = await ingest(mr, sha, { what: srcRaw || sha, kind });
+      if (!got.ok) return { exitCode: 1, stdout: '', stderr: got.reason };
+      const p = await pushFrom(mr, sha, dst, { auth: async () => o.auth });
+      if (p.exitCode !== 0) return p;
+      out.push((p.stderr || p.stdout).trim());
+    }
+    return { exitCode: 0, stdout: '', stderr: out.filter(Boolean).join('\n') };
+  });
 }

@@ -1,4 +1,4 @@
-import { applyEdit, type Choices, editableKeys } from './choices.ts';
+import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys } from './choices.ts';
 import type { DockerMode } from './options.ts';
 import type { Prompter } from './prompt.ts';
 import { editTrustProfile } from './trust.ts';
@@ -10,6 +10,8 @@ import { editTrustProfile } from './trust.ts';
 
 export const SCREEN_PROMPT = 'Press Enter to accept, or type a number (like 1a) to change it:';
 const WIDTH = 60;
+/** The headless shell download (zip), rounded. */
+const E2E_BROWSER_SIZE = '100 MB';
 
 const DOCKER_LABEL: Record<DockerMode, string> = {
   rootless: 'Its own private Docker',
@@ -100,6 +102,16 @@ export function renderScreen(c: Choices): string[] {
     ),
   );
   out.push(row('      ', '10b', 'Internet for test containers', c.containerEgress ? 'Yes' : 'No'));
+  // item 11: only where this runner has a checksum-pinned browser build for this platform
+  if (c.e2eBrowserSupported)
+    out.push(
+      row(
+        ' ',
+        E2E_BROWSER_KEY,
+        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, runner's own folder)`,
+        c.e2eBrowserInstalled ? 'Installed' : c.e2eBrowser ? 'Yes' : 'No',
+      ),
+    );
   out.push('');
   return out;
 }
@@ -216,6 +228,23 @@ export async function editItem(
         await p.confirm(
           'Tidy the code folders every day without asking? It is a fixed routine (no AI): it saves unfinished work and removes only branches this computer pushed itself.',
           c.hygiene,
+        ),
+      );
+    case E2E_BROWSER_KEY:
+      if (!c.e2eBrowserSupported || c.e2eBrowserInstalled) {
+        say(
+          c.e2eBrowserInstalled
+            ? 'The browser for end-to-end tests is already installed.'
+            : `There is no item ${key} on this screen.`,
+        );
+        return c;
+      }
+      return applyEdit(
+        c,
+        E2E_BROWSER_KEY,
+        await p.confirm(
+          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the runner's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
+          c.e2eBrowser,
         ),
       );
     default:

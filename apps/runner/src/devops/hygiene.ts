@@ -24,6 +24,16 @@ import {
   revParse,
 } from '../git/git.ts';
 import { AppIdentityError, committerEnv, inContext } from '../git/identity.ts';
+import {
+  bringBack,
+  fetchOrigin,
+  ingest,
+  isAncestorIn,
+  pushFrom,
+  signingArgs,
+  withMergeRepo,
+  withPrivateWorktree,
+} from '../git/merge-repo.ts';
 import { markTipPushed, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { changedFiles } from '../git/sweep.ts';
 import { type ChangeStateLookup, cleanFinishedCards } from './branch-cleanup.ts';
@@ -470,18 +480,40 @@ export async function hygieneRepo(
     res.actions.push(`did not push ${wb}: ${why}`);
     mark(res, 'error', `NOT PUSHED: ${why}. If that commit is yours, push it yourself`);
   };
-  /** Rule A: sends `t` by sha only when the runner made or recorded it (or the user did while no session ran). */
+  /**
+   * Rule A: sends `t` by sha only when the runner made or recorded it (or the user did while no session ran). D1: the
+   * commit is read into the runner's private repository by upload-pack (re-hashed) and the push leaves from there.
+   */
   const pushTip = async (t: string) => {
-    const a = await ruleA(spec.localPath, wb, t, originSha);
-    res.pushChecked = true;
-    if (!a.push) {
-      if ('notPushed' in a) notPushed(a.notPushed, t);
+    const sent = await withMergeRepo(spec.localPath, async (mr) => {
+      const a = await (async () => {
+        await fetchOrigin(mr, [wb], repo.net ?? undefined);
+        return ruleA(spec.localPath, wb, t, originSha, (x, y) => isAncestorIn(mr, x, y));
+      })();
+      res.pushChecked = true;
+      if (!a.push) return a;
+      const got = await ingest(mr, t, { what: wb });
+      if (!got.ok)
+        return {
+          push: false as const,
+          notPushed: `${wb} (${t.slice(0, 10)}) could not be read into the runner's private repository: ${got.reason}`,
+        };
+      repo.commands.push(
+        `git -C ${spec.localPath} push origin ${t}:${ref} (sent from the runner's private repository)`,
+      );
+      return pushFrom(mr, t, ref, {
+        auth: async () => ({ args: repo.net?.args ?? [], env: repo.net?.env ?? {} }),
+      });
+    });
+    if ('push' in sent) {
+      if ('notPushed' in sent) notPushed(sent.notPushed, t);
       return;
     }
-    const sent = await repo.remote(['push', 'origin', `${t}:${ref}`]);
     if (sent.exitCode === 0) {
       res.pushed = true;
       res.actions.push(`pushed ${wb}`);
+      // a push from the clone moved its remote-tracking ref: the push left from the private repository, so it follows
+      await git(spec.localPath, ['update-ref', `refs/remotes/origin/${wb}`, t]);
       await markTipPushed(spec.localPath, ref, t);
     } else
       mark(
@@ -493,6 +525,56 @@ export async function hygieneRepo(
             : 'error',
         `git push failed: ${failText(sent)}`,
       );
+  };
+  /**
+   * B3, D1: the rebase of the trusted local commits onto the Rule B sha runs in a throwaway worktree of the runner's
+   * private repository (both sides come in by fetch and upload-pack, so every object is re-hashed); the result is
+   * brought back and the working branch moves to it by compare-and-swap (detached, pinned at the tip checked).
+   */
+  const rebaseInPrivate = async (
+    head: string,
+    onto: string,
+  ): Promise<
+    { ok: true; sha: string } | { ok: false; reason: string; opFailed?: { stderr: string; stdout: string } }
+  > => {
+    const who = repo.net ? repo.net.identity : deps.identity;
+    const made = await withMergeRepo(spec.localPath, async (mr) => {
+      await fetchOrigin(mr, [wb], repo.net ?? undefined);
+      for (const [what, sha] of [
+        [wb, head],
+        [`origin's ${wb}`, onto],
+      ] as const) {
+        const got = await ingest(mr, sha, { what });
+        if (!got.ok) return { ok: false as const, reason: got.reason };
+      }
+      const sig = await signingArgs(spec.localPath);
+      const out = await withPrivateWorktree(mr, head, async (pw) => {
+        repo.commands.push(`git -C ${spec.localPath} rebase ${onto}`);
+        const r = await git(
+          pw,
+          [...sig.conf, ...(sig.sign ? ['-c', 'commit.gpgsign=true'] : []), 'rebase', onto],
+          { env: { ...(who ? committerEnv(who) : {}), GIT_LFS_SKIP_SMUDGE: '1' } },
+        );
+        if (r.exitCode !== 0) {
+          await git(pw, ['rebase', '--abort']);
+          return {
+            ok: false as const,
+            reason: (r.stderr || r.stdout).trim().split('\n')[0] ?? 'failed',
+            opFailed: r,
+          };
+        }
+        return { ok: true as const, sha: (await git(pw, ['rev-parse', 'HEAD'])).stdout.trim() };
+      });
+      if (!out.ok) return out;
+      const back = await bringBack(mr, out.sha);
+      if (back.exitCode !== 0)
+        return { ok: false as const, reason: (back.stderr || back.stdout).trim().split('\n')[0] ?? 'failed' };
+      return out;
+    });
+    if (!made.ok) return made;
+    return moveBranchAt(spec.localPath, wb, head, 'hygiene: rebase onto origin', () =>
+      git(spec.localPath, ['checkout', '--detach', made.sha]),
+    );
   };
   /** B2: a diverged working branch is a conflict only on a tip the runner trusts; an untrusted one is NOT PUSHED. */
   const divergedTrusted = async (t: string): Promise<boolean> => {
@@ -558,14 +640,7 @@ export async function hygieneRepo(
       } else if (await divergedTrusted(tip)) {
         // B3: rebase the trusted local commits onto the Rule B sha, detached and compare-and-swap; then Rule A sends it
         const target = originSha;
-        const m = await moveBranchAt(
-          spec.localPath,
-          wb,
-          tip,
-          'hygiene: rebase onto origin',
-          () => repo.rewrite(['rebase', target]),
-          ['rebase', '--abort'],
-        );
+        const m = await rebaseInPrivate(tip, target);
         if (m.ok) {
           await recordTip(spec.localPath, ref, m.sha, 'rebased');
           res.actions.push(`rebased ${wb} onto origin/${wb}`);

@@ -162,6 +162,7 @@ async function preflight(
 }
 
 /** The full diff of the release (the summary keeps only 50 paths per area). */
+// D1: these read the step's worktree (a worktree of the runner's private repository), never the shared clone's objects
 async function changesOf(repoPath: string, base: string, head: string): Promise<VideoChange[]> {
   const r = await git(repoPath, ['diff', '--name-status', '-z', '-M', base, head]);
   const t = r.stdout.split('\0').filter((x) => x !== '');
@@ -278,10 +279,10 @@ async function plan(ctx: DocsPrepStepContext): Promise<DocsPrepStepOutcome> {
     };
 
   const mapping: VideoMapping = mapChangesToVideos({
-    changes: await changesOf(ctx.repoPath, base, head),
+    changes: await changesOf(ctx.worktree, base, head),
     map,
     specs: await specsIn(ctx.worktree),
-    cardsByPath: await cardsByPath(ctx.repoPath, base, head),
+    cardsByPath: await cardsByPath(ctx.worktree, base, head),
   });
   const renders = await rendersOf(ctx.worktree);
   const videos: VideoReportEntry[] = [];
@@ -296,7 +297,7 @@ async function plan(ctx: DocsPrepStepContext): Promise<DocsPrepStepOutcome> {
       });
       continue;
     }
-    const inputs = await inputsHash(ctx.repoPath, head, map, s.slug, pre.voice);
+    const inputs = await inputsHash(ctx.worktree, head, map, s.slug, pre.voice);
     const done = renders[s.slug];
     if (done && done.inputs === inputs && done.voice === pre.voice)
       videos.push({
@@ -436,7 +437,7 @@ async function render(ctx: DocsPrepStepContext): Promise<DocsPrepStepOutcome> {
       const stage = join(stageRoot, `out-${v.slug}`);
       await rm(stage, { recursive: true, force: true });
       await mkdir(stage, { recursive: true });
-      const inputs = await inputsHash(ctx.repoPath, ctx.start, map, v.slug, pre.voice);
+      const inputs = await inputsHash(ctx.worktree, ctx.start, map, v.slug, pre.voice);
       const cache = ctx.dataDir ? cacheDir(ctx.dataDir, ctx.payload.repoId, v.slug) : null;
       let reused = false;
       if (await fromCache(cache, inputs, stage)) reused = true;

@@ -1,5 +1,6 @@
 import { isSafeGitRef } from '@aom/shared';
 import { git, hasRemote, originAuth, type RemoteAuth } from './git.ts';
+import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { addSignOff } from './sign-off.ts';
 
@@ -138,9 +139,11 @@ export async function makeInitialCommit(o: {
     if (await hasRemote(o.repo)) {
       const a = await originAuth(o.repo, o.auth);
       if (!a) return { ok: false, error: 'no credentials for origin, so nothing was pushed' };
-      const p = await git(o.repo, [...a.args, 'push', 'origin', `${sha}:refs/heads/${o.branch}`], {
-        env: a.env,
-        timeoutMs: 120_000,
+      // D1: the push leaves from the runner's private repository (the commit comes in by upload-pack, re-hashed)
+      const p = await withMergeRepo(o.repo, async (mr) => {
+        const got = await ingest(mr, sha, { what: 'the first commit' });
+        if (!got.ok) return { stdout: '', stderr: got.reason, exitCode: 1 };
+        return pushFrom(mr, sha, `refs/heads/${o.branch}`, { auth: async () => a });
       });
       if (p.exitCode !== 0)
         return {

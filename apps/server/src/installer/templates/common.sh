@@ -179,6 +179,8 @@ OPT_INSTANCE="${GUILDWISE_INSTANCE:-}"
 OPT_DEVOPS_REQUESTS="${GUILDWISE_DEVOPS_REQUESTS:-}"
 OPT_ALLOW_SCRIPTS="${GUILDWISE_ALLOW_SCRIPTS:-}"
 OPT_WITH_YTDLP="${GUILDWISE_WITH_YTDLP:-}"
+# item 11: the end-to-end test browser now (opt-in; empty leaves setup's default No)
+OPT_WITH_PLAYWRIGHT_BROWSER="${GUILDWISE_WITH_PLAYWRIGHT_BROWSER:-}"
 OPT_WSL_DISTRO_NAME="${GUILDWISE_WSL_DISTRO_NAME:-}"
 # --new-workstation: the person's yes, given up front, to a NEW workstation when the link cannot re-link the one this
 # computer is paired as (another account, or it was unlinked). --yes never gives it (UAT 1.10.0 finding 5).
@@ -195,6 +197,8 @@ OPTIONS_HELP="--help, -h
 --allow-scripts <repo,...>
 --with-ytdlp
 --no-ytdlp
+--with-playwright-browser
+--no-playwright-browser
 --wsl-distro-name <name>
 --docker rootless|host|shared|none
 --accept-shared-daemon
@@ -257,6 +261,8 @@ parse_flags() {
       --new-workstation) OPT_NEW_WORKSTATION=1 ;;
       --with-ytdlp) OPT_WITH_YTDLP=1 ;;
       --no-ytdlp) OPT_WITH_YTDLP=0 ;;
+      --with-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=1 ;;
+      --no-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;;
       --runner-user|--legacy|--devops-orgs|--docker|--docker-socket|--deploy|--allow-unsigned-from|--from-file|--ca-file|--instance|--devops-requests|--allow-scripts|--wsl-distro-name)
         [ "$#" -gt 0 ] || bad_flag "${a} needs a value."
         set_flag "${a}" "$1"; shift ;;
@@ -296,6 +302,7 @@ validate_flags() {
   fi
   case "${OPT_DEVOPS_REQUESTS}" in ''|ask|auto) ;; *) bad_flag "--devops-requests is ask or auto (got ${OPT_DEVOPS_REQUESTS})." ;; esac
   case "${OPT_WITH_YTDLP}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_YTDLP}" ] && OPT_WITH_YTDLP=1 ;; 0|n|N|no|false) OPT_WITH_YTDLP=0 ;; *) bad_flag "GUILDWISE_WITH_YTDLP is 1 or 0 (got ${OPT_WITH_YTDLP})." ;; esac
+  case "${OPT_WITH_PLAYWRIGHT_BROWSER}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_PLAYWRIGHT_BROWSER}" ] && OPT_WITH_PLAYWRIGHT_BROWSER=1 ;; 0|n|N|no|false) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;; *) bad_flag "GUILDWISE_WITH_PLAYWRIGHT_BROWSER is 1 or 0 (got ${OPT_WITH_PLAYWRIGHT_BROWSER})." ;; esac
   [[ "${OPT_ALLOW_SCRIPTS}" =~ [[:cntrl:][:space:]] ]] && bad_flag "--allow-scripts is repository URLs or names separated by commas, without spaces."
   if [ -n "${OPT_WSL_DISTRO_NAME}" ] && ! [[ "${OPT_WSL_DISTRO_NAME}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
     bad_flag "--wsl-distro-name takes letters, digits, dots, dashes and underscores (got ${OPT_WSL_DISTRO_NAME})."
@@ -1422,9 +1429,11 @@ set_local_permissions() {
   [ -n "${OPT_ALLOW_SCRIPTS}" ] && args+=(--allow-scripts "${OPT_ALLOW_SCRIPTS}")
   [ "${OPT_WITH_YTDLP}" = 1 ] && args+=(--with-ytdlp)
   [ "${OPT_WITH_YTDLP}" = 0 ] && args+=(--no-ytdlp)
+  [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 1 ] && args+=(--with-playwright-browser)
+  [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 0 ] && args+=(--no-playwright-browser)
   [ -n "${OPT_WSL_DISTRO_NAME}" ] && args+=(--wsl-distro-name "${OPT_WSL_DISTRO_NAME}")
   note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
-  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts and video transcripts. Press Enter to accept."
+  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
   if interactive; then
     runner "${args[@]}" </dev/tty || rc=$?
   else

@@ -51,6 +51,29 @@ export interface SetupDeps {
    * (`toolchain/extras.ts`). Absent: nothing is installed and the command is printed instead.
    */
   installExtra?: (name: 'yt-dlp') => Promise<{ ok: boolean; detail: string }>;
+  /** Item 11: is the runner's own E2E browser pinned for this platform, and already in the shared cache? */
+  e2eBrowserStatus?: () => { supported: boolean; installed: boolean };
+  /**
+   * Item 11: installs the runner's own Playwright Chromium into the shared browser cache (checksum-verified, the same
+   * path the environment check uses). `libs`: the missing-libraries report after an ok install (null: none missing).
+   */
+  installE2eBrowser?: () => Promise<{
+    ok: boolean;
+    detail: string;
+    libs?: { detail: string; fix?: string } | null;
+  }>;
+}
+
+/** A status probe that throws only hides the line (setup never fails on it). */
+function safeE2eStatus(f: () => { supported: boolean; installed: boolean }): {
+  supported: boolean;
+  installed: boolean;
+} {
+  try {
+    return f();
+  } catch {
+    return { supported: false, installed: false };
+  }
 }
 
 export interface SetupResult {
@@ -220,6 +243,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     opts,
     platform: deps.platform,
     interactive: p !== null,
+    ...(deps.e2eBrowserStatus ? { e2eBrowser: safeE2eStatus(deps.e2eBrowserStatus) } : {}),
   });
   // A12.4: the Standard block, before the screen; only a person at this keyboard can type the sentence
   if (p) {
@@ -493,6 +517,27 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
         `  video transcripts run later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
       );
   } else say('  video transcripts off (yt-dlp not installed)');
+  // item 11: the end-to-end test browser in the shared browser cache (opt-in; never a package install, never a failure)
+  if (choices.e2eBrowserSupported) {
+    const later = `The environment check installs it when a project needs it (Check again), or run ${localCli({ username: deps.username, home: deps.home })} setup --with-playwright-browser`;
+    if (choices.e2eBrowserInstalled) say('  E2E browser      already installed in the shared browser cache');
+    else if (!choices.e2eBrowser)
+      say('  E2E browser      not installed now (the environment check installs it when a project needs it)');
+    else if (!deps.installE2eBrowser) say(`  E2E browser      not installed now. ${later}`);
+    else {
+      const r = await deps.installE2eBrowser().catch((err: unknown) => ({
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+        libs: null,
+      }));
+      if (!r.ok) say(`  E2E browser      not installed: ${r.detail}. ${later}`);
+      else if (r.libs)
+        say(
+          `  E2E browser      installed, but it cannot start yet: ${r.libs.detail}${r.libs.fix ? `. ${r.libs.fix}` : ''}`,
+        );
+      else say(`  E2E browser      ${r.detail}`);
+    }
+  }
   if (admin.length > 0) {
     say('');
     say('Finish the root part as an administrator:');
