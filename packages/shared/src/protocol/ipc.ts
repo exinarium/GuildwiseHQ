@@ -290,6 +290,8 @@ export const RpcMethodSchema = z.enum([
    * (runner-local, under the local `toolInstall` tick), and leaving the box (`aom devops-outside`: one local yes).
    */
   'toolchain.ensure',
+  /** `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. */
+  'fetch.pinned',
   'devops.outside',
   /** quiet-approvals S6: bring up the test services of a recipe (outer box only; the runner runs Docker itself). */
   'test.services.up',

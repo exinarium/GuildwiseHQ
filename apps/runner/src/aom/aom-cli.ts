@@ -167,6 +167,44 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
 
 class UsageError extends Error {}
 
+/** The body of the `fetch.pinned` answer (see toolchain/pinned-fetch.ts `FetchBody`). */
+interface FetchPinnedBody {
+  ok: boolean;
+  status: string;
+  exitCode: number;
+  reason?: string;
+  deskHint?: string;
+  file: { name: string; url: string; size?: number; sha256?: string };
+  verification?: {
+    result: string;
+    format: string | null;
+    key?: { name: string; fingerprint?: string; keyId?: string };
+    signatureUrl?: string;
+    checksumUrl?: string;
+  };
+  out?: string;
+}
+
+/** The plain-text answer of `aom fetch-pinned`: a failure never prints a hash. */
+export function renderFetchPinned(r: FetchPinnedBody): string {
+  if (!r.ok)
+    return `${r.file.name}\n  url:     ${r.file.url}\n  NOT VERIFIED (${r.status.replace('_', ' ')}): ${r.reason ?? ''}\n${r.deskHint ? `  ${r.deskHint}\n` : ''}`;
+  const v = r.verification;
+  const key = v?.key ? `, key ${v.key.name} ${v.key.fingerprint ?? v.key.keyId ?? ''}`.trimEnd() : '';
+  const how = v?.format ? ` (${v.format === 'openpgp' ? 'OpenPGP' : 'minisign'}${key})` : '';
+  return [
+    r.file.name,
+    `  url:     ${r.file.url}`,
+    `  size:    ${r.file.size} bytes`,
+    `  sha256:  ${r.file.sha256}`,
+    `  check:   ${v?.result}${how}`,
+    ...(v?.signatureUrl ? [`           signature ${v.signatureUrl}`] : []),
+    ...(v?.checksumUrl ? [`           checksums ${v.checksumUrl}`] : []),
+    ...(r.out ? [`  out:     ${r.out}`] : []),
+    '',
+  ].join('\n');
+}
+
 /** Where `parseArgs` keeps the command after `--` of `aom run`. */
 const RUN_CMD_FLAG = ' cmd';
 
@@ -2482,6 +2520,38 @@ const VERBS: Record<string, Verb> = {
     if (r?.message) ctx.io.out(r.message.endsWith('\n') ? r.message : `${r.message}\n`);
     return r?.exitCode ?? 0;
   },
+  /**
+   * `aom fetch-pinned`: the runner downloads one upstream file outside the sandbox, checks it against a pinned signing key or
+   * the publisher's checksum file, and prints its SHA-256. Exit 0 verified, 3 verification failed, 4 download failed, 5 refused
+   * by the trust rules (an unknown key is a Desk question).
+   */
+  'fetch-pinned': async (ctx, p) => {
+    const usage =
+      'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]]) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
+    const url = one(p, 'url');
+    if (!url || p.positionals.length > 0) throw new UsageError(usage);
+    const num = (key: string, scale: number): number | undefined => {
+      const v = one(p, key);
+      if (v === undefined) return undefined;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) throw new UsageError(`--${key} needs a positive number`);
+      return n * scale;
+    };
+    const r = (await rpc(ctx, 'fetch.pinned', {
+      url,
+      ...(one(p, 'sig') ? { sig: one(p, 'sig') } : {}),
+      ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
+      ...(one(p, 'checksums') ? { checksums: one(p, 'checksums') } : {}),
+      ...(one(p, 'checksums-sig') ? { checksumsSig: one(p, 'checksums-sig') } : {}),
+      ...(one(p, 'name') !== undefined ? { name: one(p, 'name') } : {}),
+      ...(one(p, 'out') ? { out: one(p, 'out') } : {}),
+      ...(num('max-size', 1024 * 1024) ? { maxBytes: num('max-size', 1024 * 1024) } : {}),
+      ...(num('timeout', 1000) ? { timeoutMs: num('timeout', 1000) } : {}),
+    })) as FetchPinnedBody;
+    if (has(p, 'json')) ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+    else ctx.io.out(renderFetchPinned(r));
+    return r.exitCode;
+  },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {
     const sub = p.positionals[0] ?? 'list';
@@ -2956,6 +3026,7 @@ export const USAGE = `usage: aom <verb> [options]
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
   devops-outside --needs "<what>" --why "<why>" [--write <full path>]...  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
+  fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>]) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)

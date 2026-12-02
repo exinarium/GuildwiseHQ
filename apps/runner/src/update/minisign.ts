@@ -35,6 +35,46 @@ function ed25519Key(raw: Uint8Array) {
 }
 
 export function verifyMinisign(message: Buffer | string, minisig: string, publicKey: string): MinisignResult {
+  const msg = typeof message === 'string' ? Buffer.from(message, 'utf8') : message;
+  return verifyMinisignWith(
+    (alg) => (alg === 'ED' ? createHash('blake2b512').update(msg).digest() : msg),
+    minisig,
+    publicKey,
+  );
+}
+
+/**
+ * The check for a file that is hashed while it streams in: `blake2b512` is the file's BLAKE2b-512 digest (the signed bytes of
+ * an `ED` signature); `readWhole` gives the file for a legacy `Ed` signature (null: too large to read).
+ */
+export function verifyMinisignFile(
+  file: { blake2b512: Buffer; readWhole: () => Buffer | null },
+  minisig: string,
+  publicKey: string,
+): MinisignResult {
+  let tooLarge = false;
+  const r = verifyMinisignWith(
+    (alg) => {
+      if (alg === 'ED') return file.blake2b512;
+      const whole = file.readWhole();
+      if (!whole) {
+        tooLarge = true;
+        return Buffer.alloc(0);
+      }
+      return whole;
+    },
+    minisig,
+    publicKey,
+  );
+  if (tooLarge) return { ok: false, reason: 'a legacy minisign signature over a file larger than 64 MiB is not supported' };
+  return r;
+}
+
+function verifyMinisignWith(
+  signedFor: (alg: 'Ed' | 'ED') => Buffer,
+  minisig: string,
+  publicKey: string,
+): MinisignResult {
   const line = publicKeyLine(publicKey);
   if (isPlaceholderReleaseKey(line)) return { ok: false, reason: 'the release key is the placeholder' };
   const pub = parseMinisignPublicKey(line);
@@ -53,8 +93,7 @@ export function verifyMinisign(message: Buffer | string, minisig: string, public
   if (keyId !== pub.keyId)
     return { ok: false, reason: `signed by key ${keyId}, not by the trusted key ${pub.keyId}` };
   const signature = sigBlob.subarray(10);
-  const msg = typeof message === 'string' ? Buffer.from(message, 'utf8') : message;
-  const signed = alg === 'ED' ? createHash('blake2b512').update(msg).digest() : msg;
+  const signed = signedFor(alg);
   const key = ed25519Key(pub.publicKey);
   try {
     if (!verify(null, signed, key, signature)) return { ok: false, reason: 'the signature does not verify' };

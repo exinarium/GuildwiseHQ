@@ -123,6 +123,7 @@ const HELD_WHAT: Record<string, string> = {
   'release.sign': 'Sign a release',
   'release.prepare': 'Prepare a release',
   'vault.delivery': 'Send files out of a vault',
+  'vault.trust': 'Change the list of trusted download keys',
   'recipe.write': 'Change a deployment recipe',
   'vault.configure': 'Set up a vault',
   'env.secret': 'Store a secret for an app',
