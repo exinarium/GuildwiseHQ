@@ -877,6 +877,22 @@ The ceiling stays above the profile: a folder inside the code folder but beyond 
 
 Change it on Approvals on this computer, "What this computer allows": **Switch to Strict** is one click; **Switch to Standard** needs the sentence `I accept the Standard profile` typed exactly. Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a wrong sentence is refused and audited as `refused`.
 
+#### Choosing the profile during setup
+
+`guildwise-runner setup` (the installer's "Setting local permissions" step) asks first, before the screen of choices: "How much may DevOps do on this computer without asking you?" The block names everything Standard would write on this computer:
+
+- the trust profile `standard`;
+- the DevOps grant for each DevOps helper the server offers for this workstation (each by name and organisation);
+- "Install packages and tools" for this workstation (item 7);
+- the runner's code folders (`repoRoots` of the runner config) added to "The most DevOps may get" (ceiling folders), each checked as the Approvals page checks a folder; a refused folder is left out and the block says why;
+- dependency installs without asking for exactly the project repositories the server offered at that moment (`dependencyInstallRepos` in `policy.json`, keyed by the normalized remote). Install scripts still follow line 5.
+
+Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard.
+
+There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
+
+Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
+
 ### Installer flags
 
 | Flag | Meaning |
