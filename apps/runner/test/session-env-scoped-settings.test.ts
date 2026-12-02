@@ -11,8 +11,8 @@ import { cleanupTmp, tmp } from './helpers.ts';
 cleanupTmp();
 
 const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
-const ceo = BUILTIN_ROLES.find((r) => r.key === 'ceo');
-if (!ceo) throw new Error('role');
+const ceoRole = BUILTIN_ROLES.find((r) => r.key === 'ceo');
+if (!ceoRole) throw new Error('role');
 
 /**
  * Concurrent sessions of one agent share agents/<id>/claude/settings.json and Claude Code applies changes to it live.
@@ -46,7 +46,7 @@ describe('the session env dir is allowed by the session own settings file, not t
       runtime: 'claude-code',
       model: 'sonnet',
       skills: [],
-      permissions: ceo.permissions,
+      permissions: (ceoRole as NonNullable<typeof ceoRole>).permissions,
       isDevops: false,
     };
     const chat = async (id: string, dir: string) => {
