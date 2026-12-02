@@ -1378,7 +1378,7 @@ You can start a project on any branch of any repository to try it, without leavi
 
 ![The Run a branch dialog](guide/assets/dlg-run-branch.jpg)
 
-**What happens.** If the project has **run steps** (see below), the workstation replays them in seconds. If it has none yet, the workstation's DevOps engineer reads the repository's `BUILD.md` and the **run instructions** in Project settings, works out how to run the project, starts each service and checks it is healthy; what worked is saved as that workstation's plan. You watch the panel: its state (preparing, starting, running, degraded, failed), every service with its state, ports and links, the commit each repository runs at, and **Logs** (the last 500 lines, then live). If a replay fails, the engineer repairs it for that workstation and saves a new version. Nothing is added to your repositories.
+**What happens.** If the project has **run steps** (see below), the workstation replays them in seconds. If it has none yet, the workstation's DevOps engineer reads the repository's `BUILD.md` and the **run instructions** under **Environments, Your app**, works out how to run the project, starts each service and checks it is healthy; what worked is saved as that workstation's plan. You watch the panel: its state (preparing, starting, running, degraded, failed), every service with its state, ports and links, the commit each repository runs at, and **Logs** (the last 500 lines, then live). If a replay fails, the engineer repairs it for that workstation and saves a new version. Nothing is added to your repositories.
 
 ![A running environment: services, links, commits and the stop time](guide/assets/run-panel.jpg)
 

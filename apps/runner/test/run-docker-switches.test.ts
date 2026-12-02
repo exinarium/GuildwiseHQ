@@ -47,6 +47,17 @@ describe('project switch x local ceiling', () => {
     const pending = runDockerAccess(true, localRunDockerOff(policyOf({ setupDone: false })));
     expect(pending).toEqual({ allowed: false, off: ['setup'] });
   });
+  it('the project switch points at the Environments page, not the old "Run & test" place', () => {
+    const text = runDockerOffText(['project']);
+    expect(text).toContain(
+      'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
+    );
+    expect(text).not.toMatch(/Run & test/);
+    expect(text).not.toMatch(/Project settings/);
+    const both = runDockerOffText(['project', 'ceiling']);
+    expect(both).toContain('Environments > Your app > Notes for DevOps (technical details)');
+    expect(both).toContain('Approvals on this computer');
+  });
   it('the line and the words name each switch and where to change it', () => {
     expect(runDockerLine({ allowed: true, off: [] })).toBe(
       'Docker: allowed (docker/compose steps run outside the sandbox)',
@@ -148,6 +159,11 @@ describe('a `docker compose up` step through the run manager', () => {
       expect(r.ok).toBe(false);
       expect(r.error).toContain('this command uses Docker');
       expect(r.error).toContain(runDockerOffText(c.want as RunDockerOff[]));
+      expect(r.error).not.toMatch(/Run & test/);
+      if (c.want.includes('project'))
+        expect(r.error).toContain(
+          'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
+        );
       expect(info).toContain('Docker: not allowed');
       expect(info).toContain(runDockerOffText(c.want as RunDockerOff[]));
       expect(last?.docker).toEqual({ allowed: false, off: c.want });

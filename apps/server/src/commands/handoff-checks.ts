@@ -62,7 +62,7 @@ export async function handoffRefusalEvents(
           kind: 'alert',
           subkind: DESK_SUBKIND.handoffCheckBroken,
           title,
-          body: `"${c.name}" cannot run on ${ws?.name ?? 'a workstation'}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${card.ref}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Project settings > Run and test).`,
+          body: `"${c.name}" cannot run on ${ws?.name ?? 'a workstation'}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${card.ref}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).`,
           options: [],
           blocking: false,
           pinned: false,
