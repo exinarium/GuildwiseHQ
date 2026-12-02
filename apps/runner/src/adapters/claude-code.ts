@@ -733,7 +733,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     cmd: C,
     cwd: string,
     devops: boolean,
-  ): Promise<C> {
+  ): Promise<C & { wrapped?: true }> {
     if (devops) return Promise.resolve(cmd);
     return shieldCommand(cmd, {
       gitDirs: gitDirsOf(cwd),
@@ -2366,6 +2366,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return spawnSession({
       bin: shielded.bin,
       args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,
@@ -2537,6 +2538,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return spawnSession({
       bin: shielded.bin,
       args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isLockStub, SANDBOX_LOCK_NAMES } from './config-lock.ts';
-import { COMMON_DIR_DENIED_NAMES, OBJECTS_DENIED } from './harden.ts';
+import { COMMON_DIR_DENIED_NAMES, GIT_HARDEN_ENV, hardenedGitArgs, OBJECTS_DENIED } from './harden.ts';
 
 /**
  * The sandbox binds over every path it protects and, for a path that does not exist, first creates it on the host as an empty
@@ -196,9 +196,10 @@ export function sweepSandboxLeftovers(
     // the work tree: a tracked file at one of these paths is the repository's own
     const isTracked = (p: string): boolean => {
       try {
-        execFileSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', p], {
+        execFileSync('git', hardenedGitArgs(['-C', root, 'ls-files', '--error-unmatch', '--', p]), {
           stdio: 'ignore',
           timeout: 10_000,
+          env: { ...process.env, ...GIT_HARDEN_ENV },
         });
         return true;
       } catch (e) {

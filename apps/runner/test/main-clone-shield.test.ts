@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  lookupShieldBwrap,
   mainCloneShieldArgs,
   probeArgs,
   resetShieldProbe,
@@ -28,10 +29,12 @@ function common(name = '.git'): { root: string; c: string } {
 
 const ok = async () => ({ ok: true as const });
 const cmd = { bin: '/usr/bin/claude', args: ['-p', 'x'], env: { A: '1' }, cwd: '/w', stdin: 's' };
+const BWRAP = '/usr/bin/bwrap';
 const base = {
   mainCloneShield: 'auto' as const,
   sandboxMode: 'required' as const,
   platform: 'linux' as const,
+  bwrap: () => ({ ok: true as const, path: BWRAP, real: BWRAP }),
 };
 
 describe('mainCloneShieldArgs', () => {
@@ -89,9 +92,47 @@ describe('shieldCommand', () => {
   it('wraps the command and keeps env, cwd and stdin', async () => {
     const { c } = common();
     const out = await shieldCommand(cmd, { ...base, gitDirs: [c], probe: ok });
-    expect(out.bin).toBe('bwrap');
+    expect(out.bin).toBe(BWRAP);
+    expect(out.wrapped).toBe(true);
     expect(out.args.slice(-4)).toEqual(['--', '/usr/bin/claude', '-p', 'x']);
     expect(out).toMatchObject({ env: { A: '1' }, cwd: '/w', stdin: 's' });
+  });
+
+  it('probes and runs the bwrap found on the runner PATH; falls back with a warning when none is usable', async () => {
+    const { c } = common();
+    const probed: string[] = [];
+    const probe = async (_r: string[], b: string) => {
+      probed.push(b);
+      return { ok: true as const };
+    };
+    const out = await shieldCommand(cmd, {
+      ...base,
+      gitDirs: [c],
+      probe,
+      bwrap: () => ({ ok: true, path: '/opt/bw/bwrap', real: '/opt/bw/bwrap' }),
+    });
+    expect(probed).toEqual(['/opt/bw/bwrap']);
+    expect(out.bin).toBe('/opt/bw/bwrap');
+    const warns: string[] = [];
+    const none = await shieldCommand(cmd, {
+      ...base,
+      gitDirs: [c],
+      probe,
+      bwrap: () => ({ ok: false, reason: 'not found on PATH' }),
+      warn: (m) => warns.push(m),
+    });
+    expect(none).toBe(cmd);
+    expect(probed).toHaveLength(1);
+    expect(warns[0]).toContain('bwrap not usable: not found on PATH');
+  });
+
+  it('lookupShieldBwrap refuses a bwrap under a temp folder and an empty PATH', () => {
+    const d = mkdtempSync(join(tmpdir(), 'path-bwrap-'));
+    dirs.push(d);
+    writeFileSync(join(d, 'bwrap'), '#!/bin/sh\n');
+    chmodSync(join(d, 'bwrap'), 0o755);
+    expect(lookupShieldBwrap(d).ok).toBe(false);
+    expect(lookupShieldBwrap('').ok).toBe(false);
   });
 
   it('does not apply on macOS, with the shield off, the sandbox off, or without a linked worktree', async () => {
@@ -138,7 +179,7 @@ describe('shieldCommand', () => {
     const c = await shieldCommand(cmd, { ...base, gitDirs: [bare.c], probe, warn: (m) => warns.push(m) });
     expect(seen[0]).toEqual([one.root]);
     expect(seen[1]).toEqual([bare.root]);
-    expect(a.bin).toBe('bwrap');
+    expect(a.bin).toBe(BWRAP);
     expect(b).toBe(cmd);
     expect(c).toBe(cmd);
     expect(warns).toHaveLength(1);

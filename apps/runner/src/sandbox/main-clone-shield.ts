@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { type BinLookup, lookupBin } from '../adapters/bin-lookup.ts';
 
 /**
  * The main-clone shield. Claude Code enforces a `denyWrite` path by binding something over it inside bubblewrap; a path that
@@ -183,8 +184,21 @@ export interface ShieldableCommand {
 }
 
 /**
+ * bwrap as the runner itself finds it: on the runner process's own PATH (never the session's, which DevOps can extend), not
+ * under a temp folder, and changeable only by this user or root (adapters/bin-lookup.ts, as for the boxed claude binary).
+ */
+export function lookupShieldBwrap(pathVar: string = process.env.PATH ?? ''): BinLookup {
+  return lookupBin('bwrap', pathVar, {
+    forbiddenRoots: [tmpdir(), '/tmp', '/var/tmp', '/dev/shm'],
+    uid: typeof process.geteuid === 'function' ? process.geteuid() : null,
+  });
+}
+
+/**
  * Wraps a session command in the shield when it applies (Linux/WSL, sandbox not off, a linked worktree). `mode: 'off'` is the
  * `sandbox.mainCloneShield` switch. Falls back to the command unchanged, with one WARN per process, when bwrap cannot do it.
+ * A wrapped command carries `wrapped: true`: the spawned process is then bwrap, and the agent is its only child
+ * (process-session.ts `agentWrapped`, so the runner still finds the agent's tool commands).
  */
 export async function shieldCommand<C extends ShieldableCommand>(
   cmd: C,
@@ -194,15 +208,21 @@ export async function shieldCommand<C extends ShieldableCommand>(
     sandboxMode: 'required' | 'best_effort' | 'off';
     platform?: NodeJS.Platform;
     warn?: (m: string) => void;
-    probe?: (roots: string[]) => Promise<ShieldProbe>;
+    probe?: (roots: string[], bwrap: string) => Promise<ShieldProbe>;
+    /** Test hook: where bwrap is (default `lookupShieldBwrap`). */
+    bwrap?: () => BinLookup;
   },
-): Promise<C> {
+): Promise<C & { wrapped?: true }> {
   if ((o.platform ?? process.platform) !== 'linux') return cmd;
   if (o.mainCloneShield === 'off' || o.sandboxMode === 'off') return cmd;
   const args = mainCloneShieldArgs({ gitDirs: o.gitDirs });
   if (!args) return cmd;
   const roots = shieldRoots(o.gitDirs);
-  const p = await (o.probe ?? ((r: string[]) => shieldAvailable('bwrap', r)))(roots);
+  const found = (o.bwrap ?? lookupShieldBwrap)();
+  const bwrap = found.ok ? found.path : '';
+  const p: ShieldProbe = found.ok
+    ? await (o.probe ?? ((r: string[], b: string) => shieldAvailable(b, r)))(roots, bwrap)
+    : { ok: false, reason: `bwrap not usable: ${found.reason}` };
   if (!p.ok) {
     const key = roots.join('\0');
     if (!warned.has(key)) {
@@ -213,7 +233,7 @@ export async function shieldCommand<C extends ShieldableCommand>(
     }
     return cmd;
   }
-  return { ...cmd, bin: 'bwrap', args: [...args, '--', cmd.bin, ...cmd.args] };
+  return { ...cmd, bin: bwrap, args: [...args, '--', cmd.bin, ...cmd.args], wrapped: true };
 }
 
 /** Test only: allow the one-time warnings again. */
