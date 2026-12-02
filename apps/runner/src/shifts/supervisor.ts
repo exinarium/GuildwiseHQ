@@ -880,6 +880,16 @@ export class ShiftSupervisor {
     return false;
   }
 
+  /** The id of the active shift of a DevOps request (a cancel stops it), if any. */
+  devopsShiftOfRequest(requestId: string): string | undefined {
+    for (const a of this.active.values()) if (a.msg.devops?.requestId === requestId) return a.msg.shiftId;
+    return undefined;
+  }
+
+  hasShift(shiftId: string): boolean {
+    return this.active.has(shiftId);
+  }
+
   /** e2e-found-fixes S4: answers `busy` before anything is prepared (the server retries the shift later). */
   refuseBusy(shiftId: string, detail: string): void {
     this.reject(shiftId, 'busy', detail);
@@ -1259,7 +1269,11 @@ export class ShiftSupervisor {
   }
 
   /** Refuses a shift before it starts (the runner's post-as gate): nothing is prepared, the reason goes to the server. */
-  refuseStart(shiftId: string, detail: string, opts: { refusedLocally?: boolean } = {}): void {
+  refuseStart(
+    shiftId: string,
+    detail: string,
+    opts: { refusedLocally?: boolean; cancelled?: boolean; requestId?: string } = {},
+  ): void {
     if (opts.refusedLocally) {
       this.log.warn(`shift ${shiftId} refused on this workstation: ${detail}`);
       this.deps.transport.send('shift.rejected', {
@@ -1267,6 +1281,8 @@ export class ShiftSupervisor {
         reason: 'internal',
         detail,
         refusedLocally: true,
+        ...(opts.cancelled ? { cancelled: true } : {}),
+        ...(opts.requestId ? { requestId: opts.requestId } : {}),
       });
       return;
     }
