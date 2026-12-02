@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { type HygieneRepoResult, looksLikeSecret, NO_COMMIT_IDENTITY_MESSAGE } from '@aom/shared';
 import { git } from '../git/git.ts';
 import { commitEnv, resolveCommitIdentity } from '../git/identity.ts';
+import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
 import { addSignOff } from '../git/sign-off.ts';
 
 type Saved = NonNullable<HygieneRepoResult['savedWork']>;
@@ -160,11 +161,8 @@ export async function migrateSavedWorkBranches(
       if (!name.startsWith(OLD_PREFIX)) continue;
       if (!(await keep(name, tip, 'from origin'))) continue;
       opts.log?.(`git -C ${cwd} push origin --delete ${name}`);
-      const del = await git(
-        cwd,
-        [...(opts.auth?.args ?? []), 'push', 'origin', '--delete', '--', name],
-        opts.auth ? { env: opts.auth.env } : {},
-      );
+      // D1: the delete leaves from the runner's private repository
+      const del = await withMergeRepo(cwd, (mr) => pushDeleteFrom(mr, name, opts.auth));
       if (del.exitCode === 0) {
         await git(cwd, ['update-ref', '-d', `refs/remotes/origin/${name}`]);
         actions.push(`kept the commits of origin/${name} in a stash and removed that branch from origin`);
