@@ -178,11 +178,18 @@ export const CEO_LIMIT_FIELDS = {
     hint: 'A subject is one card, agent, project, desk item, backlog item, role, workstation, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
   },
   maxWakesPerHour: { label: 'Wakes per hour', min: 1, max: 60, default: 12 },
-  budgetHeadroom: { label: 'Budget headroom for hires (0.1 to 1)', min: 0.1, max: 1, step: 0.05, default: 0.9 },
+  budgetHeadroom: {
+    label: 'Budget headroom for hires (0.1 to 1)',
+    min: 0.1,
+    max: 1,
+    step: 0.05,
+    default: 0.9,
+  },
 } as const;
 export type CeoLimitKey = keyof typeof CEO_LIMIT_FIELDS;
 
-export const ceoLimitRange = (k: CeoLimitKey): string => `${CEO_LIMIT_FIELDS[k].min} to ${CEO_LIMIT_FIELDS[k].max}`;
+export const ceoLimitRange = (k: CeoLimitKey): string =>
+  `${CEO_LIMIT_FIELDS[k].min} to ${CEO_LIMIT_FIELDS[k].max}`;
 const rangeError = (k: CeoLimitKey): string => `${CEO_LIMIT_FIELDS[k].label} must be ${ceoLimitRange(k)}`;
 
 const intLimit = (k: CeoLimitKey) => {
