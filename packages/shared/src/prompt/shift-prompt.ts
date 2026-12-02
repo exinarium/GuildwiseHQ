@@ -508,7 +508,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
     parts.push(
       section(
         'High-risk change',
-        `The server flagged this change as high risk (${brief.highRisk.labels.join('; ')}). It needs a second Opus approval and the owner's approval.\n${brief.highRisk.paths.map((p) => `- ${p}`).join('\n')}`,
+        `The server flagged this change as high risk (${brief.highRisk.labels.join('; ')}). It needs a second Opus approval and, unless the project turned it off, the owner's approval.\n${brief.highRisk.paths.map((p) => `- ${p}`).join('\n')}`,
       ),
     );
   if (brief.mergeReview)

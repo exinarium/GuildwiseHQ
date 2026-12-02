@@ -59,6 +59,8 @@ export class AppIdentityError extends Error {
     readonly app: { label: string; integrationId: string },
     readonly reason: string,
     readonly ctx?: AppFailureContext,
+    /** Why a token mint failed, in GitHub's words (already redacted). Not part of `message`. */
+    readonly mint?: { code: string; status?: number; message: string },
   ) {
     super(
       `The app ${app.label} could not be used: ${reason}${contextText(ctx)} Nothing was committed or pushed under another identity.`,
@@ -66,9 +68,17 @@ export class AppIdentityError extends Error {
   }
 }
 
+/** What a failed mint says, with GitHub's own reason when the broker kept it. Never contains a token. */
+export const mintFailureText = (e: AppIdentityError): string => {
+  const m = e.mint;
+  if (!m) return `minting the app token failed: ${e.reason}`;
+  const status = m.status && !m.message.includes(String(m.status)) ? ` (HTTP ${m.status})` : '';
+  return `minting the app token failed: ${m.message}${status}`;
+};
+
 /** The same failure with the project, operation and repository named (values already set are kept). */
 export function inContext(err: AppIdentityError, ctx: AppFailureContext): AppIdentityError {
-  return new AppIdentityError(err.app, err.reason, { ...ctx, ...stripEmpty(err.ctx) });
+  return new AppIdentityError(err.app, err.reason, { ...ctx, ...stripEmpty(err.ctx) }, err.mint);
 }
 
 function stripEmpty(ctx: AppFailureContext | undefined): AppFailureContext {

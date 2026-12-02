@@ -84,6 +84,11 @@ export function writeFolderRemove(p: Policy, orgId: string, path: string): Polic
   return { ...p, devops: { ...p.devops, writeFolders } };
 }
 
+/** A12: the trust profile, set only on this computer (the approvals page). */
+export function trustProfile(p: Policy, v: 'strict' | 'standard'): Policy {
+  return { ...p, trustProfile: v };
+}
+
 /** quiet-approvals [D3]: checksum-checked tool downloads without asking (local only, never the website's switch). */
 export function toolInstall(p: Policy, on: boolean): Policy {
   return { ...p, toolInstall: on };

@@ -56,4 +56,5 @@ export * from './testing.ts';
 export * from './threads.ts';
 export * from './value.ts';
 export * from './vaults.ts';
+export * from './workstation-holds.ts';
 export * from './workstations.ts';

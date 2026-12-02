@@ -45,8 +45,8 @@ export interface ClaudePolicyContext {
   /**
    * The session's own env-file dir (`<runnerRoot>/session-env/<id>`, see session/shift-credential.ts): readable to this
    * session's shell, never to another's. Set only from a strictly validated `AOM_SHIFT_ENV_FILE`. Concurrent sessions of
-   * one agent share its settings file, so the later session's dir replaces the earlier one's (aom runs outside the OS
-   * sandbox and still reads its own file).
+   * one agent share its settings file, and Claude Code applies changes to it live, so the adapter does NOT leave this dir
+   * in the shared file: it is allowed only by the session's own `--settings` file (`sessionScopedSettings`).
    */
   sessionEnvDir?: string;
   /** This agent's own sandbox root (`<runnerRoot>/agents/<id>`: HOME, CLAUDE_CONFIG_DIR, scratch). */
@@ -1612,4 +1612,11 @@ export function toolchainReadPaths(
       !inside(realHome, p) && // never the home dir itself or a parent of it
       !secrets.some((s) => inside(p, s) || inside(s, p)),
   );
+}
+
+/** The flag-scope settings of one session: only its own env dir. Claude Code merges sandbox arrays across scopes. */
+export function sessionScopedSettings(sessionEnvDir: string): {
+  sandbox: { filesystem: { allowRead: string[] } };
+} {
+  return { sandbox: { filesystem: { allowRead: [sessionEnvDir] } } };
 }

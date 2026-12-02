@@ -38,6 +38,7 @@ import {
   withPrivateWorktree,
 } from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
+import { signOffRange } from './sign-off.ts';
 
 /**
  * Rebasing rewrites commits, which needs a committer; the author of each commit is kept. The committer is the resolved
@@ -183,6 +184,11 @@ export interface RebaseOpts {
   dropLocalOnly?: boolean;
   /** Filled in: `base` = the Rule B sha used (only when it is origin's tip), `dropped` after a successful move. */
   report?: { base?: string; dropped?: LocalOnlyCommit[] };
+  /**
+   * "Sign off commits (DCO)" is on for the repository: the commits the rebase or merge leaves on the branch (rewritten
+   * ones, a merge commit) all carry the committer's `Signed-off-by`, added before the branch moves (one rule, sign-off.ts).
+   */
+  signOff?: boolean;
 }
 
 /** Test seam: runs between the private rebase and its bring-back (a writer's move of the card branch, in a test). */
@@ -421,7 +427,24 @@ async function rebaseInPrivate(
     const newSha = await withPrivateWorktree(mr, headBefore, async (pw) => {
       const r = await git(pw, signed, { env: { ...env, GIT_LFS_SKIP_SMUDGE: '1' } });
       if (r.exitCode !== 0) await failAndRecord(pw, args, r);
-      return (await git(pw, ['rev-parse', 'HEAD'])).stdout.trim();
+      const head = (await git(pw, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (!opts.signOff) return head;
+      // detached at the result: sign off what the operation left, before it is brought back and the branch moves
+      const id = { name: env.GIT_COMMITTER_NAME as string, email: env.GIT_COMMITTER_EMAIL as string };
+      try {
+        const s = await signOffRange(pw, { tip: head, exclude: [target, '--remotes=origin'], id });
+        if (s.tip === head) return head;
+        const u = await git(pw, ['update-ref', '--no-deref', 'HEAD', s.tip, head]);
+        if (u.exitCode !== 0) await failAndRecord(pw, args, u);
+        return s.tip;
+      } catch (err) {
+        if (err instanceof RebaseError) throw err;
+        return await failAndRecord(pw, args, {
+          stdout: '',
+          stderr: `could not sign off the commits: ${String(err)}`,
+          exitCode: 1,
+        });
+      }
     });
     if (!/^[0-9a-f]{40,64}$/.test(newSha))
       throw rebaseError(label, shown(args), {

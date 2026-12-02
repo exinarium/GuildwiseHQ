@@ -8,6 +8,7 @@ import {
   type HygieneRepoSpec,
   type HygieneSpec,
   isSafeGitRef,
+  normalizeRemoteUrl,
 } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
@@ -72,6 +73,8 @@ class Repo {
   readonly commands: string[] = [];
   /** Null = plain git with the user's own credentials, exactly as without an app. */
   net: HygieneNetAuth | null = null;
+  /** The "Sign off commits (DCO)" setting in effect for this repository. */
+  signOff = false;
   constructor(
     readonly path: string,
     /** The DevOps shift's own identity: the committer of commits a pull rewrites in a repository not on an app. */
@@ -196,6 +199,7 @@ async function realignRewritten(
     const kept = await saveCommitsStash(repo.path, tip, {
       count: unique.length,
       branch: wb,
+      signOff: repo.signOff,
       log: (c) => repo.commands.push(c),
     });
     if (!kept.stash) {
@@ -229,6 +233,7 @@ async function realignRewritten(
 /** The user's own uncommitted edits go to a stash entry (local, never pushed), never onto the working branch. */
 async function saveWork(repo: Repo, res: HygieneRepoResult, remote: boolean): Promise<void> {
   const { saved, error } = await saveUncommittedWork(repo.path, {
+    signOff: repo.signOff,
     log: (c) => repo.commands.push(c),
   });
   if (saved?.stash) {
@@ -284,6 +289,8 @@ export interface HygieneDeps {
    * it as committer; a repository not on an app keeps that committer for the commits a pull rewrites.
    */
   identity?: { name: string; email: string };
+  /** Whether "Sign off commits (DCO)" is in effect for the repository with this normalized remote URL. */
+  signOff?: (remoteUrlNormalized: string) => boolean;
   /** The card branches this runner created or pushed (T1): absent, nothing is deleted on origin. */
   ledger?: BranchLedger;
   /**
@@ -364,6 +371,11 @@ export async function hygieneRepo(
   const stashOrDefer = async () => (shiftBusy ? defer('stash unsaved edits') : saveWork(repo, res, remote));
   const remote = await hasRemote(spec.localPath);
   let reachable = remote;
+  // "Sign off commits (DCO)": the saved-work commits of a repository that signs off carry the identity's sign-off
+  if (remote && deps.signOff) {
+    const url = (await repo.git(['remote', 'get-url', 'origin'])).stdout.trim();
+    repo.signOff = !!url && deps.signOff(normalizeRemoteUrl(url));
+  }
   if (remote && deps.appAuth) {
     const url = (await repo.git(['remote', 'get-url', 'origin'])).stdout.trim();
     try {

@@ -40,6 +40,8 @@ export interface AppActor {
   repoName: string;
   /** A current token for this repository; `AppIdentityError` on any failure. Never cached by the caller. */
   token(): Promise<string>;
+  /** Drops `rejected` (a token GitHub refused) so the next `token()` mints a fresh one. Errors as `token()`. */
+  renew?(rejected: string): Promise<void>;
 }
 
 export interface CommitStatusInput {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PostAsRepoRowSchema, PostAsSettingsSchema } from './post-as.ts';
+import { SignOffRepoRowSchema } from './sign-off.ts';
 
 /**
  * "Commit as" (backlog #65, invisible organisation): the name and e-mail every commit of a project carries. Not a secret.
@@ -66,6 +67,10 @@ export const CommitAsResponseSchema = z.object({
   postAs: PostAsSettingsSchema.optional(),
   /** Per project repository, the resolved identity (see resolvePostAsRepo) and the last access check. */
   repos: z.array(PostAsRepoRowSchema).optional(),
+  /** The project's "Sign off commits (DCO)" value; absent from older servers. */
+  signOff: z.boolean().optional(),
+  /** Per project repository: the override, the value in effect and the DCO hint. */
+  signOffRepos: z.array(SignOffRepoRowSchema).optional(),
 });
 export type CommitAsResponse = z.infer<typeof CommitAsResponseSchema>;
 

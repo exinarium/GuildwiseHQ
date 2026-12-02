@@ -5,9 +5,9 @@ import {
   NO_COMMIT_IDENTITY_MESSAGE,
 } from '@aom/shared';
 import { type FormEvent, useEffect, useState } from 'react';
-import { useCommitAs, useSaveCommitAs } from '../api/queries/commit-as.ts';
+import { useCommitAs, useSaveCommitAs, useSetSignOff } from '../api/queries/commit-as.ts';
 import { PostAsBlock } from './PostAsBlock.tsx';
-import { Button, ErrorBox, Panel, TextInput, useToast } from './ui.tsx';
+import { Badge, Button, ErrorBox, Panel, TextInput, useToast } from './ui.tsx';
 
 type Clone = CommitAsResponse['clones'][number];
 
@@ -28,6 +28,7 @@ export function effectiveIdentityText(setting: CommitAsResponse['commitAs'], clo
 export function CommitAsPanel({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const q = useCommitAs(projectId);
   const save = useSaveCommitAs(projectId);
+  const setSignOff = useSetSignOff(projectId);
   const toast = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -105,6 +106,28 @@ export function CommitAsPanel({ projectId, canEdit }: { projectId: string; canEd
           </p>
         )}
       </form>
+      <div className="mt-4 border-t border-border pt-3" data-testid="sign-off">
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-fg">
+          <input
+            type="checkbox"
+            className="size-5 shrink-0"
+            checked={d.signOff ?? false}
+            disabled={!canEdit || setSignOff.isPending}
+            data-testid="sign-off-toggle"
+            onChange={(e) => setSignOff.mutate(e.target.checked)}
+          />
+          <span className="font-medium">Sign off commits (DCO)</span>
+          <Badge tone={d.signOff ? 'green' : 'neutral'}>
+            <span data-testid="sign-off-state">{d.signOff ? 'On' : 'Off'}</span>
+          </Badge>
+        </label>
+        <p className="text-xs text-muted">
+          Adds <code>Signed-off-by: &lt;commit identity&gt;</code> to every commit in this project's
+          repositories. Needed for repositories that check the DCO on pull requests. Each repository can
+          override this below.
+        </p>
+        {setSignOff.isError && <ErrorBox error={setSignOff.error} />}
+      </div>
       <ul className="mt-4 flex flex-col gap-1 text-sm" data-testid="commit-identities">
         {(d.clones ?? []).length === 0 && (
           <li className="text-subtle">

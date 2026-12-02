@@ -1,7 +1,7 @@
 import type { WorkstationDto } from '@aom/shared';
 import { ChevronRight, Server, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useAgentHomes } from '../api/queries/agent-move.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useRuns } from '../api/queries/runs.ts';
@@ -425,6 +425,15 @@ export function WorkstationCard({
               >
                 Approvals
               </ButtonLink>
+            )}
+            {!admin && (w.heldCount ?? 0) > 0 && (
+              <Link
+                to={`/workstations/${w.id}/approvals`}
+                data-testid="workstation-held-count"
+                aria-label={`${w.heldCount} waiting for approval on ${w.name}`}
+              >
+                <Badge tone="warning">{w.heldCount} waiting</Badge>
+              </Link>
             )}
             {!admin && w.localAuthority?.windowPort ? (
               <ApprovalsLink port={w.localAuthority.windowPort} testId="workstation-approvals-window" />

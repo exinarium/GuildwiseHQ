@@ -110,6 +110,46 @@ describe('workers: add, list, revoke', () => {
   });
 });
 
+describe('the Video page status of a worker that holds a render', () => {
+  it('busy with the post title while heartbeats arrive, offline once they stop for 3 minutes, idle after complete', async () => {
+    const w = await addWorker();
+    const post = await approvedPost(t, sa.cookie, 'jobs-busy');
+    const [{ title }] = (await q('SELECT title FROM video_posts WHERE id=$1', [post.id])) as Row[] as [Row];
+    const job = (await claim(w.token)).json();
+    const status = async () => (await admin('GET', '/api/platform/video/status')).body.render;
+    // a claim alone does not say "rendering": the first heartbeat does
+    expect(await status()).toMatchObject({ running: true, activity: null });
+    const beat = () =>
+      call(w.token, 'POST', `/api/render/jobs/${job.renderId}/heartbeat`, { attempt: 1, encoder: 'nvenc' });
+    expect((await beat()).statusCode).toBe(200);
+    expect(await status()).toMatchObject({ running: true, activity: { kind: 'render', title } });
+
+    // beats keep coming every minute: still busy
+    t.clock.advance(60_000);
+    expect((await beat()).statusCode).toBe(200);
+    t.clock.advance(60_000);
+    expect(await status()).toMatchObject({ running: true, activity: { kind: 'render', title } });
+
+    // the worker is killed: no more beats, offline after 3 minutes, never "busy"
+    t.clock.advance(100_000);
+    expect(await status()).toMatchObject({ running: true });
+    t.clock.advance(61_000);
+    const s = await status();
+    expect(s.running).toBe(false);
+    expect(s.activity ?? null).toBeNull();
+  });
+
+  it('a finished render no longer shows as busy, though the beat still says busy', async () => {
+    const w = await addWorker();
+    await approvedPost(t, sa.cookie, 'jobs-done');
+    const job = (await claim(w.token)).json();
+    await call(w.token, 'POST', `/api/render/jobs/${job.renderId}/heartbeat`, { attempt: 1 });
+    await call(w.token, 'POST', `/api/render/jobs/${job.renderId}/fail`, { attempt: 1, message: 'x' });
+    const s = (await admin('GET', '/api/platform/video/status')).body.render;
+    expect(s.activity ?? null).toBeNull();
+  });
+});
+
 describe('claim, input, upload, heartbeat, complete', () => {
   it('a whole render: claim binds the worker, the signed input gives the script, uploads land, complete measures and records', async () => {
     const w = await addWorker();

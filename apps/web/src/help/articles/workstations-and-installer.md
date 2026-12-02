@@ -192,7 +192,7 @@ Held: new deploy scripts (unless a pin matches the exact script, environment, fo
 
 **Install scripts per repository.** Only package installs known to run no project code run by themselves (npm, pnpm, Yarn, Composer with scripts off, `go mod download`, `cargo fetch`). Others (Bundler, `dotnet restore`, Gradle, Maven, pip) need `guildwise-runner repo allow-scripts` for that repository on this machine.
 
-The workstation page shows what is waiting: setup pending, a start-up refusal with its fix, held items.
+The workstation page shows what is waiting: setup pending, a start-up refusal with its fix, held items. Held items also show on your [Desk](/help/desk#workstation-holds), as a number on the **Workstations** link and on the workstation's row, and on the card that waits.
 
 **Copy-paste commands.** Each held item shows one plain sentence, the exact command in a grey box and a **Copy** button. Copy it, paste it in a terminal on the workstation and press Enter; the terminal shows what will run and asks again. The website never approves for you. A Guildwise command always starts with `sudo -u guildwise-runner` or with the runner's own path (ending in `guildwise-runner`). If a command looks different, do not paste it.
 
@@ -215,7 +215,7 @@ The **Approvals** button on a workstation card opens the approvals page. **Waiti
 2. On the machine run `guildwise-runner passkey trust`. The page names the start of the credential id.
 3. To remove one, use the browser if it is not yet trusted. A trusted one stays until `guildwise-runner passkey remove` on the machine.
 
-Passkeys work only on the server's public https address. The server never approves anything: the runner verifies each passkey itself.
+**Deny** is also on the Desk item of a request and refuses it on the workstation (runner 1.10.2 or newer). Passkeys work only on the server's public https address. The server never approves anything: the runner verifies each passkey itself.
 
 ## Signed runners {#signed-runners}
 

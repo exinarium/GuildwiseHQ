@@ -264,6 +264,24 @@ describe('deleting a project permanently', () => {
     ]);
     expect((await q('SELECT 1 FROM chat_archives WHERE thread_id=$1', [chatThreadId])).length).toBe(1);
     expect((await q('SELECT 1 FROM chat_reads WHERE thread_id=$1', [chatThreadId])).length).toBe(1);
+    // a workstation hold (closed, as they are kept) and one still open, both for cards of the project
+    for (const closed of [true, false]) {
+      await q(
+        `INSERT INTO workstation_holds (workstation_id, user_id, org_id, hold_id, kind, summary, command_hash,
+           card_id, project_id, held_at, expires_at, first_seen_at, last_seen_at, closed_at, close_reason)
+         VALUES ($1, $2, $2, $3, 'devops.task', 'Install a tool', 'h', $4, $5, now(), now() + interval '1 day',
+           now(), now(), $6, $7)`,
+        [
+          w.workstationId,
+          w.owner.id,
+          randomUUID(),
+          cardB.id,
+          w.projectId,
+          closed ? new Date().toISOString() : null,
+          closed ? 'gone' : null,
+        ],
+      );
+    }
   });
 
   it('only an archived project, only the owner, and only with the project key', async () => {
@@ -336,6 +354,16 @@ describe('deleting a project permanently', () => {
     expect((await q('SELECT 1 FROM desk_items WHERE id=$1', [questionId])).length).toBe(0);
     expect((await q('SELECT 1 FROM schedules WHERE id=$1', [scheduleId])).length).toBe(0);
     expect((await q('SELECT 1 FROM workstation_repos WHERE project_repo_id=$1', [w.repoId])).length).toBe(0);
+    // the workstation's holds stay, detached from the deleted project
+    expect(
+      await q(
+        `SELECT card_id, project_id FROM workstation_holds WHERE workstation_id=$1 AND summary='Install a tool'`,
+        [w.workstationId],
+      ),
+    ).toEqual([
+      { card_id: null, project_id: null },
+      { card_id: null, project_id: null },
+    ]);
     // agents belong to the org: the one allowed on this project only stays active but is benched (empty allow-list);
     // the id of the project it was hired for stays as history, and one org-level desk notice names it
     expect(

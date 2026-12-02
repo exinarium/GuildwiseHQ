@@ -3,7 +3,7 @@ import type { PushPayload } from '@aom/shared';
 import webpush from 'web-push';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
-import { DESK_VISIBLE } from '../queries/desk.ts';
+import { DESK_VISIBLE, snoozedForUserSql } from '../queries/desk.ts';
 
 /** A subscription answered with an error this many times in a row is dropped (the push service never said "gone"). */
 export const MAX_CONSECUTIVE_FAILURES = 15;
@@ -74,8 +74,8 @@ export async function subscriptionsOf(ctx: Ctx, userId: string): Promise<SubRow[
 export async function badgeCountFor(ctx: Ctx, userId: string): Promise<number> {
   const r = await one<{ n: string }>(
     ctx.pool,
-    `SELECT count(*) AS n FROM desk_items d WHERE d.status='open' AND ${DESK_VISIBLE}`,
-    [userId],
+    `SELECT count(*) AS n FROM desk_items d WHERE d.status='open' AND ${DESK_VISIBLE} AND NOT ${snoozedForUserSql('$2')}`,
+    [userId, ctx.clock.now()],
   );
   return Number(r?.n ?? 0);
 }

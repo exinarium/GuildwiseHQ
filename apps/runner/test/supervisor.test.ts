@@ -649,7 +649,7 @@ describe('supervisor', () => {
     h!.server.send('shift.start', msg);
     const rej = await h!.server.waitFor('shift.rejected', (m) => m.shiftId === msg.shiftId);
     expect(rej.reason).toBe('worktree_failed');
-    expect(rej.detail).toContain("working branch 'release' does not exist in this repo");
+    expect(rej.detail).toContain('the working branch release exists neither locally nor on origin');
     expect(rej.branchProblem).toMatchObject({ base: 'release' });
     expect(rej.branchProblem?.defaultBranch).toBeUndefined();
     expect(h!.server.invalid).toEqual([]);

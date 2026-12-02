@@ -449,7 +449,7 @@ export function StepCard(p: StepCardProps) {
                   disabled={readOnly}
                   onChange={(e) => set({ environment: e.target.checked })}
                 />
-                Needs a running environment (Run &amp; test settings)
+                Needs a running environment (Environments &gt; Your app)
               </label>
             )}
 

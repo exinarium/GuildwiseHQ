@@ -16,6 +16,7 @@ export const PUSH_CATEGORIES = [
   'chat_replies',
   'session_time',
   'follow_ups',
+  'workstation_approvals',
 ] as const;
 export const PushCategorySchema = z.enum(PUSH_CATEGORIES);
 export type PushCategory = z.infer<typeof PushCategorySchema>;
@@ -68,6 +69,12 @@ export const PUSH_CATEGORY_INFO: Record<
   follow_ups: {
     label: 'Reminders for open items',
     description: 'A decision or rating on your Desk has been waiting for several days.',
+    defaultOn: true,
+  },
+  workstation_approvals: {
+    label: 'Workstation approvals',
+    description:
+      'Something waits on one of your workstations for your approval (on that computer or with a passkey).',
     defaultOn: true,
   },
   session_time: {

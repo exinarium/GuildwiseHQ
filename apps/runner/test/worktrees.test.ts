@@ -6,6 +6,7 @@ import { computeDiffStats, riskTier } from '../src/git/diffstat.ts';
 import { scanRepos } from '../src/git/repo-scan.ts';
 import {
   BaseBranchMissingError,
+  ensureReadOnlyCheckout,
   ensureWorktree,
   RebaseConflictError,
   rebaseOntoBase,
@@ -353,7 +354,7 @@ describe('a working branch the clone does not have', () => {
     const err = await ensure(clone, 'main');
     expect(err).toBeInstanceOf(BaseBranchMissingError);
     expect(err).toBeInstanceOf(WorktreeError);
-    expect(err.message).toBe("working branch 'main' does not exist in this repo");
+    expect(err.message).toContain('the working branch main exists neither locally nor on origin');
     expect(err).toMatchObject({ base: 'main', defaultBranch: null });
     expect(err.branches).toEqual(['stable', 'staging']);
     expect(sh(clone, 'git', ['branch', '--list', 'main'])).toBe('');
@@ -559,5 +560,57 @@ describe('server-supplied values are untrusted (review M1)', () => {
     symlinkSync(victim, join(root, 'link'));
     await expect(removeWorktree({ path: join(root, 'link'), roots: [root] })).rejects.toThrow(/outside/);
     expect(existsSync(join(victim, 'precious.txt'))).toBe(true);
+  });
+});
+
+describe('a working branch only origin has', () => {
+  /** Origin has main + development; the clone only has main. */
+  function onlyMain() {
+    const r = makeRepo();
+    sh(r.clone, 'git', ['checkout', '-b', 'development']);
+    sh(r.clone, 'git', ['commit', '--allow-empty', '-m', 'dev']);
+    sh(r.clone, 'git', ['push', 'origin', 'development']);
+    sh(r.clone, 'git', ['checkout', 'main']);
+    sh(r.clone, 'git', ['branch', '-D', 'development']);
+    return { clone: r.clone, tip: sh(r.origin, 'git', ['rev-parse', 'refs/heads/development']) };
+  }
+
+  it('a card shift starts and the local branch is created from origin', async () => {
+    const { clone, tip } = onlyMain();
+    const r = await ensureWorktree({
+      repoPath: clone,
+      roots: ['/'],
+      spec: spec({ baseBranch: 'development', branchName: 'aom/gwp-1-x' }),
+      defaultPath: join(tmp(), 'wt', 'GWP-1'),
+    });
+    expect(r.createdBranch).toBeUndefined();
+    expect(sh(clone, 'git', ['rev-parse', 'refs/heads/development'])).toBe(tip);
+    expect(sh(clone, 'git', ['config', 'branch.development.remote'])).toBe('origin');
+    expect(sh(r.path, 'git', ['rev-parse', 'HEAD'])).toBe(tip);
+  });
+
+  it('a read-only checkout works and the local branch is created', async () => {
+    const { clone, tip } = onlyMain();
+    const co = await ensureReadOnlyCheckout({
+      repoPath: clone,
+      baseBranch: 'development',
+      path: join(tmp(), 'ro'),
+      roots: ['/'],
+    });
+    expect(co.headSha).toBe(tip);
+    expect(sh(clone, 'git', ['rev-parse', 'refs/heads/development'])).toBe(tip);
+  });
+
+  it('a read-only checkout of a branch that exists nowhere says so and creates nothing', async () => {
+    const r = makeRepo();
+    const err = await ensureReadOnlyCheckout({
+      repoPath: r.clone,
+      baseBranch: 'development',
+      path: join(tmp(), 'ro'),
+      roots: ['/'],
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(BaseBranchMissingError);
+    expect(err.message).toContain('the working branch development exists neither locally nor on origin');
+    expect(sh(r.clone, 'git', ['branch', '--list', 'development'])).toBe('');
   });
 });

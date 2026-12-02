@@ -349,6 +349,7 @@ export class RunnerGateway {
       reconciled: false,
       helloShiftIds: [],
       lastRepos: [],
+      lastBrokenRepos: [],
       missing: new Map(),
       stopSentAt: new Map(),
       maxShifts: platformShiftCap(ctx) ?? UNLIMITED_SHIFTS,

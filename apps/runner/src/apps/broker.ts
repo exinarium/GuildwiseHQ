@@ -14,6 +14,8 @@ import {
 export const REFRESH_MARGIN_MS = 10 * 60_000;
 /** How long a replaced token stays registered for redaction (a log line written just after a refresh is still masked). */
 export const UNREGISTER_DELAY_MS = 5 * 60_000;
+/** A cached token with at least this much life left is still handed out when a new mint fails or is on hold. */
+export const MIN_USABLE_MS = 5 * 60_000;
 
 export interface AppHealth {
   refreshedAt?: number;
@@ -40,6 +42,8 @@ export class AppTokenBroker {
   private readonly providers = new Map<string, AutomatedAppProvider>();
   private readonly healthOf = new Map<string, AppHealth>();
   private readonly holdUntil = new Map<string, { until: number; error: AppTokenError }>();
+  /** Bumped by `invalidate`: a mint that started before it never caches its result. */
+  private readonly generation = new Map<string, number>();
 
   constructor(
     private readonly deps: {
@@ -99,13 +103,20 @@ export class AppTokenBroker {
     });
   }
 
-  private retire(token: string): void {
+  /** A replaced token stays registered for redaction until it expires (a push may still hold it), plus the grace delay. */
+  private retire(old: AppAccessToken): void {
     const delay = this.deps.unregisterDelayMs ?? UNREGISTER_DELAY_MS;
     if (delay <= 0) {
-      unregisterSecret(token);
+      unregisterSecret(old.token);
       return;
     }
-    setTimeout(() => unregisterSecret(token), delay).unref?.();
+    const wait = Math.max(delay, old.expiresAt - this.deps.now()) + delay;
+    setTimeout(() => unregisterSecret(old.token), wait).unref?.();
+  }
+
+  private usable(key: string): AppAccessToken | undefined {
+    const c = this.cache.get(key);
+    return c && c.expiresAt - this.deps.now() > MIN_USABLE_MS ? c : undefined;
   }
 
   /** A token with more than 10 minutes left, from memory or freshly minted. Single-flight per cache key. */
@@ -114,21 +125,41 @@ export class AppTokenBroker {
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt - this.deps.now() > REFRESH_MARGIN_MS) return cached;
     const held = this.holdUntil.get(key);
-    if (held && held.until > this.deps.now()) throw held.error;
+    if (held && held.until > this.deps.now()) {
+      const still = this.usable(key);
+      if (still) return still;
+      throw held.error;
+    }
     const running = this.inflight.get(key);
     if (running) return running;
-    const p = this.mint(instance, key, scope).finally(() => this.inflight.delete(key));
+    const p: Promise<AppAccessToken> = this.mint(instance, key, scope).finally(() => {
+      if (this.inflight.get(key) === p) this.inflight.delete(key);
+    });
     this.inflight.set(key, p);
     return p;
   }
 
+  /**
+   * A new token instead of `rejected`, which the caller's operation was refused with. The cached entry is dropped only
+   * when it still is `rejected`, so several callers refused with the same token share one mint.
+   */
+  async renew(instance: string, scope: AppAccessScope = {}, rejected: string): Promise<AppAccessToken> {
+    const key = scopeKey(instance, scope);
+    if (this.cache.get(key)?.token === rejected) this.drop(key);
+    return this.getAccessToken(instance, scope);
+  }
+
   private async mint(instance: string, key: string, scope: AppAccessScope): Promise<AppAccessToken> {
+    const gen = this.generation.get(instance) ?? 0;
     try {
       const t = await this.provider(instance).mint(scope);
+      if (!t || typeof t.token !== 'string' || !t.token || !(t.expiresAt > this.deps.now()))
+        throw new AppTokenError('unexpected', 'GitHub did not return a usable access token.');
       registerSecret(t.token);
+      if ((this.generation.get(instance) ?? 0) !== gen) return t;
       const old = this.cache.get(key);
       this.cache.set(key, t);
-      if (old && old.token !== t.token) this.retire(old.token);
+      if (old && old.token !== t.token) this.retire(old);
       this.holdUntil.delete(key);
       this.setHealth(instance, { refreshedAt: this.deps.now() });
       return t;
@@ -140,6 +171,11 @@ export class AppTokenBroker {
       if (e.code === 'rate_limited')
         this.holdUntil.set(key, { until: this.deps.now() + (e.opts.retryAfterMs ?? 60_000), error: e });
       this.fail(instance, e);
+      // a mint that fails while the cached token is still good for a few minutes does not take the push down with it
+      if ((this.generation.get(instance) ?? 0) === gen) {
+        const still = this.usable(key);
+        if (still) return still;
+      }
       throw e;
     }
   }
@@ -147,7 +183,7 @@ export class AppTokenBroker {
   private drop(key: string): void {
     const old = this.cache.get(key);
     this.cache.delete(key);
-    if (old) this.retire(old.token);
+    if (old) this.retire(old);
   }
 
   /**
@@ -197,6 +233,9 @@ export class AppTokenBroker {
 
   /** The key was removed or replaced: drop the provider, the cached tokens and their redaction entries (later). */
   invalidate(instance: string): void {
+    this.generation.set(instance, (this.generation.get(instance) ?? 0) + 1);
+    for (const key of [...this.inflight.keys()])
+      if (key.startsWith(`${instance}|`)) this.inflight.delete(key);
     this.providers.delete(instance);
     this.healthOf.delete(instance);
     for (const key of [...this.cache.keys()]) if (key.startsWith(`${instance}|`)) this.drop(key);

@@ -13,6 +13,8 @@ export interface WorkerState {
   outdated: boolean;
   /** The server's version, the reference for `outdated` (from the status, never the browser's own build). */
   serverVersion: string | null;
+  /** "Rendering <post title>" while the worker is alive and holds a render; null otherwise (never for an offline worker). */
+  activity: string | null;
 }
 /**
  * One state per worker role: the render worker (renders shortly before a slot) and the publish worker (uploads, posts at
@@ -31,6 +33,7 @@ export function workerStates(
       lastSeen?: string | null;
       version?: string | null;
       outdated?: boolean;
+      activity?: { kind?: string; title?: string | null } | null;
     };
     return {
       label,
@@ -39,6 +42,12 @@ export function workerStates(
       version: x.version ?? null,
       outdated: !!x.outdated,
       serverVersion,
+      activity:
+        x.running && x.activity?.kind === 'render'
+          ? x.activity.title
+            ? `Rendering ${x.activity.title}`
+            : 'Rendering'
+          : null,
     };
   };
   if ('render' in w || 'publish' in w)
@@ -95,7 +104,20 @@ export function StatusStrip({ status, posts }: { status: VideoStatus; posts: Vid
             title={w.lastSeen ? `Last seen ${formatDateTime(w.lastSeen)}` : 'Never reported in'}
           >
             {w.label}
-            <Badge tone={w.running ? 'success' : 'danger'}>{w.running ? 'online' : 'offline'}</Badge>
+            {w.activity ? (
+              <>
+                <Badge tone="info">busy</Badge>
+                <span
+                  data-testid="strip-worker-activity"
+                  className="max-w-[28ch] truncate"
+                  title={w.activity}
+                >
+                  {w.activity}
+                </span>
+              </>
+            ) : (
+              <Badge tone={w.running ? 'success' : 'danger'}>{w.running ? 'online' : 'offline'}</Badge>
+            )}
             {w.version && <span data-testid="strip-worker-version">v{w.version}</span>}
             {w.running && w.outdated && (
               // visible text, not a tooltip: a touch screen never shows a title

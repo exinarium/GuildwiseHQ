@@ -16,6 +16,7 @@ import { userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { assertNotAgentSession, checkSeal, readPolicyKey, seal } from '../policy/integrity.ts';
 import { writeFileAtomic } from '../policy/store.ts';
+import { toolDownloadsAllowed } from '../policy/trust-profile.ts';
 import type { ExecOptions, ExecResult, Executor } from '../toolchain/exec.ts';
 import { underRoot } from './folder-check.ts';
 import { type ResolverMount, resolverMount } from './resolver.ts';
@@ -159,12 +160,14 @@ export function isDevopsSubroot(p: string, toolchainsRoot: string): boolean {
  * "download tools" tick (`toolInstall`) and setup done; null otherwise. Never the whole tool folder, never a parent.
  */
 export function toolchainWriteDir(
-  policy: { toolInstall?: boolean | undefined; setupDone?: boolean | undefined },
+  policy: {
+    toolInstall?: boolean | undefined;
+    setupDone?: boolean | undefined;
+    trustProfile?: 'strict' | 'standard' | undefined;
+  },
   toolchainsRoot: string,
 ): string | null {
-  return policy.toolInstall === true && policy.setupDone === true
-    ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR)
-    : null;
+  return toolDownloadsAllowed(policy) ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR) : null;
 }
 
 /** The user-space tool folders of the user's own installs (read-only in every box; their bin folders stay pinned). */

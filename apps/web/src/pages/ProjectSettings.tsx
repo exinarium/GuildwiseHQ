@@ -35,6 +35,7 @@ import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
 import { RepoReleaseNameControl } from '../components/RepoReleaseNameControl.tsx';
 import { RepoReviewerTokenStatus } from '../components/RepoReviewerTokenStatus.tsx';
 import { EnvironmentPanel, RepoSetupStatus } from '../components/RepoSetupStatus.tsx';
+import { RepoSignOffControl } from '../components/RepoSignOffControl.tsx';
 import { RepoSyncLine } from '../components/RepoSync.tsx';
 import { ReviewSettingsPanel } from '../components/ReviewSettingsPanel.tsx';
 import { Reword } from '../components/Reword.tsx';
@@ -347,6 +348,13 @@ export function ProjectSettings() {
                     {traits.usesRepos && (
                       <RepoPrOnlyControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
+                    {traits.usesRepos && (
+                      <RepoSignOffControl
+                        projectId={id}
+                        repo={r}
+                        canEdit={project?.myRole === 'owner' || canConvert}
+                      />
+                    )}
                     {traits.usesRepos && <RepoReviewerTokenStatus repo={r} />}
                     {traits.usesRepos && (
                       <RepoProjectPathControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
@@ -483,6 +491,7 @@ export function ProjectSettings() {
             projectId={id}
             project={project}
             canChange={project.myRole === 'owner' || canConvert}
+            history={q.data.ownerApprovalHistory ?? []}
           />
         </div>
       )}

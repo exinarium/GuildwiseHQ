@@ -109,6 +109,19 @@ export function useSetRepoPrOnly(projectId: string) {
   });
 }
 
+/** "Sign off commits (DCO)" override of one repository: true, false, or null to inherit the project value. */
+export function useSetRepoSignOff(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { repoId: string; signOff: boolean | null }) =>
+      patch(`/projects/${projectId}/repos/${v.repoId}`, { signOff: v.signOff }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', projectId] });
+      qc.invalidateQueries({ queryKey: ['commit-as', projectId] });
+    },
+  });
+}
+
 /**
  * SSH on a host (Git hosts section): the workstation prepares a key, records the access default or checks that SSH
  * works. The answer is its next report, so the Workstations list is refreshed a few times.
