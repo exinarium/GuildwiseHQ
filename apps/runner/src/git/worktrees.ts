@@ -19,6 +19,7 @@ import {
   revParse,
 } from './git.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
+import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
@@ -357,9 +358,13 @@ async function createWorkingBranchLocked(
     const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
     const a = opts.auth && url ? await opts.auth(url) : { args: [], env: {} };
     // by the recorded sha, never the branch name
-    const push = await git(repoPath, [...a.args, 'push', 'origin', `${start}:refs/heads/${base}`], {
-      env: a.env,
+    // D1: the push leaves from the runner's private repository (the commit comes in by upload-pack, re-hashed)
+    const push = await withMergeRepo(repoPath, async (mr) => {
+      const got = await ingest(mr, start, { what: `the start of '${base}'` });
+      if (!got.ok) return { stdout: '', stderr: got.reason, exitCode: 1 };
+      return pushFrom(mr, start, `refs/heads/${base}`, { auth: async () => a });
     });
+    if (push.exitCode === 0) await git(repoPath, ['update-ref', `refs/remotes/origin/${base}`, start]);
     if (push.exitCode !== 0) {
       await git(repoPath, ['branch', '-D', '--', base]);
       return failed(

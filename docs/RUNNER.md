@@ -433,7 +433,14 @@ logs/
   devops-audit.jsonl            every shell command of the DevOps engineer, allowed or refused (see "DevOps guardrails")
   shifts/
     <shiftId>.jsonl             raw runtime output for each shift
+merge/
+  <key>.git                     the runner's private repository of one clone (see below)
+  <key>.wt/                     its throwaway worktrees
 ```
+
+### The runner's private repository
+
+A card session can write the clone's git object store, and git does not check an object's hash when it reads it. So the runner never merges, rebases, tags or pushes from the clone. For every clone it keeps one bare repository under `merge/<key>.git`. Objects get into it only through `fetch` (from origin, or from the clone by commit id), so every object is hashed on the way in; there are no alternates and no shared object directory. Every push of the runner to origin leaves from this repository: the release merge-back, tag, ship commit and release prep, the release pull request head, the submodule pin, the hygiene push and rebase, the deletes of merged and saved-work branches, the first commit of an empty repository, the new working branch and the pushes of `aom git push --repo`. The clone's local branches move only by compare-and-swap, after the result was fetched back. Exceptions that are not a shared project clone: the vault notes repository (`vaults/sync.ts`) and a new repository's first content (`repo/create.ts`). A test (`private-pushes.test.ts`) fails when another file passes `push` to git.
 
 ## Configuration
 

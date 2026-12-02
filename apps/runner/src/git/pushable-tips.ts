@@ -35,6 +35,7 @@ export type TipHow =
   | 'merged'
   | 'shift-end'
   | 'docs-prep'
+  | 'release'
   | 'tag'
   | 'user'
   | 'seed';
@@ -45,6 +46,7 @@ const HOWS: readonly TipHow[] = [
   'merged',
   'shift-end',
   'docs-prep',
+  'release',
   'tag',
   'user',
   'seed',
@@ -249,6 +251,9 @@ export async function localTips(path: string): Promise<Record<string, string>> {
   return out;
 }
 
+/** Is `a` an ancestor of `b`? Callers that push from the runner's private repository answer from there. */
+export type Ancestry = (a: string, b: string) => Promise<boolean>;
+
 const isAncestor = async (cwd: string, a: string, b: string): Promise<boolean> =>
   (await git(cwd, ['merge-base', '--is-ancestor', a, b])).exitCode === 0;
 
@@ -310,9 +315,10 @@ async function trusted(
   ref: string,
   sha: string,
   originSha: string | null,
+  ancestry?: Ancestry,
 ): Promise<boolean> {
   if (store.latest(repo, ref)?.sha === sha) return true;
-  return !!originSha && (await isAncestor(cwd, sha, originSha));
+  return !!originSha && (await (ancestry ?? ((a, b) => isAncestor(cwd, a, b)))(sha, originSha));
 }
 
 /**
@@ -464,6 +470,8 @@ export async function ruleA(
   branch: string,
   tip: string,
   originSha: string | null,
+  /** Ancestry checks (default: in the clone). A caller that pushes from the private repository passes its own. */
+  ancestry?: Ancestry,
 ): Promise<RuleA> {
   if (originSha === tip) return { push: false, nothing: true };
   const store = current;
@@ -475,7 +483,11 @@ export async function ruleA(
     if (!key) return { push: false, notPushed: 'the clone could not be identified' };
     let rec = store.latest(repo, ref);
     // S11: a pushed record origin no longer descends from (a person removed it there) is dropped
-    if (rec?.pushed && originSha && !(await isAncestor(repoPath, rec.sha, originSha))) {
+    if (
+      rec?.pushed &&
+      originSha &&
+      !(await (ancestry ?? ((a, b) => isAncestor(repoPath, a, b)))(rec.sha, originSha))
+    ) {
       store.drop(repo, ref);
       rec = null;
     }
@@ -499,7 +511,7 @@ export async function ruleA(
         push: false,
         notPushed: `${branch} (${tip.slice(0, 10)}) was made while an agent session was running; the runner did not make that commit`,
       };
-    const ok = idle === undefined || (await trusted(store, repoPath, repo, ref, idle, originSha));
+    const ok = idle === undefined || (await trusted(store, repoPath, repo, ref, idle, originSha, ancestry));
     if (!ok)
       return {
         push: false,

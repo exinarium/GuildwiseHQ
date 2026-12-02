@@ -19,7 +19,7 @@ import { forgeForUrl } from '../forge/index.ts';
 import type { ChangeState, ForgeEnv } from '../forge/types.ts';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan, isProtectedBranchRejection, type PrCreator, withPushReport } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
+import { git, hasRemote, revParse } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -29,26 +29,31 @@ import {
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName, sweepIntegrationLeftovers } from './integration.ts';
 import {
   bringBack,
+  casCreateRef,
+  casLocalRef,
+  commitIn,
   commitMerge,
   fetchOrigin,
+  gitIn,
   gitReader,
   hasCommitIn,
   ingest,
+  isAncestorIn,
+  type MergeRepo,
   MergeRepoError,
   mergeTrees,
   originTipIn,
-  type PushCredentials,
+  pushFastForwardFrom,
   pushFrom,
   revParseIn,
+  signingArgs,
   withMergeRepo,
 } from './merge-repo.ts';
-import { isAncestor } from './merged.ts';
 import { recordTip } from './pushable-tips.ts';
 import { resolveReleaseBase } from './release-pr.ts';
-import { pushFastForward } from './release-ship.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -84,13 +89,15 @@ function failed(
  */
 export async function publishRelease(input: ReleasePublishInput): Promise<ReleasePublishResult> {
   try {
-    return await withRepoLock(input.repoPath, () => publishLocked(input));
+    return await withRepoLock(input.repoPath, () =>
+      withMergeRepo(input.repoPath, (mr) => publishLocked(input, mr)),
+    );
   } catch (err) {
     return failed('land', errText(err));
   }
 }
 
-async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublishResult> {
+async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise<ReleasePublishResult> {
   const { payload: p, repoPath } = input;
   for (const ref of [p.workingBranch, p.tag, ...(p.mainBranch ? [p.mainBranch] : [])])
     if (!isSafeGitRef(ref)) return failed('land', `refusing unsafe name ${JSON.stringify(ref)}`);
@@ -113,17 +120,23 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
   const f1 = await fetchBase();
   if (f1.exitCode !== 0) return failed('land', `could not fetch ${base}: ${(f1.stderr || f1.stdout).trim()}`);
   await git(repoPath, [...a.args, 'fetch', '--', 'origin', p.workingBranch], authEnv);
-  // gate-fixes-2 Rule B: origin's tip of the main branch from ls-remote (a sha), never refs/remotes/origin/<base>
-  const baseRef = await ruleBTip(repoPath, base, a);
+  // D1: origin's tip of the main branch (Rule B, a sha) is read in the runner's private repository, where it was fetched
+  await fetchOrigin(mr, [base, p.workingBranch], a);
+  const baseRef = await originTipIn(mr, base, a);
   if (!baseRef) return failed('land', `the main branch '${base}' could not be read from origin`);
   const freshBase = async () => {
     await fetchBase();
-    return ruleBTip(repoPath, base, a);
+    await fetchOrigin(mr, [base], a);
+    return originTipIn(mr, base, a);
   };
 
   // 1. land
   const R = p.releaseCommitSha;
-  if ((await git(repoPath, ['cat-file', '-e', `${R}^{commit}`])).exitCode !== 0)
+  // the release commit comes from the shared clone by sha (upload-pack hashes it), unless it is on origin (fetched above)
+  if (
+    (await git(repoPath, ['cat-file', '-e', `${R}^{commit}`])).exitCode !== 0 ||
+    !(await ingest(mr, R, { what: 'the release commit' })).ok
+  )
     return failed(
       'land',
       'the release commit is not in this clone (was the working branch rewritten?). Ship the release again.',
@@ -131,8 +144,8 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
 
   let landed: NonNullable<ReleasePublishResult['land']> | null = null;
   let target: string | null = null;
-  if (await isAncestor(repoPath, R, baseRef)) {
-    target = await firstParentTarget(repoPath, R, baseRef);
+  if (await isAncestorIn(mr, R, baseRef)) {
+    target = await firstParentTarget(mr, R, baseRef);
     landed = {
       mode: p.land.mode,
       mergeSha: target,
@@ -140,12 +153,12 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
       ...(p.land.mode === 'pr' && p.land.prUrl ? { prUrl: p.land.prUrl } : {}),
     };
   } else if (p.land.mode === 'pr') {
-    const out = await landByPr(input, base, freshBase);
+    const out = await landByPr(input, mr, base, freshBase);
     if ('result' in out) return out.result;
     target = out.sha;
     landed = { mode: 'pr', mergeSha: out.sha, by: 'forge', ...(p.land.prUrl ? { prUrl: p.land.prUrl } : {}) };
   } else {
-    const out = await landByMerge(input, a, base, baseRef);
+    const out = await landByMerge(input, mr, a, base, baseRef);
     if ('result' in out) return out.result;
     target = out.sha;
     landed = { mode: 'merge', mergeSha: out.sha, by: 'guildwise', signedOff: out.signedOff };
@@ -170,12 +183,12 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
   const decision = decideTag({ tag: p.tag, target, remote: remoteSha, local: localSha });
   if (decision.action === 'refuse') return failed('tag', decision.message, carry);
 
-  // the notes come from CHANGELOG.md at the tag target: it must hold the version
+  // the notes come from CHANGELOG.md at the tag target (read in the private repository): it must hold the version
   let notes: string;
   if (p.notesSource === 'commits') {
     notes = p.notes?.trim() || `Release ${p.version}.`;
   } else {
-    const shown = await git(repoPath, ['show', `${target}:CHANGELOG.md`]);
+    const shown = await gitIn(mr, ['show', `${target}:CHANGELOG.md`]);
     const section = shown.exitCode === 0 ? changelogSection(shown.stdout, p.version) : null;
     if (section === null)
       return failed(
@@ -186,6 +199,7 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
     notes = section || `Release ${p.version}.`;
   }
 
+  let tagSha = '';
   if (decision.action === 'create') {
     let identity: Awaited<ReturnType<typeof requireCommitIdentity>>;
     try {
@@ -201,17 +215,50 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
         carry,
       );
     }
-    const made = await git(repoPath, ['tag', '-a', p.tag, '-m', p.title, target], {
-      env: commitEnv(identity),
-    });
+    // D1: the tag object is made in the private repository (the target is a commit of origin there) and brought back
+    const sig = await signingArgs(repoPath);
+    const tagSign =
+      (await git(repoPath, ['config', '--local', '--get', 'tag.gpgsign'])).stdout.trim() === 'true';
+    // neither origin nor the clone has the tag (decideTag): a copy left in the private repository by an earlier
+    // attempt that stopped before the bring-back is stale
+    await gitIn(mr, ['update-ref', '-d', `refs/tags/${p.tag}`]);
+    const made = await gitIn(
+      mr,
+      [
+        ...sig.conf,
+        ...(tagSign ? ['-c', 'tag.gpgsign=true'] : []),
+        'tag',
+        '-a',
+        p.tag,
+        '-m',
+        p.title,
+        target,
+      ],
+      { env: commitEnv(identity) },
+    );
     if (made.exitCode !== 0)
       return failed('tag', `git tag failed: ${(made.stderr || made.stdout).trim()}`, carry);
+    tagSha = (await gitIn(mr, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
+    const back = await bringBack(mr, tagSha);
+    const set =
+      back.exitCode === 0 ? await casCreateRef(repoPath, `refs/tags/${p.tag}`, tagSha, 'release tag') : null;
+    if (!set?.ok)
+      return failed(
+        'tag',
+        `the local tag ${p.tag} could not be created: ${set ? set.reason : (back.stderr || back.stdout).trim()}`,
+        carry,
+      );
+  } else if (decision.action === 'push') {
+    // a tag the clone already has: read into the private repository by sha (a lightweight tag is a commit)
+    tagSha = (await git(repoPath, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
+    const kind = (await git(repoPath, ['cat-file', '-t', tagSha])).stdout.trim() === 'tag' ? 'tag' : 'commit';
+    const got = tagSha ? await ingest(mr, tagSha, { what: `the local tag ${p.tag}`, kind }) : null;
+    if (!got?.ok) tagSha = '';
   }
   if (decision.action === 'create' || decision.action === 'push') {
     // gate-fixes-2 B4: the tag object is read once and must point at the target; it is sent by that sha and recorded
-    const tagSha = (await git(repoPath, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
     const peeled = tagSha
-      ? (await git(repoPath, ['rev-parse', '-q', '--verify', `${tagSha}^{commit}`])).stdout.trim()
+      ? (await gitIn(mr, ['rev-parse', '-q', '--verify', `${tagSha}^{commit}`])).stdout.trim()
       : '';
     if (!tagSha || peeled !== target)
       return failed(
@@ -220,7 +267,7 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
         carry,
       );
     await recordTip(repoPath, `refs/tags/${p.tag}`, tagSha, 'tag');
-    const push = await git(repoPath, [...a.args, 'push', 'origin', `${tagSha}:refs/tags/${p.tag}`], authEnv);
+    const push = await pushFrom(mr, tagSha, `refs/tags/${p.tag}`, { auth: async () => a });
     if (push.exitCode !== 0)
       return failed(
         'tag',
@@ -241,7 +288,7 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
   };
 
   // 2b. main back into the working branch, so the working branch holds the tag: never fatal, reported in the result
-  if (p.workingBranch !== base) carry.mergeBack = await mergeBack(input, a, base, target);
+  if (p.workingBranch !== base) carry.mergeBack = await mergeBack(input, mr, a, base, target);
 
   // 3. the forge release
   const hit = forgeForUrl(input.forgeEnv, url, p.forge);
@@ -302,15 +349,15 @@ async function publishLocked(input: ReleasePublishInput): Promise<ReleasePublish
 }
 
 /** The commit of `base` to tag: the first-parent commit that brought `R` in, or `R` itself when it was fast-forwarded. */
-async function firstParentTarget(repoPath: string, R: string, baseRef: string): Promise<string> {
-  const list = await git(repoPath, ['rev-list', '--first-parent', '--ancestry-path', `${R}..${baseRef}`]);
+async function firstParentTarget(mr: MergeRepo, R: string, baseRef: string): Promise<string> {
+  const list = await gitIn(mr, ['rev-list', '--first-parent', '--ancestry-path', `${R}..${baseRef}`]);
   const shas = list.stdout
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
   const oldest = shas[shas.length - 1];
   if (!oldest) return R;
-  const parent = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `${oldest}^1`])).stdout.trim();
+  const parent = (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${oldest}^1`])).stdout.trim();
   return parent === R ? R : oldest;
 }
 
@@ -329,18 +376,19 @@ function peeledTag(out: string, tag: string): string | null {
 type Landing = { sha: string } | { result: ReleasePublishResult };
 
 /** A merge of the release commit `R` reaches `sha`: R is an ancestor (merge, rebase), or (squash) every file R changed reads the same at `sha`. */
-async function carriesRelease(repoPath: string, R: string, sha: string): Promise<boolean> {
-  if (await isAncestor(repoPath, R, sha)) return true;
-  const files = (await git(repoPath, ['diff-tree', '--no-commit-id', '--name-only', '-r', R])).stdout
+async function carriesRelease(mr: MergeRepo, R: string, sha: string): Promise<boolean> {
+  if (await isAncestorIn(mr, R, sha)) return true;
+  const files = (await gitIn(mr, ['diff-tree', '--no-commit-id', '--name-only', '-r', R])).stdout
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
   if (files.length === 0) return false;
-  return (await git(repoPath, ['diff', '--quiet', R, sha, '--', ...files])).exitCode === 0;
+  return (await gitIn(mr, ['diff', '--quiet', R, sha, '--', ...files])).exitCode === 0;
 }
 
 async function landByPr(
   input: ReleasePublishInput,
+  mr: MergeRepo,
   base: string,
   /** Fetches and reads origin's tip of the base again (Rule B). */
   refetch: () => Promise<string | null>,
@@ -370,9 +418,9 @@ async function landByPr(
   if (!sha)
     return waiting(`the release pull request is merged; waiting for its merge commit on ${base}`, 'merged');
   const baseRef = await refetch();
-  if (!baseRef || !(await isAncestor(repoPath, sha, baseRef)))
+  if (!baseRef || !(await isAncestorIn(mr, sha, baseRef)))
     return waiting(`the release pull request is merged; waiting for ${base} to show it`, 'merged');
-  if (!(await carriesRelease(repoPath, p.releaseCommitSha, sha)))
+  if (!(await carriesRelease(mr, p.releaseCommitSha, sha)))
     return {
       result: failed(
         'land',
@@ -384,6 +432,7 @@ async function landByPr(
 
 async function landByMerge(
   input: ReleasePublishInput,
+  mr: MergeRepo,
   a: { args: string[]; env: Record<string, string> },
   base: string,
   baseRef: string,
@@ -406,105 +455,102 @@ async function landByMerge(
     };
   }
   // D1: made and pushed in the runner's private merge repository; origin's tip and the release commit come in by fetch
-  return withMergeRepo(
-    repoPath,
-    async (mr): Promise<{ sha: string; signedOff: boolean } | { result: ReleasePublishResult }> => {
-      await fetchOrigin(mr, [base], a);
-      await fetchOrigin(mr, [p.workingBranch], a);
-      const tip = (await originTipIn(mr, base, a)) ?? (await revParseIn(mr, baseRef));
-      if (!tip) return { result: failed('land', `the main branch '${base}' does not exist on origin`) };
-      // R is on origin's working branch (ship pushed it): fetched above. Else it comes from the shared clone by sha.
-      if (!(await hasCommitIn(mr, R)) && !(await ingest(mr, R, { what: 'the release commit' })).ok)
-        return {
-          result: failed(
-            'land',
-            'the release commit is not in this clone (was the working branch rewritten?). Ship the release again.',
-          ),
-        };
-      // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
-      const signedOff = (
-        await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
-          p.land.mode === 'merge' && p.land.signoff !== undefined
-            ? { required: p.land.signoff, reason: 'requested' }
-            : detectSignOff(gitReader(mr, tip)),
-        )
-      ).required;
-      const message = `Merge ${p.workingBranch} into ${base} for release ${p.version}`;
-      const merged = await mergeTrees(mr, tip, R);
-      if (merged.kind !== 'clean') {
-        const files = merged.kind === 'conflict' ? merged.files : [];
-        return {
-          result: failed(
-            'land',
-            files.length > 0
-              ? `Merging the release into ${base} conflicts in ${files.join(', ')}. Merge ${base} into ${p.workingBranch} first, then Retry.`
-              : `merging the release into ${base} failed: ${merged.kind === 'error' ? merged.message : 'merge failed'}`,
-          ),
-        };
-      }
-      let sha: string;
-      try {
-        sha = await commitMerge(mr, {
-          tree: merged.tree,
-          parents: [tip, R],
-          message,
-          signOff: signedOff,
-          env: commitEnv(identity),
-        });
-      } catch (err) {
-        if (err instanceof MergeRepoError) return { result: failed('land', err.message) };
-        throw err;
-      }
-      const push = await pushFrom(mr, sha, `refs/heads/${base}`, {
-        ...(input.auth ? { auth: (u: string) => input.auth!(u, p.forge) } : {}),
-        ...(input.renew ? { renew: input.renew } : {}),
-        plan: p.postAs ?? null,
+  return (async (): Promise<{ sha: string; signedOff: boolean } | { result: ReleasePublishResult }> => {
+    await fetchOrigin(mr, [base], a);
+    await fetchOrigin(mr, [p.workingBranch], a);
+    const tip = (await originTipIn(mr, base, a)) ?? (await revParseIn(mr, baseRef));
+    if (!tip) return { result: failed('land', `the main branch '${base}' does not exist on origin`) };
+    // R is on origin's working branch (ship pushed it): fetched above. Else it comes from the shared clone by sha.
+    if (!(await hasCommitIn(mr, R)) && !(await ingest(mr, R, { what: 'the release commit' })).ok)
+      return {
+        result: failed(
+          'land',
+          'the release commit is not in this clone (was the working branch rewritten?). Ship the release again.',
+        ),
+      };
+    // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+    const signedOff = (
+      await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+        p.land.mode === 'merge' && p.land.signoff !== undefined
+          ? { required: p.land.signoff, reason: 'requested' }
+          : detectSignOff(gitReader(mr, tip)),
+      )
+    ).required;
+    const message = `Merge ${p.workingBranch} into ${base} for release ${p.version}`;
+    const merged = await mergeTrees(mr, tip, R);
+    if (merged.kind !== 'clean') {
+      const files = merged.kind === 'conflict' ? merged.files : [];
+      return {
+        result: failed(
+          'land',
+          files.length > 0
+            ? `Merging the release into ${base} conflicts in ${files.join(', ')}. Merge ${base} into ${p.workingBranch} first, then Retry.`
+            : `merging the release into ${base} failed: ${merged.kind === 'error' ? merged.message : 'merge failed'}`,
+        ),
+      };
+    }
+    let sha: string;
+    try {
+      sha = await commitMerge(mr, {
+        tree: merged.tree,
+        parents: [tip, R],
+        message,
+        signOff: signedOff,
+        env: commitEnv(identity),
       });
-      if (push.exitCode !== 0) {
-        const why = (push.stderr || push.stdout).trim();
-        if (isProtectedBranchRejection(why) && input.pr) {
-          const r = await input.pr.create({
-            cwd: repoPath,
-            base,
-            branch: p.workingBranch,
-            title: p.title,
-            body: `Release ${p.version}`,
-            ...(p.forge ? { forge: p.forge } : {}),
-          });
-          if ('url' in r && r.url)
-            return {
-              result: {
-                ok: true,
-                stage: 'waiting',
-                waiting: {
-                  reason: `${base} is protected: the release pull request ${r.url} must be merged`,
-                  prState: 'open',
-                },
-                land: { mode: 'pr', mergeSha: '', by: 'forge', prUrl: r.url },
+    } catch (err) {
+      if (err instanceof MergeRepoError) return { result: failed('land', err.message) };
+      throw err;
+    }
+    const push = await pushFrom(mr, sha, `refs/heads/${base}`, {
+      ...(input.auth ? { auth: (u: string) => input.auth!(u, p.forge) } : {}),
+      ...(input.renew ? { renew: input.renew } : {}),
+      plan: p.postAs ?? null,
+    });
+    if (push.exitCode !== 0) {
+      const why = (push.stderr || push.stdout).trim();
+      if (isProtectedBranchRejection(why) && input.pr) {
+        const r = await input.pr.create({
+          cwd: repoPath,
+          base,
+          branch: p.workingBranch,
+          title: p.title,
+          body: `Release ${p.version}`,
+          ...(p.forge ? { forge: p.forge } : {}),
+        });
+        if ('url' in r && r.url)
+          return {
+            result: {
+              ok: true,
+              stage: 'waiting',
+              waiting: {
+                reason: `${base} is protected: the release pull request ${r.url} must be merged`,
+                prState: 'open',
               },
-            };
-        }
-        return {
-          result: failed(
-            'land',
-            withPushReport(`pushing ${base} failed: ${why}`, why, appOfPlan(p.postAs, p.remoteUrlNormalized)),
-          ),
-        };
+              land: { mode: 'pr', mergeSha: '', by: 'forge', prUrl: r.url },
+            },
+          };
       }
-      // the clone's `origin/<base>` follows what was pushed (a push from the clone used to move it)
-      await git(repoPath, [...a.args, 'fetch', '--', 'origin', base], { env: a.env });
-      // The tag step and the merge-back read the result in the shared clone: bring the objects over (no ref moves).
-      const back = await bringBack(mr, sha);
-      if (back.exitCode !== 0)
-        return {
-          result: failed(
-            'land',
-            `landed ${sha.slice(0, 10)} on ${base}, but it could not be brought into the local clone: ${(back.stderr || back.stdout).trim()}`,
-          ),
-        };
-      return { sha, signedOff };
-    },
-  );
+      return {
+        result: failed(
+          'land',
+          withPushReport(`pushing ${base} failed: ${why}`, why, appOfPlan(p.postAs, p.remoteUrlNormalized)),
+        ),
+      };
+    }
+    // the clone's `origin/<base>` follows what was pushed (a push from the clone used to move it)
+    await git(repoPath, [...a.args, 'fetch', '--', 'origin', base], { env: a.env });
+    // The tag step and the merge-back read the result in the shared clone: bring the objects over (no ref moves).
+    const back = await bringBack(mr, sha);
+    if (back.exitCode !== 0)
+      return {
+        result: failed(
+          'land',
+          `landed ${sha.slice(0, 10)} on ${base}, but it could not be brought into the local clone: ${(back.stderr || back.stdout).trim()}`,
+        ),
+      };
+    return { sha, signedOff };
+  })();
 }
 
 type MergeBack = NonNullable<ReleasePublishResult['mergeBack']>;
@@ -517,6 +563,7 @@ type MergeBack = NonNullable<ReleasePublishResult['mergeBack']>;
  */
 async function mergeBack(
   input: ReleasePublishInput,
+  mr: MergeRepo,
   a: { args: string[]; env: Record<string, string> },
   base: string,
   target: string,
@@ -529,20 +576,29 @@ async function mergeBack(
     reason: reason.slice(0, 2000),
   });
   const app = appOfPlan(p.postAs, p.remoteUrlNormalized);
+  // the local branch follows what was pushed only by compare-and-swap (best effort), once the commit was fetched back
+  const expectedOld = await revParse(repoPath, `refs/heads/${wb}`);
+  const follow = async (sha: string): Promise<void> => {
+    // the clone's `origin/<wb>` follows what was pushed (a push from the clone used to move it)
+    await git(repoPath, [...a.args, 'fetch', '--', 'origin', wb], { env: a.env });
+    if (!expectedOld) return;
+    if ((await bringBack(mr, sha)).exitCode === 0)
+      await casLocalRef(mr, wb, sha, expectedOld, 'release merge-back');
+  };
   try {
-    const fetched = await git(repoPath, [...a.args, 'fetch', '--', 'origin', wb], { env: a.env });
-    const tip = await ruleBTip(repoPath, wb, a);
+    const fetched = await fetchOrigin(mr, [wb], a);
+    const tip = await originTipIn(mr, wb, a);
     if (!tip)
       return failedWith(
         fetched.exitCode !== 0
           ? `could not fetch ${wb}: ${(fetched.stderr || fetched.stdout).trim()}`
           : `the working branch '${wb}' does not exist on origin`,
       );
-    if (await isAncestor(repoPath, target, tip)) return { branch: wb, state: 'already', sha: tip };
-    if (await isAncestor(repoPath, tip, target)) {
-      const pushed = await pushFastForward(repoPath, target, wb, a, app);
+    if (await isAncestorIn(mr, target, tip)) return { branch: wb, state: 'already', sha: tip };
+    if (await isAncestorIn(mr, tip, target)) {
+      const pushed = await pushFastForwardFrom(mr, target, wb, a, app);
       if (!pushed.ok) return failedWith(pushed.report ? `${pushed.error}\n${pushed.report}` : pushed.error);
-      await advanceLocalBranch(repoPath, wb, target);
+      await follow(target);
       return { branch: wb, state: 'fast-forward', sha: target };
     }
 
@@ -558,56 +614,40 @@ async function mergeBack(
         err instanceof NoCommitIdentityError ? NO_IDENTITY_WIRE : (identityErrorWire(err) ?? errText(err)),
       );
     }
-    const made = await withIntegrationWorktree(
-      {
-        repoPath,
-        dir: join(input.integrationDir, `merge-back-${p.repoId}`),
-        root: input.integrationDir,
-        tempBranch: integrationBranchName(`merge-back-${p.version}`),
-        startPoint: tip,
-      },
-      async (wt): Promise<MergeBack> => {
-        const signedOff = (
-          await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
-            p.land.mode === 'merge' && p.land.signoff !== undefined
-              ? { required: p.land.signoff, reason: 'requested' }
-              : detectSignOff(wt),
-          )
-        ).required;
-        const merge = await git(
-          wt,
-          [
-            'merge',
-            '--no-ff',
-            ...(signedOff ? ['--signoff'] : []),
-            '-m',
-            `Merge ${base} into ${wb} after release ${p.version}`,
-            target,
-          ],
-          { env: commitEnv(identity) },
-        );
-        if (merge.exitCode !== 0) {
-          const files = (await git(wt, ['diff', '--name-only', '--diff-filter=U'])).stdout
-            .split('\n')
-            .map((l) => l.trim())
-            .filter(Boolean);
-          await git(wt, ['merge', '--abort']);
-          return failedWith(
-            files.length > 0
-              ? `merging ${base} back into ${wb} conflicts in ${files.join(', ')}: merge ${base} into ${wb} by hand`
-              : `merging ${base} back into ${wb} failed: ${(merge.stderr || merge.stdout).trim()}`,
-          );
-        }
-        const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-        const pushed = await pushFastForward(wt, sha, wb, a, app);
-        if (!pushed.ok) return failedWith(pushed.report ? `${pushed.error}\n${pushed.report}` : pushed.error);
-        return { branch: wb, state: 'merged', sha, signedOff };
-      },
-    );
-    if (!made.ok) return failedWith(made.error);
-    if (made.value.state === 'merged' && made.value.sha)
-      await advanceLocalBranch(repoPath, wb, made.value.sha);
-    return made.value;
+    // D1: merged as objects in the private repository (ours is the working branch, as the old integration checkout)
+    const signedOff = (
+      await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+        p.land.mode === 'merge' && p.land.signoff !== undefined
+          ? { required: p.land.signoff, reason: 'requested' }
+          : detectSignOff(gitReader(mr, tip)),
+      )
+    ).required;
+    const merged = await mergeTrees(mr, tip, target);
+    if (merged.kind !== 'clean')
+      return failedWith(
+        merged.kind === 'conflict' && merged.files.length > 0
+          ? `merging ${base} back into ${wb} conflicts in ${merged.files.join(', ')}: merge ${base} into ${wb} by hand`
+          : `merging ${base} back into ${wb} failed: ${merged.kind === 'error' ? merged.message : 'merge failed'}`,
+      );
+    const sha = await commitIn(mr, {
+      tree: merged.tree,
+      parents: [tip, target],
+      messages: [`Merge ${base} into ${wb} after release ${p.version}`],
+      clean: true,
+      signOff: signedOff,
+      env: commitEnv(identity),
+    });
+    const pushed = await pushFastForwardFrom(mr, sha, wb, a, app);
+    if (!pushed.ok) return failedWith(pushed.report ? `${pushed.error}\n${pushed.report}` : pushed.error);
+    await follow(sha);
+    // older runners left a merge-back worktree and branch in the clone: tidy them (best effort)
+    await sweepIntegrationLeftovers({
+      repoPath,
+      dir: join(input.integrationDir, `merge-back-${p.repoId}`),
+      root: input.integrationDir,
+      tempBranch: integrationBranchName(`merge-back-${p.version}`),
+    });
+    return { branch: wb, state: 'merged', sha, signedOff };
   } catch (err) {
     return failedWith(errText(err));
   }

@@ -484,8 +484,10 @@ describe('Rework 1: B1 commit-graph, D5 never seeding after a writer, B3 seams i
     const outside = outsidePush(repo, 'outside.txt');
     const release = await writerStart(repo.clone);
     let fired = false;
-    setGitAfterHook((args, cwd) => {
-      if (fired || args[0] !== 'rebase' || cwd !== repo.clone) return;
+    // the rebase runs in a private worktree now (D1): the hook fires on it, and the sneaked commit lands in the clone
+    // before the compare-and-swap
+    setGitAfterHook((args) => {
+      if (fired || args[0] !== 'rebase') return;
       fired = true;
       const head = sh(repo.clone, 'git', ['rev-parse', 'refs/heads/main']);
       sh(repo.clone, 'git', [
