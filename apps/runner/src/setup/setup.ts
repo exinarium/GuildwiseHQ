@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
@@ -21,6 +21,7 @@ import {
 import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
 import type { Prompter } from './prompt.ts';
 import { runScreen } from './screen.ts';
+import { askTrustProfile, codeFoldersOf } from './trust.ts';
 import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
 
 /**
@@ -220,7 +221,17 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     platform: deps.platform,
     interactive: p !== null,
   });
-  if (p) choices = await runScreen(choices, p, say);
+  // A12.4: the Standard block, before the screen; only a person at this keyboard can type the sentence
+  if (p) {
+    const code = codeFoldersOf(dirs, clones, {
+      home: deps.home,
+      policyRoot: dirname(policyFile),
+      runnerRoot: deps.dataRoot,
+      worktrees: join(deps.dataRoot, 'worktrees'),
+    });
+    choices = await askTrustProfile({ ...choices, codeFolders: code.folders }, p, say, code.notes);
+    choices = await runScreen(choices, p, say);
+  }
   applyChoices(choices, next);
   // UAT 1.10.0 finding 2: a grant for an agent the server no longer reports moves to the current helper (logged)
   for (const g of replacedGrants(choices))
@@ -430,7 +441,14 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   );
   say(`  clones           ${clones}`);
   say(
-    `  DevOps for       ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`,
+    `  trust profile    ${written.trustProfile === 'standard' ? `Standard${choices.standardAccepted ? ' (accepted at this keyboard)' : ''}` : 'Strict'}`,
+  );
+  if (written.trustProfile === 'standard') {
+    const n = Object.keys(written.dependencyInstallRepos ?? {}).length;
+    say(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
+  }
+  say(
+    `  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`,
   );
   say(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
   say(

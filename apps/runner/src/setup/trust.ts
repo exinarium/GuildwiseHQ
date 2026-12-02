@@ -1,0 +1,118 @@
+import { readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { ceilingRootRefusal, type NeverListContext } from '../box/folder-check.ts';
+import { STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
+import { acceptStandard, type Choices, chooseStrict, reposNotAllowed } from './choices.ts';
+import type { Prompter } from './prompt.ts';
+
+/**
+ * A12.4: the Standard block of `guildwise-runner setup`, asked once before the screen. One typed sentence at this
+ * keyboard chooses Standard and everything it names; Enter (or anything else) is Strict and writes nothing. There is no
+ * flag, no environment variable and no field in the server's offers for it: without a person at a terminal (`--yes`, a
+ * pipe) the profile stays as it is.
+ */
+
+/** The lines of the block (pure, for the tests and the screen's edit of item 0). */
+export function standardBlock(c: Choices, codeFolderNote: string[] = []): string[] {
+  const folders = c.codeFolders.length ? c.codeFolders.join(', ') : "the runner's code folder";
+  const helpers = c.orgs.filter((o) => o.agentId && !o.notOffered);
+  const newRepos = c.trustProfile === 'standard' ? reposNotAllowed(c) : c.repos;
+  const out = ['How much may DevOps do on this computer without asking you?', ''];
+  if (c.trustProfile === 'standard') {
+    out.push(' Standard (accepted before).');
+    if (newRepos.length) {
+      out.push('   Repositories added since; their dependency installs still ask:');
+      for (const r of newRepos) out.push(`       ${r.name} (${r.id})`);
+      out.push(`   Type "${STANDARD_ACCEPT_PHRASE}" to let these install without asking too, or press Enter to keep it as it is.`);
+    } else out.push('   Nothing new to accept. Press Enter to keep it.');
+    return out;
+  }
+  out.push(' Standard: without asking you each time, DevOps may');
+  out.push("   - download the tools your projects need, only with a published checksum, into the runner's own folder");
+  out.push(`   - clone and write in new folders inside ${folders} (the runner's code folder)`);
+  if (newRepos.length) {
+    out.push('   - install the dependencies of these repositories, without their install scripts unless line 5 allows them:');
+    for (const r of newRepos) out.push(`       ${r.name} (${r.id})`);
+  } else out.push('   - install dependencies: no project repositories yet (repositories added later still ask)');
+  out.push('   - use Docker only through the gatekeeper on this computer');
+  if (helpers.length)
+    for (const o of helpers)
+      out.push(
+        `   It also lets the DevOps helper${o.agentName ? ` "${o.agentName}"` : ''} of ${o.orgName} (you are ${o.role}) work on this computer.`,
+      );
+  else out.push('   No DevOps helper is offered for this workstation yet.');
+  out.push('   It turns on "Install packages and tools" for this workstation.');
+  out.push(
+    '   Everything else still asks you: deploys, recipe changes, release packaging and signing, secrets, writes outside',
+  );
+  out.push('   the code folder, tools without a checksum, and repositories added later.');
+  for (const n of codeFolderNote) out.push(`   ${n}`);
+  out.push('', ' Strict: ask for everything, as before.', '');
+  return out;
+}
+
+/** Asks the block once. Returns the choices with the acceptance (or unchanged: Strict / keep). */
+export async function askTrustProfile(
+  c: Choices,
+  p: Prompter,
+  say: (l: string) => void,
+  codeFolderNote: string[] = [],
+): Promise<Choices> {
+  for (const l of standardBlock(c, codeFolderNote)) say(l);
+  if (c.trustProfile === 'standard' && reposNotAllowed(c).length === 0) {
+    await p.text('Press Enter to go on:');
+    return c;
+  }
+  const prompt =
+    c.trustProfile === 'standard'
+      ? `Type "${STANDARD_ACCEPT_PHRASE}" or press Enter:`
+      : `Type "${STANDARD_ACCEPT_PHRASE}" to choose Standard, or press Enter for Strict:`;
+  const typed = (await p.text(prompt)).trim();
+  if (typed === STANDARD_ACCEPT_PHRASE) {
+    say(c.trustProfile === 'standard' ? 'Standard: the new repositories were added.' : 'Standard: accepted at this keyboard.');
+    return acceptStandard(c);
+  }
+  say(c.trustProfile === 'standard' ? 'Standard: kept as it was.' : 'Strict: everything asks, as before.');
+  return c;
+}
+
+/** Item 0 on the screen: the sentence again under Strict; keep or narrow under Standard. */
+export async function editTrustProfile(c: Choices, p: Prompter, say: (l: string) => void): Promise<Choices> {
+  if (c.trustProfile === 'strict') return askTrustProfile(c, p, say);
+  const a = await p.choose('1) keep Standard  2) Strict: ask for everything', ['1', '2'] as const, '1');
+  return a === '2' ? chooseStrict(c) : c;
+}
+
+/**
+ * The runner's code folders (`repoRoots` of each pairing's config, else the clones folder), each checked as the
+ * Approvals page checks a ceiling folder. Refused folders are left out with a note.
+ */
+export function codeFoldersOf(
+  pairingDirs: readonly string[],
+  fallback: string,
+  nl: NeverListContext,
+): { folders: string[]; notes: string[] } {
+  const given = new Set<string>();
+  for (const d of pairingDirs) {
+    try {
+      const cfg = JSON.parse(readFileSync(join(d, 'config.json'), 'utf8')) as { repoRoots?: unknown };
+      if (Array.isArray(cfg.repoRoots))
+        for (const r of cfg.repoRoots) if (typeof r === 'string' && r.startsWith('/')) given.add(r);
+    } catch {
+      // no config yet: the fallback below
+    }
+  }
+  if (given.size === 0) given.add(fallback);
+  const folders: string[] = [];
+  const notes: string[] = [];
+  for (const f of given) {
+    const why = ceilingRootRefusal(f, nl);
+    if (why) {
+      notes.push(`(${f} is not added to the folders DevOps may be given: ${why})`);
+      continue;
+    }
+    const real = realpathSync(f);
+    if (!folders.includes(real)) folders.push(real);
+  }
+  return { folders, notes };
+}

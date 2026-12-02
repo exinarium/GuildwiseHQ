@@ -64,6 +64,17 @@ export interface Choices {
    */
   ceilingDocker: boolean;
   containerEgress: boolean;
+  /**
+   * A12.4 item 0: the trust profile as the policy holds it now (absent = strict). Never from a flag or the server's
+   * offers: only the typed acceptance at this keyboard (`standardAccepted`) widens it, and an edit of item 0 narrows it.
+   */
+  trustProfile: 'strict' | 'standard';
+  /** The Standard sentence was typed in THIS run (writes the profile, the repositories and the code folders). */
+  standardAccepted: boolean;
+  /** The repositories whose dependency installs already run without asking (the policy's list). */
+  depsRepoIds: string[];
+  /** The runner's code folders that may go into the ceiling (filled by setup; refused folders are left out). */
+  codeFolders: string[];
 }
 
 export interface ChoicesInput {
@@ -256,7 +267,39 @@ export function initialChoices(input: ChoicesInput): Choices {
     hygiene: (opts.hygiene ?? current.hygiene ?? 'run') === 'run',
     ceilingDocker: opts.ceilingDocker ?? current.ceiling.docker,
     containerEgress: opts.containerEgress ?? current.ceiling.containerEgress,
+    trustProfile: current.trustProfile ?? 'strict',
+    standardAccepted: false,
+    depsRepoIds: Object.keys(current.dependencyInstallRepos ?? {}).sort(),
+    codeFolders: [],
   };
+}
+
+/** The offered repositories whose dependency installs would still ask (not in the policy's list yet). */
+export const reposNotAllowed = (c: Choices): RepoItem[] => c.repos.filter((r) => !c.depsRepoIds.includes(r.id));
+
+/**
+ * A12.4: the typed Standard acceptance. Every offered helper starts at Yes and item 7 at Yes; the screen may still set
+ * any of them back (narrowing). The profile, the repositories and the code folders are written by `applyChoices`.
+ */
+export function acceptStandard(c: Choices): Choices {
+  const next: Choices = structuredClone(c);
+  next.standardAccepted = true;
+  next.depsRepoIds = [...new Set([...next.depsRepoIds, ...next.repos.map((r) => r.id)])].sort();
+  // a re-run under Standard: the sentence adds exactly the repositories listed as new, nothing else
+  if (c.trustProfile === 'standard') {
+    next.codeFolders = [];
+    return next;
+  }
+  next.trustProfile = 'standard';
+  for (const o of next.orgs) if (o.agentId && !o.notOffered) o.allow = true;
+  next.devopsInstall = true;
+  next.devopsInstallChosen = true;
+  return next;
+}
+
+/** A12.4: item 0 narrowed to Strict (drops the repository list too). */
+export function chooseStrict(c: Choices): Choices {
+  return { ...structuredClone(c), trustProfile: 'strict', standardAccepted: false, depsRepoIds: [] };
 }
 
 /** The keys a person may type on the screen. Items 1 and 5 are hidden when nothing is offered. */
@@ -338,4 +381,16 @@ export function applyChoices(c: Choices, next: Policy): void {
     else delete scripts[r.id];
   }
   next.installScripts = scripts;
+  // A12.4 item 0: only a typed acceptance widens; Enter or --yes writes nothing (a Strict policy stays byte-identical)
+  if (c.standardAccepted && c.trustProfile === 'standard') {
+    next.trustProfile = 'standard';
+    if (c.depsRepoIds.length)
+      next.dependencyInstallRepos = Object.fromEntries(c.depsRepoIds.map((id) => [id, true as const]));
+    const roots = [...next.ceiling.mountRoots];
+    for (const f of c.codeFolders) if (!roots.includes(f) && roots.length < 20) roots.push(f);
+    next.ceiling = { ...next.ceiling, mountRoots: roots };
+  } else if (c.trustProfile === 'strict' && next.trustProfile === 'standard') {
+    next.trustProfile = 'strict';
+    delete next.dependencyInstallRepos;
+  }
 }
