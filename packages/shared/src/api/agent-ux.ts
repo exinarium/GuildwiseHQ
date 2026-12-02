@@ -80,4 +80,6 @@ export type FollowUpSettings = z.infer<typeof FollowUpSettingsSchema>;
 
 /** `POST /api/desk/:id/snooze`. */
 export const SnoozeRequestSchema = z.object({ days: z.number().int().min(1).max(14) });
+export const UnsnoozeResponseSchema = z.object({ unsnoozed: z.boolean() });
+export type UnsnoozeResponse = z.infer<typeof UnsnoozeResponseSchema>;
 export type SnoozeRequest = z.infer<typeof SnoozeRequestSchema>;

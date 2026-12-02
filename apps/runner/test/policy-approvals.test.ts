@@ -99,6 +99,25 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     expect(t.sent.at(-1)).toEqual({ items: [] });
   });
 
+  it('heldShiftIds lists only the held DevOps shift starts', () => {
+    const t = env();
+    const d = gateCommand(t.store.get(), 'recipe.write', recipeWrite);
+    if (d.action !== 'hold') throw new Error('expected hold');
+    const shiftId = '0190a000-0000-7000-8000-0000000000aa';
+    t.approvals.hold({
+      decision: d,
+      commandId: 'devops-1',
+      replay: { type: 'shift.start', body: { shiftId, kind: 'devops' } } as never,
+    });
+    t.approvals.hold({
+      decision: d,
+      commandId: 'card-1',
+      replay: { type: 'shift.start', body: { shiftId: 'x', kind: 'card' } } as never,
+    });
+    t.approvals.hold({ decision: d, commandId: 'c2', replay: { type: 'command', body: {} } });
+    expect(t.approvals.heldShiftIds()).toEqual([shiftId]);
+  });
+
   it('held files are mode 600 and only the CLI decision makes them run', async () => {
     const t = env();
     const d = gateCommand(t.store.get(), 'vault.configure', GIT_VAULT);

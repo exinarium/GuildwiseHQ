@@ -35,6 +35,7 @@ export async function sizeExceptionWorld() {
     await db().query('DELETE FROM pr_size_exceptions');
     await db().query('DELETE FROM owner_pending_timers');
     await db().query('DELETE FROM desk_follow_ups');
+    await db().query('DELETE FROM desk_snoozes');
     await db().query(`DELETE FROM org_follow_up WHERE org_id=$1`, [orgId]);
     await db().query(`DELETE FROM desk_items WHERE project_id=$1`, [m.w.projectId]);
     await db().query('UPDATE users SET timezone=NULL WHERE id=$1', [m.w.owner.id]);

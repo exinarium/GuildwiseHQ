@@ -291,6 +291,21 @@ export const RepoReportSchema = z.object({
 });
 export type RepoReport = z.infer<typeof RepoReportSchema>;
 
+/** Max length of a broken clone's git error on the wire (the runner trims to this; longer is cut, never refused). */
+export const BROKEN_REPO_ERROR_MAX = 300;
+
+/**
+ * A clone under the repoRoots where git fails (for example an empty `.git/commondir`): never a holder of the repository.
+ * `remoteUrlNormalized` is read from `.git/config` without git (null: unreadable or no origin). `error` is git's first
+ * line, trimmed, with the clone's own path removed and credentials redacted.
+ */
+export const BrokenRepoReportSchema = z.object({
+  remoteUrlNormalized: z.string().max(500).nullable(),
+  localPath: z.string().max(1000),
+  error: z.string().max(BROKEN_REPO_ERROR_MAX),
+});
+export type BrokenRepoReport = z.infer<typeof BrokenRepoReportSchema>;
+
 /**
  * A repository found on the workstation under a repoRoot, for the "reference repositories" picker: any clone, with or
  * without a remote. Never an absolute path: `localKey` is the path relative to the repoRoot it was found under (forward
@@ -1768,6 +1783,8 @@ export const HelloSchema = msg('hello', {
   hostname: z.string(),
   runtimes: z.array(RuntimeInfoSchema),
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   /** Every repository under the repoRoots (with or without a remote), for the reference repositories picker. Absent from older runners. */
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
   vaults: z.array(z.object({ vaultId: z.string(), localPath: z.string(), clean: z.boolean() })).default([]),
@@ -1779,6 +1796,8 @@ export const HelloSchema = msg('hello', {
       startedAt: z.iso.datetime(),
     }),
   ),
+  /** DevOps shift starts held for a local yes; the server keeps them open across a reconnect. Absent from older runners. */
+  heldShifts: z.array(z.uuid()).max(200).optional(),
   /** Chats (CEO owner and order turns among them) the runner is running right now: the server fails the turns it holds as running but are not listed. Absent from older runners. */
   activeChats: z.array(z.string()).optional(),
   outboxPending: z.number().int().nonnegative(),
@@ -1936,6 +1955,8 @@ export const RunnerUpdateReportSchema = msg('runner.update', {
 });
 export const ReposReportSchema = msg('repos.report', {
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
 });
 export const ShiftAcceptedSchema = msg('shift.accepted', { shiftId: z.uuid() });

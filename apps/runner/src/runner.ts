@@ -15,6 +15,7 @@ import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
@@ -246,7 +247,7 @@ import { readReleaseFacts } from './git/release-facts.ts';
 import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
-import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
@@ -588,6 +589,8 @@ export class Runner {
   private readonly adapters: Map<string, RuntimeAdapter>;
   private readonly external: ExternalAdapters;
   private repos: RepoReport[] = [];
+  /** Clones where git fails, as last scanned: reported to the server beside (never inside) `repos`. */
+  private brokenRepos: BrokenRepoReport[] = [];
   /** Every clone under the repoRoots (with or without a remote) minus the folders that are never offered. */
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
@@ -1867,8 +1870,7 @@ export class Runner {
           void this.reportIntegrations(false);
           // a reviewer token was set or removed: tell the server whether each repository has one
           this.client.send('repos.report', {
-            repos: this.reposWithReviewerToken(),
-            repoCatalog: this.repoCatalog(),
+            ...this.reposPayload(),
           });
           if (this.whatsapp.reload()) this.announceRelay();
         }
@@ -2366,10 +2368,10 @@ export class Runner {
         this.lastRuntimes = JSON.stringify(r);
         return r;
       }),
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
       vaults: await this.vaults.report(),
       activeShifts: this.supervisor.activeShifts(),
+      heldShifts: this.approvals.heldShiftIds(),
       activeChats: this.chat.activeIds(),
       // "Runner's own value" on the Workstations page: config.json as it is now, not the limit in force
       maxConcurrentShifts: this.freshConfig().maxConcurrentShifts,
@@ -2476,8 +2478,7 @@ export class Runner {
   private async rescan(): Promise<void> {
     await this.scan();
     this.client.send('repos.report', {
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
     await this.reportRuntimes();
@@ -2864,6 +2865,19 @@ export class Runner {
     return r.ok ? { ok: true, sha: r.sha, branch: r.branch } : { ok: false, error: r.error };
   }
 
+  /** The repository fields of `hello` and `repos.report`. */
+  private reposPayload(): {
+    repos: RepoReport[];
+    repoCatalog: ReturnType<Runner['repoCatalog']>;
+    brokenRepos: BrokenRepoReport[];
+  } {
+    return {
+      repos: this.reposWithReviewerToken(),
+      repoCatalog: this.repoCatalog(),
+      brokenRepos: this.brokenRepos,
+    };
+  }
+
   /** The repositories as reported to the server, each with whether a reviewer token is held (never the token). */
   private reposWithReviewerToken(): RepoReport[] {
     return this.repos.map((r) => ({
@@ -2885,6 +2899,12 @@ export class Runner {
       return !g;
     });
     this.repos = withRemote(all);
+    const broken = brokenRepos(all);
+    const before = new Set(this.brokenRepos.map((b) => `${b.localPath}\n${b.error}`));
+    for (const b of broken)
+      if (!before.has(`${b.localPath}\n${b.error}`))
+        this.log.warn(`the clone ${b.localPath} is broken: ${b.error}`);
+    this.brokenRepos = broken;
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }
 

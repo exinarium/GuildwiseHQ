@@ -49,6 +49,7 @@ import {
   shiftLimitSettingOf,
   shiftLimitSourceFor,
   shiftLimitSync,
+  takesSlotSql,
 } from '../runner-gateway/shift-limit.ts';
 import {
   referenceWorkstationRepoDtos,
@@ -667,7 +668,7 @@ export async function workstationDtos(
   // counted apart.
   const running = await rows(
     ctx.pool,
-    `SELECT workstation_id, count(*) FILTER (WHERE ${SLOT_KINDS_SQL()})::int AS n,
+    `SELECT workstation_id, count(*) FILTER (WHERE ${takesSlotSql()})::int AS n,
             count(*) FILTER (WHERE NOT (${SLOT_KINDS_SQL()}))::int AS other FROM shifts
       WHERE workstation_id = ANY($1::uuid[]) AND status <> 'ended' GROUP BY workstation_id`,
     [list.map((w) => w.id)],
@@ -676,7 +677,7 @@ export async function workstationDtos(
     ctx.pool,
     `SELECT s.workstation_id, s.id AS shift_id, s.kind, c.ref AS card_ref, a.name AS agent_name
        FROM shifts s LEFT JOIN cards c ON c.id = s.card_id LEFT JOIN agents a ON a.id = s.agent_id
-      WHERE s.workstation_id = ANY($1::uuid[]) AND s.status <> 'ended' AND ${SLOT_KINDS_SQL('s')}
+      WHERE s.workstation_id = ANY($1::uuid[]) AND s.status <> 'ended' AND ${takesSlotSql('s')}
       ORDER BY s.started_at NULLS LAST, s.id`,
     [list.map((w) => w.id)],
   );
