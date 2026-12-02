@@ -1423,6 +1423,7 @@ set_local_permissions() {
   [ "${OPT_WITH_YTDLP}" = 1 ] && args+=(--with-ytdlp)
   [ "${OPT_WITH_YTDLP}" = 0 ] && args+=(--no-ytdlp)
   [ -n "${OPT_WSL_DISTRO_NAME}" ] && args+=(--wsl-distro-name "${OPT_WSL_DISTRO_NAME}")
+  note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
   note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts and video transcripts. Press Enter to accept."
   if interactive; then
     runner "${args[@]}" </dev/tty || rc=$?
@@ -1451,6 +1452,50 @@ run_doctor() {
   done <<<"${out}"
   case "${out}" in
     *"FAIL  "*) return 1 ;;
+  esac
+  return 0
+}
+
+# ---- preparing your projects (one-command installer) ---------------------------------------------------------------------
+# The runner version has `guildwise-runner ready` (same rule as record_supported: the verb's own usage line counts).
+ready_supported() {
+  local h
+  h="$(runner ready --help 2>/dev/null)" || true
+  case "${h}" in *"ready"*"--wait"*) return 0 ;; esac
+  return 1
+}
+
+# Waits for the clones and development environments the server queued for this computer, prints them like the doctor
+# and sets PROJECTS_STATE: ready, none, missing, preparing, or unknown (a runner without `ready`).
+PROJECTS_STATE=unknown
+PROJECT_PROBLEMS=()
+wait_for_projects() {
+  local out rc=0 line status rest name
+  PROJECT_PROBLEMS=()
+  if ! ready_supported; then
+    PROJECTS_STATE=unknown
+    note "This runner version cannot check the projects; the Workstations page shows how they are prepared."
+    return 0
+  fi
+  note "Waiting for your projects to be cloned and prepared (up to 15 minutes; it carries on by itself after that)."
+  out="$(runner ready --wait 900 2>&1)" || rc=$?
+  printf '%s\n' "${out}" | sed 's/^/    /'
+  while IFS= read -r line; do
+    case "${line}" in
+      "ok    "*) status=ok; rest="${line#ok    }" ;;
+      "wait  "*) status=warn; rest="${line#wait  }" ;;
+      "held  "*) status=fail; rest="${line#held  }"; PROJECT_PROBLEMS+=("${rest}") ;;
+      "FAIL  "*) status=fail; rest="${line#FAIL  }"; PROJECT_PROBLEMS+=("${rest}") ;;
+      *) continue ;;
+    esac
+    name="${rest%%:*}"
+    report "doctor:${name}" "${status}" "${rest#*: }"
+  done <<<"${out}"
+  case "${rc}" in
+    0) case "${out}" in *"projects: none"*) PROJECTS_STATE=none ;; *) PROJECTS_STATE=ready ;; esac ;;
+    4) PROJECTS_STATE=preparing ;;
+    *) PROJECTS_STATE=missing
+       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("guildwise-runner ready ended with exit ${rc}: ${out:-no output}") ;;
   esac
   return 0
 }
@@ -1504,6 +1549,22 @@ open_approvals_page() {
 
 summary() {
   say ""
+  # the projects' own state (Linux "Preparing your projects"): Ready only when the doctor and every project are ok
+  if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = missing ]; then
+    printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    local m; for m in "${PROJECT_PROBLEMS[@]}"; do say "    - ${m}"; done
+    say "  Fix each as its line says. This computer carries on by itself once they are fixed; you do not need to run the installer again."
+    [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
+    help_footer
+    report "summary" "done" "failed: still missing: ${PROJECT_PROBLEMS[*]}"
+    return
+  fi
+  if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
+    printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    say "  It carries on by itself; follow it on ${SERVER_URL}/workstations (Development environment). You do not need to run the installer again."
+    report "summary" "done" "failed: still preparing"
+    return
+  fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ]; then
     printf '%s%s is ready.%s\n' "${C_GREEN}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
     if [ "${SERVICE_MODE}" = background ]; then

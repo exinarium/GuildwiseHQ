@@ -180,3 +180,54 @@ describe('the toolchain is prepared before build work', () => {
     await r.waitFor('shift.start', (s) => s.brief.card.id === card.id, 5000, from);
   });
 });
+
+describe('A12.4: a check that ran under old access is asked again', () => {
+  const setAllowInstall = (on: boolean) =>
+    q(
+      `UPDATE workstations SET devops_access = jsonb_set(COALESCE(devops_access, '{}'::jsonb), '{allowInstall}', to_jsonb($2::boolean)) WHERE id=$1`,
+      [w.workstationId, on],
+    );
+  const notReady = {
+    state: 'needs_access',
+    stacks: [],
+    tools: [{ stack: 'node', tool: 'pnpm', status: 'needs_access', detail: 'not found' }],
+    summary: 'Needs access: pnpm (not found)',
+    logTail: [],
+  };
+  const startCheck = async () => {
+    await freshState();
+    await q('DELETE FROM project_environments');
+    await setAllowInstall(false);
+    const from = r.received.length;
+    await q('DELETE FROM workstation_repos WHERE workstation_id=$1', [w.workstationId]);
+    await reportRepos('git@github.com:acme/toy.git');
+    return nextCommand('env.ensure', from);
+  };
+
+  it('the switch changed while it was preparing: a not-ready result queues one more env.ensure with the new access', async () => {
+    const env = await startCheck();
+    expect((env.payload as any).access.allowInstall).toBe(false);
+    await setAllowInstall(true);
+    const before = r.received.length;
+    answer(env.commandId, notReady);
+    await settle();
+    const again = await nextCommand('env.ensure', before);
+    expect((again.payload as any).access.allowInstall).toBe(true);
+    const reasons = await q(
+      `SELECT payload->>'reason' AS reason FROM events WHERE type='EnvironmentPrepareRequested' AND payload->>'projectId'=$1 ORDER BY seq`,
+      [w.projectId],
+    );
+    expect(reasons.at(-1)?.reason).toBe('access_changed');
+  });
+
+  it('the same access: a not-ready result queues nothing more', async () => {
+    const env = await startCheck();
+    const before = r.received.length;
+    answer(env.commandId, notReady);
+    await settle();
+    await r.barrier();
+    expect(
+      r.received.slice(before).filter((m: any) => m.type === 'command' && m.command === 'env.ensure'),
+    ).toEqual([]);
+  });
+});
