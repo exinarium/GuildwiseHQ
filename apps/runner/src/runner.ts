@@ -3526,7 +3526,10 @@ export class Runner {
    * start); a higher attempt is a retry: it forgets the cancel, an earlier refusal and every remembered yes of the
    * request, so a retry never runs on an older yes.
    */
-  private refuseCancelledStart(msg: Extract<ServerToRunner, { type: 'shift.start' }>, requestId: string): boolean {
+  private refuseCancelledStart(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    requestId: string,
+  ): boolean {
     const attempt = msg.devops?.attempt ?? 1;
     const cancelled = this.cancelledRequests.get(requestId);
     if (cancelled && attempt <= cancelled.attempt) {
@@ -3564,7 +3567,9 @@ export class Runner {
     const shiftId = this.supervisor.devopsShiftOfRequest(p.requestId) ?? p.shiftId;
     const stopped = !!shiftId && this.supervisor.hasShift(shiftId);
     if (shiftId) {
-      this.log.info(`DevOps request ${p.requestId.slice(0, 8)} cancelled by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`);
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)} cancelled by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`,
+      );
       void this.supervisor.handleStop(shiftId, 'manager');
     }
     return { dropped, stopped };

@@ -12,7 +12,6 @@ import type { FastifyInstance } from 'fastify';
 import { requireOrg, requireUser } from '../auth/guards.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { resetAgent } from '../commands/agents.ts';
-import { cancelDevOpsRequest, retryDevOpsRequest } from '../commands/devops-cancel.ts';
 import {
   createDevOpsRequest,
   getDevOpsRequest,
@@ -20,6 +19,7 @@ import {
   patchDevOpsAccess,
   resolveDevOpsApproval,
 } from '../commands/devops.ts';
+import { cancelDevOpsRequest, retryDevOpsRequest } from '../commands/devops-cancel.ts';
 import { runHygieneNow, setHygieneInterval } from '../commands/hygiene.ts';
 import { sudoKeyOf, verifyRightsNow } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';

@@ -45,7 +45,9 @@ describe('cancel a DevOps request', () => {
     expect(rec.cancelled_at).toBeTruthy();
     const cmd = await r.waitFor('command', (f) => f.command === 'devops.cancel', 5000, from);
     expect(cmd.payload).toMatchObject({ requestId: id, attempt: 1 });
-    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='system'`, [rec.thread_id]);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='system'`, [
+      rec.thread_id,
+    ]);
     expect(msgs.some((m) => String(m.body).startsWith('Cancelled by '))).toBe(true);
     // idempotent: the second cancel is a clear no-op, not an error
     const again = await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
@@ -63,8 +65,12 @@ describe('cancel a DevOps request', () => {
     const stranger = await w.t.userSession(uniqueEmail('stranger'));
     for (const path of ['cancel', 'retry'])
       expect(
-        (await w.t.req('POST', `/api/devops/requests/${id}/${path}`, { cookie: stranger.cookie, body: { source: 'card' } }))
-          .status,
+        (
+          await w.t.req('POST', `/api/devops/requests/${id}/${path}`, {
+            cookie: stranger.cookie,
+            body: { source: 'card' },
+          })
+        ).status,
       ).toBe(404);
     const member = await w.t.userSession(uniqueEmail('member'));
     await q(
@@ -73,8 +79,12 @@ describe('cancel a DevOps request', () => {
     );
     for (const path of ['cancel', 'retry'])
       expect(
-        (await w.t.req('POST', `/api/devops/requests/${id}/${path}`, { cookie: member.cookie, body: { source: 'card' } }))
-          .status,
+        (
+          await w.t.req('POST', `/api/devops/requests/${id}/${path}`, {
+            cookie: member.cookie,
+            body: { source: 'card' },
+          })
+        ).status,
       ).toBe(403);
     expect((await row(id)).status).toBe('queued');
     await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });

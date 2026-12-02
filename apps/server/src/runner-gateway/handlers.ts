@@ -179,12 +179,12 @@ import { buildBrief } from './brief.ts';
 import {
   claimPendingCommands,
   completeCommand,
+  enqueueRunnerCommand,
   failCommandFinal,
   requeueSentCommands,
 } from './commands-queue.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
-import { enqueueRunnerCommand } from './commands-queue.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
@@ -1726,9 +1726,9 @@ export class RunnerHandlers {
   private async resendCancelled(conn: RunnerConn): Promise<void> {
     const ids = (conn.heldItems ?? []).map((h) => h.requestId).filter((x): x is string => !!x);
     if (ids.length === 0) return;
-    let sent = cancelResent.get(conn);
-    if (!sent) cancelResent.set(conn, (sent = new Set()));
-    const todo = ids.filter((id) => !sent?.has(id));
+    const sent = cancelResent.get(conn) ?? new Set<string>();
+    cancelResent.set(conn, sent);
+    const todo = ids.filter((id) => !sent.has(id));
     if (todo.length === 0) return;
     const cancelled = await rows(
       this.ctx.pool,

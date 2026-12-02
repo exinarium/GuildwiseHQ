@@ -1,9 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gateCommand } from '../src/policy/gate.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../src/policy/approvals.ts';
+import { gateCommand } from '../src/policy/gate.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { PolicyStore } from '../src/policy/store.ts';
@@ -91,11 +91,15 @@ describe('cancelling a held DevOps request', () => {
 
 describe('devops.cancel command', () => {
   it('runs without a local yes (it only removes work)', () => {
-    const d = gateCommand({ ...new PolicyStore(mkdtempSync(join(tmpdir(), 'p-'))).get(), setupDone: true }, 'devops.cancel', {
-      requestId: REQ,
-      attempt: 1,
-      by: 'Pieter',
-    });
+    const d = gateCommand(
+      { ...new PolicyStore(mkdtempSync(join(tmpdir(), 'p-'))).get(), setupDone: true },
+      'devops.cancel',
+      {
+        requestId: REQ,
+        attempt: 1,
+        by: 'Pieter',
+      },
+    );
     expect(d.action).toBe('run');
   });
 });

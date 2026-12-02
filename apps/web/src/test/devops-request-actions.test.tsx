@@ -39,11 +39,17 @@ beforeEach(() => {
         url,
         body: init.body ? JSON.parse(String(init.body)) : undefined,
       });
-      const done = request({ status: 'cancelled', actions: { cancel: false, retry: true, retryBlocked: null } });
+      const done = request({
+        status: 'cancelled',
+        actions: { cancel: false, retry: true, retryBlocked: null },
+      });
       if (url.endsWith('/cancel'))
-        return new Response(JSON.stringify({ request: done, changed: true, message: 'Cancelled. The workstation drops it.' }), {
-          status: 200,
-        });
+        return new Response(
+          JSON.stringify({ request: done, changed: true, message: 'Cancelled. The workstation drops it.' }),
+          {
+            status: 200,
+          },
+        );
       return new Response('{}', { status: 200 });
     }),
   );
@@ -95,16 +101,24 @@ describe('DevOpsRequestActions', () => {
     expect(calls.some((c) => c.url.endsWith('/cancel'))).toBe(false);
     const buttons = await screen.findAllByRole('button', { name: 'Cancel request' });
     await user.click(buttons[buttons.length - 1] as HTMLElement);
-    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/cancel'))?.body).toEqual({ source: 'approvals' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.url.endsWith('/cancel'))?.body).toEqual({ source: 'approvals' }),
+    );
     expect(await screen.findByTestId(`devops-action-message-${ID(50)}`)).toBeTruthy();
   });
 
   it('retry posts the source', async () => {
     const user = userEvent.setup();
-    show(request({ status: 'cancelled', actions: { cancel: false, retry: true, retryBlocked: null } }), 'list');
+    show(
+      request({ status: 'cancelled', actions: { cancel: false, retry: true, retryBlocked: null } }),
+      'list',
+    );
     await user.click(screen.getByTestId(`devops-retry-${ID(50)}`));
     await waitFor(() =>
-      expect(calls.find((c) => c.url.endsWith('/retry'))).toMatchObject({ method: 'POST', body: { source: 'list' } }),
+      expect(calls.find((c) => c.url.endsWith('/retry'))).toMatchObject({
+        method: 'POST',
+        body: { source: 'list' },
+      }),
     );
   });
 });

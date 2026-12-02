@@ -77,8 +77,8 @@ import {
   splitDecision,
 } from './design-size.ts';
 import { raiseOrCoalesce } from './desk-coalesce.ts';
-import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
+import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import { handoffRefusalEvents, runnerHasChecksPolicy } from './handoff-checks.ts';

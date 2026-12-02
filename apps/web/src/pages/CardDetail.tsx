@@ -33,7 +33,6 @@ import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
-import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 import { BackoffBadge } from '../components/BackoffBadge.tsx';
 import {
   CompletionControl,
@@ -48,6 +47,7 @@ import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
 import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
+import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';

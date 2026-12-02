@@ -33,7 +33,11 @@ const PLACE: Record<DevOpsCancelSource, string> = {
 };
 
 /** The sentence the request thread and the card show. */
-export function cancelledSentence(by: CancelBy, source: DevOpsCancelSource, reason?: 'no_longer_needed'): string {
+export function cancelledSentence(
+  by: CancelBy,
+  source: DevOpsCancelSource,
+  reason?: 'no_longer_needed',
+): string {
   if (reason === 'no_longer_needed')
     return `Closed by ${by.name}: no longer needed. Nothing more runs for this request; Retry asks again.`;
   return `Cancelled by ${by.name} (${PLACE[source]}). Nothing more runs for this request; Retry asks again.`;
@@ -53,7 +57,10 @@ async function loadForAction(tx: Tx, user: AuthSession['user'], id: string): Pro
   if (!r) throw notFound('request not found');
   const role = await orgRoleOf(tx, user.id, r.org_id);
   if (r.ws_user_id !== user.id && !isOrgManager({ orgRole: role })) {
-    if (role) throw forbidden("only the workstation's user or an Owner or Admin can cancel or retry this DevOps request");
+    if (role)
+      throw forbidden(
+        "only the workstation's user or an Owner or Admin can cancel or retry this DevOps request",
+      );
     throw notFound('request not found');
   }
   return r;
@@ -95,15 +102,22 @@ export async function cancelDevopsRequestIn(
     const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [r.card_id]);
     if (card)
       events.push(
-        cardMessage(card, { kind: 'system' }, 'system', `DevOps request "${String(r.summary).slice(0, 120)}": ${sentence}`),
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          `DevOps request "${String(r.summary).slice(0, 120)}": ${sentence}`,
+        ),
       );
   }
   // The open shift of the request ends now (its slot is free at once); the runner's own report for it is absorbed.
   let shiftId: string | undefined;
   if (r.shift_id) {
-    const s = await one(tx, `SELECT id, org_id, agent_id, card_id, workstation_id FROM shifts WHERE id=$1 AND status <> 'ended'`, [
-      r.shift_id,
-    ]);
+    const s = await one(
+      tx,
+      `SELECT id, org_id, agent_id, card_id, workstation_id FROM shifts WHERE id=$1 AND status <> 'ended'`,
+      [r.shift_id],
+    );
     if (s) {
       shiftId = s.id as string;
       events.push({
@@ -136,7 +150,11 @@ export async function cancelDevopsRequestIn(
   ))
     deskIds.add(d.id as string);
   for (const id of deskIds) {
-    const item = await one(tx, `SELECT org_id, project_id, status FROM desk_items WHERE id=$1 AND status='open'`, [id]);
+    const item = await one(
+      tx,
+      `SELECT org_id, project_id, status FROM desk_items WHERE id=$1 AND status='open'`,
+      [id],
+    );
     if (!item) continue;
     events.push({
       streamId: streamId.desk(id),
@@ -246,11 +264,23 @@ export async function retryDevOpsRequest(
     ];
     if (r.card_id) {
       const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [r.card_id]);
-      if (card) events.push(cardMessage(card, { kind: 'system' }, 'system', `DevOps request "${String(r.summary).slice(0, 120)}": ${text}`));
+      if (card)
+        events.push(
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            `DevOps request "${String(r.summary).slice(0, 120)}": ${text}`,
+          ),
+        );
     }
     await ctx.store.append(events, { tx });
     afterCommit(tx, () => ctx.services.dispatcher.trigger());
   });
   const detail = await getDevOpsRequest(ctx, user.id, id);
-  return { request: detail.request, changed: true, message: 'Retrying: a new DevOps shift starts for this request.' };
+  return {
+    request: detail.request,
+    changed: true,
+    message: 'Retrying: a new DevOps shift starts for this request.',
+  };
 }

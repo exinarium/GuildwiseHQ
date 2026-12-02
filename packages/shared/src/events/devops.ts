@@ -67,7 +67,14 @@ export const DevOpsRequestContextSchema = z.object({
 });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 
-export const DevOpsRequestStatus = z.enum(['queued', 'running', 'needs_approval', 'done', 'failed', 'cancelled']);
+export const DevOpsRequestStatus = z.enum([
+  'queued',
+  'running',
+  'needs_approval',
+  'done',
+  'failed',
+  'cancelled',
+]);
 export type DevOpsRequestStatus = z.infer<typeof DevOpsRequestStatus>;
 
 /** A request in one of these is finished (a Retry reopens a failed or cancelled one). */

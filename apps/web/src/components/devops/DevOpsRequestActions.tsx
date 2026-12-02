@@ -1,10 +1,6 @@
 import type { CancelDevOpsRequest, DevOpsRequestDto } from '@aom/shared';
 import { useState } from 'react';
-import {
-  useCancelDevOpsRequest,
-  useDevOpsRequest,
-  useRetryDevOpsRequest,
-} from '../../api/queries/devops.ts';
+import { useCancelDevOpsRequest, useDevOpsRequest, useRetryDevOpsRequest } from '../../api/queries/devops.ts';
 import { Button, ConfirmDialog } from '../ui.tsx';
 
 type Source = CancelDevOpsRequest['source'];
