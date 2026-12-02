@@ -27,7 +27,10 @@ const snapshot = async () => ({
   ),
   days: await q('SELECT org_id, days FROM org_follow_up ORDER BY org_id'),
   follow: await q(
-    'SELECT desk_item_id, org_id, last_nudge_at, nudge_count, snoozed_until FROM desk_follow_ups ORDER BY desk_item_id',
+    'SELECT desk_item_id, org_id, last_nudge_at, nudge_count FROM desk_follow_ups ORDER BY desk_item_id',
+  ),
+  snoozes: await q(
+    'SELECT desk_item_id, user_id, org_id, until, snoozed_at FROM desk_snoozes ORDER BY desk_item_id, user_id',
   ),
   desk: await q('SELECT id, status, routed_to FROM desk_items ORDER BY id'),
 });
@@ -87,7 +90,8 @@ describe('S-B2 projections rebuild to the same state', () => {
     );
     expect(await followUpSweep(w.t.app.ctx)).toEqual({ nudged: 1, requeued: 1 });
     const before = await snapshot();
-    expect(before.follow.map((f: any) => f.desk_item_id).sort()).toEqual([person, withAgent, snoozed].sort());
+    expect(before.follow.map((f: any) => f.desk_item_id).sort()).toEqual([person, withAgent].sort());
+    expect(before.snoozes.map((f: any) => [f.desk_item_id, f.user_id])).toEqual([[snoozed, w.owner.id]]);
     await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
     expect(await snapshot()).toEqual(before);
   });

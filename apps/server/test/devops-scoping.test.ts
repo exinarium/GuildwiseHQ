@@ -149,19 +149,12 @@ describe('R18-D: `aom question --topic ...` follows the same scoping (rework B2)
       ])
     )[0]?.id as string;
 
-  it("still reaches the card organization's own engineer", async () => {
+  it('is a Desk question for the owner: it files no DevOps request by itself', async () => {
     await q(`UPDATE devops_requests SET status='done' WHERE status IN ('queued','running','needs_approval')`);
     const before = await requestsOfCard();
     const res = await askTooling('the formatter binary is missing');
     expect(res.accepted).toBe(true);
-    expect(await requestsOfCard()).toBe(before + 1);
-    const row = (
-      await q(
-        'SELECT devops_agent_id FROM devops_requests WHERE card_id=$1 ORDER BY created_at DESC LIMIT 1',
-        [cardId],
-      )
-    )[0];
-    expect(row?.devops_agent_id).toBe(ownEngineer);
+    expect(await requestsOfCard()).toBe(before);
   });
   it("never reaches another organization's engineer", async () => {
     await q(`UPDATE devops_requests SET status='done' WHERE status IN ('queued','running','needs_approval')`);

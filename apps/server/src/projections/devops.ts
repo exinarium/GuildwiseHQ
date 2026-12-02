@@ -17,8 +17,8 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind,
          requested_by_id, requested_by_name, card_id, summary, hygiene, status, created_at, updated_at, origin, context,
-         job_ref)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15)`,
+         job_ref, problem_key)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15,$16)`,
       [
         p.requestId,
         orgId,
@@ -35,6 +35,7 @@ export const devopsProjectors: Record<string, Projector> = {
         p.origin ?? null,
         p.context ? JSON.stringify(p.context) : null,
         p.jobRef ?? null,
+        p.problemKey ?? null,
       ],
     );
     if (p.hygiene)
@@ -152,6 +153,43 @@ export const devopsProjectors: Record<string, Projector> = {
       `UPDATE cards SET status='waiting', parked_request_id=$2, park_problem='conflict', updated_at=$3 WHERE id=$1`,
       [p.cardId, p.requestId, e.createdAt],
     );
+  },
+  DevOpsWorkParked: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsWorkParked'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO devops_parks (id, workstation_id, org_id, agent_id, cause, missing, command, desk_item_id, attempts,
+         next_probe_at, parked_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$10)`,
+      [
+        p.parkId,
+        p.workstationId,
+        p.orgId,
+        p.agentId,
+        p.cause,
+        p.missing,
+        p.command ?? null,
+        p.deskItemId,
+        p.nextProbeAt,
+        e.createdAt,
+      ],
+    );
+  },
+  DevOpsParkProbed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsParkProbed'>).payload;
+    await exec(tx, `UPDATE devops_parks SET attempts=$2, next_probe_at=$3 WHERE id=$1`, [
+      p.parkId,
+      p.attempt,
+      p.nextProbeAt,
+    ]);
+  },
+  DevOpsWorkResumed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsWorkResumed'>).payload;
+    await exec(tx, `UPDATE devops_parks SET resumed_at=$2, resumed_how=$3 WHERE id=$1`, [
+      p.parkId,
+      e.createdAt,
+      p.how,
+    ]);
   },
   DevOpsRequestRequeued: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRequeued'>).payload;

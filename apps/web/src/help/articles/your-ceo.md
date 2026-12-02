@@ -25,7 +25,7 @@ On the **Ledger** you can give the CEO full power on one of your own standing or
 
 ## What it may decide {#authority}
 
-The **Authority** tab sets, for each kind of action, whether the CEO decides, recommends or never does it. Matters like production deploys, manual QA and budgets stay yours unless you delegate one (you confirm each). Billing, members, security and secrets are never delegated. Below a minimum confidence it recommends instead.
+The **Authority** tab sets, for each kind of action, whether the CEO decides, recommends or never does it. Matters like production deploys, manual QA and budgets stay yours unless you delegate one (you confirm each). Billing, members, security and secrets are never delegated. Below a minimum confidence it recommends instead. Each limit shows its allowed range ("Actions per subject per day" is 1 to 200); actions you ask for in your own chat message do not count against that one, and a refusal names the limit, its value and CEO settings > Authority.
 
 ## Questions from agents and escalation {#escalation}
 

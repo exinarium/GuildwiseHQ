@@ -286,6 +286,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'vault.status': { ...env('vault.status'), vaultId: 'v1', lastPullAt: TS, lastPushAt: null, error: 'x' },
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
   'devops.install.local': { ...env('devops.install.local'), on: true },
+  'devops.state': { ...env('devops.state'), grants: [], boxes: [] },
   'approvals.held': {
     ...env('approvals.held'),
     items: [
@@ -685,4 +686,32 @@ describe('ipc', () => {
     expect(outcomeDataSchema('testEvidence').safeParse({}).success).toBe(false);
     expect(outcomeDataSchema('none').safeParse({}).success).toBe(true);
   });
+});
+
+describe('brokenRepos on hello and repos.report', () => {
+  const broken = {
+    remoteUrlNormalized: 'github.com/acme/web',
+    localPath: '/src/web',
+    error: 'failed to read .git/commondir',
+  };
+  for (const type of ['hello', 'repos.report'] as const) {
+    it(`${type} parses with and without the field`, () => {
+      const base = runnerToServer[type] as Record<string, unknown>;
+      const without = RunnerToServerSchema.parse(base) as { brokenRepos?: unknown };
+      expect(without.brokenRepos).toBeUndefined();
+      const withField = RunnerToServerSchema.parse({ ...base, brokenRepos: [broken] }) as {
+        brokenRepos?: unknown;
+      };
+      expect(withField.brokenRepos).toEqual([broken]);
+    });
+
+    it(`${type} stays valid when the field is malformed (the field is dropped)`, () => {
+      const base = runnerToServer[type] as Record<string, unknown>;
+      for (const bad of [[{ ...broken, error: 5 }], 'x', [{ ...broken, error: 'e'.repeat(301) }]]) {
+        const parsed = RunnerToServerSchema.safeParse({ ...base, brokenRepos: bad });
+        expect(parsed.success).toBe(true);
+        expect((parsed.data as { brokenRepos?: unknown }).brokenRepos).toBeUndefined();
+      }
+    });
+  }
 });

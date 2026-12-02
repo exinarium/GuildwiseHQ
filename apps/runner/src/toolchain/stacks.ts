@@ -1,6 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  chromiumBuildFor,
+  detectPlaywright,
+  playwrightBrowsersPath,
+  playwrightChromiumUserInstall,
+  playwrightVersionFor,
+} from './playwright.ts';
+import {
   androidCmdlineUserInstall,
   bunUserInstall,
   dotnetUserInstall,
@@ -294,6 +301,14 @@ const node: StackSpec = {
   },
 };
 
+/** An E2E suite (a Playwright config or `@playwright/test`): its Chromium must be there, at the lockfile's version. */
+const playwright: StackSpec = {
+  id: 'playwright',
+  name: 'Playwright (E2E)',
+  detect: detectPlaywright,
+  tools: () => ['playwright-chromium'],
+};
+
 const python: StackSpec = {
   id: 'python',
   name: 'Python',
@@ -469,6 +484,7 @@ export const STACKS: StackSpec[] = [
   dotnet,
   android,
   node,
+  playwright,
   python,
   docker,
   go,
@@ -504,7 +520,7 @@ export const ownNode = (p: Params, platform: Platform): boolean => !!p.nodeVersi
 export const nodeNpm = (p: Params, platform: Platform): string =>
   ownNode(p, platform) ? join(toolchainsRoot(), 'bin', 'npm') : 'npm';
 
-const pkg = (m: Manager, ...names: string[]): Partial<Record<Manager, Step[]>> => {
+export const pkg = (m: Manager, ...names: string[]): Partial<Record<Manager, Step[]>> => {
   switch (m) {
     case 'apt':
       return { apt: [{ cmd: 'apt-get', args: ['install', '-y', ...names] }] };
@@ -760,6 +776,25 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         userInstall: bunUserInstall,
         versionPinned: true,
         manual: () => 'Install Bun from https://bun.sh',
+      },
+      {
+        id: 'playwright-chromium',
+        name: 'Playwright Chromium',
+        // a file check in the recipe box: Playwright writes INSTALLATION_COMPLETE when its browser is whole
+        checks: (p, platform) => {
+          const v = playwrightVersionFor(p);
+          const b = v ? chromiumBuildFor(v, platform, process.arch) : null;
+          // no build for this request (unknown version, no pin, platform): the check simply finds nothing
+          const folder = b?.ok ? b.folder : 'chromium_headless_shell-none';
+          return [
+            one('/usr/bin/test', ['-f', join(playwrightBrowsersPath(), folder, 'INSTALLATION_COMPLETE')]),
+          ];
+        },
+        recipes: () => ({}),
+        userInstall: playwrightChromiumUserInstall,
+        versionPinned: true,
+        manual: () =>
+          `Guildwise installs Playwright's Chromium into ${playwrightBrowsersPath()} itself (checksum verified); nothing to install by hand`,
       },
       {
         id: 'python',

@@ -16,7 +16,9 @@ import { userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { assertNotAgentSession, checkSeal, readPolicyKey, seal } from '../policy/integrity.ts';
 import { writeFileAtomic } from '../policy/store.ts';
+import { toolDownloadsAllowed } from '../policy/trust-profile.ts';
 import type { ExecOptions, ExecResult, Executor } from '../toolchain/exec.ts';
+import { playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import { underRoot } from './folder-check.ts';
 import { type ResolverMount, resolverMount } from './resolver.ts';
 import {
@@ -159,12 +161,14 @@ export function isDevopsSubroot(p: string, toolchainsRoot: string): boolean {
  * "download tools" tick (`toolInstall`) and setup done; null otherwise. Never the whole tool folder, never a parent.
  */
 export function toolchainWriteDir(
-  policy: { toolInstall?: boolean | undefined; setupDone?: boolean | undefined },
+  policy: {
+    toolInstall?: boolean | undefined;
+    setupDone?: boolean | undefined;
+    trustProfile?: 'strict' | 'standard' | undefined;
+  },
   toolchainsRoot: string,
 ): string | null {
-  return policy.toolInstall === true && policy.setupDone === true
-    ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR)
-    : null;
+  return toolDownloadsAllowed(policy) ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR) : null;
 }
 
 /** The user-space tool folders of the user's own installs (read-only in every box; their bin folders stay pinned). */
@@ -625,7 +629,18 @@ export interface ToolBoxPlan {
   noPath?: string[];
   /** The resolver config to make reachable (default `/etc/resolv.conf`; a test hook). */
   resolvConf?: string;
+  /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`): set only when the tool folder verified and it exists. */
+  browsersPath?: string;
 }
+
+/** The shared Playwright browser cache of a tool folder, when that folder verified (is in `before`) and the cache exists. */
+const browsersOf = (
+  before: readonly string[],
+  toolchainsRoot: string,
+): { browsersPath: string } | Record<string, never> => {
+  const p = playwrightBrowsersPath(toolchainsRoot);
+  return before.includes(toolchainsRoot) && existsSync(p) ? { browsersPath: p } : {};
+};
 
 /**
  * The tool folders a box may write: the Guildwise tool folder only (tool-pin-lib). The user's own folders (`~/.nvm`,
@@ -652,6 +667,7 @@ export function recipeBoxPlan(before: readonly string[], toolchainsRoot: string,
     noPath: [devops],
     repoDirs: [],
     home,
+    ...browsersOf(before, toolchainsRoot),
   };
 }
 
@@ -659,12 +675,23 @@ export function recipeBoxPlan(before: readonly string[], toolchainsRoot: string,
  * The deps box (a project's own install steps): every verified root read-only, the clone writable, a home of that
  * repository's own. A clone inside a tool folder is refused (it would make the folder writable).
  */
-export function depsBoxPlan(before: readonly string[], repoDir: string, home: string): ToolBoxPlan {
+export function depsBoxPlan(
+  before: readonly string[],
+  repoDir: string,
+  home: string,
+  toolchainsRoot?: string,
+): ToolBoxPlan {
   const repo = resolve(repoDir);
   for (const r of before)
     if (underRoot(repo, resolve(r)) || underRoot(realOr(repo) ?? repo, realOr(r) ?? resolve(r)))
       throw new Error(`the clone ${repoDir} lies inside the tool folder ${r}: its install steps cannot run`);
-  return { writable: [], readonly: before.filter((r) => existsSync(r)), repoDirs: [repoDir], home };
+  return {
+    writable: [],
+    readonly: before.filter((r) => existsSync(r)),
+    repoDirs: [repoDir],
+    home,
+    ...(toolchainsRoot ? browsersOf(before, toolchainsRoot) : {}),
+  };
 }
 
 export const NO_DNS = 'no DNS inside the tool box';
@@ -744,6 +771,7 @@ export function toolBoxExecutor(base: Executor, plan: ToolBoxPlan, bwrap = 'bwra
       }
       const env = {
         ...(opts.env ?? {}),
+        ...(plan.browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: plan.browsersPath } : {}),
         HOME: plan.home,
         PATH: [
           ...[...plan.writable, ...(plan.readonly ?? [])]

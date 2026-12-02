@@ -274,6 +274,15 @@ export const DevopsShiftSchema = z.object({
    * ignores the CEO's wording (summary, card title, first request comment) and runs exactly the approved body.
    */
   jobRef: z.uuid().optional(),
+  /** The environment question this request comes from (its state and the owner's answer), when it has one. */
+  environmentProblem: z
+    .object({
+      question: z.string().max(4000),
+      status: z.enum(['open', 'answered']),
+      answer: z.string().max(4000).optional(),
+      answeredAt: z.string().max(100).optional(),
+    })
+    .optional(),
   /**
    * The project repositories with a clone on this workstation, with the registered remote (raw, no credentials). The
    * runner brokers `aom git fetch|push --repo` to a loopback or private origin only for these. Absent (an older

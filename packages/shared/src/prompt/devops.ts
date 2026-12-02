@@ -22,7 +22,37 @@ export const ENVIRONMENT_HELP_SECTION = `# Environment help
 Need the app started, a tool installed or the environment fixed? Run \`aom devops "<request>"\`: it asks this workstation's DevOps engineer and does not end your shift. Do not change the machine yourself.
 
 Need a project package installed, added or removed (npm, pnpm, yarn or bun)? Your shell cannot write package.json, the lockfiles or node_modules/.bin, so DevOps runs it in your worktree: \`aom devops install <npm|pnpm|yarn|bun>\` (the locked dependencies), \`aom devops install <tool> add <pkg>[@range]... [--dev]\` or \`aom devops install <tool> remove <pkg>...\`. It answers when done (package.json and the lockfile are then updated in your worktree; commit them with your change). Only registry packages; install scripts do not run unless the workstation owner allowed them for the repository.
+
+Need the SHA-256 of an upstream file to pin (a release tarball or a binary)? Builders run \`aom fetch-pinned --url <file> --sig <signature URL>\` (or \`--checksums <SHA256SUMS URL>\`). The runner downloads it outside your sandbox, checks it against the project's pinned keys and prints the verified SHA-256. Never ask the owner for a hash. Raise a Desk question only when it refuses an unknown key (name the fingerprint it prints) or a check fails.
 `;
+
+/**
+ * Before DevOps asks for anything it does not have, it checks that the problem still exists with the access it already
+ * has, and closes the request as already fixed when it does not.
+ */
+export const DEVOPS_RECHECK_RULE = `# Before you ask for more access
+
+Before you ask for anything you do not have (\`aom devops-outside\`, \`aom devops-approval\`, Docker, an install, a write outside your folders), check whether the problem still exists, using only the access you already have: re-run the failing check if you can, read the request's thread and its card, if it has one (an answer such as "fixed" from the owner counts), and look at the current state you can see.
+If it is already fixed, do not ask for anything: end the request with \`aom devops-done --summary "Already fixed: <what you checked and what it showed>" --command "<the check you ran>"\`.
+Ask for more access only when the check shows the problem is still there, and say in your reason what the check showed (or that you could not check it with your access).`;
+
+/** The environment question a request came from: its state and, once answered, the owner's answer (org text). */
+export function renderEnvironmentProblem(p: NonNullable<DevopsShift['environmentProblem']>): string {
+  const lines = [
+    '## The environment problem',
+    p.status === 'open'
+      ? 'The owner has an open question about this problem on the Desk. It is not answered yet.'
+      : `The owner answered this question${p.answeredAt ? ` (${p.answeredAt})` : ''}.`,
+    renderOrgText('Environment question', oneLineText(p.question, 1000)),
+  ];
+  if (p.answer) {
+    lines.push(renderOrgText('Answer of the owner', p.answer.slice(0, 2000)));
+    lines.push(
+      'If the answer says the problem is fixed: verify it with what you have and close the request as already fixed (`aom devops-done --summary "Already fixed: ..."`). Do not ask for access.',
+    );
+  }
+  return lines.join('\n\n');
+}
 
 /** The card a DevOps request was filed for: its fields and comments fenced as organisation text (R18-T). */
 function cardSection(card: NonNullable<DevopsShift['card']>): string {
@@ -107,6 +137,7 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
       "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run `guildwise-runner git-connect <provider>` or use the app's Connect helper.",
     ].join('\n'),
   );
+  out.push(DEVOPS_RECHECK_RULE);
   out.push('# How to report');
   out.push(
     [
@@ -420,6 +451,7 @@ export function renderDevopsPrompt(
     out.push('## Card');
     out.push(cardSection(devops.card));
   }
+  if (devops.environmentProblem) out.push(renderEnvironmentProblem(devops.environmentProblem));
   // only the server's own conflict request may move a card branch (the runner allows exactly that fast-forward)
   if (devops.mergeApprovalWaived && devops.conflictCard) {
     out.push('## Merges');

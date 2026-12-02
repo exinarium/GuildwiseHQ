@@ -21,6 +21,7 @@ import {
   removePasskey,
   workstationApprovals,
 } from '../commands/passkeys.ts';
+import { relayHeldDeny } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
 
@@ -90,6 +91,19 @@ export function passkeyRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         if (ctx.config.rateLimit) relays.hit(s.user.id);
         const r = await relayPasskeyApproval(ctx, s.user, req.params.id, req.params.itemId, req.body);
+        reply.code(202);
+        return PasskeyApprovalResponseSchema.parse(r);
+      },
+    );
+
+    // A24: refuse a held item from the Desk. There is deliberately no approve route besides the passkey relay.
+    app.post(
+      '/api/workstations/:id/approvals/:itemId/deny',
+      { schema: { params: ItemParamsSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        if (ctx.config.rateLimit) relays.hit(s.user.id);
+        const r = await relayHeldDeny(ctx, s.user, req.params.id, req.params.itemId);
         reply.code(202);
         return PasskeyApprovalResponseSchema.parse(r);
       },

@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   statSync,
 } from 'node:fs';
@@ -30,8 +31,16 @@ import {
 } from './dotnet.ts';
 import type { Executor } from './exec.ts';
 import { type DetectedManager, detectManagers, noManagerAdvice } from './managers.ts';
+import {
+  chromiumBuildFor,
+  chromiumPackages,
+  missingChromiumLibraries,
+  PLAYWRIGHT_TOOL_ID,
+  playwrightBrowsersPath,
+  playwrightVersionFor,
+} from './playwright.ts';
 import { dotnetUserInstall, rustEnv } from './sources.ts';
-import { DOCKER_BY_INSTALLER, ownNode, STACKS, TOOLS } from './stacks.ts';
+import { DOCKER_BY_INSTALLER, ownNode, pkg, STACKS, TOOLS } from './stacks.ts';
 import type { Check, DepStep, Detection, Params, Platform, Step, ToolSpec } from './types.ts';
 import {
   createUserInstaller,
@@ -138,6 +147,8 @@ export interface EnsureDeps {
    * `docker` CLI and no box. Absent: the table's `docker info` check runs through `exec`.
    */
   dockerDaemon?: () => Promise<DockerDaemonResult>;
+  /** The text of `/etc/os-release` (names the distribution for the owner's library command). Default: the file. */
+  osRelease?: () => string | null;
 }
 
 /** What the runner's own Docker daemon check found: the daemon's version and socket, or the cause of the failure. */
@@ -320,6 +331,20 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     if (!spec || need.has(toolId) || (deps.onlyTools && !deps.onlyTools.includes(toolId))) continue;
     need.set(toolId, { spec, params: {}, stack: 'extra' });
   }
+  // A tester role without an E2E suite in these repositories: the browser is wanted, but it never decides Ready (the
+  // repository has no Playwright to launch it, and agents are organisation-wide).
+  const advisoryTools = new Set<string>();
+  const pw = tables.tools[PLAYWRIGHT_TOOL_ID];
+  if (
+    p.testerRole &&
+    pw &&
+    !need.has(PLAYWRIGHT_TOOL_ID) &&
+    (!deps.onlyTools || deps.onlyTools.includes(PLAYWRIGHT_TOOL_ID))
+  ) {
+    need.set(PLAYWRIGHT_TOOL_ID, { spec: pw, params: {}, stack: 'tester' });
+    advisoryTools.add(PLAYWRIGHT_TOOL_ID);
+  }
+  const advisory = new Set<ToolReport>();
 
   // 2. Verify, then install what is missing.
   // package managers are only probed to name the owner's command for a system package
@@ -329,6 +354,16 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     const report = await ensureTool(toolId, t, p.access, manager, deps, log, done);
     done.set(toolId, report);
     reports.push(report);
+    if (advisoryTools.has(toolId) || (toolId === PLAYWRIGHT_TOOL_ID && report.status === 'skipped'))
+      advisory.add(report);
+    // Chromium's system libraries come from the OS: one report for the owner, never a failed shift
+    if (toolId === PLAYWRIGHT_TOOL_ID && (report.status === 'ok' || report.status === 'installed')) {
+      const libs = await chromiumLibraryReport(t.params, manager, deps, log);
+      if (libs) {
+        reports.push(libs);
+        advisory.add(libs);
+      }
+    }
   }
 
   // 3. D6: the project's own dependencies (pnpm/pip/dotnet restore ...), once its tools are in place.
@@ -359,19 +394,25 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     });
 
   // 4. The verdict.
-  const state: EnvironmentReport['state'] = reports.some((r) => r.status === 'needs_access')
+  const deciding = reports.filter((r) => !advisory.has(r));
+  const state: EnvironmentReport['state'] = deciding.some((r) => r.status === 'needs_access')
     ? 'needs_access'
-    : reports.some((r) => r.status === 'failed' || r.status === 'missing')
+    : deciding.some((r) => r.status === 'failed' || r.status === 'missing')
       ? 'failed'
       : 'ready';
-  const problems = reports.filter(
+  const problems = deciding.filter(
     (r) => r.status === 'needs_access' || r.status === 'failed' || r.status === 'missing',
   );
+  // advisory items never change the verdict, but the owner is told
+  const ownerNotes = [...advisory]
+    .filter((r) => r.status === 'needs_access' || r.status === 'failed')
+    .map((r) => `${r.tool}${r.detail ? ` (${r.detail})` : ''}`);
   const summary =
     state === 'ready'
-      ? stackList.length
-        ? `Ready: ${[...new Set(stackList.map((s) => s.name))].join(', ')} (${reports.map((r) => `${r.tool}${r.version ? ` ${r.version}` : ''}`).join(', ')})`
-        : 'Ready: no toolchain to prepare (no known stack found in the repositories)'
+      ? (stackList.length
+          ? `Ready: ${[...new Set(stackList.map((s) => s.name))].join(', ')} (${reports.map((r) => `${r.tool}${r.version ? ` ${r.version}` : ''}`).join(', ')})`
+          : 'Ready: no toolchain to prepare (no known stack found in the repositories)') +
+        (ownerNotes.length ? `; needs the owner: ${ownerNotes.join('; ')}`.slice(0, 600) : '')
       : `${state === 'needs_access' ? 'Needs access' : 'Not ready'}: ${problems
           .map((r) => `${r.tool}${r.detail ? ` (${r.detail})` : ''}`)
           .join('; ')}`.slice(0, 1900);
@@ -721,6 +762,12 @@ async function ensureTool(
       fix: 'Run the command shown on the Desk on this computer to see what changed, then check again.',
     };
 
+  // Playwright's Chromium on a platform with no pinned download: nothing to check or install (never a failure)
+  if (spec.id === PLAYWRIGHT_TOOL_ID) {
+    const v = playwrightVersionFor(params);
+    const b = v ? chromiumBuildFor(v, deps.platform, process.arch) : null;
+    if (b && !b.ok && b.reason === 'platform') return { ...base, status: 'skipped', detail: b.message };
+  }
   const before = await probe(spec, params, deps);
   if (before.ok) {
     log(
@@ -745,7 +792,7 @@ async function ensureTool(
   // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it. Not Guildwise's own Node.js
   // (card 21): nobody installs that by hand.
   const manual =
-    manualBase && !spec.docker && !strictNode
+    manualBase && !spec.docker && !strictNode && spec.id !== PLAYWRIGHT_TOOL_ID
       ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
           0,
           900,
@@ -865,6 +912,63 @@ async function ensureTool(
     status: 'failed',
     detail: lastErr || after.output || 'still not found after installing',
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
+  };
+}
+
+/**
+ * One report for Chromium's missing system libraries (`ldd` of the installed executable, Linux only), with the exact
+ * command for this machine. null: none missing, or it could not be checked. Guildwise installs no system package.
+ */
+async function chromiumLibraryReport(
+  params: Params,
+  detected: DetectedManager[],
+  deps: EnsureDeps,
+  log: (l: string) => void,
+): Promise<ToolReport | null> {
+  if (deps.platform !== 'linux') return null;
+  const version = playwrightVersionFor(params);
+  const b = version ? chromiumBuildFor(version, deps.platform, process.arch) : null;
+  if (!b?.ok) return null;
+  const exe = join(playwrightBrowsersPath(rootOf(deps)), b.folder, b.exe);
+  const missing = await missingChromiumLibraries(deps.exec, exe).catch(() => null);
+  if (missing === null) {
+    log('Chromium system libraries: not checked (no ldd here)');
+    return null;
+  }
+  if (!missing.length) return null;
+  log(`Chromium system libraries missing: ${missing.join(', ')}`);
+  return chromiumLibrariesReport(missing, detected, deps.osRelease ? deps.osRelease() : readOsRelease());
+}
+
+function readOsRelease(): string | null {
+  try {
+    return readFileSync('/etc/os-release', 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** The single advisory item for missing Chromium libraries: what is missing and the owner's command for this machine. */
+export function chromiumLibrariesReport(
+  missing: string[],
+  detected: DetectedManager[],
+  osRelease: string | null,
+): ToolReport {
+  const shown =
+    missing.slice(0, 12).join(', ') + (missing.length > 12 ? ` and ${missing.length - 12} more` : '');
+  const manager = detected.find((m) => ['apt', 'dnf', 'yum', 'pacman', 'zypper', 'apk'].includes(m.id));
+  const { packages } = manager ? chromiumPackages(missing, manager.id, osRelease) : { packages: [] };
+  const cmd = packages.length
+    ? ownerCommand(pkg(manager?.id === 'yum' ? 'dnf' : (manager?.id ?? 'apt'), ...packages), detected)
+    : undefined;
+  return {
+    stack: 'playwright',
+    tool: 'Chromium system libraries',
+    status: 'needs_access',
+    detail: `system libraries missing for Chromium: ${shown}`,
+    fix: cmd
+      ? `Ask the machine owner to run: ${cmd} (Guildwise does not install system packages), then check again.`
+      : `Ask the machine owner to install the missing libraries with the package manager of this machine (Guildwise does not install system packages), then check again.`,
   };
 }
 

@@ -15,6 +15,7 @@ import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
@@ -35,6 +36,8 @@ import {
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DEVOPS_PARK_FEATURE,
+  DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
   type DeployExecPayload,
   DeployExecPayloadSchema,
@@ -44,6 +47,7 @@ import {
   defaultHost,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -108,6 +112,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -115,6 +120,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
@@ -245,7 +251,7 @@ import { readReleaseFacts } from './git/release-facts.ts';
 import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
-import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
@@ -277,12 +283,13 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
-import { daemonSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import {
   beyondCeiling,
   type GateDecision,
   gateCommand,
   gateDevopsShift,
+  heldEnvEnsure,
   localEnvEnsure,
   narrowAccess,
   plainText,
@@ -296,6 +303,7 @@ import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { toolDownloadsAllowed } from './policy/trust-profile.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -323,6 +331,7 @@ import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -352,6 +361,9 @@ import {
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
+import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
+import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
+import { playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -586,6 +598,8 @@ export class Runner {
   private readonly adapters: Map<string, RuntimeAdapter>;
   private readonly external: ExternalAdapters;
   private repos: RepoReport[] = [];
+  /** Clones where git fails, as last scanned: reported to the server beside (never inside) `repos`. */
+  private brokenRepos: BrokenRepoReport[] = [];
   /** Every clone under the repoRoots (with or without a remote) minus the folders that are never offered. */
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
@@ -662,6 +676,11 @@ export class Runner {
   private readonly leftBox = new Set<string>();
   /** The local install choice last sent to the server on this connection (undefined: not yet). */
   private sentInstall: boolean | undefined;
+  /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
+  private sentDevopsState: string | undefined;
+  private readonly devopsOrgsSeen = new Set<string>();
+  private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
+  private devopsWasBlocked = new Set<string>();
   /** R18-S: policy.json and the local actions; held items and their approvals. */
   readonly authority: LocalAuthority;
   readonly approvals: Approvals;
@@ -742,7 +761,10 @@ export class Runner {
       refuse: (r, reason) => this.refuseHeld(r, reason),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
-      onTick: () => this.reportInstallChoice(),
+      onTick: () => {
+        this.reportInstallChoice();
+        this.reportDevopsState();
+      },
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
@@ -1058,6 +1080,11 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      browsersPath: () => {
+        const root = opts.toolchainsRoot ?? toolchainsRoot();
+        const p = playwrightBrowsersPath(root);
+        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+      },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
       submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
@@ -1076,6 +1103,7 @@ export class Runner {
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      fetchPinned: (msg, params, shift) => this.fetchPinned(msg, params, shift),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
@@ -1132,7 +1160,8 @@ export class Runner {
       graph: () => this.graph,
       recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
-      writeVault: (cmd) => this.vaults.write(cmd),
+      // the pinned-key list (trust/) is never written by a shift: only the owner changes it
+      writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
       http: this.serverHttp,
       rpc: (shiftId, method, params) =>
         // Answered here, not by the server: which worktrees have a running shift (repository hygiene defers those repos).
@@ -1340,6 +1369,8 @@ export class Runner {
     this.client.on('message', (m) => this.onMessage(m));
     this.client.on('welcome', (w) => {
       this.sentInstall = undefined;
+      this.sentDevopsState = undefined;
+      this.devopsOrgsSeen.clear();
       this.reportInstallChoice();
       if (this.refusedReason) {
         // R21: the refusal is reported (hello.startupRefused); nothing runs, and the process ends with exit 78
@@ -1364,6 +1395,7 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
+      this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -1865,8 +1897,7 @@ export class Runner {
           void this.reportIntegrations(false);
           // a reviewer token was set or removed: tell the server whether each repository has one
           this.client.send('repos.report', {
-            repos: this.reposWithReviewerToken(),
-            repoCatalog: this.repoCatalog(),
+            ...this.reposPayload(),
           });
           if (this.whatsapp.reload()) this.announceRelay();
         }
@@ -1911,7 +1942,9 @@ export class Runner {
     await this.pdfRepairRun?.done;
     await this.pdf.close();
     await this.ipc.stop();
-    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind
+    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
+    // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
+    // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
     this.writeStatus(false);
   }
@@ -2364,10 +2397,10 @@ export class Runner {
         this.lastRuntimes = JSON.stringify(r);
         return r;
       }),
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
       vaults: await this.vaults.report(),
       activeShifts: this.supervisor.activeShifts(),
+      heldShifts: this.approvals.heldShiftIds(),
       activeChats: this.chat.activeIds(),
       // "Runner's own value" on the Workstations page: config.json as it is now, not the limit in force
       maxConcurrentShifts: this.freshConfig().maxConcurrentShifts,
@@ -2381,14 +2414,17 @@ export class Runner {
             ? ['runs:1', 'runs:2']
             : ['runs:1', 'runs:2', 'runs:3']),
         'ceo:1',
+        DEVOPS_STATE_CAPABILITY,
         STORAGE_CAPABILITY,
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
+        HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
@@ -2473,8 +2509,7 @@ export class Runner {
   private async rescan(): Promise<void> {
     await this.scan();
     this.client.send('repos.report', {
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
     await this.reportRuntimes();
@@ -2764,7 +2799,7 @@ export class Runner {
           createHash('sha256').update(remote).digest('hex').slice(0, 16),
         );
         mkdirSync(depsHome, { recursive: true, mode: 0o700 });
-        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome, tcRoot));
       };
     }
     const accHome = accountHome();
@@ -2807,7 +2842,11 @@ export class Runner {
         dockerDaemon: async () => {
           const why = this.dockerUnavailableReason();
           if (why) return { ok: false, cause: why };
-          const socket = daemonSocket(this.authority.policy(), process.getuid?.() ?? null);
+          const policy = this.authority.policy();
+          const uid = process.getuid?.() ?? null;
+          const missing = missingDockerSocket(policy, { uid, instance: instanceOfUser(currentUser()) });
+          if (missing) return { ok: false, cause: missing };
+          const socket = daemonSocket(policy, uid);
           return socket
             ? pingDockerDaemon(socket)
             : { ok: false, cause: 'no Docker daemon was found on this computer' };
@@ -2848,6 +2887,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {
@@ -2855,6 +2895,19 @@ export class Runner {
       await this.scan().catch(() => undefined);
     }
     return r.ok ? { ok: true, sha: r.sha, branch: r.branch } : { ok: false, error: r.error };
+  }
+
+  /** The repository fields of `hello` and `repos.report`. */
+  private reposPayload(): {
+    repos: RepoReport[];
+    repoCatalog: ReturnType<Runner['repoCatalog']>;
+    brokenRepos: BrokenRepoReport[];
+  } {
+    return {
+      repos: this.reposWithReviewerToken(),
+      repoCatalog: this.repoCatalog(),
+      brokenRepos: this.brokenRepos,
+    };
   }
 
   /** The repositories as reported to the server, each with whether a reviewer token is held (never the token). */
@@ -2878,6 +2931,12 @@ export class Runner {
       return !g;
     });
     this.repos = withRemote(all);
+    const broken = brokenRepos(all);
+    const before = new Set(this.brokenRepos.map((b) => `${b.localPath}\n${b.error}`));
+    for (const b of broken)
+      if (!before.has(`${b.localPath}\n${b.error}`))
+        this.log.warn(`the clone ${b.localPath} is broken: ${b.error}`);
+    this.brokenRepos = broken;
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }
 
@@ -3156,7 +3215,11 @@ export class Runner {
         this.learnRepo(r.repoId, r.remoteUrlNormalized);
     this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
     const policy = this.authority.policy();
-    const d = gateCommand(policy, command, payload, { remoteOf: (id) => this.remoteOfRepo(id) });
+    const d = gateCommand(policy, command, payload, {
+      remoteOf: (id) => this.remoteOfRepo(id),
+      codeRoots: this.freshConfig().repoRoots,
+      folderOk: this.ceilingFolderOk,
+    });
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
       void this.ensureToolsOnly(commandId, payload);
@@ -3219,7 +3282,7 @@ export class Runner {
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = gateCommand({ ...this.authority.policy(), toolInstall: false }, 'env.ensure', payload);
+      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred);
       if (held.action !== 'hold') {
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
@@ -3295,6 +3358,7 @@ export class Runner {
     }
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
+    if (orgId && msg.kind === 'devops') this.devopsOrgsSeen.add(orgId);
     const granted = this.authority.devopsGranted(orgId, msg.agent.agentId);
     // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
     // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
@@ -3358,7 +3422,7 @@ export class Runner {
         } catch (err) {
           this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
         }
-      this.supervisor.refuseStart(msg.shiftId, route.reason);
+      this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
     switch (route.route) {
@@ -3625,7 +3689,7 @@ export class Runner {
       this.authority.devopsGranted(orgId, msg.agent.agentId),
     );
     if (d.action === 'refuse') {
-      this.supervisor.refuseStart(msg.shiftId, d.reason);
+      this.supervisor.refuseStart(msg.shiftId, d.reason, this.blockedOpts(msg, d.blocked));
       return;
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
@@ -3805,12 +3869,70 @@ export class Runner {
    * done; only a tool the request's project needs, by its signed checksum recipe (`toolsOnly`); no dependency step.
    * Without the tick it is refused with the way out (one local yes through `aom devops-outside`).
    */
+  /** `aom fetch-pinned`: one pinned upstream file, downloaded and checked here, outside the shift's sandbox. */
+  private async fetchPinned(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ): Promise<FetchBody> {
+    const str = (k: string): string | undefined =>
+      typeof params[k] === 'string' ? (params[k] as string) : undefined;
+    const limits = this.freshConfig().fetchPinned;
+    const file = { name: 'download', url: str('url') ?? '' };
+    if (!limits.enabled)
+      return {
+        ok: false,
+        status: 'refused',
+        exitCode: 5,
+        reason: '`aom fetch-pinned` is switched off on this computer (config fetchPinned.enabled)',
+        file,
+      };
+    const lower = (cfg: number, ask: unknown): number =>
+      typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? Math.min(cfg, ask) : cfg;
+    const list: PinnedLoad = msg.vault
+      ? await this.vaults
+          .exclusive(msg.vault.vaultId, async (dir) =>
+            loadPinnedKeys(dir, (msg.vault as { folder: string }).folder),
+          )
+          .catch(
+            (err): PinnedLoad => ({
+              ok: false,
+              reason: `the project vault is not available (${err instanceof Error ? err.message : String(err)})`,
+            }),
+          )
+      : { ok: false, reason: 'this project has no pinned-key list (no project vault); ask the owner' };
+    const quarantineRoot = join(this.paths.root, 'fetch-quarantine');
+    sweepQuarantine(quarantineRoot);
+    const url = str('url');
+    return fetchPinned(
+      {
+        url: url ?? '',
+        ...(str('sig') ? { sig: str('sig') as string } : {}),
+        ...(str('key') ? { key: str('key') as string } : {}),
+        ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
+        ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
+        ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('out') ? { out: str('out') as string } : {}),
+      },
+      {
+        list,
+        quarantineRoot,
+        limits: {
+          maxBytes: lower(limits.maxBytes, params.maxBytes),
+          timeoutMs: lower(limits.timeoutSec * 1000, params.timeoutMs),
+        },
+        outDirs: shift.outDirs,
+        shiftKey: msg.shiftId,
+      },
+    );
+  }
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,
   ): Promise<IpcRpcResponse> {
     const policy = this.authority.policy();
-    if (policy.toolInstall !== true || setupPending(policy))
+    if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
         error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
@@ -3916,7 +4038,80 @@ export class Runner {
     );
   }
 
+  /** A20: the refusal's structured cause, and whether this server parks on it (else the reason stays `internal`). */
+  private blockedOpts(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    blocked: { cause: string; missing: string; command: string | null } | undefined,
+  ): Parameters<ShiftSupervisor['refuseStart']>[2] {
+    if (!blocked || !msg.orgId) return {};
+    // a box refusal means the cached probe is stale: probe again on the next tick (and every 30 s while broken)
+    if (blocked.cause === 'box') this.devopsBoxProbe = undefined;
+    return {
+      devopsBlocked: {
+        cause: blocked.cause,
+        orgId: msg.orgId,
+        agentId: msg.agent.agentId,
+        missing: blocked.missing,
+        ...(blocked.command ? { command: blocked.command } : {}),
+      },
+      parkReason: this.serverFeatures.has(DEVOPS_PARK_FEATURE),
+    };
+  }
+
   /** Sends the local install choice to the server when it is set and not sent yet on this connection. */
+  /**
+   * A20: tells the server which DevOps grants and box setups this computer has, on welcome and whenever that changes, so
+   * parked DevOps work resumes within seconds of the fix. Only organisations this server named are listed (a runner paired
+   * with two servers never tells one about the other's), and the box is probed again at most every 30 s, only while broken.
+   */
+  private reportDevopsState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(DEVOPS_PARK_FEATURE)) return;
+    const named = new Set<string>(this.devopsOrgsSeen);
+    try {
+      for (const o of readSetupOffers(this.paths.root)) named.add(o.orgId);
+    } catch {
+      // no offers file yet
+    }
+    const agents = this.authority.policy().devops.agents;
+    const grants = Object.entries(agents)
+      .filter(([orgId]) => named.has(orgId))
+      .map(([orgId, agentId]) => ({ orgId, agentId }))
+      .sort((a, b) => a.orgId.localeCompare(b.orgId))
+      .slice(0, 500);
+    const now = Date.now();
+    const probe = this.devopsBoxProbe;
+    let boxes = probe?.boxes;
+    if (!boxes || (now - (probe?.at ?? 0) >= 30_000 && boxes.some((b) => b.missing !== null))) {
+      boxes = [...this.adapters.entries()]
+        .filter(([, a]) => !!a.boxMissing)
+        .map(([runtime, a]) => ({
+          runtime: runtime.slice(0, 40),
+          missing: a.boxMissing?.()?.slice(0, 300) ?? null,
+        }))
+        .slice(0, 20);
+      this.devopsBoxProbe = { at: now, boxes };
+    }
+    const state = { grants, boxes };
+    const text = JSON.stringify(state);
+    if (text === this.sentDevopsState) return;
+    this.sentDevopsState = text;
+    // one line when something that was blocked is fine again; nothing per tick
+    const okNow = new Set<string>([
+      ...grants.map((g) => `grant:${g.orgId}`),
+      ...boxes.filter((b) => b.missing === null).map((b) => `box:${b.runtime}`),
+    ]);
+    for (const k of this.devopsWasBlocked)
+      if (okNow.has(k))
+        this.log.info(
+          `DevOps ${k.startsWith('grant') ? 'grant' : 'box setup'} is present again (${k}): parked requests resume`,
+        );
+    this.devopsWasBlocked = new Set([
+      ...boxes.filter((b) => b.missing !== null).map((b) => `box:${b.runtime}`),
+      ...[...named].filter((o) => !okNow.has(`grant:${o}`)).map((o) => `grant:${o}`),
+    ]);
+    this.client.send('devops.state', state);
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;
@@ -4286,6 +4481,11 @@ export class Runner {
         done(true, {});
       } else if (command === 'approval.passkey') {
         const r = await this.approvals.onPasskeyAssertion(ApprovalPasskeyPayloadSchema.parse(payload));
+        done(r.ok, r, r.ok ? undefined : r.reason);
+      } else if (command === 'approval.deny') {
+        const r = await this.approvals.onRemoteDeny(
+          CommandPayloadSchemas['approval.deny'].parse(payload).itemId,
+        );
         done(r.ok, r, r.ok ? undefined : r.reason);
       } else if (command === 'runner.pin') {
         // Safe mode: the platform team pinned (or unpinned) this workstation's runner version.

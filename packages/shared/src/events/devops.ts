@@ -92,6 +92,8 @@ export const devopsEvents = [
        * --again <id>`, otherwise this request's own id. The runner keys its remembered yes on it instead of the wording.
        */
       jobRef: Id.optional(),
+      /** The environment problem this request is about (`env:<workstation>:<target>:<signature>`), additive. */
+      problemKey: z.string().max(500).optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */
@@ -169,6 +171,36 @@ export const devopsEvents = [
   ),
   /** The shift never started or was lost: back to the queue. */
   defineEvent('DevOpsRequestRequeued', z.object({ requestId: Id, reason: z.string() })),
+  /** A20: a DevOps shift was refused for a missing grant or box setup: the work of that (workstation, org, agent) waits. */
+  defineEvent(
+    'DevOpsWorkParked',
+    z.object({
+      parkId: Id,
+      workstationId: Id,
+      orgId: Id,
+      agentId: Id,
+      cause: z.string(),
+      missing: z.string(),
+      command: z.string().optional(),
+      deskItemId: Id,
+      nextProbeAt: z.iso.datetime(),
+      shiftId: Id,
+    }),
+  ),
+  /** A20: the backed-off probe of a park was dispatched; the next one is scheduled. */
+  defineEvent(
+    'DevOpsParkProbed',
+    z.object({ parkId: Id, shiftId: Id, attempt: z.number().int(), nextProbeAt: z.iso.datetime() }),
+  ),
+  /** A20: the missing grant or box setup is back: the parked requests are offered again. */
+  defineEvent(
+    'DevOpsWorkResumed',
+    z.object({
+      parkId: Id,
+      how: z.enum(['runner_state', 'shift_accepted', 'cause_changed']),
+      resumed: z.number().int(),
+    }),
+  ),
   defineEvent(
     'DevOpsRequestCompleted',
     z.object({ requestId: Id, status: z.enum(['done', 'failed']), summary: z.string() }),

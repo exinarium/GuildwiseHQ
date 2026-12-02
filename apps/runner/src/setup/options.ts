@@ -26,6 +26,7 @@ export interface RawSetupFlags {
   dockerFound?: string;
   dockerSocket?: string;
   acceptSharedDaemon?: boolean;
+  acceptDockerChange?: boolean;
   deploy?: string;
   deployPinCommit?: boolean;
   allowUnsignedFrom?: string[];
@@ -86,6 +87,8 @@ export interface SetupOptions {
   dockerSocket?: string;
   /** Typed acceptance of a shared rootless daemon (owner 2026-11-21). */
   acceptSharedDaemon: boolean;
+  /** A re-run: accepts changing the Docker mode to rootless or none (otherwise the typed `change-docker`). */
+  acceptDockerChange?: boolean;
   deploy?: 'ask' | 'off';
   deployPinCommit?: boolean;
   allowUnsignedFrom?: string[];
@@ -212,6 +215,7 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
     ] as const),
     dockerSocket: raw.dockerSocket ?? e('DOCKER_SOCKET'),
     acceptSharedDaemon: raw.acceptSharedDaemon === true || truthy(e('ACCEPT_SHARED_DAEMON')),
+    acceptDockerChange: raw.acceptDockerChange === true || truthy(e('ACCEPT_DOCKER_CHANGE')),
     deploy: oneOf('deploy', raw.deploy ?? e('DEPLOY'), ['ask', 'off'] as const),
     deployPinCommit: raw.deployPinCommit === true || truthy(e('DEPLOY_PIN_COMMIT')) ? true : undefined,
     allowUnsignedFrom: unsignedRaw.length > 0 ? [...new Set(unsignedRaw.map(exactOrigin))] : undefined,

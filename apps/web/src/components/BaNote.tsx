@@ -1,4 +1,12 @@
-import { type DeskItemDto, type FloorDigest, formatMoney, SIGNAL_LABEL } from '@aom/shared';
+import {
+  type DeskItemDto,
+  type FloorDigest,
+  formatMoney,
+  highRiskApprovalOffText,
+  highRiskWithoutApprovalText,
+  holdAgeText,
+  SIGNAL_LABEL,
+} from '@aom/shared';
 import { Link } from 'react-router';
 import { ceoChatPath } from '../lib/openCeoChat.ts';
 import { Badge } from './ui.tsx';
@@ -99,6 +107,37 @@ export function FloorReport({ digest }: { digest: FloorDigest }) {
           </li>
         ))}
         {(digest.highRiskMergesMore ?? 0) > 0 && <li>and {digest.highRiskMergesMore} more</li>}
+      </Section>
+      <Section
+        title="Waiting for approval on a workstation (over 1 hour)"
+        count={(digest.localHolds ?? []).length}
+      >
+        {(digest.localHolds ?? []).map((h) => (
+          <li key={`${h.workstation}:${h.kind}:${h.heldAt}`}>
+            {h.kind} for {h.card ?? '-'} on {h.workstation}, waiting {holdAgeText(h.ageMinutes)}
+          </li>
+        ))}
+      </Section>
+      {(digest.highRiskApprovalOff ?? []).map((w) => (
+        <p
+          key={w.projectKey}
+          role="note"
+          data-testid="report-high-risk-approval-off"
+          className="rounded-control border border-warning-fill/40 bg-warning-soft p-2 text-sm text-warning-soft-fg"
+        >
+          {highRiskApprovalOffText(w)}
+        </p>
+      ))}
+      <Section
+        title="High-risk changes merged without owner approval"
+        count={(digest.highRiskWithoutApproval ?? []).length}
+      >
+        {(digest.highRiskWithoutApproval ?? []).map((m) => (
+          <li key={m.ref}>{highRiskWithoutApprovalText(m)}</li>
+        ))}
+        {(digest.highRiskWithoutApprovalMore ?? 0) > 0 && (
+          <li>and {digest.highRiskWithoutApprovalMore} more</li>
+        )}
       </Section>
       <Section title="Repeated approvals" count={approvals.length}>
         {approvals.map((s) => (

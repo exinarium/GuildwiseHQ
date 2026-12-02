@@ -254,6 +254,19 @@ export function useSetOwnerApproval(id: string) {
   });
 }
 
+/** Owner approval for high-risk cards (owner only; turning it off asks the owner to confirm it's them). */
+export function useSetHighRiskApproval(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (required: boolean) => put(`/projects/${id}/high-risk-approval`, { required }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+      qc.invalidateQueries({ queryKey: ['card'] });
+    },
+  });
+}
+
 /** code v7: stop every card after the design for the owner's approval (default off). */
 export function useSetDesignGate(id: string) {
   const qc = useQueryClient();

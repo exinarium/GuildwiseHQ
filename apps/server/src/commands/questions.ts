@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DESK_SUBKIND,
   type DeskOption,
   formatLedgerMatches,
   type LedgerMatch,
@@ -14,6 +15,7 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { dedupMatches } from '../queries/ledger.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
+import { environmentQuestion } from './env-questions.ts';
 import {
   DUPLICATE_SIMILARITY,
   findOpenDuplicate,
@@ -110,9 +112,16 @@ export async function raiseQuestion(
   }
   const repeated = await repeatGuard(ctx, tx, card, agent, report);
   if (repeated) return repeated;
+  // The builder test-gap path keeps its DevOps request; any other environment question is one Desk question per problem.
   const viaDevops = await devopsTopicQuestion(ctx, tx, shift, card, agent, report);
   if (viaDevops) return viaDevops;
-  const options: DeskOption[] = report.options.map((label, i) => ({ id: optionId(i), label }));
+  const env = await environmentQuestion(ctx, tx, shift, card, agent, report);
+  if (env && 'result' in env) return env.result;
+  const envPlan = env?.plan;
+  const options: DeskOption[] = [
+    ...report.options.map((label, i) => ({ id: optionId(i), label })),
+    ...(envPlan?.options ?? []),
+  ];
   const deskItemId = randomUUID();
   const affected = report.blocking ? await affectedCards(tx, card) : [card.id];
   // Part B: with BA routing on, a non-blocking question starts at the BA, which answers it, merges it or passes it on.
@@ -129,15 +138,21 @@ export async function raiseQuestion(
     from: 'raise',
     tried: [],
     topic: report.topic ?? null,
+    ...(envPlan ? { environment: true } : {}),
     ...(viaBa ? { via: 'ba' as const } : {}),
   });
   const scope = projectScope(card.org_id, card.project_id);
   // The same question is already open (whatever step it would start at): attach to it instead of a second item.
-  const duplicate = await findOpenDuplicate(tx, {
-    orgId: card.org_id,
-    projectId: card.project_id,
-    text: report.text,
-  });
+  const duplicate =
+    envPlan?.duplicate ??
+    (await findOpenDuplicate(tx, {
+      orgId: card.org_id,
+      projectId: card.project_id,
+      text: report.text,
+    }));
+  const questionText = envPlan?.recurrenceOf
+    ? `Still failing after "${envPlan.recurrenceOf.answer.replace(/\s+/g, ' ').slice(0, 200)}": ${report.text}`
+    : report.text;
   const raised: AppendInput = {
     streamId: streamId.desk(deskItemId),
     event: {
@@ -149,7 +164,7 @@ export async function raiseQuestion(
         shiftId: shift.id,
         askedBy: { kind: 'agent', agentId: agent.id, role: agent.role_key },
         doing: report.doing,
-        question: report.text,
+        question: questionText,
         options,
         ...(recommend !== undefined ? { recommendation: optionId(recommend) } : {}),
         blocking: report.blocking,
@@ -160,6 +175,23 @@ export async function raiseQuestion(
         dedupLedgerIds: matches.map((m) => m.id),
         affectedCardIds: affected,
         pinned: report.blocking,
+        ...(envPlan
+          ? {
+              subkind: DESK_SUBKIND.environmentProblem,
+              ...(envPlan.problem ? { subjectKey: envPlan.problem.key } : {}),
+              data: {
+                ...(envPlan.problem
+                  ? {
+                      problemKey: envPlan.problem.key,
+                      target: envPlan.problem.target,
+                      signature: envPlan.problem.signature,
+                    }
+                  : {}),
+                workstationId: envPlan.workstationId,
+                ...(envPlan.recurrenceOf ? { recurrenceOf: envPlan.recurrenceOf.id } : {}),
+              },
+            }
+          : {}),
       },
     },
     actor: agentActor(agent.id),

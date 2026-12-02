@@ -23,7 +23,7 @@ const DraftCardsP = z.object({
       }),
     )
     .min(1)
-    .max(10),
+    .max(10, { error: 'at most 10 cards per call: split a longer list into several draft-cards calls' }),
 });
 
 /**

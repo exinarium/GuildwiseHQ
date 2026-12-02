@@ -251,6 +251,27 @@ function designGateDto(card: Row, manage: boolean): NonNullable<CardDetailRespon
   };
 }
 
+/** A24: the workstations this card waits on for an approval (open holds), with the Desk item for their owner. */
+async function waitingOnWorkstations(ctx: Ctx, userId: string, cardId: string) {
+  const list = await rows(
+    ctx.pool,
+    `SELECT h.workstation_id, w.name, w.user_id, count(*)::int AS n,
+            (array_agg(h.desk_item_id ORDER BY h.held_at))[1] AS desk_item_id
+       FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id
+      WHERE h.card_id = $1 AND h.closed_at IS NULL AND h.expires_at > $2 AND w.status = 'active'
+      GROUP BY h.workstation_id, w.name, w.user_id ORDER BY min(h.held_at)`,
+    [cardId, ctx.clock.now()],
+  );
+  return list.map((r) => ({
+    workstationId: r.workstation_id as string,
+    workstationName: r.name as string,
+    count: r.n as number,
+    online: ctx.services.runners.isOnline(r.workstation_id),
+    deskItemId: r.user_id === userId ? ((r.desk_item_id as string | null) ?? null) : null,
+    mine: r.user_id === userId,
+  }));
+}
+
 export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): Promise<CardDetailResponse> {
   const { card, role } = await loadVisibleCard(ctx.pool, userId, idOrRef);
   const handoffs = await rows(
@@ -400,6 +421,7 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       title: b.title,
       ...(b.keep_blocked_until ? { keepBlockedUntil: b.keep_blocked_until as string } : {}),
     })),
+    waitingOnWorkstations: await waitingOnWorkstations(ctx, userId, card.id),
     publication: await publicationOfCard(ctx.pool, card.id),
     phase: await cardPhaseRef(ctx.pool, card),
     ...(await splitLinks(ctx, card)),

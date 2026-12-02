@@ -112,7 +112,9 @@ describe('there is no training period', () => {
       await act(r, shiftId, 'hire', reviewer({ name: 'Fay' }), { evidence: [`signal:${signalId}`] }),
     );
     expect(capped.status).toBe('recommended');
-    expect(capped.message).toMatch(/reviewer agents per project/);
+    expect(capped.message).toMatch(
+      /"Agents per role per project" is 2 \(\d+ used for reviewer on this project\)/,
+    );
     // room again, then the budget guard: spent a lot, tiny budget
     pol.limits.maxAgentsPerRolePerProject = 5;
     await ok(owner('PUT', '/api/ceo/policy', { policy: pol }));

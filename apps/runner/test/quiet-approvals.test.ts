@@ -418,6 +418,12 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
       if (r.route === 'refuse') {
         expect(r.reason).toMatch(/DevOps cannot work on this computer yet: bubblewrap 0\.6\.1/);
         expect(r.reason).toMatch(/guildwise-runner setup/);
+        // A20: the structured cause the server parks on
+        expect(r.blocked).toMatchObject({
+          cause: 'box',
+          missing: 'bubblewrap 0.6.1 is too old for the DevOps safety box',
+        });
+        expect(r.blocked?.command).toMatch(/ setup$/);
       }
     }
   });

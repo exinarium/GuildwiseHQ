@@ -27,6 +27,7 @@ import {
   runDockerLine,
   runDockerOffText,
   runOrder,
+  signOffFor,
   validateRunPlan,
   withDependencies,
 } from '@aom/shared';
@@ -125,6 +126,8 @@ export interface RunManagerDeps {
   portRange(): PortRange;
   /** Directories for the front of PATH (the registered toolchains). */
   pathDirs?(): string[];
+  /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`) when it exists and the tool folder verified. */
+  browsersPath?(): string | undefined;
   fetchImpl?: typeof fetch;
   timing?: Partial<RunTiming>;
   /** Test hook: where services are looked up for ports (default: real sockets). */
@@ -512,7 +515,14 @@ export class RunManager {
           this.deps.appProbe,
         ),
         undefined,
-        { why: 'test environment run', report },
+        {
+          why: 'test environment run',
+          report,
+          signOff: signOffFor(
+            rc.postAs,
+            rc.postAs?.repos.find((r) => r.repoId === rc.repoId)?.remoteUrlNormalized,
+          ),
+        },
       );
       if (report.dropped?.length)
         this.deps.log.warn(`run ${env.envId}: ${droppedNote(rc.baseBranch, report.dropped)}`);
@@ -1199,6 +1209,8 @@ export class RunManager {
       out.PATH = [...dirs, ...(out.PATH ?? '').split(delimiter)]
         .filter((x, i, a) => x && a.indexOf(x) === i)
         .join(delimiter);
+    const browsers = this.deps.browsersPath?.();
+    if (browsers) out.PLAYWRIGHT_BROWSERS_PATH = browsers;
     if (sandboxed)
       Object.assign(
         out,
@@ -1248,6 +1260,8 @@ export class RunManager {
       out.PATH = [...dirs, ...(out.PATH ?? '').split(delimiter)]
         .filter((x, i, a) => x && a.indexOf(x) === i)
         .join(delimiter);
+    const browsers = this.deps.browsersPath?.();
+    if (browsers) out.PLAYWRIGHT_BROWSERS_PATH = browsers;
     return out;
   }
 

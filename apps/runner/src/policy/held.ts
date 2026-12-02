@@ -56,7 +56,7 @@ export const HeldRecordSchema = z.object({
   note: z.string().max(300).optional(),
   state: z.enum(['held', 'approved', 'denied']).default('held'),
   decidedAt: z.iso.datetime().optional(),
-  decidedBy: z.enum(['local', 'passkey']).optional(),
+  decidedBy: z.enum(['local', 'passkey', 'web']).optional(),
   /** `approve --pin`: the CLI also wrote the pin into policy.json. */
   pinned: z.boolean().optional(),
   /** `release.sign` approved in the CLI: the signature made there (a passphrase key signs only at the keyboard). */
@@ -198,6 +198,8 @@ export const JOB_KEY_FIELDS = {
     'history',
     // p3 card 4: in the key only as a uuid (a CEO request), and then the CEO's wording is out (jobProjection)
     'jobRef',
+    // the environment question this request comes from: the owner's answer is part of the job
+    'environmentProblem',
   ],
 } as const;
 

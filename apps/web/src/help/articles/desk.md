@@ -5,13 +5,13 @@ keywords: [desk, question, approval, blocking, standing order, ledger]
 order: 8
 ---
 
-The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO** and **CEO decisions**) and a sort order (Priority, Oldest, Newest). Items are grouped as **Needs you first**, **Blocking work**, **Decisions** and **Heads-up**.
+The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are grouped as **Needs you first**, **Blocking work**, **Decisions** and **Heads-up**.
 
 ## Desk items {#desk-items}
 
 Each item shows:
 
-- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's workstation both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
+- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's workstation both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Waiting for your approval on a workstation, Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
 - **Who asked**: the agent and its role.
 - **What they are doing**: which card or project.
 - **The question**: with options and a recommendation.
@@ -52,6 +52,16 @@ Your answer is recorded in the ledger (shared with future agents), the card is u
 
 Only people who may answer see the form; on a card with the default policy only the card's owner can answer, and others see the item read only (see the decision policy on the card).
 
+## Waiting on a workstation {#workstation-holds}
+
+When one of your workstations holds something until you say yes (a DevOps task, an environment, a deploy, a recipe change), one pinned item appears on your desk: **Waiting for your approval on <workstation>**. Only you, as the workstation's owner, see it, in every organization you use. It shows what is asked, the card it is for, the workstation, how long it has waited and the exact command to approve it on that computer.
+
+- The **Workstations** link in the sidebar carries a number: how many such requests wait for you. Each workstation row shows its own count, and a card that waits shows **Waiting for approval on <workstation>** with a link to the approvals page.
+- **Deny** refuses it on the workstation (needs runner 1.10.2; on an older runner the dialog gives the command to run on that computer).
+- **Approve with passkey** appears only for the two kinds a passkey may approve (a redeploy at a new commit, a recipe change), and only when the workstation trusts one of your passkeys. Everything else is approved on that computer. **Open approvals page** is always there. The website never approves for you.
+- The item closes by itself when the request is approved or refused anywhere (here, the approvals page, the terminal, **Approvals on this computer**) or when the workstation drops it. If the workstation goes offline the item stays open and says so until it reports again.
+- You get a push notification once for each new request. Turn it off with **Workstation approvals** under your notification settings. The daily report lists requests that have waited more than an hour.
+
 ## Approve from a notification {#from-notification}
 
 A push notification for an approval has **Approve** and **Reject** buttons; one for a question with options has its first two options (the notification itself opens the Desk for the rest, and some phones show no buttons). A button opens a small page that asks you to sign in, shows the item, and waits for you to press the button: opening the link changes nothing. The link works **once**, for **15 minutes**, and only for you. There are no buttons on code approvals (you see the diff first) or on items that need more from you. Every use is on the audit log (Organization, Audit log).
@@ -60,7 +70,7 @@ A push notification for an approval has **Approve** and **Reject** buttons; one 
 
 A question, approval, escalation or digest rating that is still open after **3 days** reminds the person it is waiting for: a notification on their devices (the **Reminders for open items** category in notification settings) and a **Reminded** mark on the item. It repeats at most once per period. An item that sits with an agent is handed back to the agent once instead.
 
-Use **Snooze** on an item to hold its next reminder back for a day up to two weeks. An Owner or Admin changes the period, or turns reminders off with 0, under **Settings > General > Reminders for open items**.
+Use **Snooze** on an item to hide it from your desk, and hold its reminders back, for a day up to two weeks. It comes back by itself when the time is up. Only you stop seeing it: others who can see the item still do. Find your snoozed items under **Snoozed**, where each one shows when it comes back and has **Unsnooze**. An item also comes back at once when it is escalated, asked again, merged with a question that blocks more work, reopened, or starts blocking its card. A size exception cannot be snoozed. An Owner or Admin changes the period, or turns reminders off with 0, under **Settings > General > Reminders for open items**.
 
 A pull request that waits for you (it timed out twice within its size budget, it waits for you to start a review by hand, or it needs your approval to spend past the daily review limit) reminds you once when you have not acted for **2 working days**. Working days are Monday to Friday in your own time zone (set in your profile; UTC if none). Public holidays are not skipped, and a wait that starts on a Saturday or Sunday counts from Monday morning. You get a notification and a reminder on your Desk. Nothing else changes: the pull request stays **not reviewed** until you act, and acting on it removes the reminder.
 

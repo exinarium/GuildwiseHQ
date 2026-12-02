@@ -63,3 +63,38 @@ export const YTDLP = {
     },
   },
 } as const;
+
+/**
+ * Playwright's Chrome Headless Shell (the browser a headless Playwright launch uses; Chrome for Testing builds served by
+ * cdn.playwright.dev). Neither Playwright nor Chrome for Testing publishes a checksum, so the sha256 of each file is pinned
+ * here, read at pin time: download the file from cdn.playwright.dev AND from
+ * storage.googleapis.com/chrome-for-testing-public, and pin it only when the two digests agree.
+ *
+ * `versions`: Playwright `x.y` (or an exact `x.y.z` override) -> browser revision, from that release's
+ * `playwright-core/browsers.json` (`chromium-headless-shell`). `builds`: revision -> the download per platform
+ * (`<platform>-<arch>`). A platform with no file entry is reported as "not managed" and nothing is downloaded for it.
+ * Every entry must carry a verified 64-hex sha256; never add one with a placeholder digest.
+ *
+ * No platform is pinned yet: the digests for 158.0.8127.18 have not been fetched. To pin one, add an entry such as
+ * `'linux-x64': { path: 'linux64/chrome-headless-shell-linux64.zip', dir: 'chrome-headless-shell-linux64', sha256 }`
+ * (`linux-arm64` -> `linux-arm64/chrome-headless-shell-linux-arm64.zip`, `darwin-x64` -> `mac-x64/...-mac-x64.zip`,
+ * `darwin-arm64` -> `mac-arm64/...-mac-arm64.zip`, each with the matching `dir`).
+ */
+export const PLAYWRIGHT_CHROMIUM: {
+  versions: Record<string, string>;
+  builds: Record<
+    string,
+    {
+      browserVersion: string;
+      files: Record<string, { path: string; dir: string; sha256: string }>;
+    }
+  >;
+} = {
+  versions: { '1.65': '1254' },
+  builds: {
+    '1254': {
+      browserVersion: '158.0.8127.18',
+      files: {},
+    },
+  },
+};
