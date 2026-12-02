@@ -84,9 +84,24 @@ export function writeFolderRemove(p: Policy, orgId: string, path: string): Polic
   return { ...p, devops: { ...p.devops, writeFolders } };
 }
 
-/** A12: the trust profile, set only on this computer (the approvals page). */
+/**
+ * A12: the trust profile, set only on this computer (setup, the approvals page). Narrowing to strict also drops the
+ * per-repository dependency installs, so a later widening does not silently bring them back.
+ */
 export function trustProfile(p: Policy, v: 'strict' | 'standard'): Policy {
-  return { ...p, trustProfile: v };
+  if (v === 'standard') return { ...p, trustProfile: v };
+  const { dependencyInstallRepos: _dropped, ...rest } = p;
+  return { ...rest, trustProfile: v };
+}
+
+/**
+ * A12.4: the repositories (normalized remotes) whose dependency installs run without asking under Standard. `null` or
+ * an empty list deletes the field.
+ */
+export function dependencyInstallRepos(p: Policy, ids: readonly string[] | null): Policy {
+  const { dependencyInstallRepos: _old, ...rest } = p;
+  if (!ids || ids.length === 0) return rest;
+  return { ...rest, dependencyInstallRepos: Object.fromEntries([...new Set(ids)].sort().map((id) => [id, true as const])) };
 }
 
 /** quiet-approvals [D3]: checksum-checked tool downloads without asking (local only, never the website's switch). */

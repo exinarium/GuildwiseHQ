@@ -2733,7 +2733,12 @@ export class Runner {
   /** `env.ensure`: detect the stacks of the project's repositories, verify and install their tools. */
   private async ensureEnv(
     payload: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] } = {},
+    opts: {
+      toolsOnly?: boolean;
+      onlyTools?: readonly string[];
+      extraTools?: readonly string[];
+      depsAllowed?: (remoteUrlNormalized: string) => boolean;
+    } = {},
   ) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
@@ -2746,7 +2751,12 @@ export class Runner {
 
   private async ensureEnvLocked(
     p: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] },
+    opts: {
+      toolsOnly?: boolean;
+      onlyTools?: readonly string[];
+      extraTools?: readonly string[];
+      depsAllowed?: (remoteUrlNormalized: string) => boolean;
+    },
   ) {
     const g = this.guard();
     const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
@@ -2834,6 +2844,7 @@ export class Runner {
         ...(opts.toolsOnly ? { toolsOnly: true } : {}),
         ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
         ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        ...(opts.depsAllowed ? { depsAllowed: opts.depsAllowed } : {}),
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),
         logFile: join(this.paths.envLogs, `${p.projectId}.log`),
@@ -3230,7 +3241,7 @@ export class Runner {
     });
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
-      void this.ensureToolsOnly(commandId, payload);
+      void this.ensureToolsOnly(commandId, payload, d.depsRepos ?? []);
       return;
     }
     if (d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind))) {
@@ -3275,7 +3286,12 @@ export class Runner {
    * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
    * local yes (listing those), exactly as without the tick.
    */
-  private async ensureToolsOnly(commandId: string, payload: Record<string, unknown>): Promise<void> {
+  private async ensureToolsOnly(
+    commandId: string,
+    payload: Record<string, unknown>,
+    /** A12.4: the repositories whose dependency installs run without asking (Standard, accepted at setup). */
+    depsRepos: readonly string[] = [],
+  ): Promise<void> {
     let p: EnvEnsurePayload;
     try {
       p = CommandPayloadSchemas['env.ensure'].parse(payload);
@@ -3284,13 +3300,16 @@ export class Runner {
       return;
     }
     try {
-      const report = await this.ensureEnv(p, { toolsOnly: true });
+      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+        toolsOnly: true,
+        ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
+      });
       if (!report.deferred?.length) {
         const { deferred: _d, ...result } = report;
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred);
+      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred, (item) => deferredDeps?.[item]);
       if (held.action !== 'hold') {
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
