@@ -96,7 +96,7 @@ describe('snoozed Desk items', () => {
     const theirs = await desk(m);
     expect(ids(theirs).sort()).toEqual([a, b].sort());
     expect(theirs.counts).toMatchObject({ open: 2, blocking: 1 });
-    expect(theirs.counts.snoozed).toBe(0);
+    expect(theirs.counts.snoozed).toBeUndefined();
     // the push badge agrees with the list
     expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(badgeBefore - 1);
     expect(await badgeCountFor(w.t.app.ctx, m.id)).toBe(2);
@@ -111,7 +111,7 @@ describe('snoozed Desk items', () => {
     try {
       const back = await desk(w.owner);
       expect(ids(back)).toEqual([id]);
-      expect(back.counts).toMatchObject({ open: 1, snoozed: 0 });
+      expect(back.counts).toMatchObject({ open: 1 });
       expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(1);
     } finally {
       w.t.clock.setOffset(0);
@@ -138,7 +138,7 @@ describe('snoozed Desk items', () => {
     expect(await ok<any>(unsnooze(id))).toEqual({ unsnoozed: true });
     expect(ids(await desk(w.owner))).toEqual([id]);
     expect((await desk(w.owner, '?snoozed=true')).items).toEqual([]);
-    expect((await desk(w.owner)).counts.snoozed).toBe(0);
+    expect((await desk(w.owner)).counts.snoozed).toBeUndefined();
     expect(await ok<any>(unsnooze(id))).toEqual({ unsnoozed: false });
     expect(Number((await q(`SELECT count(*) AS n FROM events WHERE type='DeskItemUnsnoozed'`))[0]!.n)).toBe(
       1,
@@ -225,7 +225,7 @@ describe('snoozed Desk items', () => {
         await wake(id);
         expect(ids(await desk(w.owner))).toContain(id);
         expect((await desk(w.owner, '?snoozed=true')).items).toEqual([]);
-        expect((await desk(w.owner)).counts.snoozed).toBe(0);
+        expect((await desk(w.owner)).counts.snoozed).toBeUndefined();
         expect((await q('SELECT 1 FROM desk_snoozes WHERE desk_item_id=$1', [id])).length).toBe(0);
       });
   });

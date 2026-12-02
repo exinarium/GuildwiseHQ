@@ -327,7 +327,7 @@ export const DeskListResponseSchema = z.object({
     urgent: z.number().int(),
     /** CEO decisions waiting for the owner's review: informational, not part of `open`. */
     ceoDecisions: z.number().int().optional(),
-    /** Open items you have snoozed: hidden from the list and from the counts above until they come back. */
+    /** Open items you have snoozed (left out when none): hidden from the list and from the counts above until they come back. */
     snoozed: z.number().int().optional(),
   }),
 });

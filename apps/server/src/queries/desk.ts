@@ -500,7 +500,7 @@ export async function listDesk(
       ...(decisions > 0 ? { ceoDecisions: decisions } : {}),
       blocking: openItems.filter((i) => i.blocking).length,
       urgent: openItems.filter((i) => i.urgent).length,
-      ...(snoozedCount === undefined ? {} : { snoozed: snoozedCount }),
+      ...(snoozedCount ? { snoozed: snoozedCount } : {}),
     },
   };
 }
