@@ -12,6 +12,7 @@ import {
   SnoozeRequestSchema,
   StarterDraftResponseSchema,
   StarterGalleryResponseSchema,
+  UnsnoozeResponseSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ import {
   starterPersonaDraft,
 } from '../commands/agent-draft.ts';
 import { getMentionPolicy, listMentionable, setMentionPolicy } from '../commands/agent-mentions.ts';
-import { followUpDays, setFollowUpDays, snoozeDeskItem } from '../commands/follow-up.ts';
+import { followUpDays, setFollowUpDays, snoozeDeskItem, unsnoozeDeskItem } from '../commands/follow-up.ts';
 import type { Ctx } from '../context.ts';
 import { notFound } from '../errors.ts';
 import { getAgentDto } from '../queries/agents.ts';
@@ -148,6 +149,14 @@ export function agentUxRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         return snoozeDeskItem(ctx, s.user, req.params.id, req.body.days);
+      },
+    );
+    app.post(
+      '/api/desk/:id/unsnooze',
+      { schema: { params: IdParamsSchema, response: { 200: UnsnoozeResponseSchema } } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return unsnoozeDeskItem(ctx, s.user, req.params.id);
       },
     );
   };

@@ -110,6 +110,14 @@ export function useSetFollowUpDays() {
   });
 }
 
+export function useUnsnoozeDeskItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => post<{ unsnoozed: boolean }>(`/desk/${id}/unsnooze`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['desk'] }),
+  });
+}
+
 export function useSnoozeDeskItem() {
   const qc = useQueryClient();
   return useMutation({
