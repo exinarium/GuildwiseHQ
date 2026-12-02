@@ -3,6 +3,7 @@ import {
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   HEARTBEAT_SEC,
+  HELD_DENY_CAPABILITY,
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
@@ -16,7 +17,6 @@ import {
   type RunnerToServer,
   type RunnerToServerOf,
   type ServerToRunner,
-  HELD_DENY_CAPABILITY,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
 } from '@aom/shared';
@@ -76,7 +76,6 @@ import { applyPersonaReadResult } from '../commands/pack-hire.ts';
 import { applyPackCredentialResult } from '../commands/pack-holders.ts';
 import { applyPacksReport, applyProjectCapabilitiesReport, queuePacksSync } from '../commands/packs.ts';
 import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
-import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
@@ -130,6 +129,7 @@ import {
   markVaultStatus,
   queueVaultConfigure,
 } from '../commands/vaults.ts';
+import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import {
   type BrokenCloneHit,
   syncBrokenCloneNotices,

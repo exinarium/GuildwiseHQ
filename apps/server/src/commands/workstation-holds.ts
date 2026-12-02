@@ -16,8 +16,8 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { heldItemsOf } from '../runner-gateway/held-items.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';
-import { agentOrgs, heldDenyCommand } from './workstation-notices.ts';
 import { orgScope, SYSTEM_ACTOR } from './common.ts';
+import { agentOrgs, heldDenyCommand } from './workstation-notices.ts';
 
 /*
  * A24: what a workstation holds until a local yes, kept as one row per hold on the server (the runner's list lives in
@@ -136,9 +136,11 @@ export async function syncWorkstationHolds(
   ws: { id: string; userId: string },
   items: HeldItem[],
 ): Promise<string[]> {
-  const w = await one<{ name: string }>(ctx.pool, `SELECT name FROM workstations WHERE id=$1 AND status='active'`, [
-    ws.id,
-  ]);
+  const w = await one<{ name: string }>(
+    ctx.pool,
+    `SELECT name FROM workstations WHERE id=$1 AND status='active'`,
+    [ws.id],
+  );
   if (!w) return [];
   const now = ctx.clock.now();
   const created: string[] = [];
@@ -159,7 +161,8 @@ export async function syncWorkstationHolds(
       const row = byHold.get(item.id);
       const command = item.command && localCommandOk(item.command) ? item.command : null;
       if (row) {
-        const changed = (item.shiftId ?? null) !== row.shift_id || (item.commandId ?? null) !== row.command_id;
+        const changed =
+          (item.shiftId ?? null) !== row.shift_id || (item.commandId ?? null) !== row.command_id;
         const subject = changed ? await holdSubject(tx, ws.id, item) : null;
         await exec(
           tx,
@@ -408,7 +411,10 @@ export async function relayHeldDeny(
   if (!w || w.user_id !== user.id) throw notFound('workstation not found');
   const held = heldItemsOf(ctx.services.runners, workstationId);
   if (!held.online)
-    throw conflict('workstation_offline', 'This workstation is offline. Refuse it when its runner is connected.');
+    throw conflict(
+      'workstation_offline',
+      'This workstation is offline. Refuse it when its runner is connected.',
+    );
   const item = held.items.find((i) => i.id === holdId);
   if (!item) throw notFound('This item is no longer held by the workstation.', 'held_item_not_found');
   const conn = ctx.services.runners.get(workstationId);

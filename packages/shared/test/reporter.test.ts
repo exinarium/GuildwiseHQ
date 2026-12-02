@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   type FloorDigest,
   FloorDigestSchema,
-  holdAgeText,
   floorDigestIsEmpty,
   floorReportDue,
+  holdAgeText,
   isReporterTaskKind,
   isValidTimeZone,
   localParts,
@@ -185,8 +185,20 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
     const d = {
       ...base,
       localHolds: [
-        { workstation: 'Studio', kind: 'devops.task', card: 'TOY-4', heldAt: '2026-10-27T09:00:00Z', ageMinutes: 185 },
-        { workstation: 'Studio', kind: 'env.ensure', card: null, heldAt: '2026-10-27T11:00:00Z', ageMinutes: 65 },
+        {
+          workstation: 'Studio',
+          kind: 'devops.task',
+          card: 'TOY-4',
+          heldAt: '2026-10-27T09:00:00Z',
+          ageMinutes: 185,
+        },
+        {
+          workstation: 'Studio',
+          kind: 'env.ensure',
+          card: null,
+          heldAt: '2026-10-27T11:00:00Z',
+          ageMinutes: 65,
+        },
       ],
     };
     const text = renderFloorReportFallback(d);

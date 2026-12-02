@@ -112,7 +112,10 @@ export async function answerDeskItem(
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
     if (item.subkind === DESK_SUBKIND.workstationHold)
-      throw conflict('decided_on_workstation', 'This request is decided on the workstation, not answered here.');
+      throw conflict(
+        'decided_on_workstation',
+        'This request is decided on the workstation, not answered here.',
+      );
     if (item.status !== 'open') throw conflict('already_answered', `this item is already ${item.status}`);
     if (item.kind !== 'question' && item.kind !== 'escalation')
       throw badRequest('wrong_kind', 'approvals and alerts are resolved, not answered');

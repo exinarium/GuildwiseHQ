@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expireWorkstationHolds, syncWorkstationHolds } from '../src/commands/workstation-holds.ts';
-import { closeAdminPool, q } from './helpers/db.ts';
 import { uniqueEmail } from './helpers/app.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 const send = vi.hoisted(() => vi.fn());
@@ -82,7 +82,9 @@ describe('the Desk item of a hold', () => {
     await syncWorkstationHolds(ctx(), ws(), [item('hold000002')]);
     const first = (await deskItems())[0];
     await syncWorkstationHolds(ctx(), ws(), [item('hold000002')]);
-    await syncWorkstationHolds(ctx(), ws(), [item('hold000002', { summary: 'Install the toolchain and docker' })]);
+    await syncWorkstationHolds(ctx(), ws(), [
+      item('hold000002', { summary: 'Install the toolchain and docker' }),
+    ]);
     expect(await openRows()).toHaveLength(1);
     expect((await openRows())[0].summary).toBe('Install the toolchain and docker');
     const items = await deskItems();
@@ -130,7 +132,13 @@ describe('the Desk item of a hold', () => {
     expect(desk.counts.workstationHolds).toBe(1);
     const again = await w.connectRunner();
     again.send('approvals.held', { items: [item('hold000006')] });
-    await until(async () => (await q(`SELECT 1 FROM workstation_holds WHERE last_seen_at > now() - interval '5 seconds'`)).length > 0, 3000, 'seen');
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM workstation_holds WHERE last_seen_at > now() - interval '5 seconds'`))
+          .length > 0,
+      3000,
+      'seen',
+    );
     expect(await deskItems()).toHaveLength(1);
     expect((await deskItems())[0].id).toBe(itemId);
     again.close();
@@ -209,9 +217,15 @@ describe('the daily report', () => {
     const { buildFloorDigest } = await import('../src/ceo/digest.ts');
     await syncWorkstationHolds(ctx(), ws(), [item('holdold001'), item('holdnew001'), item('holdgone01')]);
     const now = ctx().clock.now();
-    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdold001'`, [new Date(now.getTime() - 61 * 60_000)]);
-    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdnew001'`, [new Date(now.getTime() - 59 * 60_000)]);
-    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdgone01'`, [new Date(now.getTime() - 120 * 60_000)]);
+    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdold001'`, [
+      new Date(now.getTime() - 61 * 60_000),
+    ]);
+    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdnew001'`, [
+      new Date(now.getTime() - 59 * 60_000),
+    ]);
+    await q(`UPDATE workstation_holds SET held_at=$1 WHERE hold_id='holdgone01'`, [
+      new Date(now.getTime() - 120 * 60_000),
+    ]);
     await syncWorkstationHolds(ctx(), ws(), [item('holdold001'), item('holdnew001')]); // holdgone01 was decided
     const d = await buildFloorDigest(ctx().pool, w.owner.id, now, '2026-10-27');
     expect(d.localHolds).toHaveLength(1);
@@ -239,7 +253,11 @@ describe('refusing and approving from the web', () => {
     expect((await w.t.req('POST', url('nothing0001'), { cookie: w.owner.cookie })).status).toBe(409);
     const old = await w.connectRunner();
     old.send('approvals.held', { items: [item('hold000014')] });
-    await until(async () => (ctx().services.runners.get(w.workstationId)?.heldItems?.length ?? 0) === 1, 3000, 'reported');
+    await until(
+      async () => (ctx().services.runners.get(w.workstationId)?.heldItems?.length ?? 0) === 1,
+      3000,
+      'reported',
+    );
     expect((await w.t.req('POST', url('nothing0001'), { cookie: w.owner.cookie })).status).toBe(404);
     const refused = await w.t.req('POST', url('hold000014'), { cookie: w.owner.cookie });
     expect(refused.status).toBe(409);
@@ -249,16 +267,20 @@ describe('refusing and approving from the web', () => {
 
     const runner = await w.connectRunner({ capabilities: ['approvals.deny'] });
     runner.send('approvals.held', { items: [item('hold000014')] });
-    await until(async () => (ctx().services.runners.get(w.workstationId)?.heldItems?.length ?? 0) === 1, 3000, 'reported');
+    await until(
+      async () => (ctx().services.runners.get(w.workstationId)?.heldItems?.length ?? 0) === 1,
+      3000,
+      'reported',
+    );
     await ctx().services.runners.get(w.workstationId)?.heldSync;
     const before = await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='approval.deny'`);
     const r = await w.t.req('POST', url('hold000014'), { cookie: w.owner.cookie });
     expect(r.status).toBe(202);
     const cmds = await q(`SELECT type FROM runner_commands WHERE id=$1`, [r.body.commandId]);
     expect(cmds[0].type).toBe('approval.deny');
-    expect(Number((await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='approval.deny'`))[0].n)).toBe(
-      Number(before[0].n) + 1,
-    );
+    expect(
+      Number((await q(`SELECT count(*)::int AS n FROM runner_commands WHERE type='approval.deny'`))[0].n),
+    ).toBe(Number(before[0].n) + 1);
     expect((await openRows())[0].deny_requested_at).not.toBeNull();
     // the runner's next report no longer holds it: the item closes
     runner.send('approvals.held', { items: [] });
@@ -279,7 +301,9 @@ describe('refusing and approving from the web', () => {
 describe('expiry', () => {
   it('the reaper closes a hold whose 24 hours ran out, with its Desk item', async () => {
     await syncWorkstationHolds(ctx(), ws(), [item('hold000016')]);
-    await q(`UPDATE workstation_holds SET expires_at = now() - interval '1 minute' WHERE hold_id='hold000016'`);
+    await q(
+      `UPDATE workstation_holds SET expires_at = now() - interval '1 minute' WHERE hold_id='hold000016'`,
+    );
     expect(await expireWorkstationHolds(ctx())).toBe(1);
     expect(await openRows()).toHaveLength(0);
     expect(await deskItems()).toHaveLength(0);

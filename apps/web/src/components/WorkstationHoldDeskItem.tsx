@@ -122,31 +122,31 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
         </Link>
       </div>
       <ConfirmDialog
-          open={confirming}
-          onOpenChange={setConfirming}
-          title="Refuse this request?"
-          description={
-            hold.canRelayDeny
-              ? `${hold.workstationName} will refuse it. This cannot be undone.`
-              : `${hold.workstationName} cannot be told from here right now. On that computer run the command below to refuse it.`
-          }
-          confirmLabel={hold.canRelayDeny ? 'Deny' : 'Close'}
-          pending={deny.isPending}
-          onConfirm={() => {
-            setConfirming(false);
-            if (hold.canRelayDeny) deny.mutate(hold.holdId);
-          }}
-        >
-          {!hold.canRelayDeny && (
-            <LocalCommand
-              command={hold.denyCommand}
-              kind="held"
-              heldId={hold.holdId}
-              sentence="Refuse it on that computer:"
-              testId="hold-deny-command"
-            />
-          )}
-        </ConfirmDialog>
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Refuse this request?"
+        description={
+          hold.canRelayDeny
+            ? `${hold.workstationName} will refuse it. This cannot be undone.`
+            : `${hold.workstationName} cannot be told from here right now. On that computer run the command below to refuse it.`
+        }
+        confirmLabel={hold.canRelayDeny ? 'Deny' : 'Close'}
+        pending={deny.isPending}
+        onConfirm={() => {
+          setConfirming(false);
+          if (hold.canRelayDeny) deny.mutate(hold.holdId);
+        }}
+      >
+        {!hold.canRelayDeny && (
+          <LocalCommand
+            command={hold.denyCommand}
+            kind="held"
+            heldId={hold.holdId}
+            sentence="Refuse it on that computer:"
+            testId="hold-deny-command"
+          />
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

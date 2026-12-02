@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { WaitingOnWorkstationSchema } from './workstation-holds.ts';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -26,6 +25,7 @@ import { CardQaSchema } from './qa.ts';
 import { PublicationDtoSchema } from './research.ts';
 import { ShiftDtoSchema } from './shifts.ts';
 import { CardTestingSchema } from './testing.ts';
+import { WaitingOnWorkstationSchema } from './workstation-holds.ts';
 
 /** lean team facts of a card (see `CardDto.lean`). */
 export const LeanCardDtoSchema = z.object({

@@ -364,7 +364,10 @@ describe('a refusal relayed from the web (A24)', () => {
     await t.approvals.tick();
     expect(t.executed).toEqual([a.id]);
     const b = hold(t, 'b');
-    t.held.put({ ...(t.held.get(b.id) as NonNullable<ReturnType<typeof t.held.get>>), pairing: '/data/other' });
+    t.held.put({
+      ...(t.held.get(b.id) as NonNullable<ReturnType<typeof t.held.get>>),
+      pairing: '/data/other',
+    });
     expect(await t.approvals.onRemoteDeny(b.id)).toMatchObject({ ok: false });
     expect(t.held.get(b.id)?.state).toBe('held');
   });

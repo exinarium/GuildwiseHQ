@@ -80,7 +80,8 @@ describe('the held notice on the Desk', () => {
     expect(local.find((i) => String(i.data?.command).includes('approve'))).toBeUndefined();
     expect(setup?.data?.denyCommand).toBeUndefined();
     await until(
-      async () => (await q(`SELECT 1 FROM desk_items WHERE subkind='workstation_hold' AND status='open'`)).length === 1,
+      async () =>
+        (await q(`SELECT 1 FROM desk_items WHERE subkind='workstation_hold' AND status='open'`)).length === 1,
       3000,
       'the hold item',
     );

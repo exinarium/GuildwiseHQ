@@ -6,8 +6,8 @@ import { Server } from 'lucide-react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidebarBody } from '../components/shell/Sidebar.tsx';
-import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { ToastProvider } from '../components/ui.tsx';
+import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 
 /*
  * A24: the Desk item of a hold on a workstation. It shows what is asked, for which card, on which workstation and since
@@ -99,7 +99,9 @@ describe('the hold Desk item', () => {
     expect(screen.getByTestId('hold-workstation').getAttribute('href')).toBe(`/workstations?open=${WS}`);
     expect(screen.getByTestId('hold-age').textContent).toBe('waiting 3 h');
     expect(screen.getByTestId('hold-approve-command-text').textContent).toBe(`${CLI} approve abcdef1234`);
-    expect(screen.getByTestId('hold-open-approvals').getAttribute('href')).toBe(`/workstations/${WS}/approvals`);
+    expect(screen.getByTestId('hold-open-approvals').getAttribute('href')).toBe(
+      `/workstations/${WS}/approvals`,
+    );
   });
 
   it('offers no Approve for a kind a passkey may not approve, only Deny and the approvals page', () => {

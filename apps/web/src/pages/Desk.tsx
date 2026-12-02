@@ -26,7 +26,6 @@ import { useOverrideBudget } from '../api/queries/costs.ts';
 import { useAnswerDeskItem, useDesk, useDismissDeskItem, useResolveDeskItem } from '../api/queries/desk.ts';
 import { useResolveDevOpsApproval } from '../api/queries/devops.ts';
 import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
-import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
 import { PermissionDeskItem } from '../components/ceo/CeoChatExtras.tsx';
@@ -74,6 +73,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
+import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
   answerText,

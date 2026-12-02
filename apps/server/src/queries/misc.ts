@@ -32,6 +32,7 @@ import { mcpServerCandidates } from '../commands/mcp-servers.ts';
 import { loadPrReviewStatus } from '../commands/pr-only.ts';
 import { sizeStatusDtoOf } from '../commands/pr-size-status.ts';
 import { UPDATE_CHECK_MIN_INTERVAL_MS, UPDATE_CHECK_TIMEOUT_MS } from '../commands/update-check.ts';
+import { heldCountsFor } from '../commands/workstation-holds.ts';
 import { RUNNER_NOT_STARTED } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { budgetDto, canEditBudget, monthSpendByProject, orgCostCtx, seesAmounts } from '../costs/index.ts';
@@ -55,7 +56,6 @@ import {
   type StoredWorkstationRepo,
   workstationRepoCandidates,
 } from '../runner-gateway/workstation-repos.ts';
-import { heldCountsFor } from '../commands/workstation-holds.ts';
 import { latestRecordedReplay } from './pr-replays.ts';
 import { usageLimitsFor } from './usage-limit.ts';
 

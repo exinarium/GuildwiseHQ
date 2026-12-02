@@ -1,6 +1,6 @@
 import {
-  maskText,
   DESK_SUBKIND,
+  maskText,
   PLATFORM_DESK_SUBKIND,
   type PushAction,
   type PushCategory,
