@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -12,11 +12,12 @@ import { runHygiene } from '../src/devops/hygiene.ts';
 import { devopsGuardFor } from '../src/devops/requests.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
 import { ConflictRecords, setConflictRecords } from '../src/git/conflict-record.ts';
+import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
 import { recordTip } from '../src/git/pushable-tips.ts';
 import { RebaseConflictError, rebaseOntoBase } from '../src/git/rebase.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
+import { addAlternates, cleanupTmp, forgeBlob, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 import { ScriptedAdapter } from './scripted-adapter.ts';
 import { makeDevopsStart } from './vault-fixtures.ts';
 
@@ -698,5 +699,60 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       },
     });
     expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+  }, 120_000);
+});
+
+describe('D1 part 3: the conflict fast-forward reads only the private repository', () => {
+  const target: ConflictTarget = { kind: 'card', repoPath: '', branch: CARD, ref: 'TOY-1' };
+  const apply = async (
+    setup: Awaited<ReturnType<typeof cardConflict>>,
+    before: Awaited<ReturnType<typeof conflictRefSnapshot>>,
+  ) =>
+    applyConflictResolution({
+      target: { ...target, repoPath: setup.repo.clone },
+      before,
+      records,
+      ledger: setup.ledger,
+    });
+
+  it('a forged blob of the resolution under its id never moves the card branch onto forged content', async () => {
+    const root = mkdtempSync(join(tmp(), 'mroot-'));
+    setMergeRepoRoot(root);
+    const c = await cardConflict();
+    const before = await conflictRefSnapshot(c.repo.clone);
+    const { tip } = devopsResolves(c.repo, CARD, 'conflict/TOY-1-a1');
+    forgeBlob(c.repo.clone, rev(c.repo.clone, `${tip}:README.md`), '# INJECTED-BY-A-WRITER\n');
+    const r = await apply(c, before);
+    // the runner either refuses (the objects did not hash) or moves to the real commit; origin gets nothing either way
+    if (r.moved) expect(rev(c.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    else expect(rev(c.repo.clone, `refs/heads/${CARD}`)).toBe(c.head);
+    expect(() => sh(c.repo.origin, 'git', ['grep', '-q', 'INJECTED-BY-A-WRITER', 'main'])).toThrow();
+  }, 120_000);
+
+  it('objects/info/alternates in the shared clone have no effect and the private repository has none', async () => {
+    const root = mkdtempSync(join(tmp(), 'mroot-'));
+    setMergeRepoRoot(root);
+    const c = await cardConflict();
+    const before = await conflictRefSnapshot(c.repo.clone);
+    const { tip } = devopsResolves(c.repo, CARD, 'conflict/TOY-1-a1');
+    addAlternates(c.repo.clone, tmp('alt-'));
+    const r = await apply(c, before);
+    expect(r.moved, r.note).toBe(true);
+    expect(rev(c.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    for (const d of readdirSync(root).filter((n) => n.endsWith('.git')))
+      expect(existsSync(join(root, d, 'objects', 'info', 'alternates'))).toBe(false);
+  }, 120_000);
+
+  it('the card branch is moved only by compare-and-swap: a branch that moved after the snapshot is not overwritten', async () => {
+    const root = mkdtempSync(join(tmp(), 'mroot-'));
+    setMergeRepoRoot(root);
+    const c = await cardConflict();
+    const before = await conflictRefSnapshot(c.repo.clone);
+    devopsResolves(c.repo, CARD, 'conflict/TOY-1-a1');
+    // someone moves the card branch after the snapshot (not an ancestor of the resolution)
+    sh(c.repo.clone, 'git', ['update-ref', `refs/heads/${CARD}`, 'origin/main']);
+    const r = await apply(c, before);
+    expect(r.moved).toBe(false);
+    expect(rev(c.repo.clone, `refs/heads/${CARD}`)).toBe(rev(c.repo.clone, 'origin/main'));
   }, 120_000);
 });

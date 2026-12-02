@@ -169,6 +169,11 @@ export const devopsEvents = [
       note: z.string().optional(),
     }),
   ),
+  /**
+   * A12.3: requests blocked by the same switch (and folder) share one Desk item. When the item's primary request is
+   * answered, the item is handed over: this request now waits on the new item.
+   */
+  defineEvent('DevOpsApprovalItemMoved', z.object({ requestId: Id, deskItemId: Id })),
   /** The shift never started or was lost: back to the queue. */
   defineEvent('DevOpsRequestRequeued', z.object({ requestId: Id, reason: z.string() })),
   /** A20: a DevOps shift was refused for a missing grant or box setup: the work of that (workstation, org, agent) waits. */

@@ -283,17 +283,31 @@ export function narrowAccess(
   };
 }
 
+/** A12.3: one thing a server switch asks beyond the local ceiling: Docker, or one folder. */
+export type BeyondCeilingItem = { kind: 'docker' } | { kind: 'folder'; path: string };
+
+/** quiet-approvals phase B: what a server switch asks beyond the local ceiling, as items (one local step each). */
+export function beyondCeilingItems(
+  policy: Policy,
+  access: DevOpsAccess,
+  folderOk: (path: string, roots: readonly string[]) => boolean = () => false,
+): BeyondCeilingItem[] {
+  const out: BeyondCeilingItem[] = [];
+  if (access.allowDocker && !policy.ceiling.docker) out.push({ kind: 'docker' });
+  const n = narrowAccess(policy, access, folderOk);
+  for (const p of access.allowedPaths) if (!n.allowedPaths.includes(p)) out.push({ kind: 'folder', path: p });
+  return out;
+}
+
 /** quiet-approvals phase B: what a server switch asks beyond the local ceiling ("needs a change on your computer"). */
 export function beyondCeiling(
   policy: Policy,
   access: DevOpsAccess,
   folderOk: (path: string, roots: readonly string[]) => boolean = () => false,
 ): string[] {
-  const out: string[] = [];
-  if (access.allowDocker && !policy.ceiling.docker) out.push('Docker');
-  const n = narrowAccess(policy, access, folderOk);
-  for (const p of access.allowedPaths) if (!n.allowedPaths.includes(p)) out.push(`the folder ${p}`);
-  return out;
+  return beyondCeilingItems(policy, access, folderOk).map((b) =>
+    b.kind === 'docker' ? 'Docker' : `the folder ${b.path}`,
+  );
 }
 
 /** The `env.ensure` payload as the runner runs it: access narrowed to the local grants (never sudo). */

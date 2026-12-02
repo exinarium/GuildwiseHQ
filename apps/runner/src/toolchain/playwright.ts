@@ -208,6 +208,31 @@ export function chromiumBuildFor(version: string, platform: Platform, arch: stri
 export const chromiumInstalled = (browsersPath: string, revision: string): boolean =>
   existsSync(join(browsersPath, `chromium_headless_shell-${revision}`, MARKER));
 
+export type RunnerChromiumStatus =
+  | { supported: false; reason: string }
+  | { supported: true; version: string; revision: string; installed: boolean; browsersPath: string };
+
+/**
+ * The runner's own Playwright Chromium on this machine (setup's offer): is a checksum-pinned build known for this
+ * platform, and is that revision already complete in the shared cache?
+ */
+export function runnerChromiumStatus(
+  o: { root?: string; platform?: Platform; arch?: string; version?: string | null } = {},
+): RunnerChromiumStatus {
+  const version = o.version === undefined ? runnerPlaywrightVersion() : o.version;
+  if (!version) return { supported: false, reason: "the runner's playwright-core version is unknown" };
+  const b = chromiumBuildFor(version, o.platform ?? (process.platform as Platform), o.arch ?? process.arch);
+  if (!b.ok) return { supported: false, reason: b.message };
+  const browsersPath = playwrightBrowsersPath(o.root);
+  return {
+    supported: true,
+    version,
+    revision: b.revision,
+    installed: chromiumInstalled(browsersPath, b.revision),
+    browsersPath,
+  };
+}
+
 /** The `playwright-chromium` tool's user-space install: one verified zip into the revision folder of the shared cache. */
 export const playwrightChromiumUserInstall: UserInstallResolver = async (ctx) => {
   const version = playwrightVersionFor(ctx.params);

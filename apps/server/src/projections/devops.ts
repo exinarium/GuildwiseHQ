@@ -113,6 +113,17 @@ export const devopsProjectors: Record<string, Projector> = {
       ],
     );
   },
+  // A12.3: the shared switch item was handed over; this request now waits on the new one.
+  DevOpsApprovalItemMoved: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsApprovalItemMoved'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET approval = COALESCE(approval, '{}'::jsonb) || jsonb_build_object('deskItemId', $2::text), updated_at = $3
+        WHERE id=$1`,
+      [p.requestId, p.deskItemId, e.createdAt],
+    );
+  },
   // G-Q8: one party said yes; the request keeps waiting for the other.
   DevOpsApprovalAgreed: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsApprovalAgreed'>).payload;

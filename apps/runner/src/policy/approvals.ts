@@ -50,6 +50,8 @@ export interface ApprovalsDeps {
   pairing: string;
   serverOrigin: string;
   send: (type: 'approvals.held', payload: { items: HeldItem[]; steps?: LocalStep[] }) => void;
+  /** A12.3: whether the local ceiling now covers a folder (the file system check, so injected); absent: never. */
+  ceilingCovers?: (path: string, p: Policy) => boolean;
   /** Runs an approved item (replays the command or shift start it holds). */
   execute: (r: HeldRecord) => Promise<void>;
   /** Tells the server an item will not run (denied, expired, refused). */
@@ -81,13 +83,25 @@ export interface LocalStepRecord {
   summary: string;
   command: string;
   args: string[];
+  /** What the step is about, for `satisfied` (not part of the command). */
+  match?: string[];
   shiftId?: string;
   at: number;
 }
 
 /** A step is satisfied (and dropped) once the policy holds what its command would grant. */
-function satisfied(s: LocalStepRecord, p: Policy, pendingSetup: boolean): boolean {
+function satisfied(
+  s: LocalStepRecord,
+  p: Policy,
+  pendingSetup: boolean,
+  ceilingCovers?: (path: string, p: Policy) => boolean,
+): boolean {
   switch (s.kind) {
+    // A12.3: the owner raised the ceiling: Docker is allowed, or the folder is inside the allowed roots
+    case 'devops.ceiling':
+      if (s.match?.[0] === 'docker') return p.ceiling.docker === true;
+      if (s.match?.[0] === 'folder' && s.match[1]) return ceilingCovers?.(s.match[1], p) === true;
+      return false;
     case 'devops.grant':
       return !!s.args[0] && p.devops.agents[s.args[0]] === s.args[2];
     case 'setup':
@@ -363,6 +377,7 @@ export class Approvals {
     summary: string;
     verb: string;
     args?: string[];
+    match?: string[];
     shiftId?: string;
   }): string | null {
     if (!this.deps.cli) return null;
@@ -375,6 +390,7 @@ export class Approvals {
       summary: step.summary.slice(0, 300),
       command,
       args: [...(step.args ?? [])],
+      ...(step.match ? { match: [...step.match] } : {}),
       ...(step.shiftId ? { shiftId: step.shiftId } : {}),
       at: this.now(),
     });
@@ -400,7 +416,8 @@ export class Approvals {
     const policy = this.deps.policy.get();
     const pending = setupPending(policy);
     for (const s of [...this.steps.values()])
-      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending)) this.steps.delete(s.key);
+      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending, this.deps.ceilingCovers))
+        this.steps.delete(s.key);
     return [...this.steps.values()];
   }
 

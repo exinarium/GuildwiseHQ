@@ -75,7 +75,19 @@ export interface Choices {
   depsRepoIds: string[];
   /** The runner's code folders that may go into the ceiling (filled by setup; refused folders are left out). */
   codeFolders: string[];
+  /**
+   * Item 11: download the browser end-to-end tests use (Playwright Chromium) into the runner's shared browser cache now.
+   * Opt-in (default No). Never written to the policy: setup runs the install, or the environment check does it later.
+   */
+  e2eBrowser: boolean;
+  /** This runner has a pinned (checksum-known) browser build for this platform; the line is hidden otherwise. */
+  e2eBrowserSupported: boolean;
+  /** The runner's own revision is already in the shared cache: the line shows Installed and cannot be edited. */
+  e2eBrowserInstalled: boolean;
 }
+
+/** Item 11's key on the screen (after 10b; existing items are never renumbered). */
+export const E2E_BROWSER_KEY = '11';
 
 export interface ChoicesInput {
   current: Policy;
@@ -85,6 +97,8 @@ export interface ChoicesInput {
   platform: NodeJS.Platform;
   /** A person answers at the keyboard (the macOS Docker Desktop default needs their typed acceptance). */
   interactive?: boolean;
+  /** Item 11: the runner's own E2E browser on this machine (absent: not offered). */
+  e2eBrowser?: { supported: boolean; installed: boolean };
 }
 
 const letter = (i: number): string =>
@@ -253,6 +267,8 @@ export function initialChoices(input: ChoicesInput): Choices {
     r.key = `5${letter(i)}`;
   });
   const dockerOptions = dockerOptionsFor(input.platform, opts, current);
+  const e2eBrowserSupported = input.e2eBrowser?.supported === true;
+  const e2eBrowserInstalled = e2eBrowserSupported && input.e2eBrowser?.installed === true;
   return {
     orgs,
     devopsRequests: opts.devopsRequests ?? current.devopsRequests,
@@ -271,6 +287,10 @@ export function initialChoices(input: ChoicesInput): Choices {
     standardAccepted: false,
     depsRepoIds: Object.keys(current.dependencyInstallRepos ?? {}).sort(),
     codeFolders: [],
+    // opt-in only: --yes, no keyboard and a scripted install keep No
+    e2eBrowser: e2eBrowserSupported && !e2eBrowserInstalled && opts.withPlaywrightBrowser === true,
+    e2eBrowserSupported,
+    e2eBrowserInstalled,
   };
 }
 
@@ -317,6 +337,7 @@ export function editableKeys(c: Choices): string[] {
     '9',
     '10a',
     '10b',
+    ...(c.e2eBrowserSupported && !c.e2eBrowserInstalled ? [E2E_BROWSER_KEY] : []),
   ];
 }
 
@@ -346,6 +367,13 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
   else if (key === '9' && typeof value === 'boolean') next.hygiene = value;
   else if (key === '10a' && typeof value === 'boolean') next.ceilingDocker = value;
   else if (key === '10b' && typeof value === 'boolean') next.containerEgress = value;
+  else if (
+    key === E2E_BROWSER_KEY &&
+    typeof value === 'boolean' &&
+    next.e2eBrowserSupported &&
+    !next.e2eBrowserInstalled
+  )
+    next.e2eBrowser = value;
   else throw new SetupError(`not an item on this screen: ${key}`);
   return next;
 }

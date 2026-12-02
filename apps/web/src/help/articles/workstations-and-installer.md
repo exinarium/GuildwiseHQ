@@ -28,7 +28,7 @@ First choose **where your agents should run**: **My computer** (below), **A VPS 
 4. **Run the command on that computer**: open a terminal (Windows: PowerShell), paste and press Enter. Say yes when it asks permission. Windows may ask to restart, possibly more than once; after each restart the installer carries on by itself when you sign in (or run the command again). WSL2 needs virtualization turned on in the BIOS/UEFI: see [Installer troubleshooting](/help/install-troubleshooting#windows-virtualization).
 5. **Watch this page**: it shows the installer starting, pairing ("Paired as..."), then **Health checks** one by one, and finally **Ready**. The **Installer log** shows each step. If it stops, the last line marked [x] in the terminal (shown as [fail] in the log) says what to fix.
 
-The installer asks only what it must: your password once (to install system tools), whether you want optional extras (yt-dlp for video transcripts; Docker, only if testers run containers), and how Claude should sign in. Your code lives in `~/src`; the installer asks about folders only if you turned on expert mode in Settings (or run it with `--choose-folders`). On Windows it names its start-up task "Guildwise HQ runner" and removes the older "WSL Boot" task when you run it again.
+The installer asks only what it must: your password once (to install system tools), whether you want optional extras (yt-dlp for video transcripts; the browser for end-to-end tests; Docker, only if testers run containers), and how Claude should sign in. Your code lives in `~/src`; the installer asks about folders only if you turned on expert mode in Settings (or run it with `--choose-folders`). On Windows it names its start-up task "Guildwise HQ runner" and removes the older "WSL Boot" task when you run it again.
 
 ## Claude sign-in {#claude-sign-in}
 
@@ -166,8 +166,9 @@ At the end of the installer, `guildwise-runner setup` shows **one screen** with 
 8. **DevOps may download the tools projects need** without asking (checksum-checked, runner's own folder). Yes where never chosen.
 9. **Tidy the code folders every day** as a fixed routine without asking. Yes where never chosen.
 10. **The most DevOps may get from a click on the website**: 10a Docker (Yes), 10b internet for test containers (No). Extra folders: on the Approvals page only (none).
+11. **Browser for end-to-end tests**: Playwright Chromium, about 100 MB, downloaded now into the runner's shared browser cache and checked against a pinned checksum, so the first tester shift does not wait for it (No). It shows **Installed** when it is already there. If Chromium's system libraries are missing, setup says so once with the command for the machine owner and still finishes; it installs no system packages. Later: the environment check installs it when a project needs it (Check again), or run `guildwise-runner setup --with-playwright-browser`.
 
-Lines 1 and 5 are left out when the server offers nothing. You can change all of this later on the [Approvals page of the computer](#approvals-page), except Docker, which needs a terminal. Scripted installs use `--devops-orgs`, `--devops-requests ask|auto`, `--allow-scripts`, `--with-ytdlp` or `--no-ytdlp`, `--tool-install on|off`, `--hygiene run|ask`, `--ceiling-docker on|off`, `--container-egress on|off`.
+Lines 1 and 5 are left out when the server offers nothing. Line 11 appears only where this runner version has a checksum-pinned browser for your platform. You can change all of this later on the [Approvals page of the computer](#approvals-page), except Docker, which needs a terminal. Scripted installs use `--devops-orgs`, `--devops-requests ask|auto`, `--allow-scripts`, `--with-ytdlp` or `--no-ytdlp`, `--with-playwright-browser` or `--no-playwright-browser`, `--tool-install on|off`, `--hygiene run|ask`, `--ceiling-docker on|off`, `--container-egress on|off`.
 
 The rest of what setup settles:
 
@@ -180,6 +181,12 @@ The rest of what setup settles:
 - **Deploy approvals**: the default for new deploy scripts.
 
 Steps that need root are printed as `sudo /usr/local/lib/guildwise/guildwise-admin ...`. `guildwise-admin` is owned by root, installed from the verified package, and the runner can never change it. For an offline install, download the package, verify it yourself and run the installer with `--from-file`. Otherwise the installer script comes from your server and you trust it the first time. The macOS dedicated user and the Windows distribution are not yet tested on hardware.
+
+## Browser for end-to-end tests {#e2e-browser}
+
+Setup line 11 (opt-in) pre-installs Playwright Chromium for E2E tests.
+
+The installer can download the browser end-to-end tests use (Playwright Chromium, about 100 MB) while it sets up the computer: it is line 11 on the screen of choices, No unless you choose it (or pass `--with-playwright-browser`). On yes it goes into the runner's shared browser cache, checked against a pinned checksum, the same way the development environment check installs it, so the first tester shift does not wait and a later Check again downloads nothing. If Chromium's system libraries are missing, setup shows one message with the install command for the machine owner and still finishes; Guildwise installs no system packages. With No, the environment check installs the browser when a project needs it. The line appears only where this runner version has a pinned browser for your platform.
 
 ## Approvals on the workstation {#approvals}
 

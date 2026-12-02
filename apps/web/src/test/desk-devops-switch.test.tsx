@@ -121,3 +121,25 @@ describe('gate-fixes-1 F3: Docker of a boxed request opens only by the switch', 
     expect(calls[0]?.body).toEqual({ resolution: 'approved', scope: 'always' });
   });
 });
+
+describe('A12.3: one item for several requests', () => {
+  const base = { devopsSwitch: 'allowedPaths', switchLabel: 'Writable paths', workstationName: 'Studio' };
+  it('says how many more requests wait on the same switch', () => {
+    const { rerender } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <DevopsSwitchBlock data={base} repeatCount={3} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('desk-devops-switch-more').textContent).toContain('2 more requests wait');
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <DevopsSwitchBlock data={base} repeatCount={1} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId('desk-devops-switch-more')).toBeNull();
+  });
+});
