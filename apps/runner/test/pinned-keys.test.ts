@@ -8,9 +8,11 @@ import {
   checkFetchUrl,
   covers,
   fetchAllowHosts,
+  isTrustPath,
   loadPinnedKeys,
   parsePinnedList,
   pickKeys,
+  refuseTrustWrites,
 } from '../src/toolchain/pinned-keys.ts';
 
 const MINISIGN_PUB = 'RWRZaBRymyY6wdg0yjZ6gr6g+jA1COvQFbgKrPy4kldJPDz2tbAt+awo';
@@ -150,5 +152,31 @@ describe('a shift cannot change the list through the vault', () => {
     expect(gateCommand(policy, 'vault.write', { path: 'projects/gwp/notes/trust-model.md' })).toEqual({
       action: 'run',
     });
+  });
+
+  it('isTrustPath finds a trust segment in either slash and any case, and nothing else', () => {
+    expect(isTrustPath('projects/gwp/trust/pinned-keys.json')).toBe(true);
+    expect(isTrustPath('projects\\gwp\\Trust\\pinned-keys.json')).toBe(true);
+    expect(isTrustPath('trust')).toBe(true);
+    expect(isTrustPath('projects/gwp//trust//x')).toBe(true);
+    expect(isTrustPath('projects/gwp/trusted/x')).toBe(false);
+    expect(isTrustPath('projects/gwp/notes/trust-model.md')).toBe(false);
+  });
+
+  it("the shift's vault writer refuses any write into trust/ and passes other writes on", async () => {
+    const seen: string[] = [];
+    const write = refuseTrustWrites(async (cmd: { path: string; content: string }) => {
+      seen.push(cmd.path);
+      return { written: true };
+    });
+    await expect(write({ path: 'projects/gwp/trust/pinned-keys.json', content: '{}' })).rejects.toThrow(
+      'a shift cannot write into a trust/ folder of the vault',
+    );
+    await expect(write({ path: 'projects/gwp/TRUST/new.json', content: '{}' })).rejects.toThrow(/trust\//);
+    expect(seen).toEqual([]);
+    await expect(write({ path: 'projects/gwp/research/n.md', content: 'x' })).resolves.toEqual({
+      written: true,
+    });
+    expect(seen).toEqual(['projects/gwp/research/n.md']);
   });
 });

@@ -116,6 +116,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
@@ -355,7 +356,7 @@ import {
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
-import { loadPinnedKeys, type PinnedLoad } from './toolchain/pinned-keys.ts';
+import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -1139,12 +1140,8 @@ export class Runner {
       graph: () => this.graph,
       recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
-      writeVault: (cmd) => {
-        // the pinned-key list (trust/) is never written by a shift: only the owner changes it
-        if (cmd.path.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'trust'))
-          return Promise.reject(new Error('a shift cannot write into a trust/ folder of the vault'));
-        return this.vaults.write(cmd);
-      },
+      // the pinned-key list (trust/) is never written by a shift: only the owner changes it
+      writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
       http: this.serverHttp,
       rpc: (shiftId, method, params) =>
         // Answered here, not by the server: which worktrees have a running shift (repository hygiene defers those repos).

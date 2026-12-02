@@ -13,6 +13,24 @@ import { impliedHosts } from '../box/egress-allow.ts';
 export const PINNED_KEYS_FILE = 'trust/pinned-keys.json';
 const MAX_LIST_BYTES = 256 * 1024;
 
+/** True when a vault path has a `trust` folder segment (any case, either slash): the pinned-key list lives there. */
+export function isTrustPath(path: string): boolean {
+  return path.split(/[\\/]+/).some((seg) => seg.toLowerCase() === 'trust');
+}
+
+/**
+ * Wraps a shift's vault writer so no shift can write into a `trust/` folder: the pinned-key list is changed only by the
+ * owner (a reviewed change), never by the shift that runs `aom fetch-pinned`.
+ */
+export function refuseTrustWrites<C extends { path: string }, R>(
+  write: (cmd: C) => Promise<R>,
+): (cmd: C) => Promise<R> {
+  return (cmd) =>
+    isTrustPath(cmd.path)
+      ? Promise.reject(new Error('a shift cannot write into a trust/ folder of the vault'))
+      : write(cmd);
+}
+
 export interface PinnedOptions {
   /** Test hook: a prefix and a URL may carry a port (the local test server). */
   allowPorts?: boolean;

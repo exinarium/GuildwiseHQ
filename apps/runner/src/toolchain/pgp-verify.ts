@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -172,12 +172,17 @@ export class PgpTool {
 
   /**
    * A keyring file for `gpgv` from the key file (already shown to hold exactly the pinned key): the armour taken off with
-   * `gpg --dearmor`, no import and no agent. A key file that is not armoured is used as it is.
+   * `gpg --dearmor`, no import and no agent. Only a key file shown to be binary OpenPGP (its first byte is a packet tag) is
+   * used as it is; an armoured file that does not dearmor, or anything else, is a failure.
    */
   async makeKeyring(
     work: string,
     keyFile: string,
   ): Promise<{ ok: true; keyring: string } | { ok: false; reason: string }> {
+    const form = keyFileForm(keyFile);
+    if (form === 'binary') return { ok: true, keyring: keyFile };
+    if (form !== 'armored')
+      return { ok: false, reason: 'the key file is neither an armoured nor a binary OpenPGP key' };
     const keyring = join(work, 'keyring.gpg');
     const r = await this.run(
       this.gpg,
@@ -185,7 +190,7 @@ export class PgpTool {
       work,
     );
     if (r.code === 0 && existsSync(keyring)) return { ok: true, keyring };
-    return { ok: true, keyring: keyFile };
+    return { ok: false, reason: `gpg could not take the armour off the key file: ${firstLine(r.stderr)}` };
   }
 
   /** `gpgv` of a detached signature against `keyring`; success needs GOODSIG and a VALIDSIG of the pinned primary key. */
@@ -203,6 +208,29 @@ export class PgpTool {
     );
     return judgeStatus(r.stdout, r.code, pinned, r.stderr);
   }
+}
+
+/**
+ * Whether a key file is ASCII-armoured (`-----BEGIN PGP PUBLIC KEY BLOCK-----` after optional whitespace), binary OpenPGP
+ * (the first byte has the packet-tag bit 0x80 set) or neither. Exported for tests.
+ */
+export function keyFileForm(keyFile: string): 'armored' | 'binary' | 'other' {
+  let head: Buffer;
+  try {
+    const fd = openSync(keyFile, 'r');
+    try {
+      head = Buffer.alloc(256);
+      head = head.subarray(0, readSync(fd, head, 0, head.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return 'other';
+  }
+  if (head.length === 0) return 'other';
+  if (head.toString('latin1').trimStart().startsWith('-----BEGIN PGP PUBLIC KEY BLOCK-----'))
+    return 'armored';
+  return (head[0] ?? 0) & 0x80 ? 'binary' : 'other';
 }
 
 const firstLine = (t: string): string =>
