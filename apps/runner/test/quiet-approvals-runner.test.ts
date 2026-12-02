@@ -326,7 +326,7 @@ describe('phase A: a DevOps chat turn runs inside the box', () => {
 });
 
 describe('phase B: a Desk click beyond the local ceiling', () => {
-  it('runs without it and raises one "needs a change on your computer" step', async () => {
+  it('runs without it and raises one "needs a change on your computer" step per thing (Docker, each folder)', async () => {
     const env = await withRealAuthority(async (_i, ctl) => done(ctl), {
       allowDocker: true,
       ceiling: { docker: false, mountRoots: [], containerEgress: false },
@@ -342,9 +342,11 @@ describe('phase B: a Desk click beyond the local ceiling', () => {
       .of('approvals.held')
       .flatMap((m) => m.steps ?? [])
       .filter((s) => s.kind === 'devops.ceiling');
-    expect(steps.length).toBeGreaterThan(0);
-    expect(steps[0]?.summary).toContain('Docker');
-    expect(steps[0]?.summary).toContain('the folder /srv/app');
+    // A12.3: one step for Docker and one for the folder, not one per request
+    expect([...new Set(steps.map((x) => x.summary))].sort()).toEqual([
+      'DevOps asked for Docker, above the limit set on this computer',
+      'DevOps asked for the folder /srv/app, above the limit set on this computer',
+    ]);
     // it ran in the box without Docker or the folder
     expect(env.adapter.inputs[0]?.devopsBox).toBe(true);
   }, 90_000);

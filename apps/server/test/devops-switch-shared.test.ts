@@ -1,0 +1,292 @@
+import { DESK_SUBKIND } from '@aom/shared';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { releaseSwitchItem, switchSubjectKey } from '../src/commands/devops.ts';
+import { environmentQuestionAnswered } from '../src/commands/env-questions.ts';
+import { withAppendTx } from '../src/db/tx.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import type { FakeRunner } from './helpers/fake-runner.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
+
+/**
+ * A12.3: requests blocked by the same switch (and folder) on one workstation share ONE Desk item; the switch (or Always)
+ * resumes all of them; Allow once or a rejection of the item's primary hands the item to the next request.
+ */
+let w: World;
+let r: FakeRunner;
+beforeAll(async () => {
+  w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
+  r = await w.connectRunner({ hello: false });
+  r.hello({ local: { cli: '/home/x/.local/bin/guildwise-runner' } });
+  await r.waitFor('welcome');
+});
+afterAll(async () => {
+  r.close();
+  await w.t.close();
+  await closeAdminPool();
+});
+
+const dispatcher = () => w.t.app.ctx.services.dispatcher;
+const post = <T = any>(url: string, body: unknown = {}, status = 200) =>
+  ok<T>(w.t.req('POST', url, { cookie: w.owner.cookie, body }), status);
+const statusOf = async (id: string) =>
+  (await q('SELECT status FROM devops_requests WHERE id=$1', [id]))[0]?.status as string;
+const approvalOf = async (id: string) =>
+  (await q('SELECT approval FROM devops_requests WHERE id=$1', [id]))[0]!.approval;
+const openSwitchItems = async () =>
+  q(
+    `SELECT id, repeat_count, data FROM desk_items WHERE status='open' AND subkind='devops' ORDER BY created_at`,
+  );
+const resetAccess = () =>
+  ok(
+    w.t.req('PATCH', `/api/workstations/${w.workstationId}/devops-access`, {
+      cookie: w.owner.cookie,
+      body: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+    }),
+  );
+
+beforeEach(async () => {
+  dispatcher().cooldown.clear();
+  await resetAccess();
+  // nothing from an earlier case stays in the way
+  await q(`UPDATE desk_items SET status='dismissed' WHERE status='open' AND subkind='devops'`);
+  await q(
+    `UPDATE devops_requests SET status='failed' WHERE workstation_id=$1 AND status IN ('queued','needs_approval')`,
+    [w.workstationId],
+  );
+});
+
+async function blockedRequest(summary: string, data: Record<string, unknown>) {
+  const created = await post('/api/devops/requests', { workstationId: w.workstationId, summary }, 201);
+  dispatcher().cooldown.clear();
+  const from = r.received.length;
+  await dispatcher().run();
+  const start = await r.waitFor(
+    'shift.start',
+    (f) => f.kind === 'devops' && f.devops?.requestId === created.request.id,
+    5000,
+    from,
+  );
+  r.accepted(start.shiftId);
+  r.started(start.shiftId);
+  await until(
+    async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],
+  );
+  const { reportId } = r.report(start.shiftId, {
+    kind: 'outcome',
+    outcomeId: 'devops_approval',
+    note: 'blocked',
+    data,
+  });
+  expect((await r.waitFor('shift.report.result', (f) => f.reportId === reportId)).accepted).toBe(true);
+  r.ended(start.shiftId, 'reported');
+  await until(async () => (await statusOf(created.request.id)) === 'needs_approval');
+  return created.request.id as string;
+}
+
+const pathsAsk = (folder: string, cmd: string) => ({
+  action: `write in ${folder}`,
+  reason: 'writing there is off',
+  commands: [cmd],
+  blockedBy: 'allowedPaths',
+  alwaysPath: folder,
+});
+
+describe('one Desk item per (workstation, switch, folder)', () => {
+  it('two requests for the same folder share one item with a counter; another folder or switch has its own', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const apA = await approvalOf(a);
+    const apB = await approvalOf(b);
+    expect(apB.deskItemId).toBe(apA.deskItemId);
+    let items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(Number(items[0]!.repeat_count)).toBe(2);
+    // the item keeps the primary's exact command and buttons
+    expect(items[0]!.data).toMatchObject({ requestId: a, exactCommand: 'git clone x /srv/app/a' });
+    const thread = await q(
+      `SELECT payload FROM events WHERE type='ThreadMessagePosted' AND payload::text LIKE $1`,
+      ['%one Desk item covers them all%'],
+    );
+    expect(thread).toHaveLength(1);
+
+    await blockedRequest('clone c', pathsAsk('/srv/other', 'git clone z /srv/other/c'));
+    await blockedRequest('install', {
+      action: 'install pnpm',
+      reason: 'installs are off',
+      commands: ['aom devops install pnpm'],
+      blockedBy: 'allowInstall',
+    });
+    items = await openSwitchItems();
+    expect(items).toHaveLength(3);
+  });
+
+  it('a paths request that names no folder is never shared', async () => {
+    const ask = {
+      action: 'write somewhere',
+      reason: 'off',
+      commands: ['touch /x/y'],
+      blockedBy: 'allowedPaths',
+    };
+    const a = await blockedRequest('one', ask);
+    const b = await blockedRequest('two', ask);
+    expect((await approvalOf(a)).deskItemId).not.toBe((await approvalOf(b)).deskItemId);
+    expect(await openSwitchItems()).toHaveLength(2);
+  });
+
+  it('the subject key is stable per folder and short for a very long one', () => {
+    const k = (p?: string) => switchSubjectKey('ws', 'allowedPaths', { alwaysPath: p, requestId: 'r1' });
+    expect(k('/srv/app/')).toBe(k('/srv/app'));
+    expect(k('/srv/app')).not.toBe(k('/srv/other'));
+    expect(k(undefined)).toBe('devops_switch:ws:allowedPaths:r1');
+    expect(k(`/${'a'.repeat(500)}`).length).toBeLessThan(80);
+    expect(switchSubjectKey('ws', 'allowInstall', { requestId: 'r1' })).toBe(
+      'devops_switch:ws:allowInstall:-',
+    );
+  });
+});
+
+describe('answers on a shared item', () => {
+  it('turning the switch on resumes every waiting request, closes the item once and raises nothing new', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const before = (await q(`SELECT count(*)::int AS n FROM desk_items WHERE subkind='devops'`))[0]!.n;
+    await ok(
+      w.t.req('PATCH', `/api/workstations/${w.workstationId}/devops-access`, {
+        cookie: w.owner.cookie,
+        body: { allowedPaths: ['/srv/app'] },
+      }),
+    );
+    expect(await statusOf(a)).toBe('queued');
+    expect(await statusOf(b)).toBe('queued');
+    expect(await openSwitchItems()).toHaveLength(0);
+    expect((await q(`SELECT count(*)::int AS n FROM desk_items WHERE subkind='devops'`))[0]!.n).toBe(before);
+  });
+
+  it('Allow once answers the primary; the next request gets its own item with its own command', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const c = await blockedRequest('clone c', pathsAsk('/srv/app', 'git clone z /srv/app/c'));
+    const oldItem = (await approvalOf(a)).deskItemId as string;
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'once' });
+    expect(await statusOf(a)).toBe('queued');
+    expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [oldItem]))[0]!.status).not.toBe('open');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({
+      requestId: b,
+      exactCommand: 'git clone y /srv/app/b',
+      allowOnce: true,
+    });
+    expect(Number(items[0]!.repeat_count)).toBe(2);
+    expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
+    expect((await approvalOf(c)).deskItemId).toBe(items[0]!.id);
+    expect(await q(`SELECT 1 FROM events WHERE type='DevOpsApprovalItemMoved'`)).toHaveLength(2);
+    // the answered request's outcome is its own: the others still wait
+    expect(await statusOf(b)).toBe('needs_approval');
+    expect(await statusOf(c)).toBe('needs_approval');
+  });
+
+  it('rejecting the primary hands the item over the same way', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'rejected' });
+    expect(await statusOf(a)).toBe('failed');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b, exactCommand: 'git clone y /srv/app/b' });
+    // answering the new item answers b, and nothing is left open
+    await post(`/api/devops/requests/${b}/resolve`, { resolution: 'rejected' });
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+
+  it('Always allow on the primary resumes the others and leaves no item', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'always' });
+    expect(await statusOf(b)).toBe('queued');
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+});
+
+describe('a request that leaves a shared item without an answer', () => {
+  const release = (id: string) =>
+    withAppendTx(w.t.app.ctx.pool, (tx) =>
+      releaseSwitchItem(w.t.app.ctx, tx, id, { userId: w.owner.id }, 'cancelled'),
+    );
+
+  it('an attached request leaving keeps the item open for the others', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await release(b);
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: a });
+  });
+
+  it('the primary leaving hands the item to the next; the last one leaving closes it', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await release(a);
+    let items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b });
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [a]);
+    await release(b);
+    items = await openSwitchItems();
+    expect(items).toHaveLength(0);
+  });
+});
+
+describe('an environment question answered while requests wait on a shared item', () => {
+  it('withdrawing one request leaves the item open for the other', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await q(`UPDATE devops_requests SET problem_key='env-p1' WHERE id=$1`, [a]);
+    const orgId = (await q('SELECT org_id FROM devops_requests WHERE id=$1', [a]))[0]!.org_id as string;
+    await withAppendTx(w.t.app.ctx.pool, (tx) =>
+      environmentQuestionAnswered(
+        w.t.app.ctx,
+        tx,
+        {
+          id: '00000000-0000-4000-8000-000000000001',
+          org_id: orgId,
+          subkind: DESK_SUBKIND.environmentProblem,
+          subject_key: 'env-p1',
+          title: 'q',
+        } as any,
+        'fixed',
+        'fixed it',
+        {
+          user: { id: w.owner.id, displayName: 'Owner' },
+          actor: { kind: 'user', userId: w.owner.id },
+        } as any,
+        [],
+      ),
+    );
+    expect(await statusOf(a)).toBe('failed');
+    expect(await statusOf(b)).toBe('needs_approval');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b, exactCommand: 'git clone y /srv/app/b' });
+    expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
+  });
+});
+
+describe("hand-over takes the next request's own offer", () => {
+  it('a switch-only Docker request after a command request shows no stale command', async () => {
+    const dockerAsk = (cmds: string[], once?: false) => ({
+      action: 'docker',
+      reason: 'docker is off',
+      commands: cmds,
+      blockedBy: 'allowDocker',
+      ...(once === false ? { onceOffered: false } : {}),
+    });
+    const a = await blockedRequest('docker a', dockerAsk(['docker ps']));
+    const b = await blockedRequest('docker b', dockerAsk(['docker ps'], false));
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'once' });
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b, allowOnce: false });
+    expect((items[0]!.data as any).exactCommand).toBeUndefined();
+  });
+});
