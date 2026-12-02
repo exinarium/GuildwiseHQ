@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDevOpsRequestIn } from '../src/commands/devops.ts';
 import { environmentProblemGate, problemOfText } from '../src/commands/env-questions.ts';
+import { applyQuestionReport } from '../src/commands/escalation.ts';
+import { environmentNotReadyEvents } from '../src/commands/testing.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -251,5 +253,71 @@ describe('an environment question waits for the owner', () => {
     const [item] = await envItems();
     await ok(ownerAnswer(item!.id, { answer: 'Let DevOps fix it', optionId: 'env-devops' }));
     expect(await environmentProblemGate(w.t.app.ctx.pool, orgId, problemKey(), now)).toBeUndefined();
+  });
+});
+
+describe('the other ways in are gated too', () => {
+  const notReady = async (cardId: string) => {
+    const card = (await q('SELECT * FROM cards WHERE id=$1', [cardId]))[0]!;
+    return withAppendTx(w.t.app.ctx.pool, async (tx) => {
+      const events = await environmentNotReadyEvents(
+        w.t.app.ctx,
+        tx,
+        { id: w.workstationId, userId: w.owner.id },
+        card as any,
+        { problem: 'app_not_running', detail: TEXT_A } as any,
+      );
+      await w.t.app.ctx.store.append(events, { tx });
+      return events;
+    });
+  };
+
+  it('a tester rejection for a problem with an open question blocks the card on it and files no request', async () => {
+    await reset();
+    await w.hire('Bea', 'builder', 'junior');
+    await cardAsks('Card A', { text: TEXT_A });
+    const other = await w.card({ title: 'Card T' });
+    const events = await notReady(other.id);
+    expect(events.map((e) => e.event.type)).toContain('QuestionMadeBlocking');
+    expect(await requests()).toHaveLength(0);
+    expect((await cardRow(other.id)).status).toBe('blocked');
+    const [item] = (await envItems()).filter((i) => i.status === 'open');
+    expect(
+      await q('SELECT 1 FROM card_blockers WHERE card_id=$1 AND desk_item_id=$2', [other.id, item!.id]),
+    ).toHaveLength(1);
+  });
+
+  it('after the owner answered "fixed" a tester rejection files no request and does not block', async () => {
+    await reset();
+    await w.hire('Bea', 'builder', 'junior');
+    await cardAsks('Card A', { text: TEXT_A });
+    const [item] = await envItems();
+    await ok(ownerAnswer(item!.id, { answer: 'Fixed, rerun', optionId: 'env-fixed' }));
+    const other = await w.card({ title: 'Card T' });
+    const events = await notReady(other.id);
+    expect(events.map((e) => e.event.type)).not.toContain('QuestionMadeBlocking');
+    expect(await requests()).toHaveLength(0);
+    expect((await cardRow(other.id)).status).not.toBe('blocked');
+  });
+
+  it('an agent may not answer an environment question', async () => {
+    await reset();
+    const bea = await w.hire('Bea', 'builder', 'junior');
+    await cardAsks('Card A', { text: TEXT_A });
+    const [item] = await envItems();
+    const agentId = (await q(`SELECT id FROM agents WHERE name='Bea'`))[0]!.id as string;
+    await q('UPDATE desk_items SET routed_agent_id=$2 WHERE id=$1', [item!.id, agentId]);
+    const res = await withAppendTx(w.t.app.ctx.pool, (tx) =>
+      applyQuestionReport(
+        w.t.app.ctx,
+        tx,
+        { id: w.workstationId } as any,
+        { kind: 'answer', itemId: item!.id, text: 'Use env-devops' },
+        { agent_id: agentId, desk_item_id: item!.id } as any,
+      ),
+    );
+    expect(res).toMatchObject({ accepted: false });
+    expect(JSON.stringify(res)).toMatch(/decided by the owner/);
+    expect(bea).toBeDefined();
   });
 });

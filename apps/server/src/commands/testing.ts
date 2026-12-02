@@ -470,6 +470,20 @@ export async function environmentNotReadyEvents(
   const gate = known ? await environmentProblemGate(tx, card.org_id, known.key, ctx.clock.now()) : undefined;
   if (gate)
     return [
+      // An open question holds the card: it waits on that item and returns to the queue when it is answered.
+      ...(gate.state === 'open'
+        ? [
+            {
+              streamId: streamId.desk(gate.deskItemId),
+              event: {
+                type: 'QuestionMadeBlocking' as const,
+                payload: { deskItemId: gate.deskItemId, cardId: card.id },
+              },
+              actor: SYSTEM_ACTOR,
+              scope: projectScope(card.org_id, card.project_id),
+            },
+          ]
+        : []),
       cardMessage(
         card,
         { kind: 'system' },
