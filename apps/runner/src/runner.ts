@@ -109,6 +109,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -2395,6 +2396,7 @@ export class Runner {
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
@@ -2861,6 +2863,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {

@@ -6,6 +6,7 @@ import { PostAsPlanSchema } from './post-as.ts';
 export * from './commit-identity.ts';
 export * from './post-as.ts';
 export * from './rebase-error.ts';
+export * from './sign-off.ts';
 
 /**
  * Approved repository setup (docs/SPEC.md, "External systems boundary"): an agent asks, the project owner approves on

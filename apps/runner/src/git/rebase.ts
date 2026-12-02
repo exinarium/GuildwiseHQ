@@ -26,6 +26,7 @@ import {
   trustedLocalBase,
 } from './local-only.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
+import { signOffRange } from './sign-off.ts';
 
 /**
  * Rebasing rewrites commits, which needs a committer; the author of each commit is kept. The committer is the resolved
@@ -171,6 +172,11 @@ export interface RebaseOpts {
   dropLocalOnly?: boolean;
   /** Filled in: `base` = the Rule B sha used (only when it is origin's tip), `dropped` after a successful move. */
   report?: { base?: string; dropped?: LocalOnlyCommit[] };
+  /**
+   * "Sign off commits (DCO)" is on for the repository: the commits the rebase or merge leaves on the branch (rewritten
+   * ones, a merge commit) all carry the committer's `Signed-off-by`, added before the branch moves (one rule, sign-off.ts).
+   */
+  signOff?: boolean;
 }
 
 async function rebaseOntoBaseUnheld(
@@ -310,7 +316,22 @@ async function rebaseOntoBaseUnheld(
       branch,
       headBefore,
       why,
-      () => git(worktree, args, { env }),
+      async () => {
+        const res = await git(worktree, args, { env });
+        if (res.exitCode !== 0 || !opts.signOff) return res;
+        // detached at the result: sign what the operation left, still before the compare-and-swap move of the branch
+        const id = { name: env.GIT_COMMITTER_NAME as string, email: env.GIT_COMMITTER_EMAIL as string };
+        const head = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+        try {
+          const s = await signOffRange(worktree, { tip: head, exclude: [target, '--remotes=origin'], id });
+          if (s.tip === head) return res;
+          return await git(worktree, ['update-ref', '--no-deref', 'HEAD', s.tip, head]).then((u) =>
+            u.exitCode === 0 ? res : u,
+          );
+        } catch (err) {
+          return { stdout: '', stderr: `could not sign off the commits: ${String(err)}`, exitCode: 1 };
+        }
+      },
       // the conflicted files are read, then the rebase or merge is aborted (failRebase), then the branch re-attached
       async (r) => {
         failure = await failAndRecord(args, r).catch((e: unknown) => e);

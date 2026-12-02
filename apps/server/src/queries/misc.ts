@@ -4,6 +4,7 @@ import {
   DEFAULT_MAX_RUN_ENVIRONMENTS,
   DEFAULT_STOP_LOSS,
   detectForgeKind,
+  effectiveSignOff,
   isOrgOperational,
   LEGACY_CODE_V6_KEY,
   LocalTestServicesSchema,
@@ -426,6 +427,8 @@ export async function getProjectDetail(
       projectPath: r.project_path ?? null,
       accessMethod: r.access_method ?? null,
       prOnly: r.pr_only ?? false,
+      signOff: r.sign_off ?? null,
+      signOffEffective: effectiveSignOff(!!p.sign_off, r.sign_off),
       prReview: r.pr_only
         ? (prReviewStatus.get(r.id) ?? { waiting: 0, checkedAt: null, problem: null })
         : null,

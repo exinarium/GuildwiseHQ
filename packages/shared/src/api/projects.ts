@@ -35,6 +35,7 @@ import {
   RepoVisibilitySchema,
   repoNameError,
 } from '../repo/index.ts';
+import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
@@ -64,6 +65,10 @@ export const ProjectRepoDtoSchema = z.object({
   accessMethod: GitAccessMethodSchema.nullable().optional(),
   /** PR-only review: open pull requests of this repository are recorded for review and no card is built for them. */
   prOnly: z.boolean().optional(),
+  /** The repository's "Sign off commits (DCO)" override: null = inherit the project value. */
+  signOff: SignOffOverrideSchema.optional(),
+  /** The "Sign off commits (DCO)" value in effect for this repository (override, else the project value). */
+  signOffEffective: z.boolean().optional(),
   /**
    * While PR-only: pull requests waiting for review (`waiting`), the last time the open list was read, and why the
    * repository is not being read (`problem`; null when it works). Null when the repository is not PR-only.
@@ -688,6 +693,8 @@ export const PatchRepoRequestSchema = z
     releaseName: z.string().trim().max(100).nullable().optional(),
     /** PR-only review on or off (owner only). */
     prOnly: z.boolean().optional(),
+    /** "Sign off commits (DCO)" override for this repository: true, false, or null to inherit the project value. */
+    signOff: SignOffOverrideSchema.optional(),
   })
   .refine(
     (b) =>
@@ -697,8 +704,12 @@ export const PatchRepoRequestSchema = z
       b.mainBranch !== undefined ||
       b.componentRules !== undefined ||
       b.releaseName !== undefined ||
-      b.prOnly !== undefined,
-    { message: 'send forge, projectPath, accessMethod, mainBranch, componentRules, releaseName or prOnly' },
+      b.prOnly !== undefined ||
+      b.signOff !== undefined,
+    {
+      message:
+        'send forge, projectPath, accessMethod, mainBranch, componentRules, releaseName, prOnly or signOff',
+    },
   );
 
 /** `POST /api/projects/:id/repos/:repoId/release-pr` answer: the request was queued for the repository's workstation. */
