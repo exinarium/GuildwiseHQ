@@ -697,7 +697,9 @@ export class HeldStore {
         if (members.some((r) => r.pairing !== pairing)) throw new HeldVersionMismatch(id);
         if (!shown.hash || groupHash(pairing, id, members) !== shown.hash) throw new HeldVersionMismatch(id);
       }
-      const live = cur.filter((r): r is HeldRecord => !!r && r.state === 'held' && r.group?.id === id);
+      const live = cur
+        .filter((r): r is HeldRecord => !!r && r.state === 'held' && r.group?.id === id)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       if (live.length === 0) throw new HeldVersionMismatch(id);
       const decidedAt = new Date().toISOString();
       const out = live.map((r) => ({

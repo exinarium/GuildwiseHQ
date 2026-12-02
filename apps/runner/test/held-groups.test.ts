@@ -39,6 +39,7 @@ function env(o: { setupDone?: boolean; answer?: string } = {}) {
   const refused: string[] = [];
   const auditLines: Array<{ action: string; target: string; after?: unknown }> = [];
   const out: string[] = [];
+  let clock = Date.now();
   const approvals = new Approvals({
     policy: store,
     held,
@@ -52,6 +53,11 @@ function env(o: { setupDone?: boolean; answer?: string } = {}) {
     refuse: (r, why) => refused.push(`${r.id}:${why}`),
     log: quiet,
     cli: 'guildwise-runner',
+    // one second between holds, so "oldest first" is a fixed order
+    now: () => {
+      clock += 1000;
+      return clock;
+    },
   });
   const cli: PolicyCliDeps = {
     store,
