@@ -1,0 +1,144 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { uniqueEmail } from './helpers/app.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import type { FakeRunner } from './helpers/fake-runner.ts';
+import { createWorld, ok, until, type World } from './helpers/world.ts';
+
+let w: World;
+let r: FakeRunner;
+beforeAll(async () => {
+  w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
+  r = await w.connectRunner();
+});
+afterAll(async () => {
+  r.close();
+  await w.t.close();
+  await closeAdminPool();
+});
+
+const dispatcher = () => w.t.app.ctx.services.dispatcher;
+const post = <T = any>(url: string, body: unknown = {}, status = 200) =>
+  ok<T>(w.t.req('POST', url, { cookie: w.owner.cookie, body }), status);
+const request = (summary: string) =>
+  post('/api/devops/requests', { workstationId: w.workstationId, summary }, 201);
+const row = async (id: string) => (await q('SELECT * FROM devops_requests WHERE id=$1', [id]))[0];
+
+async function nextDevopsShift(from: number) {
+  await dispatcher().run();
+  return r.waitFor('shift.start', (f) => f.kind === 'devops', 5000, from);
+}
+
+describe('cancel a DevOps request', () => {
+  it('cancels a queued request: audit columns, thread message, runner command, second cancel is a no-op', async () => {
+    const created = await request('install jq');
+    const id = created.request.id;
+    expect(created.request.actions).toEqual({ cancel: true, retry: false, retryBlocked: null });
+    const from = r.received.length;
+    const res = await post(`/api/devops/requests/${id}/cancel`, { source: 'list' });
+    expect(res.changed).toBe(true);
+    expect(res.request.status).toBe('cancelled');
+    expect(res.request.cancelled).toMatchObject({ source: 'list' });
+    expect(res.request.actions).toEqual({ cancel: false, retry: true, retryBlocked: null });
+    const rec = await row(id);
+    expect(rec.status).toBe('cancelled');
+    expect(rec.cancelled_by_name).toBeTruthy();
+    expect(rec.cancelled_at).toBeTruthy();
+    const cmd = await r.waitFor('command', (f) => f.command === 'devops.cancel', 5000, from);
+    expect(cmd.payload).toMatchObject({ requestId: id, attempt: 1 });
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='system'`, [rec.thread_id]);
+    expect(msgs.some((m) => String(m.body).startsWith('Cancelled by '))).toBe(true);
+    // idempotent: the second cancel is a clear no-op, not an error
+    const again = await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
+    expect(again.changed).toBe(false);
+    expect(again.message).toContain('already cancelled');
+    // a cancelled request is never dispatched
+    await dispatcher().run();
+    expect((await row(id)).status).toBe('cancelled');
+  });
+
+  it('refuses people without the right: a member gets 403, a stranger 404', async () => {
+    const created = await request('install ripgrep');
+    const id = created.request.id;
+    const orgId = (await row(id)).org_id;
+    const stranger = await w.t.userSession(uniqueEmail('stranger'));
+    for (const path of ['cancel', 'retry'])
+      expect(
+        (await w.t.req('POST', `/api/devops/requests/${id}/${path}`, { cookie: stranger.cookie, body: { source: 'card' } }))
+          .status,
+      ).toBe(404);
+    const member = await w.t.userSession(uniqueEmail('member'));
+    await q(
+      `INSERT INTO org_members (org_id, user_id, role, status, joined_at) VALUES ($1, $2, 'member', 'active', now())`,
+      [orgId, member.id],
+    );
+    for (const path of ['cancel', 'retry'])
+      expect(
+        (await w.t.req('POST', `/api/devops/requests/${id}/${path}`, { cookie: member.cookie, body: { source: 'card' } }))
+          .status,
+      ).toBe(403);
+    expect((await row(id)).status).toBe('queued');
+    await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
+  });
+
+  it('a running (held) request: its shift ends at once and the runner is told to stop it', async () => {
+    const from = r.received.length;
+    const created = await request('recreate the postgres container');
+    const id = created.request.id;
+    const start = await nextDevopsShift(from);
+    r.accepted(start.shiftId);
+    await until(async () => (await row(id)).status === 'running', 3000, 'running');
+    const res = await post(`/api/devops/requests/${id}/cancel`, { source: 'desk' });
+    expect(res.request.status).toBe('cancelled');
+    await r.waitFor('shift.stop', (f) => f.shiftId === start.shiftId, 5000, from);
+    const shift = (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0];
+    expect(shift.status).toBe('ended');
+    await dispatcher().run();
+    expect((await row(id)).status).toBe('cancelled');
+  });
+});
+
+describe('retry a DevOps request', () => {
+  it('reopens the same request as the next attempt; only failed or cancelled ones; nothing approved', async () => {
+    const created = await request('install chromium');
+    const id = created.request.id;
+    const notYet = await w.t.req('POST', `/api/devops/requests/${id}/retry`, {
+      cookie: w.owner.cookie,
+      body: { source: 'card' },
+    });
+    expect(notYet.status).toBe(409);
+    await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
+    const from = r.received.length;
+    const res = await post(`/api/devops/requests/${id}/retry`, { source: 'card' });
+    expect(res.request).toMatchObject({ id, status: 'queued', attempt: 2, approval: null, cancelled: null });
+    const start = await nextDevopsShift(from);
+    expect(start.devops.requestId).toBe(id);
+    expect(start.devops.attempt).toBe(2);
+    const thread = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 ORDER BY created_at`, [
+      (await row(id)).thread_id,
+    ]);
+    expect(thread.some((m) => String(m.body).includes('Retried by'))).toBe(true);
+    await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
+  });
+});
+
+describe('the terminal deny', () => {
+  it('shift.rejected {refusedLocally, cancelled} gives the same state as a web cancel', async () => {
+    const from = r.received.length;
+    const created = await request('inspect the container');
+    const id = created.request.id;
+    const start = await nextDevopsShift(from);
+    r.accepted(start.shiftId);
+    await until(async () => (await row(id)).status === 'running', 3000, 'running');
+    r.rejected(start.shiftId, 'internal', {
+      detail: 'denied on the workstation',
+      refusedLocally: true,
+      cancelled: true,
+      requestId: id,
+    });
+    await until(async () => (await row(id)).status === 'cancelled', 3000, 'cancelled');
+    const rec = await row(id);
+    expect(rec.cancel_source).toBe('workstation');
+    expect(rec.cancelled_by_name).toBeTruthy();
+    expect((await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0].status).toBe('ended');
+  });
+});
