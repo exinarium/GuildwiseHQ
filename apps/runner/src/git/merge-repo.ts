@@ -1,14 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
+import { isProtectedBranchRejection, withPushReport } from './gh.ts';
 import { appPushEntry, casUpdateRef, type GitResult, git, originTip, revParse, setPushScope } from './git.ts';
 import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
+import { sweepIntegrationLeftovers } from './integration.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { SAFE_GIT_ENV } from './scratch-clone.ts';
@@ -219,12 +221,32 @@ export async function withPrivateWorktree<T>(
   mr: MergeRepo,
   sha: string,
   fn: (worktree: string) => Promise<T>,
+  opts: {
+    /** Where the worktree goes (default: a throwaway folder next to the repository). */
+    dir?: string;
+    /** Leftovers of an older runner at `dir` (worktree and temporary branch of the shared clone) are removed first. */
+    sweep?: { root: string; tempBranch: string };
+  } = {},
 ): Promise<T> {
-  const dir = mr.path.replace(/\.git$/, '.wt');
+  const base = mr.path.replace(/\.git$/, '.wt');
   await gitIn(mr, ['worktree', 'prune']);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const wt = join(dir, randomBytes(6).toString('hex'));
+  let wt: string;
+  if (opts.dir) {
+    if (opts.sweep)
+      await sweepIntegrationLeftovers({
+        repoPath: mr.clone,
+        dir: opts.dir,
+        root: opts.sweep.root,
+        tempBranch: opts.sweep.tempBranch,
+      });
+    rmSync(opts.dir, { recursive: true, force: true });
+    mkdirSync(dirname(opts.dir), { recursive: true });
+    wt = opts.dir;
+  } else {
+    rmSync(base, { recursive: true, force: true });
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+    wt = join(base, randomBytes(6).toString('hex'));
+  }
   // the trees do not change: a git-lfs smudge filter must not download every LFS object into the private repository
   const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', wt, sha], {
     env: { GIT_LFS_SKIP_SMUDGE: '1' },
@@ -264,7 +286,7 @@ const FILE_FETCH = [
 export async function ingest(
   mr: MergeRepo,
   sha: string,
-  opts: { recorded?: string | null; what: string },
+  opts: { recorded?: string | null; what: string; kind?: 'commit' | 'tag' },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const written = devopsWrittenFolderOf(mr.clone);
   if (written)
@@ -288,8 +310,11 @@ export async function ingest(
       ok: false,
       reason: `${opts.what} could not be read: ${(f.stderr || f.stdout).trim().slice(0, 300)}`,
     };
-  const got = (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).stdout.trim();
+  const peel = opts.kind === 'tag' ? '' : '^{commit}';
+  const got = (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${ref}${peel}`])).stdout.trim();
   if (got !== sha) return { ok: false, reason: `${opts.what} changed while it was read` };
+  if (opts.kind === 'tag' && (await gitIn(mr, ['cat-file', '-t', sha])).stdout.trim() !== 'tag')
+    return { ok: false, reason: `${opts.what} is not a tag` };
   return { ok: true };
 }
 
@@ -302,7 +327,12 @@ export type TreeMerge =
  * A three-way merge of two commits, written as objects (no worktree). `attr.tree=<ours>` reads `.gitattributes` from
  * ours, as the integration worktree (a checkout of ours) did.
  */
-export async function mergeTrees(mr: MergeRepo, ours: string, theirs: string): Promise<TreeMerge> {
+export async function mergeTrees(
+  mr: MergeRepo,
+  ours: string,
+  theirs: string,
+  opts: { mergeBase?: string } = {},
+): Promise<TreeMerge> {
   // `merge.verifySignatures` of the clone: `git merge` refused an unsigned or untrusted tip of the merged-in side
   const verify = await git(mr.clone, ['config', '--bool', '--get', 'merge.verifysignatures']);
   if (verify.stdout.trim() === 'true') {
@@ -321,6 +351,7 @@ export async function mergeTrees(mr: MergeRepo, ours: string, theirs: string): P
     '--name-only',
     '-z',
     '--no-messages',
+    ...(opts.mergeBase ? [`--merge-base=${opts.mergeBase}`] : []),
     ours,
     theirs,
   ]);
@@ -368,6 +399,49 @@ export async function signingArgs(clone: string): Promise<{ conf: string[]; sign
     if (v) conf.push('-c', `${k}=${v}`);
   }
   return { conf, sign: (await get('commit.gpgsign')) === 'true' };
+}
+
+/**
+ * A commit of `tree` with any parents, made in the private repository with the given commit identity. The messages are
+ * used as given (`clean` runs the `git merge -m` clean-up; `commit-tree -m` does not), `signOff` adds the identity's
+ * trailer, `authorDate` keeps the author date of a commit this one copies.
+ */
+export async function commitIn(
+  mr: MergeRepo,
+  o: {
+    tree: string;
+    parents: string[];
+    messages: string[];
+    clean?: boolean;
+    signOff?: boolean;
+    env: Record<string, string>;
+    authorDate?: string;
+  },
+): Promise<string> {
+  const msgs = o.messages.map((m) => (o.clean ? cleanMessage(m) : m));
+  if (o.signOff) {
+    const ident = (await gitIn(mr, ['var', 'GIT_COMMITTER_IDENT'], { env: o.env })).stdout.trim();
+    const who = /^(.*) <([^>]*)>/.exec(ident);
+    if (!who) throw new MergeRepoError('the commit identity could not be read');
+    msgs[0] = addSignOff(msgs[0] as string, { name: who[1] as string, email: who[2] as string });
+  }
+  const sig = await signingArgs(mr.clone);
+  const r = await gitIn(
+    mr,
+    [
+      ...sig.conf,
+      'commit-tree',
+      ...(sig.sign ? ['-S'] : []),
+      o.tree,
+      ...o.parents.flatMap((p) => ['-p', p]),
+      ...msgs.flatMap((m) => ['-m', m]),
+    ],
+    { env: { ...o.env, ...(o.authorDate ? { GIT_AUTHOR_DATE: o.authorDate } : {}) } },
+  );
+  const sha = r.stdout.trim();
+  if (r.exitCode !== 0 || !SHA.test(sha))
+    throw new MergeRepoError(`could not make the commit: ${(r.stderr || r.stdout).trim()}`);
+  return sha;
 }
 
 /** The merge commit of `tree` with two parents, made with the given commit identity (and a `Signed-off-by` when asked). */
@@ -499,6 +573,65 @@ export async function pushFrom(
   }
   /* c8 ignore next */
   return { stdout: '', stderr: 'the push was not made', exitCode: 1 };
+}
+
+/**
+ * A fast-forward push of `sha` to `refs/heads/<branch>` of origin from the private repository: no --force and no leading
+ * '+'. Shared by the release commit, merge-back and Release prep; never a tag.
+ */
+export async function pushFastForwardFrom(
+  mr: MergeRepo,
+  sha: string,
+  branch: string,
+  a: Auth,
+  /** The app the repository posts as: a refusal then names the bypass or permission it needs. */
+  app?: { label: string; botName?: string } | null,
+): Promise<{ ok: true } | { ok: false; error: string; report?: string }> {
+  const push = await pushFrom(mr, sha, `refs/heads/${branch}`, { auth: async () => a });
+  if (push.exitCode === 0) return { ok: true };
+  const why = (push.stderr || push.stdout).trim();
+  const report = withPushReport('', why, app).trim();
+  return {
+    ok: false,
+    error: isProtectedBranchRejection(why)
+      ? `${branch} is protected and refused the push: ${why}`
+      : `pushing ${branch} failed: ${why}`,
+    ...(report ? { report } : {}),
+  };
+}
+
+/** `git push origin --delete <branch>` from the private repository (with a lease on `lease` when given). */
+export function pushDeleteFrom(
+  mr: MergeRepo,
+  branch: string,
+  auth?: Auth,
+  lease?: string,
+): Promise<GitResult> {
+  return gitIn(
+    mr,
+    [
+      ...(auth?.args ?? []),
+      'push',
+      ...(lease ? [`--force-with-lease=refs/heads/${branch}:${lease}`] : []),
+      'origin',
+      '--delete',
+      '--',
+      branch,
+    ],
+    { env: auth?.env ?? {} },
+  );
+}
+
+/** Creates `ref` in the shared clone at `sha` (already fetched back) only when it does not exist: compare-and-swap. */
+export async function casCreateRef(
+  clone: string,
+  ref: string,
+  sha: string,
+  why: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const zero = '0'.repeat(sha.length);
+  const r = await git(clone, ['update-ref', '-m', why, ref, sha, zero]);
+  return r.exitCode === 0 ? { ok: true } : { ok: false, reason: r.stderr.trim() || `${ref} already exists` };
 }
 
 /**

@@ -6,7 +6,7 @@ import {
   type RepoBumpSubmoduleResult,
 } from '@aom/shared';
 import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, ruleBTip } from './git.ts';
+import { git, hasRemote, revParse } from './git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -16,7 +16,17 @@ import {
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName } from './integration.ts';
+import {
+  bringBack,
+  casLocalRef,
+  fetchOrigin,
+  originTipIn,
+  pushFrom,
+  signingArgs,
+  withMergeRepo,
+  withPrivateWorktree,
+} from './merge-repo.ts';
 import { withRepoLock } from './repo-lock.ts';
 import type { GitAuth } from './worktrees.ts';
 
@@ -152,96 +162,118 @@ async function attemptBump(input: BumpSubmoduleInput): Promise<RepoBumpSubmodule
     return fail(
       `could not fetch ${branch} from origin: ${(fetched.stderr || fetched.stdout).trim().slice(0, 300)}`,
     );
-  // gate-fixes-2 Rule B: the pin commit is cut from origin's tip read with ls-remote (a sha)
-  const startPoint = await ruleBTip(repoPath, branch, a);
-  if (!startPoint) return fail(`the working branch '${branch}' does not exist on origin`);
+  // D1: the pin commit is made in the runner's private repository from origin's tip (Rule B, a sha) fetched into it:
+  // nothing is read from the shared clone's object store
+  return withMergeRepo(repoPath, async (mr) => {
+    await fetchOrigin(mr, [branch], a);
+    const startPoint = await originTipIn(mr, branch, a);
+    if (!startPoint) return fail(`the working branch '${branch}' does not exist on origin`);
 
-  const tempBranch = integrationBranchName(`pin-${p.repoId.slice(0, 8)}`);
-  const dir = join(input.integrationDir, `pin-${p.repoId.slice(0, 8)}`);
-  const result = await withIntegrationWorktree(
-    { repoPath, dir, root: input.integrationDir, tempBranch, startPoint },
-    async (wt): Promise<RepoBumpSubmoduleResult | 'moved'> => {
-      const found = (await readSubmodules(wt, url)).find(
-        (s) => s.normalized === p.submoduleRemoteUrlNormalized,
-      );
-      if (!found)
-        return fail(
-          `${p.remoteUrlNormalized} does not contain ${p.submoduleRemoteUrlNormalized} as a submodule on ${branch}`,
-          { notSubmodule: true },
+    const tempBranch = integrationBranchName(`pin-${p.repoId.slice(0, 8)}`);
+    const dir = join(input.integrationDir, `pin-${p.repoId.slice(0, 8)}`);
+    const expectedOld = await revParse(repoPath, `refs/heads/${branch}`);
+    const sig = await signingArgs(repoPath);
+    const result = await withPrivateWorktree(
+      mr,
+      startPoint,
+      async (wt): Promise<RepoBumpSubmoduleResult | 'moved'> => {
+        const found = (await readSubmodules(wt, url)).find(
+          (s) => s.normalized === p.submoduleRemoteUrlNormalized,
         );
-      const entry = (await git(wt, ['ls-tree', 'HEAD', '--', found.path])).stdout.trim();
-      const m = /^160000 commit ([0-9a-f]{40,64})\t/.exec(entry);
-      if (!m?.[1])
-        return fail(`${found.path} is named in .gitmodules but is not a submodule in the ${branch} tree`, {
-          path: found.path,
-        });
-      const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-      if (m[1] === p.commit || m[1].startsWith(p.commit))
-        return { ok: true, unchanged: true, commit: head, path: found.path };
+        if (!found)
+          return fail(
+            `${p.remoteUrlNormalized} does not contain ${p.submoduleRemoteUrlNormalized} as a submodule on ${branch}`,
+            { notSubmodule: true },
+          );
+        const entry = (await git(wt, ['ls-tree', 'HEAD', '--', found.path])).stdout.trim();
+        const m = /^160000 commit ([0-9a-f]{40,64})\t/.exec(entry);
+        if (!m?.[1])
+          return fail(`${found.path} is named in .gitmodules but is not a submodule in the ${branch} tree`, {
+            path: found.path,
+          });
+        const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+        if (m[1] === p.commit || m[1].startsWith(p.commit))
+          return { ok: true, unchanged: true, commit: head, path: found.path };
 
-      const id = await requireCommitIdentity(
-        repoPath,
-        p.commitAs,
-        boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
-      );
-      const env = commitEnv(id);
-      const set = await git(wt, ['update-index', '--add', '--cacheinfo', `160000,${p.commit},${found.path}`]);
-      if (set.exitCode !== 0)
-        return fail(`could not set the pin: ${(set.stderr || set.stdout).trim().slice(0, 300)}`, {
-          path: found.path,
-        });
-      const commit = await git(
-        wt,
-        [
-          'commit',
-          '--no-verify',
-          '-m',
-          `chore: pin ${found.path} to ${p.commit.slice(0, 10)}`,
-          '-m',
-          `Points ${found.path} at the merge commit ${p.commit} of ${p.submoduleRemoteUrlNormalized}.`,
-          '-m',
-          `Signed-off-by: ${id.name} <${id.email}>`,
-        ],
-        { env },
-      );
-      if (commit.exitCode !== 0)
-        return fail(`could not commit the pin: ${(commit.stderr || commit.stdout).trim().slice(0, 300)}`, {
-          path: found.path,
-        });
-      const newHead = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-      const push = await git(wt, [...a.args, 'push', 'origin', `${newHead}:refs/heads/${branch}`], {
-        env: a.env,
-      });
-      if (push.exitCode !== 0) {
-        const why = (push.stderr || push.stdout).trim();
-        // checked first: a host that declines a push through a hook words the lost race the same way
-        if (isMovedRejection(why)) return 'moved';
-        if (isProtectedBranchRejection(why))
+        const id = await requireCommitIdentity(
+          repoPath,
+          p.commitAs,
+          boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
+        );
+        const env = commitEnv(id);
+        const set = await git(wt, [
+          'update-index',
+          '--add',
+          '--cacheinfo',
+          `160000,${p.commit},${found.path}`,
+        ]);
+        if (set.exitCode !== 0)
+          return fail(`could not set the pin: ${(set.stderr || set.stdout).trim().slice(0, 300)}`, {
+            path: found.path,
+          });
+        const commit = await git(
+          wt,
+          [
+            ...sig.conf,
+            ...(sig.sign ? ['-c', 'commit.gpgsign=true'] : []),
+            'commit',
+            '--no-verify',
+            '-m',
+            `chore: pin ${found.path} to ${p.commit.slice(0, 10)}`,
+            '-m',
+            `Points ${found.path} at the merge commit ${p.commit} of ${p.submoduleRemoteUrlNormalized}.`,
+            '-m',
+            `Signed-off-by: ${id.name} <${id.email}>`,
+          ],
+          { env },
+        );
+        if (commit.exitCode !== 0)
+          return fail(`could not commit the pin: ${(commit.stderr || commit.stdout).trim().slice(0, 300)}`, {
+            path: found.path,
+          });
+        const newHead = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+        const push = await pushFrom(mr, newHead, `refs/heads/${branch}`, { auth: async () => a });
+        if (push.exitCode !== 0) {
+          const why = (push.stderr || push.stdout).trim();
+          // checked first: a host that declines a push through a hook words the lost race the same way
+          if (isMovedRejection(why)) return 'moved';
+          if (isProtectedBranchRejection(why))
+            return fail(
+              withPushReport(
+                `${branch} refused the push of the pin: ${why.slice(0, 300)}`,
+                why,
+                appOfPlan(p.postAs, p.remoteUrlNormalized),
+              ),
+              {
+                protectedBranch: true,
+                path: found.path,
+              },
+            );
           return fail(
             withPushReport(
-              `${branch} refused the push of the pin: ${why.slice(0, 300)}`,
+              `pushing ${branch} failed: ${why.slice(0, 300)}`,
               why,
               appOfPlan(p.postAs, p.remoteUrlNormalized),
             ),
-            {
-              protectedBranch: true,
-              path: found.path,
-            },
+            { path: found.path },
           );
-        return fail(
-          withPushReport(
-            `pushing ${branch} failed: ${why.slice(0, 300)}`,
-            why,
-            appOfPlan(p.postAs, p.remoteUrlNormalized),
-          ),
-          { path: found.path },
-        );
-      }
-      return { ok: true, commit: newHead, path: found.path };
-    },
-  );
-  if (!result.ok) return fail(result.error);
-  if (result.value !== 'moved' && result.value.ok && result.value.commit && !result.value.unchanged)
-    await advanceLocalBranch(repoPath, branch, result.value.commit);
-  return result.value;
+        }
+        return { ok: true, commit: newHead, path: found.path };
+      },
+      { dir, sweep: { root: input.integrationDir, tempBranch } },
+    ).catch((err: unknown) =>
+      fail(
+        errMsg(err).replace(
+          /^could not make a private worktree/,
+          'could not create the integration worktree',
+        ),
+      ),
+    );
+    if (result !== 'moved' && result.ok && result.commit && !result.unchanged && expectedOld) {
+      // the local branch follows only by compare-and-swap (best effort), once the commit was fetched back
+      if ((await bringBack(mr, result.commit)).exitCode === 0)
+        await casLocalRef(mr, branch, result.commit, expectedOld, 'submodule pin');
+    }
+    return result;
+  });
 }
