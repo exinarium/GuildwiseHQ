@@ -15,8 +15,10 @@ import {
   releaseCommitSubject,
   releaseSectionOf,
   replaceComponentVersion,
+  signOffFor,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
+import { addSignOff, signOffDecision } from './sign-off.ts';
 import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
 import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
 import {
@@ -308,11 +310,17 @@ async function commitRelease(
   if (extra.length > 0)
     return fail('commit', `unexpected changes in the release worktree: ${extra.join(', ')}`);
   if (status.length === 0) return fail('commit', 'the release changes nothing: there is nothing to commit');
-  const sign =
-    p.signOff === undefined ? await detectSignOff(wt) : { required: p.signOff, reason: 'requested' };
+  // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+  const sign = await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+    p.signOff === undefined ? detectSignOff(wt) : { required: p.signOff, reason: 'requested' },
+  );
   const commit = await git(
     wt,
-    ['commit', '-m', releaseCommitSubject(p.version), ...(sign.required ? ['--signoff'] : [])],
+    [
+      'commit',
+      '-m',
+      sign.required ? addSignOff(releaseCommitSubject(p.version), identity) : releaseCommitSubject(p.version),
+    ],
     { env: commitEnv(identity) },
   );
   if (commit.exitCode !== 0)

@@ -7,6 +7,7 @@ import {
   type IpcRpcResponse,
   isSafeRelativeDir,
   RUN_WORKTREE_KEEP_HOURS,
+  signOffFor,
   type RunDeclaredService,
   type RunDockerAccess,
   type RunDockerOff,
@@ -512,7 +513,14 @@ export class RunManager {
           this.deps.appProbe,
         ),
         undefined,
-        { why: 'test environment run', report },
+        {
+          why: 'test environment run',
+          report,
+          signOff: signOffFor(
+            rc.postAs,
+            rc.postAs?.repos.find((r) => r.repoId === rc.repoId)?.remoteUrlNormalized,
+          ),
+        },
       );
       if (report.dropped?.length)
         this.deps.log.warn(`run ${env.envId}: ${droppedNote(rc.baseBranch, report.dropped)}`);

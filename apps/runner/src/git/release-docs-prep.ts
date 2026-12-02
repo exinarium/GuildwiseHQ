@@ -9,6 +9,7 @@ import {
   type ReleaseDocsPrepResult,
   type ReleaseDocsPrepSummary,
   releasePrepCommitSubject,
+  signOffFor,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan } from './gh.ts';
@@ -24,6 +25,7 @@ import {
 } from './identity.ts';
 import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
 import { dropTip, latestTip, recordTip } from './pushable-tips.ts';
+import { addSignOff, signOffDecision } from './sign-off.ts';
 import {
   type DocsPrepExec,
   type DocsPrepExecFactory,
@@ -425,7 +427,16 @@ async function keepWork(
   if (status.length === 0) return passed({ notices: ['no changes'], ...report });
   // The writer phases of changelog and guide keep the commit label of the step (`apply` is the one that writes files).
   const label = p.phase && p.phase !== 'apply' ? `${p.step} ${p.phase}` : p.step;
-  const commit = await git(wt, ['commit', '-m', `docs(release): ${label}`], { env: commitEnv(identity) });
+  const workMessage = `docs(release): ${label}`;
+  const commit = await git(
+    wt,
+    [
+      'commit',
+      '-m',
+      signOffFor(p.postAs, p.remoteUrlNormalized) ? addSignOff(workMessage, identity) : workMessage,
+    ],
+    { env: commitEnv(identity) },
+  );
   if (commit.exitCode !== 0)
     return failed(`git commit failed: ${(commit.stderr || commit.stdout).trim()}`, report);
   const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
@@ -536,12 +547,13 @@ async function commitPrepare(input: ReleaseDocsPrepInput, tip: string): Promise<
     const parent = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `${kept}^`])).stdout.trim();
     if (parent === tip) return passed({ commit: kept, files: await changedFiles(repoPath, parent, kept) });
   }
-  const sign =
-    p.signOff === undefined ? await detectSignOff(repoPath) : { required: p.signOff, reason: 'requested' };
+  // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+  const sign = await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+    p.signOff === undefined ? detectSignOff(repoPath) : { required: p.signOff, reason: 'requested' },
+  );
   const subject = p.message ?? releasePrepCommitSubject(p.releaseBranch);
-  const message = sign.required
-    ? `${subject}\n\nSigned-off-by: ${identity.name} <${identity.email}>\n`
-    : `${subject}\n`;
+  // the replay below (cherry-pick) keeps this message, so the sign-off survives a moved release branch
+  const message = sign.required ? addSignOff(subject, identity) : `${subject}\n`;
   const squash = await git(repoPath, ['commit-tree', `${work}^{tree}`, '-p', analysed, '-m', message], {
     env: commitEnv(identity),
   });

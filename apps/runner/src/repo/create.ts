@@ -8,6 +8,7 @@ import {
   type RepoCreatePayload,
   type RepoCreateResult,
   repoNameError,
+  signOffFor,
 } from '@aom/shared';
 import { execa } from 'execa';
 import { type ActorScope, assertAppTransport } from '../forge/app-actor.ts';
@@ -22,6 +23,7 @@ import {
   commitEnv,
   resolveCommitIdentity,
 } from '../git/identity.ts';
+import { addSignOff } from '../git/sign-off.ts';
 
 /**
  * Executes the `repo.create` command (approved repository setup). The server sends it only to the project owner's own
@@ -254,7 +256,7 @@ export class RepoCreator {
           `user.email=${who.email}`,
           'commit',
           '-m',
-          'Initial commit',
+          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl)) ? addSignOff('Initial commit', who) : 'Initial commit',
           '--allow-empty',
         ],
         commitEnv(who),
@@ -379,7 +381,7 @@ export class RepoCreator {
           `user.email=${who.email}`,
           'commit',
           '-m',
-          'Initial commit',
+          signOffFor(p.postAs, normalizeRemoteUrl(remoteUrl)) ? addSignOff('Initial commit', who) : 'Initial commit',
           '--allow-empty',
         ],
         commitEnv(who),

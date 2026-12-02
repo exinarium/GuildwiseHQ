@@ -1,6 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { RepoIdentityFact, RepoReport } from '@aom/shared';
+import { detectSignOff, type SignOffDetection } from './dco.ts';
 import { currentBranch, git } from './git.ts';
 import { repoLevelIdentity } from './identity.ts';
 
@@ -40,6 +41,8 @@ export interface ScannedRepo {
   headBranch: string | null;
   /** The identity commits get here without a project setting (repository, global or system config); null: none set. */
   identity: RepoIdentityFact | null;
+  /** The clone asks for a DCO sign-off (detectSignOff: a DCO workflow and the like); only the project settings hint uses it. */
+  signOffRequired?: { reason: string };
 }
 
 /**
@@ -63,12 +66,14 @@ export async function scanAllRepos(
   const out: ScannedRepo[] = [];
   for (const localPath of [...found.keys()].sort()) {
     const r = await git(localPath, ['remote', 'get-url', 'origin']);
+    const dco = await detectSignOff(localPath).catch(() => ({ required: false }) as SignOffDetection);
     out.push({
       localPath,
       localKey: found.get(localPath) as string,
       remoteUrl: r.exitCode === 0 && r.stdout.trim() ? r.stdout.trim() : null,
       headBranch: await currentBranch(localPath),
       identity: await repoLevelIdentity(localPath),
+      ...(dco.required ? { signOffRequired: { reason: (dco.reason ?? 'DCO').slice(0, 200) } } : {}),
     });
   }
   return out;
@@ -78,7 +83,15 @@ export async function scanAllRepos(
 export function withRemote(all: ScannedRepo[]): RepoReport[] {
   return all.flatMap((r) =>
     r.remoteUrl
-      ? [{ remoteUrl: r.remoteUrl, localPath: r.localPath, headBranch: r.headBranch, identity: r.identity }]
+      ? [
+          {
+            remoteUrl: r.remoteUrl,
+            localPath: r.localPath,
+            headBranch: r.headBranch,
+            identity: r.identity,
+            ...(r.signOffRequired ? { signOffRequired: r.signOffRequired } : {}),
+          },
+        ]
       : [],
   );
 }

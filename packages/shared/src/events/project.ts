@@ -157,6 +157,13 @@ export const projectEvents = [
     'ProjectCommitAsSet',
     z.object({ projectId: Id, commitAs: CommitAsSchema.nullable(), setBy: Id.optional() }),
   ),
+  /** The "Sign off commits (DCO)" project setting changed. */
+  defineEvent('ProjectSignOffSet', z.object({ projectId: Id, signOff: z.boolean(), setBy: Id.optional() })),
+  /** The "Sign off commits (DCO)" override of one repository changed (null: inherit the project value). */
+  defineEvent(
+    'ProjectRepoSignOffSet',
+    z.object({ projectId: Id, repoId: Id, signOff: z.boolean().nullable(), by: Id }),
+  ),
   /** The apps the project posts as changed (references only, never a key or token). Empty `apps` = none. */
   defineEvent(
     'ProjectPostAsAppsSet',

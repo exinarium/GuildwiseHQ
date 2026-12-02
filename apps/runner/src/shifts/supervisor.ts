@@ -66,6 +66,7 @@ import {
   ShiftReportSchema,
   type ShiftVault,
   scanReportForSecrets,
+  signOffFor,
   splitBackendModel,
   type TranscriptRef,
   takesShiftSlot,
@@ -193,6 +194,7 @@ import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
 import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
+import { sealBranch } from '../git/sign-off.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -322,6 +324,7 @@ import {
   autoCommit,
   autoCommitRefusedNote,
   describeRefusal,
+  identityOfEnv,
   refusalAdvice,
   uncommittedFiles,
   unreportedWorkNote,
@@ -1668,6 +1671,7 @@ export class ShiftSupervisor {
           commitAs: msg.commitAs ?? null,
           postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
           integrationDir: paths.integration,
+          signOff: signOffFor(msg.postAs, msg.worktree.remoteUrlNormalized),
           ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
           ...(renewOf ? { renew: renewOf } : {}),
         }).catch((err) => {
@@ -1714,7 +1718,11 @@ export class ShiftSupervisor {
               boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
               // the fetch before the rebase goes with the app's token when the project posts as one
               msg.postAs ? this.shiftAuth(msg) : undefined,
-              { why: `before the ${msg.brief.shift.stage} shift`, report: preShift },
+              {
+                why: `before the ${msg.brief.shift.stage} shift`,
+                report: preShift,
+                signOff: this.signOffOn(s),
+              },
             ),
           );
           if (s.rebased)
@@ -2490,6 +2498,8 @@ export class ShiftSupervisor {
     // gate-fixes-2 Rule D: the card's own committing shift ended (the process is dead, the runner's own commits are
     // made): the tip of its branch, measured here, is the record a finalize must match
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
+      // "Sign off commits (DCO)": the runner signs what the agent committed, before the tip is recorded
+      await this.sealSignOff(s);
       const ref = `refs/heads/${s.worktree.branchName}`;
       const tip = (await git(s.worktree.path, ['rev-parse', '--verify', '-q', ref])).stdout.trim();
       if (tip) {
@@ -3218,7 +3228,12 @@ export class ShiftSupervisor {
   private async leftoversCommit(s: ActiveShift, where: 'shift_end' | 'report'): Promise<AutoCommitResult> {
     const wt = s.worktree;
     if (!wt) return { committed: false, skipped: 'clean' };
-    const r = await autoCommit({ worktree: wt.path, ticket: ticketOf(s.msg), env: s.env });
+    const r = await autoCommit({
+      worktree: wt.path,
+      ticket: ticketOf(s.msg),
+      env: s.env,
+      signOff: this.signOffOn(s),
+    });
     if (r.refused) {
       const f = r.refused;
       this.log.warn(
@@ -3236,6 +3251,30 @@ export class ShiftSupervisor {
       this.log.warn(`could not auto-commit the leftovers of shift ${s.msg.shiftId}`);
     }
     return r;
+  }
+
+  /** "Sign off commits (DCO)" is in effect for the repository this shift commits in. */
+  private signOffOn(s: ActiveShift): boolean {
+    return !!s.msg.worktree && s.msg.agent.permissions.mayCommit && signOffFor(s.msg.postAs, s.msg.worktree.remoteUrlNormalized);
+  }
+
+  /**
+   * "Sign off commits (DCO)": signs the commits of the card branch that lack the line (the agent runs git itself, and no
+   * hook can force a trailer), with the identity the shift commits as (the author in `s.env`). Called at a handoff, before
+   * the diff is measured, and at the end of the shift, before the Rule D record. Never touches what is on origin.
+   */
+  private async sealSignOff(s: ActiveShift): Promise<void> {
+    const wt = s.worktree;
+    if (!wt || !this.signOffOn(s)) return;
+    const id = identityOfEnv(s.env);
+    if (!id) return;
+    try {
+      const r = await sealBranch(wt.path, { branch: wt.branchName, base: wt.baseBranch, id });
+      if (r.rewritten > 0)
+        this.log.info(`${s.msg.brief.card.ref}: signed off ${r.rewritten} commit(s) on ${wt.branchName}`);
+    } catch (err) {
+      this.log.warn(`${s.msg.brief.card.ref}: could not sign off the commits on ${wt.branchName}: ${String(err)}`);
+    }
   }
 
   /**
@@ -3390,6 +3429,7 @@ export class ShiftSupervisor {
       ref: msg.brief.card.ref,
       commitAs: msg.commitAs ?? null,
       postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
+      signOff: signOffFor(msg.postAs, msg.worktree?.remoteUrlNormalized),
       ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
     });
     if ('error' in r) {
@@ -3523,6 +3563,7 @@ export class ShiftSupervisor {
           }
         },
         ...this.devopsAppAuth(msg.postAs),
+        signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
       summary = run.summary;
@@ -4978,6 +5019,7 @@ export class ShiftSupervisor {
             msg.releasePrep,
             msg.commitAs,
             boundPostAsFor(msg.postAs, msg.releasePrep.remoteUrlNormalized, this.deps.appProbe),
+            signOffFor(msg.postAs, msg.releasePrep.remoteUrlNormalized),
           );
           toSend = done.ok
             ? { ...toSend, data: { ...toSend.data, commit: done.commit, files: done.files } }
@@ -5054,6 +5096,7 @@ export class ShiftSupervisor {
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
+            await this.sealSignOff(s);
           }
           const prepared = await this.prepareInvestigation(s, toSend.data as unknown as InvestigationData);
           if ('error' in prepared) return rejected(prepared.error);
@@ -5066,6 +5109,8 @@ export class ShiftSupervisor {
             // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
             const dropped = await this.dropLocalOnlyAtHandoff(s);
             if (typeof dropped === 'string') return rejected(dropped);
+            // "Sign off commits (DCO)": the evidence is bound to the signed tip
+            await this.sealSignOff(s);
           }
           const stats = await computeDiffStats({
             worktree: s.worktree.path,

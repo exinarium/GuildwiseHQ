@@ -52,6 +52,7 @@ import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
+import { setRepoSignOff } from '../commands/commit-as.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
 import {
@@ -720,6 +721,8 @@ export function projectRoutes(ctx: Ctx) {
           await setRepoReleaseName(ctx, s.user, req.params.id, req.params.repoId, req.body.releaseName);
         if (req.body.prOnly !== undefined)
           await setRepoPrOnly(ctx, s.user, req.params.id, req.params.repoId, req.body.prOnly);
+        if (req.body.signOff !== undefined)
+          await setRepoSignOff(ctx, s.user, req.params.id, req.params.repoId, req.body.signOff);
         return getProjectDetail(ctx, s.user.id, req.params.id);
       },
     );
