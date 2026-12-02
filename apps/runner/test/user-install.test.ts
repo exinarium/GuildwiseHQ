@@ -721,6 +721,7 @@ describe('user-space installs per stack (fixture downloads)', () => {
         'maven',
         'node',
         'node-bun',
+        'playwright-chromium',
         'python',
         'python-pipenv',
         'python-poetry',
@@ -850,3 +851,53 @@ function nodeFixtureMinimal(w: ReturnType<typeof world>) {
   w.net.texts.set('https://nodejs.org/dist/v22.4.0/SHASUMS256.txt', `${sha('sha256', arc)}  ${file}\n`);
   w.net.files.set(`https://nodejs.org/dist/v22.4.0/${file}`, arc);
 }
+
+describe('archive markers (a browser folder that is whole only with its marker)', () => {
+  const URL = 'https://cdn.example.test/browser.zip';
+  const plan =
+    (root: string, hex: string): UserInstallResolver =>
+    async () => {
+      const dir = join(root, 'playwright-browsers', 'chromium_headless_shell-1');
+      return {
+        archives: [
+          {
+            url: URL,
+            checksum: { algo: 'sha256', hex },
+            format: 'zip',
+            tool: 'playwright-chromium',
+            version: '1',
+            into: { dir, mode: 'replace' },
+            present: join(dir, 'INSTALLATION_COMPLETE'),
+            markers: ['INSTALLATION_COMPLETE'],
+          },
+        ],
+      };
+    };
+
+  it('writes the marker with the content, and a second run downloads nothing', async () => {
+    const w = world();
+    const arc = zipball({ 'shell-linux64/shell': '#!shell' });
+    w.net.files.set(URL, arc);
+    const dir = join(w.root, 'playwright-browsers', 'chromium_headless_shell-1');
+    expect(await w.install('playwright-chromium', plan(w.root, sha('sha256', arc)))).toMatchObject({
+      ok: true,
+    });
+    expect(existsSync(join(dir, 'INSTALLATION_COMPLETE'))).toBe(true);
+    expect(existsSync(join(dir, 'shell-linux64', 'shell'))).toBe(true);
+    expect(w.net.downloads).toEqual([URL]);
+    expect(await w.install('playwright-chromium', plan(w.root, sha('sha256', arc)))).toMatchObject({
+      ok: true,
+    });
+    expect(w.net.downloads).toEqual([URL]);
+  });
+
+  it('a checksum mismatch installs nothing: no folder and no marker', async () => {
+    const w = world();
+    const arc = zipball({ 'shell-linux64/shell': '#!shell' });
+    w.net.files.set(URL, arc);
+    const r = await w.install('playwright-chromium', plan(w.root, corrupt(sha('sha256', arc))));
+    expect(r?.detail).toContain('checksum mismatch: refused');
+    expect(existsSync(join(w.root, 'playwright-browsers'))).toBe(false);
+    expect(readdirSync(stageDir(w.root))).toEqual([]);
+  });
+});

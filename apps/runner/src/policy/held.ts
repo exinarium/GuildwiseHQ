@@ -200,6 +200,8 @@ export const JOB_KEY_FIELDS = {
     'jobRef',
     // GWP-32: a retry is a new attempt of the same request; an earlier yes never covers it
     'attempt',
+    // the environment question this request comes from: the owner's answer is part of the job
+    'environmentProblem',
   ],
 } as const;
 

@@ -3,8 +3,8 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isSafeGitRef, type ReviewerRunSpec } from '@aom/shared';
 import { createSandboxPlaceholders } from '../adapters/sandbox-placeholders.ts';
-import { git, gitOk, revParse } from '../git/git.ts';
-import { withRepoLock } from '../git/repo-lock.ts';
+import { git, gitOk } from '../git/git.ts';
+import { fetchOrigin, gitIn, revParseIn, withMergeRepo } from '../git/merge-repo.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 import { type NeutralisedLink, neutraliseOutsideSymlinks } from './symlink-guard.ts';
 
@@ -86,45 +86,40 @@ export async function createReviewCheckout(input: {
   const baseRef = `refs/guildwise/review/${spec.runId}-base`;
   try {
     await mkdir(runDir, { recursive: true, mode: 0o700 });
-    await withRepoLock(repoPath, async () => {
+    // D1: the commits come from origin into the runner's private merge repository (hashed on arrival), never from the
+    // shared clone's object store; the standalone checkout is fetched from there. The shared clone is not written.
+    await withMergeRepo(repoPath, async (mr) => {
       try {
         const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
         if (url) {
           const a = input.auth ? await input.auth(url) : { args: [], env: {} };
-          const f = await git(
-            repoPath,
-            [...a.args, 'fetch', '--no-tags', '--', 'origin', `+refs/pull/${spec.prNumber}/head:${headRef}`],
-            { env: a.env },
-          );
+          const f = await fetchOrigin(mr, [`+refs/pull/${spec.prNumber}/head:${headRef}`], a);
           if (f.exitCode !== 0)
             throw new ReviewCheckoutError(
               `fetching the pull request failed: ${f.stderr.trim().slice(0, 300)}`,
             );
-          if (!(await revParse(repoPath, spec.baseSha))) {
-            await git(repoPath, [...a.args, 'fetch', '--no-tags', '--', 'origin', spec.baseRef], {
-              env: a.env,
-            });
-          }
+          await fetchOrigin(mr, [spec.baseRef], a);
         }
-        const head = await revParse(repoPath, headRef);
+        const head = await revParseIn(mr, headRef);
         if (!head) throw new ReviewCheckoutError('the pull request head is not in this clone');
         if (head !== spec.headSha) throw new ReviewHeadMovedError(spec.headSha, head);
-        if (!(await revParse(repoPath, spec.baseSha)))
+        if (!(await revParseIn(mr, spec.baseSha)))
           throw new ReviewCheckoutError('the base commit of the pull request is not in this clone');
-        await gitOk(repoPath, ['update-ref', baseRef, spec.baseSha]);
+        const ub = await gitIn(mr, ['update-ref', baseRef, spec.baseSha]);
+        if (ub.exitCode !== 0) throw new ReviewCheckoutError(`could not pin the base: ${ub.stderr.trim()}`);
         // the standalone repository: a local fetch of the two commits, never a remote
         await gitOk(runDir, ['init', '-q', '--template=', 'checkout']);
         await gitOk(checkout, [
           'fetch',
           '-q',
           '--no-tags',
-          repoPath,
+          mr.path,
           `+${headRef}:refs/review/head`,
           `+${baseRef}:refs/review/base`,
         ]);
       } finally {
-        await git(repoPath, ['update-ref', '-d', headRef]).catch(() => undefined);
-        await git(repoPath, ['update-ref', '-d', baseRef]).catch(() => undefined);
+        await gitIn(mr, ['update-ref', '-d', headRef]).catch(() => undefined);
+        await gitIn(mr, ['update-ref', '-d', baseRef]).catch(() => undefined);
       }
     });
     await gitOk(checkout, ['checkout', '-q', '--detach', spec.headSha]);

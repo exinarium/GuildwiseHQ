@@ -40,6 +40,11 @@ export interface ProcessSpec {
   }) => void | Promise<void>;
   /** How long SIGTERM gets before the whole process group is killed (default 10 s). */
   killAfterMs?: number;
+  /**
+   * `bin` is a wrapper that runs the agent as its only child (the main-clone shield's bwrap): the agent's tool commands
+   * (`killTools`) are found under that child, not under the spawned process.
+   */
+  agentWrapped?: boolean;
 }
 
 const POSIX = process.platform !== 'win32';
@@ -210,7 +215,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
       }
       await finished;
     },
-    killTools: () => killToolProcesses(pid),
+    killTools: () => killToolProcesses(pid, spec.agentWrapped ? { wrapped: true } : {}),
     lastActivityAt: () => lastActivity,
     usage: spec.usage,
     ...(spec.contextTokens ? { contextTokens: spec.contextTokens } : {}),

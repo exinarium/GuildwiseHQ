@@ -347,7 +347,7 @@ install_service() {
 main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
-  STEP_TOTAL=15
+  STEP_TOTAL=16
   say "${C_BOLD}${APP_NAME}: set up this computer as a workstation${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "linux"
@@ -372,8 +372,12 @@ main() {
   else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
+  step "Preparing your projects"
+  if [ "${DOCTOR_FAILED}" = 0 ]; then wait_for_projects
+  else note "Skipped: fix the failed checks above first."; fi
   summary
   [ "${DOCTOR_FAILED}" = 0 ] || exit 2
+  [ "${PROJECTS_STATE}" != missing ] || exit 2
 }
 
 main "$@"

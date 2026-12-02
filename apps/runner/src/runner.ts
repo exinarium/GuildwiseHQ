@@ -36,6 +36,8 @@ import {
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DEVOPS_PARK_FEATURE,
+  DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
   type DeployExecPayload,
   DeployExecPayloadSchema,
@@ -250,12 +252,14 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
+import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
@@ -361,6 +365,7 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
+import { playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -536,6 +541,8 @@ export interface RunnerOptions {
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
+  /** A12.4: clones and environment checks since the connection, for `guildwise-runner ready`. */
+  readonly readiness: ReadinessLog;
   readonly outbox: Outbox;
   readonly ipc = new IpcServer();
   readonly supervisor: ShiftSupervisor;
@@ -680,6 +687,11 @@ export class Runner {
   private readonly leftBox = new Set<string>();
   /** The local install choice last sent to the server on this connection (undefined: not yet). */
   private sentInstall: boolean | undefined;
+  /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
+  private sentDevopsState: string | undefined;
+  private readonly devopsOrgsSeen = new Set<string>();
+  private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
+  private devopsWasBlocked = new Set<string>();
   /** R18-S: policy.json and the local actions; held items and their approvals. */
   readonly authority: LocalAuthority;
   readonly approvals: Approvals;
@@ -714,6 +726,7 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    this.readiness = new ReadinessLog(this.paths.readiness);
     // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
     configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
     // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
@@ -760,7 +773,10 @@ export class Runner {
       refuse: (r, reason, opts) => this.refuseHeld(r, reason, opts),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
-      onTick: () => this.reportInstallChoice(),
+      onTick: () => {
+        this.reportInstallChoice();
+        this.reportDevopsState();
+      },
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
@@ -1076,6 +1092,11 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      browsersPath: () => {
+        const root = opts.toolchainsRoot ?? toolchainsRoot();
+        const p = playwrightBrowsersPath(root);
+        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+      },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
       submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
@@ -1360,6 +1381,8 @@ export class Runner {
     this.client.on('message', (m) => this.onMessage(m));
     this.client.on('welcome', (w) => {
       this.sentInstall = undefined;
+      this.sentDevopsState = undefined;
+      this.devopsOrgsSeen.clear();
       this.reportInstallChoice();
       if (this.refusedReason) {
         // R21: the refusal is reported (hello.startupRefused); nothing runs, and the process ends with exit 78
@@ -1384,6 +1407,7 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
+      this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -1402,6 +1426,8 @@ export class Runner {
       this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
       this.writeStatus(true);
+      // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
+      if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
       this.scheduleStartupSweep();
       void this.roleSmokeOnce();
     });
@@ -1798,7 +1824,14 @@ export class Runner {
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     this.repairPdfRenderer();
-    await this.scan();
+    // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
+    // (an empty .git/commondir would make the scan drop the clone)
+    await sweepThenScan({
+      repoRoots: this.opts.config.repoRoots,
+      killOrphans: () => killOrphanSessions(this.paths.root),
+      scan: () => this.scan(),
+      log: this.log,
+    });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
     {
@@ -2402,6 +2435,7 @@ export class Runner {
             ? ['runs:1', 'runs:2']
             : ['runs:1', 'runs:2', 'runs:3']),
         'ceo:1',
+        DEVOPS_STATE_CAPABILITY,
         STORAGE_CAPABILITY,
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
@@ -2712,7 +2746,12 @@ export class Runner {
   /** `env.ensure`: detect the stacks of the project's repositories, verify and install their tools. */
   private async ensureEnv(
     payload: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] } = {},
+    opts: {
+      toolsOnly?: boolean;
+      onlyTools?: readonly string[];
+      extraTools?: readonly string[];
+      depsAllowed?: (remoteUrlNormalized: string) => boolean;
+    } = {},
   ) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
@@ -2725,7 +2764,12 @@ export class Runner {
 
   private async ensureEnvLocked(
     p: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] },
+    opts: {
+      toolsOnly?: boolean;
+      onlyTools?: readonly string[];
+      extraTools?: readonly string[];
+      depsAllowed?: (remoteUrlNormalized: string) => boolean;
+    },
   ) {
     const g = this.guard();
     const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
@@ -2786,7 +2830,7 @@ export class Runner {
           createHash('sha256').update(remote).digest('hex').slice(0, 16),
         );
         mkdirSync(depsHome, { recursive: true, mode: 0o700 });
-        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome, tcRoot));
       };
     }
     const accHome = accountHome();
@@ -2813,6 +2857,7 @@ export class Runner {
         ...(opts.toolsOnly ? { toolsOnly: true } : {}),
         ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
         ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        ...(opts.depsAllowed ? { depsAllowed: opts.depsAllowed } : {}),
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),
         logFile: join(this.paths.envLogs, `${p.projectId}.log`),
@@ -3207,9 +3252,10 @@ export class Runner {
       codeRoots: this.freshConfig().repoRoots,
       folderOk: this.ceilingFolderOk,
     });
+    if (command === 'env.ensure') this.readinessOfEnsure(payload, d);
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
-      void this.ensureToolsOnly(commandId, payload);
+      void this.ensureToolsOnly(commandId, payload, d.depsRepos ?? []);
       return;
     }
     if (d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind))) {
@@ -3249,12 +3295,28 @@ export class Runner {
     this.holdOrAnswer(commandId, { decision: d, commandId, replay: { type: 'command', body } });
   }
 
+  /** A12.4: an `env.ensure` the gate decided on goes into the readiness log (running, waiting for a yes, refused). */
+  private readinessOfEnsure(payload: Record<string, unknown>, d: GateDecision): void {
+    const p = EnvEnsurePayloadSchema.safeParse(payload);
+    if (!p.success) return;
+    const names = p.data.repos.map((x) => x.name);
+    if (d.action === 'refuse') this.readiness.ensureFailed(p.data.projectId, names, d.reason);
+    else if (d.action === 'hold' && !this.authority.autoApprove?.(d.kind))
+      this.readiness.ensureHeld(p.data.projectId, names, d.summary, d.beyond ?? []);
+    else this.readiness.ensureStart(p.data.projectId, names);
+  }
+
   /**
    * quiet-approvals [D3]: `env.ensure` under the local `toolInstall` tick. The checksum-verified downloads run at once;
    * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
    * local yes (listing those), exactly as without the tick.
    */
-  private async ensureToolsOnly(commandId: string, payload: Record<string, unknown>): Promise<void> {
+  private async ensureToolsOnly(
+    commandId: string,
+    payload: Record<string, unknown>,
+    /** A12.4: the repositories whose dependency installs run without asking (Standard, accepted at setup). */
+    depsRepos: readonly string[] = [],
+  ): Promise<void> {
     let p: EnvEnsurePayload;
     try {
       p = CommandPayloadSchemas['env.ensure'].parse(payload);
@@ -3263,17 +3325,29 @@ export class Runner {
       return;
     }
     try {
-      const report = await this.ensureEnv(p, { toolsOnly: true });
+      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+        toolsOnly: true,
+        ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
+      });
+      const names = p.repos.map((x) => x.name);
       if (!report.deferred?.length) {
         const { deferred: _d, ...result } = report;
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred);
+      const held = heldEnvEnsure(
+        this.authority.policy(),
+        payload,
+        report.deferred,
+        (item) => deferredDeps?.[item],
+      );
       if (held.action !== 'hold') {
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
       }
+      this.readiness.ensureHeld(p.projectId, names, held.summary, held.beyond ?? report.deferred);
       this.holdOrAnswer(commandId, {
         decision: {
           ...held,
@@ -3283,11 +3357,13 @@ export class Runner {
         replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
       });
     } catch (err) {
-      this.client.send('command.result', {
-        commandId,
-        ok: false,
-        error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-      });
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      this.readiness.ensureFailed(
+        p.projectId,
+        p.repos.map((x) => x.name),
+        error,
+      );
+      this.client.send('command.result', { commandId, ok: false, error });
     }
   }
 
@@ -3345,6 +3421,7 @@ export class Runner {
     }
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
+    if (orgId && msg.kind === 'devops') this.devopsOrgsSeen.add(orgId);
     const granted = this.authority.devopsGranted(orgId, msg.agent.agentId);
     // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
     // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
@@ -3409,7 +3486,7 @@ export class Runner {
         } catch (err) {
           this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
         }
-      this.supervisor.refuseStart(msg.shiftId, route.reason);
+      this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
     switch (route.route) {
@@ -3731,7 +3808,7 @@ export class Runner {
       this.authority.devopsGranted(orgId, msg.agent.agentId),
     );
     if (d.action === 'refuse') {
-      this.supervisor.refuseStart(msg.shiftId, d.reason);
+      this.supervisor.refuseStart(msg.shiftId, d.reason, this.blockedOpts(msg, d.blocked));
       return;
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
@@ -4080,7 +4157,80 @@ export class Runner {
     );
   }
 
+  /** A20: the refusal's structured cause, and whether this server parks on it (else the reason stays `internal`). */
+  private blockedOpts(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    blocked: { cause: string; missing: string; command: string | null } | undefined,
+  ): Parameters<ShiftSupervisor['refuseStart']>[2] {
+    if (!blocked || !msg.orgId) return {};
+    // a box refusal means the cached probe is stale: probe again on the next tick (and every 30 s while broken)
+    if (blocked.cause === 'box') this.devopsBoxProbe = undefined;
+    return {
+      devopsBlocked: {
+        cause: blocked.cause,
+        orgId: msg.orgId,
+        agentId: msg.agent.agentId,
+        missing: blocked.missing,
+        ...(blocked.command ? { command: blocked.command } : {}),
+      },
+      parkReason: this.serverFeatures.has(DEVOPS_PARK_FEATURE),
+    };
+  }
+
   /** Sends the local install choice to the server when it is set and not sent yet on this connection. */
+  /**
+   * A20: tells the server which DevOps grants and box setups this computer has, on welcome and whenever that changes, so
+   * parked DevOps work resumes within seconds of the fix. Only organisations this server named are listed (a runner paired
+   * with two servers never tells one about the other's), and the box is probed again at most every 30 s, only while broken.
+   */
+  private reportDevopsState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(DEVOPS_PARK_FEATURE)) return;
+    const named = new Set<string>(this.devopsOrgsSeen);
+    try {
+      for (const o of readSetupOffers(this.paths.root)) named.add(o.orgId);
+    } catch {
+      // no offers file yet
+    }
+    const agents = this.authority.policy().devops.agents;
+    const grants = Object.entries(agents)
+      .filter(([orgId]) => named.has(orgId))
+      .map(([orgId, agentId]) => ({ orgId, agentId }))
+      .sort((a, b) => a.orgId.localeCompare(b.orgId))
+      .slice(0, 500);
+    const now = Date.now();
+    const probe = this.devopsBoxProbe;
+    let boxes = probe?.boxes;
+    if (!boxes || (now - (probe?.at ?? 0) >= 30_000 && boxes.some((b) => b.missing !== null))) {
+      boxes = [...this.adapters.entries()]
+        .filter(([, a]) => !!a.boxMissing)
+        .map(([runtime, a]) => ({
+          runtime: runtime.slice(0, 40),
+          missing: a.boxMissing?.()?.slice(0, 300) ?? null,
+        }))
+        .slice(0, 20);
+      this.devopsBoxProbe = { at: now, boxes };
+    }
+    const state = { grants, boxes };
+    const text = JSON.stringify(state);
+    if (text === this.sentDevopsState) return;
+    this.sentDevopsState = text;
+    // one line when something that was blocked is fine again; nothing per tick
+    const okNow = new Set<string>([
+      ...grants.map((g) => `grant:${g.orgId}`),
+      ...boxes.filter((b) => b.missing === null).map((b) => `box:${b.runtime}`),
+    ]);
+    for (const k of this.devopsWasBlocked)
+      if (okNow.has(k))
+        this.log.info(
+          `DevOps ${k.startsWith('grant') ? 'grant' : 'box setup'} is present again (${k}): parked requests resume`,
+        );
+    this.devopsWasBlocked = new Set([
+      ...boxes.filter((b) => b.missing !== null).map((b) => `box:${b.runtime}`),
+      ...[...named].filter((o) => !okNow.has(`grant:${o}`)).map((o) => `grant:${o}`),
+    ]);
+    this.client.send('devops.state', state);
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;
@@ -4905,9 +5055,34 @@ export class Runner {
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
-        done(true, await this.repoCloner.run(CommandPayloadSchemas['repo.clone'].parse(payload)));
+        const p = CommandPayloadSchemas['repo.clone'].parse(payload);
+        this.readiness.cloneStart(p.remoteUrl, p.name);
+        let r: Awaited<ReturnType<RepoCloner['run']>>;
+        try {
+          r = await this.repoCloner.run(p);
+        } catch (err) {
+          this.readiness.cloneEnd(p.remoteUrl, p.name, {
+            ok: false,
+            state: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+        this.readiness.cloneEnd(p.remoteUrl, p.name, r);
+        done(true, r);
       } else if (command === 'env.ensure') {
-        done(true, await this.ensureEnv(CommandPayloadSchemas['env.ensure'].parse(payload)));
+        const p = CommandPayloadSchemas['env.ensure'].parse(payload);
+        const names = p.repos.map((x) => x.name);
+        this.readiness.ensureStart(p.projectId, names);
+        let r: Awaited<ReturnType<Runner['ensureEnv']>>;
+        try {
+          r = await this.ensureEnv(p);
+        } catch (err) {
+          this.readiness.ensureFailed(p.projectId, names, err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+        this.readiness.ensureEnd(p.projectId, names, r);
+        done(true, r);
       } else if (command === 'repo.initial_commit') {
         // A refusal is an answer (ok:true, result.ok:false): the desk item says why.
         done(true, await this.initialCommit(CommandPayloadSchemas['repo.initial_commit'].parse(payload)));

@@ -46,6 +46,8 @@ export interface RunnerConn {
   enforcedAt?: Date;
   /** The runner announced `shift-limit:2` in `hello` (it reports the limit it enforces). */
   reportsShiftLimit?: boolean;
+  /** The runner announced `devops-state:1` in `hello`: it pushes `devops.state`, so a park resumes without a probe. */
+  pushesDevopsState?: boolean;
   /**
    * The runner can prepare toolchains, check rights and keep a sudo password (it announced a `sudoKey` in `hello`).
    * An older runner answers those commands with an error, and holding its cards back for that would be wrong.

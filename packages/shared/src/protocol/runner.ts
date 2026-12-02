@@ -155,6 +155,7 @@ import {
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
+import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
 import {
   DIRECT_UNAVAILABLE_REASONS,
@@ -1766,6 +1767,11 @@ export const ShiftRejectReasonSchema = z.enum([
   'auth_expired',
   /** The model usage limit was hit (`limitedUntil` says when it resets): the card goes back to the queue, no penalty. */
   'usage_limited',
+  /**
+   * A DevOps shift was refused because the DevOps grant (or the box setup) is missing on this workstation. Sent only
+   * when `welcome.features` has `devops-park:1`; `devopsBlocked` says what is missing and where to fix it.
+   */
+  'devops_blocked',
   'internal',
 ]);
 export const ShiftStopReasonSchema = z.enum([
@@ -1974,11 +1980,30 @@ export const ReposReportSchema = msg('repos.report', {
   brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
 });
+/** Announced in `welcome.features` by a server that parks DevOps work on a `devops_blocked` rejection and reads `devops.state`. */
+export const DEVOPS_PARK_FEATURE = 'devops-park:1';
+/** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
+export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
+/** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
+export const DEVOPS_BLOCK_CAUSES = ['grant', 'box'] as const;
+export type DevopsBlockCause = (typeof DEVOPS_BLOCK_CAUSES)[number];
+export const DevopsBlockedSchema = z.object({
+  cause: z.string().max(40),
+  orgId: z.uuid(),
+  agentId: z.uuid(),
+  /** What is missing, in plain words. */
+  missing: z.string().min(1).max(300),
+  /** The exact local command that fixes it. */
+  command: z.string().max(400).refine(localCommandOk).optional().catch(undefined),
+});
+export type DevopsBlocked = z.infer<typeof DevopsBlockedSchema>;
 export const ShiftAcceptedSchema = msg('shift.accepted', { shiftId: z.uuid() });
 export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /** With `reason: 'devops_blocked'` (or `internal` from a runner that does not know the server parks): what is missing. */
+  devopsBlocked: DevopsBlockedSchema.optional(),
   /**
    * Rework 1 (REVIEW S1): the person at the workstation said no to this held DevOps shift, or did not answer within
    * 24 hours. The server ends the request instead of re-queueing it (a re-queue held it again every minute).
@@ -2377,6 +2402,15 @@ export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSch
  * resumes DevOps requests that waited for it. Not acked: the next welcome sends it again.
  */
 export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
+/**
+ * A20: the DevOps preconditions of this workstation as the runner reads them now: the (organisation, DevOps engineer)
+ * pairs that hold the grant and, per runtime, why the DevOps box cannot start here (null: it can). Sent on welcome and
+ * whenever it changes; the server resumes parked DevOps work from it. Not acked.
+ */
+export const DevopsStateSchema = msg('devops.state', {
+  grants: z.array(z.object({ orgId: z.uuid(), agentId: z.uuid() })).max(500),
+  boxes: z.array(z.object({ runtime: z.string().max(40), missing: z.string().max(300).nullable() })).max(20),
+});
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -2881,6 +2915,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageDirectReportSchema,
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
+  DevopsStateSchema,
   ReleaseArtefactPreparedSchema,
   AckSchema,
 ]);

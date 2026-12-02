@@ -40,6 +40,7 @@ const TRIGGER_TYPES = new Set([
   'CardCreated',
   'ClaimReleased',
   'ShiftEnded',
+  'DevOpsWorkResumed',
   'ReviewRequested',
   'ChangesRequested',
   'ReviewApproved',

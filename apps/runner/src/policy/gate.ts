@@ -14,7 +14,14 @@ import {
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
 import { localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
-import { beyondKind, inCodeFolder, profileOf, SETUP_BEYOND } from './trust-profile.ts';
+import {
+  beyondKind,
+  depsAllowedFor,
+  depsBeyond,
+  inCodeFolder,
+  profileOf,
+  SETUP_BEYOND,
+} from './trust-profile.ts';
 
 /**
  * The runner's decision for a privileged server command (R18-S), kept pure so every rule is a unit test: run it now,
@@ -23,7 +30,12 @@ import { beyondKind, inCodeFolder, profileOf, SETUP_BEYOND } from './trust-profi
  */
 export type GateDecision =
   /** `toolsOnly` (quiet-approvals [D3]): only the checksum-verified tool downloads run, nothing else. */
-  | { action: 'run'; toolsOnly?: boolean }
+  | {
+      action: 'run';
+      toolsOnly?: boolean;
+      /** A12.4: normalized remotes whose dependency steps may run inside a tools-only run (absent: none). */
+      depsRepos?: string[];
+    }
   | {
       action: 'hold';
       kind: string;
@@ -35,7 +47,17 @@ export type GateDecision =
       /** A12: what is beyond the Standard profile (set by a gate, folded into the text by `withBeyond`). */
       beyond?: string[];
     }
-  | { action: 'refuse'; reason: string };
+  | { action: 'refuse'; reason: string; blocked?: DevopsBlock };
+
+/**
+ * A20: a refusal that fixes itself once a local step is done (the DevOps grant, the box setup): the server parks the work
+ * instead of offering it again. `command` is the exact local command that fixes it, when there is one.
+ */
+export interface DevopsBlock {
+  cause: 'grant' | 'box';
+  missing: string;
+  command: string | null;
+}
 
 /**
  * A12: under the Standard profile a hold says in plain words what is beyond the profile (appended to the detail, the
@@ -313,10 +335,6 @@ export function gateEnvEnsure(
   const p: EnvEnsurePayload = parsed.data;
   const widens = p.access.allowInstall || p.access.allowedPaths.length > 0;
   if (!widens) return { action: 'run' }; // nothing beyond the locally granted rights is asked for
-  // quiet-approvals [D3]: with the local `toolInstall` tick (and no extra paths, setup done) the checksum-verified tool
-  // downloads run without asking; dependency steps and tools without a checksum still wait for one local yes
-  if (policy.toolInstall === true && p.access.allowedPaths.length === 0 && !setupPending(policy))
-    return { action: 'run', toolsOnly: true };
   // A12 Standard profile: the same tools-only run, also with paths, when every path is a new folder inside the code folder
   if (profileOf(policy) === 'standard' && !setupPending(policy)) {
     const roots = ctx.codeRoots ?? [];
@@ -339,8 +357,15 @@ export function gateEnvEnsure(
         reason: `the folder ${overCeiling[0]} is inside the Standard profile but beyond the most this computer gives DevOps (Approvals on this computer > folders DevOps may be given): nothing ran`,
       };
     if (outside.length) return envEnsureHold(policy, p, outside);
-    return { action: 'run', toolsOnly: true };
+    // A12.4: the dependency installs of the repositories accepted at setup run inside the same tools-only run
+    const depsRepos = depsAllowedFor(policy, p.repos);
+    return { action: 'run', toolsOnly: true, ...(depsRepos.length ? { depsRepos } : {}) };
   }
+  // (checked after Standard, so a Standard computer with the tick still gets its dependency installs)
+  // quiet-approvals [D3]: with the local `toolInstall` tick (and no extra paths, setup done) the checksum-verified tool
+  // downloads run without asking; dependency steps and tools without a checksum still wait for one local yes
+  if (policy.toolInstall === true && p.access.allowedPaths.length === 0 && !setupPending(policy))
+    return { action: 'run', toolsOnly: true };
   return envEnsureHold(policy, p);
 }
 
@@ -348,16 +373,25 @@ export function gateEnvEnsure(
  * `env.ensure` held after its allowed part (the checksum-verified downloads) ran: the same hold as without the tick,
  * plus what is left. Under Standard each left item says why it is beyond the profile.
  */
-export function heldEnvEnsure(policy: Policy, payload: unknown, left: string[]): GateDecision {
+export function heldEnvEnsure(
+  policy: Policy,
+  payload: unknown,
+  left: string[],
+  /** A12.4: the repository name of a deferred dependency step (absent or undefined: a tool or an unknown step). */
+  depRepoOf?: (item: string) => string | undefined,
+): GateDecision {
   const parsed = EnvEnsurePayloadSchema.safeParse(payload);
   if (!parsed.success) return { action: 'refuse', reason: 'malformed env.ensure payload' };
   const held = envEnsureHold({ ...policy, toolInstall: false }, parsed.data);
   return withBeyond(
     policy,
     held,
-    left.map(
-      (x) => `${x} is a dependency install or a tool without a checksum: not part of the Standard profile`,
-    ),
+    left.map((x) => {
+      const repo = policy.dependencyInstallRepos ? depRepoOf?.(x) : undefined;
+      return repo
+        ? depsBeyond(repo)
+        : `${x} is a dependency install or a tool without a checksum: not part of the Standard profile`;
+    }),
   );
 }
 
@@ -596,15 +630,15 @@ export function gateDevopsShift(
   s: DevopsShiftInput,
   granted: boolean = policy.devops.agents[s.orgId] === s.agentId,
 ): GateDecision {
-  if (!granted)
+  if (!granted) {
+    const command = localCommand(runnerCli(policy), 'devops grant', [s.orgId, '--agent', s.agentId]);
     return {
       action: 'refuse',
       // card 22: where the missing switch lives, with the exact command (the runner user's CLI, as the Desk step shows it)
-      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(
-        localCommand(runnerCli(policy), 'devops grant', [s.orgId, '--agent', s.agentId]),
-        s.orgId,
-      )}`,
+      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(command, s.orgId)}`,
+      blocked: { cause: 'grant', missing: 'the DevOps grant for this organisation', command },
     };
+  }
   const pending = setupPending(policy);
   if (policy.devopsRequests === 'auto' && !pending) return { action: 'run' };
   return withBeyond(policy, {

@@ -282,6 +282,7 @@ import {
   TEST_SERVICE_ROLES,
   type TestServiceDecision,
   type TestServicesSeen,
+  testerBrowserNote,
   testerScratchNote,
   testerShiftEnv,
   testServiceDomains,
@@ -299,6 +300,7 @@ import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
+import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -1288,7 +1290,16 @@ export class ShiftSupervisor {
   refuseStart(
     shiftId: string,
     detail: string,
-    opts: { refusedLocally?: boolean; cancelled?: boolean; requestId?: string } = {},
+    opts: {
+      refusedLocally?: boolean;
+      /** A20: what is missing (the DevOps grant, the box setup) and the command that fixes it. */
+      devopsBlocked?: { cause: string; orgId: string; agentId: string; missing: string; command?: string };
+      /** The server parks on `devops_blocked`: send that reason (an older server would not parse it). */
+      parkReason?: boolean;
+      /** GWP-32: the request was cancelled; the shift ends as cancelled. */
+      cancelled?: boolean;
+      requestId?: string;
+    } = {},
   ): void {
     if (opts.refusedLocally) {
       this.log.warn(`shift ${shiftId} refused on this workstation: ${detail}`);
@@ -1302,7 +1313,20 @@ export class ShiftSupervisor {
       });
       return;
     }
-    this.reject(shiftId, 'internal', detail);
+    this.reject(
+      shiftId,
+      opts.devopsBlocked && opts.parkReason ? 'devops_blocked' : 'internal',
+      detail,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      opts.devopsBlocked,
+    );
   }
 
   private reject(
@@ -1316,6 +1340,7 @@ export class ShiftSupervisor {
       | 'environment_not_ready'
       | 'auth_expired'
       | 'usage_limited'
+      | 'devops_blocked'
       | 'internal',
     detail?: string,
     conflictedFiles?: string[],
@@ -1326,6 +1351,7 @@ export class ShiftSupervisor {
     capacity?: ShiftCapacity,
     rebaseError?: RebaseErrorInfo,
     guardViolations?: GuardViolation[],
+    devopsBlocked?: { cause: string; orgId: string; agentId: string; missing: string; command?: string },
   ): void {
     // Every rejection leaves a line here and a reason on the wire: "the runner refused" without either cost a day of
     // searching (backlog #79).
@@ -1343,6 +1369,7 @@ export class ShiftSupervisor {
       ...(capacity ? { capacity } : {}),
       ...(rebaseError ? { rebaseError } : {}),
       ...(guardViolations?.length ? { guardViolations: guardViolations.slice(0, 50) } : {}),
+      ...(devopsBlocked ? { devopsBlocked } : {}),
     });
   }
 
@@ -2088,11 +2115,26 @@ export class ShiftSupervisor {
       else if (d.answering === false) this.addProgress(s, 'status', notAnsweringLine(d));
     this.recordTestServices(msg, testDecisions);
     // The tester's per-shift E2E scratch: under its own TMPDIR, so inside the write allow-list and swept at shift end.
-    const testerEnv = testerShiftEnv({ isTester, autoBridged, tmp: sandbox.tmp, binDir: paths.bin });
+    // The shared Playwright browser cache, only when the sandbox can read it (inside a tool folder the shift may read)
+    const cache = playwrightBrowsersPath();
+    const browsersPath =
+      isTester &&
+      existsSync(cache) &&
+      (tc?.readDirs ?? []).some((d) => cache === join(d, PLAYWRIGHT_BROWSERS_DIR))
+        ? cache
+        : undefined;
+    const testerEnv = testerShiftEnv({
+      isTester,
+      autoBridged,
+      tmp: sandbox.tmp,
+      binDir: paths.bin,
+      ...(browsersPath ? { browsersPath } : {}),
+    });
     if (testerEnv.AOM_E2E_DIR && testerEnv.AOM_AGENT_TMP_ROOT && testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR) {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
+      if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
     }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.

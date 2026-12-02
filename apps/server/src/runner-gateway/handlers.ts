@@ -2,6 +2,8 @@ import {
   CAPABILITY_REGISTRY_FEATURE,
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
+  DEVOPS_PARK_FEATURE,
+  DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
   isDelegateServerRpc,
@@ -47,6 +49,7 @@ import {
   endDevopsShift,
 } from '../commands/devops.ts';
 import { devopsCardRpc } from '../commands/devops-card.ts';
+import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
@@ -368,6 +371,11 @@ export class RunnerHandlers {
         if (s) this.ctx.services.dispatcher.cooldown.set(s.agent_id, this.ctx.clock.now().getTime() + 30_000);
         await this.withInbox(conn, msg.id, (tx) => applyShiftRejected(this.ctx, tx, ws, msg));
         this.ack(conn, msg);
+        // A20: a local-step notice for the cause that is now parked would be a second Desk item: drop it
+        if (msg.reason === 'devops_blocked' || msg.devopsBlocked)
+          void this.syncLocalSteps(conn).catch((err) =>
+            this.ctx.log.warn({ err }, 'local step notices not synced'),
+          );
         // an empty repository queues env.ensure (uat-runner-fixes-3)
         if (msg.branchProblem?.emptyRepository)
           void Promise.resolve(this.deliverPending(conn.workstationId)).catch(() => undefined);
@@ -571,6 +579,10 @@ export class RunnerHandlers {
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
+        return;
+      case 'devops.state':
+        // A20: the grants and box setups this computer has now: parked DevOps work whose cause is gone resumes
+        if (await resumeFromState(this.ctx, ws, msg)) this.ctx.services.dispatcher.trigger();
         return;
       case 'approvals.held':
         // What the runner holds for a local approval (R18-S): shown on the workstation page, never approved here (R22).
@@ -1153,6 +1165,7 @@ export class RunnerHandlers {
     conn.limitSource = shiftLimitSourceFor(ctx, setting);
     conn.limitChangedAt = now;
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
+    conn.pushesDevopsState = (msg.capabilities ?? []).includes(DEVOPS_STATE_CAPABILITY);
     conn.relaysHeldDeny = (msg.capabilities ?? []).includes(HELD_DENY_CAPABILITY);
     conn.lastRepos = msg.repos;
     conn.lastBrokenRepos = msg.brokenRepos ?? [];
@@ -1288,6 +1301,7 @@ export class RunnerHandlers {
       runnerPin: await pinForWelcome(ctx.pool, conn.workstationId),
       features: [
         CHAT_ACTIVITY_FEATURE,
+        DEVOPS_PARK_FEATURE,
         RUN_USAGE_FEATURE,
         DELEGATE_GRANTS_FEATURE,
         CAPABILITY_REGISTRY_FEATURE,
@@ -1740,8 +1754,10 @@ export class RunnerHandlers {
         shiftId: s.shiftId,
       })),
     ];
+    // A20: a missing DevOps grant or box setup is already one Desk item of its own while its work is parked
+    const parked = await parkedStepKeys(this.ctx.pool, conn.workstationId);
     const withCards = [];
-    for (const e of entries) {
+    for (const e of entries.filter((x) => !parked.has(x.key))) {
       let cardIds: string[] = [];
       let devopsRequestId: string | undefined = (e as { requestId?: string }).requestId;
       if (e.shiftId && !devopsRequestId) {

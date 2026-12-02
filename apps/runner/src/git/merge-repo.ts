@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
@@ -7,7 +7,7 @@ import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
-import { appPushEntry, casUpdateRef, type GitResult, git, revParse, setPushScope } from './git.ts';
+import { appPushEntry, casUpdateRef, type GitResult, git, originTip, revParse, setPushScope } from './git.ts';
 import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
@@ -204,6 +204,44 @@ export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): P
   return 'sha' in t ? t.sha : null;
 }
 
+/**
+ * Rule B in the private repository for callers whose messages depend on `originTip`: the same `ls-remote` and the same
+ * `GitError` (it throws when origin cannot be asked, null when the branch does not exist). The caller checks the commit.
+ */
+export const originTipStrictIn = (mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> =>
+  originTip(mr.path, branch, { args: auth?.args ?? [], env: { ...(auth?.env ?? {}), GIT_DIR: mr.path } });
+
+/**
+ * Runs `fn` in a throwaway worktree of the private repository, detached at `sha` (which must be in it). Leftovers of a
+ * crash are pruned first (calls run under the clone lock, so nothing live is removed); the worktree is always removed.
+ */
+export async function withPrivateWorktree<T>(
+  mr: MergeRepo,
+  sha: string,
+  fn: (worktree: string) => Promise<T>,
+): Promise<T> {
+  const dir = mr.path.replace(/\.git$/, '.wt');
+  await gitIn(mr, ['worktree', 'prune']);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const wt = join(dir, randomBytes(6).toString('hex'));
+  // the trees do not change: a git-lfs smudge filter must not download every LFS object into the private repository
+  const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', wt, sha], {
+    env: { GIT_LFS_SKIP_SMUDGE: '1' },
+  });
+  if (add.exitCode !== 0)
+    throw new MergeRepoError(`could not make a private worktree: ${(add.stderr || add.stdout).trim()}`);
+  try {
+    return await fn(wt);
+  } finally {
+    const rm = await gitIn(mr, ['worktree', 'remove', '--force', wt]);
+    if (rm.exitCode !== 0) {
+      rmSync(wt, { recursive: true, force: true });
+      await gitIn(mr, ['worktree', 'prune']);
+    }
+  }
+}
+
 export const revParseIn = async (mr: MergeRepo, ref: string): Promise<string | null> => {
   const r = await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   return r.exitCode === 0 ? r.stdout.trim() : null;
@@ -237,7 +275,8 @@ export async function ingest(
       ok: false,
       reason: `${opts.what} is at ${sha.slice(0, 10)}, but this runner last recorded ${opts.recorded?.slice(0, 10) ?? 'nothing'}`,
     };
-  if (await hasCommitIn(mr, sha)) return { ok: true };
+  // always fetched: a failed fetch can leave a commit whose tree is incomplete, so presence proves nothing (git's own
+  // connectivity check skips the transfer when the whole closure is already here)
   const ref = `refs/guildwise/ingest/${sha}`;
   const f = await gitIn(
     mr,
@@ -314,7 +353,7 @@ export function cleanMessage(msg: string): string {
 }
 
 /** The clone's own signing settings (its local config is not writable by sessions), as `-c` options for commit-tree. */
-async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
+export async function signingArgs(clone: string): Promise<{ conf: string[]; sign: boolean }> {
   const get = async (k: string) =>
     (await git(clone, ['config', '--local', '--get', k])).stdout.trim() || undefined;
   const conf: string[] = [];
@@ -462,11 +501,19 @@ export async function pushFrom(
   return { stdout: '', stderr: 'the push was not made', exitCode: 1 };
 }
 
-/** Fetches `sha` from the private repository into the shared clone (objects only, no ref). */
-export const bringBack = (mr: MergeRepo, sha: string): Promise<GitResult> =>
-  git(mr.clone, [...FILE_FETCH, 'fetch', '--no-tags', '--no-write-fetch-head', mr.path, sha], {
+/**
+ * Fetches `sha` from the private repository into the shared clone (objects only, no ref). The pack may be a thin one,
+ * a delta against an object the shared clone "has": when a writer swapped such an object the delta cannot be applied,
+ * so the fetch is run again without negotiation (no haves: a full pack, nothing deltaed against the shared store).
+ */
+export async function bringBack(mr: MergeRepo, sha: string): Promise<GitResult> {
+  const args = ['fetch', '--no-tags', '--no-write-fetch-head', mr.path, sha];
+  const first = await git(mr.clone, [...FILE_FETCH, ...args], { env: { ...SAFE_GIT_ENV } });
+  if (first.exitCode === 0) return first;
+  return git(mr.clone, [...FILE_FETCH, '-c', 'fetch.negotiationAlgorithm=noop', ...args], {
     env: { ...SAFE_GIT_ENV },
   });
+}
 
 /**
  * Moves a local branch of the shared clone to `next` (already fetched back) only when it still is `expectedOld` and
