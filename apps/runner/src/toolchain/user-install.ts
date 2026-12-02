@@ -14,6 +14,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -73,6 +74,11 @@ export interface Archive {
   into?: { dir: string; mode: 'merge' | 'replace' };
   /** A path whose existence proves this archive is already installed (default: the install folder). */
   present?: string;
+  /**
+   * Empty files (relative names) written into the unpacked content before it is moved into place, so each exists only
+   * with a complete install (Playwright's `INSTALLATION_COMPLETE`).
+   */
+  markers?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
 }
@@ -377,6 +383,10 @@ async function installArchive(
         if (!only || !statSync(only).isDirectory())
           throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
         content = only;
+      }
+      for (const m of a.markers ?? []) {
+        if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);
+        writeFileSync(join(content, m), '');
       }
       if (a.into?.mode === 'merge') mergeInto(content, dest);
       else {
