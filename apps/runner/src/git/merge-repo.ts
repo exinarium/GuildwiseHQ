@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
+import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
+import { APP_TOKEN_ENV } from '../forge/http.ts';
+import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
-import { casUpdateRef, type GitResult, git, revParse, setPushScope } from './git.ts';
+import { appPushEntry, casUpdateRef, type GitResult, git, revParse, setPushScope } from './git.ts';
+import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { SAFE_GIT_ENV } from './scratch-clone.ts';
@@ -340,9 +345,88 @@ export async function commitMerge(
   return sha;
 }
 
-/** `git push origin <sha>:<dst>` from the private repository (the app tripwire still applies: see `setPushScope`). */
-export const pushFrom = (mr: MergeRepo, sha: string, dst: string, auth?: Auth): Promise<GitResult> =>
-  gitIn(mr, [...(auth?.args ?? []), 'push', 'origin', '--', `${sha}:${dst}`], { env: auth?.env ?? {} });
+export interface PushCredentials {
+  /** Auth for the push target URL. Throws AppIdentityError when an app token cannot be minted. */
+  auth?: (url: string) => Promise<Auth>;
+  /** Drops `rejected` from the token cache so the next `auth` mints a fresh one (app repositories). */
+  renew?: (url: string, rejected: string) => Promise<void>;
+  /** The payload's plan: only used to say why no app credential was attached. */
+  plan?: PostAsPlan | null;
+}
+
+export type PushResult = GitResult & { appFailure?: 'mint_failed' | 'not_attached' };
+
+const notAttached = (why: string): string => `the app token was not attached to the push (${why})`;
+
+/** git's words for a credential the host did not take (never a 403 permission or protected-branch refusal). */
+export const isCredentialRejection = (s: string): boolean =>
+  /Authentication failed|Invalid username or (token|password)|could not read (Username|Password)|returned error: 401|Repository not found/i.test(
+    s,
+  );
+
+/**
+ * `git push origin <sha>:<dst>` from the private repository: the one place an app push gets its credential. It reads the
+ * target from the merge repository's own origin, asks for auth for that URL right before the push (the caller holds the
+ * repo lock), never pushes an app repository without the app marker, and when the host refuses the credential it renews
+ * the token once and pushes once more. At most 2 auth calls and 2 pushes. Never falls back to another identity.
+ */
+export async function pushFrom(
+  mr: MergeRepo,
+  sha: string,
+  dst: string,
+  creds: PushCredentials = {},
+): Promise<PushResult> {
+  const url = (await gitIn(mr, ['remote', 'get-url', 'origin'])).stdout.trim();
+  if (!url)
+    return {
+      stdout: '',
+      stderr: 'the push target (origin of the merge repository) could not be read',
+      exitCode: 1,
+    };
+  const app = appPushEntry(mr.path, url);
+  const normalized = normalizeRemoteUrl(url);
+  const getAuth = async (): Promise<Auth> => (creds.auth ? creds.auth(url) : { args: [], env: {} });
+  let a: Auth = { args: [], env: {} };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      a = await getAuth();
+      // an app repository without the marker: ask once more, then refuse (the tripwire would, too)
+      if (app && !a.env[APP_GIT_MARKER] && attempt === 1) a = await getAuth();
+    } catch (err) {
+      if (!(err instanceof AppIdentityError)) throw err;
+      if (attempt === 1) continue;
+      throw new AppIdentityError(err.app, mintFailureText(err), err.ctx, err.mint);
+    }
+    if (app && !a.env[APP_GIT_MARKER]) {
+      const why =
+        postAsFor(creds.plan, normalized)?.source !== 'app'
+          ? `this request's plan does not put ${repoNameOf(normalized)} on the app`
+          : `no app credential came back for ${repoNameOf(normalized)}`;
+      return {
+        stdout: '',
+        stderr: `${notAttached(why)}\n${tripwireMessage(normalized, app.label)}`,
+        exitCode: 128,
+        appFailure: 'not_attached',
+      };
+    }
+    const r: PushResult = await gitIn(mr, [...a.args, 'push', 'origin', '--', `${sha}:${dst}`], {
+      env: a.env,
+    });
+    const token = a.env[APP_TOKEN_ENV];
+    if (r.exitCode === 0 || !a.env[APP_GIT_MARKER] || !isCredentialRejection(r.stderr)) return r;
+    if (attempt === 2) {
+      const first = redact(r.stderr.split('\n').find((l) => l.trim()) ?? '').trim();
+      return {
+        ...r,
+        stderr: `the app token was not attached to the push: the host did not accept it twice (${first})`,
+        appFailure: 'not_attached',
+      };
+    }
+    if (token && creds.renew) await creds.renew(url, token);
+  }
+  /* c8 ignore next */
+  return { stdout: '', stderr: 'the push was not made', exitCode: 1 };
+}
 
 /** Fetches `sha` from the private repository into the shared clone (objects only, no ref). */
 export const bringBack = (mr: MergeRepo, sha: string): Promise<GitResult> =>

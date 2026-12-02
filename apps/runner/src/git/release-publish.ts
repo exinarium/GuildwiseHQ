@@ -39,6 +39,7 @@ import {
   MergeRepoError,
   mergeTrees,
   originTipIn,
+  type PushCredentials,
   pushFrom,
   revParseIn,
   withMergeRepo,
@@ -58,6 +59,8 @@ export interface ReleasePublishInput {
   integrationDir: string;
   forgeEnv: ForgeEnv;
   auth?: GitAuth;
+  /** Drops the app token the host refused for a push to `url` (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /** Opens the release PR when main is protected and Guildwise had to merge itself. */
   pr?: PrCreator;
 }
@@ -446,7 +449,11 @@ async function landByMerge(
         if (err instanceof MergeRepoError) return { result: failed('land', err.message) };
         throw err;
       }
-      const push = await pushFrom(mr, sha, `refs/heads/${base}`, a);
+      const push = await pushFrom(mr, sha, `refs/heads/${base}`, {
+        ...(input.auth ? { auth: (u: string) => input.auth!(u, p.forge) } : {}),
+        ...(input.renew ? { renew: input.renew } : {}),
+        plan: p.postAs ?? null,
+      });
       if (push.exitCode !== 0) {
         const why = (push.stderr || push.stdout).trim();
         if (isProtectedBranchRejection(why) && input.pr) {
