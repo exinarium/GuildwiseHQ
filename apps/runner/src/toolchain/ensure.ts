@@ -386,7 +386,8 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
       // A12.4: the repositories accepted at setup install here, but only when every tool is in place (a deferred tool
       // holds the command anyway, and the replay after the yes runs everything)
       const allowed = deferred.length === 0 ? runs.filter((r) => deps.depsAllowed?.(r.remote) === true) : [];
-      if (allowed.length) reports.push(...(await installDependencies(allowed, tables, p.access, done, deps, log)));
+      if (allowed.length)
+        reports.push(...(await installDependencies(allowed, tables, p.access, done, deps, log)));
       for (const run of runs) {
         if (allowed.includes(run)) continue;
         for (const d of run.detections) {

@@ -42,7 +42,9 @@ function machine(extra: Record<string, unknown> = {}) {
     writeFileSync(
       join(dataRoot, 'setup-offers.json'),
       JSON.stringify({
-        orgs: [{ orgId: ORG_A, orgName: 'Acme', role: 'Owner', devopsAgentId: AGENT_A, devopsAgentName: 'Devon' }],
+        orgs: [
+          { orgId: ORG_A, orgName: 'Acme', role: 'Owner', devopsAgentId: AGENT_A, devopsAgentName: 'Devon' },
+        ],
         repos,
         ...extra,
       }),
@@ -143,17 +145,15 @@ describe('setup: the Standard block (A12.4)', () => {
     expect(m.out.some((l) => l.includes('dependency installs 1 repository without asking'))).toBe(true);
   });
 
-  it.each([
-    'i accept the standard profile',
-    'I accept the Standard',
-    'yes',
-    `${STANDARD_ACCEPT_PHRASE}!`,
-  ])('a different answer (%s) is Strict', async (answer) => {
-    const m = machine();
-    await runSetup(m.deps(prompter(answer)), opts());
-    expect('trustProfile' in m.policy()).toBe(false);
-    expect(m.policy().devops.agents).toEqual({});
-  });
+  it.each(['i accept the standard profile', 'I accept the Standard', 'yes', `${STANDARD_ACCEPT_PHRASE}!`])(
+    'a different answer (%s) is Strict',
+    async (answer) => {
+      const m = machine();
+      await runSetup(m.deps(prompter(answer)), opts());
+      expect('trustProfile' in m.policy()).toBe(false);
+      expect(m.policy().devops.agents).toEqual({});
+    },
+  );
 
   it('no prompter (--yes) with the environment variable set is Strict', async () => {
     process.env.GUILDWISE_TRUST_PROFILE = 'standard';
@@ -223,7 +223,12 @@ describe('codeFoldersOf', () => {
     const code = join(home, 'code');
     mkdirSync(pair);
     mkdirSync(code);
-    const nl = { home, policyRoot: join(home, '.config'), runnerRoot: join(home, '.aom-runner'), worktrees: join(home, 'wt') };
+    const nl = {
+      home,
+      policyRoot: join(home, '.config'),
+      runnerRoot: join(home, '.aom-runner'),
+      worktrees: join(home, 'wt'),
+    };
     writeFileSync(join(pair, 'config.json'), JSON.stringify({ repoRoots: [code, home] }));
     const r = codeFoldersOf([pair], join(home, 'src'), nl);
     expect(r.folders).toEqual([realpathSync(code)]);

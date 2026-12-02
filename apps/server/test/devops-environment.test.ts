@@ -226,6 +226,8 @@ describe('A12.4: a check that ran under old access is asked again', () => {
     answer(env.commandId, notReady);
     await settle();
     await r.barrier();
-    expect(r.received.slice(before).filter((m: any) => m.type === 'command' && m.command === 'env.ensure')).toEqual([]);
+    expect(
+      r.received.slice(before).filter((m: any) => m.type === 'command' && m.command === 'env.ensure'),
+    ).toEqual([]);
   });
 });

@@ -24,7 +24,11 @@ const ctx = {
   codeRoots: [CODE],
   folderOk: (p: string, roots: readonly string[]) => roots.some((r) => p.startsWith(`${r}/`)),
 };
-const repo = (n: string) => ({ repoId: `0190a000-0000-7000-8000-00000000001${n}`, name: n, remoteUrlNormalized: `x/${n}` });
+const repo = (n: string) => ({
+  repoId: `0190a000-0000-7000-8000-00000000001${n}`,
+  name: n,
+  remoteUrlNormalized: `x/${n}`,
+});
 const env = (a: object = {}) => ({
   requestId: '0190a000-0000-7000-8000-000000000010',
   projectId: '0190a000-0000-7000-8000-000000000011',
@@ -37,8 +41,12 @@ describe('dependencyInstallRepos in the sealed policy', () => {
   it('is absent by default and capped at 500 repositories', () => {
     expect('dependencyInstallRepos' in DEFAULT_POLICY).toBe(false);
     const many = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`x/${i}`, true]));
-    expect(() => PolicySchema.parse({ ...DEFAULT_POLICY, dependencyInstallRepos: many })).toThrow(/at most 500/);
-    expect(() => PolicySchema.parse({ ...DEFAULT_POLICY, dependencyInstallRepos: { 'x/a': false } })).toThrow();
+    expect(() => PolicySchema.parse({ ...DEFAULT_POLICY, dependencyInstallRepos: many })).toThrow(
+      /at most 500/,
+    );
+    expect(() =>
+      PolicySchema.parse({ ...DEFAULT_POLICY, dependencyInstallRepos: { 'x/a': false } }),
+    ).toThrow();
   });
 
   it('grants: set sorted and unique, empty or null deletes, narrowing to strict drops it', () => {
@@ -66,12 +74,19 @@ describe('dependencyInstallRepos in the sealed policy', () => {
 describe('depsAllowedFor', () => {
   it('Standard and setup done: only the listed repositories', () => {
     const p = set({ trustProfile: 'standard', dependencyInstallRepos: { 'x/a': true } });
-    expect(depsAllowedFor(p, [repo('a'), repo('b')].map((r) => r))).toEqual(['x/a']);
+    expect(
+      depsAllowedFor(
+        p,
+        [repo('a'), repo('b')].map((r) => r),
+      ),
+    ).toEqual(['x/a']);
   });
   it('Strict, setup pending or no list: none', () => {
     expect(depsAllowedFor(set({ dependencyInstallRepos: BOTH }), [repo('a')])).toEqual([]);
     expect(
-      depsAllowedFor(set({ trustProfile: 'standard', dependencyInstallRepos: BOTH, setupDone: false }), [repo('a')]),
+      depsAllowedFor(set({ trustProfile: 'standard', dependencyInstallRepos: BOTH, setupDone: false }), [
+        repo('a'),
+      ]),
     ).toEqual([]);
     expect(depsAllowedFor(set({ trustProfile: 'standard' }), [repo('a')])).toEqual([]);
   });
@@ -79,7 +94,9 @@ describe('depsAllowedFor', () => {
 
 describe('gateEnvEnsure with dependency repositories', () => {
   it('Standard: every repository allowed gives depsRepos for all; some gives the subset', () => {
-    expect(gateEnvEnsure(set({ trustProfile: 'standard', dependencyInstallRepos: BOTH }), env(), ctx)).toEqual({
+    expect(
+      gateEnvEnsure(set({ trustProfile: 'standard', dependencyInstallRepos: BOTH }), env(), ctx),
+    ).toEqual({
       action: 'run',
       toolsOnly: true,
       depsRepos: ['x/a', 'x/b'],
@@ -90,12 +107,19 @@ describe('gateEnvEnsure with dependency repositories', () => {
   });
 
   it('Standard without a list: no depsRepos key (as before)', () => {
-    expect(gateEnvEnsure(set({ trustProfile: 'standard' }), env(), ctx)).toEqual({ action: 'run', toolsOnly: true });
+    expect(gateEnvEnsure(set({ trustProfile: 'standard' }), env(), ctx)).toEqual({
+      action: 'run',
+      toolsOnly: true,
+    });
   });
 
   it('Standard with the toolInstall tick still takes the Standard branch (depsRepos kept)', () => {
     expect(
-      gateEnvEnsure(set({ trustProfile: 'standard', toolInstall: true, dependencyInstallRepos: BOTH }), env(), ctx),
+      gateEnvEnsure(
+        set({ trustProfile: 'standard', toolInstall: true, dependencyInstallRepos: BOTH }),
+        env(),
+        ctx,
+      ),
     ).toEqual({ action: 'run', toolsOnly: true, depsRepos: ['x/a', 'x/b'] });
   });
 
@@ -114,7 +138,12 @@ describe('heldEnvEnsure per-repository line', () => {
   const repoOf = (item: string) => (item === 'pnpm install (b)' ? 'b' : undefined);
 
   it('Standard with the list: a deferred dependency names its repository', () => {
-    const d = heldEnvEnsure(set({ trustProfile: 'standard', dependencyInstallRepos: { 'x/a': true } }), env(), left, repoOf);
+    const d = heldEnvEnsure(
+      set({ trustProfile: 'standard', dependencyInstallRepos: { 'x/a': true } }),
+      env(),
+      left,
+      repoOf,
+    );
     if (d.action !== 'hold') throw new Error('expected a hold');
     expect(d.summary).toContain(`beyond Standard: ${depsBeyond('b')}`.slice(0, 100));
     expect(d.detail).toContain(`  - ${depsBeyond('b')}`);

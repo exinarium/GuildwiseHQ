@@ -14,7 +14,14 @@ import {
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
 import { localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
-import { beyondKind, depsAllowedFor, depsBeyond, inCodeFolder, profileOf, SETUP_BEYOND } from './trust-profile.ts';
+import {
+  beyondKind,
+  depsAllowedFor,
+  depsBeyond,
+  inCodeFolder,
+  profileOf,
+  SETUP_BEYOND,
+} from './trust-profile.ts';
 
 /**
  * The runner's decision for a privileged server command (R18-S), kept pure so every rule is a unit test: run it now,

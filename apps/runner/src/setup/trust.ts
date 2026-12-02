@@ -23,17 +23,24 @@ export function standardBlock(c: Choices, codeFolderNote: string[] = []): string
     if (newRepos.length) {
       out.push('   Repositories added since; their dependency installs still ask:');
       for (const r of newRepos) out.push(`       ${r.name} (${r.id})`);
-      out.push(`   Type "${STANDARD_ACCEPT_PHRASE}" to let these install without asking too, or press Enter to keep it as it is.`);
+      out.push(
+        `   Type "${STANDARD_ACCEPT_PHRASE}" to let these install without asking too, or press Enter to keep it as it is.`,
+      );
     } else out.push('   Nothing new to accept. Press Enter to keep it.');
     return out;
   }
   out.push(' Standard: without asking you each time, DevOps may');
-  out.push("   - download the tools your projects need, only with a published checksum, into the runner's own folder");
+  out.push(
+    "   - download the tools your projects need, only with a published checksum, into the runner's own folder",
+  );
   out.push(`   - clone and write in new folders inside ${folders} (the runner's code folder)`);
   if (newRepos.length) {
-    out.push('   - install the dependencies of these repositories, without their install scripts unless line 5 allows them:');
+    out.push(
+      '   - install the dependencies of these repositories, without their install scripts unless line 5 allows them:',
+    );
     for (const r of newRepos) out.push(`       ${r.name} (${r.id})`);
-  } else out.push('   - install dependencies: no project repositories yet (repositories added later still ask)');
+  } else
+    out.push('   - install dependencies: no project repositories yet (repositories added later still ask)');
   out.push('   - use Docker only through the gatekeeper on this computer');
   if (helpers.length)
     for (const o of helpers)
@@ -69,7 +76,11 @@ export async function askTrustProfile(
       : `Type "${STANDARD_ACCEPT_PHRASE}" to choose Standard, or press Enter for Strict:`;
   const typed = (await p.text(prompt)).trim();
   if (typed === STANDARD_ACCEPT_PHRASE) {
-    say(c.trustProfile === 'standard' ? 'Standard: the new repositories were added.' : 'Standard: accepted at this keyboard.');
+    say(
+      c.trustProfile === 'standard'
+        ? 'Standard: the new repositories were added.'
+        : 'Standard: accepted at this keyboard.',
+    );
     return acceptStandard(c);
   }
   say(c.trustProfile === 'standard' ? 'Standard: kept as it was.' : 'Strict: everything asks, as before.');

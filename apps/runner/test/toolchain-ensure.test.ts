@@ -591,10 +591,7 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
 
   describe('A12.4: dependency installs of the repositories accepted at setup', () => {
     const twoRepos = () => {
-      const a = setup(
-        { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' },
-        { dependencies: true },
-      );
+      const a = setup({ 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' }, { dependencies: true });
       const webDir = fixture({ 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '20' });
       a.deps.findRepo = async (remote: string) => ({
         localPath: remote === 'github.com/acme/web' ? webDir : a.repoDir,
@@ -635,7 +632,11 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
       );
       answerAll(m, ownNode('v18.19.0'));
       installer.effects.set('node', { answers: ownNode('v22.4.0') });
-      const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true, depsAllowed: () => true });
+      const r = await ensureEnvironment(payload(access()), {
+        ...deps,
+        toolsOnly: true,
+        depsAllowed: () => true,
+      });
       expect(m.calls).not.toContain('pnpm install');
       expect(r.deferred).toContain('pnpm install');
       expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBe(true);

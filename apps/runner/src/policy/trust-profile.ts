@@ -96,4 +96,4 @@ export function depsAllowedFor(
 export const depsBeyond = (name: string): string =>
   `install the dependencies of ${name}: this repository was added after the Standard profile was accepted, so its installs still ask`;
 
-export const SETUP_BEYOND ='setup is not finished on this computer: the profile applies only after setup';
+export const SETUP_BEYOND = 'setup is not finished on this computer: the profile applies only after setup';

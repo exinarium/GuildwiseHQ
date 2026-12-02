@@ -101,7 +101,10 @@ export function trustProfile(p: Policy, v: 'strict' | 'standard'): Policy {
 export function dependencyInstallRepos(p: Policy, ids: readonly string[] | null): Policy {
   const { dependencyInstallRepos: _old, ...rest } = p;
   if (!ids || ids.length === 0) return rest;
-  return { ...rest, dependencyInstallRepos: Object.fromEntries([...new Set(ids)].sort().map((id) => [id, true as const])) };
+  return {
+    ...rest,
+    dependencyInstallRepos: Object.fromEntries([...new Set(ids)].sort().map((id) => [id, true as const])),
+  };
 }
 
 /** quiet-approvals [D3]: checksum-checked tool downloads without asking (local only, never the website's switch). */

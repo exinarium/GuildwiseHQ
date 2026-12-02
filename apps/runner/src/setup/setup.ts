@@ -447,9 +447,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     const n = Object.keys(written.dependencyInstallRepos ?? {}).length;
     say(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
   }
-  say(
-    `  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`,
-  );
+  say(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
   say(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
   say(
     `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,

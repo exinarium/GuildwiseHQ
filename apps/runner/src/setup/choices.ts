@@ -275,7 +275,8 @@ export function initialChoices(input: ChoicesInput): Choices {
 }
 
 /** The offered repositories whose dependency installs would still ask (not in the policy's list yet). */
-export const reposNotAllowed = (c: Choices): RepoItem[] => c.repos.filter((r) => !c.depsRepoIds.includes(r.id));
+export const reposNotAllowed = (c: Choices): RepoItem[] =>
+  c.repos.filter((r) => !c.depsRepoIds.includes(r.id));
 
 /**
  * A12.4: the typed Standard acceptance. Every offered helper starts at Yes and item 7 at Yes; the screen may still set

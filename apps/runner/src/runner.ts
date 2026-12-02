@@ -3309,7 +3309,12 @@ export class Runner {
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred, (item) => deferredDeps?.[item]);
+      const held = heldEnvEnsure(
+        this.authority.policy(),
+        payload,
+        report.deferred,
+        (item) => deferredDeps?.[item],
+      );
       if (held.action !== 'hold') {
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;

@@ -269,7 +269,10 @@ export const PolicySchema = z
       });
     if (p.docker === 'shared' && !p.dockerHost)
       ctx.addIssue({ code: 'custom', path: ['dockerHost'], message: 'docker "shared" needs dockerHost' });
-    if (p.dependencyInstallRepos && Object.keys(p.dependencyInstallRepos).length > DEPENDENCY_INSTALL_REPOS_MAX)
+    if (
+      p.dependencyInstallRepos &&
+      Object.keys(p.dependencyInstallRepos).length > DEPENDENCY_INSTALL_REPOS_MAX
+    )
       ctx.addIssue({
         code: 'custom',
         path: ['dependencyInstallRepos'],
