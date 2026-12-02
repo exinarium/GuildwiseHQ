@@ -36,6 +36,7 @@ import {
 } from './apps/cli.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { t12Warning } from './box/t12.ts';
+import { declaredPorts, readShmContainers, shmDoctorLines, shmSockets } from './box/test-service-shm.ts';
 import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
@@ -78,6 +79,7 @@ import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
 import {
   applyDockerEnv,
+  daemonSocket,
   dockerChoiceNotice,
   missingDockerSocket,
   readDockerChoice,
@@ -701,6 +703,19 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     socat: !!socat && socat.exitCode === 0,
   }))
     line(l.ok, l.name, l.detail);
+  // Shared memory of a Postgres test service (docs/RUNNER.md "Local test services"): read-only, 2 s per request.
+  if (recorded && process.platform !== 'win32') {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    let policySocket: string | null = null;
+    try {
+      policySocket = daemonSocket(new PolicyStore().get(), uid);
+    } catch {
+      // no policy: the operator's sockets only
+    }
+    const sockets = shmSockets({ policySocket, env: process.env, uid });
+    const containers = await readShmContainers(sockets, declaredPorts(recorded), 2000).catch(() => null);
+    for (const l of shmDoctorLines(recorded, containers)) line(l.ok, l.name, l.detail);
+  }
   const d = await execa('docker', ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
     () => undefined,
   );
