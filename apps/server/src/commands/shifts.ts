@@ -1092,10 +1092,11 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
   const s = await one(tx, 'SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2', [msg.shiftId, ws.id]);
   if (!s || s.status === 'ended') return;
   const card = s.card_id ? await one(tx, 'SELECT * FROM cards WHERE id=$1', [s.card_id]) : undefined;
-  await exec(tx, 'UPDATE shifts SET accepted_at = COALESCE(accepted_at, $2) WHERE id=$1', [
-    s.id,
-    ctx.clock.now(),
-  ]);
+  await exec(
+    tx,
+    'UPDATE shifts SET accepted_at = COALESCE(accepted_at, $2), local_hold_at = NULL WHERE id=$1',
+    [s.id, ctx.clock.now()],
+  );
   const created = msg.branchCreated;
   await ctx.store.append(
     [

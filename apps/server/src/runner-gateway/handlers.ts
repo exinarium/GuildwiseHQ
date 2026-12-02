@@ -184,6 +184,7 @@ import {
 } from './commands-queue.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
+import { syncLocalHolds } from './local-holds.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
@@ -1152,6 +1153,7 @@ export class RunnerHandlers {
     conn.local = msg.local ?? undefined;
     conn.localPolicy = msg.setupPending !== undefined || msg.startupRefused !== undefined;
     conn.helloShiftIds = msg.activeShifts.map((s) => s.shiftId);
+    conn.helloHeldShiftIds = msg.heldShifts ?? [];
     conn.helloChatIds = msg.activeChats ?? [];
     await exec(
       ctx.pool,
@@ -1331,7 +1333,8 @@ export class RunnerHandlers {
     }
     // Shifts the runner still runs but the server no longer holds.
     for (const shiftId of known) await this.stopIfClaimLost(conn, shiftId);
-    await this.reconcileDevops(conn, known, helloAt);
+    // Shifts the runner holds for a local yes stay open: they are not running, but the runner still knows them.
+    await this.reconcileDevops(conn, new Set([...known, ...(conn.helloHeldShiftIds ?? [])]), helloAt);
     await this.reconcileQuestions(conn, known, helloAt);
     await this.reconcileBaTasks(conn, known, helloAt);
     await this.reconcileCeo(conn, known, helloAt);
@@ -1654,6 +1657,11 @@ export class RunnerHandlers {
   private approvalsHeld(conn: RunnerConn, msg: RunnerToServerOf<'approvals.held'>): void {
     conn.localPolicy = true;
     conn.heldItems = msg.items;
+    void syncLocalHolds(this.ctx, conn.workstationId, msg.items)
+      .then((changed) => {
+        if (changed) this.ctx.services.dispatcher.trigger();
+      })
+      .catch((err) => this.ctx.log.warn({ err }, 'local holds not synced'));
     if (msg.steps !== undefined) conn.localSteps = msg.steps;
     // easy-runner-setup: each step and each held item with a command becomes a desk notice (no mail); the card that
     // waits gets it. Commands already passed the shared grammar in the schema; an invalid one was dropped there.

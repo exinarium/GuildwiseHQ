@@ -61,6 +61,18 @@ export function waitedSql(nowParam: string): string {
   OR r.created_at <= ${nowParam}::timestamptz - make_interval(secs => ${AGE_INTO_WAITED_MS / 1000}))`;
 }
 
+/**
+ * The held request (held on the workstation for a yes, `shifts.local_hold_at`; not `HELD_SQL`, which is "waited on")
+ * that queued request `r` depends on, or NULL: a request of the same card, or the same CEO job asked again (`job_ref`).
+ * Such a request keeps waiting; any other one passes the hold.
+ */
+export const BEHIND_LOCAL_HOLD_SQL = `(SELECT h.id FROM devops_requests h JOIN shifts hs ON hs.id = h.shift_id
+   WHERE h.devops_agent_id = r.devops_agent_id AND h.id <> r.id AND h.status = 'running'
+     AND hs.status <> 'ended' AND hs.local_hold_at IS NOT NULL
+     AND ((r.card_id IS NOT NULL AND h.card_id = r.card_id)
+          OR (r.job_ref IS NOT NULL AND r.job_ref IN (h.id, h.job_ref)))
+   ORDER BY h.created_at, h.id LIMIT 1)`;
+
 /** The second (express) slot opens only while the engineer's single running shift is at least this old. */
 export const EXPRESS_AFTER_MS = 5 * 60_000;
 
@@ -68,6 +80,8 @@ export const EXPRESS_AFTER_MS = 5 * 60_000;
 export interface OpenDevopsShift {
   startedAt: Date;
   cardId: string | null;
+  /** The runner holds this shift for a yes on the workstation (`shifts.local_hold_at`): it runs nothing. */
+  heldLocally?: boolean;
 }
 
 /**
@@ -81,9 +95,13 @@ export function devopsLane(
   req: { cardId: string | null; waited: boolean },
   now: Date,
 ): 'normal' | 'express' | null {
-  if (open.length === 0) return 'normal';
-  if (open.length > 1) return null;
-  const running = open[0]!;
+  // A shift held on the workstation takes no slot (the runner does not count it either), but the express slot stays
+  // closed while one is held: an approval then adds one run, never more than the two the express rule allows today.
+  // (Several holds approved at the same moment can give one more for a short time; the runner's own limit still applies.)
+  const runningShifts = open.filter((o) => !o.heldLocally);
+  if (runningShifts.length === 0) return 'normal';
+  if (runningShifts.length > 1 || open.length > runningShifts.length) return null;
+  const running = runningShifts[0]!;
   if (!req.waited || !req.cardId || req.cardId === running.cardId) return null;
   if (now.getTime() - running.startedAt.getTime() < EXPRESS_AFTER_MS) return null;
   return 'express';
@@ -92,13 +110,14 @@ export function devopsLane(
 async function openDevopsShifts(db: Queryable, agentId: string): Promise<OpenDevopsShift[]> {
   const open = await rows(
     db,
-    `SELECT s.started_at, (SELECT dr.card_id FROM devops_requests dr WHERE dr.shift_id = s.id LIMIT 1) AS card_id
+    `SELECT s.started_at, s.local_hold_at IS NOT NULL AS held_locally, (SELECT dr.card_id FROM devops_requests dr WHERE dr.shift_id = s.id LIMIT 1) AS card_id
        FROM shifts s WHERE s.agent_id=$1 AND s.kind='devops' AND s.status <> 'ended'`,
     [agentId],
   );
   return open.map((o) => ({
     startedAt: new Date(o.started_at),
     cardId: (o.card_id as string | null) ?? null,
+    heldLocally: o.held_locally === true,
   }));
 }
 
@@ -116,7 +135,7 @@ export async function devopsPass(
   const onlineSince = new Date(ctx.clock.now().getTime() - ONLINE_WINDOW_MS);
   const queued = await rows(
     ctx.pool,
-    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, w.runtimes, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held
+    `SELECT r.id, r.org_id, r.workstation_id, r.devops_agent_id, r.card_id, a.runtime, w.runtimes, ${waitedSql('$2')} AS waited, ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold
        FROM devops_requests r
        JOIN agents a ON a.id = r.devops_agent_id AND a.status = 'active'
        JOIN workstations w ON w.id = r.workstation_id AND w.status = 'active' AND w.connected AND w.last_seen_at > $1
@@ -136,6 +155,8 @@ export async function devopsPass(
   const openOf = new Map<string, OpenDevopsShift[]>();
   for (const r of queued) {
     if (skipAgent(r.devops_agent_id) || workstationFull(r.workstation_id)) continue;
+    // It depends on a request that waits for a yes on the workstation: it keeps waiting, the others pass it.
+    if (r.behind_hold) continue;
     let open = openOf.get(r.devops_agent_id);
     if (!open) {
       open = await openDevopsShifts(ctx.pool, r.devops_agent_id);
@@ -159,7 +180,12 @@ export async function devopsPass(
       const row = await one(tx, `SELECT status FROM devops_requests WHERE id=$1 FOR UPDATE`, [r.id]);
       if (row?.status !== 'queued') return false;
       // Re-checked inside the transaction: another pass may have started a shift since the queue was read.
-      const w = await one(tx, `SELECT ${HELD_SQL} AS held FROM devops_requests r WHERE r.id=$1`, [r.id]);
+      const w = await one(
+        tx,
+        `SELECT ${HELD_SQL} AS held, ${BEHIND_LOCAL_HOLD_SQL} AS behind_hold FROM devops_requests r WHERE r.id=$1`,
+        [r.id],
+      );
+      if (w?.behind_hold) return false;
       const lane = devopsLane(
         await openDevopsShifts(tx, r.devops_agent_id),
         { cardId: req.cardId, waited: w?.held === true },
@@ -207,15 +233,17 @@ export async function devopsPass(
   return started;
 }
 
-/** Where one DevOps request stands: worked on now, waiting for an approval, or its place in its engineer's queue. */
+/** Where one DevOps request stands: worked on now, held for a yes on the workstation, waiting, or its place in the queue. */
 export type DevopsQueuePosition =
   | { state: 'running' }
+  | { state: 'held' }
   | { state: 'needs_approval' }
-  | { state: 'queued'; position: number; of: number }
+  | { state: 'queued'; position: number; of: number; behind?: { requestId: string; summary: string } }
   | null;
 
 /**
  * The request's place in its DevOps engineer's queue, in the dispatcher's order (waited-on first, then the oldest).
+ * Requests that wait behind a held request (`BEHIND_LOCAL_HOLD_SQL`) are not counted: the dispatcher skips them.
  * `asWaited`: count it as waited-on (a card is being parked on it in the same transaction). Null: it is finished.
  */
 export async function devopsQueuePosition(
@@ -224,30 +252,50 @@ export async function devopsQueuePosition(
   /** `now`: the server clock (`ctx.clock.now()`), for the ageing rule. */
   opts: { asWaited?: boolean; now?: Date } = {},
 ): Promise<DevopsQueuePosition> {
-  const req = await one(db, 'SELECT status, devops_agent_id FROM devops_requests WHERE id=$1', [requestId]);
+  const req = await one(
+    db,
+    `SELECT r.status, r.devops_agent_id, s.local_hold_at IS NOT NULL AS held_locally, ${BEHIND_LOCAL_HOLD_SQL} AS behind_id
+       FROM devops_requests r LEFT JOIN shifts s ON s.id = r.shift_id AND s.status <> 'ended'
+      WHERE r.id=$1`,
+    [requestId],
+  );
   if (!req) return null;
-  if (req.status === 'running') return { state: 'running' };
+  if (req.status === 'running') return req.held_locally === true ? { state: 'held' } : { state: 'running' };
   if (req.status === 'needs_approval') return { state: 'needs_approval' };
   if (req.status !== 'queued') return null;
   const pos = await one<{ position: number; of: number }>(
     db,
     `WITH q AS (
        SELECT r.id, r.created_at, ((r.id = $1 AND $3::boolean) OR ${waitedSql('$4')}) AS waited
-         FROM devops_requests r WHERE r.status = 'queued' AND r.devops_agent_id = $2)
+         FROM devops_requests r
+        WHERE r.status = 'queued' AND r.devops_agent_id = $2 AND (r.id = $1 OR ${BEHIND_LOCAL_HOLD_SQL} IS NULL))
      SELECT position, total AS of FROM (
        SELECT id, row_number() OVER (ORDER BY waited DESC, created_at, id)::int AS position, count(*) OVER ()::int AS total
          FROM q) ranked
       WHERE id = $1`,
     [requestId, req.devops_agent_id, opts.asWaited === true, opts.now ?? new Date()],
   );
-  return pos ? { state: 'queued', position: Number(pos.position), of: Number(pos.of) } : null;
+  if (!pos) return null;
+  const out: DevopsQueuePosition = { state: 'queued', position: Number(pos.position), of: Number(pos.of) };
+  if (req.behind_id) {
+    const held = await one(db, 'SELECT summary FROM devops_requests WHERE id=$1', [req.behind_id]);
+    out.behind = { requestId: req.behind_id as string, summary: String(held?.summary ?? '') };
+  }
+  return out;
 }
 
 /** "number 2 of 3 in the DevOps queue", "running now: ...": for card facts and the park messages. Empty when finished. */
 export function devopsQueueText(pos: DevopsQueuePosition): string {
   if (!pos) return '';
   if (pos.state === 'running') return 'running now: the DevOps engineer is working on it';
+  if (pos.state === 'held')
+    return 'held on the workstation: it waits for a yes on that computer (Approvals on this computer) before the DevOps engineer starts';
   if (pos.state === 'needs_approval') return 'waiting for an approval before the DevOps engineer goes on';
+  if (pos.behind) {
+    const line = pos.behind.summary.replace(/\s+/g, ' ').trim();
+    const summary = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+    return `waiting for DevOps request ${pos.behind.requestId.slice(0, 8)} ("${summary}"), which is held on the workstation until someone says yes there`;
+  }
   return `number ${pos.position} of ${pos.of} in the DevOps queue`;
 }
 
