@@ -12,6 +12,7 @@ import {
   type ReleasePublishResult,
   type ReleasePublishStep,
   repoTagUrl,
+  signOffFor,
 } from '@aom/shared';
 import { errText, ForgeUnavailableError } from '../forge/http.ts';
 import { forgeForUrl } from '../forge/index.ts';
@@ -49,6 +50,7 @@ import { recordTip } from './pushable-tips.ts';
 import { resolveReleaseBase } from './release-pr.ts';
 import { pushFastForward } from './release-ship.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleasePublishInput {
@@ -419,10 +421,14 @@ async function landByMerge(
             'the release commit is not in this clone (was the working branch rewritten?). Ship the release again.',
           ),
         };
-      const signedOff =
-        p.land.mode === 'merge' && p.land.signoff !== undefined
-          ? p.land.signoff
-          : (await detectSignOff(gitReader(mr, tip))).required;
+      // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+      const signedOff = (
+        await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+          p.land.mode === 'merge' && p.land.signoff !== undefined
+            ? { required: p.land.signoff, reason: 'requested' }
+            : detectSignOff(gitReader(mr, tip)),
+        )
+      ).required;
       const message = `Merge ${p.workingBranch} into ${base} for release ${p.version}`;
       const merged = await mergeTrees(mr, tip, R);
       if (merged.kind !== 'clean') {
@@ -561,10 +567,13 @@ async function mergeBack(
         startPoint: tip,
       },
       async (wt): Promise<MergeBack> => {
-        const signedOff =
-          p.land.mode === 'merge' && p.land.signoff !== undefined
-            ? p.land.signoff
-            : (await detectSignOff(wt)).required;
+        const signedOff = (
+          await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+            p.land.mode === 'merge' && p.land.signoff !== undefined
+              ? { required: p.land.signoff, reason: 'requested' }
+              : detectSignOff(wt),
+          )
+        ).required;
         const merge = await git(
           wt,
           [

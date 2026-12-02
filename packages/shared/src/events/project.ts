@@ -157,6 +157,13 @@ export const projectEvents = [
     'ProjectCommitAsSet',
     z.object({ projectId: Id, commitAs: CommitAsSchema.nullable(), setBy: Id.optional() }),
   ),
+  /** The "Sign off commits (DCO)" project setting changed. */
+  defineEvent('ProjectSignOffSet', z.object({ projectId: Id, signOff: z.boolean(), setBy: Id.optional() })),
+  /** The "Sign off commits (DCO)" override of one repository changed (null: inherit the project value). */
+  defineEvent(
+    'ProjectRepoSignOffSet',
+    z.object({ projectId: Id, repoId: Id, signOff: z.boolean().nullable(), by: Id }),
+  ),
   /** The apps the project posts as changed (references only, never a key or token). Empty `apps` = none. */
   defineEvent(
     'ProjectPostAsAppsSet',
@@ -600,7 +607,26 @@ export const projectEvents = [
    */
   defineEvent(
     'ProjectMergePolicyChanged',
-    z.object({ projectId: Id, mergeLargeWithoutApproval: z.boolean(), changedBy: Id }),
+    z.object({
+      projectId: Id,
+      mergeLargeWithoutApproval: z.boolean(),
+      changedBy: Id,
+      /** The value before the change (absent on older events). */
+      previous: z.boolean().optional(),
+    }),
+  ),
+  /** The project owner turned the owner approval of high-risk cards off or on (default on). Off needs a fresh step-up. */
+  defineEvent(
+    'ProjectHighRiskApprovalChanged',
+    z.object({
+      projectId: Id,
+      /** The new value: true = owner approval for high-risk cards is on. */
+      required: z.boolean(),
+      previous: z.boolean(),
+      changedBy: Id,
+      /** When the session's step-up proof was given (only when turned off). */
+      stepUpAt: IsoDate.optional(),
+    }),
   ),
   /**
    * The project's Owner or an organization Owner/Admin turned the automatic "Full E2E suite after <card>" regression

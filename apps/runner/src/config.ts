@@ -222,6 +222,20 @@ export const ScratchConfigSchema = z.object({
   sweepIntervalHours: z.number().positive().default(4),
 });
 
+/** Limits of `aom fetch-pinned`; a call may only lower them. */
+export const FetchPinnedConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  /** Largest download in bytes (default 512 MiB). */
+  maxBytes: z
+    .number()
+    .int()
+    .positive()
+    .default(512 * 1024 ** 2),
+  /** One call's overall time limit in seconds (all its downloads together). */
+  timeoutSec: z.number().positive().default(300),
+});
+export type FetchPinnedConfig = z.infer<typeof FetchPinnedConfigSchema>;
+
 /** An inbound relay integration this workstation serves (`guildwise-runner relay add`). */
 export const RelayIntegrationConfigSchema = z.object({
   id: z.uuid(),
@@ -310,6 +324,8 @@ export const RunnerConfigSchema = z.object({
   relay: RelayConfigSchema.default(RelayConfigSchema.parse({})),
   /** Disk retention of the agents' scratch folders (see `ScratchConfigSchema`). */
   scratch: ScratchConfigSchema.default(ScratchConfigSchema.parse({})),
+  /** `aom fetch-pinned` limits (see `FetchPinnedConfigSchema`). */
+  fetchPinned: FetchPinnedConfigSchema.default(FetchPinnedConfigSchema.parse({})),
   /** Malware scan of public form uploads (see `UploadScanConfigSchema`). */
   uploadScan: UploadScanConfigSchema.default(UploadScanConfigSchema.parse({})),
   /**

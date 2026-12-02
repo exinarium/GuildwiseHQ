@@ -35,6 +35,7 @@ import {
   RepoVisibilitySchema,
   repoNameError,
 } from '../repo/index.ts';
+import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
@@ -64,6 +65,10 @@ export const ProjectRepoDtoSchema = z.object({
   accessMethod: GitAccessMethodSchema.nullable().optional(),
   /** PR-only review: open pull requests of this repository are recorded for review and no card is built for them. */
   prOnly: z.boolean().optional(),
+  /** The repository's "Sign off commits (DCO)" override: null = inherit the project value. */
+  signOff: SignOffOverrideSchema.optional(),
+  /** The "Sign off commits (DCO)" value in effect for this repository (override, else the project value). */
+  signOffEffective: z.boolean().optional(),
   /**
    * While PR-only: pull requests waiting for review (`waiting`), the last time the open list was read, and why the
    * repository is not being read (`problem`; null when it works). Null when the repository is not PR-only.
@@ -255,6 +260,10 @@ export const ProjectDtoSchema = z.object({
   mergeLargeWithoutApproval: z.boolean().optional(),
   /** Who last changed the setting and when (null: never). */
   mergeLargeChanged: z.object({ byName: z.string(), at: IsoTime }).nullable().optional(),
+  /** Owner-only switch: high-risk cards wait for the owner approval (default on). */
+  ownerApprovalHighRisk: z.boolean().optional(),
+  /** Who last changed the high-risk switch and when (null: never). */
+  ownerApprovalHighRiskChanged: z.object({ byName: z.string(), at: IsoTime }).nullable().optional(),
   /** Whether finishing a card automatically starts a full end-to-end test run card (default true). */
   fullSuiteAfterFinalize: z.boolean().optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */
@@ -466,6 +475,18 @@ export const ProjectDetailResponseSchema = z.object({
   mergePolicyHistory: z
     .array(z.object({ enabled: z.boolean(), byName: z.string(), at: IsoTime }))
     .default([]),
+  /** Changes of the two owner-approval switches, newest first: which one, old and new value, who and when. */
+  ownerApprovalHistory: z
+    .array(
+      z.object({
+        setting: z.enum(['high_risk', 'large']),
+        from: z.boolean(),
+        to: z.boolean(),
+        byName: z.string(),
+        at: IsoTime,
+      }),
+    )
+    .default([]),
 });
 export type ProjectDetailResponse = z.infer<typeof ProjectDetailResponseSchema>;
 
@@ -514,6 +535,10 @@ export const SetArchitectSettingsRequestSchema = z.object({
 export type SetArchitectSettingsRequest = z.infer<typeof SetArchitectSettingsRequestSchema>;
 export const SetMergePolicyRequestSchema = z.object({ mergeLargeWithoutApproval: z.boolean() });
 export type SetMergePolicyRequest = z.infer<typeof SetMergePolicyRequestSchema>;
+
+/** Owner approval for high-risk cards (true = on, the default). */
+export const SetHighRiskApprovalRequestSchema = z.object({ required: z.boolean() });
+export type SetHighRiskApprovalRequest = z.infer<typeof SetHighRiskApprovalRequestSchema>;
 
 export const PatchProjectRequestSchema = ProjectChangesSchema;
 export type PatchProjectRequest = z.infer<typeof PatchProjectRequestSchema>;
@@ -668,6 +693,8 @@ export const PatchRepoRequestSchema = z
     releaseName: z.string().trim().max(100).nullable().optional(),
     /** PR-only review on or off (owner only). */
     prOnly: z.boolean().optional(),
+    /** "Sign off commits (DCO)" override for this repository: true, false, or null to inherit the project value. */
+    signOff: SignOffOverrideSchema.optional(),
   })
   .refine(
     (b) =>
@@ -677,8 +704,12 @@ export const PatchRepoRequestSchema = z
       b.mainBranch !== undefined ||
       b.componentRules !== undefined ||
       b.releaseName !== undefined ||
-      b.prOnly !== undefined,
-    { message: 'send forge, projectPath, accessMethod, mainBranch, componentRules, releaseName or prOnly' },
+      b.prOnly !== undefined ||
+      b.signOff !== undefined,
+    {
+      message:
+        'send forge, projectPath, accessMethod, mainBranch, componentRules, releaseName, prOnly or signOff',
+    },
   );
 
 /** `POST /api/projects/:id/repos/:repoId/release-pr` answer: the request was queued for the repository's workstation. */

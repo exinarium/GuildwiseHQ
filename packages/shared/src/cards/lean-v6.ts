@@ -253,12 +253,29 @@ export function capDiff(
 
 /**
  * `large_or_high_risk` (default): the owner approves large and high-risk cards; a small low-risk card is approved
- * automatically (and the decision is recorded). `always`: the owner approves every card. A high-risk card always needs
- * the approval; the setting cannot switch that off.
+ * automatically (and the decision is recorded). `always`: the owner approves every card. Two project switches
+ * (`OwnerApprovalSwitches`, both on by default) can let high-risk or large cards through after the full review.
  */
 export const OwnerApprovalPolicySchema = z.enum(['large_or_high_risk', 'always']);
 export type OwnerApprovalPolicy = z.infer<typeof OwnerApprovalPolicySchema>;
 export const DEFAULT_OWNER_APPROVAL_POLICY: OwnerApprovalPolicy = 'large_or_high_risk';
+
+/** The project's two owner-approval switches (both on when nothing is stored). */
+export interface OwnerApprovalSwitches {
+  /** Owner approval for high-risk cards (path-based and reviewer-rated). */
+  highRisk: boolean;
+  /** Owner approval for large cards (the inverse of "merge large changes without my approval"). */
+  large: boolean;
+}
+export const DEFAULT_OWNER_APPROVAL_SWITCHES: OwnerApprovalSwitches = { highRisk: true, large: true };
+
+export const ownerApprovalSwitchesOf = (p: {
+  owner_approval_high_risk?: boolean | null;
+  merge_large_without_approval?: boolean | null;
+}): OwnerApprovalSwitches => ({
+  highRisk: p.owner_approval_high_risk !== false,
+  large: p.merge_large_without_approval !== true,
+});
 
 export type OwnerApprovalReason =
   | 'high_risk'
@@ -266,6 +283,7 @@ export type OwnerApprovalReason =
   | 'large'
   | 'policy_always'
   | 'waived_large'
+  | 'waived_high_risk'
   | 'auto_small';
 
 export interface OwnerApprovalDecision {
@@ -280,6 +298,8 @@ export const OWNER_APPROVAL_REASON_TEXT: Record<OwnerApprovalReason, string> = {
   large: 'it is a large change',
   policy_always: 'the project asks for the owner approval of every change',
   waived_large: 'a large change, but the project merges large changes without approval',
+  waived_high_risk:
+    'a high-risk change, but the project merges high-risk changes without the owner approval (the full review still ran)',
   auto_small: 'a small, low-risk change: approved automatically by the project setting',
 };
 
@@ -288,14 +308,15 @@ export function ownerApprovalDecision(i: {
   highRisk: boolean;
   reviewerHighRisk: boolean;
   riskTier: 'small' | 'large' | null | undefined;
-  /** The older project setting "merge large changes without my approval". */
-  largeWaived: boolean;
+  switches: OwnerApprovalSwitches;
 }): OwnerApprovalDecision {
-  if (i.highRisk) return { required: true, reason: 'high_risk' };
-  if (i.reviewerHighRisk) return { required: true, reason: 'reviewer_high_risk' };
+  const sw = i.switches;
+  if (i.highRisk && sw.highRisk) return { required: true, reason: 'high_risk' };
+  if (i.reviewerHighRisk && sw.highRisk) return { required: true, reason: 'reviewer_high_risk' };
   if (i.policy === 'always') return { required: true, reason: 'policy_always' };
-  if (i.riskTier === 'large')
-    return i.largeWaived ? { required: false, reason: 'waived_large' } : { required: true, reason: 'large' };
+  if (i.riskTier === 'large' && sw.large) return { required: true, reason: 'large' };
+  if (i.highRisk || i.reviewerHighRisk) return { required: false, reason: 'waived_high_risk' };
+  if (i.riskTier === 'large') return { required: false, reason: 'waived_large' };
   return { required: false, reason: 'auto_small' };
 }
 

@@ -1,5 +1,5 @@
-import type { DeskItemDto } from '@aom/shared';
-import { useSnoozeDeskItem } from '../api/queries/agent-ux.ts';
+import { canSnoozeSubkind, type DeskItemDto } from '@aom/shared';
+import { useSnoozeDeskItem, useUnsnoozeDeskItem } from '../api/queries/agent-ux.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { Badge, Menu, MenuItem, useToast } from './ui.tsx';
 
@@ -10,7 +10,7 @@ const OPTIONS = [
   { days: 14, label: '2 weeks' },
 ] as const;
 
-/** What the chase has done to an open item ("Reminded", "Snoozed until ...") and the control that snoozes its next reminder. */
+/** What the chase has done to an open item ("Reminded", "Snoozed until ...") and the control that snoozes it. */
 export function ReminderBadges({ item }: { item: DeskItemDto }) {
   const f = item.followUp;
   const snoozed = f?.snoozedUntil && new Date(f.snoozedUntil).getTime() > Date.now();
@@ -34,10 +34,10 @@ export function ReminderBadges({ item }: { item: DeskItemDto }) {
 export function SnoozeSelect({ item }: { item: DeskItemDto }) {
   const snooze = useSnoozeDeskItem();
   const toast = useToast();
-  if (item.status !== 'open' || !item.canAnswer) return null;
+  if (item.status !== 'open' || !item.canAnswer || !canSnoozeSubkind(item.subkind)) return null;
   return (
     <Menu
-      label={`Snooze reminders for ${item.title}`}
+      label={`Snooze ${item.title}`}
       trigger={<span className="rounded px-1.5 py-0.5 text-xs text-muted hover:bg-sunken">Snooze</span>}
     >
       {OPTIONS.map((o) => (
@@ -47,8 +47,8 @@ export function SnoozeSelect({ item }: { item: DeskItemDto }) {
             snooze.mutate(
               { id: item.id, days: o.days },
               {
-                onSuccess: () =>
-                  toast.success(`No reminder for ${o.days === 1 ? 'a day' : `${o.days} days`}`),
+                onSuccess: (r) =>
+                  toast.success(`Snoozed until ${formatDateTime(r.snoozedUntil)}. Find it under Snoozed.`),
               },
             )
           }
@@ -57,5 +57,22 @@ export function SnoozeSelect({ item }: { item: DeskItemDto }) {
         </MenuItem>
       ))}
     </Menu>
+  );
+}
+
+/** Ends your snooze: the item is back on your Desk. */
+export function UnsnoozeButton({ item }: { item: DeskItemDto }) {
+  const unsnooze = useUnsnoozeDeskItem();
+  const toast = useToast();
+  return (
+    <button
+      type="button"
+      aria-label={`Unsnooze ${item.title}`}
+      disabled={unsnooze.isPending}
+      onClick={() => unsnooze.mutate(item.id, { onSuccess: () => toast.success('Back on your Desk') })}
+      className="rounded px-1.5 py-0.5 text-xs text-muted hover:bg-sunken"
+    >
+      Unsnooze
+    </button>
   );
 }

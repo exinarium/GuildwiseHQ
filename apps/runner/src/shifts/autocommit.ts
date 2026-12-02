@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { excludeStubs, sandboxStubNoise, statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { git } from '../git/git.ts';
 import { installDirsOf, withInstallOutputIgnored } from '../git/install-output.ts';
+import { addSignOff } from '../git/sign-off.ts';
 
 export interface AutoCommitInput {
   worktree: string;
@@ -12,6 +13,15 @@ export interface AutoCommitInput {
   ticket?: string | null;
   /** The resolved commit identity (project setting, repository, workstation), as git author and committer variables. */
   env: Record<string, string>;
+  /** "Sign off commits (DCO)" is on for the repository: the message gets `Signed-off-by:` of the author in `env`. */
+  signOff?: boolean;
+}
+
+/** The commit identity of a `commitEnv`: the author. Null when the env carries none. */
+export function identityOfEnv(env: Record<string, string>): { name: string; email: string } | null {
+  const name = env.GIT_AUTHOR_NAME;
+  const email = env.GIT_AUTHOR_EMAIL;
+  return name && email ? { name, email } : null;
 }
 
 /** A leftovers commit that deletes more tracked files than this is refused (the GWP-63 stray commits deleted 86). */
@@ -314,7 +324,13 @@ async function commitLeftovers(input: AutoCommitInput, prefix: string[]): Promis
   }
   const add = await git(input.worktree, [...prefix, 'add', '-A', ...pathspec], { env: input.env });
   if (add.exitCode !== 0) return { committed: false, skipped: 'git_failed' };
-  const msg = input.ticket ? `${input.ticket}: Work in progress` : 'Work in progress';
+  let msg = input.ticket ? `${input.ticket}: Work in progress` : 'Work in progress';
+  // "Sign off commits": the identity is the author the env already carries
+  if (input.signOff) {
+    const id = identityOfEnv(input.env);
+    if (!id) return { committed: false, skipped: 'git_failed' };
+    msg = addSignOff(msg, id);
+  }
   const c = await git(input.worktree, [...prefix, 'commit', '--no-verify', '-m', msg], { env: input.env });
   if (c.exitCode !== 0) return { committed: false, skipped: 'git_failed' };
   const head = await git(input.worktree, ['rev-parse', 'HEAD']);

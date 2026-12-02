@@ -237,7 +237,9 @@ export async function loadPostAsPlan(
     [projectId],
   );
   const refs = storedPostAs(p?.post_as);
-  if (!refs.length) return null;
+  const signOff = await signOffUrls(db, projectId);
+  // Null stays the answer for everyone who has neither an app nor a sign-off: their payloads do not change.
+  if (!refs.length) return signOff.length ? { repos: [], signOff } : null;
   const [selected, repos, access] = await Promise.all([
     selectedAppStates(db, p?.org_id ?? null, refs),
     projectRepos(db, projectId),
@@ -256,7 +258,19 @@ export async function loadPostAsPlan(
         commitAs,
       }),
     ),
+    ...(signOff.length ? { signOff } : {}),
   };
+}
+
+/** Normalized remote URLs of the project's repositories whose "Sign off commits (DCO)" value in effect is on. */
+export async function signOffUrls(db: Queryable, projectId: string): Promise<string[]> {
+  const r = await rows<{ remote_url_normalized: string }>(
+    db,
+    `SELECT r.remote_url_normalized FROM project_repos r JOIN projects p ON p.id = r.project_id
+      WHERE r.project_id=$1 AND r.removed_at IS NULL AND COALESCE(r.sign_off, p.sign_off) ORDER BY r.name, r.id`,
+    [projectId],
+  );
+  return r.map((x) => x.remote_url_normalized);
 }
 
 // ------------------------------------------------------------------------------------------- settings response

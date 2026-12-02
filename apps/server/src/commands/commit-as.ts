@@ -2,12 +2,15 @@ import {
   type CommitAs,
   type CommitAsResponse,
   CommitAsSchema,
+  effectiveSignOff,
   isOrgManager,
   noAppPlan,
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
   type PostAsPlan,
   RepoIdentityFactSchema,
+  SIGN_OFF_CAPABILITY,
+  SIGN_OFF_RUNNER_TOO_OLD_MESSAGE,
   streamId,
   type TrackerApp,
 } from '@aom/shared';
@@ -17,7 +20,7 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
-import { conflict, forbidden } from '../errors.ts';
+import { conflict, forbidden, notFound } from '../errors.ts';
 import { projectScope, userActor } from './common.ts';
 import { loadPostAsPlan, postAsSettings, trackerAppFor } from './post-as.ts';
 
@@ -116,8 +119,9 @@ export async function identityFieldsFor(
   workstationId: string | null | undefined,
 ): Promise<{ commitAs: CommitAs | null; postAs?: PostAsPlan }> {
   const fields = await identityFields(db, projectId);
+  await requireSignOffRunner(db, fields.postAs, workstationId);
   if (await canPostAsV2(db, workstationId)) return { ...fields, postAs: fields.postAs ?? noAppPlan() };
-  if (fields.postAs && !(await canPostAs(db, workstationId)))
+  if (fields.postAs?.repos.some((r) => r.source === 'app') && !(await canPostAs(db, workstationId)))
     throw conflict('runner_too_old', POST_AS_RUNNER_TOO_OLD_MESSAGE);
   return fields;
 }
@@ -137,11 +141,33 @@ export async function postAsFieldFor(
   opts: { write: boolean; v2Only?: boolean },
 ): Promise<{ postAs?: PostAsPlan }> {
   const { postAs } = await loadIdentityPlan(db, projectId);
+  if (opts.write) await requireSignOffRunner(db, postAs, workstationId);
   if (await canPostAsV2(db, workstationId)) return { postAs: postAs ?? noAppPlan() };
   if (!postAs) return {};
+  // a plan that only carries the sign-off list holds no app: an older runner gets the command as before
+  if (!postAs.repos.some((r) => r.source === 'app')) return opts.v2Only ? {} : { postAs };
   if (!opts.v2Only && (await canPostAs(db, workstationId))) return { postAs };
   if (opts.write) throw conflict('runner_too_old', POST_AS_RUNNER_TOO_OLD_MESSAGE);
   return {};
+}
+
+/** Does the workstation's runner add the sign-off (capability sign-off:1)? */
+export async function canSignOff(db: Queryable, workstationId: string | null | undefined): Promise<boolean> {
+  return hasCapability(db, workstationId, SIGN_OFF_CAPABILITY);
+}
+
+/**
+ * A command that commits in a repository that signs off is refused (409 runner_too_old) on a runner that would commit
+ * without the sign-off. Nothing is refused while no repository of the plan signs off.
+ */
+async function requireSignOffRunner(
+  db: Queryable,
+  plan: PostAsPlan | null | undefined,
+  workstationId: string | null | undefined,
+): Promise<void> {
+  if (!plan?.signOff?.length) return;
+  if (!(await canSignOff(db, workstationId)))
+    throw conflict('runner_too_old', SIGN_OFF_RUNNER_TOO_OLD_MESSAGE);
 }
 
 /**
@@ -193,10 +219,13 @@ export async function devopsPostAs(
     [workstationId],
   );
   const byUrl = new Map<string, PostAsPlan['repos'][number]>();
+  const signOff = new Map<string, string>();
   const appProjects: string[] = [];
   for (const p of projects) {
     const plan = await loadPostAsPlan(db, p.id, await loadCommitAs(db, p.id));
     if (!plan) continue;
+    // a repository in two projects is signed if either says so
+    for (const u of plan.signOff ?? []) signOff.set(u.toLowerCase(), u);
     if (plan.repos.some((e) => e.source === 'app')) appProjects.push(p.name);
     for (const e of plan.repos) {
       const key = e.remoteUrlNormalized.toLowerCase();
@@ -208,8 +237,13 @@ export async function devopsPostAs(
   const v2 = await canPostAsV2(db, workstationId);
   if (appProjects.length > 0 && !v2) return { refused: DEVOPS_POST_AS_RUNNER_TOO_OLD(appProjects) };
   if (byUrl.size > 200) return { refused: DEVOPS_POST_AS_TOO_MANY };
-  if (byUrl.size === 0) return { plan: v2 ? noAppPlan() : null };
-  return { plan: { repos: [...byUrl.values()] } };
+  const signOffList = [...signOff.values()].slice(0, 200);
+  if (signOffList.length > 0 && !(await canSignOff(db, workstationId)))
+    return { refused: SIGN_OFF_RUNNER_TOO_OLD_MESSAGE };
+  const withSignOff = signOffList.length ? { signOff: signOffList } : {};
+  if (byUrl.size === 0)
+    return { plan: signOffList.length ? { repos: [], ...withSignOff } : v2 ? noAppPlan() : null };
+  return { plan: { repos: [...byUrl.values()], ...withSignOff } };
 }
 
 export async function getCommitAs(
@@ -235,10 +269,31 @@ export async function getCommitAs(
     p as Parameters<typeof postAsSettings>[2],
     commitAs,
   );
+  const projectSignOff = !!p.sign_off;
+  const signRows = await rows(
+    ctx.pool,
+    `SELECT pr.id, pr.name, pr.sign_off,
+            (SELECT wr.sign_off_required FROM workstation_repos wr JOIN workstations w ON w.id = wr.workstation_id AND w.status = 'active'
+              WHERE wr.project_repo_id = pr.id AND wr.sign_off_required IS NOT NULL LIMIT 1) AS detected
+       FROM project_repos pr WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id`,
+    [projectId],
+  );
   return {
     commitAs,
     postAs,
     repos,
+    signOff: projectSignOff,
+    signOffRepos: signRows.map((r) => {
+      const override = (r.sign_off as boolean | null) ?? null;
+      const reason = (r.detected as { reason?: unknown } | null)?.reason;
+      return {
+        repoId: r.id as string,
+        repoName: r.name as string,
+        override,
+        effective: effectiveSignOff(projectSignOff, override),
+        detected: typeof reason === 'string' ? { reason } : null,
+      };
+    }),
     clones: clones.map((c) => {
       const id = RepoIdentityFactSchema.safeParse(c.git_identity ?? null);
       return {
@@ -250,6 +305,74 @@ export async function getCommitAs(
       };
     }),
   };
+}
+
+async function assertCanSetSignOff(
+  tx: Queryable,
+  user: AuthSession['user'],
+  p: { my_role?: unknown; org_id?: unknown },
+): Promise<void> {
+  const orgId = (p.org_id as string | null | undefined) ?? null;
+  const orgAdmin = orgId ? isOrgManager({ orgRole: await orgRoleOf(tx, user.id, orgId) }) : false;
+  if (p.my_role !== 'owner' && !orgAdmin)
+    throw forbidden('only the project Owner or an organization Owner or Admin can do this');
+}
+
+/** The project Owner, or an organization Owner or Admin, turns "Sign off commits (DCO)" on or off for the project. */
+export async function setSignOff(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  signOff: boolean,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    await assertCanSetSignOff(tx, user, p);
+    if (!!p.sign_off === signOff) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: { type: 'ProjectSignOffSet', payload: { projectId, signOff, setBy: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/** Sets the per-repository override (`null`: inherit the project value). Same guard as {@link setSignOff}. */
+export async function setRepoSignOff(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  repoId: string,
+  signOff: boolean | null,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    await assertCanSetSignOff(tx, user, p);
+    const r = await one(
+      tx,
+      'SELECT id, sign_off FROM project_repos WHERE id=$1 AND project_id=$2 AND removed_at IS NULL',
+      [repoId, projectId],
+    );
+    if (!r) throw notFound('repository not found');
+    if ((r.sign_off ?? null) === signOff) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: { type: 'ProjectRepoSignOffSet', payload: { projectId, repoId, signOff, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
 }
 
 /** The project Owner, or an organization Owner or Admin, sets (or clears, `null`) the setting. */

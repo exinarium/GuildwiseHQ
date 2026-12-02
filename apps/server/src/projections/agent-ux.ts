@@ -1,6 +1,10 @@
 import type { EventOf } from '@aom/shared';
-import { exec } from '../db/sql.ts';
+import { exec, type Queryable } from '../db/sql.ts';
 import type { Projector } from '../eventstore/types.ts';
+
+const wakeSnoozes = async (tx: Queryable, deskItemId: string): Promise<void> => {
+  await exec(tx, 'DELETE FROM desk_snoozes WHERE desk_item_id=$1', [deskItemId]);
+};
 
 /** S-B2 agent UX (docs/ARCHITECTURE.md section 38.13): mention policy and runs, the chase window, nudges and snoozes. */
 export const agentUxProjectors: Record<string, Projector> = {
@@ -69,9 +73,20 @@ export const agentUxProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'DeskItemSnoozed'>).payload;
     await exec(
       tx,
-      `INSERT INTO desk_follow_ups (desk_item_id, org_id, snoozed_until, updated_at) VALUES ($1,$2,$3,$4)
-       ON CONFLICT (desk_item_id) DO UPDATE SET snoozed_until=EXCLUDED.snoozed_until, updated_at=EXCLUDED.updated_at`,
-      [p.deskItemId, p.orgId, p.until, e.createdAt],
+      `INSERT INTO desk_snoozes (desk_item_id, user_id, org_id, until, snoozed_at) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (desk_item_id, user_id) DO UPDATE SET until=EXCLUDED.until, snoozed_at=EXCLUDED.snoozed_at`,
+      [p.deskItemId, p.by, p.orgId, p.until, e.createdAt],
     );
   },
+  DeskItemUnsnoozed: async (tx, e) => {
+    const p = (e.event as EventOf<'DeskItemUnsnoozed'>).payload;
+    await exec(tx, 'DELETE FROM desk_snoozes WHERE desk_item_id=$1 AND user_id=$2', [p.deskItemId, p.by]);
+  },
+  // A change that needs the person again ends every snooze of the item (A28).
+  QuestionEscalated: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'QuestionEscalated'>).payload.deskItemId),
+  QuestionMadeBlocking: (tx, e) =>
+    wakeSnoozes(tx, (e.event as EventOf<'QuestionMadeBlocking'>).payload.deskItemId),
+  DeskItemRepeated: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'DeskItemRepeated'>).payload.deskItemId),
+  QuestionReopened: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'QuestionReopened'>).payload.deskItemId),
+  QuestionMerged: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'QuestionMerged'>).payload.intoDeskItemId),
 };

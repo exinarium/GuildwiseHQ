@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { holdSandboxRepo } from '../src/git/config-lock.ts';
 import { COMMON_DIR_DENIED_NAMES } from '../src/git/harden.ts';
-import { scanRepos } from '../src/git/repo-scan.ts';
+import { brokenRepos, scanAllRepos, scanRepos } from '../src/git/repo-scan.ts';
 import {
   cloneRootsUnder,
   describeSweep,
@@ -200,8 +200,12 @@ describe('sweepThenScan (runner start-up)', () => {
     git(clone, 'remote', 'add', 'origin', 'https://example.test/acme/repo.git');
     fakeSandboxPlants(clone, common);
     expect(() => git(clone, 'status')).toThrow(); // empty commondir: git is broken before the sweep
+    // without the sweep the scan sees a broken clone
+    const unswept = await scanAllRepos([base]);
+    expect(brokenRepos(unswept)).toHaveLength(1);
     const calls: string[] = [];
     let reported: Awaited<ReturnType<typeof scanRepos>> = [];
+    let all: Awaited<ReturnType<typeof scanAllRepos>> = [];
     const { lines, log } = quietLog();
     await sweepThenScan({
       repoRoots: [base],
@@ -215,6 +219,7 @@ describe('sweepThenScan (runner start-up)', () => {
       },
       scan: async () => {
         calls.push('scan');
+        all = await scanAllRepos([base]);
         reported = await scanRepos([base]);
       },
       log,
@@ -227,6 +232,8 @@ describe('sweepThenScan (runner start-up)', () => {
         headBranch: 'main',
       }),
     ]);
+    expect(all).toEqual([expect.objectContaining({ localPath: clone, broken: null })]);
+    expect(brokenRepos(all)).toEqual([]);
     expect(list(common).filter((n) => n.startsWith('commondir'))).toEqual([]);
     expect(lines[0]).toBe('WARN killed 2 process(es) of agent sessions an earlier runner left');
     expect(lines[1]).toMatch(/^sandbox leftovers .*: removed \d+/);

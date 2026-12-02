@@ -93,7 +93,17 @@ aom test pass --evidence "<text>"|--evidence-file <path> [--command "<cmd>"]...
 aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"]
 aom outcome <id> --note "<text>" [--data-file <json>]   generic form
 aom question ...                                    501 until M2 (exit code 2)
+aom fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <k>] | --checksums <SHA256SUMS URL> [--name <n>] [--checksums-sig <URL>]) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]
+                                                    builder and DevOps: download an upstream file outside the sandbox, check it against the
+                                                    project's pinned keys, print its verified SHA-256 (exit 0 verified, 3 check failed,
+                                                    4 download failed, 5 refused: raise a Desk question for an unknown key)
 ```
+
+`aom fetch-pinned` trusts only the keys in `<project folder>/trust/pinned-keys.json` of the project vault, which a shift cannot
+change; a key is added by the owner (see "Pinned upstream files" in `docs/RUNNER.md`). OpenPGP checks need `gpg` and `gpgv` on the
+runner host (`guildwise-runner doctor` says when they are missing); minisign needs no binary. JSON shape of `--json`: `{ ok, status,
+exitCode, file: { name, url, size, sha256 }, verification: { mode, format, result, key, signatureUrl, checksumUrl }, out? }`; a failure
+has `ok: false`, `reason` and no `sha256`.
 
 Exit codes: 0 recorded, 1 error or rejected report (the reason, including post-shift guard violations, is printed and the agent may fix it and report again), 2 not available. Exactly one terminal report is accepted per shift; a second one gets "already reported". Verbs for later milestones (`devops`, `publish`, `digest`, `finalize`, `answer`, `escalate`) print "not available in this version". Adding a verb is one line in the `VERBS` table in `src/aom/aom-cli.ts`.
 

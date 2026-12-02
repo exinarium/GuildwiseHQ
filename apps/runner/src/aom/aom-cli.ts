@@ -15,6 +15,7 @@ import {
   formatLedgerMatches,
   IPC_REPORT_PATH,
   IPC_RPC_PATH,
+  IPC_SESSION_PATH,
   type IpcReportResponse,
   type IpcRpcResponse,
   type LedgerMatch,
@@ -57,7 +58,12 @@ import {
 } from '../delegate/subagent-guard.ts';
 import { gitHeadBranch, gitOriginUrl, loadGuardConfig, runGuardHook } from '../devops/guard.ts';
 import type { HygieneRun } from '../devops/hygiene.ts';
-import { missingTokenMessage, resolveShiftEnv, type ShiftEnvAttempt } from '../session/shift-credential.ts';
+import {
+  missingTokenMessage,
+  resolveShiftEnv,
+  SHIFT_ENV_POINTER,
+  type ShiftEnvAttempt,
+} from '../session/shift-credential.ts';
 
 export interface AomIo {
   out(s: string): void;
@@ -71,6 +77,12 @@ export interface AomContext {
   readFile: (path: string) => string;
   /** What the entry tried when AOM_SHIFT_TOKEN was not in the environment (named in the missing-token error). */
   shiftEnvAttempts?: ShiftEnvAttempt[];
+  /** The environment as the process started with it; the one retry re-reads the session env file from it. */
+  rawEnv?: Record<string, string | undefined>;
+  /** Reads the session env file again for the one retry (default: `resolveShiftEnv`). */
+  resolveEnv?: (env: NodeJS.ProcessEnv) => { env: NodeJS.ProcessEnv; attempts: ShiftEnvAttempt[] };
+  /** Set once the single credential retry of this invocation was spent. */
+  credentialRetried?: boolean;
   /** Test hooks for `aom question --wait` (real timers when absent). */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -167,6 +179,44 @@ export function parseArgs(argv: string[], verb?: string): Parsed {
 
 class UsageError extends Error {}
 
+/** The body of the `fetch.pinned` answer (see toolchain/pinned-fetch.ts `FetchBody`). */
+interface FetchPinnedBody {
+  ok: boolean;
+  status: string;
+  exitCode: number;
+  reason?: string;
+  deskHint?: string;
+  file: { name: string; url: string; size?: number; sha256?: string };
+  verification?: {
+    result: string;
+    format: string | null;
+    key?: { name: string; fingerprint?: string; keyId?: string };
+    signatureUrl?: string;
+    checksumUrl?: string;
+  };
+  out?: string;
+}
+
+/** The plain-text answer of `aom fetch-pinned`: a failure never prints a hash. */
+export function renderFetchPinned(r: FetchPinnedBody): string {
+  if (!r.ok)
+    return `${r.file.name}\n  url:     ${r.file.url}\n  NOT VERIFIED (${r.status.replace('_', ' ')}): ${r.reason ?? ''}\n${r.deskHint ? `  ${r.deskHint}\n` : ''}`;
+  const v = r.verification;
+  const key = v?.key ? `, key ${v.key.name} ${v.key.fingerprint ?? v.key.keyId ?? ''}`.trimEnd() : '';
+  const how = v?.format ? ` (${v.format === 'openpgp' ? 'OpenPGP' : 'minisign'}${key})` : '';
+  return [
+    r.file.name,
+    `  url:     ${r.file.url}`,
+    `  size:    ${r.file.size} bytes`,
+    `  sha256:  ${r.file.sha256}`,
+    `  check:   ${v?.result}${how}`,
+    ...(v?.signatureUrl ? [`           signature ${v.signatureUrl}`] : []),
+    ...(v?.checksumUrl ? [`           checksums ${v.checksumUrl}`] : []),
+    ...(r.out ? [`  out:     ${r.out}`] : []),
+    '',
+  ].join('\n');
+}
+
 /** Where `parseArgs` keeps the command after `--` of `aom run`. */
 const RUN_CMD_FLAG = ' cmd';
 
@@ -213,29 +263,101 @@ function ipc(ctx: AomContext): { url: string; token: string } {
   return { url, token };
 }
 
+const SESSION_ENDED =
+  'the session has ended; its token is no longer valid and cannot be renewed. Nothing was sent for this command. Stop and report what the board shows.';
+
+/**
+ * The one retry of a call that found no usable credential (nothing was sent): ask the runner whether the session is
+ * still live (restoring a lost env file), wait a moment, read the env file again. Returns the env to retry with.
+ * Throws the clear message when the session ended or the file stays unreadable.
+ */
+async function recoverCredential(ctx: AomContext, ignoreEnvToken: boolean): Promise<void> {
+  ctx.credentialRetried = true;
+  const url = ctx.env.AOM_IPC_URL;
+  const sessionId = ctx.env.AOM_SHIFT_ID;
+  let state: string | undefined;
+  if (url && sessionId) {
+    try {
+      const res = await ctx.fetch(`${url}${IPC_SESSION_PATH}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, restore: true }),
+      });
+      const j = (await res.json()) as { state?: unknown };
+      if (res.status === 200 && typeof j.state === 'string') state = j.state;
+    } catch {
+      // reported below
+    }
+  }
+  if (state === 'ended') throw new Error(SESSION_ENDED);
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  await sleep(300);
+  const raw = { ...(ctx.rawEnv ?? ctx.env) };
+  if (ignoreEnvToken) delete raw.AOM_SHIFT_TOKEN;
+  const again = (ctx.resolveEnv ?? ((e) => resolveShiftEnv(e)))(raw);
+  if (!again.env.AOM_SHIFT_TOKEN) {
+    const why = missingTokenMessage(raw, again.attempts);
+    if (state === undefined)
+      throw new Error(
+        `${why}; the runner could not be asked whether the session is still live. Nothing was sent for this command.`,
+      );
+    throw new Error(
+      `the session is still running, but its token file cannot be read from this shell (${why}); nothing was sent. This is a workstation fault, not the end of the session: tell the owner, and re-read the board before repeating any action.`,
+    );
+  }
+  ctx.env = again.env as Record<string, string | undefined>;
+  if (state === 'restored')
+    ctx.io.err(
+      "aom: this session's token file was missing; the runner restored it for the live session and the command was retried.\n",
+    );
+}
+
 async function post(
   ctx: AomContext,
   path: string,
   body: unknown,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
-  const { url, token } = ipc(ctx);
-  let res: Response;
+  let creds: { url: string; token: string };
   try {
-    res = await ctx.fetch(`${url}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
-    });
+    creds = ipc(ctx);
   } catch (err) {
-    throw new Error(`cannot reach the runner at ${url}: ${err instanceof Error ? err.message : String(err)}`);
+    // no token resolved although a pointer names a session env file: one recovery attempt (nothing was sent)
+    if (ctx.credentialRetried || !ctx.env[SHIFT_ENV_POINTER]) throw err;
+    await recoverCredential(ctx, false);
+    creds = ipc(ctx);
   }
-  let json: Record<string, unknown> = {};
-  try {
-    json = (await res.json()) as Record<string, unknown>;
-  } catch {
-    // empty body
+  const attempt = async (c: { url: string; token: string }) => {
+    let res: Response;
+    try {
+      res = await ctx.fetch(`${c.url}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${c.token}` },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new Error(
+        `cannot reach the runner at ${c.url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    let json: Record<string, unknown> = {};
+    try {
+      json = (await res.json()) as Record<string, unknown>;
+    } catch {
+      // empty body
+    }
+    return { status: res.status, json };
+  };
+  const first = await attempt(creds);
+  if (first.status !== 401) return first;
+  // the runner refused the token before running anything: nothing was forwarded, so one retry cannot duplicate
+  if (ctx.credentialRetried || !ctx.env[SHIFT_ENV_POINTER]) {
+    if (ctx.credentialRetried) throw new Error(SESSION_ENDED);
+    return first;
   }
-  return { status: res.status, json };
+  await recoverCredential(ctx, true);
+  const second = await attempt(ipc(ctx));
+  if (second.status === 401) throw new Error(SESSION_ENDED);
+  return second;
 }
 
 async function rpc(ctx: AomContext, method: string, params: Record<string, unknown> = {}): Promise<unknown> {
@@ -2482,6 +2604,38 @@ const VERBS: Record<string, Verb> = {
     if (r?.message) ctx.io.out(r.message.endsWith('\n') ? r.message : `${r.message}\n`);
     return r?.exitCode ?? 0;
   },
+  /**
+   * `aom fetch-pinned`: the runner downloads one upstream file outside the sandbox, checks it against a pinned signing key or
+   * the publisher's checksum file, and prints its SHA-256. Exit 0 verified, 3 verification failed, 4 download failed, 5 refused
+   * by the trust rules (an unknown key is a Desk question).
+   */
+  'fetch-pinned': async (ctx, p) => {
+    const usage =
+      'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]]) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
+    const url = one(p, 'url');
+    if (!url || p.positionals.length > 0) throw new UsageError(usage);
+    const num = (key: string, scale: number): number | undefined => {
+      const v = one(p, key);
+      if (v === undefined) return undefined;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) throw new UsageError(`--${key} needs a positive number`);
+      return n * scale;
+    };
+    const r = (await rpc(ctx, 'fetch.pinned', {
+      url,
+      ...(one(p, 'sig') ? { sig: one(p, 'sig') } : {}),
+      ...(one(p, 'key') ? { key: one(p, 'key') } : {}),
+      ...(one(p, 'checksums') ? { checksums: one(p, 'checksums') } : {}),
+      ...(one(p, 'checksums-sig') ? { checksumsSig: one(p, 'checksums-sig') } : {}),
+      ...(one(p, 'name') !== undefined ? { name: one(p, 'name') } : {}),
+      ...(one(p, 'out') ? { out: one(p, 'out') } : {}),
+      ...(num('max-size', 1024 * 1024) ? { maxBytes: num('max-size', 1024 * 1024) } : {}),
+      ...(num('timeout', 1000) ? { timeoutMs: num('timeout', 1000) } : {}),
+    })) as FetchPinnedBody;
+    if (has(p, 'json')) ctx.io.out(`${JSON.stringify(r, null, 2)}\n`);
+    else ctx.io.out(renderFetchPinned(r));
+    return r.exitCode;
+  },
   /** `aom toolchain list|add|remove`: tools sandboxed agents may use (the DevOps engineer registers what it installed). */
   toolchain: async (ctx, p) => {
     const sub = p.positionals[0] ?? 'list';
@@ -2956,6 +3110,7 @@ export const USAGE = `usage: aom <verb> [options]
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
   devops-outside --needs "<what>" --why "<why>" [--write <full path>]...  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
+  fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>]) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)
@@ -3252,6 +3407,7 @@ if (isEntry) {
       fetch: ipcFetch(entryEnv),
       readFile: (path) => (stdinText !== undefined && path === '-' ? stdinText : confined(path)),
       shiftEnvAttempts,
+      rawEnv: process.env,
     });
   })().then(
     (code) => process.exit(isGuard && code !== 0 ? 2 : code),

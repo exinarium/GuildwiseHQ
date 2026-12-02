@@ -35,6 +35,7 @@ import {
 } from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**
@@ -61,6 +62,8 @@ export interface SyncMainInput {
   commitAs?: CommitAs | null;
   /** This repository's entry of the project's post-as plan: with an app it is the app or nothing (fail closed). */
   postAs?: BoundPostAs | null;
+  /** "Sign off commits (DCO)" is on for the repository: the merge commit carries the identity's `Signed-off-by`. */
+  signOff?: boolean;
 }
 
 export type SyncMainOutcome =
@@ -140,6 +143,7 @@ export async function syncMainIntoWorking(input: SyncMainInput): Promise<SyncMai
           tree: merged.tree,
           parents: [workSha, mainSha],
           message,
+          ...(input.signOff ? { signOff: true } : {}),
           env,
         });
         const pushed = await pushWorking(mr, commit, working, {
@@ -201,6 +205,8 @@ export async function mergeMainIntoCard(
     commitAs?: CommitAs | null;
     postAs?: BoundPostAs | null;
     auth?: GitAuth;
+    /** "Sign off commits (DCO)" is on for the repository. */
+    signOff?: boolean;
   },
 ): Promise<CardMergeOutcome | { error: string }> {
   let main = opts.mainBranch;
@@ -270,7 +276,13 @@ export async function mergeMainIntoCard(
     const tm = await mergeTrees(mr, head, mainSha);
     if (tm.kind === 'error') return { error: `git merge ${mainSha} failed: ${tm.message.slice(0, 300)}` };
     if (tm.kind === 'clean') {
-      const result = await commitMerge(mr, { tree: tm.tree, parents: [head, mainSha], message, env });
+      const result = await commitMerge(mr, {
+        tree: tm.tree,
+        parents: [head, mainSha],
+        message,
+        ...(opts.signOff ? { signOff: true } : {}),
+        env,
+      });
       const back = await bringBack(mr, result);
       if (back.exitCode !== 0)
         return {
@@ -294,7 +306,12 @@ export async function mergeMainIntoCard(
       return {
         error: `the latest main could not be brought in: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
       };
-    const again = await git(worktree, ['merge', '--no-ff', '-m', message, mainSha], { env });
+    // a conflict-free retry here makes a merge commit in the worktree: signed with the author of `env` when asked
+    const signed =
+      opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
+        ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
+        : message;
+    const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
     if (again.exitCode === 0)
       return {
         result: 'merged_into_card',
