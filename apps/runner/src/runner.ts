@@ -324,6 +324,7 @@ import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
+import { cloneRootsUnder, describeSweep, sweepSandboxLeftovers } from './git/sandbox-leftovers.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
   devopsRequestDir,
@@ -1778,6 +1779,9 @@ export class Runner {
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     this.repairPdfRenderer();
+    // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
+    // (an empty .git/commondir would make the scan drop the clone)
+    this.sweepSandboxLeftoversAtStart();
     await this.scan();
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
@@ -2863,6 +2867,24 @@ export class Runner {
       ...r,
       reviewerToken: reviewerTokenFact(this.reviewerTokens, r.remoteUrl),
     }));
+  }
+
+  /** Start-up: kills the sessions an earlier runner left, then removes the sandbox's leftovers from every clone under the repoRoots. */
+  private sweepSandboxLeftoversAtStart(): void {
+    const killed = killOrphanSessions(this.paths.root);
+    if (killed === null) this.log.warn('orphaned agent sessions cannot be looked for on this platform');
+    else if (killed > 0) this.log.warn(`killed ${killed} process(es) of agent sessions an earlier runner left`);
+    for (const root of this.opts.config.repoRoots) {
+      for (const repo of cloneRootsUnder(root)) {
+        try {
+          sweepSandboxLeftovers(repo, {
+            log: (r) => (r.kept.length ? this.log.warn(describeSweep(r)) : this.log.info(describeSweep(r))),
+          });
+        } catch (err) {
+          this.log.warn(`sandbox leftovers sweep of ${repo} failed: ${String(err)}`);
+        }
+      }
+    }
   }
 
   /** Scans the repoRoots once: project matching sees every clone with a remote, the picker catalog only what may be opened. */

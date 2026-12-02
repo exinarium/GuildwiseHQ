@@ -77,6 +77,13 @@ runtime reports itself unavailable (no agent is scheduled) unless you opt out ex
 macOS needs none of this: it uses the built-in Seatbelt sandbox and no extra installs. Linux needs `bubblewrap` and
 `socat` (step 4).
 
+On Linux and WSL2 the runner starts every agent session on a linked worktree inside a private mount view in which the
+main clone is a copy-on-write overlay (bubblewrap 0.9 or newer; `mainCloneShield`, `auto` by default). The sandbox's
+empty mount-point files then never reach the clone's `.git`; commits, refs, logs and worktree metadata still go to the
+real disk. If the shield cannot start, the runner logs a warning once and falls back to a sweep that removes empty,
+read-only sandbox leftovers (and `*.claude-sandbox-quarantine-*` files) when the clone's last session ends and at
+start-up before the repository scan. Non-empty files are never removed.
+
 1. **Enable WSL2.** In an administrator PowerShell: `wsl --install -d Ubuntu`, then reboot when asked and create the Linux
    user when Ubuntu first starts. Check with `wsl -l -v` that Ubuntu runs as VERSION 2.
 2. **Turn on systemd** (needed for the service in step 8). In Ubuntu, `sudo tee /etc/wsl.conf <<'EOF'` with the content

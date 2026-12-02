@@ -1,0 +1,185 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { holdSandboxRepo } from '../src/git/config-lock.ts';
+import { COMMON_DIR_DENIED_NAMES } from '../src/git/harden.ts';
+import {
+  cloneRootsUnder,
+  describeSweep,
+  sweepSandboxLeftovers,
+} from '../src/git/sandbox-leftovers.ts';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) {
+    try {
+      execFileSync('chmod', ['-R', 'u+rwX', d]);
+    } catch {}
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+const git = (cwd: string, ...a: string[]) =>
+  execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+function makeClone() {
+  const base = mkdtempSync(join(tmpdir(), 'leftovers-'));
+  dirs.push(base);
+  const clone = join(base, 'repo');
+  mkdirSync(clone);
+  git(clone, 'init', '-q', '-b', 'main');
+  git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  const wt = join(base, 'wt');
+  git(clone, 'worktree', 'add', '-q', '-b', 'card', wt);
+  return { base, clone, wt, common: join(clone, '.git') };
+}
+
+const list = (d: string): string[] => readdirSync(d).sort();
+
+/** A fake sandbox: plants an empty read-only file (mode 0444) at each path, like a bwrap mount point. */
+function plant(p: string): void {
+  mkdirSync(join(p, '..'), { recursive: true });
+  closeSync(openSync(p, 'wx', 0o444));
+  chmodSync(p, 0o444);
+}
+
+const CLAUDE = ['agents', 'commands', 'hooks', 'launch.json', 'loop.md', 'output-styles', 'routines'];
+
+/** The incident's set. */
+function fakeSandboxPlants(clone: string, common: string): void {
+  for (const n of COMMON_DIR_DENIED_NAMES) if (!existsSyncAny(join(common, n))) plant(join(common, n));
+  plant(join(common, 'config.lock'));
+  plant(join(common, '.mcp.json'));
+  for (const n of CLAUDE) plant(join(common, '.claude', n));
+  plant(join(common, 'objects', 'info', 'http-alternates'));
+  plant(join(clone, '.mcp.json'));
+  for (const h of ['0123456789ab', 'aaaaaaaaaaaa', 'bbbbbbbbbbbb', 'cccccccccccc', 'dddddddddddd'])
+    plant(join(common, `commondir.claude-sandbox-quarantine-${h}`));
+}
+const existsSyncAny = (p: string): boolean => existsSync(p);
+
+describe('sweepSandboxLeftovers', () => {
+  it('removes the whole incident set and leaves a clone git can use', () => {
+    const { clone, wt, common } = makeClone();
+    mkdirSync(join(common, 'objects', 'info'), { recursive: true });
+    const before = { common: list(common), info: list(join(common, 'objects', 'info')), root: list(clone) };
+    fakeSandboxPlants(clone, common);
+    expect(() => git(clone, 'rev-parse', '--git-common-dir')).toThrow(); // empty commondir
+    const res = sweepSandboxLeftovers(clone);
+    expect(res.kept).toEqual([]);
+    expect(res.removed.length).toBeGreaterThan(30);
+    expect(list(common)).toEqual(before.common);
+    expect(list(join(common, 'objects', 'info'))).toEqual(before.info);
+    expect(list(clone)).toEqual(before.root);
+    expect(git(clone, 'status', '--short')).toBe('');
+    expect(git(clone, 'rev-parse', '--git-common-dir').trim()).toBe('.git');
+    expect(git(wt, 'rev-parse', '--is-inside-work-tree').trim()).toBe('true');
+  });
+
+  it('keeps everything that is not certainly a sandbox leftover, with the reason', () => {
+    const { clone, common } = makeClone();
+    writeFileSync(join(common, 'MERGE_HEAD'), 'abc\n'); // real, writable, content
+    writeFileSync(join(clone, '.mcp.json'), '{}\n');
+    mkdirSync(join(common, '.claude', 'agents'), { recursive: true });
+    writeFileSync(join(common, '.claude', 'agents', 'a.md'), 'x');
+    writeFileSync(join(common, 'ORIG_HEAD'), ''); // writable and empty: a real empty file
+    writeFileSync(join(common, `commondir.claude-sandbox-quarantine-0123456789ab`), 'real content');
+    symlinkSync('/etc/passwd', join(common, 'commondir'));
+    plant(join(common, 'REVERT_HEAD'));
+    const logged: string[] = [];
+    const res = sweepSandboxLeftovers(clone, { log: (r) => logged.push(describeSweep(r)) });
+    const why = (n: string) => res.kept.find((k) => k.path.endsWith(n))?.why;
+    expect(why('MERGE_HEAD')).toBe('not empty');
+    expect(why('.mcp.json')).toBe('not empty');
+    expect(why(join('agents'))).toBe('not empty');
+    expect(why('ORIG_HEAD')).toBe('writable: not a sandbox stub');
+    expect(why('quarantine-0123456789ab')).toMatch(/not empty: inspect/);
+    expect(why('commondir')).toMatch(/symlink/);
+    expect(existsSync(join(common, 'MERGE_HEAD'))).toBe(true);
+    expect(existsSync(join(common, '.claude', 'agents', 'a.md'))).toBe(true);
+    expect(res.removed).toEqual([join(common, 'REVERT_HEAD')]);
+    expect(logged[0]).toContain('removed 1');
+    expect(logged[0]).toContain('MERGE_HEAD: not empty');
+  });
+
+  it('keeps a tracked .mcp.json in the work tree', () => {
+    const { clone } = makeClone();
+    writeFileSync(join(clone, '.mcp.json'), '');
+    git(clone, 'add', '-f', '.mcp.json');
+    chmodSync(join(clone, '.mcp.json'), 0o444);
+    const res = sweepSandboxLeftovers(clone);
+    expect(res.kept.map((k) => k.why)).toContain('tracked');
+    expect(existsSync(join(clone, '.mcp.json'))).toBe(true);
+  });
+
+  it('runs no git before the common dir is clean (a broken commondir does not matter)', () => {
+    const { clone, common } = makeClone();
+    plant(join(common, 'commondir'));
+    const res = sweepSandboxLeftovers(clone);
+    expect(res.removed).toContain(join(common, 'commondir'));
+    expect(res.kept).toEqual([]);
+  });
+
+  it('removes nothing from a clean clone and logs nothing', () => {
+    const { clone } = makeClone();
+    const logged: string[] = [];
+    const res = sweepSandboxLeftovers(clone, { log: (r) => logged.push(describeSweep(r)) });
+    expect(res.removed).toEqual([]);
+    expect(logged).toEqual([]);
+  });
+
+  it('finds clones under a repo root the way the scan does', () => {
+    const { base, clone } = makeClone();
+    expect(cloneRootsUnder(base)).toEqual([clone]);
+  });
+});
+
+describe('holdSandboxRepo with a fake sandbox', () => {
+  it('normal end: only the last release sweeps', () => {
+    const { clone, common } = makeClone();
+    const a = holdSandboxRepo([common]);
+    const b = holdSandboxRepo([common]);
+    plant(join(common, 'commondir'));
+    a();
+    expect(existsSync(join(common, 'commondir'))).toBe(true); // another live session still uses it
+    b();
+    expect(existsSync(join(common, 'commondir'))).toBe(false);
+    expect(git(clone, 'rev-parse', '--git-common-dir').trim()).toBe('.git');
+  });
+
+  it('simulated kill: release after the killed process sweeps', async () => {
+    const { clone, common } = makeClone();
+    const release = holdSandboxRepo([common]);
+    const { spawn } = await import('node:child_process');
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+    plant(join(common, 'commondir'));
+    plant(join(common, 'commondir.claude-sandbox-quarantine-0123456789ab'));
+    const exited = new Promise((r) => child.once('exit', r));
+    child.kill('SIGKILL');
+    await exited;
+    release(); // what spawnSession's onExit does
+    expect(list(common).filter((n) => n.startsWith('commondir'))).toEqual([]);
+    expect(git(clone, 'status', '--short')).toBe('');
+  });
+
+  it('never removes a non-empty file at the last release', () => {
+    const { common } = makeClone();
+    const release = holdSandboxRepo([common]);
+    writeFileSync(join(common, 'MERGE_HEAD'), 'abc\n');
+    release();
+    expect(existsSync(join(common, 'MERGE_HEAD'))).toBe(true);
+  });
+});
