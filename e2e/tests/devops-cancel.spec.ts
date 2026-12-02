@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import {
   type APIRequestContext,
@@ -497,4 +498,155 @@ test('@ui AC2: Cancel and Retry on the card page', async ({ browser }) => {
   await expect(entry.getByTestId(`devops-cancel-${id}`)).toBeVisible();
   expect((await cancel(api, id, 'card')).status()).toBe(200); // leave nothing open
   await page.context().close();
+});
+
+// ------------------------------------------------------------- held on the workstation itself (local yes)
+
+// The workstation grants DevOps locally; the mock runtime has no safety box, so every DevOps request is held on the
+// workstation for a local yes (`held devops.task ...`). Its own policy folder keeps the grant out of other specs.
+// The person at the workstation runs these commands in their own terminal, never inside an agent session: when the
+// suite itself runs inside one, its session variables are cleared (the runner refuses local settings writes from there).
+const POLICY = `${HOME}-policy`;
+const OWN_TERMINAL = { AOM_SHIFT_ID: '', AOM_SHIFT_TOKEN: '', AOM_RUNNER_POLICY_DIR: POLICY };
+const runnerCli = (...args: string[]) =>
+  execFileSync('node', [paths.runnerBin, ...args], {
+    env: { ...process.env, AOM_RUNNER_MOCK: '1', AOM_RUNNER_HOME: HOME, ...OWN_TERMINAL },
+    encoding: 'utf8',
+  });
+
+const connected = async () =>
+  (
+    (await (await api.get('/api/workstations')).json()).workstations as Array<{
+      name: string;
+      connected?: boolean;
+    }>
+  ).find((w) => w.name === WS)?.connected === true;
+
+/** The open hold the workstation reported for a request (its id is what `guildwise-runner deny` takes). */
+const heldOnWorkstation = (requestId: string) =>
+  waitFor(
+    `request ${requestId.slice(0, 8)} is held on the workstation`,
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds
+          WHERE workstation_id=$1 AND devops_request_id=$2 AND closed_at IS NULL`,
+        [workstationId, requestId],
+      ),
+    (r) => r.length === 1 && runnerLog().includes(`held devops.task ${r[0]?.hold_id}`),
+    60_000,
+  ).then((r) => r[0]?.hold_id as string);
+
+test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws it there within one poll and ends its shift; `guildwise-runner deny` gives the same server state', async () => {
+  // nothing earlier is left open (the @ui tests may not have run)
+  for (const r of await q<{ id: string }>(
+    `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
+    [workstationId],
+  ))
+    expect((await cancel(api, r.id, 'list')).status()).toBe(200);
+
+  // grant DevOps on the workstation and restart its runner with that policy
+  const agent = (
+    await q<{ id: string; org_id: string }>(
+      `SELECT id, org_id FROM agents WHERE workstation_id=$1 AND is_devops AND status='active'`,
+      [workstationId],
+    )
+  )[0] as { id: string; org_id: string };
+  killRunner('SIGTERM', HOME);
+  await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
+  runnerCli('devops', 'grant', agent.org_id, '--agent', agent.id);
+  startRunner(OWN_TERMINAL, HOME);
+  await waitFor('the runner reconnected', connected, (c) => c, 30_000);
+  await waitFor('DevOps is no longer parked', parked, (p) => !p, 60_000);
+
+  // (1) Cancel from the Desk: the workstation withdraws its held item and nothing asks about the request again
+  const a = await askDevops('delete the old log archive');
+  const holdA = await heldOnWorkstation(a);
+  const holdLine = runnerLog()
+    .split('\n')
+    .find((l) => l.includes(`held devops.task ${holdA}:`));
+  expect(holdLine, 'the hold line in the runner log').toBeTruthy();
+  // AC7: the hold text names the web Cancel first, then the terminal command
+  expect(holdLine).toContain('Press Cancel on the request in Guildwise');
+  expect(holdLine).toContain(`deny ${holdA}`);
+  const shiftA = (await requestById(a)).shift_id;
+  expect(shiftA).not.toBeNull();
+
+  const res = await cancel(api, a, 'desk');
+  expect(res.status(), await res.text()).toBe(200);
+  await runnerTookCancel(a, 1);
+  // the held item is withdrawn (by the shift stop or by the cancel itself, whichever arrives first) and the runner logs
+  // who cancelled the request
+  await waitFor(
+    'the runner withdrew the held item',
+    async () => runnerLog(),
+    (log) =>
+      log.includes(`held devops.task ${holdA} withdrawn: `) &&
+      log.includes(`DevOps request ${a.slice(0, 8)} cancelled by ${OWNER.name}`),
+    15_000,
+  );
+  expect(await requestById(a)).toMatchObject({
+    status: 'cancelled',
+    cancel_source: 'desk',
+    cancelled_by_name: OWNER.name,
+    shift_id: null,
+  });
+  // AC3: the waiting shift is ended, not left running
+  expect((await q<{ status: string }>('SELECT status FROM shifts WHERE id=$1', [shiftA]))[0]?.status).toBe(
+    'ended',
+  );
+  expect(await openDeskItems(a)).toHaveLength(0);
+  await waitFor(
+    'the workstation hold closed',
+    () => q(`SELECT 1 FROM workstation_holds WHERE devops_request_id=$1 AND closed_at IS NULL`, [a]),
+    (r) => r.length === 0,
+    30_000,
+  );
+  const mark = runnerLog().length;
+  const shiftsA = (await dispatchedShifts(a)).length;
+  await sleep(12_000);
+  expect(runnerLog().slice(mark)).not.toContain(holdA);
+  expect(runnerLog().slice(mark)).not.toContain('still waits for your yes');
+  expect((await dispatchedShifts(a)).length).toBe(shiftsA);
+
+  // (2) the terminal route: `guildwise-runner deny <id>` ends in the same server state, from the workstation
+  const b = await askDevops('delete the old screenshot folder');
+  const holdB = await heldOnWorkstation(b);
+  expect(runnerCli('deny', holdB)).toContain(`Denied ${holdB}`);
+  const rb = await waitFor(
+    `request ${b.slice(0, 8)} is cancelled after the terminal deny`,
+    () => requestById(b),
+    (r) => r.status === 'cancelled',
+    30_000,
+  );
+  expect(rb).toMatchObject({ status: 'cancelled', cancel_source: 'workstation', attempt: 1, shift_id: null });
+  expect(rb.cancelled_at).not.toBeNull();
+  expect(rb.cancelled_by_name).toBeTruthy();
+  expect(await openDeskItems(b)).toHaveLength(0);
+  expect(
+    await q(`SELECT 1 FROM events WHERE type='DevOpsRequestCancelled' AND payload->>'requestId'=$1`, [b]),
+  ).toHaveLength(1);
+  expect(
+    (await threadBodies(await requestThread(b))).some((t) =>
+      t.includes('(on the workstation with guildwise-runner deny)'),
+    ),
+  ).toBe(true);
+  expect((await actionsOf(api, b)).retry).toBe(true);
+
+  // (3) Retry after the deny: a new attempt that is held again (no remembered yes, no earlier refusal)
+  expect((await retry(api, b, 'list')).status()).toBe(200);
+  await waitFor(
+    `request ${b.slice(0, 8)} attempt 2 is held on the workstation again`,
+    async () => ({
+      r: await requestById(b),
+      holds: await q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds WHERE devops_request_id=$1 AND closed_at IS NULL`,
+        [b],
+      ),
+    }),
+    ({ r, holds }) => r.attempt === 2 && holds.length === 1 && holds[0]?.hold_id !== holdB,
+    60_000,
+  );
+  expect(['done', 'failed']).not.toContain((await requestById(b)).status);
+  expect((await cancel(api, b, 'list')).status()).toBe(200); // leave nothing open
+  await runnerTookCancel(b, 2);
 });
