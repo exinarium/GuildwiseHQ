@@ -124,3 +124,98 @@ describe('approvals on this computer after connecting [B2]', () => {
     expect(r.stdout).toContain('open http://127.0.0.1:47613/ in a browser on this computer');
   });
 });
+
+describe('one-command installer: Preparing your projects (A12.4)', () => {
+  // `runner ready --help` names the verb; `runner ready --wait 900` prints $READY_OUT and exits $READY_RC
+  const STUB_READY = [
+    'runner() {',
+    '  echo "runner $*" >> "$STUB_LOG"',
+    '  if [ "$1" = ready ] && [ "$2" = --help ]; then [ "${OLD_RUNNER:-0}" = 1 ] && return 1; echo "Usage: aom-runner ready [options]  --wait <seconds>"; return 0; fi',
+    '  if [ "$1" = ready ]; then printf "%b" "$READY_OUT"; return "${READY_RC:-0}"; fi',
+    '}',
+    'report() { echo "report $1|$2|${3:-}" >> "$STUB_LOG"; }',
+    'DOCTOR_FAILED=0',
+  ].join('\n');
+  const run = (env: Record<string, string>) =>
+    runSh(setup, `${STUB_READY}\nwait_for_projects; summary; echo "state=$PROJECTS_STATE"`, { env });
+
+  it('every project ok: doctor progress for each line, then "is ready" (exit 0)', () => {
+    setup = shHome();
+    const r = run({
+      READY_OUT: 'ok    project website, api: Ready (Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0)\\n',
+      READY_RC: '0',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.log).toContain('runner ready --wait 900');
+    expect(r.log).toContain('report doctor:project website, api|ok|Ready (Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0)');
+    expect(r.stdout).toContain('is ready.');
+    expect(r.stdout).toContain('state=ready');
+    expect(r.log).toContain('report summary|done|success');
+  });
+
+  it('no projects yet is Ready too', () => {
+    setup = shHome();
+    const r = run({ READY_OUT: 'ok    projects: none for this workstation yet (add a repository)\\n', READY_RC: '0' });
+    expect(r.stdout).toContain('is ready.');
+    expect(r.stdout).toContain('state=none');
+  });
+
+  it('Docker missing: "still missing" with the plain reason, never "is ready"', () => {
+    setup = shHome();
+    const r = run({
+      READY_OUT:
+        'ok    project api: Ready\\nFAIL  project website: Docker is not available to the runner. Fix: run the installer again and choose Docker\\n',
+      READY_RC: '1',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('is ready.');
+    expect(r.stdout).toContain('is installed, but these are still missing:');
+    expect(r.stdout).toContain('- project website: Docker is not available to the runner. Fix: run the installer again');
+    expect(r.stdout).toContain('you do not need to run the installer again');
+    expect(r.stdout).toContain('state=missing');
+    expect(r.log).toContain('report doctor:project website|fail|Docker is not available');
+    expect(r.log).toMatch(/report summary\|done\|failed: still missing: project website: Docker/);
+  });
+
+  it('a held step is listed as still missing', () => {
+    setup = shHome();
+    const r = run({
+      READY_OUT:
+        'held  project api: install the dependencies of api waits for your yes on Approvals on this computer\\n',
+      READY_RC: '1',
+    });
+    expect(r.stdout).toContain('still missing');
+    expect(r.stdout).toContain('- project api: install the dependencies of api waits for your yes');
+    expect(r.stdout).not.toContain('is ready.');
+  });
+
+  it('the wait ran out (exit 4): "still preparing", no Ready, and the wizard is not told success', () => {
+    setup = shHome();
+    const r = run({ READY_OUT: 'wait  project website: still preparing (installing pnpm 12.8.1)\\n', READY_RC: '4' });
+    expect(r.stdout).toContain('is installed and still preparing your projects.');
+    expect(r.stdout).not.toContain('is ready.');
+    expect(r.stdout).toContain('state=preparing');
+    expect(r.log).toContain('report doctor:project website|warn|still preparing');
+    expect(r.log).toContain('report summary|done|failed: still preparing');
+  });
+
+  it('an older runner without `ready`: a note and today\'s summary', () => {
+    setup = shHome();
+    const r = run({ OLD_RUNNER: '1', READY_OUT: '', READY_RC: '0' });
+    expect(r.stdout).toContain('This runner version cannot check the projects');
+    expect(r.log).not.toContain('runner ready --wait');
+    expect(r.stdout).toContain('is ready.');
+    expect(r.stdout).toContain('state=unknown');
+  });
+
+  it('set_local_permissions passes no trust profile flag, even with GUILDWISE_TRUST_PROFILE set', () => {
+    setup = shHome();
+    const r = runSh(setup, `parse_flags "$@"; ${STUB_SETUP}\nset_local_permissions >/dev/null`, {
+      env: { GUILDWISE_TRUST_PROFILE: 'standard', GUILDWISE_STANDARD: '1' },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const line = r.log.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(line).toContain('runner setup');
+    expect(line).not.toMatch(/trust|standard|profile/i);
+  });
+});
