@@ -66,6 +66,8 @@ export const deskEvents = [
       data: z.record(z.string(), z.unknown()).optional(),
       /** Org-level questions (the DevOps engineer's) addressed to one user. */
       addresseeUserId: Id.optional(),
+      /** An environment question: the problem it is about (`env:<workstation>:<target>:<signature>`). */
+      subjectKey: z.string().max(500).optional(),
     }),
   ),
   defineEvent(
