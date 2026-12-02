@@ -3962,6 +3962,8 @@ export class Runner {
     blocked: { cause: string; missing: string; command: string | null } | undefined,
   ): Parameters<ShiftSupervisor['refuseStart']>[2] {
     if (!blocked || !msg.orgId) return {};
+    // a box refusal means the cached probe is stale: probe again on the next tick (and every 30 s while broken)
+    if (blocked.cause === 'box') this.devopsBoxProbe = undefined;
     return {
       devopsBlocked: {
         cause: blocked.cause,
