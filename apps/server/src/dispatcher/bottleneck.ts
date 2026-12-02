@@ -40,13 +40,15 @@ export async function testGapResultPass(ctx: Ctx): Promise<number> {
       if (cur.rowCount === 0) return;
       const summary = String(g.result_summary ?? '');
       const ok = g.status === 'done';
+      const cancelled = g.status === 'cancelled';
+      const resultStatus = ok ? 'done' : 'failed';
       await ctx.store.append(
         [
           {
             streamId: streamId.card(g.card_id),
             event: {
               type: 'BuilderTestsResultArrived',
-              payload: { cardId: g.card_id, requestId: g.request_id, status: g.status, summary },
+              payload: { cardId: g.card_id, requestId: g.request_id, status: resultStatus, summary },
             },
             actor: SYSTEM_ACTOR,
             scope: projectScope(g.org_id, g.project_id),
@@ -55,7 +57,7 @@ export async function testGapResultPass(ctx: Ctx): Promise<number> {
             { id: g.card_id, org_id: g.org_id, project_id: g.project_id },
             { kind: 'system' },
             'system',
-            `DevOps ${ok ? 'finished' : 'could not run'} the DB-backed tests the builder did not run (request ${g.request_id}): ${summary || 'no summary'}`,
+            `DevOps ${ok ? 'finished' : cancelled ? 'was cancelled before running' : 'could not run'} the DB-backed tests the builder did not run (request ${g.request_id}): ${summary || 'no summary'}`,
             { requestId: g.request_id, status: g.status },
           ),
         ],

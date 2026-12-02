@@ -1148,6 +1148,33 @@ describe('a builder\'s test question under "Test without an environment"', () =>
     expect(await eventsOfType('BuilderTestsResultArrived')).toHaveLength(1);
   });
 
+  it('a cancelled test-gap request posts a failed result and does not break the testing pass', async () => {
+    await reset();
+    await setting(true);
+    await w.hire('Bea', 'builder', 'junior');
+    await w.hire('Rex', 'reviewer', 'senior');
+    const card = await w.card({ title: 'Cancelled test gap' });
+    const start = await claimCard(card.id);
+    await p.startShift(r, start);
+    await ask(start.shiftId, testQuestion);
+    await p.report(r, start.shiftId, handoff('DB tests not run'), DIFF_SMALL);
+    r.ended(start.shiftId, 'reported');
+    await until(
+      async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'ended']))[0],
+      3000,
+      'shift ended',
+    );
+    const [req] = await q('SELECT id FROM devops_requests WHERE card_id=$1', [card.id]);
+    await q(`UPDATE devops_requests SET status='cancelled', result_summary='cancelled by Owner' WHERE id=$1`, [
+      req!.id,
+    ]);
+    expect(await testGapResultPass(w.t.app.ctx)).toBe(1);
+    const [gap] = await q('SELECT * FROM card_test_gaps WHERE card_id=$1', [card.id]);
+    expect(gap).toMatchObject({ result_status: 'failed' });
+    expect(gap!.result_at).not.toBeNull();
+    expect(await testGapResultPass(w.t.app.ctx)).toBe(0);
+  });
+
   it('a waiting test question that times out keeps the card claimed', async () => {
     await reset();
     await setting(true);

@@ -466,7 +466,7 @@ export async function followupVerdict(db: Queryable, f: Row): Promise<FollowupVe
       ?.length
       ? `\nSkipped, offline when the deploy started: ${(evidence.skippedOffline as Array<{ name: string; owner: string }>).map((s) => `${s.name} (${s.owner})`).join(', ')}.`
       : '';
-    const failed = reqs.filter((r) => r.status === 'failed');
+    const failed = reqs.filter((r) => r.status === 'failed' || r.status === 'cancelled');
     const say = (r: Row) => `${r.workstation}: ${r.result_summary ?? r.status}`;
     if (failed.length)
       return {
