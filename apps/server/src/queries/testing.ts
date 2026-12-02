@@ -76,7 +76,8 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
       available: canManage && open_,
       action,
       requiresApproval: gate === 'approval',
-      approvalReason: gate === 'approval' && action === 'merge' && isHighRisk(card) ? HIGH_RISK_MERGE_REASON : null,
+      approvalReason:
+        gate === 'approval' && action === 'merge' && isHighRisk(card) ? HIGH_RISK_MERGE_REASON : null,
       state: card.finalize_state ?? 'idle',
       deskItemId: card.finalize_desk_item_id ?? null,
       lastError: card.finalize_error ?? null,

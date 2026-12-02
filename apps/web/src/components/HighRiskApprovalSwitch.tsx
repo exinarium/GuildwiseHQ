@@ -34,9 +34,9 @@ export function HighRiskApprovalSwitch({
           onChange={(e) => (e.target.checked ? set.mutate(true) : setConfirming(true))}
         />
         <span>
-          <strong>High-risk cards</strong>: ask me to approve a change to authentication, permissions or secrets,
-          data and migrations, tenancy and billing, or the checks' configuration, and any change the reviewer rated
-          high risk
+          <strong>High-risk cards</strong>: ask me to approve a change to authentication, permissions or
+          secrets, data and migrations, tenancy and billing, or the checks' configuration, and any change the
+          reviewer rated high risk
         </span>
       </label>
       {confirming && (
@@ -47,8 +47,8 @@ export function HighRiskApprovalSwitch({
           data-testid="owner-approval-high-risk-confirm"
         >
           <p className="text-sm font-medium">
-            High-risk changes will merge after the full review without your approval. They are listed in the daily
-            report. You will be asked to confirm it's you.
+            High-risk changes will merge after the full review without your approval. They are listed in the
+            daily report. You will be asked to confirm it's you.
           </p>
           <div className="flex gap-2">
             <Button
@@ -70,8 +70,8 @@ export function HighRiskApprovalSwitch({
           className="rounded-control border border-warning-fill/40 bg-warning-soft p-2 text-sm text-warning-soft-fg"
         >
           Owner approval for high-risk cards is off.
-          {changed ? ` Turned off by ${changed.byName} on ${when(changed.at)}.` : ''} High-risk changes merge after
-          the full review (including the second Opus approval) and are listed in the daily report.
+          {changed ? ` Turned off by ${changed.byName} on ${when(changed.at)}.` : ''} High-risk changes merge
+          after the full review (including the second Opus approval) and are listed in the daily report.
         </p>
       )}
       <ErrorBox error={set.error} />
@@ -80,7 +80,11 @@ export function HighRiskApprovalSwitch({
 }
 
 /** The change history of both owner-approval switches (the project's audit of them). */
-export function OwnerApprovalHistory({ history }: { history: ProjectDetailResponse['ownerApprovalHistory'] }) {
+export function OwnerApprovalHistory({
+  history,
+}: {
+  history: ProjectDetailResponse['ownerApprovalHistory'];
+}) {
   if (history.length === 0) return null;
   return (
     <details className="mt-3 text-sm">
@@ -88,8 +92,8 @@ export function OwnerApprovalHistory({ history }: { history: ProjectDetailRespon
       <ul className="mt-1 flex flex-col gap-0.5" data-testid="owner-approval-history">
         {history.map((h) => (
           <li key={`${h.at}-${h.setting}-${h.to}`}>
-            {when(h.at)}: {h.byName} turned owner approval for {h.setting === 'high_risk' ? 'high-risk' : 'large'}{' '}
-            cards {h.to ? 'on' : 'off'}
+            {when(h.at)}: {h.byName} turned owner approval for{' '}
+            {h.setting === 'high_risk' ? 'high-risk' : 'large'} cards {h.to ? 'on' : 'off'}
           </li>
         ))}
       </ul>

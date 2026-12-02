@@ -124,7 +124,9 @@ export function FloorReport({ digest }: { digest: FloorDigest }) {
         {(digest.highRiskWithoutApproval ?? []).map((m) => (
           <li key={m.ref}>{highRiskWithoutApprovalText(m)}</li>
         ))}
-        {(digest.highRiskWithoutApprovalMore ?? 0) > 0 && <li>and {digest.highRiskWithoutApprovalMore} more</li>}
+        {(digest.highRiskWithoutApprovalMore ?? 0) > 0 && (
+          <li>and {digest.highRiskWithoutApprovalMore} more</li>
+        )}
       </Section>
       <Section title="Repeated approvals" count={approvals.length}>
         {approvals.map((s) => (

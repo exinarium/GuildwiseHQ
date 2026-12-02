@@ -543,7 +543,13 @@ export function ownerApprovalHistoryEntry(h: Row) {
   const byName = (h.by_name as string | null) ?? 'unknown';
   const at = iso(h.created_at) as string;
   if (h.type === 'ProjectHighRiskApprovalChanged')
-    return { setting: 'high_risk' as const, from: h.payload.previous === true, to: h.payload.required === true, byName, at };
+    return {
+      setting: 'high_risk' as const,
+      from: h.payload.previous === true,
+      to: h.payload.required === true,
+      byName,
+      at,
+    };
   const to = h.payload.mergeLargeWithoutApproval !== true;
   const from = typeof h.payload.previous === 'boolean' ? !h.payload.previous : !to;
   return { setting: 'large' as const, from, to, byName, at };

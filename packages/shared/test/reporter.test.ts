@@ -211,7 +211,14 @@ describe('reporter contract', () => {
     const merged = FloorDigestSchema.parse({
       ...base,
       highRiskWithoutApproval: [
-        { ref: 'TOY-7', title: 'x', projectKey: 'TOY', categories: [], landed: null, at: '2026-11-10T05:00:00.000Z' },
+        {
+          ref: 'TOY-7',
+          title: 'x',
+          projectKey: 'TOY',
+          categories: [],
+          landed: null,
+          at: '2026-11-10T05:00:00.000Z',
+        },
       ],
     });
     expect(floorDigestIsEmpty(merged)).toBe(false);

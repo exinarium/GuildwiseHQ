@@ -31,7 +31,8 @@ const setLarge = (on: boolean, cookie = w.owner.cookie) =>
     cookie,
     body: { mergeLargeWithoutApproval: !on },
   });
-const project = (cookie = w.owner.cookie) => ok<any>(w.t.req('GET', `/api/projects/${w.projectId}`, { cookie }));
+const project = (cookie = w.owner.cookie) =>
+  ok<any>(w.t.req('GET', `/api/projects/${w.projectId}`, { cookie }));
 const reset = async () => {
   await freshState();
   await q(
@@ -71,7 +72,10 @@ describe('owner approval switches: the setting', () => {
     const cookie = await w.t.login(w.owner.email);
     const off = await ok<any>(setHighRisk(false, cookie));
     expect(off.project.ownerApprovalHighRisk).toBe(false);
-    expect(off.project.ownerApprovalHighRiskChanged).toMatchObject({ byName: expect.any(String), at: expect.any(String) });
+    expect(off.project.ownerApprovalHighRiskChanged).toMatchObject({
+      byName: expect.any(String),
+      at: expect.any(String),
+    });
     const events = await eventsOfType('ProjectHighRiskApprovalChanged');
     expect(events).toHaveLength(before + 1);
     expect(events.at(-1)).toMatchObject({
@@ -168,14 +172,15 @@ describe('owner approval switches: the merge gate (workflows without the approva
       expect(await gate(kind, { high, large }), JSON.stringify([kind, high, large])).toBe(want);
   });
 
-  it("an agent set to ask before its work lands still waits whatever the switches say", async () => {
+  it('an agent set to ask before its work lands still waits whatever the switches say', async () => {
     await reset();
     await hireTeam(w, { reviewers: ['Rex'] });
     const [bea] = await q(`SELECT id FROM agents WHERE name='Bea'`);
     const { builderGatedForLanding } = await import('../src/commands/finalize.ts');
-    await q('UPDATE projects SET owner_approval_high_risk=false, merge_large_without_approval=true WHERE id=$1', [
-      w.projectId,
-    ]);
+    await q(
+      'UPDATE projects SET owner_approval_high_risk=false, merge_large_without_approval=true WHERE id=$1',
+      [w.projectId],
+    );
     const card = {
       project_id: w.projectId,
       workflow_version_id: null,

@@ -7,6 +7,7 @@ import {
   capDiff,
   codeWorkflowV6,
   codeWorkflowV7,
+  DEFAULT_OWNER_APPROVAL_SWITCHES,
   DIFF_MAX_BYTES,
   DIFF_TRUNCATED_NOTE,
   DomainEventSchema,
@@ -20,7 +21,6 @@ import {
   isHighRiskPaths,
   isLeanTeamWorkflow,
   LEGACY_CODE_V6_KEY,
-  DEFAULT_OWNER_APPROVAL_SWITCHES,
   ownerApprovalDecision,
   ownerApprovalSwitchesOf,
   resolveOutcome,
@@ -137,17 +137,23 @@ describe('the owner approval decision', () => {
       required: false,
       reason: 'waived_large',
     });
-    expect(
-      ownerApprovalDecision({ ...base, riskTier: 'large', switches: largeOff, highRisk: true }),
-    ).toEqual({ required: true, reason: 'high_risk' });
+    expect(ownerApprovalDecision({ ...base, riskTier: 'large', switches: largeOff, highRisk: true })).toEqual(
+      { required: true, reason: 'high_risk' },
+    );
   });
   it('reads both switches as on when nothing is stored', () => {
     expect(ownerApprovalSwitchesOf({})).toEqual({ highRisk: true, large: true });
-    expect(ownerApprovalSwitchesOf({ owner_approval_high_risk: null, merge_large_without_approval: null })).toEqual(
-      { highRisk: true, large: true },
-    );
-    expect(ownerApprovalSwitchesOf({ merge_large_without_approval: true })).toEqual({ highRisk: true, large: false });
-    expect(ownerApprovalSwitchesOf({ owner_approval_high_risk: false })).toEqual({ highRisk: false, large: true });
+    expect(
+      ownerApprovalSwitchesOf({ owner_approval_high_risk: null, merge_large_without_approval: null }),
+    ).toEqual({ highRisk: true, large: true });
+    expect(ownerApprovalSwitchesOf({ merge_large_without_approval: true })).toEqual({
+      highRisk: true,
+      large: false,
+    });
+    expect(ownerApprovalSwitchesOf({ owner_approval_high_risk: false })).toEqual({
+      highRisk: false,
+      large: true,
+    });
   });
   it('follows the switches for every kind of card', () => {
     type Kind = 'neither' | 'high' | 'reviewer' | 'large' | 'high_large';
@@ -184,7 +190,12 @@ describe('the owner approval decision', () => {
   it('"Every card" asks for the approval whatever the switches say', () => {
     for (const k of [{}, { highRisk: true }, { reviewerHighRisk: true }, { riskTier: 'large' as const }]) {
       expect(
-        ownerApprovalDecision({ ...base, ...k, policy: 'always', switches: { highRisk: false, large: false } }),
+        ownerApprovalDecision({
+          ...base,
+          ...k,
+          policy: 'always',
+          switches: { highRisk: false, large: false },
+        }),
       ).toEqual({ required: true, reason: 'policy_always' });
     }
   });

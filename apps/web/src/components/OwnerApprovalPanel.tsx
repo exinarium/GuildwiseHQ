@@ -45,9 +45,9 @@ export function OwnerApprovalPanel({
       <p className="mb-3 text-sm text-muted">
         After the Opus review the owner reads the final diff of the reviewed commit and approves it. The
         approval is for that commit: when the code changes, it is asked again. By default high-risk and large
-        cards need it and a small low-risk card is approved automatically. Turning a switch off only removes your
-        approval: the full review (with the second Opus approval of a high-risk change), the tests and every other
-        gate stay.
+        cards need it and a small low-risk card is approved automatically. Turning a switch off only removes
+        your approval: the full review (with the second Opus approval of a high-risk change), the tests and
+        every other gate stay.
       </p>
       <div className="flex flex-col gap-2">
         <HighRiskApprovalSwitch projectId={projectId} project={project} />

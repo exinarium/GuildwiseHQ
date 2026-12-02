@@ -96,7 +96,13 @@ describe('lean team project settings', () => {
         })}
         canChange
         history={[
-          { setting: 'high_risk', from: true, to: false, byName: 'Pat Owner', at: '2026-12-01T10:00:00.000Z' },
+          {
+            setting: 'high_risk',
+            from: true,
+            to: false,
+            byName: 'Pat Owner',
+            at: '2026-12-01T10:00:00.000Z',
+          },
         ]}
       />,
     );

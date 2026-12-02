@@ -243,7 +243,12 @@ export async function setMergePolicy(
  * Owner approval for high-risk cards (project owner only, on by default). Turning it off needs a fresh step-up, asked
  * only after the owner check; turning it back on does not. Every change is an event with the old and new value.
  */
-export async function setHighRiskApproval(ctx: Ctx, session: AuthSession, projectId: string, required: boolean) {
+export async function setHighRiskApproval(
+  ctx: Ctx,
+  session: AuthSession,
+  projectId: string,
+  required: boolean,
+) {
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await ownedProject(tx, session.user.id, projectId);
     const previous = p.owner_approval_high_risk !== false;
@@ -260,7 +265,9 @@ export async function setHighRiskApproval(ctx: Ctx, session: AuthSession, projec
               required,
               previous,
               changedBy: session.user.id,
-              ...(!required && session.secondFactorAt ? { stepUpAt: session.secondFactorAt.toISOString() } : {}),
+              ...(!required && session.secondFactorAt
+                ? { stepUpAt: session.secondFactorAt.toISOString() }
+                : {}),
             },
           },
           actor: userActor(session.user.id),

@@ -396,8 +396,14 @@ describe('the older daily report on the desk', () => {
     expect(report.getByTestId('report-high-risk-approval-off')).toHaveTextContent(
       'Warning: owner approval for high-risk cards is off in TOY (turned off by Pat on 2026-11-09).',
     );
-    expect(report.getByRole('heading', { name: /High-risk changes merged without owner approval/ })).toBeTruthy();
-    expect(report.getByText(/TOY-11 Login rework \(TOY\): authentication, permissions or secrets; landed as abc1234def/)).toBeTruthy();
+    expect(
+      report.getByRole('heading', { name: /High-risk changes merged without owner approval/ }),
+    ).toBeTruthy();
+    expect(
+      report.getByText(
+        /TOY-11 Login rework \(TOY\): authentication, permissions or secrets; landed as abc1234def/,
+      ),
+    ).toBeTruthy();
   });
 
   it('an empty section says None', () => {
