@@ -370,6 +370,63 @@
       h('span', null, h('span', { text: label }), sub ? h('small', { text: sub }) : null),
     );
   }
+  /** A12: the trust profile. Strict: ask for everything. Standard: the routine jobs listed here run without asking. */
+  function trustProfileBlock(a) {
+    if (!a.trustProfile) return null;
+    const standard = a.trustProfile === 'standard';
+    const list = h('ul', null, ...(a.trustProfileContents || []).map((t) => h('li', { text: t })));
+    const note = h('p', { class: 'muted', text: '' });
+    const field = h('input', {
+      type: 'text',
+      placeholder: a.trustProfilePhrase,
+      'aria-label': 'Sentence to type',
+    });
+    const widen = h('button', {
+      class: 'btn',
+      type: 'button',
+      text: 'Switch to Standard',
+      disabled: true,
+      onclick: async () => {
+        const err = await send({ action: 'trust.profile', profile: 'standard', accept: field.value });
+        if (err) note.textContent = err;
+        else refresh();
+      },
+    });
+    field.addEventListener('input', () => {
+      widen.disabled = field.value !== a.trustProfilePhrase;
+    });
+    return h(
+      'div',
+      { id: 'trust-profile', class: 'card linked' },
+      h('h3', { text: `Trust profile: ${standard ? 'Standard' : 'Strict'}` }),
+      h('p', {
+        text: standard
+          ? 'Standard: these routine jobs run without asking you. Anything else still asks, and says what is beyond the profile.'
+          : 'Strict: every DevOps action asks you first. Standard would let these routine jobs run without asking:',
+      }),
+      list,
+      standard
+        ? h('button', {
+            class: 'btn',
+            type: 'button',
+            text: 'Switch to Strict (ask for everything)',
+            onclick: async () => {
+              const err = await send({ action: 'trust.profile', profile: 'strict' });
+              if (err) note.textContent = err;
+              else refresh();
+            },
+          })
+        : h(
+            'div',
+            null,
+            h('p', { class: 'muted', text: `To switch to Standard, type exactly: ${a.trustProfilePhrase}` }),
+            field,
+            widen,
+          ),
+      note,
+    );
+  }
+
   /** A checkbox change asks first; a cancel puts the box back. */
   const toggle = (question, change) => (box) => {
     const want = box.checked;
@@ -568,6 +625,7 @@
       'section',
       { class: 'panel' },
       h('h2', { text: 'What this computer allows' }),
+      trustProfileBlock(a),
       // quiet-approvals: shown while rows 8 or 9 were never chosen here (they ask until then)
       a.fewerQuestions
         ? h(
