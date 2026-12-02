@@ -121,6 +121,8 @@ export function decideStartup(i: {
     Partial<Pick<Policy, 'runnerUser' | 'docker' | 'sharedDocker'>>;
   /** A server of this machine said "Only signed runners" is on (cached from `welcome`). */
   serverRequiresSigned: boolean;
+  /** Docker notices (a missing socket for the policy's mode, a mode that changed unnoticed): warned, never refused. */
+  dockerNotices?: string[];
 }): StartupDecision {
   const rootEq = rootEquivalentReasons(i.facts, i.policy);
   const shared = sharedDockerWarnings(i.facts, i.policy);
@@ -141,6 +143,7 @@ export function decideStartup(i: {
     ...rootEq.map((r) => `the runner user ${r}`),
     ...shared.map((r) => `the runner ${r}`),
     ...unsafe,
+    ...(i.dockerNotices ?? []),
   ];
   return reasons.length ? { action: 'warn', reasons } : { action: 'ok' };
 }

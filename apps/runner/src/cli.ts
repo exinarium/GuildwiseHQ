@@ -76,7 +76,13 @@ import {
 import { resolveDataDir, runnerPaths } from './paths.ts';
 import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
-import { applyDockerEnv } from './policy/docker-env.ts';
+import {
+  applyDockerEnv,
+  dockerChoiceNotice,
+  missingDockerSocket,
+  readDockerChoice,
+  writeDockerChoice,
+} from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import {
@@ -317,9 +323,25 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   ];
   // Order (deps-without-sudo §4): the first check sees the DOCKER_HOST the runner inherited; then applyDockerEnv points
   // DOCKER_HOST at the daemon policy.json names, and the later checks (after `welcome`) see that one.
+  const dockerNotices: string[] = [];
   const startupCheck = async (serverRequiresSigned: boolean) => {
     const policy = policyStore.get();
+    // the Docker choice: a socket the policy's mode needs but that is not there, and a mode that changed unnoticed
+    dockerNotices.length = 0;
+    if (!mock) {
+      const missing = missingDockerSocket(policy, {
+        uid: typeof process.getuid === 'function' ? process.getuid() : null,
+        instance: instanceOfUser(currentUser()),
+      });
+      if (missing) dockerNotices.push(missing);
+      const rec = readDockerChoice(policyStore.dir);
+      if (!rec && policyStore.exists() && !policyStore.read().error)
+        writeDockerChoice(policyStore.dir, policy, 'start');
+      const changed = dockerChoiceNotice(rec, policy);
+      if (changed) dockerNotices.push(changed);
+    }
     return decideStartup({
+      dockerNotices: [...dockerNotices],
       facts: await probeHost({
         paths: startupPaths,
         ...(policy.docker === 'shared' && policy.sharedDocker
@@ -341,9 +363,11 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
     );
   if (first.action === 'warn')
     for (const r of first.reasons)
-      log.warn(
-        `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
-      );
+      if (dockerNotices.includes(r)) log.warn(`start-up check: ${r}`);
+      else
+        log.warn(
+          `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
+        );
   if (first.action === 'refuse')
     log.error(`start-up refused (exit ${STARTUP_REFUSED_EXIT} after telling the server): ${first.reason}`);
   const policyRead = policyStore.read();

@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { adminDirOf, currentUser, instanceOfUser } from '../setup/admin-command.ts';
 import { SHARED_SOCKET_RE } from '../setup/options.ts';
+import { writeDockerChoice } from './docker-env.ts';
 import { assertNotAgentSession } from './integrity.ts';
 import { SHARED_HOST_RE } from './schema.ts';
 import { type DockerSocketFact, type HostFacts, probeHost } from './startup.ts';
@@ -87,12 +88,16 @@ export async function recordSharedDocker(
     );
   const group = f.group;
   const acceptedAt = (deps.now ?? (() => new Date()))().toISOString();
-  store.update((q) => {
-    // the file changed between the read and the write: refuse rather than record for another choice
-    if (q.docker !== 'shared' || q.dockerHost !== host)
-      throw new Error('the local policy changed while the shared daemon was recorded: run this again');
-    return { ...q, dockerHost: `unix://${real}`, sharedDocker: { socket: real, group, acceptedAt } };
-  });
+  store.update(
+    (q) => {
+      // the file changed between the read and the write: refuse rather than record for another choice
+      if (q.docker !== 'shared' || q.dockerHost !== host)
+        throw new Error('the local policy changed while the shared daemon was recorded: run this again');
+      return { ...q, dockerHost: `unix://${real}`, sharedDocker: { socket: real, group, acceptedAt } };
+    },
+    { dockerChange: true },
+  );
+  writeDockerChoice(store.dir, store.get(), 'record-shared-docker', acceptedAt);
   return { recorded: true, socket: real, group };
 }
 
