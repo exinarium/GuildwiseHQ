@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   blockedSwitch,
   type CreateDevOpsRequest,
@@ -38,6 +38,7 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { APPEND_LOCK_ID, type Tx, withAppendTx } from '../db/tx.ts';
 import { COMPUTER_REMOVED, computerRemovedMessage } from '../delivery/computer-removed.ts';
 import { closeDeskItemIn, raiseDeskItem } from '../desk-port.ts';
+import { openItemForSubject } from './desk-coalesce.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
@@ -658,6 +659,7 @@ export async function resumeBlockedDevopsIn(
   tx: Tx,
   workstationId: string,
   access: DevOpsAccess,
+  exceptRequestId?: string,
 ): Promise<void> {
   const waiting = await rows(
     tx,
@@ -669,6 +671,7 @@ export async function resumeBlockedDevopsIn(
     [workstationId],
   );
   for (const r of waiting) {
+    if (r.id === exceptRequestId) continue;
     const ap = r.approval as { deskItemId: string; blockedBy: DevopsSwitch; alwaysPath?: string };
     // gate-fixes-5: a paths request resumes only when ITS folder is allowed now, never because another one is
     if (!devopsSwitchOn(access, ap.blockedBy, ap.alwaysPath)) continue;
@@ -767,6 +770,135 @@ export function blockedText(
       'If you do not want this, reject the request here.',
     ].join('\n\n'),
   };
+}
+
+// ---------------------------------------------------------------------------------------- shared switch item (A12.3)
+
+/**
+ * The subject of the Desk item of a request blocked by a switch: one item per (workstation, switch, folder). A paths
+ * request with no folder to name (neither `alwaysPath` nor `grantFolder`) has only "Allow once" for its own command, so
+ * its key is the request and nothing else attaches to it.
+ */
+export function switchSubjectKey(
+  workstationId: string,
+  sw: DevopsSwitch,
+  o: { alwaysPath?: string | undefined; grantFolder?: string | undefined; requestId: string },
+): string {
+  let folder = '-';
+  if (sw === 'allowedPaths') {
+    const raw = (o.alwaysPath ?? o.grantFolder ?? '').trim().replace(/\/+$/, '');
+    folder = raw || o.requestId;
+    if (folder.length > 120) folder = createHash('sha256').update(folder).digest('hex').slice(0, 16);
+  }
+  return `devops_switch:${workstationId}:${sw}:${folder}`;
+}
+
+/** The requests that wait on this switch item, oldest first, apart from `exceptRequestId`. */
+async function requestsOnItem(tx: Tx, deskItemId: string, exceptRequestId: string): Promise<Row[]> {
+  return rows(
+    tx,
+    `SELECT r.* FROM devops_requests r
+      WHERE r.approval->>'deskItemId' = $1 AND r.id <> $2 AND r.status='needs_approval'
+        AND r.approval->>'blockedBy' IS NOT NULL AND r.approval->>'resolution' IS NULL
+      ORDER BY r.created_at, r.id FOR UPDATE OF r`,
+    [deskItemId, exceptRequestId],
+  );
+}
+
+/**
+ * "Allow once" or a rejection answered the item's primary request: the item closes with that answer, so the next request
+ * that waits on the same switch gets a fresh item of its own (its own exact command and buttons); the rest follow it.
+ * Returns the new item id, or null when nobody else waits.
+ */
+export async function handOverSwitchItem(
+  ctx: Ctx,
+  tx: Tx,
+  deskItemId: string,
+  answeredRequestId: string,
+): Promise<string | null> {
+  const waiting = await requestsOnItem(tx, deskItemId, answeredRequestId);
+  if (!waiting.length) return null;
+  const old = await one(
+    tx,
+    'SELECT org_id, data, subject_key, addressee_user_id FROM desk_items WHERE id=$1',
+    [deskItemId],
+  );
+  if (!old?.data?.devopsSwitch) return null;
+  const next = waiting[0] as Row;
+  const d = old.data as Record<string, any>;
+  const sw = d.devopsSwitch as DevopsSwitch;
+  const ap = next.approval as { commands?: string[]; onceOffered?: boolean };
+  const agentRow = await one(tx, 'SELECT name FROM agents WHERE id=$1', [next.devops_agent_id]);
+  const exact = ap.commands?.[0];
+  const onceOffered = d.allowOnce !== false;
+  const text = blockedText(
+    sw,
+    String(d.workstationName ?? 'this workstation'),
+    String(agentRow?.name ?? 'The DevOps engineer'),
+    (d.command as string | undefined) ?? null,
+    exact
+      ? {
+          command: (ap.commands?.length ?? 0) > 1 ? (ap.commands as string[]).join('\n') : exact,
+          alwaysOffered: d.allowAlways !== false,
+          ...(d.alwaysPath ? { alwaysPath: d.alwaysPath as string } : {}),
+          ...(onceOffered ? {} : { onceOffered: false as const }),
+          ...(d.grantFolder ? { grantFolder: d.grantFolder as string } : {}),
+          ...(d.alwaysRefusal ? { alwaysRefusal: d.alwaysRefusal as string } : {}),
+        }
+      : undefined,
+  );
+  const { deskItemId: newId } = await raiseDeskItem(ctx, tx, {
+    kind: 'approval',
+    subkind: 'devops',
+    subjectKey: old.subject_key as string,
+    title: text.title,
+    body: text.body,
+    pinned: true,
+    blocking: true,
+    orgId: old.org_id as string,
+    routeToUserId: old.addressee_user_id as string,
+    context: { requestId: next.id, workstationId: d.workstationId, blockedBy: sw },
+    data: { ...d, requestId: next.id, ...(exact ? { exactCommand: exact } : {}) },
+  });
+  const events: AppendInput[] = waiting.map((w) => ({
+    streamId: streamId.thread(w.id as string),
+    event: { type: 'DevOpsApprovalItemMoved' as const, payload: { requestId: w.id as string, deskItemId: newId } },
+    actor: SYSTEM_ACTOR,
+    scope: orgScope(w.org_id as string),
+  }));
+  if (waiting.length > 1)
+    events.push({
+      streamId: streamId.desk(newId),
+      event: { type: 'DeskItemRepeated', payload: { deskItemId: newId, count: waiting.length } },
+      actor: SYSTEM_ACTOR,
+      scope: orgScope(old.org_id as string),
+    });
+  await ctx.store.append(events, { tx });
+  return newId;
+}
+
+/**
+ * A request that waits on a switch item leaves it without an answer (cancelled, failed, removed): the item stays open
+ * while other requests still wait on it, goes to the next one when the leaving request was its primary, and closes when
+ * nobody else waits.
+ */
+export async function releaseSwitchItem(
+  ctx: Ctx,
+  tx: Tx,
+  requestId: string,
+  by: { userId: string },
+  note: string,
+): Promise<void> {
+  const r = await one(tx, 'SELECT approval FROM devops_requests WHERE id=$1', [requestId]);
+  const deskItemId = (r?.approval as { deskItemId?: string } | null)?.deskItemId;
+  if (!deskItemId) return;
+  const item = await one(tx, `SELECT data FROM desk_items WHERE id=$1 AND status='open'`, [deskItemId]);
+  if (!item) return;
+  const others = await requestsOnItem(tx, deskItemId, requestId);
+  if (!others.length) return closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
+  if ((item.data as { requestId?: string } | null)?.requestId !== requestId) return;
+  await handOverSwitchItem(ctx, tx, deskItemId, requestId);
+  await closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
 }
 
 // ---------------------------------------------------------------------------------------- approval
@@ -926,6 +1058,8 @@ export async function resolveDevOpsApprovalIn(
       { tx },
     );
     await afterAccessChangedIn(ctx, tx, r.workstation_id, access);
+    // A12.3: the other requests that wait on the switch just turned on go on too (the answered one is approved below)
+    await resumeBlockedDevopsIn(ctx, tx, r.workstation_id, access, requestId);
   }
   await ctx.store.append(
     [
@@ -944,6 +1078,8 @@ export async function resolveDevOpsApprovalIn(
     ],
     { tx },
   );
+  // A12.3: the answered request was the primary of a shared switch item: the next one gets its own item
+  if (blockedBy) await handOverSwitchItem(ctx, tx, ap.deskItemId, requestId);
   return { deskItemId: ap.deskItemId, final: true };
 }
 
@@ -1148,9 +1284,30 @@ export async function applyDevopsReport(
             }
           : undefined,
       );
-      const { deskItemId } = await raiseDeskItem(ctx, tx, {
+      // A12.3: one item per (workstation, switch, folder); a later request for the same thing attaches to it
+      const subjectKey = switchSubjectKey(ws.id, sw, { alwaysPath, grantFolder, requestId: req.id });
+      const openItem = await openItemForSubject(tx, req.org_id, subjectKey);
+      let attachedTo = 0;
+      if (openItem) {
+        attachedTo = Number(openItem.repeat_count) + 1;
+        await ctx.store.append(
+          [
+            {
+              streamId: streamId.desk(openItem.id),
+              event: { type: 'DeskItemRepeated', payload: { deskItemId: openItem.id, count: attachedTo } },
+              actor: SYSTEM_ACTOR,
+              scope: orgScope(req.org_id),
+            },
+          ],
+          { tx },
+        );
+      }
+      const { deskItemId } = openItem
+        ? { deskItemId: openItem.id as string }
+        : await raiseDeskItem(ctx, tx, {
         kind: 'approval',
         subkind: 'devops',
+        subjectKey,
         title: text.title,
         body: text.body,
         pinned: true,
@@ -1202,7 +1359,9 @@ export async function applyDevopsReport(
             req.org_id,
             agent,
             'question',
-            `${text.title}\n\n${data.data.reason}`,
+            attachedTo
+              ? `Waits for "${DEVOPS_SWITCH_LABEL[sw]}" on ${String(wsRow?.name ?? 'this workstation')}, like ${attachedTo - 1} other request(s); one Desk item covers them all.\n\n${data.data.reason}`
+              : `${text.title}\n\n${data.data.reason}`,
             {
               deskItemId,
               blockedBy: sw,

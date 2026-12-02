@@ -404,9 +404,13 @@ async function closeItem(
       // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
       if (resolution === 'acknowledged')
         throw badRequest('wrong_resolution', 'a DevOps approval is approved or rejected');
-      const req = await one(tx, `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1`, [
-        item.id,
-      ]);
+      // a shared switch item answers its primary request (data.requestId); others wait on it
+      const req = await one(
+        tx,
+        `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1
+          ORDER BY (id::text = $2) DESC, created_at LIMIT 1`,
+        [item.id, String((item.data as { requestId?: string } | null)?.requestId ?? '')],
+      );
       if (!req) throw notFound('devops request not found');
       const r = await resolveDevOpsApprovalIn(
         ctx,
