@@ -198,6 +198,8 @@ export const JOB_KEY_FIELDS = {
     'history',
     // p3 card 4: in the key only as a uuid (a CEO request), and then the CEO's wording is out (jobProjection)
     'jobRef',
+    // the environment question this request comes from: the owner's answer is part of the job
+    'environmentProblem',
   ],
 } as const;
 
