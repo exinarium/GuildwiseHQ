@@ -279,6 +279,15 @@ export const DevopsShiftSchema = z.object({
    * runner brokers `aom git fetch|push --repo` to a loopback or private origin only for these. Absent (an older
    * server): such an origin is refused.
    */
+  /** The environment question this request comes from (its state and the owner's answer), when it has one. */
+  environmentProblem: z
+    .object({
+      question: z.string().max(4000),
+      status: z.enum(['open', 'answered']),
+      answer: z.string().max(4000).optional(),
+      answeredAt: z.string().max(100).optional(),
+    })
+    .optional(),
   registeredRepos: z
     .array(
       z.object({

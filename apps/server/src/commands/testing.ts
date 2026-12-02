@@ -21,6 +21,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn } from './devops.ts';
+import { environmentGateRefusal, environmentProblemGate, problemOfText } from './env-questions.ts';
 import { bugJoinEvents } from './phases.ts';
 import { failedRunLoop, greenRunEvents } from './regression-loop.ts';
 import { spawnCardEvent } from './spawn.ts';
@@ -464,6 +465,22 @@ export async function environmentNotReadyEvents(
   } = {},
 ): Promise<AppendInput[]> {
   const problem = env.problem;
+  // The same environment problem already has an open or recently answered question for the owner: no second request.
+  const known = env.detail ? problemOfText(env.detail, ws.id) : null;
+  const gate = known ? await environmentProblemGate(tx, card.org_id, known.key, ctx.clock.now()) : undefined;
+  if (gate)
+    return [
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `${environmentGateRefusal(gate)} No DevOps request was made.`,
+        {
+          problem,
+          deskItemId: gate.deskItemId,
+        },
+      ),
+    ];
   // "Test without an environment" is on for the project: no DevOps request, the tester carries on with what it has.
   const policy = await one(tx, 'SELECT test_without_environment FROM projects WHERE id=$1', [
     card.project_id,
