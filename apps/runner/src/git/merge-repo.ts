@@ -157,8 +157,18 @@ export async function isAncestorIn(mr: MergeRepo, a: string, b: string): Promise
   return (await gitIn(mr, ['merge-base', '--is-ancestor', a, b])).exitCode === 0;
 }
 
-/** Rule B in the private repository: origin's tip from ls-remote, when it is a commit here (fetched). Else null. */
-export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
+const firstLine = (s: string) => s.trim().split('\n')[0]?.trim() ?? '';
+
+/**
+ * Rule B in the private repository, with the cause when there is no sha: `missing` (origin has no such branch), or an
+ * `error` naming what failed (origin could not be asked, or its tip could not be fetched; `fetched` is the fetch result).
+ */
+export async function originTipInOrWhy(
+  mr: MergeRepo,
+  branch: string,
+  auth?: Auth,
+  fetched?: GitResult,
+): Promise<{ sha: string } | { missing: true } | { error: string }> {
   const r = await gitIn(
     mr,
     [...(auth?.args ?? []), 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`],
@@ -167,10 +177,25 @@ export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): P
       timeoutMs: 120_000,
     },
   );
-  if (r.exitCode !== 0) return null;
+  if (r.exitCode === 2) return { missing: true };
+  if (r.exitCode !== 0)
+    return {
+      error: `origin could not be asked for ${branch} from the runner's merge repository: ${firstLine(r.stderr) || firstLine(r.stdout) || 'git failed'}`,
+    };
   const line = r.stdout.split('\n').find((l) => l.trim().endsWith(`\trefs/heads/${branch}`));
   const sha = line?.split('\t')[0]?.trim() ?? '';
-  return SHA.test(sha) && (await hasCommitIn(mr, sha)) ? sha : null;
+  if (!SHA.test(sha)) return { error: `origin gave no tip for ${branch}` };
+  if (await hasCommitIn(mr, sha)) return { sha };
+  const why = fetched && fetched.exitCode !== 0 ? `: ${firstLine(fetched.stderr) || 'fetch failed'}` : '';
+  return {
+    error: `origin's ${branch} (${sha.slice(0, 10)}) could not be fetched into the runner's merge repository${why}`,
+  };
+}
+
+/** Rule B in the private repository: origin's tip from ls-remote, when it is a commit here (fetched). Else null. */
+export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
+  const t = await originTipInOrWhy(mr, branch, auth);
+  return 'sha' in t ? t.sha : null;
 }
 
 export const revParseIn = async (mr: MergeRepo, ref: string): Promise<string | null> => {

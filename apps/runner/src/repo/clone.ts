@@ -16,6 +16,7 @@ import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv, GitAuth } from '../forge/types.ts';
 import { emptyRepoDetail, repoStartState } from '../git/empty-repo.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
+import { ensureLocalBranch } from '../git/local-branch.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import { httpsRetryFor } from '../git/submodule-https-retry.ts';
 import type { Executor } from '../toolchain/exec.ts';
@@ -169,6 +170,24 @@ export class RepoCloner {
     return { exists: false, auth: null, error: (plain.stderr || plain.stdout).trim().slice(0, 400) };
   }
 
+  /** Makes the project's working branch exist locally (tracking origin). Never throws; returns text for `detail`. */
+  private async ensureWorkingBranch(
+    path: string,
+    p: RepoClonePayload,
+    auth: (url: string) => Promise<{ args: string[]; env: Record<string, string> }>,
+  ): Promise<string> {
+    const wb = p.workingBranch;
+    if (!wb) return '';
+    try {
+      const r = await ensureLocalBranch(path, wb, { auth });
+      if (r.status === 'created') return `; created the local working branch ${wb} tracking origin`;
+      if (r.status === 'exists') return '';
+      return `. ${r.message}`;
+    } catch (err) {
+      return `. The working branch ${wb} could not be checked: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
   private async clone(p: RepoClonePayload): Promise<RepoCloneResult> {
     const normalized = normalizeRemoteUrl(p.remoteUrl);
     const known = await this.deps.findExisting(normalized);
@@ -178,12 +197,23 @@ export class RepoCloner {
         p.workingBranch,
         async (url) => (await this.authFor(url, p.forge)) ?? { args: [], env: {} },
       ).catch(() => null);
+      const wbNote = start?.empty
+        ? ''
+        : await this.ensureWorkingBranch(
+            known.localPath,
+            p,
+            async (url) => (await this.authFor(url, p.forge)) ?? { args: [], env: {} },
+          );
       return {
         ok: true,
         state: 'cloned',
         existing: true,
         localPath: known.localPath,
-        detail: `Already cloned at ${known.localPath}${start?.empty ? `. ${emptyRepoDetail(dirNameFromUrl(p.remoteUrl) ?? 'The repository', start.branch)}` : ''}`,
+        detail:
+          `Already cloned at ${known.localPath}${start?.empty ? `. ${emptyRepoDetail(dirNameFromUrl(p.remoteUrl) ?? 'The repository', start.branch)}` : ''}${wbNote}`.slice(
+            0,
+            2000,
+          ),
         ...(start?.empty ? { empty: { branch: start.branch } } : {}),
       };
     }
@@ -284,11 +314,17 @@ export class RepoCloner {
           detail: `Cloned to ${target}. ${emptyRepoDetail(dir, start.branch)}${subs}`,
           empty: { branch: start.branch },
         };
+      // the working branch is created locally from origin's copy (never fatal; the outcome is told in `detail`)
+      const wbNote = await this.ensureWorkingBranch(
+        target,
+        p,
+        async () => probe.auth ?? { args: [], env: {} },
+      );
       return {
         ok: true,
         state: 'cloned',
         localPath: realpathSync(target),
-        detail: `Cloned to ${target}${subs}`,
+        detail: `Cloned to ${target}${subs}${wbNote}`.slice(0, 2000),
       };
     }
 
