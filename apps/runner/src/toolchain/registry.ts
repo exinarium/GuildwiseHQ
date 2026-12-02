@@ -245,7 +245,12 @@ export function detectToolchains(o: DetectOptions): ToolchainEntry[] {
   const add = (e: Omit<ToolchainEntry, 'source'>, source: ToolchainSource = 'detected') => {
     const binDirs = e.binDirs.filter(isDir);
     const readDirs = e.readDirs.filter(isDir);
-    if (binDirs.length || (readDirs.length && e.name === 'dotnet'))
+    if (
+      binDirs.length ||
+      (readDirs.length &&
+        (e.name === 'dotnet' ||
+          (e.name === 'guildwise' && isDir(join(e.readDirs[0] ?? '', 'playwright-browsers')))))
+    )
       out.push({ ...e, binDirs, readDirs, source });
   };
 

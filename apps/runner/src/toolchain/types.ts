@@ -29,8 +29,8 @@ export type Manager =
 export interface RepoView {
   /** Relative paths with `/` separators. */
   files: string[];
-  /** Text of a file (relative path), or null when missing or unreadable. First 256 KiB. */
-  read(rel: string): string | null;
+  /** Text of a file (relative path), or null when missing or unreadable. First 256 KiB, or `maxBytes` (at most 16 MiB). */
+  read(rel: string, maxBytes?: number): string | null;
   platform: Platform;
 }
 
