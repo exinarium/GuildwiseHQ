@@ -935,8 +935,16 @@
     if (it.group) {
       const n = it.group.members.length;
       if (!approve) {
-        ask(`Refuse all ${n} steps of "${it.summary}"? None of them will run.`, it.detail, 'Yes, refuse all', () =>
-          send({ action: 'held.denyGroup', id: it.id, members: it.group.members.map((m) => ({ id: m.id })) }),
+        ask(
+          `Refuse all ${n} steps of "${it.summary}"? None of them will run.`,
+          it.detail,
+          'Yes, refuse all',
+          () =>
+            send({
+              action: 'held.denyGroup',
+              id: it.id,
+              members: it.group.members.map((m) => ({ id: m.id })),
+            }),
         );
         return;
       }

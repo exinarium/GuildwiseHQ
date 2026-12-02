@@ -962,6 +962,30 @@ guildwise-runner devops write-folders remove <organization-id> <path>
 
 A redeploy at a new commit and a recipe change can also be approved with a passkey from the web page `/workstations/:id/approvals`; the runner verifies every assertion itself.
 
+### Grouped approvals
+
+Held items that belong to one environment setup wait together as one group and are answered with one yes, instead of one question per step. The runner decides who joins; the server never names a group.
+
+| Held item | Joins |
+| --- | --- |
+| An environment check (`env.ensure`, "Check again") | the group of its project |
+| Internet for the test services of a project | the group of that project |
+| A DevOps run outside the box | the group of its request, or the project's group when the run works on one of the repositories the environment check prepares |
+| Deploys, recipe writes, releases, secrets, vault and provider changes, chats | never grouped: each is its own decision |
+
+- A newer environment check of a project replaces the older one that still waits (the older one is refused with "replaced by a newer check of the same project"), so "Check again" no longer piles up questions.
+- A group shows a one-line summary ("Set up App: install Node.js 22.23.5, install dependencies (1 repository); runs without your yes: 1 step") and the full list of its steps with their exact details (versions, download addresses and checksums, repositories, commands, folders). What runs without a yes (already done, inside the trust profile) is listed separately.
+- A yes covers exactly the listed steps: it is bound to a hash over every step and every member's version. If a step changed or a new one joined after the group was shown, nothing is approved ("This group changed; look again"); a step that joins later waits in a new group. One no refuses every shown step and none of them runs.
+- A step can still be decided on its own (`approve <itemId>`, for example for `--always-writes`); it then leaves the group.
+- A group of two or more is one item on Approvals on this computer ("Yes, run these N steps" / "No, refuse all"), one Desk item and one line in `pending`. A single item looks as before. A passkey never approves a group, and `--pin` / `--always-writes` apply to one step only.
+- The local audit log (`window/audit.log`) gets one `group.approve` or `group.deny` line and one `held.approve` / `held.deny` line per step, each naming the group, the group hash and every step by hash and label. The CLI writes these lines too (device `cli`).
+
+```sh
+guildwise-runner pending          # a group is one line: <group id>  group  <summary>  (<n> steps)
+guildwise-runner approve <gid>    # prints every step and the group hash, asks once
+guildwise-runner deny <gid>       # refuses every step of the group
+```
+
 ### Grants
 
 | Command | Effect |

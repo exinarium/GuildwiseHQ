@@ -26,6 +26,7 @@ import {
   Panel,
   TextInput,
 } from '../components/ui.tsx';
+import { GroupSteps } from '../components/WorkstationHoldDeskItem.tsx';
 
 /*
  * Workstation page > Approvals (R22, DESIGN R18-S2). What the runner holds for a local yes, and the passkeys it may trust.
@@ -35,6 +36,7 @@ import {
  */
 
 const KIND_LABELS: Record<string, string> = {
+  group: 'Set up a project (several steps)',
   'deploy.commit_redeploy': 'Redeploy at a new commit',
   'recipe.write': 'Recipe change',
   'test.recipe_egress': 'Internet for test services',
@@ -181,6 +183,7 @@ function HeldRow({
       </div>
       {/* the runner's own words, shown as text */}
       <p className="text-sm break-words text-fg">{item.summary}</p>
+      {item.group && <GroupSteps actions={item.group.actions} ranWithout={item.group.ranWithout} />}
       {item.passkeyApprovable ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button

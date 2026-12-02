@@ -16,7 +16,6 @@ import {
   SETUP_PENDING_NOTE,
   setupPending,
 } from './gate.ts';
-import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
 import {
   capDetail,
   GROUP_ID,
@@ -28,6 +27,7 @@ import {
   newGroupId,
   newHeldId,
 } from './held.ts';
+import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
 import { localCommand } from './local-command.ts';
 import { checkPasskeyAssertion, newPasskeyChallenge } from './passkey.ts';
 import { passkeyMayApprove } from './passkey-kinds.ts';
@@ -283,7 +283,9 @@ export class Approvals {
         }
     const key = groupKeyOf({ kind: d.kind, replay: input.replay });
     const open = key ? this.list() : [];
-    const joined = key ? (groupFor({ kind: d.kind, replay: input.replay }, open) ?? { id: newGroupId(), key }) : null;
+    const joined = key
+      ? (groupFor({ kind: d.kind, replay: input.replay }, open) ?? { id: newGroupId(), key })
+      : null;
     const at = this.now();
     const r: HeldRecord = {
       id: newHeldId(),
@@ -305,7 +307,9 @@ export class Approvals {
     };
     r.version = heldVersion(r);
     this.deps.held.put(r);
-    const g = joined ? groupsOf(this.list(), this.deps.pairing).groups.find((x) => x.id === joined.id) : undefined;
+    const g = joined
+      ? groupsOf(this.list(), this.deps.pairing).groups.find((x) => x.id === joined.id)
+      : undefined;
     this.deps.log.info(
       g
         ? `${this.holdLine(r)}. It waits in group ${g.id}: ${this.holdLine({ kind: 'group', id: g.id, summary: `${g.summary} (${g.members.length} steps)` })}`
@@ -461,7 +465,12 @@ export class Approvals {
       const members = this.deps.held.group(itemId, this.deps.pairing);
       if (members.length === 0) return { ok: false, reason: 'no such held item' };
       for (const m of members)
-        this.deps.held.put({ ...m, state: 'denied', decidedAt: new Date(this.now()).toISOString(), decidedBy: 'web' });
+        this.deps.held.put({
+          ...m,
+          state: 'denied',
+          decidedAt: new Date(this.now()).toISOString(),
+          decidedBy: 'web',
+        });
       this.deps.log.info(`group ${itemId} refused from the web (${members.length} steps)`);
       await this.tick();
       return { ok: true };
@@ -516,7 +525,8 @@ export class Approvals {
           `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
         );
         if (r.kind === 'env.ensure' || r.actions?.length)
-          for (const a of r.actions ?? []) this.deps.log.info(`  approved step: ${a.label} [${a.hash.slice(0, 12)}]`);
+          for (const a of r.actions ?? [])
+            this.deps.log.info(`  approved step: ${a.label} [${a.hash.slice(0, 12)}]`);
         try {
           await this.deps.execute(r);
         } catch (err) {
@@ -551,7 +561,9 @@ export class Approvals {
     for (const g of groups) {
       const command = this.commandFor(g.id);
       const shiftIds = g.members
-        .map((m) => (m.replay?.type === 'shift.start' ? (m.replay.body as { shiftId?: unknown }).shiftId : undefined))
+        .map((m) =>
+          m.replay?.type === 'shift.start' ? (m.replay.body as { shiftId?: unknown }).shiftId : undefined,
+        )
         .filter((x): x is string => typeof x === 'string');
       items.push({
         id: g.id,

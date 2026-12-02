@@ -662,7 +662,8 @@ export class HeldStore {
   /** Runs `fn` holding the locks of every id, taken in sorted order (two deciders never deadlock). */
   withLocks<T>(ids: readonly string[], fn: () => T): T {
     const sorted = [...new Set(ids)].sort();
-    const step = (i: number): T => (i >= sorted.length ? fn() : this.withLock(sorted[i] as string, () => step(i + 1)));
+    const step = (i: number): T =>
+      i >= sorted.length ? fn() : this.withLock(sorted[i] as string, () => step(i + 1));
     return step(0);
   }
 
@@ -685,7 +686,8 @@ export class HeldStore {
     return this.withLocks(ids, () => {
       const cur = ids.map((i) => this.get(i));
       if (state === 'approved') {
-        if (cur.some((r) => !r || r.state !== 'held' || r.group?.id !== id)) throw new HeldVersionMismatch(id);
+        if (cur.some((r) => !r || r.state !== 'held' || r.group?.id !== id))
+          throw new HeldVersionMismatch(id);
         const members = cur as HeldRecord[];
         for (const r of members) {
           const want = shown.members.find((m) => m.id === r.id)?.version;

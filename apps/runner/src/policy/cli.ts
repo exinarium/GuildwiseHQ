@@ -24,10 +24,10 @@ import { RELEASE_PREP_DIR } from '../signing/release-prepare.ts';
 import { type MinisignRunner, runMinisign, secretKeyKind, signArtefact } from '../signing/release-sign.ts';
 import { ToolchainRegistry } from '../toolchain/registry.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { type ApprovalAuditEntry, groupAuditEntries } from './approvals.ts';
 import { openOwnerTurn } from './authority.ts';
 import { setupPending } from './gate.ts';
 import * as grants from './grants.ts';
-import { type ApprovalAuditEntry, groupAuditEntries } from './approvals.ts';
 import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
 import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
@@ -163,7 +163,8 @@ export async function approve(
 ): Promise<HeldRecord> {
   const g = findGroup(d, id);
   if (g) return (await approveGroup(d, g, opts))[0] as HeldRecord;
-  if (GROUP_ID.test(id) && !d.held.find(id)) throw new Error(`no waiting group ${id} (guildwise-runner pending lists them)`);
+  if (GROUP_ID.test(id) && !d.held.find(id))
+    throw new Error(`no waiting group ${id} (guildwise-runner pending lists them)`);
   const r = d.held.find(id);
   if (!r) throw new Error(`no held item ${id} (guildwise-runner pending lists them)`);
   if (r.state !== 'held') throw new Error(`item ${r.id} is already ${r.state}`);
@@ -290,7 +291,9 @@ export async function approveGroup(
 export function deny(d: PolicyCliDeps, id: string): HeldRecord {
   const g = findGroup(d, id);
   if (g) {
-    const done = d.held.decideGroup(g.id, 'denied', 'local', { members: g.members.map((m) => ({ id: m.id })) });
+    const done = d.held.decideGroup(g.id, 'denied', 'local', {
+      members: g.members.map((m) => ({ id: m.id })),
+    });
     for (const e of groupAuditEntries(g.id, 'denied', undefined, g.summary, done)) d.audit?.(e);
     d.out(`Refused group ${g.id} (${done.length} steps): none of them runs.`);
     return done[0] as HeldRecord;

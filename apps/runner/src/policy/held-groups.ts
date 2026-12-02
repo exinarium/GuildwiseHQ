@@ -1,4 +1,4 @@
-import { type HeldAction, type HeldRecord, groupHash, heldAction, heldVersion } from './held.ts';
+import { groupHash, type HeldAction, type HeldRecord, heldAction, heldVersion } from './held.ts';
 
 /**
  * Grouped approvals: held items of one environment setup or one DevOps request wait together and are answered with one
@@ -40,7 +40,9 @@ export function envRepos(r: Groupable): string[] {
     return [];
   const repos = body.payload.repos;
   return Array.isArray(repos)
-    ? repos.map((x) => (isObj(x) ? x.remoteUrlNormalized : undefined)).filter((x): x is string => typeof x === 'string')
+    ? repos
+        .map((x) => (isObj(x) ? x.remoteUrlNormalized : undefined))
+        .filter((x): x is string => typeof x === 'string')
     : [];
 }
 
@@ -73,7 +75,9 @@ export function groupFor(item: Groupable, open: readonly HeldRecord[]): { id: st
   } else {
     const repos = envRepos(item);
     if (repos.length) {
-      const dev = held.find((r) => r.group?.key.startsWith('devops:') && repos.includes(shiftRemote(r) ?? ''));
+      const dev = held.find(
+        (r) => r.group?.key.startsWith('devops:') && repos.includes(shiftRemote(r) ?? ''),
+      );
       if (dev?.group) return { id: dev.group.id, key };
     }
   }
@@ -108,7 +112,12 @@ export function groupSummary(members: readonly HeldRecord[]): string {
   const names = new Set<string>();
   for (const m of members) {
     const body = m.replay?.body;
-    if (m.replay?.type === 'command' && isObj(body) && isObj(body.payload) && Array.isArray(body.payload.repos))
+    if (
+      m.replay?.type === 'command' &&
+      isObj(body) &&
+      isObj(body.payload) &&
+      Array.isArray(body.payload.repos)
+    )
       for (const x of body.payload.repos) if (isObj(x) && typeof x.name === 'string') names.add(x.name);
   }
   const verbs: string[] = [];
@@ -198,14 +207,16 @@ export function groupDetail(g: HeldGroupView): string {
   const lines = [g.summary, '', 'Waiting for your yes (exactly these; anything else or changed asks again):'];
   g.actions.forEach((a, i) => {
     lines.push(`  ${i + 1}. ${a.label}`);
-    for (const [k, v] of Object.entries(a.fields)) if (a.kind !== 'item') lines.push(`       ${k.padEnd(9)} ${v}`);
+    for (const [k, v] of Object.entries(a.fields))
+      if (a.kind !== 'item') lines.push(`       ${k.padEnd(9)} ${v}`);
   });
   if (g.ranWithout.length) {
     lines.push('Runs without your yes:');
     for (const l of g.ranWithout) lines.push(`  - ${l}`);
   }
   lines.push('', 'Each step:');
-  for (const m of g.members) lines.push(`  [${m.kind} ${m.id}] ${m.summary}`, ...m.detail.split('\n').map((l) => `      ${l}`));
+  for (const m of g.members)
+    lines.push(`  [${m.kind} ${m.id}] ${m.summary}`, ...m.detail.split('\n').map((l) => `      ${l}`));
   lines.push(`group ${g.id}   hash ${g.hash}`);
   return lines.join('\n');
 }

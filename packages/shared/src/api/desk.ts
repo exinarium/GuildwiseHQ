@@ -129,6 +129,9 @@ export const DeskItemDtoSchema = z.object({
       stepKind: z.string().max(60).optional(),
       /** gate-fixes-5 (R7): a held item's notice: the local command that refuses it (`<cli> deny <id>`). */
       denyCommand: z.string().max(900).optional(),
+      /** A grouped workstation hold: every step one yes runs, in order, and the steps that run without a yes. */
+      actions: z.array(z.string().max(300)).max(50).optional().catch(undefined),
+      ranWithout: z.array(z.string().max(300)).max(20).optional().catch(undefined),
       /** UAT 1.10.0 finding 3: a DevOps request waiting for this workstation switch (and the names the Desk shows). */
       devopsSwitch: z.string().max(40).optional(),
       switchLabel: z.string().max(80).optional(),
