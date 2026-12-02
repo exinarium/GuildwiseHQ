@@ -10,13 +10,21 @@ vi.mock('../src/toolchain/pins.ts', async (orig) => {
   const real = await orig<typeof import('../src/toolchain/pins.ts')>();
   const sha256 = 'ab'.repeat(32);
   const files = {
-    'linux-x64': { path: 'linux64/chrome-headless-shell-linux64.zip', dir: 'chrome-headless-shell-linux64', sha256 },
+    'linux-x64': {
+      path: 'linux64/chrome-headless-shell-linux64.zip',
+      dir: 'chrome-headless-shell-linux64',
+      sha256,
+    },
     'linux-arm64': {
       path: 'linux-arm64/chrome-headless-shell-linux-arm64.zip',
       dir: 'chrome-headless-shell-linux-arm64',
       sha256,
     },
-    'darwin-x64': { path: 'mac-x64/chrome-headless-shell-mac-x64.zip', dir: 'chrome-headless-shell-mac-x64', sha256 },
+    'darwin-x64': {
+      path: 'mac-x64/chrome-headless-shell-mac-x64.zip',
+      dir: 'chrome-headless-shell-mac-x64',
+      sha256,
+    },
     'darwin-arm64': {
       path: 'mac-arm64/chrome-headless-shell-mac-arm64.zip',
       dir: 'chrome-headless-shell-mac-arm64',
