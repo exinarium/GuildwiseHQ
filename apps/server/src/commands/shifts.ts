@@ -394,7 +394,7 @@ export async function applyShiftReport(
                 .map((c) => `"${c.name}" (${c.summary || c.status})`)
                 .join(
                   '; ',
-                )}. The reviewers see ${unjudged.length === 1 ? 'it' : 'them'} as unverified. Check the command in Project settings > Run and test, or the workstation's tools.`,
+                )}. The reviewers see ${unjudged.length === 1 ? 'it' : 'them'} as unverified. Check the command in Environments > Test copies > Tests and settings, or the workstation's tools.`,
             ),
           );
         if (built.highRisk)

@@ -2134,7 +2134,7 @@ unit runs under their own 10-minute budget.
   the unit suites did not run.
 - **Detection.** `detect` proposes checks, `detectUnits` (builder) proposes one unit suite per package with a `test:unit`
   or `test` script, from the base branch, with a `vitest related` or `jest --findRelatedTests` handoff command where the
-  runner knows one. Proposals wait unconfirmed (Project settings > Run and test).
+  runner knows one. Proposals wait unconfirmed (Environments > Test copies > Tests and settings).
 
 **Submodules are filled before the preparation.** For every card shift with a card worktree (fresh or reopened, never a
 resumed shift, DevOps conflict attempts included) the runner fills the submodules listed in the worktree's `.gitmodules`
@@ -3040,7 +3040,7 @@ and the DevOps engineer split the work:
   source folder sits inside one), case-insensitively, never the home directory or anything above it, and nothing for a clone that
   is not under a repo root. A guide that sits above several clones is listed once, with the repositories it applies to. Only when
   no `BUILD.md` exists anywhere are README files (`README.md`, `README`, `.txt`, `.rst`) used as a fallback. The project's **Build
-  guide** setting (absolute paths on this workstation, Project settings > Run and test; sent as `buildGuides` in `run.start`)
+  guide** setting (absolute paths on this workstation, Environments > Your app; sent as `buildGuides` in `run.start`)
   **replaces all discovery**, the repository's own `BUILD.md` included; the runner reads those files, they are never stored on
   the server. Guides outside the run worktrees are passed as text, and the brief carries the pairs *user's checkout => run
   worktree* (`pathMap`) with the instruction to map paths in a guide accordingly. The plan fingerprint (the runner's `buildHash`)
@@ -3185,7 +3185,7 @@ and the DevOps engineer split the work:
 
 ### Integration tests by the tester
 
-The project setting (Project settings > Run and test > Integration tests: `off`, `local`, `remote`) decides whether the `test` stage of workflow `code` v4 runs. With `local`, the server provisions a test environment per card and the tester works against it. Details of the design are in `docs/design/run-and-integration-tests.md` (sections 4 and 7, P3).
+The project setting (Environments > Test copies > Tests and settings: `off`, `local`, `remote`) decides whether the `test` stage of workflow `code` v4 runs. With `local`, the server provisions a test environment per card and the tester works against it. Details of the design are in `docs/design/run-and-integration-tests.md` (sections 4 and 7, P3).
 
 - **Provisioning.** A card queued at an `environment: 'project'` stage waits until an environment for it is `healthy` on its workstation. The server sends `run.start` with `purpose: 'test'` and `rebaseCard {repoId, cardWorktreePath, baseBranch}`: the runner first rebases the card branch onto its base branch in the card worktree (the stage's `rebaseBefore`, so the tester's own rebase finds nothing to do; a conflict fails the start and sends the card to Rework with the files, `run.status.rebaseConflictFiles`), then cuts the detached run worktrees from the rebased commit and replays the saved run plan (or the DevOps engineer works it out, as for a manual start). The environment lives until the tester's verdict (`run.stop` with `reason: verdict`), or `keepOnFailureMin` after a failed card, or four hours at most.
 - **Forwarders (D6).** Each Bash call of a sandboxed agent has its own network namespace, so `localhost:<port>` there is empty. For a tester shift with an environment the runner listens on one Unix socket per environment port in the agent's private tmp dir (`<tmp>/env/<port>.sock`), connects each connection to `127.0.0.1:<that port>` and nothing else, and refuses it as soon as the environment stops. `AOM_ENV_FORWARDS=<port>=<socket>,...` and `AOM_ENV_ID` are set in the agent's environment. The wrapper `bin/aom-env [--timeout <minutes>] -- <command>` (written next to the `aom` shim, needs `socat` and `timeout`, which the sandbox prerequisites already include) starts a `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork UNIX-CONNECT:<socket>` per forward inside the command's namespace, waits until they listen and runs the command, which finds `http://localhost:<port>` exactly as on the host (same port numbers: cookies, CORS and hard-coded URLs keep working). `--timeout` kills the command's whole process group (exit status 124) so a hanging suite cannot keep the shift busy. Ports 3128 and 1080 (the sandbox proxy bridges) are never forwarded. The tester role already has `allowAllUnixSockets` (browsers) and `allowLocalBinding` (on macOS see "macOS: local binding (loopback) per role"). **Spike (a), 2026-10-14:** a real bubblewrap call with `--unshare-net` (the flags the Claude sandbox uses), `socat` bridging a host Unix socket to a host HTTP server, `curl` and Playwright Chromium to `http://localhost:<port>` inside it: both reach the app. Not available on macOS (Seatbelt has no network namespace; the environment stage is refused there with a message, phase 4).
@@ -3760,7 +3760,7 @@ A tester shift needs something to test against. Two cases:
 - **A test environment for the card** (integration tests are on for the project, runner capability `runs:3`): the server starts the card's commit on this workstation before it hands the card to a tester (section "Integration tests by the tester" below). `shift.start` then carries `brief.environment`; the runner checks that environment is `healthy` on this workstation and rejects the shift with `environment_not_ready` / `run_failed` when it is not (the server then asks the DevOps engineer and parks the card). Docker is not checked.
 - **No environment** (the project has integration tests off, a runner without `runs:3`, suite and regression cards): as before. Before a tester shift starts, the runner checks that Docker is installed and responsive (`docker info`).
 
-**`.aom/test-env.json` is retired** (design D12): the runner no longer reads it. The health check comes from the run plan (Project settings > Run and test); the file can be deleted from the repository.
+**`.aom/test-env.json` is retired** (design D12): the runner no longer reads it. The health check comes from the run plan (Environments > Your app); the file can be deleted from the repository.
 
 **Mock mode** (testing): the card's `fields.mockEnv` field names a problem (`"docker_missing"` or `"app_not_deployed"`). The mock persists the problem in `.aom-runner/mock-state/` until fixed by mock DevOps.
 

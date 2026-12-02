@@ -287,7 +287,7 @@ export async function getRunSettings(
   };
 }
 
-/** "Run & test" settings: same permission as the other Project settings (the project owner). */
+/** Run settings (Environments > Your app): same permission as the other Project settings (the project owner). */
 export async function setRunSettings(
   ctx: Ctx,
   user: AuthSession['user'],

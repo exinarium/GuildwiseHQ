@@ -18,7 +18,7 @@ export type RunDockerAccess = z.infer<typeof RunDockerAccessSchema>;
 
 /** Where each switch is changed. */
 export const RUN_DOCKER_PLACES: Record<RunDockerOff, string> = {
-  project: 'Project settings > Run & test > "Branch code may use Docker"',
+  project: 'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
   ceiling:
     'Approvals on this computer > "The most DevOps may get" > "Docker", or `guildwise-runner setup --ceiling-docker on`',
   docker_none: '`guildwise-runner setup --docker <mode>` on the workstation',
