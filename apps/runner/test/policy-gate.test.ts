@@ -265,6 +265,20 @@ describe('DevOps shifts [rv4-2]', () => {
     // a grant for another agent of the org is not a grant for this one
     expect(gateDevopsShift(set({ devops: { agents: { [ORG]: ORG } } }), s).action).toBe('refuse');
   });
+  it('A20: a missing grant is refused with a structured cause and the exact fix command; the text is unchanged', () => {
+    const d = gateDevopsShift(set({}), s);
+    expect(d).toMatchObject({
+      action: 'refuse',
+      reason: expect.stringContaining('DevOps is not granted to this agent on this workstation'),
+    });
+    if (d.action !== 'refuse') throw new Error('unreachable');
+    expect(d.blocked).toMatchObject({ cause: 'grant', missing: 'the DevOps grant for this organisation' });
+    expect(d.blocked?.command).toContain(`devops grant ${ORG} --agent ${AGENT}`);
+    // with the grant present nothing is blocked
+    const ok = gateDevopsShift(set({ devops: { agents: { [ORG]: AGENT } }, devopsRequests: 'auto' }), s);
+    expect(ok).toEqual({ action: 'run' });
+  });
+
   it('a granted agent is held until a local yes (ask, the default); auto runs, also for an old file with sudo', () => {
     const granted = { agents: { [ORG]: AGENT } };
     expect(gateDevopsShift(set({ devops: granted }), s)).toMatchObject({
