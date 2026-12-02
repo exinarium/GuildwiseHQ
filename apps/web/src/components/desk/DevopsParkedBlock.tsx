@@ -44,7 +44,9 @@ export function DevopsParkedBlock({ data }: { data: Record<string, unknown> }) {
         </p>
       )}
       <p className="text-xs text-muted" data-testid="desk-devops-parked-note">
-        {count > 0 ? `${count} DevOps request${count === 1 ? ' waits' : 's wait'}; ` : 'DevOps requests wait; '}
+        {count > 0
+          ? `${count} DevOps request${count === 1 ? ' waits' : 's wait'}; `
+          : 'DevOps requests wait; '}
         they go on by themselves within about a minute after the fix. Nothing is cancelled.
       </p>
     </div>

@@ -18,7 +18,12 @@ function show(data: Record<string, unknown>) {
 
 describe('Desk: parked DevOps work', () => {
   it('a missing grant shows the copy command, the parked count and that it resumes by itself', () => {
-    show({ cause: 'grant', missing: 'DevOps is not granted on this workstation', command: GRANT, parkedCount: 3 });
+    show({
+      cause: 'grant',
+      missing: 'DevOps is not granted on this workstation',
+      command: GRANT,
+      parkedCount: 3,
+    });
     expect(screen.getByTestId('desk-devops-parked-missing').textContent).toContain('not granted');
     expect(screen.getByTestId('desk-devops-parked-command-text').textContent).toBe(GRANT);
     const note = screen.getByTestId('desk-devops-parked-note').textContent;

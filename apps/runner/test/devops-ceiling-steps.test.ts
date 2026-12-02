@@ -39,7 +39,9 @@ describe('beyondCeilingItems', () => {
 
   it('nothing is beyond when the ceiling covers everything', () => {
     const p = policyOf({ ceiling: { docker: true, mountRoots: ['/srv'], containerEgress: false } });
-    expect(beyondCeilingItems(p, access({ allowDocker: true, allowedPaths: ['/srv/a'] }), inRoots)).toEqual([]);
+    expect(beyondCeilingItems(p, access({ allowDocker: true, allowedPaths: ['/srv/a'] }), inRoots)).toEqual(
+      [],
+    );
   });
 });
 

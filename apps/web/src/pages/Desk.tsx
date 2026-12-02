@@ -30,7 +30,6 @@ import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
 import { PermissionDeskItem } from '../components/ceo/CeoChatExtras.tsx';
 import { CeoDecisionItem, CeoDecisionsSection, isCeoDecision } from '../components/ceo/CeoDecisions.tsx';
-import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import {
   CeoAnswered,
   CeoRecommendation,
@@ -38,6 +37,7 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
+import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
@@ -636,7 +636,10 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.kind === 'approval' &&
         item.subkind === 'devops' &&
         typeof item.data?.devopsSwitch === 'string' && (
-          <DevopsSwitchBlock data={item.data as Record<string, unknown>} repeatCount={item.repeatCount ?? 1} />
+          <DevopsSwitchBlock
+            data={item.data as Record<string, unknown>}
+            repeatCount={item.repeatCount ?? 1}
+          />
         )}
       {item.subkind === DESK_SUBKIND.devopsParked && item.data && (
         <DevopsParkedBlock data={item.data as Record<string, unknown>} />
@@ -1401,8 +1404,8 @@ export function DevopsSwitchBlock({
       )}
       {repeatCount > 1 && (
         <p className="text-xs text-muted" data-testid="desk-devops-switch-more">
-          {repeatCount - 1} more request{repeatCount - 1 === 1 ? '' : 's'} wait for the same switch. Turning it on (or
-          Always allow) lets all of them go on. Allow once applies to the command above only.
+          {repeatCount - 1} more request{repeatCount - 1 === 1 ? '' : 's'} wait for the same switch. Turning
+          it on (or Always allow) lets all of them go on. Allow once applies to the command above only.
         </p>
       )}
       <Link

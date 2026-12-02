@@ -316,7 +316,8 @@ export class Approvals {
     const policy = this.deps.policy.get();
     const pending = setupPending(policy);
     for (const s of [...this.steps.values()])
-      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending, this.deps.ceilingCovers)) this.steps.delete(s.key);
+      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending, this.deps.ceilingCovers))
+        this.steps.delete(s.key);
     return [...this.steps.values()];
   }
 

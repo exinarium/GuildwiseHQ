@@ -38,12 +38,12 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { APPEND_LOCK_ID, type Tx, withAppendTx } from '../db/tx.ts';
 import { COMPUTER_REMOVED, computerRemovedMessage } from '../delivery/computer-removed.ts';
 import { closeDeskItemIn, raiseDeskItem } from '../desk-port.ts';
-import { openItemForSubject } from './desk-coalesce.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { openItemForSubject } from './desk-coalesce.ts';
 import {
   autoApprovalEvents,
   devopsQuestionEvents,
@@ -862,7 +862,10 @@ export async function handOverSwitchItem(
   });
   const events: AppendInput[] = waiting.map((w) => ({
     streamId: streamId.thread(w.id as string),
-    event: { type: 'DevOpsApprovalItemMoved' as const, payload: { requestId: w.id as string, deskItemId: newId } },
+    event: {
+      type: 'DevOpsApprovalItemMoved' as const,
+      payload: { requestId: w.id as string, deskItemId: newId },
+    },
     actor: SYSTEM_ACTOR,
     scope: orgScope(w.org_id as string),
   }));
@@ -1305,33 +1308,33 @@ export async function applyDevopsReport(
       const { deskItemId } = openItem
         ? { deskItemId: openItem.id as string }
         : await raiseDeskItem(ctx, tx, {
-        kind: 'approval',
-        subkind: 'devops',
-        subjectKey,
-        title: text.title,
-        body: text.body,
-        pinned: true,
-        blocking: true,
-        orgId: req.org_id,
-        projectId: project?.project_id ?? null,
-        cardId: req.card_id,
-        routeToUserId: ws.userId,
-        context: { requestId: req.id, workstationId: ws.id, blockedBy: sw },
-        data: {
-          devopsSwitch: sw,
-          switchLabel: DEVOPS_SWITCH_LABEL[sw],
-          workstationId: ws.id,
-          workstationName: String(wsRow?.name ?? ''),
-          requestId: req.id,
-          ...(exact ? { exactCommand: exact } : {}),
-          allowOnce: onceOffered,
-          allowAlways: alwaysOffered,
-          ...(alwaysPath ? { alwaysPath } : {}),
-          ...(grantFolder ? { grantFolder } : {}),
-          ...(alwaysRefusal ? { alwaysRefusal } : {}),
-          ...(command && sw === 'allowInstall' ? { command, stepKind: 'devops.install' } : {}),
-        },
-      });
+            kind: 'approval',
+            subkind: 'devops',
+            subjectKey,
+            title: text.title,
+            body: text.body,
+            pinned: true,
+            blocking: true,
+            orgId: req.org_id,
+            projectId: project?.project_id ?? null,
+            cardId: req.card_id,
+            routeToUserId: ws.userId,
+            context: { requestId: req.id, workstationId: ws.id, blockedBy: sw },
+            data: {
+              devopsSwitch: sw,
+              switchLabel: DEVOPS_SWITCH_LABEL[sw],
+              workstationId: ws.id,
+              workstationName: String(wsRow?.name ?? ''),
+              requestId: req.id,
+              ...(exact ? { exactCommand: exact } : {}),
+              allowOnce: onceOffered,
+              allowAlways: alwaysOffered,
+              ...(alwaysPath ? { alwaysPath } : {}),
+              ...(grantFolder ? { grantFolder } : {}),
+              ...(alwaysRefusal ? { alwaysRefusal } : {}),
+              ...(command && sw === 'allowInstall' ? { command, stepKind: 'devops.install' } : {}),
+            },
+          });
       await ctx.store.append(
         [
           {

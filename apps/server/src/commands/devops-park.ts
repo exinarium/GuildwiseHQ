@@ -209,7 +209,8 @@ export async function parkOnRejection(
               workstationName: wsName,
               cause: block.cause,
               missing: block.missing,
-              fixPlace: block.cause === 'grant' || block.cause === 'box' ? DEVOPS_FIX_PLACE[block.cause] : 'terminal',
+              fixPlace:
+                block.cause === 'grant' || block.cause === 'box' ? DEVOPS_FIX_PLACE[block.cause] : 'terminal',
               parkedCount: requests.length,
               ...(block.command ? { command: block.command } : {}),
             },

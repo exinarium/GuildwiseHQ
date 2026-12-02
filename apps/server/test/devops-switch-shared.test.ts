@@ -101,9 +101,10 @@ describe('one Desk item per (workstation, switch, folder)', () => {
     expect(Number(items[0]!.repeat_count)).toBe(2);
     // the item keeps the primary's exact command and buttons
     expect(items[0]!.data).toMatchObject({ requestId: a, exactCommand: 'git clone x /srv/app/a' });
-    const thread = await q(`SELECT payload FROM events WHERE type='ThreadMessagePosted' AND payload::text LIKE $1`, [
-      '%one Desk item covers them all%',
-    ]);
+    const thread = await q(
+      `SELECT payload FROM events WHERE type='ThreadMessagePosted' AND payload::text LIKE $1`,
+      ['%one Desk item covers them all%'],
+    );
     expect(thread).toHaveLength(1);
 
     await blockedRequest('clone c', pathsAsk('/srv/other', 'git clone z /srv/other/c'));
@@ -118,7 +119,12 @@ describe('one Desk item per (workstation, switch, folder)', () => {
   });
 
   it('a paths request that names no folder is never shared', async () => {
-    const ask = { action: 'write somewhere', reason: 'off', commands: ['touch /x/y'], blockedBy: 'allowedPaths' };
+    const ask = {
+      action: 'write somewhere',
+      reason: 'off',
+      commands: ['touch /x/y'],
+      blockedBy: 'allowedPaths',
+    };
     const a = await blockedRequest('one', ask);
     const b = await blockedRequest('two', ask);
     expect((await approvalOf(a)).deskItemId).not.toBe((await approvalOf(b)).deskItemId);
@@ -131,7 +137,9 @@ describe('one Desk item per (workstation, switch, folder)', () => {
     expect(k('/srv/app')).not.toBe(k('/srv/other'));
     expect(k(undefined)).toBe('devops_switch:ws:allowedPaths:r1');
     expect(k(`/${'a'.repeat(500)}`).length).toBeLessThan(80);
-    expect(switchSubjectKey('ws', 'allowInstall', { requestId: 'r1' })).toBe('devops_switch:ws:allowInstall:-');
+    expect(switchSubjectKey('ws', 'allowInstall', { requestId: 'r1' })).toBe(
+      'devops_switch:ws:allowInstall:-',
+    );
   });
 });
 
@@ -162,7 +170,11 @@ describe('answers on a shared item', () => {
     expect((await q(`SELECT status FROM desk_items WHERE id=$1`, [oldItem]))[0]!.status).not.toBe('open');
     const items = await openSwitchItems();
     expect(items).toHaveLength(1);
-    expect(items[0]!.data).toMatchObject({ requestId: b, exactCommand: 'git clone y /srv/app/b', allowOnce: true });
+    expect(items[0]!.data).toMatchObject({
+      requestId: b,
+      exactCommand: 'git clone y /srv/app/b',
+      allowOnce: true,
+    });
     expect(Number(items[0]!.repeat_count)).toBe(2);
     expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
     expect((await approvalOf(c)).deskItemId).toBe(items[0]!.id);
