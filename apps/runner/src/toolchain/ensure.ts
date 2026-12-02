@@ -292,8 +292,7 @@ export async function planEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Pr
     .filter((r) => r.status === 'failed')
     .map((r) => `${r.tool}: ${r.detail ?? 'failed'}`);
   const ranWithout = det.runs.map(
-    (r) =>
-      `${r.name} cloned at ${shortPath(r.projectPath === '.' ? r.localPath : dirname(r.localPath))}`,
+    (r) => `${r.name} cloned at ${shortPath(r.projectPath === '.' ? r.localPath : dirname(r.localPath))}`,
   );
   const manager = await detectManagers(deps.exec, deps.platform);
   const installer = deps.userInstaller ?? createUserInstaller();
@@ -466,7 +465,16 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
       }
     }
   }
-  return finishReport(p, deps, tables, { reports, stackList, runs, emptyRepos, advisory, done, log, logTail });
+  return finishReport(p, deps, tables, {
+    reports,
+    stackList,
+    runs,
+    emptyRepos,
+    advisory,
+    done,
+    log,
+    logTail,
+  });
 }
 
 function makeLog(deps: EnsureDeps): { log: (line: string) => void; logTail: string[] } {
@@ -491,12 +499,7 @@ type Run = { name: string; localPath: string; detections: Detection[]; remote: s
 type Tables = { stacks: typeof STACKS; tools: Record<string, ToolSpec> };
 
 /** Step 1 of `ensureEnvironment` (read-only): what the repositories use, shared with `planEnvironment`. */
-async function detectRuns(
-  p: EnvEnsurePayload,
-  deps: EnsureDeps,
-  tables: Tables,
-  log: (l: string) => void,
-) {
+async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables, log: (l: string) => void) {
   const reports: ToolReport[] = [];
   const stackList: EnvironmentReport['stacks'] = [];
   const need = new Map<string, { spec: ToolSpec; params: Params; stack: string }>();
@@ -1012,7 +1015,7 @@ function containsToken(output: string, token: string): boolean {
 }
 
 async function ensureTool(
-  toolId: string,
+  _toolId: string,
   t: { spec: ToolSpec; params: Params; stack: string },
   access: DevOpsAccess,
   detected: DetectedManager[],
@@ -1124,7 +1127,11 @@ async function ensureTool(
       if (!installer.resolve) return changed;
       resolved = await installer.resolve(resolver, params);
     } catch (err) {
-      return { ...base, status: 'failed', detail: (err instanceof Error ? err.message : String(err)).slice(0, 600) };
+      return {
+        ...base,
+        status: 'failed',
+        detail: (err instanceof Error ? err.message : String(err)).slice(0, 600),
+      };
     }
     if (resolved) {
       const action = toolAction(spec, resolved);
@@ -1233,10 +1240,10 @@ function pickResolver(
     if (chosenRoot && !underDir(chosenRoot, rootOf(deps)))
       return {
         report: {
-        ...base,
-        status: 'failed',
-        detail: `the .NET root ${shortPath(chosenRoot)} is the computer's own, which Guildwise does not change (${before.output})`,
-        fix: `Run "${manualBase ?? spec.name}" yourself, or set dotnetRoot in the runner's config.json to ${join(rootOf(deps), 'dotnet')} so DevOps installs .NET and its workloads there, then check again.`,
+          ...base,
+          status: 'failed',
+          detail: `the .NET root ${shortPath(chosenRoot)} is the computer's own, which Guildwise does not change (${before.output})`,
+          fix: `Run "${manualBase ?? spec.name}" yourself, or set dotnetRoot in the runner's config.json to ${join(rootOf(deps), 'dotnet')} so DevOps installs .NET and its workloads there, then check again.`,
         },
       };
   }

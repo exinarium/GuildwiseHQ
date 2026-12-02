@@ -11,11 +11,7 @@ import {
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
 import type { STACKS } from '../src/toolchain/stacks.ts';
 import type { ToolSpec } from '../src/toolchain/types.ts';
-import type {
-  UserInstaller,
-  UserInstallPlan,
-  UserInstallResolver,
-} from '../src/toolchain/user-install.ts';
+import type { UserInstaller, UserInstallPlan, UserInstallResolver } from '../src/toolchain/user-install.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -138,7 +134,13 @@ const payload = (): EnvEnsurePayload =>
     access: { allowInstall: true, allowDocker: false, allowedPaths: [] },
   }) as unknown as EnvEnsurePayload;
 
-function deps(dir: string, m: Machine, inst: Installer, tools: string[], extra: Partial<EnsureDeps> = {}): EnsureDeps {
+function deps(
+  dir: string,
+  m: Machine,
+  inst: Installer,
+  tools: string[],
+  extra: Partial<EnsureDeps> = {},
+): EnsureDeps {
   return {
     exec: m,
     platform: 'linux',

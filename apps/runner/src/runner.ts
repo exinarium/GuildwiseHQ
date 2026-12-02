@@ -284,6 +284,7 @@ import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/a
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import { envPlanHold } from './policy/env-plan.ts';
 import {
   beyondCeiling,
   type GateDecision,
@@ -292,6 +293,7 @@ import {
   heldEnvEnsure,
   localEnvEnsure,
   narrowAccess,
+  outsidePaths,
   plainText,
   rememberVaultRemotes,
   setupPending,
@@ -303,7 +305,7 @@ import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
-import { toolDownloadsAllowed } from './policy/trust-profile.ts';
+import { profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -351,7 +353,13 @@ import {
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
-import { ensureEnvironment } from './toolchain/ensure.ts';
+import {
+  CHANGED_SINCE_APPROVAL,
+  type EnsureDeps,
+  type EnvPlan,
+  ensureEnvironment,
+  planEnvironment,
+} from './toolchain/ensure.ts';
 import {
   ensureBusy,
   outsideState,
@@ -536,6 +544,16 @@ export interface RunnerOptions {
   supervisorOverrides?: Partial<SupervisorDeps>;
 }
 
+interface EnsureEnvOpts {
+  toolsOnly?: boolean;
+  onlyTools?: readonly string[];
+  extraTools?: readonly string[];
+  /** Grouped approvals: only these exact actions run (an approved `env.ensure`). */
+  approvedActions?: ReadonlySet<string>;
+  /** With `approvedActions`: the checksum-verified downloads the profile or the tick allows run too. */
+  toolDownloadsOk?: boolean;
+}
+
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
@@ -704,6 +722,8 @@ export class Runner {
   private readonly approvedBundles: ApprovedBundles;
   /** Deploy commands whose approval text is being read before they are held (a re-delivery is not held twice). */
   private readonly describing = new Set<string>();
+  /** Grouped approvals: the approved action hashes of an `env.ensure` about to run, by commandId. */
+  private readonly approvedEnv = new Map<string, ReadonlySet<string>>();
   /** R21: the reason this runner refuses to start (it then only reports it), or null. */
   private refusedReason: string | null = null;
   /** T2 (S4): when this process created the policy key (shown in status.json). */
@@ -2723,23 +2743,31 @@ export class Runner {
   }
 
   /** `env.ensure`: detect the stacks of the project's repositories, verify and install their tools. */
-  private async ensureEnv(
-    payload: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] } = {},
-  ) {
+  private async ensureEnv(payload: EnvEnsurePayload, opts: EnsureEnvOpts = {}) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
     // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
     return withEnsureLock(
-      () => this.ensureEnvLocked(p, opts),
+      () => this.ensureEnvLocked(p, opts, ensureEnvironment),
       () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
     );
   }
 
-  private async ensureEnvLocked(
+  /** Grouped approvals: what an `env.ensure` would install, planned in the same tool box (nothing is installed). */
+  private async planEnv(payload: EnvEnsurePayload): Promise<EnvPlan> {
+    const p = localEnvEnsure(this.authority.policy(), payload);
+    return withEnsureLock(
+      () => this.ensureEnvLocked(p, {}, planEnvironment),
+      () =>
+        this.log.info(`env.ensure ${p.projectId}: planning waits for another environment preparation to end`),
+    );
+  }
+
+  private async ensureEnvLocked<T>(
     p: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] },
-  ) {
+    opts: EnsureEnvOpts,
+    run: (p: EnvEnsurePayload, deps: EnsureDeps) => Promise<T>,
+  ): Promise<T> {
     const g = this.guard();
     const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
     // quiet-approvals phase B / tool-pin-lib: checks and installs run in the recipe box (Linux; fail closed without
@@ -2812,8 +2840,10 @@ export class Runner {
       guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
     try {
-      return await ensureEnvironment(p, {
+      return await run(p, {
         exec,
+        ...(opts.approvedActions ? { approvedActions: opts.approvedActions } : {}),
+        ...(opts.toolDownloadsOk ? { toolDownloadsOk: true } : {}),
         ...(depsExec ? { depsExec } : {}),
         userInstaller,
         toolchainsRoot: tcRoot,
@@ -3239,6 +3269,21 @@ export class Runner {
       this.client.send('command.result', { commandId, ok: false, error: d.reason });
       return;
     }
+    // grouped approvals: an environment preparation is planned first, so the hold lists exactly what a yes runs
+    if (command === 'env.ensure') {
+      // the split for Standard with a folder outside the code folder: the checksum-verified downloads (inside the
+      // profile, and independent of the folders) run first; only the rest waits. Strict is unchanged.
+      if (
+        profileOf(policy) === 'standard' &&
+        !setupPending(policy) &&
+        outsidePaths(policy, payload, this.freshConfig().repoRoots).length
+      ) {
+        void this.ensureToolsOnly(commandId, payload, d);
+        return;
+      }
+      this.holdEnvPlanned(commandId, payload, d);
+      return;
+    }
     const body: Record<string, unknown> = { commandId, command, payload };
     if (command === 'release.sign') {
       const p = ReleaseSignPayloadSchema.parse(payload);
@@ -3267,7 +3312,12 @@ export class Runner {
    * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
    * local yes (listing those), exactly as without the tick.
    */
-  private async ensureToolsOnly(commandId: string, payload: Record<string, unknown>): Promise<void> {
+  private async ensureToolsOnly(
+    commandId: string,
+    payload: Record<string, unknown>,
+    /** The gate's hold when this is the Standard split (a folder outside the code folder still waits). */
+    holdBase?: GateDecision,
+  ): Promise<void> {
     let p: EnvEnsurePayload;
     try {
       p = CommandPayloadSchemas['env.ensure'].parse(payload);
@@ -3277,24 +3327,21 @@ export class Runner {
     }
     try {
       const report = await this.ensureEnv(p, { toolsOnly: true });
-      if (!report.deferred?.length) {
+      if (!report.deferred?.length && holdBase?.action !== 'hold') {
         const { deferred: _d, ...result } = report;
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred);
+      const held =
+        holdBase?.action === 'hold'
+          ? holdBase
+          : heldEnvEnsure(this.authority.policy(), payload, report.deferred ?? []);
       if (held.action !== 'hold') {
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
       }
-      this.holdOrAnswer(commandId, {
-        decision: {
-          ...held,
-          detail: `${held.detail}\n\nThe checksum-verified tool downloads already ran. Still waiting for your yes:\n${report.deferred.map((x) => `  ${x}`).join('\n')}`,
-        },
-        commandId,
-        replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
-      });
+      // grouped approvals: the rest is planned again (the downloads that ran are now ready) and held as exact actions
+      this.holdEnvPlanned(commandId, payload, held, { ranFirst: true });
     } catch (err) {
       this.client.send('command.result', {
         commandId,
@@ -3302,6 +3349,58 @@ export class Runner {
         error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
       });
     }
+  }
+
+  /**
+   * Grouped approvals: holds an `env.ensure` with its plan (exact tool downloads, dependency steps and folders), so a
+   * yes covers exactly those and the approved run refuses anything that changed. Under Standard (or with the download
+   * tick) the checksum-verified downloads are not part of it; dependency installs always are. When planning fails the
+   * item is held with no actions: a yes then installs nothing beyond what may run without one.
+   */
+  private holdEnvPlanned(
+    commandId: string,
+    payload: Record<string, unknown>,
+    base: GateDecision,
+    opts: { ranFirst?: boolean } = {},
+  ): void {
+    if (base.action !== 'hold') return;
+    if (this.describing.has(commandId)) return;
+    this.describing.add(commandId);
+    void (async () => {
+      let p: EnvEnsurePayload;
+      try {
+        p = CommandPayloadSchemas['env.ensure'].parse(payload);
+      } catch (err) {
+        this.client.send('command.result', { commandId, ok: false, error: String(err).slice(0, 500) });
+        return;
+      }
+      const policy = this.authority.policy();
+      const standard = profileOf(policy) === 'standard' && !setupPending(policy);
+      let plan: EnvPlan | null = null;
+      let planError: string | undefined;
+      try {
+        plan = await this.planEnv(p);
+      } catch (err) {
+        planError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+        this.log.warn(`env.ensure ${p.projectId}: the plan could not be made: ${planError}`);
+      }
+      const held = envPlanHold(base, p, plan, {
+        standard,
+        toolDownloadsOk: toolDownloadsAllowed(policy),
+        paths: standard
+          ? outsidePaths(policy, payload, this.freshConfig().repoRoots)
+          : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
+        ...(opts.ranFirst ? { ranFirst: true } : {}),
+        ...(planError ? { planError } : {}),
+      });
+      this.holdOrAnswer(commandId, {
+        decision: held.decision,
+        commandId,
+        replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
+        actions: held.actions,
+        ranWithout: held.ranWithout,
+      });
+    })().finally(() => this.describing.delete(commandId));
   }
 
   /** Holds a command; if it cannot be held, the server gets an error answer instead of silence (Follow-up 3). */
@@ -4293,6 +4392,9 @@ export class Runner {
       });
       return;
     }
+    // grouped approvals: an approved environment preparation runs exactly the listed actions (none when it had none)
+    if (b.command === 'env.ensure')
+      this.approvedEnv.set(b.commandId, new Set((r.actions ?? []).map((a) => a.hash)));
     await this.recordApprovedBundle(b.command, b.payload);
     await this.runCommand(b.commandId, b.command, b.payload);
   }
@@ -4932,7 +5034,26 @@ export class Runner {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
         done(true, await this.repoCloner.run(CommandPayloadSchemas['repo.clone'].parse(payload)));
       } else if (command === 'env.ensure') {
-        done(true, await this.ensureEnv(CommandPayloadSchemas['env.ensure'].parse(payload)));
+        const approved = this.approvedEnv.get(commandId);
+        this.approvedEnv.delete(commandId);
+        const p = CommandPayloadSchemas['env.ensure'].parse(payload);
+        if (!approved) done(true, await this.ensureEnv(p));
+        else {
+          const policy = this.authority.policy();
+          const report = await this.ensureEnv(p, {
+            approvedActions: approved,
+            toolDownloadsOk: toolDownloadsAllowed(policy),
+          });
+          const changed = report.tools.filter((t) => t.detail === CHANGED_SINCE_APPROVAL);
+          const again = changed.length ? heldEnvEnsure(policy, payload, []) : null;
+          if (again?.action === 'hold') {
+            // what changed after the yes is not covered: planned and held again (the same command waits for it)
+            this.log.info(
+              `env.ensure ${p.projectId}: ${changed.length} step(s) changed since your yes; they wait for a new one`,
+            );
+            this.holdEnvPlanned(commandId, payload, again);
+          } else done(true, report);
+        }
       } else if (command === 'repo.initial_commit') {
         // A refusal is an answer (ok:true, result.ok:false): the desk item says why.
         done(true, await this.initialCommit(CommandPayloadSchemas['repo.initial_commit'].parse(payload)));
