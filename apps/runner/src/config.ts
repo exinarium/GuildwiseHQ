@@ -44,6 +44,12 @@ export const ClaudeRuntimeConfigSchema = z.object({
    */
   sandbox: z.enum(['required', 'best_effort', 'off']).default('required'),
   /**
+   * Linux/WSL2: start a session on a linked worktree inside a private mount view in which the main clone is a copy-on-write
+   * overlay, so the sandbox's mount points never reach the host's `.git` (sandbox/main-clone-shield.ts). `auto` (default): on
+   * when bwrap supports it, otherwise a warning and the leftover sweep is the only defence. `off`: never.
+   */
+  mainCloneShield: z.enum(['auto', 'off']).default('auto'),
+  /**
    * Explicit acknowledgement that agents may run with no OS sandbox. `best_effort` on a platform that cannot sandbox
    * (native Windows) starts unsandboxed only with this set; without it the runtime reports itself unavailable.
    * `off` needs no flag (it is the opt-in). Default false.

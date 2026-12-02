@@ -252,6 +252,7 @@ import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
 import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
@@ -1810,7 +1811,14 @@ export class Runner {
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     this.repairPdfRenderer();
-    await this.scan();
+    // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
+    // (an empty .git/commondir would make the scan drop the clone)
+    await sweepThenScan({
+      repoRoots: this.opts.config.repoRoots,
+      killOrphans: () => killOrphanSessions(this.paths.root),
+      scan: () => this.scan(),
+      log: this.log,
+    });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
     {
