@@ -55,6 +55,7 @@ import {
   type StoredWorkstationRepo,
   workstationRepoCandidates,
 } from '../runner-gateway/workstation-repos.ts';
+import { heldCountsFor } from '../commands/workstation-holds.ts';
 import { latestRecordedReplay } from './pr-replays.ts';
 import { usageLimitsFor } from './usage-limit.ts';
 
@@ -747,8 +748,14 @@ export async function workstationDtos(
       };
     return { state: 'checking' as const, message: null, requestedAt };
   };
+  const heldCounts = await heldCountsFor(
+    ctx.pool,
+    list.map((x) => x.id as string),
+    ctx.clock.now(),
+  );
   return list.map((w) => ({
     id: w.id,
+    heldCount: heldCounts.get(w.id) ?? 0,
     userId: w.user_id,
     name: w.name,
     platform: w.platform,

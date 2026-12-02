@@ -16,6 +16,7 @@ import {
   type RunnerToServer,
   type RunnerToServerOf,
   type ServerToRunner,
+  HELD_DENY_CAPABILITY,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   streamId,
 } from '@aom/shared';
@@ -75,6 +76,7 @@ import { applyPersonaReadResult } from '../commands/pack-hire.ts';
 import { applyPackCredentialResult } from '../commands/pack-holders.ts';
 import { applyPacksReport, applyProjectCapabilitiesReport, queuePacksSync } from '../commands/packs.ts';
 import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
+import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
@@ -1146,6 +1148,7 @@ export class RunnerHandlers {
     conn.limitSource = shiftLimitSourceFor(ctx, setting);
     conn.limitChangedAt = now;
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
+    conn.relaysHeldDeny = (msg.capabilities ?? []).includes(HELD_DENY_CAPABILITY);
     conn.lastRepos = msg.repos;
     conn.lastBrokenRepos = msg.brokenRepos ?? [];
     // 1.10.0 (R18-S): what the runner decides itself. A runner that reports any of it keeps its grants locally, so the
@@ -1713,6 +1716,12 @@ export class RunnerHandlers {
     void this.syncLocalSteps(conn).catch((err) =>
       this.ctx.log.warn({ err }, 'local step notices not synced'),
     );
+    // A24: one persisted hold and one Desk item per held item. Reports are applied in order, one after the other.
+    const ws = { id: conn.workstationId, userId: conn.userId };
+    const items = msg.items;
+    conn.heldSync = (conn.heldSync ?? Promise.resolve())
+      .then(() => syncWorkstationHolds(this.ctx, ws, items))
+      .catch((err) => this.ctx.log.warn({ err }, 'workstation holds not synced'));
   }
 
   private async syncLocalSteps(conn: RunnerConn): Promise<void> {
@@ -1724,15 +1733,6 @@ export class RunnerHandlers {
         command: s.command,
         shiftId: s.shiftId,
       })),
-      ...(conn.heldItems ?? [])
-        .filter((h) => h.command)
-        .map((h) => ({
-          key: `held:${h.id}`,
-          kind: 'held',
-          summary: h.summary.slice(0, 160),
-          command: h.command as string,
-          shiftId: h.shiftId,
-        })),
     ];
     const withCards = [];
     for (const e of entries) {

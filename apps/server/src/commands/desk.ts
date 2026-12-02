@@ -111,6 +111,8 @@ export async function answerDeskItem(
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
+    if (item.subkind === DESK_SUBKIND.workstationHold)
+      throw conflict('decided_on_workstation', 'This request is decided on the workstation, not answered here.');
     if (item.status !== 'open') throw conflict('already_answered', `this item is already ${item.status}`);
     if (item.kind !== 'question' && item.kind !== 'escalation')
       throw badRequest('wrong_kind', 'approvals and alerts are resolved, not answered');
@@ -349,6 +351,12 @@ async function closeItem(
   let playbookRun: { requestId: string; accepted: boolean } | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
+    // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
+    if (item.subkind === DESK_SUBKIND.workstationHold)
+      throw conflict(
+        'decided_on_workstation',
+        'This request is decided on the workstation: refuse it here, approve it with a passkey, or open the approvals page.',
+      );
     // Acknowledging a "repository not created" alert is not giving up on the request: Retry still works on it while
     // the request is failed (retryRepoCreateIn enforces that), and the alert is not resolved a second time.
     const retryClosedAlert =

@@ -106,6 +106,7 @@ import {
   SETUP_SCAN_CAPABILITY,
   type ServerToRunner,
   SHIFT_LIMIT_CAPABILITY,
+  HELD_DENY_CAPABILITY,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
@@ -2392,6 +2393,7 @@ export class Runner {
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
+        HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
@@ -4311,6 +4313,9 @@ export class Runner {
         done(true, {});
       } else if (command === 'approval.passkey') {
         const r = await this.approvals.onPasskeyAssertion(ApprovalPasskeyPayloadSchema.parse(payload));
+        done(r.ok, r, r.ok ? undefined : r.reason);
+      } else if (command === 'approval.deny') {
+        const r = await this.approvals.onRemoteDeny(CommandPayloadSchemas['approval.deny'].parse(payload).itemId);
         done(r.ok, r, r.ok ? undefined : r.reason);
       } else if (command === 'runner.pin') {
         // Safe mode: the platform team pinned (or unpinned) this workstation's runner version.

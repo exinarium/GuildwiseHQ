@@ -1,17 +1,13 @@
 import type { AddPasskeyRequest, ApprovalItemDto, PasskeyRelayDto, WorkstationPasskeyDto } from '@aom/shared';
-import {
-  type PublicKeyCredentialCreationOptionsJSON,
-  startAuthentication,
-  startRegistration,
-} from '@simplewebauthn/browser';
+import { type PublicKeyCredentialCreationOptionsJSON, startRegistration } from '@simplewebauthn/browser';
 import { KeyRound } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { useParams } from 'react-router';
 import { errorMessage } from '../api/client.ts';
+import { passkeySupport, usePasskeyHeldApproval, webauthnMessage } from '../api/queries/passkey-approval.ts';
 import {
   passkeyRegistrationOptions,
   useAddPasskey,
-  useRelayPasskeyApproval,
   useRemovePasskey,
   useWorkstationApprovals,
   useWorkstationPasskeys,
@@ -55,21 +51,6 @@ const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
 const shortId = (id: string) => id.slice(0, 12);
 const when = (iso: string) => new Date(iso).toLocaleString();
 
-/** WebAuthn in this browser, on the one origin passkeys are made for. */
-function passkeySupport(origin: string | undefined): string | null {
-  if (typeof window === 'undefined' || typeof window.PublicKeyCredential === 'undefined')
-    return 'This browser cannot use passkeys.';
-  if (origin && window.location.origin !== origin) return `Passkeys work only on ${origin}.`;
-  return null;
-}
-
-/** A cancelled or timed-out passkey prompt reads as such, not as a failure. */
-function webauthnMessage(e: unknown): string {
-  if (e instanceof Error && (e.name === 'NotAllowedError' || e.name === 'AbortError'))
-    return 'The passkey prompt was cancelled or timed out.';
-  return errorMessage(e);
-}
-
 export function WorkstationApprovals() {
   const { id = '' } = useParams();
   const list = useWorkstations();
@@ -111,40 +92,7 @@ function HeldPanel({
   rpId: string | undefined;
   support: string | null;
 }) {
-  const relay = useRelayPasskeyApproval(id);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ itemId: string; message: string } | null>(null);
-
-  async function approve(item: ApprovalItemDto) {
-    if (!item.passkey || !rpId) return;
-    setError(null);
-    setBusy(item.id);
-    try {
-      const a = await startAuthentication({
-        optionsJSON: {
-          challenge: item.passkey.challenge,
-          rpId,
-          allowCredentials: item.passkey.credentialIds.map((c) => ({ id: c, type: 'public-key' as const })),
-          userVerification: 'required',
-          timeout: 120_000,
-        },
-      });
-      await relay.mutateAsync({
-        itemId: item.id,
-        body: {
-          credentialId: a.rawId,
-          authenticatorData: a.response.authenticatorData,
-          clientDataJSON: a.response.clientDataJSON,
-          signature: a.response.signature,
-          ...(a.response.userHandle ? { userHandle: a.response.userHandle } : {}),
-        },
-      });
-    } catch (e) {
-      setError({ itemId: item.id, message: webauthnMessage(e) });
-    } finally {
-      setBusy(null);
-    }
-  }
+  const { approve, busy, error } = usePasskeyHeldApproval(id, rpId);
 
   const data = approvals.data;
   return (

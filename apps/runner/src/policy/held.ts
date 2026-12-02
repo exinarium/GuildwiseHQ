@@ -56,7 +56,7 @@ export const HeldRecordSchema = z.object({
   note: z.string().max(300).optional(),
   state: z.enum(['held', 'approved', 'denied']).default('held'),
   decidedAt: z.iso.datetime().optional(),
-  decidedBy: z.enum(['local', 'passkey']).optional(),
+  decidedBy: z.enum(['local', 'passkey', 'web']).optional(),
   /** `approve --pin`: the CLI also wrote the pin into policy.json. */
   pinned: z.boolean().optional(),
   /** `release.sign` approved in the CLI: the signature made there (a passphrase key signs only at the keyboard). */

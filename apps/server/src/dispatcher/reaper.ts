@@ -3,6 +3,7 @@ import { loadWorkflowById } from '../catalogue/loader.ts';
 import { endCeoShift } from '../ceo/shift.ts';
 import { endBaTaskShift } from '../commands/ba-tasks.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
+import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
 import { endDevopsShift } from '../commands/devops.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { expirePackRequests } from '../commands/pack-hire.ts';
@@ -54,6 +55,9 @@ export class Reaper {
         );
         await pruneRelayRequests(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'relay requests prune failed'),
+        );
+        await expireWorkstationHolds(this.ctx).catch((err) =>
+          this.ctx.log.error({ err }, 'workstation holds expiry failed'),
         );
       }
     });

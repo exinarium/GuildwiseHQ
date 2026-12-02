@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { WaitingOnWorkstationSchema } from './workstation-holds.ts';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -333,6 +334,8 @@ export const CardDetailResponseSchema = z.object({
   blockers: z
     .array(z.object({ deskItemId: z.uuid(), title: z.string(), keepBlockedUntil: z.string().optional() }))
     .default([]),
+  /** A24: workstations this card waits on for an approval. */
+  waitingOnWorkstations: z.array(WaitingOnWorkstationSchema).optional(),
   /** M4: test runs (evidence), bug child / parent links and the finalize state. */
   testing: CardTestingSchema.optional(),
   /** Manual QA: the steps, the assignee, the decision and the held outgoing comment (absent: the card has no QA). */
