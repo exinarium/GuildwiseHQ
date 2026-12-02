@@ -97,6 +97,28 @@ const chmodQuiet = (path: string, mode: number): void => {
   }
 };
 
+/** Credentials issued by this process that are not revoked yet, by session-env dir name. Lets a sweep and `aom` tell a live session. */
+const live = new Map<string, { sessionId: string; present(): boolean; restore(): boolean }>();
+
+/** True while the credential whose env dir is called `dirName` has not been revoked. */
+export const isLiveSessionEnv = (dirName: string): boolean => live.has(dirName);
+
+/**
+ * Whether session `sessionId` still holds a live credential. With `restore`, a missing env file of a live session is
+ * written again (same token, same content). Never returns a token or a path.
+ */
+export function liveSessionState(sessionId: string, restore = false): 'live' | 'restored' | 'ended' {
+  let found = false;
+  let restored = false;
+  for (const entry of live.values()) {
+    if (entry.sessionId !== sessionId) continue;
+    found = true;
+    if (restore && !entry.present()) restored = entry.restore() || restored;
+  }
+  if (!found) return 'ended';
+  return restored ? 'restored' : 'live';
+}
+
 /** Registers a shift token, writes its env file and returns the session variables plus a `revoke()` for the `finally`. */
 export function issueShiftCredential(
   deps: ShiftCredentialDeps,
@@ -129,6 +151,24 @@ export function issueShiftCredential(
   }
 
   let done = false;
+  const dirName = basename(dir);
+  if (file) {
+    live.set(dirName, {
+      sessionId: i.sessionId,
+      present: () => existsSync(join(dir, SESSION_ENV_FILE)),
+      restore: () => {
+        if (done) return false;
+        try {
+          writeSessionEnvFile(dir, shiftEnv);
+          deps.log?.warn(`restored the session env file of session ${i.sessionId}`);
+          return true;
+        } catch (err) {
+          deps.log?.warn(`could not restore the session env file of session ${i.sessionId}: ${errCode(err)}`);
+          return false;
+        }
+      },
+    });
+  }
   return {
     token,
     env: file ? { ...shiftEnv, [SHIFT_ENV_POINTER]: file } : shiftEnv,
@@ -136,6 +176,7 @@ export function issueShiftCredential(
     revoke() {
       if (done) return;
       done = true;
+      live.delete(dirName);
       try {
         deps.ipc.revoke(token);
       } catch {
@@ -187,7 +228,7 @@ export function writeSessionEnvFile(dir: string, env: Record<string, string>): s
  */
 export function sweepSessionEnvFiles(
   runnerRoot: string,
-  isLive: (dirName: string) => boolean = () => false,
+  isLive: (dirName: string) => boolean = isLiveSessionEnv,
 ): number {
   const root = sessionEnvRoot(runnerRoot);
   if (existsSync(root) && !statSync(root).isDirectory()) rmSync(root, { force: true });
