@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { approvalChallengePreimage } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -18,7 +20,23 @@ const PK = '0192f3a0-0000-7000-8000-000000000020';
 const CRED = 'Y3JlZGVudGlhbC1pZC1vbmUtdHdvLXRocmVl';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const future = () => new Date(Date.now() + 240_000).toISOString();
+// the runner's v2 challenge, bound to this workstation, the item, its kind and its request hash
+const REQ = 'c'.repeat(64);
+const NONCE = 'bm9uY2Utb25l';
+const EXPIRES = '2099-01-01T00:00:00.000Z';
+const CHALLENGE = createHash('sha256')
+  .update(
+    approvalChallengePreimage({
+      workstationId: WS,
+      itemId: 'recipe-1',
+      kind: 'recipe.write',
+      requestHash: REQ,
+      nonce: NONCE,
+      expiresAt: EXPIRES,
+    }),
+    'utf8',
+  )
+  .digest('base64url');
 
 const held = (over: Record<string, unknown> = {}) => ({
   online: true,
@@ -31,7 +49,8 @@ const held = (over: Record<string, unknown> = {}) => ({
       commandHash: 'a'.repeat(64),
       createdAt: '2026-11-21T09:59:00.000Z',
       expiresAt: '2026-11-22T09:59:00.000Z',
-      passkey: { challenge: 'Y2hhbGxlbmdl', nonce: 'bm9uY2U', expiresAt: future(), credentialIds: [CRED] },
+      requestHash: REQ,
+      passkey: { v: 2, challenge: CHALLENGE, nonce: NONCE, expiresAt: EXPIRES, credentialIds: [CRED] },
       passkeyApprovable: true,
     },
     {
@@ -167,7 +186,7 @@ describe('Approvals page (R22)', () => {
     await waitFor(() => expect(webauthn.startAuthentication).toHaveBeenCalledTimes(1));
     expect(webauthn.startAuthentication.mock.calls[0]?.[0]).toEqual({
       optionsJSON: {
-        challenge: 'Y2hhbGxlbmdl',
+        challenge: CHALLENGE,
         rpId: window.location.hostname,
         allowCredentials: [{ id: CRED, type: 'public-key' }],
         userVerification: 'required',
@@ -181,6 +200,7 @@ describe('Approvals page (R22)', () => {
         clientDataJSON: 'Y2Q',
         signature: 'c2ln',
         userHandle: 'dWg',
+        requestHash: REQ,
       }),
     );
     expect((await screen.findByTestId('relay-recipe-1')).textContent).toContain(
