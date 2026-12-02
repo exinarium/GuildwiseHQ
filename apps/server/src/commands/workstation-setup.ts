@@ -323,6 +323,11 @@ export async function environmentRequestEvents(
   const ws = await one(tx, 'SELECT devops_access FROM workstations WHERE id=$1', [workstationId]);
   const access = DevOpsAccessSchema.parse(ws?.devops_access ?? {});
   const requestId = randomUUID();
+  const tester = await one(
+    tx,
+    `SELECT 1 FROM agents WHERE org_id=$1 AND status='active' AND role_key='tester' LIMIT 1`,
+    [project.org_id],
+  );
   await enqueueRunnerCommand(tx, workstationId, 'env.ensure', {
     requestId,
     projectId,
@@ -334,6 +339,7 @@ export async function environmentRequestEvents(
       ...(r.working_branch ? { workingBranch: r.working_branch } : {}),
     })),
     access,
+    ...(tester ? { testerRole: true } : {}),
   });
   return [
     {
