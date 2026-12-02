@@ -402,6 +402,17 @@ export class Approvals {
     this.publish();
   }
 
+  /** The ids of the DevOps shift starts held for a yes (`hello.heldShifts`): the server keeps them open on reconnect. */
+  heldShiftIds(): string[] {
+    const ids: string[] = [];
+    for (const r of this.list()) {
+      if (r.state !== 'held' || r.replay?.type !== 'shift.start') continue;
+      const body = r.replay.body as { shiftId?: unknown; kind?: unknown } | null;
+      if (body?.kind === 'devops' && typeof body.shiftId === 'string') ids.push(body.shiftId);
+    }
+    return ids;
+  }
+
   /** Sends `approvals.held` when the list (or a passkey challenge) changed; `force` sends it anyway (after welcome). */
   publish(force = false): void {
     const policy = this.deps.policy.get();

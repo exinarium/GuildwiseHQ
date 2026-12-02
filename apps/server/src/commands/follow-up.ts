@@ -1,4 +1,5 @@
 import {
+  canSnoozeSubkind,
   clampFollowUpDays,
   FOLLOW_UP_DEFAULT_DAYS,
   FOLLOW_UP_KINDS,
@@ -50,7 +51,7 @@ export async function setFollowUpDays(ctx: Ctx, who: Who, days: number): Promise
 
 const itemScope = (r: Row) => (r.project_id ? projectScope(r.org_id, r.project_id) : orgScope(r.org_id));
 
-/** Snooze the chase of one item. Anyone who may act on the item may snooze it (not longer than two weeks). */
+/** Snooze an item for yourself: it leaves your Desk and counts and its reminders skip you (not longer than two weeks). */
 export async function snoozeDeskItem(
   ctx: Ctx,
   user: AuthSession['user'],
@@ -69,10 +70,13 @@ export async function snoozeDeskItem(
     const role = item.project_id ? await projectRole(tx, user.id, item.project_id) : null;
     if (!canAnswerItem(item, user.id, role, await orgRoleOf(tx, user.id, item.org_id)))
       throw forbidden('you cannot act on this item');
+    if (item.status !== 'open') throw conflict('not_open', 'this item is closed');
+    if (!canSnoozeSubkind(item.subkind))
+      throw conflict('not_snoozable', 'this item cannot be snoozed: decide it');
     const snoozed = await one(
       tx,
-      `SELECT count(*)::int AS n FROM events WHERE stream_id=$1 AND type='DeskItemSnoozed'`,
-      [streamId.desk(itemId)],
+      `SELECT count(*)::int AS n FROM events WHERE stream_id=$1 AND type='DeskItemSnoozed' AND payload->>'by' = $2`,
+      [streamId.desk(itemId), user.id],
     );
     if (Number(snoozed?.n ?? 0) >= FOLLOW_UP_MAX_SNOOZES)
       throw conflict(
@@ -101,6 +105,52 @@ export async function snoozeDeskItem(
       { tx },
     );
     return { snoozedUntil: until };
+  });
+}
+
+/** End your own snooze of an item: it is back on your Desk. Nothing to end is not an error. */
+export async function unsnoozeDeskItem(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  itemId: string,
+): Promise<{ unsnoozed: boolean }> {
+  return withAppendTx(ctx.pool, async (tx) => {
+    const item = await one(
+      tx,
+      `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy FROM desk_items d
+         LEFT JOIN cards c ON c.id = d.card_id WHERE d.id = $2 AND ${DESK_VISIBLE}`,
+      [user.id, itemId],
+    );
+    if (!item) throw notFound('desk item not found');
+    const role = item.project_id ? await projectRole(tx, user.id, item.project_id) : null;
+    if (!canAnswerItem(item, user.id, role, await orgRoleOf(tx, user.id, item.org_id)))
+      throw forbidden('you cannot act on this item');
+    const active = await one(
+      tx,
+      'SELECT 1 AS x FROM desk_snoozes WHERE desk_item_id=$1 AND user_id=$2 AND until > $3',
+      [itemId, user.id, ctx.clock.now()],
+    );
+    if (!active) return { unsnoozed: false };
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.desk(itemId),
+          event: {
+            type: 'DeskItemUnsnoozed',
+            payload: {
+              deskItemId: itemId,
+              orgId: item.org_id,
+              ...(item.project_id ? { projectId: item.project_id } : {}),
+              by: user.id,
+            },
+          },
+          actor: userActor(user.id),
+          scope: itemScope(item),
+        },
+      ],
+      { tx },
+    );
+    return { unsnoozed: true };
   });
 }
 
@@ -154,7 +204,7 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       const r = await one(
         tx,
         `SELECT d.*, c.ref AS card_ref, c.owner_user_id AS card_owner,
-                f.last_nudge_at, COALESCE(f.nudge_count, 0) AS nudge_count, f.snoozed_until,
+                f.last_nudge_at, COALESCE(f.nudge_count, 0) AS nudge_count,
                 COALESCE(fu.days, $2) AS days, (p.paused_at IS NOT NULL) AS project_paused
            FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id
            LEFT JOIN desk_follow_ups f ON f.desk_item_id = d.id
@@ -165,12 +215,25 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       );
       if (!r) return null;
       const routedTo = r.routed_to === 'agent' ? 'agent' : 'manager';
+      // A snooze is per person: only the people who have not snoozed are reminded. When every recipient has, the item
+      // is held back as an item-wide snooze was before.
+      const snoozes = await rows<{ user_id: string; until: Date }>(
+        tx,
+        'SELECT user_id, until FROM desk_snoozes WHERE desk_item_id=$1 AND until > $2',
+        [r.id, now],
+      );
+      const everyone = routedTo === 'manager' && snoozes.length > 0 ? await recipientsOf(tx, r) : [];
+      const awake = everyone.filter((u) => !snoozes.some((s) => s.user_id === u));
+      const heldUntil =
+        everyone.length > 0 && awake.length === 0
+          ? new Date(Math.min(...snoozes.map((s) => new Date(s.until).getTime())))
+          : null;
       const action = followUpAction(
         {
           openedAt: new Date(r.updated_at),
           lastNudgeAt: r.last_nudge_at ? new Date(r.last_nudge_at) : null,
           nudgeCount: Number(r.nudge_count),
-          snoozedUntil: r.snoozed_until ? new Date(r.snoozed_until) : null,
+          snoozedUntil: heldUntil,
           routedTo,
         },
         now,
@@ -179,7 +242,7 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       if (!action) return null;
       // a paused project starts nothing: an agent is not asked again until it resumes (a person is still told)
       if (action === 'requeue' && r.project_paused) return null;
-      const recipients = action === 'nudge' ? await recipientsOf(tx, r) : [];
+      const recipients = action === 'nudge' ? (snoozes.length > 0 ? awake : await recipientsOf(tx, r)) : [];
       const nudgeNumber = Number(r.nudge_count) + 1;
       await ctx.store.append(
         [

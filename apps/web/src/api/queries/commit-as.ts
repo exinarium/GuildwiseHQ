@@ -25,6 +25,19 @@ export function useSaveCommitAs(projectId: string) {
   });
 }
 
+/** "Sign off commits (DCO)" of the project (project Owner, or organization Owner or Admin); answers with the whole Commit as response. */
+export function useSetSignOff(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (signOff: boolean) =>
+      put<CommitAsResponse>(`/projects/${projectId}/sign-off`, { signOff }, CommitAsResponseSchema),
+    onSuccess: (data) => {
+      qc.setQueryData(['commit-as', projectId], data);
+      qc.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
 /** Ticks the apps a project posts as (organization Owner or Admin); answers with the whole Commit as response. */
 export function useSavePostAs(projectId: string) {
   const qc = useQueryClient();

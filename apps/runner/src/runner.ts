@@ -15,6 +15,7 @@ import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
@@ -108,6 +109,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -115,6 +117,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
@@ -245,7 +248,7 @@ import { readReleaseFacts } from './git/release-facts.ts';
 import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
-import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
@@ -354,6 +357,8 @@ import {
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { playwrightBrowsersPath } from './toolchain/playwright.ts';
+import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
+import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -588,6 +593,8 @@ export class Runner {
   private readonly adapters: Map<string, RuntimeAdapter>;
   private readonly external: ExternalAdapters;
   private repos: RepoReport[] = [];
+  /** Clones where git fails, as last scanned: reported to the server beside (never inside) `repos`. */
+  private brokenRepos: BrokenRepoReport[] = [];
   /** Every clone under the repoRoots (with or without a remote) minus the folders that are never offered. */
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
@@ -1083,6 +1090,7 @@ export class Runner {
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      fetchPinned: (msg, params, shift) => this.fetchPinned(msg, params, shift),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
@@ -1139,7 +1147,8 @@ export class Runner {
       graph: () => this.graph,
       recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
-      writeVault: (cmd) => this.vaults.write(cmd),
+      // the pinned-key list (trust/) is never written by a shift: only the owner changes it
+      writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
       http: this.serverHttp,
       rpc: (shiftId, method, params) =>
         // Answered here, not by the server: which worktrees have a running shift (repository hygiene defers those repos).
@@ -1872,8 +1881,7 @@ export class Runner {
           void this.reportIntegrations(false);
           // a reviewer token was set or removed: tell the server whether each repository has one
           this.client.send('repos.report', {
-            repos: this.reposWithReviewerToken(),
-            repoCatalog: this.repoCatalog(),
+            ...this.reposPayload(),
           });
           if (this.whatsapp.reload()) this.announceRelay();
         }
@@ -1918,7 +1926,9 @@ export class Runner {
     await this.pdfRepairRun?.done;
     await this.pdf.close();
     await this.ipc.stop();
-    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind
+    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
+    // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
+    // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
     this.writeStatus(false);
   }
@@ -2371,10 +2381,10 @@ export class Runner {
         this.lastRuntimes = JSON.stringify(r);
         return r;
       }),
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
       vaults: await this.vaults.report(),
       activeShifts: this.supervisor.activeShifts(),
+      heldShifts: this.approvals.heldShiftIds(),
       activeChats: this.chat.activeIds(),
       // "Runner's own value" on the Workstations page: config.json as it is now, not the limit in force
       maxConcurrentShifts: this.freshConfig().maxConcurrentShifts,
@@ -2392,6 +2402,7 @@ export class Runner {
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
@@ -2480,8 +2491,7 @@ export class Runner {
   private async rescan(): Promise<void> {
     await this.scan();
     this.client.send('repos.report', {
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
     await this.reportRuntimes();
@@ -2859,6 +2869,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {
@@ -2866,6 +2877,19 @@ export class Runner {
       await this.scan().catch(() => undefined);
     }
     return r.ok ? { ok: true, sha: r.sha, branch: r.branch } : { ok: false, error: r.error };
+  }
+
+  /** The repository fields of `hello` and `repos.report`. */
+  private reposPayload(): {
+    repos: RepoReport[];
+    repoCatalog: ReturnType<Runner['repoCatalog']>;
+    brokenRepos: BrokenRepoReport[];
+  } {
+    return {
+      repos: this.reposWithReviewerToken(),
+      repoCatalog: this.repoCatalog(),
+      brokenRepos: this.brokenRepos,
+    };
   }
 
   /** The repositories as reported to the server, each with whether a reviewer token is held (never the token). */
@@ -2889,6 +2913,12 @@ export class Runner {
       return !g;
     });
     this.repos = withRemote(all);
+    const broken = brokenRepos(all);
+    const before = new Set(this.brokenRepos.map((b) => `${b.localPath}\n${b.error}`));
+    for (const b of broken)
+      if (!before.has(`${b.localPath}\n${b.error}`))
+        this.log.warn(`the clone ${b.localPath} is broken: ${b.error}`);
+    this.brokenRepos = broken;
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }
 
@@ -3816,6 +3846,64 @@ export class Runner {
    * done; only a tool the request's project needs, by its signed checksum recipe (`toolsOnly`); no dependency step.
    * Without the tick it is refused with the way out (one local yes through `aom devops-outside`).
    */
+  /** `aom fetch-pinned`: one pinned upstream file, downloaded and checked here, outside the shift's sandbox. */
+  private async fetchPinned(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ): Promise<FetchBody> {
+    const str = (k: string): string | undefined =>
+      typeof params[k] === 'string' ? (params[k] as string) : undefined;
+    const limits = this.freshConfig().fetchPinned;
+    const file = { name: 'download', url: str('url') ?? '' };
+    if (!limits.enabled)
+      return {
+        ok: false,
+        status: 'refused',
+        exitCode: 5,
+        reason: '`aom fetch-pinned` is switched off on this computer (config fetchPinned.enabled)',
+        file,
+      };
+    const lower = (cfg: number, ask: unknown): number =>
+      typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? Math.min(cfg, ask) : cfg;
+    const list: PinnedLoad = msg.vault
+      ? await this.vaults
+          .exclusive(msg.vault.vaultId, async (dir) =>
+            loadPinnedKeys(dir, (msg.vault as { folder: string }).folder),
+          )
+          .catch(
+            (err): PinnedLoad => ({
+              ok: false,
+              reason: `the project vault is not available (${err instanceof Error ? err.message : String(err)})`,
+            }),
+          )
+      : { ok: false, reason: 'this project has no pinned-key list (no project vault); ask the owner' };
+    const quarantineRoot = join(this.paths.root, 'fetch-quarantine');
+    sweepQuarantine(quarantineRoot);
+    const url = str('url');
+    return fetchPinned(
+      {
+        url: url ?? '',
+        ...(str('sig') ? { sig: str('sig') as string } : {}),
+        ...(str('key') ? { key: str('key') as string } : {}),
+        ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
+        ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
+        ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('out') ? { out: str('out') as string } : {}),
+      },
+      {
+        list,
+        quarantineRoot,
+        limits: {
+          maxBytes: lower(limits.maxBytes, params.maxBytes),
+          timeoutMs: lower(limits.timeoutSec * 1000, params.timeoutMs),
+        },
+        outDirs: shift.outDirs,
+        shiftKey: msg.shiftId,
+      },
+    );
+  }
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,

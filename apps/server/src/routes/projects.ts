@@ -22,6 +22,7 @@ import {
   SetDesignGateRequestSchema,
   SetE2eAreasRequestSchema,
   SetFullSuiteRequestSchema,
+  SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
@@ -45,6 +46,7 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject, projectRole } from '../authz/scope.ts';
 import { setArchitectSettings } from '../commands/architect.ts';
+import { setRepoSignOff } from '../commands/commit-as.ts';
 import { setRepoComponentRules, setRepoReleaseName } from '../commands/component-rules.ts';
 import { cancelConversion, convertPreview, convertProject } from '../commands/convert.ts';
 import { setProjectDesignGate } from '../commands/design-gate.ts';
@@ -78,6 +80,7 @@ import {
   setClaudeAccount,
   setConcurrencyCap,
   setFullSuite,
+  setHighRiskApproval,
   setManualQa,
   setMergePolicy,
   setProjectPolicy,
@@ -368,6 +371,17 @@ export function projectRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setMergePolicy(ctx, s.user, req.params.id, req.body.mergeLargeWithoutApproval);
+        return getProjectDetail(ctx, s.user.id, req.params.id);
+      },
+    );
+
+    /** Owner approval for high-risk cards: project owner only; turning it off needs a fresh step-up. */
+    app.put(
+      '/api/projects/:id/high-risk-approval',
+      { schema: { params: IdParamsSchema, body: SetHighRiskApprovalRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setHighRiskApproval(ctx, s, req.params.id, req.body.required);
         return getProjectDetail(ctx, s.user.id, req.params.id);
       },
     );
@@ -720,6 +734,8 @@ export function projectRoutes(ctx: Ctx) {
           await setRepoReleaseName(ctx, s.user, req.params.id, req.params.repoId, req.body.releaseName);
         if (req.body.prOnly !== undefined)
           await setRepoPrOnly(ctx, s.user, req.params.id, req.params.repoId, req.body.prOnly);
+        if (req.body.signOff !== undefined)
+          await setRepoSignOff(ctx, s.user, req.params.id, req.params.repoId, req.body.signOff);
         return getProjectDetail(ctx, s.user.id, req.params.id);
       },
     );

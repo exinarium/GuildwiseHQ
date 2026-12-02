@@ -64,11 +64,14 @@ export const riskOf = (card: Row): StoredRisk | null => {
   return r && (r.level !== 'unknown' || r.analysis) ? r : null;
 };
 
-/** A high risk always sends the merge to the manager, whatever the project's "merge large changes" setting says. */
+/**
+ * A high risk sends the merge to the manager, whatever the project's "merge large changes" setting says, unless the
+ * owner turned off owner approval for high-risk cards.
+ */
 export const isHighRisk = (card: Row): boolean => riskOf(card)?.level === 'high';
 
 export const HIGH_RISK_MERGE_REASON =
-  'the reviewer rated the change HIGH risk, so the merge needs the manager approval (the project setting that waives approval of large merges does not apply)';
+  'the reviewer rated the change HIGH risk, so the merge needs the manager approval (the project setting that waives approval of large merges does not apply; only turning off owner approval for high-risk cards does)';
 
 /** The lean team facts of a card for the web (group, Card Brief, head commit, evidence, high risk, owner approval decision). */
 export function leanCardDto(card: Row): LeanCardDto {

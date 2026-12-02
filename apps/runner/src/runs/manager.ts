@@ -27,6 +27,7 @@ import {
   runDockerLine,
   runDockerOffText,
   runOrder,
+  signOffFor,
   validateRunPlan,
   withDependencies,
 } from '@aom/shared';
@@ -514,7 +515,14 @@ export class RunManager {
           this.deps.appProbe,
         ),
         undefined,
-        { why: 'test environment run', report },
+        {
+          why: 'test environment run',
+          report,
+          signOff: signOffFor(
+            rc.postAs,
+            rc.postAs?.repos.find((r) => r.repoId === rc.repoId)?.remoteUrlNormalized,
+          ),
+        },
       );
       if (report.dropped?.length)
         this.deps.log.warn(`run ${env.envId}: ${droppedNote(rc.baseBranch, report.dropped)}`);

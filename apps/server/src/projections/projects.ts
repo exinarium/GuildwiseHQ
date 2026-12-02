@@ -190,6 +190,11 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     'DELETE FROM workstation_repos WHERE project_repo_id IN (SELECT id FROM project_repos WHERE project_id=$1)',
     P,
   );
+  await exec(
+    tx,
+    'DELETE FROM workstation_broken_repos WHERE project_repo_id IN (SELECT id FROM project_repos WHERE project_id=$1)',
+    P,
+  );
   await exec(tx, 'DELETE FROM repo_pr_requests WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM project_repos WHERE project_id=$1', P);
   await exec(
@@ -355,6 +360,16 @@ export const projectProjectors: Record<string, Projector> = {
       `UPDATE projects SET merge_large_without_approval=$2, merge_large_changed_by=$3, merge_large_changed_at=$4
         WHERE id=$1`,
       [p.projectId, p.mergeLargeWithoutApproval, p.changedBy, e.createdAt],
+    );
+  },
+  ProjectHighRiskApprovalChanged: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectHighRiskApprovalChanged'>).payload;
+    await exec(
+      tx,
+      `UPDATE projects SET owner_approval_high_risk=$2, owner_approval_high_risk_changed_by=$3,
+              owner_approval_high_risk_changed_at=$4
+        WHERE id=$1`,
+      [p.projectId, p.required, p.changedBy, e.createdAt],
     );
   },
   ProjectArchitectSettingsSet: async (tx, e) => {

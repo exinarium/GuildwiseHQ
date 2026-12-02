@@ -4,6 +4,7 @@ import {
   DESK_SUBKIND,
   DevOpsAccessSchema,
   EnvironmentReportSchema,
+  effectiveSignOff,
   parseRemote,
   type RepoCloneResult,
   RepoCloneResultSchema,
@@ -513,6 +514,9 @@ export async function queueInitialCommit(
     repoId,
     remoteUrlNormalized: repo.remote_url_normalized,
     branch,
+    ...(effectiveSignOff(project.sign_off === true, (repo.sign_off as boolean | null) ?? null)
+      ? { signOff: true }
+      : {}),
     ...(commitAs.success ? { commitAs: commitAs.data } : {}),
   });
 }

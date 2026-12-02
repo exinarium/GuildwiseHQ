@@ -23,6 +23,8 @@ import { PublicationOutcomeSchema } from '../research/index.ts';
 
 export const IPC_REPORT_PATH = '/v1/report';
 export const IPC_RPC_PATH = '/v1/rpc';
+/** Unauthenticated: is this session still live (optionally restoring its env file)? Answers a state, never a token. */
+export const IPC_SESSION_PATH = '/v1/session';
 
 /** Sugar verbs all map to `outcome`. `data` is validated against the outcome's `data` kind (see `outcomeDataSchema`). */
 export const OutcomeReportSchema = z.object({
@@ -290,6 +292,8 @@ export const RpcMethodSchema = z.enum([
    * (runner-local, under the local `toolInstall` tick), and leaving the box (`aom devops-outside`: one local yes).
    */
   'toolchain.ensure',
+  /** `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. */
+  'fetch.pinned',
   'devops.outside',
   /** quiet-approvals S6: bring up the test services of a recipe (outer box only; the runner runs Docker itself). */
   'test.services.up',

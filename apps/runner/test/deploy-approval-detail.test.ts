@@ -79,3 +79,29 @@ describe('vault writes to a deploy recipe wait for a local yes', () => {
     });
   });
 });
+
+describe('vault writes to the pinned-key list (trust/) wait for a local yes', () => {
+  const policy = PolicySchema.parse({ ...DEFAULT_POLICY, setupDone: true });
+  it('holds vault.write / write_file / move into or out of trust/ as vault.trust; a path with no trust segment runs', () => {
+    const key = 'projects/x/trust/pinned-keys.json';
+    for (const [command, payload] of [
+      ['vault.write', { path: key, content: '{}' }],
+      ['vault.write_file', { path: key }],
+      ['vault.write', { path: 'projects\\x\\TRUST\\pinned-keys.json', content: '{}' }],
+      ['vault.move', { from: 'projects/x/notes/keys.json', to: key }],
+      ['vault.move', { from: key, to: 'projects/x/notes/old.json' }],
+    ] as const) {
+      const d = gateCommand(policy, command, payload);
+      expect(d).toMatchObject({ action: 'hold', kind: 'vault.trust' });
+      expect(d.action === 'hold' && d.summary).toContain('trust/');
+    }
+    for (const path of [
+      'projects/x/notes/pinned-keys.json',
+      'projects/x/trusted/pinned-keys.json',
+      'projects/x/notes/trust-model.md',
+    ])
+      expect(gateCommand(policy, 'vault.write', { path, content: '{}' })).toEqual({ action: 'run' });
+    // a merge from another vault can bring anything: still held (as a deploy-recipe change)
+    expect(gateCommand(policy, 'vault.merge', { into: 'personal' }).action).toBe('hold');
+  });
+});

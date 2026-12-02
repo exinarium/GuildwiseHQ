@@ -1,6 +1,7 @@
 import {
   ACTION_CLASSES,
   type ActionClass,
+  CEO_BOARD_REPORT_RULE,
   type CeoPolicy,
   type CeoShift,
   CLASS_LABEL,
@@ -291,6 +292,7 @@ export async function buildOwnerBrief(ctx: Ctx, ceo: CeoState, agent: Row): Prom
     ROUTING_RULE,
     VERBS_HELP,
     `## What you may do\n${policyInWords(ceo.policy)}`,
+    `## Reporting\n${CEO_BOARD_REPORT_RULE}`,
     'Read the organisation with `aom ceo snapshot` before you answer questions about it. Say what you did and whether it can be undone.',
   ];
   if (ceo.settings.standingInstructions.trim())
