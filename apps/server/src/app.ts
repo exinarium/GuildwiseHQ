@@ -444,8 +444,18 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
         .send({ error: { code: err.code, message: err.message, details: err.details } });
     }
     if (hasZodFastifySchemaValidationErrors(err)) {
+      const issues = (err.validation as Array<{ instancePath?: string; message?: string }>)
+        .slice(0, 5)
+        .map(
+          (v) => `${(v.instancePath ?? '').replace(/^\//, '').replaceAll('/', '.') || 'body'}: ${v.message}`,
+        )
+        .join('; ');
       return reply.code(400).send({
-        error: { code: 'validation_error', message: 'request validation failed', details: err.validation },
+        error: {
+          code: 'validation_error',
+          message: issues ? `request validation failed: ${issues}` : 'request validation failed',
+          details: err.validation,
+        },
       });
     }
     if (err instanceof ConcurrencyError) {

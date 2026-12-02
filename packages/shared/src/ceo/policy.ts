@@ -163,19 +163,71 @@ export const HARD_NEVER = [
 ] as const;
 export const isHardNever = (c: string): boolean => (HARD_NEVER as readonly string[]).includes(c);
 
+/** The Authority tab's limit fields: one source for the schema range, the UI label and the refusal text. */
+export const CEO_LIMIT_FIELDS = {
+  maxHiresPerDay: { label: 'Hires per day', min: 0, max: 20, default: 2 },
+  maxAgentsPerRolePerProject: { label: 'Agents per role per project', min: 1, max: 20, default: 3 },
+  maxCeoHiredActive: { label: 'Active agents the CEO may have hired', min: 0, max: 50, default: 6 },
+  maxActionsPerHour: { label: 'Actions per hour', min: 1, max: 500, default: 30 },
+  maxMessagesPerAgentPerDay: { label: 'Messages per agent per day', min: 0, max: 50, default: 5 },
+  maxActionsPerSubjectPerDay: {
+    label: 'Actions per subject per day',
+    min: 1,
+    max: 200,
+    default: 3,
+    hint: 'A subject is one card, agent, project, desk item, backlog item, role, workstation, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
+  },
+  maxWakesPerHour: { label: 'Wakes per hour', min: 1, max: 60, default: 12 },
+  budgetHeadroom: { label: 'Budget headroom for hires (0.1 to 1)', min: 0.1, max: 1, step: 0.05, default: 0.9 },
+} as const;
+export type CeoLimitKey = keyof typeof CEO_LIMIT_FIELDS;
+
+export const ceoLimitRange = (k: CeoLimitKey): string => `${CEO_LIMIT_FIELDS[k].min} to ${CEO_LIMIT_FIELDS[k].max}`;
+const rangeError = (k: CeoLimitKey): string => `${CEO_LIMIT_FIELDS[k].label} must be ${ceoLimitRange(k)}`;
+
+const intLimit = (k: CeoLimitKey) => {
+  const f = CEO_LIMIT_FIELDS[k];
+  const error = rangeError(k);
+  return z.number({ error }).int({ error }).min(f.min, { error }).max(f.max, { error }).default(f.default);
+};
+
+/** The subject kinds the per-subject daily limit counts (the field hint names each of them). */
+export const CEO_COUNTED_SUBJECT_KINDS = [
+  'card',
+  'agent',
+  'project',
+  'desk',
+  'backlog_item',
+  'role',
+  'workstation',
+  'order',
+  'hr',
+  'shift',
+  'pull_request',
+] as const;
+
 export const CeoLimitsSchema = z.object({
-  maxHiresPerDay: z.number().int().min(0).max(20).default(2),
-  maxAgentsPerRolePerProject: z.number().int().min(1).max(20).default(3),
-  maxCeoHiredActive: z.number().int().min(0).max(50).default(6),
-  maxActionsPerHour: z.number().int().min(1).max(500).default(30),
-  maxMessagesPerAgentPerDay: z.number().int().min(0).max(50).default(5),
-  maxActionsPerSubjectPerDay: z.number().int().min(1).max(50).default(3),
-  maxWakesPerHour: z.number().int().min(1).max(60).default(12),
+  maxHiresPerDay: intLimit('maxHiresPerDay'),
+  maxAgentsPerRolePerProject: intLimit('maxAgentsPerRolePerProject'),
+  maxCeoHiredActive: intLimit('maxCeoHiredActive'),
+  maxActionsPerHour: intLimit('maxActionsPerHour'),
+  maxMessagesPerAgentPerDay: intLimit('maxMessagesPerAgentPerDay'),
+  maxActionsPerSubjectPerDay: intLimit('maxActionsPerSubjectPerDay'),
+  maxWakesPerHour: intLimit('maxWakesPerHour'),
   /** A hire or model-up is allowed only while the forecast month spend stays under this share of the budget. */
-  budgetHeadroom: z.number().min(0.1).max(1).default(0.9),
+  budgetHeadroom: z
+    .number({ error: rangeError('budgetHeadroom') })
+    .min(0.1, { error: rangeError('budgetHeadroom') })
+    .max(1, { error: rangeError('budgetHeadroom') })
+    .default(0.9),
 });
 export type CeoLimits = z.infer<typeof CeoLimitsSchema>;
 export const DEFAULT_CEO_LIMITS: CeoLimits = CeoLimitsSchema.parse({});
+
+/** The text a limit refusal carries: the setting by its UI label, its value, the use, and where to change it. */
+export function ceoLimitText(k: CeoLimitKey, value: number, used?: { n: number; window: string }): string {
+  return `"${CEO_LIMIT_FIELDS[k].label}" is ${value}${used ? ` (${used.n} used ${used.window})` : ''}; the owner can change it in CEO settings > Authority`;
+}
 
 export const CeoPolicySchema = z.object({
   version: z.number().int().min(0).default(1),

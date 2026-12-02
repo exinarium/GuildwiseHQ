@@ -1,6 +1,8 @@
 import {
   ACTION_CLASSES,
-  type CeoLimits,
+  CEO_LIMIT_FIELDS,
+  type CeoLimitKey,
+  ceoLimitRange,
   type CeoMode,
   type CeoPolicy,
   type CeoStatusDto,
@@ -31,17 +33,13 @@ const CLASS_NOTE: Partial<Record<string, string>> = {
   'memory.write': 'Only things you said or decided.',
 };
 
-const LIMIT_FIELDS: Array<{ key: keyof CeoLimits; label: string; min: number; max: number; step?: number }> =
-  [
-    { key: 'maxHiresPerDay', label: 'Hires per day', min: 0, max: 20 },
-    { key: 'maxAgentsPerRolePerProject', label: 'Agents per role per project', min: 1, max: 20 },
-    { key: 'maxCeoHiredActive', label: 'Active agents the CEO may have hired', min: 0, max: 50 },
-    { key: 'maxActionsPerHour', label: 'Actions per hour', min: 1, max: 500 },
-    { key: 'maxMessagesPerAgentPerDay', label: 'Messages per agent per day', min: 0, max: 50 },
-    { key: 'maxActionsPerSubjectPerDay', label: 'Actions per card or agent per day', min: 1, max: 50 },
-    { key: 'maxWakesPerHour', label: 'Wakes per hour', min: 1, max: 60 },
-    { key: 'budgetHeadroom', label: 'Budget headroom for hires (0.1 to 1)', min: 0.1, max: 1, step: 0.05 },
-  ];
+type LimitField = { label: string; min: number; max: number; step?: number; hint?: string };
+const LIMIT_KEYS = Object.keys(CEO_LIMIT_FIELDS) as CeoLimitKey[];
+const limitField = (k: CeoLimitKey): LimitField => CEO_LIMIT_FIELDS[k];
+const limitInvalid = (k: CeoLimitKey, v: number): boolean => {
+  const f = limitField(k);
+  return !Number.isFinite(v) || v < f.min || v > f.max || (!f.step && !Number.isInteger(v));
+};
 
 const deskLabel = (key: string): string => {
   const [kind = '', sub = '*'] = key.split(':');
@@ -115,8 +113,9 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
     });
   const setDesk = (k: string, mode: CeoMode) =>
     setDraft((d) => (d ? { ...d, desk: { ...d.desk, [k]: mode } } : d));
-  const setLimit = (k: keyof CeoLimits, v: number) =>
+  const setLimit = (k: CeoLimitKey, v: number) =>
     setDraft((d) => (d ? { ...d, limits: { ...d.limits, [k]: v } } : d));
+  const invalid = LIMIT_KEYS.some((k) => limitInvalid(k, draft.limits[k]));
   const rows = ACTION_CLASSES.filter((c) => !isHardNever(c));
 
   return (
@@ -198,6 +197,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
                     <Button
                       size="sm"
                       onClick={() => setDelegating(k)}
+                      disabled={invalid}
                       aria-label={`Delegate: ${OWNER_RESERVED_LABEL[k]}`}
                     >
                       Delegate...
@@ -251,20 +251,26 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
             </span>
           </label>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {LIMIT_FIELDS.map((f) => (
-              <TextInput
-                key={f.key}
-                label={f.label}
-                type="number"
-                inputMode="decimal"
-                min={f.min}
-                max={f.max}
-                step={f.step ?? 1}
-                disabled={!canEdit}
-                value={String(draft.limits[f.key])}
-                onChange={(e) => setLimit(f.key, Number(e.target.value))}
-              />
-            ))}
+            {LIMIT_KEYS.map((k) => {
+              const f = limitField(k);
+              const v = draft.limits[k];
+              return (
+                <TextInput
+                  key={k}
+                  label={f.label}
+                  type="number"
+                  inputMode="decimal"
+                  min={f.min}
+                  max={f.max}
+                  step={f.step ?? 1}
+                  disabled={!canEdit}
+                  value={Number.isNaN(v) ? '' : String(v)}
+                  hint={f.hint}
+                  error={limitInvalid(k, v) ? ceoLimitRange(k) : undefined}
+                  onChange={(e) => setLimit(k, e.target.value === '' ? Number.NaN : Number(e.target.value))}
+                />
+              );
+            })}
           </div>
         </div>
       </Panel>
@@ -274,7 +280,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
           <Button
             variant="primary"
             loading={save.isPending}
-            disabled={!dirty}
+            disabled={!dirty || invalid}
             onClick={() => save.mutate({ policy: draft })}
             data-testid="ceo-policy-save"
           >
@@ -300,7 +306,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         confirmLabel="Delegate"
         pending={save.isPending}
         onConfirm={() => {
-          if (!delegating) return;
+          if (!delegating || invalid) return;
           save.mutate(
             { policy: withDelegation(draft, delegating, true), confirmDelegation: true },
             { onSuccess: () => setDelegating(null) },
