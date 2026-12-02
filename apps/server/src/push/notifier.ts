@@ -1,4 +1,5 @@
 import {
+  DESK_SUBKIND,
   maskText,
   PLATFORM_DESK_SUBKIND,
   type PushAction,
@@ -173,6 +174,18 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise
       subject: d.subject_key ?? d.id,
       state: 'open',
       priority: 'blocking',
+    });
+    return;
+  }
+  if (sub === DESK_SUBKIND.workstationHold) {
+    // A24: one push per new hold (the item is created once; an update emits no DeskItemCreated). No action buttons.
+    const holdRowId = (d.data as { holdRowId?: string } | null)?.holdRowId ?? d.id;
+    await notifyUsers(ctx, d.addressee_user_id ? [d.addressee_user_id as string] : [], {
+      ...base,
+      category: 'workstation_approvals',
+      subject: `workstation_hold:${holdRowId}`,
+      state: 'open',
+      priority: 'normal',
     });
     return;
   }

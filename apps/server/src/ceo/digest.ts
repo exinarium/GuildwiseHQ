@@ -115,6 +115,15 @@ export async function buildFloorDigest(
   );
   const highRisk = highRiskAll.slice(0, HIGH_RISK_LIMIT);
 
+  // A24: holds a workstation has waited more than an hour for an approval (open, not run out), oldest first.
+  const localHolds = await rows(
+    db,
+    `SELECT h.kind, h.held_at, w.name AS ws_name, c.ref AS card_ref
+       FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id LEFT JOIN cards c ON c.id = h.card_id
+      WHERE h.org_id=$1 AND h.closed_at IS NULL AND h.expires_at > $2 AND h.held_at < $3
+      ORDER BY h.held_at, h.id LIMIT ${HIGH_RISK_LIMIT}`,
+    [orgId, now, new Date(now.getTime() - 3600_000)],
+  );
   // High-risk cards that finished without the owner approval because the project turned it off (the per-card marker is
   // set when the review or the finalize gate waived it), and the projects where the switch is off now.
   const waivedAll = await rows(
@@ -193,6 +202,13 @@ export async function buildFloorDigest(
       analysis: summarize(plain(c.analysis ?? '')),
     })),
     highRiskMergesMore: Math.max(0, highRiskAll.length - highRisk.length),
+    localHolds: localHolds.map((h) => ({
+      workstation: h.ws_name,
+      kind: h.kind,
+      card: h.card_ref ?? null,
+      heldAt: (h.held_at as Date).toISOString(),
+      ageMinutes: Math.max(0, Math.floor((now.getTime() - (h.held_at as Date).getTime()) / 60_000)),
+    })),
     highRiskApprovalOff: approvalOff.map((r) => ({
       projectKey: r.key,
       projectName: r.name,

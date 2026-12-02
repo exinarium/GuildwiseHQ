@@ -38,7 +38,7 @@ export const REGISTRATION_TTL_MS = 5 * 60_000;
 export const MAX_PASSKEYS_PER_WORKSTATION = 20;
 /** How far back the approvals page shows relayed assertions and their answers. */
 const RELAY_HISTORY_MS = 15 * 60_000;
-const PASSKEY_COMMANDS = new Set(['passkey.offer', 'passkey.withdraw', 'approval.passkey']);
+const PASSKEY_COMMANDS = new Set(['passkey.offer', 'passkey.withdraw', 'approval.passkey', 'approval.deny']);
 const TOKEN_PURPOSE = 'passkey-registration';
 
 /** The relying party: the server host and the one public origin (a passkey made on another origin is refused). */

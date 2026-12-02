@@ -54,6 +54,8 @@ export const ROUTING_EXEMPT_SUBKINDS: readonly string[] = [
   /** The CEO's own output: its daily report, its recommendations and its notifications are never held or noted. */
   'ceo_report',
   'ceo_recommendation',
+  /** A24: a hold on a workstation goes straight to its owner. */
+  'workstation_hold',
   'ceo_notice',
   /** A decision the CEO took within its authority, put on the desk for review: never held, never a wake. */
   'ceo_decision',
@@ -277,6 +279,18 @@ export const FloorDigestSchema = z.object({
     .default([]),
   /** How many more high-risk cards finished than the list shows. */
   highRiskMergesMore: z.number().int().nonnegative().default(0),
+  /** A24: local holds on workstations that have waited more than an hour for an approval. */
+  localHolds: z
+    .array(
+      z.object({
+        workstation: z.string(),
+        kind: z.string(),
+        card: z.string().nullable(),
+        heldAt: z.string(),
+        ageMinutes: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
   /** Projects whose owner turned off owner approval for high-risk cards (a standing warning). */
   highRiskApprovalOff: z
     .array(
@@ -366,6 +380,7 @@ export const floorDigestIsEmpty = (d: FloorDigest): boolean =>
   d.resolvedByBa.length === 0 &&
   d.failures.length === 0 &&
   (d.highRiskMerges ?? []).length === 0 &&
+  (d.localHolds ?? []).length === 0 &&
   (d.highRiskWithoutApproval ?? []).length === 0 &&
   d.interests.highlights.length === 0 &&
   d.interests.failing.length === 0;
@@ -483,6 +498,13 @@ export function renderSpendLines(sp: FloorDigest['spend']): string[] {
 
 const list = (xs: string[]): string => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- none');
 
+/** "3 h 5 min" / "45 min" for a hold's age. */
+export function holdAgeText(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  return minutes % 60 ? `${h} h ${minutes % 60} min` : `${h} h`;
+}
+
 /** The daily report as a template: the facts the CEO starts from, and the whole report when the CEO cannot run. */
 /** The standing warning of a project whose owner turned off owner approval for high-risk cards. */
 export const highRiskApprovalOffText = (w: FloorDigest['highRiskApprovalOff'][number]): string =>
@@ -549,6 +571,17 @@ export function renderFloorReportFallback(d: FloorDigest): string {
         ...highRisk.map((m) => `${m.ref} ${m.title} (${m.projectKey})${m.analysis ? `: ${m.analysis}` : ''}`),
         ...(d.highRiskMergesMore ? [`and ${d.highRiskMergesMore} more`] : []),
       ]),
+    );
+  }
+  const localHolds = d.localHolds ?? [];
+  if (localHolds.length) {
+    out.push('', '## Waiting for approval on a workstation (over 1 hour)');
+    out.push(
+      list(
+        localHolds.map(
+          (h) => `${h.kind} for ${h.card ?? '-'} on ${h.workstation}, waiting ${holdAgeText(h.ageMinutes)}`,
+        ),
+      ),
     );
   }
   const withoutApproval = d.highRiskWithoutApproval ?? [];
