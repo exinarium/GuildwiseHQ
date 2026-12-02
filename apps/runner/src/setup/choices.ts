@@ -145,12 +145,24 @@ function safeNormalize(url: string): string | null {
 }
 
 /** The Docker modes item 3 offers on this platform. */
-export function dockerOptionsFor(platform: NodeJS.Platform, opts: SetupOptions): DockerMode[] {
+export function dockerOptionsFor(
+  platform: NodeJS.Platform,
+  opts: SetupOptions,
+  current?: Pick<Policy, 'docker' | 'setupDone'>,
+): DockerMode[] {
   if (platform === 'win32') return ['none'];
-  if (platform === 'darwin')
-    return opts.dockerFound === 'desktop' || opts.dockerSocket ? ['none', 'host'] : ['none'];
+  if (platform === 'darwin') {
+    const o: DockerMode[] = opts.dockerFound === 'desktop' || opts.dockerSocket ? ['none', 'host'] : ['none'];
+    // a re-run offers the mode the machine already has
+    if (current?.setupDone && current.docker === 'host' && !o.includes('host')) o.push('host');
+    return o;
+  }
   const o: DockerMode[] = ['rootless', 'none', 'host'];
-  if (opts.dockerFound === 'shared' && opts.dockerSocket) o.push('shared');
+  if (
+    (opts.dockerFound === 'shared' && opts.dockerSocket) ||
+    (current?.setupDone && current.docker === 'shared')
+  )
+    o.push('shared');
   return o;
 }
 
@@ -158,7 +170,8 @@ function dockerDefault(input: ChoicesInput, options: readonly DockerMode[]): Doc
   const { opts, current, platform } = input;
   if (opts.docker) return opts.docker;
   // [S4] a re-run keeps what this machine already chose
-  if (current.setupDone && options.includes(current.docker)) return current.docker;
+  // (never a default or a re-detected mode: a shared choice stays shared even without the installer's hints)
+  if (current.setupDone) return current.docker;
   // Owner 2026-11-21: "If mac cannot run rootless docker, and we detect docker on mac then we use that docker setup".
   // Still guarded: choosing it asks for the typed "root-equivalent" after the /Users warning; declining gives none.
   if (
@@ -228,7 +241,7 @@ export function initialChoices(input: ChoicesInput): Choices {
   repos.forEach((r, i) => {
     r.key = `5${letter(i)}`;
   });
-  const dockerOptions = dockerOptionsFor(input.platform, opts);
+  const dockerOptions = dockerOptionsFor(input.platform, opts, current);
   return {
     orgs,
     devopsRequests: opts.devopsRequests ?? current.devopsRequests,

@@ -277,7 +277,7 @@ import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
-import { daemonSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import {
   beyondCeiling,
   type GateDecision,
@@ -323,6 +323,7 @@ import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -2807,7 +2808,11 @@ export class Runner {
         dockerDaemon: async () => {
           const why = this.dockerUnavailableReason();
           if (why) return { ok: false, cause: why };
-          const socket = daemonSocket(this.authority.policy(), process.getuid?.() ?? null);
+          const policy = this.authority.policy();
+          const uid = process.getuid?.() ?? null;
+          const missing = missingDockerSocket(policy, { uid, instance: instanceOfUser(currentUser()) });
+          if (missing) return { ok: false, cause: missing };
+          const socket = daemonSocket(policy, uid);
           return socket
             ? pingDockerDaemon(socket)
             : { ok: false, cause: 'no Docker daemon was found on this computer' };
