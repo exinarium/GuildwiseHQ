@@ -912,7 +912,14 @@ const devops: ActionDef<z.infer<typeof DevopsP>> = {
       subjectId: found.ws.id as string,
       subjectLabel: found.ws.name as string,
       reservedKey: reserved ? 'devops_destructive' : null,
-      data: { ws: found.ws, card, project: found.project, target: found.target, again, problemKey: problem?.key },
+      data: {
+        ws: found.ws,
+        card,
+        project: found.project,
+        target: found.target,
+        again,
+        problemKey: problem?.key,
+      },
     };
   },
   async execute(env, p, pr) {
