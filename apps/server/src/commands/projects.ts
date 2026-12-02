@@ -23,6 +23,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { ensureBusinessWorkflows } from '../catalogue/business-workflows.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
@@ -219,16 +220,50 @@ export async function setMergePolicy(
 ) {
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await ownedProject(tx, user.id, projectId);
-    if (Boolean(p.merge_large_without_approval) === mergeLargeWithoutApproval) return;
+    const previous = Boolean(p.merge_large_without_approval);
+    if (previous === mergeLargeWithoutApproval) return;
     await ctx.store.append(
       [
         {
           streamId: streamId.project(projectId),
           event: {
             type: 'ProjectMergePolicyChanged',
-            payload: { projectId, mergeLargeWithoutApproval, changedBy: user.id },
+            payload: { projectId, mergeLargeWithoutApproval, changedBy: user.id, previous },
           },
           actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/**
+ * Owner approval for high-risk cards (project owner only, on by default). Turning it off needs a fresh step-up, asked
+ * only after the owner check; turning it back on does not. Every change is an event with the old and new value.
+ */
+export async function setHighRiskApproval(ctx: Ctx, session: AuthSession, projectId: string, required: boolean) {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await ownedProject(tx, session.user.id, projectId);
+    const previous = p.owner_approval_high_risk !== false;
+    if (previous === required) return;
+    if (!required) requireStepUp(ctx, session);
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: {
+            type: 'ProjectHighRiskApprovalChanged',
+            payload: {
+              projectId,
+              required,
+              previous,
+              changedBy: session.user.id,
+              ...(!required && session.secondFactorAt ? { stepUpAt: session.secondFactorAt.toISOString() } : {}),
+            },
+          },
+          actor: userActor(session.user.id),
           scope: projectScope(p.org_id, projectId),
         },
       ],

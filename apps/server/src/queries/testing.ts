@@ -33,6 +33,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
   const action = ((card.finalize_action === 'none' ? null : card.finalize_action) ??
     (await effectiveCompletionAction(ctx.pool, card)) ??
     null) as CardTesting['finalize']['action'];
+  const gate = action ? await mergeGate(ctx.pool, card, action) : 'none';
   const env = (
     await rows(
       ctx.pool,
@@ -74,8 +75,8 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
     finalize: {
       available: canManage && open_,
       action,
-      requiresApproval: action ? (await mergeGate(ctx.pool, card, action)) === 'approval' : false,
-      approvalReason: action === 'merge' && isHighRisk(card) ? HIGH_RISK_MERGE_REASON : null,
+      requiresApproval: gate === 'approval',
+      approvalReason: gate === 'approval' && action === 'merge' && isHighRisk(card) ? HIGH_RISK_MERGE_REASON : null,
       state: card.finalize_state ?? 'idle',
       deskItemId: card.finalize_desk_item_id ?? null,
       lastError: card.finalize_error ?? null,

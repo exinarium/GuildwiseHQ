@@ -20,7 +20,9 @@ import {
   isHighRiskPaths,
   isLeanTeamWorkflow,
   LEGACY_CODE_V6_KEY,
+  DEFAULT_OWNER_APPROVAL_SWITCHES,
   ownerApprovalDecision,
+  ownerApprovalSwitchesOf,
   resolveOutcome,
   selectE2eSpecs,
   validateWorkflow,
@@ -102,12 +104,13 @@ describe('the diff cap', () => {
 });
 
 describe('the owner approval decision', () => {
+  const on = DEFAULT_OWNER_APPROVAL_SWITCHES;
   const base = {
     policy: 'large_or_high_risk',
     highRisk: false,
     reviewerHighRisk: false,
     riskTier: 'small',
-    largeWaived: false,
+    switches: on,
   } as const;
   it('is required for a high-risk or a large card and automatic for a small low-risk one', () => {
     expect(ownerApprovalDecision(base)).toEqual({ required: false, reason: 'auto_small' });
@@ -124,18 +127,66 @@ describe('the owner approval decision', () => {
       reason: 'reviewer_high_risk',
     });
   });
-  it('the project can ask for every card or let a large one through, never a high-risk one', () => {
+  it('the project can ask for every card or let a large one through', () => {
     expect(ownerApprovalDecision({ ...base, policy: 'always' })).toEqual({
       required: true,
       reason: 'policy_always',
     });
-    expect(ownerApprovalDecision({ ...base, riskTier: 'large', largeWaived: true })).toEqual({
+    const largeOff = { highRisk: true, large: false };
+    expect(ownerApprovalDecision({ ...base, riskTier: 'large', switches: largeOff })).toEqual({
       required: false,
       reason: 'waived_large',
     });
     expect(
-      ownerApprovalDecision({ ...base, riskTier: 'large', largeWaived: true, highRisk: true }).required,
-    ).toBe(true);
+      ownerApprovalDecision({ ...base, riskTier: 'large', switches: largeOff, highRisk: true }),
+    ).toEqual({ required: true, reason: 'high_risk' });
+  });
+  it('reads both switches as on when nothing is stored', () => {
+    expect(ownerApprovalSwitchesOf({})).toEqual({ highRisk: true, large: true });
+    expect(ownerApprovalSwitchesOf({ owner_approval_high_risk: null, merge_large_without_approval: null })).toEqual(
+      { highRisk: true, large: true },
+    );
+    expect(ownerApprovalSwitchesOf({ merge_large_without_approval: true })).toEqual({ highRisk: true, large: false });
+    expect(ownerApprovalSwitchesOf({ owner_approval_high_risk: false })).toEqual({ highRisk: false, large: true });
+  });
+  it('follows the switches for every kind of card', () => {
+    type Kind = 'neither' | 'high' | 'reviewer' | 'large' | 'high_large';
+    const kind = (k: Kind) => ({
+      highRisk: k === 'high' || k === 'high_large',
+      reviewerHighRisk: k === 'reviewer',
+      riskTier: (k === 'large' || k === 'high_large' ? 'large' : 'small') as 'large' | 'small',
+    });
+    const sw = (highRisk: boolean, large: boolean) => ({ highRisk, large });
+    const rows: [Kind, boolean, boolean, boolean, string][] = [
+      // kind, high-risk switch, large switch, required, reason
+      ['neither', false, false, false, 'auto_small'],
+      ['high', true, true, true, 'high_risk'],
+      ['high', true, false, true, 'high_risk'],
+      ['high', false, true, false, 'waived_high_risk'],
+      ['high', false, false, false, 'waived_high_risk'],
+      ['reviewer', false, true, false, 'waived_high_risk'],
+      ['reviewer', true, false, true, 'reviewer_high_risk'],
+      ['large', true, true, true, 'large'],
+      ['large', true, false, false, 'waived_large'],
+      ['large', false, true, true, 'large'],
+      ['high_large', true, true, true, 'high_risk'],
+      ['high_large', false, true, true, 'large'],
+      ['high_large', true, false, true, 'high_risk'],
+      ['high_large', false, false, false, 'waived_high_risk'],
+    ];
+    for (const [k, h, l, required, reason] of rows) {
+      expect(ownerApprovalDecision({ ...base, ...kind(k), switches: sw(h, l) }), `${k} ${h} ${l}`).toEqual({
+        required,
+        reason,
+      });
+    }
+  });
+  it('"Every card" asks for the approval whatever the switches say', () => {
+    for (const k of [{}, { highRisk: true }, { reviewerHighRisk: true }, { riskTier: 'large' as const }]) {
+      expect(
+        ownerApprovalDecision({ ...base, ...k, policy: 'always', switches: { highRisk: false, large: false } }),
+      ).toEqual({ required: true, reason: 'policy_always' });
+    }
   });
 });
 
