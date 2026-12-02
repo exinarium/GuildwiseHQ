@@ -105,4 +105,14 @@ describe('the session env dir is allowed by the session own settings file, not t
     expect(shared).not.toContain(d1);
     expect(shared).not.toContain(d2);
   });
+
+  it('when the flag file cannot be written, the shared file keeps the own dir and no --settings is passed', async () => {
+    const s = await setup();
+    const d1 = s.envDir('chat-1.cccc3333');
+    // a directory where the flag file belongs: the write fails
+    mkdirSync(join(d1, 'settings.json'));
+    const args = await s.chat('chat-1', d1);
+    expect(args).not.toContain('--settings');
+    expect(s.shared().sandbox.filesystem.allowRead).toContain(d1);
+  });
 });

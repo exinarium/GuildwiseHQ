@@ -828,14 +828,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const dir = sessionEnvDirOf(input.env.AOM_SHIFT_ENV_FILE, root);
     const fs = settings.sandbox?.filesystem;
     if (!dir || !fs) return undefined;
-    fs.allowRead = (fs.allowRead ?? []).filter((p) => p !== dir);
     const file = join(dir, 'settings.json');
     try {
       writeFileSync(file, `${JSON.stringify(sessionScopedSettings(dir))}\n`, { mode: 0o600 });
       chmodSync(file, 0o600);
     } catch {
+      // without its own file the session keeps the shared allow entry: masked by a later session at worst, never lost
       return undefined;
     }
+    fs.allowRead = (fs.allowRead ?? []).filter((p) => p !== dir);
     return file;
   }
 
