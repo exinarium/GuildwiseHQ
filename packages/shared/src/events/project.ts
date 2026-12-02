@@ -607,7 +607,26 @@ export const projectEvents = [
    */
   defineEvent(
     'ProjectMergePolicyChanged',
-    z.object({ projectId: Id, mergeLargeWithoutApproval: z.boolean(), changedBy: Id }),
+    z.object({
+      projectId: Id,
+      mergeLargeWithoutApproval: z.boolean(),
+      changedBy: Id,
+      /** The value before the change (absent on older events). */
+      previous: z.boolean().optional(),
+    }),
+  ),
+  /** The project owner turned the owner approval of high-risk cards off or on (default on). Off needs a fresh step-up. */
+  defineEvent(
+    'ProjectHighRiskApprovalChanged',
+    z.object({
+      projectId: Id,
+      /** The new value: true = owner approval for high-risk cards is on. */
+      required: z.boolean(),
+      previous: z.boolean(),
+      changedBy: Id,
+      /** When the session's step-up proof was given (only when turned off). */
+      stepUpAt: IsoDate.optional(),
+    }),
   ),
   /**
    * The project's Owner or an organization Owner/Admin turned the automatic "Full E2E suite after <card>" regression

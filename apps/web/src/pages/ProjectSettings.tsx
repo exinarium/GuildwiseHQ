@@ -491,6 +491,7 @@ export function ProjectSettings() {
             projectId={id}
             project={project}
             canChange={project.myRole === 'owner' || canConvert}
+            history={q.data.ownerApprovalHistory ?? []}
           />
         </div>
       )}

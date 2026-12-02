@@ -74,7 +74,8 @@ const LEAN_TEAM_SQL = `(SELECT COALESCE((w.definition->>'leanTeam')::boolean, fa
     ORDER BY (w.org_id IS NULL), w.version DESC LIMIT 1) AS lean_team`;
 
 /** Display name of whoever last changed the large-merge setting. */
-const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name`;
+const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name,
+  (SELECT u.display_name FROM users u WHERE u.id = p.owner_approval_high_risk_changed_by) AS owner_approval_high_risk_changed_by_name`;
 
 /** Display name of whoever paused the project by hand. */
 const PAUSED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.paused_by) AS paused_by_name`;
@@ -124,6 +125,13 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     e2eGlobs: p.e2e_globs,
     status: p.status,
     mergeLargeWithoutApproval: p.merge_large_without_approval ?? false,
+    ownerApprovalHighRisk: p.owner_approval_high_risk !== false,
+    ownerApprovalHighRiskChanged: p.owner_approval_high_risk_changed_at
+      ? {
+          byName: p.owner_approval_high_risk_changed_by_name ?? 'unknown',
+          at: iso(p.owner_approval_high_risk_changed_at) as string,
+        }
+      : null,
     mergeLargeChanged: p.merge_large_changed_at
       ? { byName: p.merge_large_changed_by_name ?? 'unknown', at: iso(p.merge_large_changed_at) as string }
       : null,
@@ -385,6 +393,14 @@ export async function getProjectDetail(
       WHERE e.type = 'ProjectMergePolicyChanged' AND e.project_id = $1 ORDER BY e.seq DESC LIMIT 20`,
     [projectId],
   );
+  const approvalHistory = await rows(
+    ctx.pool,
+    `SELECT e.type, e.payload, e.created_at, u.display_name AS by_name FROM events e
+       LEFT JOIN users u ON u.id = (e.payload->>'changedBy')::uuid
+      WHERE e.type IN ('ProjectHighRiskApprovalChanged', 'ProjectMergePolicyChanged') AND e.project_id = $1
+      ORDER BY e.seq DESC LIMIT 20`,
+    [projectId],
+  );
   const limit = (await usageLimitsFor(ctx, [p])).get(p.id);
   const prReviewStatus = await loadPrReviewStatus(ctx.pool, projectId);
   const reviewerTokens = await reviewerTokenStates(
@@ -518,7 +534,28 @@ export async function getProjectDetail(
       byName: h.by_name ?? 'unknown',
       at: iso(h.created_at) as string,
     })),
+    ownerApprovalHistory: approvalHistory.map((h) => ownerApprovalHistoryEntry(h)),
   };
+}
+
+/**
+ * One change of an owner-approval switch as the history shows it. The large switch is the inverse of "merge large
+ * changes without my approval"; older merge-policy events carry no previous value, so it is taken as the opposite.
+ */
+export function ownerApprovalHistoryEntry(h: Row) {
+  const byName = (h.by_name as string | null) ?? 'unknown';
+  const at = iso(h.created_at) as string;
+  if (h.type === 'ProjectHighRiskApprovalChanged')
+    return {
+      setting: 'high_risk' as const,
+      from: h.payload.previous === true,
+      to: h.payload.required === true,
+      byName,
+      at,
+    };
+  const to = h.payload.mergeLargeWithoutApproval !== true;
+  const from = typeof h.payload.previous === 'boolean' ? !h.payload.previous : !to;
+  return { setting: 'large' as const, from, to, byName, at };
 }
 
 /** The stored check of a working branch as the API shows it (null: never checked). */

@@ -31,6 +31,7 @@ import {
   type OwnerApprovalReason,
   outcomeDataSchema,
   ownerApprovalDecision,
+  ownerApprovalSwitchesOf,
   parseTargetLine,
   type RunnerToServerOf,
   requiredMissing,
@@ -446,7 +447,7 @@ export async function applyShiftReport(
           reviewerHighRisk:
             mergeRisk(card.review_risk as StoredRisk | null, riskFields(payloadData)).level === 'high',
           riskTier: tier,
-          largeWaived: project.merge_large_without_approval === true,
+          switches: ownerApprovalSwitchesOf(project),
         });
         toStage = resolveOutcome(
           wf.definition,

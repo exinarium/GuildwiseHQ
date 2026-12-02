@@ -22,6 +22,7 @@ import {
   SetDesignGateRequestSchema,
   SetE2eAreasRequestSchema,
   SetFullSuiteRequestSchema,
+  SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
@@ -79,6 +80,7 @@ import {
   setClaudeAccount,
   setConcurrencyCap,
   setFullSuite,
+  setHighRiskApproval,
   setManualQa,
   setMergePolicy,
   setProjectPolicy,
@@ -369,6 +371,17 @@ export function projectRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setMergePolicy(ctx, s.user, req.params.id, req.body.mergeLargeWithoutApproval);
+        return getProjectDetail(ctx, s.user.id, req.params.id);
+      },
+    );
+
+    /** Owner approval for high-risk cards: project owner only; turning it off needs a fresh step-up. */
+    app.put(
+      '/api/projects/:id/high-risk-approval',
+      { schema: { params: IdParamsSchema, body: SetHighRiskApprovalRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setHighRiskApproval(ctx, s, req.params.id, req.body.required);
         return getProjectDetail(ctx, s.user.id, req.params.id);
       },
     );
