@@ -102,10 +102,20 @@ export const HeldRecordSchema = z.object({
   /** The passkey challenge published for this item (R22): one nonce per item, never reused. */
   passkey: z
     .object({
+      /** 2: bound to the workstation and the request hash. Absent: a 1.10.x challenge, reissued at the next publish. */
+      v: z.literal(2).optional(),
       nonce: z.string(),
       challenge: z.string(),
       expiresAt: z.iso.datetime(),
       usedNonce: z.boolean().default(false),
+      workstationId: z.string().max(100).optional(),
+      requestHash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      /** `group`: the same challenge sits on every member of group `group`. */
+      scope: z.enum(['item', 'group']).optional(),
+      group: z.string().regex(GROUP_ID).optional(),
     })
     .optional(),
   /** The exact actions a yes on this item approves (absent: the item as a whole, as before). */
@@ -708,6 +718,8 @@ export class HeldStore {
         decidedAt,
         decidedBy: by,
         ...(shown.hash ? { groupHash: shown.hash } : {}),
+        // a passkey decision spends the group challenge in the same locked write: it is used at most once
+        ...(by === 'passkey' && r.passkey ? { passkey: { ...r.passkey, usedNonce: true } } : {}),
       }));
       for (const r of out) this.put(r);
       const rest = this.list().filter((r) => r.state === 'held' && r.group?.id === id && !ids.includes(r.id));

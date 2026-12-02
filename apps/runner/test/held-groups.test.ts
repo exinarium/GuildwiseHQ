@@ -250,7 +250,7 @@ describe('Approvals.hold grouping', () => {
     expect(items.find((i) => i.kind === 'deploy.exec')?.id).toBe(d.id);
   });
 
-  it('a single item is published exactly as before (no group field)', () => {
+  it('a single item is published as before (no group field), with its request hash', () => {
     const a = env();
     const e = holdEnv(a, 'c1');
     const items = a.sent.at(-1)?.items ?? [];
@@ -262,6 +262,7 @@ describe('Approvals.hold grouping', () => {
       command: `guildwise-runner approve ${e.id}`,
       summary: 'prepare the environment',
       commandHash: H('c1'),
+      requestHash: e.version ?? heldVersion(e),
       createdAt: e.createdAt,
       expiresAt: e.expiresAt,
     });
@@ -403,12 +404,14 @@ describe('decideGroup', () => {
     });
   });
 
-  it('a passkey can never approve a group', async () => {
+  it('a passkey assertion for a group without a published challenge is refused and the group stays held', async () => {
     const a = env();
     const e = holdEnv(a, 'c1');
     holdRecipe(a);
     const r = await a.approvals.onPasskeyAssertion({ itemId: e.group?.id ?? '' } as never);
-    expect(r).toEqual({ ok: false, reason: 'a group is approved on this computer' });
+    expect(r.ok).toBe(false);
+    expect(a.executed).toEqual([]);
+    expect(a.held.list().every((x) => x.state === 'held')).toBe(true);
   });
 
   it('a refusal from the web refuses the whole group', async () => {

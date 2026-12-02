@@ -28,7 +28,7 @@ export interface ApprovalChallengeBinding {
 const FIELD: Record<keyof ApprovalChallengeBinding, RegExp> = {
   workstationId: /^[A-Za-z0-9-]{1,100}$/,
   itemId: /^[A-Za-z0-9_-]{1,64}$/,
-  kind: /^[a-z0-9._-]{1,60}$/,
+  kind: /^[A-Za-z0-9._-]{1,60}$/,
   requestHash: /^[0-9a-f]{64}$/,
   nonce: /^[A-Za-z0-9_-]{8,64}$/,
   expiresAt: /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/,
@@ -52,27 +52,28 @@ export function approvalChallengePreimage(b: ApprovalChallengeBinding): string {
 }
 
 /** Fixed vectors: the runner, server and web tests check that each side hashes the same bytes. */
-export const APPROVAL_CHALLENGE_VECTORS: readonly { binding: ApprovalChallengeBinding; challenge: string }[] = [
-  {
-    binding: {
-      workstationId: '0190a000-0000-7000-8000-0000000000aa',
-      itemId: 'h1a2b3c4d5',
-      kind: 'recipe.write',
-      requestHash: 'a'.repeat(64),
-      nonce: 'bm9uY2Utbm9uY2Utbm9uY2Ut',
-      expiresAt: '2026-12-02T10:05:00.000Z',
+export const APPROVAL_CHALLENGE_VECTORS: readonly { binding: ApprovalChallengeBinding; challenge: string }[] =
+  [
+    {
+      binding: {
+        workstationId: '0190a000-0000-7000-8000-0000000000aa',
+        itemId: 'h1a2b3c4d5',
+        kind: 'recipe.write',
+        requestHash: 'a'.repeat(64),
+        nonce: 'bm9uY2Utbm9uY2Utbm9uY2Ut',
+        expiresAt: '2026-12-02T10:05:00.000Z',
+      },
+      challenge: '7uHvOxbyWhzqsTWD5tB-iI8MbJdhQLA1QJ84I-_BplM',
     },
-    challenge: '7uHvOxbyWhzqsTWD5tB-iI8MbJdhQLA1QJ84I-_BplM',
-  },
-  {
-    binding: {
-      workstationId: '0190a000-0000-7000-8000-0000000000bb',
-      itemId: 'g012345678',
-      kind: 'group',
-      requestHash: '0123456789abcdef'.repeat(4),
-      nonce: 'Z3JvdXAtbm9uY2UtMTIz',
-      expiresAt: '2026-12-02T10:05:00Z',
+    {
+      binding: {
+        workstationId: '0190a000-0000-7000-8000-0000000000bb',
+        itemId: 'g012345678',
+        kind: 'group',
+        requestHash: '0123456789abcdef'.repeat(4),
+        nonce: 'Z3JvdXAtbm9uY2UtMTIz',
+        expiresAt: '2026-12-02T10:05:00Z',
+      },
+      challenge: 'Wd76OcDpTP8Q_ZGeDbLofE9sD9Sc6MfwpC-QkCjmPOw',
     },
-    challenge: 'Wd76OcDpTP8Q_ZGeDbLofE9sD9Sc6MfwpC-QkCjmPOw',
-  },
-];
+  ];

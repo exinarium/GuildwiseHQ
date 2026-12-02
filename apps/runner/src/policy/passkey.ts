@@ -1,6 +1,9 @@
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
-import type { ApprovalPasskeyPayload } from '@aom/shared';
-import { passkeyMayApprove } from './passkey-kinds.ts';
+import {
+  type ApprovalChallengeBinding,
+  type ApprovalPasskeyPayload,
+  approvalChallengePreimage,
+} from '@aom/shared';
 import type { TrustedPasskey } from './schema.ts';
 
 /**
@@ -11,28 +14,58 @@ import type { TrustedPasskey } from './schema.ts';
 
 export const PASSKEY_CHALLENGE_MS = 5 * 60_000;
 
+export const CHANGED_AFTER_SHOWN = 'the request changed after it was shown: look again';
+
 const b64url = (b: Buffer): string => b.toString('base64url');
 
-/** `base64url(sha256(commandHash || nonce || expiry))` (strings concatenated as UTF-8). */
-export function passkeyChallenge(commandHash: string, nonce: string, expiresAt: string): string {
-  return b64url(createHash('sha256').update(`${commandHash}${nonce}${expiresAt}`, 'utf8').digest());
+/** The v2 challenge: `base64url(sha256(utf8(approvalChallengePreimage(binding))))` (throws on a malformed field). */
+export function passkeyChallenge(b: ApprovalChallengeBinding): string {
+  return b64url(createHash('sha256').update(approvalChallengePreimage(b), 'utf8').digest());
+}
+
+/** A stored challenge (one record, or the common one of a group's members). */
+export interface HeldPasskey {
+  v?: 2 | undefined;
+  nonce: string;
+  challenge: string;
+  expiresAt: string;
+  usedNonce: boolean;
+  workstationId?: string | undefined;
+  requestHash?: string | undefined;
+  scope?: 'item' | 'group' | undefined;
+  group?: string | undefined;
 }
 
 export function newPasskeyChallenge(
-  commandHash: string,
+  b: Omit<ApprovalChallengeBinding, 'nonce' | 'expiresAt'>,
   now: number,
-): { nonce: string; challenge: string; expiresAt: string } {
+): { v: 2; nonce: string; challenge: string; expiresAt: string; workstationId: string; requestHash: string } {
   const nonce = b64url(randomBytes(18));
   const expiresAt = new Date(now + PASSKEY_CHALLENGE_MS).toISOString();
-  return { nonce, expiresAt, challenge: passkeyChallenge(commandHash, nonce, expiresAt) };
+  return {
+    v: 2,
+    nonce,
+    expiresAt,
+    workstationId: b.workstationId,
+    requestHash: b.requestHash,
+    challenge: passkeyChallenge({ ...b, nonce, expiresAt }),
+  };
 }
 
 export interface PasskeyCheckInput {
   assertion: ApprovalPasskeyPayload;
-  item: {
+  request: {
+    /** The held item id, or the group id. */
+    itemId: string;
+    /** The held kind, or `group`. */
     kind: string;
-    commandHash: string;
-    passkey?: { nonce: string; challenge: string; expiresAt: string; usedNonce: boolean } | undefined;
+    /** `passkeyMayApproveRecord` / `passkeyMayApproveGroup`, decided now. */
+    eligible: boolean;
+    /** The CURRENT version (or group hash), recomputed now. */
+    requestHash: string;
+    /** THIS pairing's workstation id. */
+    workstationId: string;
+    passkey?: HeldPasskey | undefined;
   };
   trusted: readonly TrustedPasskey[];
   /** The highest sign count seen per credential id (kept beside the policy). */
@@ -41,7 +74,7 @@ export interface PasskeyCheckInput {
 }
 
 export type PasskeyCheck =
-  | { ok: true; credentialId: string; signCount: number }
+  | { ok: true; credentialId: string; signCount: number; requestHash: string }
   | { ok: false; reason: string };
 
 function keyFor(p: TrustedPasskey) {
@@ -61,17 +94,39 @@ function verifySignature(p: TrustedPasskey, data: Buffer, signature: Buffer): bo
 
 /** Every check of R18-S2 "Approval", in order; the first that fails is the reason. */
 export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
-  const { assertion: a, item } = i;
-  if (!passkeyMayApprove(item.kind))
-    return { ok: false, reason: `a passkey cannot approve ${item.kind}: approve it on the workstation` };
-  const pk = item.passkey;
-  if (!pk) return { ok: false, reason: 'no passkey challenge was published for this item' };
+  const { assertion: a, request: rq } = i;
+  if (!rq.eligible)
+    return { ok: false, reason: `a passkey cannot approve ${rq.kind}: approve it on the workstation` };
+  const pk = rq.passkey;
+  if (!pk || pk.v !== 2) return { ok: false, reason: 'no passkey challenge was published for this item' };
   if (pk.usedNonce) return { ok: false, reason: 'this challenge was already used' };
-  if (Date.parse(pk.expiresAt) < i.now) return { ok: false, reason: 'the challenge expired' };
-  if (pk.challenge !== passkeyChallenge(item.commandHash, pk.nonce, pk.expiresAt))
-    return { ok: false, reason: 'the challenge does not belong to this item' };
+  const exp = Date.parse(pk.expiresAt);
+  if (!(exp >= i.now)) return { ok: false, reason: 'the challenge expired' };
+  // a record the runner did not make itself (an expiry further ahead than it ever sets)
+  if (exp > i.now + PASSKEY_CHALLENGE_MS + 60_000)
+    return { ok: false, reason: 'the challenge does not belong to this request' };
+  if (pk.workstationId !== rq.workstationId)
+    return { ok: false, reason: 'the approval was made for another workstation' };
+  if (pk.requestHash !== rq.requestHash || (a.requestHash !== undefined && a.requestHash !== rq.requestHash))
+    return { ok: false, reason: CHANGED_AFTER_SHOWN };
+  let expected: string;
+  try {
+    expected = passkeyChallenge({
+      workstationId: rq.workstationId,
+      itemId: rq.itemId,
+      kind: rq.kind,
+      requestHash: rq.requestHash,
+      nonce: pk.nonce,
+      expiresAt: pk.expiresAt,
+    });
+  } catch {
+    return { ok: false, reason: 'the challenge does not belong to this request' };
+  }
+  if (pk.challenge !== expected)
+    return { ok: false, reason: 'the challenge does not belong to this request' };
   const trusted = i.trusted.find((t) => t.credentialId === a.credentialId);
-  if (!trusted) return { ok: false, reason: 'the passkey is not trusted on this workstation' };
+  if (!trusted || (trusted.workstationId !== undefined && trusted.workstationId !== rq.workstationId))
+    return { ok: false, reason: 'the passkey is not trusted for this workstation' };
 
   let client: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
   const clientRaw = Buffer.from(a.clientDataJSON, 'base64url');
@@ -82,7 +137,7 @@ export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
   }
   if (client.type !== 'webauthn.get') return { ok: false, reason: 'not a webauthn.get assertion' };
   if (client.challenge !== pk.challenge)
-    return { ok: false, reason: 'the assertion is for another challenge' };
+    return { ok: false, reason: 'the assertion was not made for this request on this workstation' };
   if (client.origin !== trusted.origin)
     return {
       ok: false,
@@ -109,5 +164,5 @@ export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
   const signed = Buffer.concat([auth, createHash('sha256').update(clientRaw).digest()]);
   if (!verifySignature(trusted, signed, Buffer.from(a.signature, 'base64url')))
     return { ok: false, reason: 'the signature does not verify' };
-  return { ok: true, credentialId: trusted.credentialId, signCount };
+  return { ok: true, credentialId: trusted.credentialId, signCount, requestHash: rq.requestHash };
 }

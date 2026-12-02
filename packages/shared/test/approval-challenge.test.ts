@@ -10,7 +10,8 @@ const h = (s: string) => createHash('sha256').update(s, 'utf8').digest('base64ur
 
 describe('the v2 passkey approval challenge', () => {
   it('hashes the fixed vectors to their recorded challenges', () => {
-    for (const v of APPROVAL_CHALLENGE_VECTORS) expect(h(approvalChallengePreimage(v.binding))).toBe(v.challenge);
+    for (const v of APPROVAL_CHALLENGE_VECTORS)
+      expect(h(approvalChallengePreimage(v.binding))).toBe(v.challenge);
   });
 
   it('names every field on its own line, prefixed', () => {
