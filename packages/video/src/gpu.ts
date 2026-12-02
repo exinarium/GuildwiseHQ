@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReelsCheck } from '@aom/shared';
-import { MP4_MUX_ARGS, runFfmpeg } from './ffmpeg.ts';
+import { MP4_MUX_ARGS, runFfmpegAsync } from './ffmpeg.ts';
 import { checkReelsFile } from './reels.ts';
 
 /**
@@ -229,17 +229,17 @@ export class EncoderSession {
       cpuBin: string;
       log: (line: string) => void;
       onGpuFailure?: ((reason: string) => void) | undefined;
-      run?: (args: string[], opts: { bin: string; cwd?: string }) => void;
+      run?: (args: string[], opts: { bin: string; cwd?: string }) => unknown;
     },
   ) {
     this.gpu = o.gpu ?? null;
   }
 
-  encode(cpuArgs: string[], gpuArgs: string[], cwd?: string): void {
-    const run = this.o.run ?? runFfmpeg;
+  async encode(cpuArgs: string[], gpuArgs: string[], cwd?: string): Promise<void> {
+    const run = this.o.run ?? runFfmpegAsync;
     if (this.gpu) {
       try {
-        run(gpuArgs, { bin: this.gpu.bin, ...(cwd ? { cwd } : {}) });
+        await run(gpuArgs, { bin: this.gpu.bin, ...(cwd ? { cwd } : {}) });
         return;
       } catch (e) {
         const reason = nvencReason((e as Error).message);
@@ -249,7 +249,7 @@ export class EncoderSession {
         this.o.onGpuFailure?.(reason);
       }
     }
-    run(cpuArgs, { bin: this.o.cpuBin, ...(cwd ? { cwd } : {}) });
+    await run(cpuArgs, { bin: this.o.cpuBin, ...(cwd ? { cwd } : {}) });
   }
 
   get used(): RenderEncoderUsed {

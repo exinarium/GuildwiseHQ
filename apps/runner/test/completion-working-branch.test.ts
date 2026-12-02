@@ -100,3 +100,16 @@ describe('completion with a working branch that differs from the main branch', (
     expect(sh(repo.origin, 'git', ['branch', '--list', BRANCH])).toBe('');
   });
 });
+
+describe('completion when the clone has no local working branch', () => {
+  it('merge creates the local working branch from origin, merges into it and pushes', async () => {
+    const { repo, path } = await developCard();
+    sh(repo.clone, 'git', ['branch', '-D', 'develop']);
+    const res = await run(repo, payload(repo, path, 'merge'));
+    expect(res.ok).toBe(true);
+    const originTip = sh(repo.origin, 'git', ['rev-parse', 'develop']);
+    expect(res.mergeCommit).toBe(originTip);
+    expect(sh(repo.origin, 'git', ['log', '--format=%s', 'develop'])).toContain('add thing');
+    expect(sh(repo.clone, 'git', ['rev-parse', 'refs/heads/develop'])).toBe(originTip);
+  });
+});

@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   clientChangeTitle,
@@ -5,10 +6,12 @@ import {
   type FinalizeResult,
   guardsInternalRef,
   isSafeGitRef,
+  maskSecrets,
   postAsFor,
 } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import type { BranchRules } from '../forge/types.ts';
+import { maskHomeIn } from '../home-path.ts';
 import { type BranchLedger, ledgerRepoKey } from './branch-ledger.ts';
 import { recordCardConflict } from './conflict-record.ts';
 import { describePushRejection, isProtectedBranchRejection, type PrCreator } from './gh.ts';
@@ -24,7 +27,13 @@ import {
 } from './identity.ts';
 import { integrationBranchName, sweepIntegrationLeftovers } from './integration.ts';
 import { commitsWithInternalRef, describeCommits } from './internal-ref.ts';
-import { type LocalOnlyCommit, localOnlyCommits, localOnlyRefusal } from './local-only.ts';
+import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
+import {
+  baseMissingOnOrigin,
+  type LocalOnlyCommit,
+  localOnlyCommits,
+  localOnlyRefusal,
+} from './local-only.ts';
 import {
   bringBack,
   casLocalRef,
@@ -35,7 +44,7 @@ import {
   type MergeRepo,
   MergeRepoError,
   mergeTrees,
-  originTipIn,
+  originTipInOrWhy,
   type PushCredentials,
   pushFrom,
   withMergeRepo,
@@ -416,17 +425,34 @@ async function pushBranch(input: CompletionInput, wt: string, sha: string, remot
  * (fetched first, and here), or the local base branch without a remote (ingested through upload-pack). Null when it
  * cannot be read.
  */
-async function baseSha(input: CompletionInput, mr: MergeRepo, base: string): Promise<string | null> {
+async function baseSha(
+  input: CompletionInput,
+  mr: MergeRepo,
+  base: string,
+): Promise<{ sha: string } | { why: string }> {
   const repo = input.repoPath;
   if (!(await hasRemote(repo))) {
     const local = await revParse(repo, `refs/heads/${base}`);
-    return local && (await ingest(mr, local, { what: `the local ${base} branch` })).ok ? local : null;
+    return local && (await ingest(mr, local, { what: `the local ${base} branch` })).ok
+      ? { sha: local }
+      : { why: `base branch ${base} not found` };
   }
   await fetchBase(input, repo, base);
   const url = (await git(repo, ['remote', 'get-url', 'origin'])).stdout.trim();
   const a = input.auth && url ? await input.auth(url, input.payload.forge) : undefined;
-  await fetchOrigin(mr, [base], a);
-  return originTipIn(mr, base, a);
+  // the clone gets a local base branch when it only has origin's (never moves an existing one); an error here is not
+  // fatal, the merge repository does its own lookup below
+  const lb = await ensureLocalBranch(
+    repo,
+    base,
+    input.auth ? { auth: (u) => input.auth!(u, input.payload.forge) } : {},
+  );
+  if (lb.status === 'missing') return { why: lb.message };
+  const f = await fetchOrigin(mr, [base], a);
+  const t = await originTipInOrWhy(mr, base, a, f);
+  if ('sha' in t) return t;
+  if ('error' in t) return { why: maskHomeIn(maskSecrets(t.error), homedir()) };
+  return { why: lb.status === 'exists' ? baseMissingOnOrigin(base) : branchNowhereMessage(base) };
 }
 
 /**
@@ -437,8 +463,9 @@ async function alreadyLanded(input: CompletionInput, wt: string): Promise<string
   const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
   if (!head) return null;
   return withMergeRepo(input.repoPath, async (mr) => {
-    const tip = await baseSha(input, mr, input.payload.baseBranch);
-    if (!tip) return null;
+    const baseTip = await baseSha(input, mr, input.payload.baseBranch);
+    if (!('sha' in baseTip)) return null;
+    const tip = baseTip.sha;
     const rec = (await latestTip(wt, `refs/heads/${input.payload.branchName}`))?.sha ?? null;
     if (!(await ingest(mr, head, { recorded: rec, what: 'the card branch' })).ok) return null;
     return (await isAncestorIn(mr, head, tip)) ? tip : null;
@@ -469,8 +496,9 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
   });
   return withMergeRepo(repoPath, async (mr): Promise<FinalizeResult> => {
     // gate-fixes-2 Rule B: the base as a sha read from origin; the card side is the checked sha (Rule D)
-    const startPoint = await baseSha(input, mr, base);
-    if (!startPoint) return fail('merge', `base branch ${base} not found`);
+    const baseRes = await baseSha(input, mr, base);
+    if (!('sha' in baseRes)) return fail('merge', baseRes.why);
+    const startPoint = baseRes.sha;
     // the card tip comes in through upload-pack and must be the one this runner recorded
     const rec = (await latestTip(wt, `refs/heads/${p.branchName}`))?.sha ?? null;
     const got = await ingest(mr, sha, { recorded: rec, what: 'the card branch' });

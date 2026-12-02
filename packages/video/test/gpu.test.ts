@@ -199,11 +199,11 @@ describe('runtime fallback', () => {
     return { s, runs, reasons, lines };
   };
 
-  it('an NVENC encode that fails is retried on the CPU; later encodes stay on the CPU; reported once', () => {
+  it('an NVENC encode that fails is retried on the CPU; later encodes stay on the CPU; reported once', async () => {
     const t = session(true);
-    t.s.encode(['seg0-cpu'], ['seg0-gpu']);
-    t.s.encode(['seg1-cpu'], ['seg1-gpu']);
-    t.s.encode(['final-cpu'], ['final-gpu'], '/work');
+    await t.s.encode(['seg0-cpu'], ['seg0-gpu']);
+    await t.s.encode(['seg1-cpu'], ['seg1-gpu']);
+    await t.s.encode(['final-cpu'], ['final-gpu'], '/work');
     expect(t.runs).toEqual([
       'gpu-ffmpeg:seg0-gpu',
       'cpu-ffmpeg:seg0-cpu',
@@ -216,10 +216,10 @@ describe('runtime fallback', () => {
     expect(t.s.used).toBe('cpu_fallback');
   });
 
-  it('NVENC that works stays on the GPU and reports nvenc; without a GPU it is cpu', () => {
+  it('NVENC that works stays on the GPU and reports nvenc; without a GPU it is cpu', async () => {
     const t = session(false);
-    t.s.encode(['a-cpu'], ['a-gpu']);
-    t.s.encode(['b-cpu'], ['b-gpu']);
+    await t.s.encode(['a-cpu'], ['a-gpu']);
+    await t.s.encode(['b-cpu'], ['b-gpu']);
     expect(t.runs).toEqual(['gpu-ffmpeg:a-gpu', 'gpu-ffmpeg:b-gpu']);
     expect(t.s.used).toBe('nvenc');
     const runs: string[] = [];
@@ -229,7 +229,7 @@ describe('runtime fallback', () => {
       log: () => {},
       run: (a) => runs.push(a[0] as string),
     });
-    cpu.encode(['x-cpu'], ['x-gpu']);
+    await cpu.encode(['x-cpu'], ['x-gpu']);
     expect(runs).toEqual(['x-cpu']);
     expect(cpu.used).toBe('cpu');
   });
