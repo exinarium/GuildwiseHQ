@@ -36,6 +36,8 @@ import {
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DEVOPS_PARK_FEATURE,
+  DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
   type DeployExecPayload,
   DeployExecPayloadSchema,
@@ -675,6 +677,11 @@ export class Runner {
   private readonly leftBox = new Set<string>();
   /** The local install choice last sent to the server on this connection (undefined: not yet). */
   private sentInstall: boolean | undefined;
+  /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
+  private sentDevopsState: string | undefined;
+  private readonly devopsOrgsSeen = new Set<string>();
+  private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
+  private devopsWasBlocked = new Set<string>();
   /** R18-S: policy.json and the local actions; held items and their approvals. */
   readonly authority: LocalAuthority;
   readonly approvals: Approvals;
@@ -755,7 +762,10 @@ export class Runner {
       refuse: (r, reason) => this.refuseHeld(r, reason),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
-      onTick: () => this.reportInstallChoice(),
+      onTick: () => {
+        this.reportInstallChoice();
+        this.reportDevopsState();
+      },
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
@@ -1360,6 +1370,8 @@ export class Runner {
     this.client.on('message', (m) => this.onMessage(m));
     this.client.on('welcome', (w) => {
       this.sentInstall = undefined;
+      this.sentDevopsState = undefined;
+      this.devopsOrgsSeen.clear();
       this.reportInstallChoice();
       if (this.refusedReason) {
         // R21: the refusal is reported (hello.startupRefused); nothing runs, and the process ends with exit 78
@@ -1384,6 +1396,7 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
+      this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -2409,6 +2422,7 @@ export class Runner {
             ? ['runs:1', 'runs:2']
             : ['runs:1', 'runs:2', 'runs:3']),
         'ceo:1',
+        DEVOPS_STATE_CAPABILITY,
         STORAGE_CAPABILITY,
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
@@ -3352,6 +3366,7 @@ export class Runner {
     }
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
+    if (orgId && msg.kind === 'devops') this.devopsOrgsSeen.add(orgId);
     const granted = this.authority.devopsGranted(orgId, msg.agent.agentId);
     // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
     // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
@@ -3415,7 +3430,7 @@ export class Runner {
         } catch (err) {
           this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
         }
-      this.supervisor.refuseStart(msg.shiftId, route.reason);
+      this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
     switch (route.route) {
@@ -3682,7 +3697,7 @@ export class Runner {
       this.authority.devopsGranted(orgId, msg.agent.agentId),
     );
     if (d.action === 'refuse') {
-      this.supervisor.refuseStart(msg.shiftId, d.reason);
+      this.supervisor.refuseStart(msg.shiftId, d.reason, this.blockedOpts(msg, d.blocked));
       return;
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
@@ -4031,7 +4046,80 @@ export class Runner {
     );
   }
 
+  /** A20: the refusal's structured cause, and whether this server parks on it (else the reason stays `internal`). */
+  private blockedOpts(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    blocked: { cause: string; missing: string; command: string | null } | undefined,
+  ): Parameters<ShiftSupervisor['refuseStart']>[2] {
+    if (!blocked || !msg.orgId) return {};
+    // a box refusal means the cached probe is stale: probe again on the next tick (and every 30 s while broken)
+    if (blocked.cause === 'box') this.devopsBoxProbe = undefined;
+    return {
+      devopsBlocked: {
+        cause: blocked.cause,
+        orgId: msg.orgId,
+        agentId: msg.agent.agentId,
+        missing: blocked.missing,
+        ...(blocked.command ? { command: blocked.command } : {}),
+      },
+      parkReason: this.serverFeatures.has(DEVOPS_PARK_FEATURE),
+    };
+  }
+
   /** Sends the local install choice to the server when it is set and not sent yet on this connection. */
+  /**
+   * A20: tells the server which DevOps grants and box setups this computer has, on welcome and whenever that changes, so
+   * parked DevOps work resumes within seconds of the fix. Only organisations this server named are listed (a runner paired
+   * with two servers never tells one about the other's), and the box is probed again at most every 30 s, only while broken.
+   */
+  private reportDevopsState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(DEVOPS_PARK_FEATURE)) return;
+    const named = new Set<string>(this.devopsOrgsSeen);
+    try {
+      for (const o of readSetupOffers(this.paths.root)) named.add(o.orgId);
+    } catch {
+      // no offers file yet
+    }
+    const agents = this.authority.policy().devops.agents;
+    const grants = Object.entries(agents)
+      .filter(([orgId]) => named.has(orgId))
+      .map(([orgId, agentId]) => ({ orgId, agentId }))
+      .sort((a, b) => a.orgId.localeCompare(b.orgId))
+      .slice(0, 500);
+    const now = Date.now();
+    const probe = this.devopsBoxProbe;
+    let boxes = probe?.boxes;
+    if (!boxes || (now - (probe?.at ?? 0) >= 30_000 && boxes.some((b) => b.missing !== null))) {
+      boxes = [...this.adapters.entries()]
+        .filter(([, a]) => !!a.boxMissing)
+        .map(([runtime, a]) => ({
+          runtime: runtime.slice(0, 40),
+          missing: a.boxMissing?.()?.slice(0, 300) ?? null,
+        }))
+        .slice(0, 20);
+      this.devopsBoxProbe = { at: now, boxes };
+    }
+    const state = { grants, boxes };
+    const text = JSON.stringify(state);
+    if (text === this.sentDevopsState) return;
+    this.sentDevopsState = text;
+    // one line when something that was blocked is fine again; nothing per tick
+    const okNow = new Set<string>([
+      ...grants.map((g) => `grant:${g.orgId}`),
+      ...boxes.filter((b) => b.missing === null).map((b) => `box:${b.runtime}`),
+    ]);
+    for (const k of this.devopsWasBlocked)
+      if (okNow.has(k))
+        this.log.info(
+          `DevOps ${k.startsWith('grant') ? 'grant' : 'box setup'} is present again (${k}): parked requests resume`,
+        );
+    this.devopsWasBlocked = new Set([
+      ...boxes.filter((b) => b.missing !== null).map((b) => `box:${b.runtime}`),
+      ...[...named].filter((o) => !okNow.has(`grant:${o}`)).map((o) => `grant:${o}`),
+    ]);
+    this.client.send('devops.state', state);
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;

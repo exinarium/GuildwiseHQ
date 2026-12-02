@@ -79,6 +79,7 @@ import {
 } from './design-size.ts';
 import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
+import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import { handoffRefusalEvents, runnerHasChecksPolicy } from './handoff-checks.ts';
@@ -1087,6 +1088,10 @@ export async function markShiftAccepted(ctx: Ctx, ws: WsRef, shiftId: string) {
     'UPDATE shifts SET accepted_at=$3 WHERE id=$1 AND workstation_id=$2 AND accepted_at IS NULL',
     [shiftId, ws.id, ctx.clock.now()],
   );
+  // A20: a DevOps shift the runner accepted passed its grant gate: parked work of that key resumes. The runner's hold
+  // path (holdDevopsShift) sends its accept only after the gate and the box route passed (refusals return earlier), so
+  // a held shift proves the grant and the box too.
+  await resumeOnAccepted(ctx, ws, shiftId);
 }
 
 export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerToServerOf<'shift.started'>) {
@@ -1098,6 +1103,14 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
     'UPDATE shifts SET accepted_at = COALESCE(accepted_at, $2), local_hold_at = NULL WHERE id=$1',
     [s.id, ctx.clock.now()],
   );
+  if (s.kind === 'devops') {
+    const p = await one(
+      tx,
+      `SELECT * FROM devops_parks WHERE workstation_id=$1 AND org_id=$2 AND agent_id=$3 AND resumed_at IS NULL FOR UPDATE`,
+      [ws.id, s.org_id, s.agent_id],
+    );
+    if (p) await resumePark(ctx, tx, p, 'shift_accepted');
+  }
   const created = msg.branchCreated;
   await ctx.store.append(
     [
@@ -1458,9 +1471,23 @@ export async function applyShiftRejected(
   )
     await markAccountOut(tx, ws.id, accountKey, { login: 'none' }, s.runtime);
   if (s.kind === 'devops') {
+    // A20: a missing grant or box setup parks the work of that key instead of offering it again every 40 s
+    const dShift = { id: s.id as string, org_id: s.org_id as string, agent_id: s.agent_id as string };
+    const block = classifyDevopsRejection(msg, dShift);
+    const park = block
+      ? await parkOnRejection(
+          ctx,
+          tx,
+          ws,
+          dShift,
+          block,
+          ctx.services.runners.get(ws.id)?.pushesDevopsState === true,
+        )
+      : undefined;
     await ctx.store.append(
       await endDevopsShift(tx, s, 'rejected', {
         finalText: msg.detail,
+        ...(park ? { parkedMessage: park.first ? park.text : '' } : {}),
         ...(msg.refusedLocally ? { refusedLocally: true } : {}),
         // T9: a usage limit or an expired login still reports what the card worktree check could not revert
         ...(msg.guardViolations?.length ? { guardViolations: msg.guardViolations } : {}),

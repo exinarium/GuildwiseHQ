@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { streamId } from '@aom/shared';
 import { devopsPostAs } from '../commands/commit-as.ts';
 import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { devopsParkBackoffMs } from '../commands/devops-park.ts';
 import { failDevopsRequestEvents } from '../commands/devops-retire.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
@@ -150,11 +151,25 @@ export async function devopsPass(
       ORDER BY waited DESC, r.created_at, r.id`,
     [onlineSince, ctx.clock.now()],
   );
+  // A20: DevOps work parked for a missing grant or box setup waits, except for one backed-off probe per park.
+  const parks = new Map<string, { id: string; attempts: number; nextProbeAt: Date; probed: boolean }>();
+  for (const p of await rows(
+    ctx.pool,
+    `SELECT id, workstation_id, org_id, agent_id, attempts, next_probe_at FROM devops_parks WHERE resumed_at IS NULL`,
+  ))
+    parks.set(`${p.workstation_id}:${p.org_id}:${p.agent_id}`, {
+      id: p.id,
+      attempts: Number(p.attempts),
+      nextProbeAt: new Date(p.next_probe_at),
+      probed: false,
+    });
   const started: DevopsDispatch[] = [];
   // Each engineer's open DevOps shifts, loaded once and extended with what this pass starts.
   const openOf = new Map<string, OpenDevopsShift[]>();
   for (const r of queued) {
     if (skipAgent(r.devops_agent_id) || workstationFull(r.workstation_id)) continue;
+    const park = parks.get(`${r.workstation_id}:${r.org_id}:${r.devops_agent_id}`);
+    if (park && (park.probed || park.nextProbeAt > ctx.clock.now())) continue;
     // It depends on a request that waits for a yes on the workstation: it keeps waiting, the others pass it.
     if (r.behind_hold) continue;
     let open = openOf.get(r.devops_agent_id);
@@ -211,6 +226,31 @@ export async function devopsPass(
         ],
         { tx },
       );
+      if (park) {
+        const attempt = park.attempts + 1;
+        const next = new Date(
+          ctx.clock.now().getTime() +
+            devopsParkBackoffMs(
+              attempt + 1,
+              ctx.services.runners.get(r.workstation_id)?.pushesDevopsState === true,
+            ),
+        );
+        await ctx.store.append(
+          [
+            {
+              streamId: streamId.workstation(r.workstation_id),
+              event: {
+                type: 'DevOpsParkProbed',
+                payload: { parkId: park.id, shiftId, attempt, nextProbeAt: next.toISOString() },
+              },
+              actor: SYSTEM_ACTOR,
+              scope: orgScope(r.org_id),
+            },
+          ],
+          { tx },
+        );
+        park.probed = true;
+      }
       return true;
     });
     if (!ok) {

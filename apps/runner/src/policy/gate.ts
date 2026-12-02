@@ -35,7 +35,17 @@ export type GateDecision =
       /** A12: what is beyond the Standard profile (set by a gate, folded into the text by `withBeyond`). */
       beyond?: string[];
     }
-  | { action: 'refuse'; reason: string };
+  | { action: 'refuse'; reason: string; blocked?: DevopsBlock };
+
+/**
+ * A20: a refusal that fixes itself once a local step is done (the DevOps grant, the box setup): the server parks the work
+ * instead of offering it again. `command` is the exact local command that fixes it, when there is one.
+ */
+export interface DevopsBlock {
+  cause: 'grant' | 'box';
+  missing: string;
+  command: string | null;
+}
 
 /**
  * A12: under the Standard profile a hold says in plain words what is beyond the profile (appended to the detail, the
@@ -596,15 +606,15 @@ export function gateDevopsShift(
   s: DevopsShiftInput,
   granted: boolean = policy.devops.agents[s.orgId] === s.agentId,
 ): GateDecision {
-  if (!granted)
+  if (!granted) {
+    const command = localCommand(runnerCli(policy), 'devops grant', [s.orgId, '--agent', s.agentId]);
     return {
       action: 'refuse',
       // card 22: where the missing switch lives, with the exact command (the runner user's CLI, as the Desk step shows it)
-      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(
-        localCommand(runnerCli(policy), 'devops grant', [s.orgId, '--agent', s.agentId]),
-        s.orgId,
-      )}`,
+      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(command, s.orgId)}`,
+      blocked: { cause: 'grant', missing: 'the DevOps grant for this organisation', command },
     };
+  }
   const pending = setupPending(policy);
   if (policy.devopsRequests === 'auto' && !pending) return { action: 'run' };
   return withBeyond(policy, {

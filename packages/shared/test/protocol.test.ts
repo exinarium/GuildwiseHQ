@@ -286,6 +286,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   'vault.status': { ...env('vault.status'), vaultId: 'v1', lastPullAt: TS, lastPushAt: null, error: 'x' },
   'vault.conflict': { ...env('vault.conflict'), vaultId: 'v1', files: ['standing-orders.md'] },
   'devops.install.local': { ...env('devops.install.local'), on: true },
+  'devops.state': { ...env('devops.state'), grants: [], boxes: [] },
   'approvals.held': {
     ...env('approvals.held'),
     items: [
