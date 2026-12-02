@@ -21,7 +21,7 @@ const BUILD_REQUIRED = [
  *
  *   Spec -> Planning (planner, Haiku) -> Design (architect, Opus; on for every card) -> Build (builder; carries build and
  *   unit test evidence) -> Pre-review (Sonnet) -> Review (Opus, read-only; a second Opus approval for a high-risk change)
- *   -> Owner approval (large or high-risk cards; bound to the reviewed commit) -> Test deploy (the server starts the test
+ *   -> Owner approval (large or high-risk cards unless the project turned that switch off; bound to the reviewed commit) -> Test deploy (the server starts the test
  *   environment for the reviewed commit, no agent) -> Test (area E2E on that environment) -> Docs -> Finalize
  *   -> QA steps -> Manual QA -> Done.
  *
