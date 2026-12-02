@@ -35,6 +35,7 @@ export type TipHow =
   | 'merged'
   | 'shift-end'
   | 'docs-prep'
+  | 'release'
   | 'tag'
   | 'user'
   | 'seed';
@@ -45,6 +46,7 @@ const HOWS: readonly TipHow[] = [
   'merged',
   'shift-end',
   'docs-prep',
+  'release',
   'tag',
   'user',
   'seed',

@@ -1,6 +1,7 @@
+import { mkdirSync, rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   componentRuleApplies,
   isReleaseCommit,
@@ -13,7 +14,7 @@ import {
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
+import { git, hasRemote, revParse, ruleBTip } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -23,7 +24,23 @@ import {
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName } from './integration.ts';
+import {
+  bringBack,
+  casLocalRef,
+  commitIn,
+  fetchOrigin,
+  gitIn,
+  ingest,
+  isAncestorIn,
+  type MergeRepo,
+  mergeTrees,
+  originTipIn,
+  pushFastForwardFrom,
+  signingArgs,
+  withMergeRepo,
+  withPrivateWorktree,
+} from './merge-repo.ts';
 import { dropTip, latestTip, recordTip } from './pushable-tips.ts';
 import {
   type DocsPrepExec,
@@ -36,7 +53,6 @@ import {
   stepSpecOf,
 } from './release-docs-prep-steps.ts';
 import { lastReleaseTagAt } from './release-facts.ts';
-import { pushFastForward } from './release-ship.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { addSignOff, signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -113,7 +129,9 @@ export async function runReleaseDocsPrep(input: ReleaseDocsPrepInput): Promise<R
     try {
       const spec = stepSpecOf(p.step);
       if (spec?.unlocked?.includes(p.phase ?? '')) return await runUnlocked(input, spec);
-      return await withRepoLock(input.repoPath, () => runLocked(input));
+      return await withRepoLock(input.repoPath, () =>
+        withMergeRepo(input.repoPath, (mr) => runLocked(input, mr)),
+      );
     } catch (err) {
       return failed(errMsg(err));
     }
@@ -133,6 +151,7 @@ type Auth = { args: string[]; env: Record<string, string> };
 /** Branch checks, fetch and the release branch tip: either the answer (refused or skipped) or the tip to work on. */
 async function prelude(
   input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
 ): Promise<{ result: ReleaseDocsPrepResult } | { tip: string; a: Auth }> {
   const { payload: p, repoPath } = input;
   const b = p.releaseBranch;
@@ -159,19 +178,22 @@ async function prelude(
     return stop(failed(`could not fetch ${b}: ${why}`));
   }
   // gate-fixes-2 Rule B: origin's tip from ls-remote, never refs/remotes/origin/<branch>
-  const tip = await ruleBTip(repoPath, b, a);
+  // D1: the tip is read in the runner's private repository, where the branch was fetched
+  await fetchOrigin(mr, [b], a);
+  const tip = await originTipIn(mr, b, a);
   if (!tip) return stop(missing());
   return { tip, a };
 }
 
-async function runLocked(input: ReleaseDocsPrepInput): Promise<ReleaseDocsPrepResult> {
+async function runLocked(input: ReleaseDocsPrepInput, mr: MergeRepo): Promise<ReleaseDocsPrepResult> {
   const p = input.payload;
-  const pre = await prelude(input);
+  const pre = await prelude(input, mr);
   if ('result' in pre) return pre.result;
   const { tip, a } = pre;
   if (p.step === 'analyse') return analyse(input, a, tip);
-  if (p.step === 'commit') return p.phase === 'push' ? commitPush(input, a) : commitPrepare(input, tip);
-  return contentStep(input, tip);
+  if (p.step === 'commit')
+    return p.phase === 'push' ? commitPush(input, mr, a) : commitPrepare(input, mr, tip);
+  return contentStep(input, mr, tip);
 }
 
 // -------------------------------------------------------------------------------------------------------- analyse
@@ -330,6 +352,7 @@ type Identity = Awaited<ReturnType<typeof requireCommitIdentity>>;
 /** The commit identity and the commit the step's worktree starts from (recording where the work chain starts). */
 async function workStart(
   input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
   tip: string,
 ): Promise<{ result: ReleaseDocsPrepResult } | { identity: Identity; start: string }> {
   const { payload: p, repoPath } = input;
@@ -349,7 +372,10 @@ async function workStart(
   }
   const kept = await keptRef(repoPath, workRef(p.runId));
   const start = kept ?? p.summary?.headSha ?? tip;
-  if (!kept && !(await keptRef(repoPath, startRef(p.runId)))) await keep(repoPath, startRef(p.runId), start);
+  // D1: the worktree is made from the private repository: the start commit comes in by upload-pack (re-hashed)
+  const got = await ingest(mr, start, { what: 'the prepared work' });
+  if (!got.ok) return { result: failed(got.reason) };
+  if (!kept && !(await keptRef(repoPath, startRef(p.runId)))) await keep(mr, startRef(p.runId), start);
   return { identity, start };
 }
 
@@ -398,8 +424,9 @@ async function keepWork(
   wt: string,
   out: DocsPrepStepOutcome,
   identity: Identity,
+  mr: MergeRepo,
 ): Promise<ReleaseDocsPrepResult> {
-  const { payload: p, repoPath } = input;
+  const { payload: p } = input;
   const report = {
     ...(out.report ? { report: out.report } : {}),
     ...(out.output !== undefined ? { output: out.output } : {}),
@@ -428,9 +455,13 @@ async function keepWork(
   // The writer phases of changelog and guide keep the commit label of the step (`apply` is the one that writes files).
   const label = p.phase && p.phase !== 'apply' ? `${p.step} ${p.phase}` : p.step;
   const workMessage = `docs(release): ${label}`;
+  // the private repository has no signing settings of its own: the clone's apply
+  const sig = await signingArgs(input.repoPath);
   const commit = await git(
     wt,
     [
+      ...sig.conf,
+      ...(sig.sign ? ['-c', 'commit.gpgsign=true'] : []),
       'commit',
       '-m',
       signOffFor(p.postAs, p.remoteUrlNormalized) ? addSignOff(workMessage, identity) : workMessage,
@@ -440,28 +471,39 @@ async function keepWork(
   if (commit.exitCode !== 0)
     return failed(`git commit failed: ${(commit.stderr || commit.stdout).trim()}`, report);
   const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-  await keep(repoPath, workRef(p.runId), sha);
+  await keep(mr, workRef(p.runId), sha);
   return passed({ files: status, ...report });
 }
 
-async function contentStep(input: ReleaseDocsPrepInput, tip: string): Promise<ReleaseDocsPrepResult> {
-  const { payload: p, repoPath } = input;
+async function contentStep(
+  input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
+  tip: string,
+): Promise<ReleaseDocsPrepResult> {
+  const { payload: p } = input;
   const spec = stepSpecOf(p.step);
   if (!spec) return failed(`this runner has no handler for the step '${p.step}': update the runner`);
-  const ws = await workStart(input, tip);
+  const ws = await workStart(input, mr, tip);
   if ('result' in ws) return ws.result;
-  const made = await withIntegrationWorktree(
-    {
-      repoPath,
-      dir: join(input.integrationDir, `docs-prep-${p.repoId}`),
-      root: input.integrationDir,
-      tempBranch: integrationBranchName(`docs-prep-${p.runId.slice(0, 8)}-${p.step}`),
-      startPoint: ws.start,
-    },
-    async (wt): Promise<ReleaseDocsPrepResult> =>
-      keepWork(input, wt, await runSpec(input, spec, wt, ws.start), ws.identity),
-  );
-  return made.ok ? made.value : failed(made.error);
+  try {
+    return await withPrivateWorktree(
+      mr,
+      ws.start,
+      async (wt): Promise<ReleaseDocsPrepResult> =>
+        keepWork(input, wt, await runSpec(input, spec, wt, ws.start), ws.identity, mr),
+      {
+        dir: join(input.integrationDir, `docs-prep-${p.repoId}`),
+        sweep: {
+          root: input.integrationDir,
+          tempBranch: integrationBranchName(`docs-prep-${p.runId.slice(0, 8)}-${p.step}`),
+        },
+      },
+    );
+  } catch (err) {
+    return failed(
+      errMsg(err).replace(/^could not make a private worktree/, 'could not create the integration worktree'),
+    );
+  }
 }
 
 /**
@@ -474,13 +516,20 @@ async function runUnlocked(
 ): Promise<ReleaseDocsPrepResult> {
   const { payload: p, repoPath } = input;
   const dir = join(input.integrationDir, `docs-prep-${p.repoId}-${p.step}-${p.phase ?? ''}`);
-  const ready = await withRepoLock(repoPath, async () => {
-    const pre = await prelude(input);
+  const ready = await withMergeRepo(repoPath, async (mr) => {
+    const pre = await prelude(input, mr);
     if ('result' in pre) return pre;
-    const ws = await workStart(input, pre.tip);
+    const ws = await workStart(input, mr, pre.tip);
     if ('result' in ws) return ws;
+    // the worktree is one of the private repository (an older runner's one in the clone is removed first)
     await git(repoPath, ['worktree', 'remove', '--force', dir]);
-    const add = await git(repoPath, ['worktree', 'add', '--detach', dir, ws.start]);
+    await gitIn(mr, ['worktree', 'remove', '--force', dir]);
+    rmSync(dir, { recursive: true, force: true });
+    await gitIn(mr, ['worktree', 'prune']);
+    mkdirSync(dirname(dir), { recursive: true });
+    const add = await gitIn(mr, ['worktree', 'add', '--detach', '--quiet', dir, ws.start], {
+      env: { GIT_LFS_SKIP_SMUDGE: '1' },
+    });
     if (add.exitCode !== 0)
       return { result: failed(`could not add a worktree: ${(add.stderr || add.stdout).trim()}`) };
     return ws;
@@ -492,44 +541,65 @@ async function runUnlocked(
   } catch (err) {
     out = { ok: false, error: errMsg(err) };
   }
-  return withRepoLock(repoPath, async () => {
+  return withMergeRepo(repoPath, async (mr) => {
     try {
-      return await keepWork(input, dir, out, ready.identity);
+      return await keepWork(input, dir, out, ready.identity, mr);
     } finally {
-      await git(repoPath, ['worktree', 'remove', '--force', dir]);
-      await git(repoPath, ['worktree', 'prune']);
+      await gitIn(mr, ['worktree', 'remove', '--force', dir]);
+      rmSync(dir, { recursive: true, force: true });
+      await gitIn(mr, ['worktree', 'prune']);
     }
   });
 }
 
 // ----------------------------------------------------------------------------------------------------- commit
 
-const treeOf = async (repoPath: string, ref: string): Promise<string | null> => {
-  const r = await git(repoPath, ['rev-parse', '--verify', '--quiet', `${ref}^{tree}`]);
+const treeOf = async (mr: MergeRepo, ref: string): Promise<string | null> => {
+  const r = await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${ref}^{tree}`]);
   return r.exitCode === 0 ? r.stdout.trim() : null;
 };
 
 /** Whether a release commit (`chore(release): X.Y.Z`) landed in `from..tip`. */
-export async function releasedSince(repoPath: string, from: string, tip: string): Promise<boolean> {
+export async function releasedSince(
+  repoPath: string,
+  from: string,
+  tip: string,
+  /** Read in the runner's private repository instead of the clone. */
+  mr?: MergeRepo,
+): Promise<boolean> {
   if (!from || from === tip) return false;
-  const r = await git(repoPath, ['log', '--format=%s', `${from}..${tip}`]);
+  const args = ['log', '--format=%s', `${from}..${tip}`];
+  const r = mr ? await gitIn(mr, args) : await git(repoPath, args);
   return r.exitCode === 0 && r.stdout.split('\n').some((s) => s.trim() !== '' && isReleaseCommit(s));
 }
 
 const releasedWhilePreparing = (branch: string): string =>
   `${branch} got a release commit while prep was running: nothing was committed. Run prep again for the next release.`;
 
-async function commitPrepare(input: ReleaseDocsPrepInput, tip: string): Promise<ReleaseDocsPrepResult> {
+async function commitPrepare(
+  input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
+  tip: string,
+): Promise<ReleaseDocsPrepResult> {
   const { payload: p, repoPath } = input;
   // The commit the work chain was built on. The release branch may have moved since; the newer commits are carried
   // over below, never reverted.
   const analysed = p.summary?.headSha ?? (await keptRef(repoPath, startRef(p.runId))) ?? tip;
   const work = await keptRef(repoPath, workRef(p.runId));
   // Nothing produced a change: no commit (the repository is left as it is).
-  if (!work || (await treeOf(repoPath, work)) === (await treeOf(repoPath, analysed)))
-    return passed({ notices: ['no changes'] });
+  if (!work) return passed({ notices: ['no changes'] });
+  // D1: both commits come into the private repository by upload-pack; everything below is read and made there
+  for (const [what, sha] of [
+    ['the analysed commit', analysed],
+    ['the prepared work', work],
+  ] as const) {
+    const got = await ingest(mr, sha, { what });
+    if (!got.ok) return failed(got.reason);
+  }
+  if ((await treeOf(mr, work)) === (await treeOf(mr, analysed))) return passed({ notices: ['no changes'] });
   // A release shipped since the analysis: the prepared docs belong to it, never carry them over onto the release.
-  if (await releasedSince(repoPath, analysed, tip)) return failed(releasedWhilePreparing(p.releaseBranch));
+  if (await releasedSince(repoPath, analysed, tip, mr))
+    return failed(releasedWhilePreparing(p.releaseBranch));
   let identity: Awaited<ReturnType<typeof requireCommitIdentity>>;
   try {
     identity = await requireCommitIdentity(
@@ -543,9 +613,9 @@ async function commitPrepare(input: ReleaseDocsPrepInput, tip: string): Promise<
     );
   }
   const kept = await keptRef(repoPath, commitRef(p.runId));
-  if (kept) {
-    const parent = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `${kept}^`])).stdout.trim();
-    if (parent === tip) return passed({ commit: kept, files: await changedFiles(repoPath, parent, kept) });
+  if (kept && (await ingest(mr, kept, { what: 'the prepared commit' })).ok) {
+    const parent = (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${kept}^`])).stdout.trim();
+    if (parent === tip) return passed({ commit: kept, files: await changedFiles(mr, parent, kept) });
   }
   // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
   const sign = await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
@@ -554,47 +624,45 @@ async function commitPrepare(input: ReleaseDocsPrepInput, tip: string): Promise<
   const subject = p.message ?? releasePrepCommitSubject(p.releaseBranch);
   // the replay below (cherry-pick) keeps this message, so the sign-off survives a moved release branch
   const message = sign.required ? addSignOff(subject, identity) : `${subject}\n`;
-  const squash = await git(repoPath, ['commit-tree', `${work}^{tree}`, '-p', analysed, '-m', message], {
-    env: commitEnv(identity),
-  });
-  if (squash.exitCode !== 0)
-    return failed(`git commit-tree failed: ${(squash.stderr || squash.stdout).trim()}`);
-  let sha = squash.stdout.trim();
-  if (analysed !== tip) {
-    // The release branch moved since the analysis: carry the squash commit over onto the new tip.
-    const moved = await withIntegrationWorktree(
-      {
-        repoPath,
-        dir: join(input.integrationDir, `docs-prep-${p.repoId}`),
-        root: input.integrationDir,
-        tempBranch: integrationBranchName(`docs-prep-${p.runId.slice(0, 8)}-commit`),
-        startPoint: tip,
-      },
-      async (wt): Promise<{ sha: string | null; error?: string }> => {
-        const pick = await git(wt, ['cherry-pick', sha], { env: commitEnv(identity) });
-        if (pick.exitCode !== 0) {
-          const unmerged = (await git(wt, ['diff', '--name-only', '--diff-filter=U'])).stdout.trim();
-          await git(wt, ['cherry-pick', '--abort']);
-          if (!unmerged) return { sha: null }; // the changes are on the tip already
-          return {
-            sha: null,
-            error: 'the release branch moved and the prepared files conflict: run prep again',
-          };
-        }
-        return { sha: (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim() };
-      },
-    );
-    if (!moved.ok) return failed(moved.error);
-    if (moved.value.error) return failed(moved.value.error);
-    if (!moved.value.sha) return passed({ notices: ['no changes'] });
-    sha = moved.value.sha;
+  let sha: string;
+  try {
+    sha = await commitIn(mr, {
+      tree: `${work}^{tree}`,
+      parents: [analysed],
+      messages: [message],
+      env: commitEnv(identity),
+    });
+  } catch (err) {
+    return failed(`git commit-tree failed: ${errMsg(err)}`);
   }
-  await keep(repoPath, commitRef(p.runId), sha);
-  return passed({ commit: sha, files: await changedFiles(repoPath, `${sha}^`, sha) });
+  if (analysed !== tip) {
+    // The release branch moved since the analysis: carry the squash commit over onto the new tip, as a cherry-pick
+    // does: a three-way merge of the squash and the tip with the analysed commit as the base.
+    const picked = await mergeTrees(mr, tip, sha, { mergeBase: analysed });
+    if (picked.kind === 'conflict')
+      return failed('the release branch moved and the prepared files conflict: run prep again');
+    if (picked.kind === 'error') return failed(picked.message);
+    // nothing left to change: the changes are on the tip already
+    if (picked.tree === (await treeOf(mr, tip))) return passed({ notices: ['no changes'] });
+    const date = (await gitIn(mr, ['log', '-1', '--format=%aI', sha])).stdout.trim();
+    try {
+      sha = await commitIn(mr, {
+        tree: picked.tree,
+        parents: [tip],
+        messages: [message],
+        env: commitEnv(identity),
+        ...(date ? { authorDate: date } : {}),
+      });
+    } catch (err) {
+      return failed(errMsg(err));
+    }
+  }
+  await keep(mr, commitRef(p.runId), sha);
+  return passed({ commit: sha, files: await changedFiles(mr, `${sha}^`, sha) });
 }
 
-async function changedFiles(repoPath: string, from: string, to: string): Promise<string[]> {
-  return (await git(repoPath, ['diff', '--name-only', from, to])).stdout
+async function changedFiles(mr: MergeRepo, from: string, to: string): Promise<string[]> {
+  return (await gitIn(mr, ['diff', '--name-only', from, to])).stdout
     .split('\n')
     .filter(Boolean)
     .slice(0, 500);
@@ -602,31 +670,39 @@ async function changedFiles(repoPath: string, from: string, to: string): Promise
 
 async function commitPush(
   input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
   a: { args: string[]; env: Record<string, string> },
 ): Promise<ReleaseDocsPrepResult> {
   const { payload: p, repoPath } = input;
   const sha = await keptRef(repoPath, commitRef(p.runId));
   if (!sha) return passed({ notices: ['no changes'] });
+  // D1: the prepared commit comes into the private repository by upload-pack and is pushed from there
+  const got = await ingest(mr, sha, { what: 'the prepared commit' });
+  if (!got.ok) return failed(got.reason, { commit: sha });
   // Redelivered, or pushed by an earlier attempt: it is on origin already.
-  const originSha = await ruleBTip(repoPath, p.releaseBranch, a);
-  const onOrigin = originSha
-    ? await git(repoPath, ['merge-base', '--is-ancestor', sha, originSha])
-    : { exitCode: 1 };
-  if (onOrigin.exitCode === 0) {
+  await fetchOrigin(mr, [p.releaseBranch], a);
+  const originSha = await originTipIn(mr, p.releaseBranch, a);
+  const onOrigin = originSha ? await isAncestorIn(mr, sha, originSha) : false;
+  if (onOrigin) {
     await cleanup(repoPath, p.runId);
     return passed({ commit: sha, pushed: true, alreadyPushed: true });
   }
-  const parent = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `${sha}^`])).stdout.trim();
+  const parent = (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${sha}^`])).stdout.trim();
   const tip = originSha;
   // Never push prepared docs over a release commit that landed after the analysed head.
-  if (tip && (await releasedSince(repoPath, parent === tip ? (p.summary?.headSha ?? parent) : parent, tip)))
+  if (
+    tip &&
+    (await releasedSince(repoPath, parent === tip ? (p.summary?.headSha ?? parent) : parent, tip, mr))
+  )
     return failed(releasedWhilePreparing(p.releaseBranch), { commit: sha });
   if (parent !== tip)
     return failed(`${p.releaseBranch} moved since the prepared commit was made: run prep again`, {
       commit: sha,
     });
-  const pushed = await pushFastForward(
-    repoPath,
+  // the local branch follows only by compare-and-swap (best effort)
+  const expectedOld = await revParse(repoPath, `refs/heads/${p.releaseBranch}`);
+  const pushed = await pushFastForwardFrom(
+    mr,
     sha,
     p.releaseBranch,
     a,
@@ -635,7 +711,8 @@ async function commitPush(
   if (!pushed.ok)
     return failed(pushed.report ? `${pushed.error}\n${pushed.report}` : pushed.error, { commit: sha });
   await cleanup(repoPath, p.runId);
-  await advanceLocalBranch(repoPath, p.releaseBranch, sha);
+  if (expectedOld && (await bringBack(mr, sha)).exitCode === 0)
+    await casLocalRef(mr, p.releaseBranch, sha, expectedOld, 'release prep');
   return passed({ commit: sha, pushed: true });
 }
 
@@ -647,7 +724,11 @@ async function cleanup(repoPath: string, runId: string): Promise<void> {
 }
 
 /** gate-fixes-2 Rule C: a kept ref is written and recorded together. */
-async function keep(repoPath: string, ref: string, sha: string): Promise<void> {
+async function keep(mr: MergeRepo, ref: string, sha: string): Promise<void> {
+  const repoPath = mr.clone;
+  // the commit may have been made in the private repository: bring the objects over before the ref names it
+  const back = await bringBack(mr, sha);
+  if (back.exitCode !== 0) throw new Error(`could not keep ${ref}: ${(back.stderr || back.stdout).trim()}`);
   const u = await git(repoPath, ['update-ref', ref, sha]);
   if (u.exitCode !== 0) throw new Error(`could not keep ${ref}: ${(u.stderr || u.stdout).trim()}`);
   await recordTip(repoPath, ref, sha, 'docs-prep');
