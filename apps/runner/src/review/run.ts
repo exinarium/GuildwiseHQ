@@ -371,6 +371,8 @@ function safeUsage(session: RuntimeSession): Usage | undefined {
 }
 
 /** The change between the base and the head of the checkout (read-only: `git diff` between commits writes nothing). */
+// D1: this runs in the standalone checkout, whose objects came only from origin through the runner's private merge
+// repository (see createReviewCheckout), so the diff shows the content that would be merged.
 async function gitDiff(run: ReviewerRun): Promise<string> {
   const r = await git(run.checkout, ['diff', '--no-color', '--unified=3', 'refs/review/base...HEAD']);
   if (r.exitCode !== 0) throw new Error(r.stderr.trim().slice(0, 200) || 'git diff failed');

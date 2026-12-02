@@ -5,7 +5,8 @@ import {
   placeholderPathsBetween,
   SANDBOX_STUB_NAMES,
 } from '../adapters/sandbox-placeholders.ts';
-import { git, gitOk, revParse } from './git.ts';
+import { type GitResult, git, revParse } from './git.ts';
+import { cloneRootOf, gitIn, ingest, type MergeRepo, withMergeRepo } from './merge-repo.ts';
 
 const TEST_GLOBS = ['**/*.test.*', '**/*.spec.*', '**/test/**', '**/tests/**', '**/__tests__/**'];
 
@@ -14,6 +15,15 @@ export async function baseRef(worktree: string, baseBranch: string): Promise<str
   return (await revParse(worktree, `refs/remotes/origin/${baseBranch}`))
     ? `origin/${baseBranch}`
     : baseBranch;
+}
+
+/**
+ * Where and against what the diff helpers read: `head` (default `HEAD`: an explicit sha when the commits are read from
+ * the private merge repository) and `run` (git in that repository; default: git in the worktree).
+ */
+export interface DiffWhere {
+  head?: string;
+  run?: (args: string[]) => Promise<GitResult>;
 }
 
 /** Most paths a card's own change may name before the diff falls back to the whole `<base>...HEAD` range. */
@@ -30,20 +40,18 @@ export async function ownChangedPaths(
   worktree: string,
   base: string,
   mainRef?: string,
+  where: DiffWhere = {},
 ): Promise<string[] | null> {
+  const head = where.head ?? 'HEAD';
+  const run = where.run ?? ((args: string[]) => git(worktree, args));
   let main = mainRef;
   if (!main) {
     const h = await git(worktree, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
     main = h.exitCode === 0 && h.stdout.trim() ? h.stdout.trim() : undefined;
   }
-  if (main && !(await revParse(worktree, main))) main = undefined;
-  const log = await git(worktree, [
-    'rev-list',
-    '--parents',
-    'HEAD',
-    `^${base}`,
-    ...(main ? [`^${main}`] : []),
-  ]);
+  if (main && (await run(['rev-parse', '--verify', '--quiet', `${main}^{commit}`])).exitCode !== 0)
+    main = undefined;
+  const log = await run(['rev-list', '--parents', head, `^${base}`, ...(main ? [`^${main}`] : [])]);
   if (log.exitCode !== 0) return null;
   const commits = log.stdout
     .split('\n')
@@ -54,8 +62,8 @@ export async function ownChangedPaths(
   for (const [sha, ...parents] of commits) {
     const r =
       parents.length > 1
-        ? await git(worktree, ['show', '--remerge-diff', '--name-only', '--format=', sha as string])
-        : await git(worktree, ['diff-tree', '--name-only', '--no-commit-id', '-r', '--root', sha as string]);
+        ? await run(['show', '--remerge-diff', '--name-only', '--format=', sha as string])
+        : await run(['diff-tree', '--name-only', '--no-commit-id', '-r', '--root', sha as string]);
     if (r.exitCode !== 0) return null;
     for (const p of r.stdout.split('\n')) if (p.trim() && p.trim() !== sha) out.add(p.trim());
     if (out.size > OWN_PATHS_MAX) return null;
@@ -80,20 +88,26 @@ export function scoped(
  * The sandbox placeholders (empty `.idea`, `.bashrc`, ... at the root) that `<base>...HEAD` adds or drops: what a WIP
  * commit or an agent's `git add -A` put on the branch is never shown to the reviewers or counted (uat-runner-fixes-3).
  */
-export async function cardPlaceholders(worktree: string, base: string): Promise<Set<string>> {
-  const r = await git(worktree, [
+export async function cardPlaceholders(
+  worktree: string,
+  base: string,
+  where: DiffWhere = {},
+): Promise<Set<string>> {
+  const head = where.head ?? 'HEAD';
+  const run = where.run ?? ((args: string[]) => git(worktree, args));
+  const r = await run([
     'diff',
     '--name-only',
     '-z',
-    `${base}...HEAD`,
+    `${base}...${head}`,
     '--',
     ...SANDBOX_STUB_NAMES.map((n) => `:(top,literal)${n}`),
   ]);
   const names = r.stdout.split('\0').filter(Boolean);
   if (r.exitCode !== 0 || names.length === 0) return new Set();
-  const mb = await git(worktree, ['merge-base', base, 'HEAD']);
+  const mb = await run(['merge-base', base, head]);
   if (mb.exitCode !== 0 || !mb.stdout.trim()) return new Set();
-  return placeholderPathsBetween(worktree, mb.stdout.trim(), 'HEAD', names);
+  return placeholderPathsBetween(worktree, mb.stdout.trim(), head, names, run);
 }
 
 export interface DiffInput {
@@ -102,15 +116,65 @@ export interface DiffInput {
   architecturalGlobs: string[];
 }
 
-/** `git diff --numstat <base>...HEAD` summarised, plus architectural path matches and the test file count. */
+/** The tip `origin/HEAD` of the clone names (the main branch for the card's own-paths scoping), as a sha; else undefined. */
+export async function originHeadSha(worktree: string): Promise<string | undefined> {
+  const h = await git(worktree, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+  const name = h.exitCode === 0 ? h.stdout.trim() : '';
+  return (name ? await revParse(worktree, name) : null) ?? undefined;
+}
+
+/**
+ * D1: reads commits of the shared clone into the private repository, one fetch by sha each (upload-pack: every object
+ * is hashed on arrival, so a forged object in the shared store cannot change what a diff there shows). Returns the
+ * reason when one is refused or cannot be read, else null.
+ */
+export async function ingestForDiff(
+  mr: MergeRepo,
+  shas: Array<{ sha: string | undefined | null; what: string }>,
+): Promise<string | null> {
+  for (const s of shas) {
+    if (!s.sha) continue;
+    const got = await ingest(mr, s.sha, { what: s.what });
+    if (!got.ok) return got.reason;
+  }
+  return null;
+}
+
+/** git in the private repository for a diff of `head`: attributes (binary, diff drivers) come from its committed files. */
+export const diffRunIn =
+  (mr: MergeRepo, head: string) =>
+  (args: string[]): Promise<GitResult> =>
+    gitIn(mr, ['-c', `attr.tree=${head}`, ...args]);
+
+/**
+ * `git diff --numstat <base>...HEAD` summarised, plus architectural path matches and the test file count. D1: read in
+ * the runner's private repository on explicit shas, so a forged object in the shared clone cannot understate it.
+ */
 export async function computeDiffStats(input: DiffInput): Promise<DiffStats> {
-  const base = await baseRef(input.worktree, input.baseBranch);
-  const hide = await cardPlaceholders(input.worktree, base);
-  const own = (await ownChangedPaths(input.worktree, base))?.filter((p) => !hide.has(p)) ?? null;
-  const out =
-    own?.length === 0
-      ? ''
-      : await gitOk(input.worktree, scoped(['diff', '--numstat', `${base}...HEAD`], own, hide));
+  const wt = input.worktree;
+  const label = await baseRef(wt, input.baseBranch);
+  const baseSha = await revParse(wt, label);
+  if (!baseSha) throw new Error(`git diff base ${label} was not found`);
+  const headSha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+  const mainSha = await originHeadSha(wt);
+  const clone = await cloneRootOf(wt);
+  if (!clone) throw new Error(`${wt} is not in a git clone`);
+  const out = await withMergeRepo(clone, async (mr) => {
+    const bad = await ingestForDiff(mr, [
+      { sha: headSha, what: "the card's commit" },
+      { sha: baseSha, what: `the diff base ${label}` },
+      { sha: mainSha, what: 'the main branch' },
+    ]);
+    if (bad) throw new Error(`the diff could not be read into the runner's private repository: ${bad}`);
+    const run = diffRunIn(mr, headSha);
+    const where: DiffWhere = { head: headSha, run };
+    const hide = await cardPlaceholders(wt, baseSha, where);
+    const own = (await ownChangedPaths(wt, baseSha, mainSha, where))?.filter((p) => !hide.has(p)) ?? null;
+    if (own?.length === 0) return '';
+    const d = await run(scoped(['diff', '--numstat', `${baseSha}...${headSha}`], own, hide));
+    if (d.exitCode !== 0) throw new Error(`git diff --numstat failed: ${(d.stderr || d.stdout).trim()}`);
+    return d.stdout;
+  });
   let added = 0;
   let removed = 0;
   const paths: string[] = [];

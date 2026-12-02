@@ -9,11 +9,9 @@ import {
   GitError,
   type GitResult,
   git,
-  hasCommit,
   hasRemote,
   moveBranchAt,
   originAuth,
-  originTip,
   type RemoteAuth,
   revParse,
 } from './git.ts';
@@ -23,8 +21,21 @@ import {
   type LocalOnlyCommit,
   localOnlyCommits,
   localOnlyRefusal,
+  type Run,
   trustedLocalBase,
 } from './local-only.ts';
+import {
+  bringBack,
+  cloneRootOf,
+  fetchOrigin,
+  gitIn,
+  hasCommitIn,
+  ingest,
+  type MergeRepo,
+  originTipStrictIn,
+  withMergeRepo,
+  withPrivateWorktree,
+} from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 
 /**
@@ -173,6 +184,41 @@ export interface RebaseOpts {
   report?: { base?: string; dropped?: LocalOnlyCommit[] };
 }
 
+/** Test seam: runs between the private rebase and its bring-back (a writer's move of the card branch, in a test). */
+export const rebaseSeams: { beforeBringBack: null | (() => Promise<void>) } = { beforeBringBack: null };
+
+/**
+ * `git rebase` refuses a tree with changes to tracked files; the checkout that brings the result back would carry them
+ * over instead. So the rebase path asks first, and answers with git's own text. Null: clean. A held `index.lock` makes
+ * the refresh fail quietly; it surfaces at the move as before.
+ */
+async function dirtyTreeText(worktree: string): Promise<string | null> {
+  await git(worktree, ['update-index', '-q', '--refresh']);
+  const unstaged = (await git(worktree, ['diff-files', '--quiet', '--ignore-submodules'])).exitCode !== 0;
+  const staged =
+    (await git(worktree, ['diff-index', '--cached', '--quiet', '--ignore-submodules', 'HEAD'])).exitCode !==
+    0;
+  if (unstaged && staged)
+    return 'error: cannot rebase: You have unstaged changes.\nerror: additionally, your index contains uncommitted changes.\nerror: Please commit or stash them.';
+  if (unstaged)
+    return 'error: cannot rebase: You have unstaged changes.\nerror: Please commit or stash them.';
+  if (staged)
+    return 'error: cannot rebase: Your index contains uncommitted changes.\nerror: Please commit or stash them.';
+  return null;
+}
+
+/** A sha of the shared clone, read into the private repository (upload-pack); a refusal is a `RebaseError`. */
+async function ingestOrThrow(mr: MergeRepo, sha: string, what: string, baseRef: string): Promise<void> {
+  const got = await ingest(mr, sha, { what });
+  if (!got.ok)
+    throw new RebaseError({
+      baseRef,
+      command: `git fetch ${mr.clone} ${sha} (into the runner's private repository)`.slice(0, 500),
+      exitCode: 128,
+      stderr: got.reason.slice(0, REBASE_ERROR_STDERR_MAX),
+    });
+}
+
 async function rebaseOntoBaseUnheld(
   worktree: string,
   baseBranch: string,
@@ -185,14 +231,43 @@ async function rebaseOntoBaseUnheld(
   if (!isSafeGitRef(baseBranch)) throw new Error(`refusing unsafe base branch ${JSON.stringify(baseBranch)}`);
   // a committed placeholder the sandbox took away is an unstaged deletion git rebase refuses on (REVIEW S2)
   await restoreTrackedSandboxStubs(worktree).catch(() => []);
+  // the clone's own `origin/<base>` stays current (agents and tests look at it); what the rebase uses comes from below
+  const remote = await hasRemote(worktree);
+  const a = remote ? await originAuth(worktree, auth) : null;
+  if (remote && a) await git(worktree, [...a.args, 'fetch', '--', 'origin', baseBranch], { env: a.env });
+  const clone = await cloneRootOf(worktree);
+  if (!clone)
+    throw new RebaseError({
+      baseRef: baseBranch,
+      command: 'git rev-parse --git-common-dir',
+      exitCode: 128,
+      stderr: `${worktree} is not in a git clone`,
+    });
+  // D1: everything is computed in the runner's private repository. Objects get there from origin, or from the shared
+  // clone by sha through upload-pack (hashed on arrival); the result comes back as a compare-and-swap of the card branch.
+  return withMergeRepo(clone, (mr) =>
+    rebaseInPrivate(mr, worktree, baseBranch, a, remote, commitAs, postAs, opts),
+  );
+}
+
+async function rebaseInPrivate(
+  mr: MergeRepo,
+  worktree: string,
+  baseBranch: string,
+  a: { args: string[]; env: Record<string, string> } | null,
+  remote: boolean,
+  commitAs: CommitAs | null | undefined,
+  postAs: BoundPostAs | null | undefined,
+  opts: RebaseOpts,
+): Promise<'up_to_date' | 'rebased' | 'merged'> {
+  const run: Run = (args) => gitIn(mr, args);
   // gate-fixes-2 Rule B: the base is origin's tip from ls-remote (fetched, then checked to be here), used as a sha; never
   // `origin/<base>` or `FETCH_HEAD`, which an agent session can change. Without a remote: the local base branch.
   let target = baseBranch;
   let ruleBSha: string | null = null;
-  if (await hasRemote(worktree)) {
-    const a = await originAuth(worktree, auth);
-    if (a) await git(worktree, [...a.args, 'fetch', '--', 'origin', baseBranch], { env: a.env });
-    const ruleB = await originTip(worktree, baseBranch, a ?? undefined).catch((err: unknown) => {
+  if (remote) {
+    if (a) await fetchOrigin(mr, [baseBranch], a);
+    const ruleB = await originTipStrictIn(mr, baseBranch, a ?? undefined).catch((err: unknown) => {
       throw new RebaseError({
         baseRef: `origin/${baseBranch}`,
         command: `git ls-remote origin refs/heads/${baseBranch}`,
@@ -200,7 +275,7 @@ async function rebaseOntoBaseUnheld(
         stderr: err instanceof Error ? err.message.slice(0, REBASE_ERROR_STDERR_MAX) : String(err),
       });
     });
-    if (ruleB && !(await hasCommit(worktree, ruleB)))
+    if (ruleB && !(await hasCommitIn(mr, ruleB)))
       throw new RebaseError({
         baseRef: `origin/${baseBranch}`,
         command: `git cat-file -e ${ruleB}`,
@@ -212,8 +287,10 @@ async function rebaseOntoBaseUnheld(
       // gate-fixes-4 Rework 1: origin has no such branch; the local one only when its tip is trusted (fail closed)
       // (no local branch either: the "base ref not found" error, as before; never another ref of that name, a tag)
       const local = await trustedLocalBase(worktree, baseBranch);
-      if (local) target = local;
-      else if (!(await revParse(worktree, `refs/heads/${baseBranch}`)))
+      if (local) {
+        await ingestOrThrow(mr, local, `the local ${baseBranch} branch`, baseBranch);
+        target = local;
+      } else if (!(await revParse(worktree, `refs/heads/${baseBranch}`)))
         throw new RebaseError({
           baseRef: baseBranch,
           command: `git rev-parse --verify ${baseBranch}`,
@@ -228,24 +305,41 @@ async function rebaseOntoBaseUnheld(
           stderr: baseMissingOnOrigin(baseBranch),
         });
     }
+  } else {
+    const local = await revParse(worktree, baseBranch);
+    if (!local)
+      throw new RebaseError({
+        baseRef: baseBranch,
+        command: `git rev-parse --verify ${baseBranch}`,
+        exitCode: 128,
+        stderr: `base ref ${baseBranch} not found`,
+      });
+    await ingestOrThrow(mr, local, `the ${baseBranch} branch`, baseBranch);
+    target = local;
   }
+  // what the reflog shows of the target: the sha, or the branch name when there is no remote
+  const targetName = remote ? target.slice(0, 7) : baseBranch.slice(0, 7);
   // gate-fixes-4 S1b: the base agents are told is the Rule B sha, never a branch name
   if (ruleBSha && opts.report) opts.report.base = ruleBSha;
   // what messages show: `origin/<base>` (its tip from ls-remote is what git ran with)
   const label = ruleBSha ? `origin/${baseBranch}` : baseBranch;
-  const shown = (args: string[]) => args.map((a) => (a === target ? label : a));
-  if (!(await revParse(worktree, target)))
-    throw new RebaseError({
-      baseRef: target,
-      command: `git rev-parse --verify ${target}`,
-      exitCode: 128,
-      stderr: `base ref ${target} not found`,
-    });
+  const shown = (args: string[]) => args.map((x) => (x === target ? label : x));
   // gate-fixes-4 F1: the head is read before the ancestor test, and commits only on the clone's local base branch are
   // found before the `up_to_date` return (a branch already on origin's tip can still carry a copy of a hand commit)
   const headBefore = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+  await ingestOrThrow(mr, headBefore, 'the card branch', label);
   const dropLocal = opts.dropLocalOnly !== false;
-  const localOnly = ruleBSha ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch]) : [];
+  const localTips: Record<string, string> = {};
+  if (ruleBSha) {
+    const lb = await revParse(worktree, `refs/heads/${baseBranch}`);
+    if (lb) {
+      await ingestOrThrow(mr, lb, `the local ${baseBranch} branch`, label);
+      localTips[baseBranch] = lb;
+    }
+  }
+  const localOnly = ruleBSha
+    ? await localOnlyCommits(worktree, headBefore, ruleBSha, [baseBranch], { localTips, run })
+    : [];
   const refuse = (detail: string, extra = ''): RebaseError =>
     new RebaseError({
       baseRef: label,
@@ -257,12 +351,10 @@ async function rebaseOntoBaseUnheld(
   if (localOnly.length) {
     // finalize never drops: the reviewed head must not carry such a commit (Rule D refuses before this)
     if (!dropLocal) throw refuse(localOnlyRefusal(baseBranch, localOnly));
-    const merges = (
-      await git(worktree, ['rev-list', '--merges', '--count', `${target}..${headBefore}`])
-    ).stdout.trim();
+    const merges = (await run(['rev-list', '--merges', '--count', `${target}..${headBefore}`])).stdout.trim();
     if (merges !== '0')
       throw refuse(localOnlyRefusal(baseBranch, localOnly, ', and the card branch has merge commits'));
-    const chain = (await git(worktree, ['rev-list', '--reverse', headBefore, '--not', target])).stdout
+    const chain = (await run(['rev-list', '--reverse', headBefore, '--not', target])).stdout
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean);
@@ -284,11 +376,11 @@ async function rebaseOntoBaseUnheld(
   }
   // Already contains the base (for example the builder merged it and resolved a conflict there): nothing to do. Exit 1
   // is "not an ancestor"; anything else is git failing (bad object, broken repository), which is not a reason to rebase.
-  const ancestorArgs = ['merge-base', '--is-ancestor', target, 'HEAD'];
   if (!dropAfter) {
-    const anc = await git(worktree, ancestorArgs);
+    const anc = await run(['merge-base', '--is-ancestor', target, headBefore]);
     if (anc.exitCode === 0) return 'up_to_date';
-    if (anc.exitCode !== 1) throw rebaseError(label, shown(ancestorArgs), anc);
+    if (anc.exitCode !== 1)
+      throw rebaseError(label, shown(['merge-base', '--is-ancestor', target, 'HEAD']), anc);
   }
   const renv = await rebaseEnv(worktree, commitAs, postAs);
   // gate-fixes-2 B3: the move is detached at the head read here and compare-and-swap; the result is recorded only when
@@ -302,18 +394,48 @@ async function rebaseOntoBaseUnheld(
     });
   await knowClone(worktree);
   const trustedBefore = (await latestTip(worktree, `refs/heads/${branch}`))?.sha === headBefore;
+  const failAndRecord = async (pw: string, args: string[], res: GitResult): Promise<never> => {
+    try {
+      return await failRebase(pw, label, shown(args), res);
+    } catch (err) {
+      if (err instanceof RebaseConflictError) await recordCardConflict(worktree, headBefore, branch);
+      throw err;
+    }
+  };
+  /**
+   * The rebase or merge runs in a throwaway worktree of the private repository (a failure never touches the card
+   * worktree), then the result is fetched back and the card branch moves to it by compare-and-swap.
+   */
   const moved = async (args: string[], how: 'rebased' | 'merged', env: Record<string, string>) => {
     let failure: unknown;
-    const why = `${how === 'merged' ? 'merge' : 'rebase'} onto ${label} ${target.slice(0, 7)}${dropAfter ? `, leaving out ${localOnly.length} local-only commit(s)` : ''}${opts.why ? ` (${opts.why})` : ''}`;
+    const why = `${how === 'merged' ? 'merge' : 'rebase'} onto ${label} ${targetName}${dropAfter ? `, leaving out ${localOnly.length} local-only commit(s)` : ''}${opts.why ? ` (${opts.why})` : ''}`;
+    // without a remote the base is a sha here: name the branch in the merge commit, as `git merge <branch>` does
+    const runArgs =
+      how === 'merged' && !remote
+        ? ['merge', '--no-edit', '-m', `Merge branch '${baseBranch}'`, '--', target]
+        : args;
+    const newSha = await withPrivateWorktree(mr, headBefore, async (pw) => {
+      const r = await git(pw, runArgs, { env });
+      if (r.exitCode !== 0) await failAndRecord(pw, args, r);
+      return (await git(pw, ['rev-parse', 'HEAD'])).stdout.trim();
+    });
+    if (!/^[0-9a-f]{40,64}$/.test(newSha))
+      throw rebaseError(label, shown(args), {
+        stdout: '',
+        stderr: 'the result could not be read',
+        exitCode: 128,
+      });
+    await rebaseSeams.beforeBringBack?.();
+    const back = await bringBack(mr, newSha);
+    if (back.exitCode !== 0) throw rebaseError(label, shown(args), back);
     const m = await moveBranchAt(
       worktree,
       branch,
       headBefore,
       why,
-      () => git(worktree, args, { env }),
-      // the conflicted files are read, then the rebase or merge is aborted (failRebase), then the branch re-attached
+      () => git(worktree, ['checkout', '--detach', newSha]),
       async (r) => {
-        failure = await failAndRecord(args, r).catch((e: unknown) => e);
+        failure = rebaseError(label, shown(args), r);
       },
     );
     if (m.ok) {
@@ -324,24 +446,24 @@ async function rebaseOntoBaseUnheld(
     if (failure) throw failure;
     throw rebaseError(label, shown(args), { stdout: '', stderr: m.reason, exitCode: 128 });
   };
-  const failAndRecord = async (args: string[], res: Awaited<ReturnType<typeof git>>): Promise<never> => {
-    try {
-      return await failRebase(worktree, label, shown(args), res);
-    } catch (err) {
-      if (err instanceof RebaseConflictError) await recordCardConflict(worktree, headBefore, branch);
-      throw err;
-    }
+  const refuseDirty = async (args: string[]): Promise<void> => {
+    const dirty = await dirtyTreeText(worktree);
+    if (dirty) throw rebaseError(label, shown(args), { stdout: '', stderr: dirty, exitCode: 1 });
   };
   // gate-fixes-4 F1: only the card's own commits are replayed onto origin's tip
-  if (dropAfter) return moved(['rebase', '--onto', target, dropAfter], 'rebased', renv);
+  if (dropAfter) {
+    await refuseDirty(['rebase', '--onto', target, dropAfter]);
+    return moved(['rebase', '--onto', target, dropAfter], 'rebased', renv);
+  }
   // A card branch with merge commits of its own is brought up to date with a merge: a plain rebase would drop those
   // merges and replay the card's commits, hitting the conflicts their resolution already settled.
-  const mergeBase = (await git(worktree, ['merge-base', target, 'HEAD'])).stdout.trim();
+  const mergeBase = (await run(['merge-base', target, headBefore])).stdout.trim();
   const merges = mergeBase
-    ? (await git(worktree, ['rev-list', '--merges', '--count', `${mergeBase}..HEAD`])).stdout.trim()
+    ? (await run(['rev-list', '--merges', '--count', `${mergeBase}..${headBefore}`])).stdout.trim()
     : '0';
   if (merges !== '' && merges !== '0')
     return moved(['merge', '--no-edit', '--', target], 'merged', { ...renv, ...authorEnv(renv) });
+  await refuseDirty(['rebase', target]);
   return moved(['rebase', target], 'rebased', renv);
 }
 
@@ -362,11 +484,28 @@ export async function dropLocalOnlyCommits(
   if (!isSafeGitRef(baseBranch) || !(await hasRemote(worktree))) return [];
   const a = await originAuth(worktree, auth);
   if (a) await git(worktree, [...a.args, 'fetch', '--', 'origin', baseBranch], { env: a.env });
-  const sha = await originTip(worktree, baseBranch, a ?? undefined).catch(() => null);
-  if (!sha || !(await hasCommit(worktree, sha))) return [];
-  const head = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  if ((await localOnlyCommits(worktree, head, sha, [baseBranch])).length === 0) return [];
-  const report: NonNullable<RebaseOpts['report']> = {};
-  await rebaseOntoBase(worktree, baseBranch, commitAs, postAs, auth, { why, report });
-  return report.dropped ?? [];
+  const clone = await cloneRootOf(worktree);
+  if (!clone) return [];
+  // the check reads the private repository; the rebase below takes the same (re-entrant) lock
+  return withMergeRepo(clone, async (mr) => {
+    if (a) await fetchOrigin(mr, [baseBranch], a);
+    const sha = await originTipStrictIn(mr, baseBranch, a ?? undefined).catch(() => null);
+    if (!sha || !(await hasCommitIn(mr, sha))) return [];
+    const head = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+    await ingestOrThrow(mr, head, 'the card branch', `origin/${baseBranch}`);
+    const localTips: Record<string, string> = {};
+    const lb = await revParse(worktree, `refs/heads/${baseBranch}`);
+    if (lb) {
+      await ingestOrThrow(mr, lb, `the local ${baseBranch} branch`, `origin/${baseBranch}`);
+      localTips[baseBranch] = lb;
+    }
+    const found = await localOnlyCommits(worktree, head, sha, [baseBranch], {
+      localTips,
+      run: (args) => gitIn(mr, args),
+    });
+    if (found.length === 0) return [];
+    const report: NonNullable<RebaseOpts['report']> = {};
+    await rebaseOntoBase(worktree, baseBranch, commitAs, postAs, auth, { why, report });
+    return report.dropped ?? [];
+  });
 }
