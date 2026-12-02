@@ -226,6 +226,18 @@ export async function cloneKey(path: string): Promise<string | null> {
   }
 }
 
+/**
+ * Whether an agent session writes in the clone of `path` now, or one was running when the runner stopped. Fails closed:
+ * without a store or a clone key it says yes.
+ */
+export async function liveWriter(path: string): Promise<boolean> {
+  const store = current;
+  if (!store) return true;
+  const key = await cloneKey(path);
+  if (!key) return true;
+  return store.count(key) > 0 || store.clone(key)?.active === true;
+}
+
 /** `refs/heads/*` -> sha of the clone `path` belongs to. */
 export async function localTips(path: string): Promise<Record<string, string>> {
   const r = await git(path, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/']);

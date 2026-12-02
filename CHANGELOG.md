@@ -4,6 +4,15 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Security
+
+- `aom git fetch|push --repo <dir>` (DevOps) no longer runs in the temporary folder. A DevOps box can write its own agent tmp folder (`/tmp/aom-<hash>`), so a clone made there could carry `remote.origin.uploadpack`, `core.sshCommand` or a credential helper that started programs on the workstation outside the box. The broker now serves only clones in a repository folder or the runner's worktrees (by real path), refuses agent folders, reads origin from the clone's own config file (never `git remote get-url`, which follows `insteadOf`), refuses local-path origins, and refuses the local config keys that start a program.
+- The same broker could reach a git server on loopback or the local network from any clone, registered or not. It now serves such an origin only for a repository registered to a project (see Added).
+
+### Added
+
+- DevOps can fetch from and push to a self-hosted git server on this computer (loopback) or the local network through the runner (`aom git fetch|push --repo <dir>`), for repositories registered to a project. This is the broker promised in 1.10.1 (Changed). The box still has no loopback or LAN access, and the DevOps prompt lists these clones. The runner checks the clone's configuration, that no card session is writing in it, and that the origin host, port and path are the registered repository's; see docs/RUNNER.md, "The DevOps git broker". The server sends the registered repositories with the DevOps request; an older server means these origins are refused.
+
 ## [1.10.1] - 2026-11-30
 
 ### Security

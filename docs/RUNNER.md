@@ -1178,6 +1178,7 @@ aom intake map --project <KEY> | aom intake unmapped --note "<why>"
 aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host <h>] --name <name> --private|--public --project <KEY> [--description "<text>"]   # BA chat and DevOps: asks the project owner; their runner creates it after approval
 #   name: owner/repo (github) | group[/subgroup]/project (gitlab) | organization/project/repo (azure-devops) | workspace/repo (bitbucket-cloud)
 aom git status [<provider>] | aom git connect <provider> [--host <h>]   # DevOps only: check or start this workstation's git host login
+aom git fetch|push --repo <dir> [<refspec>...]   # DevOps: the runner runs fetch or push in a registered clone (also for a git server on this computer or network)
 aom git fetch | merge-main | verify-merge   # architect only (investigate stages): the runner fetches origin, merges the latest main, checks a conflict resolution (`aom git push` is refused: agents never push)
 aom design --report <path> --summary "<text>" [--tests-only]   # architect: hand the designed card to build (outcome handoff); --tests-only: the Build stage goes to the tester
 aom design|design revise ... --size <n> --path "<folder or file>"... [--risk low|medium|high] [--seam "<title>: <folder>, <folder>"...]   # architect: size estimate in the project unit, paths touched, declared risk (only raises), split seams (2-8, needed when over budget)
@@ -2178,6 +2179,46 @@ branch created without an explicit main branch is noted on the card and on the d
 All changes to one clone (worktree add and remove, branch create and delete, config writes, fetches, merging main, merge
 completions) run one after another under a per-repository lock, so shifts starting together in one clone do not collide
 on `.git/config.lock`. A git command that still hits "could not lock" or `index.lock` is retried a few times.
+
+#### The DevOps git broker (`aom git fetch|push --repo`)
+
+The DevOps engineer's box has no route to a git server on this computer (loopback) or on the local network (private
+addresses): `privateEndpoints` stays empty and a raw `ssh` or `git` from the box to such a host is refused. For a
+repository registered to a project the engineer uses `aom git fetch --repo <dir>` and `aom git push --repo <dir>
+<branch>`: the runner runs git itself, outside the box, with its own credentials. The DevOps prompt lists the registered
+clones whose origin is on this computer or network (project, repository, folder, origin `host:port`).
+
+Where it runs: only in a clone inside `repoRoots` or the runner's `worktrees` folder, compared by real path. The
+temporary folder, an agent's folder (`agents/`, the agent tmp `/tmp/aom-<hash>`, which a box can write) and a folder
+opened for DevOps to write are refused: a box-written `.git/config` could start programs on this computer.
+
+Before any git command (check first, then act; a check that fails or cannot be read is a refusal and nothing runs):
+
+1. **Origin as written.** The clone's own `config` is read as one file without includes
+   (`git config --no-includes --file <common .git>/config --list -z`; a symlink or a file over 256 KiB is refused) and
+   `remote.origin.url` must occur once. Nothing uses `git remote get-url`, which follows `url.*.insteadOf`. Local paths,
+   `file://` and `<transport>::` origins are refused (tests only, `AOM_ALLOW_LOCAL_REMOTES=1`).
+2. **Class of the host.** An IP literal by its address class, `localhost` as loopback, any other name by every address it
+   resolves to (the worst wins). Link-local, metadata and reserved addresses are refused. A leading-zero IPv4 address, a
+   password in the url and a zone id are refused.
+3. **Every origin**: a local key that starts a program is refused: `include.*`, `includeIf.*`,
+   `remote.*.uploadpack|receivepack|vcs`, `core.gitProxy`, `core.askPass`, `credential.*`, `gpg.program`, and a
+   `core.sshCommand` that is not the runner's own (the one it wrote when it cloned). On a public origin an `insteadOf`
+   whose target is loopback, private or local is refused too.
+4. **Loopback or private origin**, in addition: `url.*.insteadOf|pushInsteadOf`, `remote.*.pushurl|proxy`, any `http.*`
+   key; the origin must be the registered repository of a project with a clone on this workstation: same host, same
+   protocol, the registered port (or the protocol default: 22 ssh, 443 https, 80 http, 9418 git), same path and, when the
+   registered url names one, the same ssh user. The server sends the registered urls with the DevOps request
+   (`registeredRepos`); an older server sends none, so these origins are refused. No card session may write in the clone
+   (live writer, checked under the per-clone lock); it works again when the session has ended.
+5. **Hardened run.** `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ALLOW_PROTOCOL` limited to the origin's
+   protocol, `GIT_SSH_COMMAND` the runner's own ssh command, and `-c` overrides for `uploadpack`, `receivepack` and
+   `push.gpgSign`. A self-hosted https server needs the workstation's own git login (`guildwise-runner git-connect`).
+
+A refusal names the key (the subsection of `url`, `credential`, `http` and `includeIf` keys is left out) and never a value,
+is returned to the agent and appears in the shift progress. Rule A, the card-branch rules and the app push refusal are
+unchanged for every origin. The runner's own git work (clone, fetch, worktrees, merge and push of card branches) does not
+go through the broker.
 
 #### Stale-worktree sweep
 

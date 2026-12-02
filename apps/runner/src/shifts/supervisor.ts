@@ -16,6 +16,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
   type BriefAttachment,
+  type BrokerClone,
   BuildHandoffDataSchema,
   baseCommitNote,
   buildEvidenceProblem,
@@ -115,6 +116,17 @@ import {
 } from '../delegate/delegate.ts';
 import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
 import {
+  classifyOriginHost,
+  hardenedBrokerEnv,
+  parseOrigin,
+  readCloneConfig,
+  registeredMatch,
+  rewriteTargetRefusal,
+  runnerHelperOf,
+  tier1Refusal,
+  tier2Refusal,
+} from '../devops/broker-origin.ts';
+import {
   type CardWorktreeSnapshot,
   enforceCardFence,
   fenceViolation,
@@ -192,7 +204,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
-import { recordTip, writerStart } from '../git/pushable-tips.ts';
+import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
@@ -201,6 +213,7 @@ import {
   type PrepTaskWorktree,
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
+import { withRepoLock } from '../git/repo-lock.ts';
 import {
   makeScratchClone,
   promoteHandover,
@@ -245,6 +258,7 @@ import { preparePublication } from '../research/publish.ts';
 import { type EnvForwards, startForwards } from '../runs/forward.ts';
 import type { RunManager } from '../runs/manager.ts';
 import {
+  agentTmpDir,
   agentTmpHeld,
   cleanAgentTmp,
   DEVOPS_MARKER,
@@ -302,6 +316,7 @@ import {
   transcriptPath,
 } from '../transcript/service.ts';
 import { readVaultContexts, withVaultContexts } from '../vaults/context.ts';
+import { allowLocalRemotes } from '../vaults/sync.ts';
 import {
   type AutoCommitResult,
   autoCommit,
@@ -1895,7 +1910,7 @@ export class ShiftSupervisor {
         this.deps.dockerGate?.(),
         this.deps.dockerUnavailable?.(),
       );
-    const texts = shiftTexts(msg, s.brief);
+    const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
@@ -3650,6 +3665,29 @@ export class ShiftSupervisor {
   }
 
   /**
+   * GWP-6: the registered project clones of this workstation whose origin is on this computer or the local network,
+   * for the DevOps prompt. The host is read from the registered url (the server's), the folder from the runner's scan.
+   */
+  private async brokerClonesOf(msg: ShiftStartMsg): Promise<BrokerClone[]> {
+    const out: BrokerClone[] = [];
+    for (const r of msg.devops?.registeredRepos ?? []) {
+      const o = parseOrigin(r.remoteUrl);
+      if (!('host' in o)) continue;
+      const cls = await classifyOriginHost(o.host).catch(() => null);
+      if (cls !== 'private' && cls !== 'loopback') continue;
+      const found = await this.deps.findRepo(r.remoteUrlNormalized).catch(() => undefined);
+      if (!found?.localPath) continue;
+      out.push({
+        projectKey: r.projectKey,
+        repo: r.name,
+        dir: found.localPath,
+        endpoint: `${o.host}:${o.port}`,
+      });
+    }
+    return out;
+  }
+
+  /**
    * `aom git push|fetch --repo <dir>` of the DevOps engineer: the runner talks to origin, so an app repository is
    * reached with the app's token (the agent never sees it), and a repository not on an app with plain git, exactly as
    * the engineer's own `git push` would. No force, no options in refspecs, no delete of a main branch.
@@ -3662,14 +3700,31 @@ export class ShiftSupervisor {
     const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
     const repo = typeof params.repo === 'string' ? params.repo : '';
     if (!repo) return denied('usage: aom git push|fetch --repo <dir> [<refspec>...]');
-    const dir = resolve(repo);
-    const roots = [...(this.deps.config.repoRoots ?? []), this.deps.paths.worktrees, tmpdir()].map((r) =>
-      resolve(r),
-    );
-    if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
-      return denied(
-        `${repo} is not inside a repository folder, a worktree or the temporary folder of this runner`,
-      );
+    const real = (p: string): string => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return resolve(p);
+      }
+    };
+    // GWP-6: by real path, and never the temporary folder: a DevOps box writes `<agentTmpRoot>/aom-<hash>` and so the
+    // `.git/config` of a clone there, which would start programs on this workstation
+    const dir = real(resolve(repo));
+    const inside = (p: string, r: string): boolean => p === r || p.startsWith(`${r}/`);
+    const roots = [...(this.deps.config.repoRoots ?? []), this.deps.paths.worktrees].map((r) => real(r));
+    if (!roots.some((r) => inside(dir, r)))
+      return denied(`${repo} is not inside a repository folder or a worktree of this runner`);
+    let agentIds: string[] = [];
+    try {
+      agentIds = readdirSync(this.deps.paths.agents);
+    } catch {
+      // no agent folder yet
+    }
+    const agentTmps = [s.msg.agent?.agentId, ...agentIds]
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      .map((id) => real(agentTmpDir(this.deps.paths, id)));
+    if (inside(dir, real(this.deps.paths.agents)) || agentTmps.some((t) => inside(dir, t)))
+      return denied(`${repo} is in a folder an agent can write: the runner does not run git there`);
     // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there
     const granted = inGrantFolder(dir, grantFolders(this.deps.paths.root));
     if (granted)
@@ -3688,30 +3743,113 @@ export class ShiftSupervisor {
       devopsGuardFor(s.msg)?.protectedBranches ?? [],
     );
     if ('error' in plan) return denied(plan.error);
-    const url = (await git(dir, ['remote', 'get-url', 'origin'])).stdout.trim();
+    // check first, then act: any refusal below runs no git network command
+    const refuse = (why: string): IpcRpcResponse => {
+      // `why` names a key (its subsection redacted) or a host, never a value of the configuration
+      this.addProgress(s, 'status', `aom git ${op} --repo ${repo}: refused (${why})`);
+      return denied(why);
+    };
+    // GWP-6: origin as written in the clone's own file (includes and insteadOf off), never `git remote get-url`
+    const cfg = await readCloneConfig(dir);
+    if ('error' in cfg) return refuse(cfg.error);
+    const url = cfg.origin.trim();
     if (!url) return denied(`${repo} has no origin`);
+    const origin = parseOrigin(url);
+    if ('error' in origin) return refuse(origin.error);
+    if ('local' in origin && !allowLocalRemotes())
+      return refuse('the origin is a local path: aom git serves a remote git host only');
     const creds = this.deps.shiftCredentials?.(s.msg.postAs);
-    const app = creds?.appFor?.(url) ?? null;
-    let auth = { args: [] as string[], env: {} as Record<string, string> };
-    if (creds && app) {
-      const refusal = creds.originRefusal(url);
-      if (refusal) return denied(refusal);
-      try {
-        auth = await creds.auth(url);
-      } catch (err) {
-        if (!(err instanceof AppIdentityError)) throw err;
-        const entry = postAsFor(s.msg.postAs, normalizeRemoteUrl(url));
-        return denied(
-          appIdentityWire(
-            inContext(err, {
-              ...(entry?.projectKey ? { projectKey: entry.projectKey } : {}),
-              operation: plan.operation,
-              repo: repoNameOf(normalizeRemoteUrl(url)),
-            }),
-          ),
+    const authFor = this.shiftAuth(s.msg);
+    // the runner's own ssh command for this url, asked only when a decision needs it (a core.sshCommand to compare, an ssh origin to run)
+    const hasSshKey = cfg.entries.some(([k]) => k.toLowerCase() === 'core.sshcommand');
+    const sshOf = async (): Promise<string | null> =>
+      authFor ? ((await authFor(url).catch(() => null))?.env.GIT_SSH_COMMAND ?? null) : null;
+    const runnerSsh = hasSshKey ? await sshOf() : null;
+    // the credential helper the runner wrote into a clone it made over https (the gh login), compared exactly
+    const hasCred = cfg.entries.some(([k]) => k.toLowerCase().startsWith('credential.'));
+    const helper =
+      hasCred && authFor && 'host' in origin && origin.scheme === 'https'
+        ? runnerHelperOf(
+            (await authFor(url).catch(() => null))?.args ?? [],
+            origin.port !== 443 ? `${origin.host}:${origin.port}` : origin.host,
+          )
+        : null;
+    let strict: { args: string[]; env: Record<string, string> } | null = null;
+    if ('host' in origin) {
+      const cls = await classifyOriginHost(origin.host);
+      if (typeof cls === 'object') return refuse(cls.error);
+      if (cls === 'forbidden')
+        return refuse(
+          `origin host ${origin.host} is an address the runner never reaches (link-local or reserved)`,
         );
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
+      if (t1) return refuse(t1);
+      if (cls === 'public') {
+        const rw = await rewriteTargetRefusal(cfg.entries, allowLocalRemotes());
+        if (rw) return refuse(rw);
+      } else {
+        const t2 = tier2Refusal(cfg.entries, runnerSsh, helper);
+        if (t2) return refuse(t2);
+        const repos = s.msg.devops?.registeredRepos;
+        if (!repos)
+          return refuse(
+            'this server does not send the registered repositories; update the server to use the broker for a self-hosted git server',
+          );
+        const registered = registeredMatch(origin, repos);
+        if ('error' in registered) return refuse(registered.error);
+        strict = hardenedBrokerEnv(origin, origin.scheme === 'ssh' ? await sshOf() : null);
       }
+    } else {
+      // a local origin (tests only) still must not carry a key that starts a program
+      const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
+      if (t1) return refuse(t1);
     }
+    const brokered = async (): Promise<IpcRpcResponse> => {
+      if (strict && (await liveWriter(dir)))
+        return refuse(
+          'a card session is running in this clone (live writer); try again when it has finished',
+        );
+      const app = strict ? null : (creds?.appFor?.(url) ?? null);
+      let auth = strict ?? { args: [] as string[], env: {} as Record<string, string> };
+      if (creds && app) {
+        const refusal = creds.originRefusal(url);
+        if (refusal) return denied(refusal);
+        try {
+          auth = await creds.auth(url);
+        } catch (err) {
+          if (!(err instanceof AppIdentityError)) throw err;
+          const entry = postAsFor(s.msg.postAs, normalizeRemoteUrl(url));
+          return denied(
+            appIdentityWire(
+              inContext(err, {
+                ...(entry?.projectKey ? { projectKey: entry.projectKey } : {}),
+                operation: plan.operation,
+                repo: repoNameOf(normalizeRemoteUrl(url)),
+              }),
+            ),
+          );
+        }
+      }
+      return this.devopsGitRun(s, { dir, repo, op, plan, refspecs, params, auth, app });
+    };
+    return strict ? withRepoLock(cfg.cloneRoot, brokered) : brokered();
+  }
+
+  private async devopsGitRun(
+    s: ActiveShift,
+    c: {
+      dir: string;
+      repo: string;
+      op: 'push' | 'fetch';
+      plan: { args: string[]; operation: string };
+      refspecs: string[];
+      params: Record<string, unknown>;
+      auth: { args: string[]; env: Record<string, string> };
+      app: { label: string } | null;
+    },
+  ): Promise<IpcRpcResponse> {
+    const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    const { dir, repo, op, plan, refspecs, params, auth, app } = c;
     // gate-fixes-2 B4 / Rule A: protected branches and tags go by the shas the runner checked
     let args = plan.args;
     if (op === 'push' && params.delete !== true) {
