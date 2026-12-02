@@ -278,6 +278,7 @@ import {
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
+import { ReadinessLog } from './health/readiness.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
 import { Approvals } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
@@ -540,6 +541,8 @@ export interface RunnerOptions {
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
+  /** A12.4: clones and environment checks since the connection, for `guildwise-runner ready`. */
+  readonly readiness: ReadinessLog;
   readonly outbox: Outbox;
   readonly ipc = new IpcServer();
   readonly supervisor: ShiftSupervisor;
@@ -716,6 +719,7 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    this.readiness = new ReadinessLog(this.paths.readiness);
     // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
     configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
     // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
@@ -1415,6 +1419,8 @@ export class Runner {
       this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
       this.writeStatus(true);
+      // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
+      if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
       this.scheduleStartupSweep();
       void this.roleSmokeOnce();
     });
@@ -3239,6 +3245,7 @@ export class Runner {
       codeRoots: this.freshConfig().repoRoots,
       folderOk: this.ceilingFolderOk,
     });
+    if (command === 'env.ensure') this.readinessOfEnsure(payload, d);
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
       void this.ensureToolsOnly(commandId, payload, d.depsRepos ?? []);
@@ -3281,6 +3288,17 @@ export class Runner {
     this.holdOrAnswer(commandId, { decision: d, commandId, replay: { type: 'command', body } });
   }
 
+  /** A12.4: an `env.ensure` the gate decided on goes into the readiness log (running, waiting for a yes, refused). */
+  private readinessOfEnsure(payload: Record<string, unknown>, d: GateDecision): void {
+    const p = EnvEnsurePayloadSchema.safeParse(payload);
+    if (!p.success) return;
+    const names = p.data.repos.map((x) => x.name);
+    if (d.action === 'refuse') this.readiness.ensureFailed(p.data.projectId, names, d.reason);
+    else if (d.action === 'hold' && !this.authority.autoApprove?.(d.kind))
+      this.readiness.ensureHeld(p.data.projectId, names, d.summary, d.beyond ?? []);
+    else this.readiness.ensureStart(p.data.projectId, names);
+  }
+
   /**
    * quiet-approvals [D3]: `env.ensure` under the local `toolInstall` tick. The checksum-verified downloads run at once;
    * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
@@ -3304,8 +3322,10 @@ export class Runner {
         toolsOnly: true,
         ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
       });
+      const names = p.repos.map((x) => x.name);
       if (!report.deferred?.length) {
         const { deferred: _d, ...result } = report;
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
@@ -3316,9 +3336,11 @@ export class Runner {
         (item) => deferredDeps?.[item],
       );
       if (held.action !== 'hold') {
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
       }
+      this.readiness.ensureHeld(p.projectId, names, held.summary, held.beyond ?? report.deferred);
       this.holdOrAnswer(commandId, {
         decision: {
           ...held,
@@ -3328,11 +3350,13 @@ export class Runner {
         replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
       });
     } catch (err) {
-      this.client.send('command.result', {
-        commandId,
-        ok: false,
-        error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-      });
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      this.readiness.ensureFailed(
+        p.projectId,
+        p.repos.map((x) => x.name),
+        error,
+      );
+      this.client.send('command.result', { commandId, ok: false, error });
     }
   }
 
@@ -4962,9 +4986,34 @@ export class Runner {
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
-        done(true, await this.repoCloner.run(CommandPayloadSchemas['repo.clone'].parse(payload)));
+        const p = CommandPayloadSchemas['repo.clone'].parse(payload);
+        this.readiness.cloneStart(p.remoteUrl, p.name);
+        let r: Awaited<ReturnType<RepoCloner['run']>>;
+        try {
+          r = await this.repoCloner.run(p);
+        } catch (err) {
+          this.readiness.cloneEnd(p.remoteUrl, p.name, {
+            ok: false,
+            state: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+        this.readiness.cloneEnd(p.remoteUrl, p.name, r);
+        done(true, r);
       } else if (command === 'env.ensure') {
-        done(true, await this.ensureEnv(CommandPayloadSchemas['env.ensure'].parse(payload)));
+        const p = CommandPayloadSchemas['env.ensure'].parse(payload);
+        const names = p.repos.map((x) => x.name);
+        this.readiness.ensureStart(p.projectId, names);
+        let r: Awaited<ReturnType<Runner['ensureEnv']>>;
+        try {
+          r = await this.ensureEnv(p);
+        } catch (err) {
+          this.readiness.ensureFailed(p.projectId, names, err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+        this.readiness.ensureEnd(p.projectId, names, r);
+        done(true, r);
       } else if (command === 'repo.initial_commit') {
         // A refusal is an answer (ok:true, result.ok:false): the desk item says why.
         done(true, await this.initialCommit(CommandPayloadSchemas['repo.initial_commit'].parse(payload)));
