@@ -54,6 +54,7 @@ import { gitVersion } from './git/git.ts';
 import { scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { connectionLine } from './health/connection.ts';
 import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
+import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
 import { AutomatedAppIntegration } from './integrations/automated-app.ts';
@@ -608,6 +609,55 @@ function recordedTestServices(statusFile: string): Record<string, TestServicesSe
   } catch {
     return undefined;
   }
+}
+
+/** Whether the runner of this status file is alive and connected. */
+export function runnerConnected(statusFile: string): boolean {
+  try {
+    const s = JSON.parse(readFileSync(statusFile, 'utf8')) as { pid?: number; connected?: boolean };
+    if (typeof s.pid !== 'number') return false;
+    process.kill(s.pid, 0);
+    return s.connected === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A12.4 `guildwise-runner ready`: the projects' state as the runner recorded it (the installer's last step). */
+async function ready(opts: {
+  dataDir?: string;
+  pairing?: string;
+  wait?: string;
+  quietFor?: string;
+}): Promise<void> {
+  const sel = selectPairings(opts);
+  const paths = runnerPaths(entryDir(sel.root, sel.entries[0] as PairingEntry));
+  const seconds = (v: string | undefined, d: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.min(n, 86_400) : d;
+  };
+  const code = await waitReady(
+    {
+      connected: () => runnerConnected(paths.status),
+      read: () => readReadiness(paths.readiness),
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      print: (l) => console.log(l),
+      approvalsUrl: () => {
+        try {
+          const port = readFileSync(join(policyDir(), 'window', 'port'), 'utf8').trim();
+          return /^\d{4,5}$/.test(port) ? `http://127.0.0.1:${port}/` : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+    },
+    {
+      waitMs: seconds(opts.wait, 0) * 1000,
+      settle: { ...SETTLE_DEFAULTS, quietForMs: seconds(opts.quietFor, 30) * 1000 },
+    },
+  );
+  process.exitCode = code;
 }
 
 async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<void> {
@@ -1848,6 +1898,16 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(doctor);
+  program
+    .command('ready')
+    .description(
+      'say whether the projects of this workstation are ready: clones and development environments since the runner connected (exit 0 ready, 1 missing, 4 still preparing)',
+    )
+    .option('--wait <seconds>', 'wait up to this long for the projects to settle', '0')
+    .option('--quiet-for <seconds>', 'settled once nothing new happened for this long', '30')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(ready);
   program
     .command('pdf-renderer <action>')
     .description(

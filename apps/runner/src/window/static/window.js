@@ -392,6 +392,39 @@
     );
   }
   /** A12: the trust profile. Strict: ask for everything. Standard: the routine jobs listed here run without asking. */
+  // A12.4: the repositories whose dependency installs run without asking; one click removes one (narrowing)
+  function depsReposBlock(a, note) {
+    const repos = a.dependencyInstallRepos || [];
+    if (!repos.length) return null;
+    return h(
+      'div',
+      { id: 'trust-deps-repos' },
+      h('p', { text: 'Dependency installs without asking (accepted at setup):' }),
+      h(
+        'ul',
+        null,
+        ...repos.map((r) =>
+          h(
+            'li',
+            null,
+            h('span', { text: `${r} ` }),
+            h('button', {
+              class: 'btn',
+              type: 'button',
+              text: 'Remove',
+              'aria-label': `Remove ${r}`,
+              onclick: async () => {
+                const err = await send({ action: 'trust.depsRepo.remove', repo: r });
+                if (err) note.textContent = err;
+                else refresh();
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
   function trustProfileBlock(a) {
     if (!a.trustProfile) return null;
     const standard = a.trustProfile === 'standard';
@@ -433,6 +466,7 @@
           : 'Strict: every DevOps action asks you first. Standard would let these routine jobs run without asking:',
       }),
       list,
+      standard ? depsReposBlock(a, note) : null,
       standard
         ? h('button', {
             class: 'btn',

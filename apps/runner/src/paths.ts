@@ -30,6 +30,8 @@ export interface RunnerPaths {
   shiftLogs: string;
   runnerLog: string;
   status: string;
+  /** What the runner did to prepare the projects since it connected (`guildwise-runner ready` reads it). */
+  readiness: string;
   mockState: string;
   /** Persisted `shift.start` messages of running shifts, so a restarted runner can resume them. */
   activeShifts: string;
@@ -67,6 +69,7 @@ export function runnerPaths(root: string): RunnerPaths {
     shiftLogs: join(root, 'logs', 'shifts'),
     runnerLog: join(root, 'logs', 'runner.log'),
     status: join(root, 'status.json'),
+    readiness: join(root, 'readiness.json'),
     mockState: join(root, 'mock-state'),
     activeShifts: join(root, 'active-shifts'),
     toolchains: join(root, 'toolchains.json'),

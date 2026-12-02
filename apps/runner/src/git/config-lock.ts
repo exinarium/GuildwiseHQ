@@ -1,5 +1,6 @@
 import { lstatSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { describeSweep, rootOfCommonDir, sweepSandboxLeftovers } from './sandbox-leftovers.ts';
 
 /**
  * Claude Code's sandbox protects `<gitDir>/config` and, with it, `config.lock` and `config.worktree.lock`: bubblewrap
@@ -62,6 +63,14 @@ export function holdSandboxRepo(gitDirs: readonly string[]): () => void {
       else {
         holders.delete(d);
         clearLockStub(d);
+        // the last session of the clone is gone: no mount point of the sandbox is in use any more
+        try {
+          sweepSandboxLeftovers(rootOfCommonDir(d), {
+            log: (r) => process.stderr.write(`${r.kept.length ? 'WARN' : 'INFO'} ${describeSweep(r)}\n`),
+          });
+        } catch {
+          /* best effort: the next release or the start-up sweep tries again */
+        }
       }
     }
   };

@@ -63,6 +63,7 @@ import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '..
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
@@ -725,6 +726,20 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const a = this.registry.get(key ?? MAIN_ACCOUNT);
     if (!a) throw new Error(`account_missing:${key}`);
     return a;
+  }
+
+  /** The command inside the main-clone shield when it applies (sandbox/main-clone-shield.ts); DevOps outside a box is never shielded. */
+  private shielded<C extends { bin: string; args: string[] }>(
+    cmd: C,
+    cwd: string,
+    devops: boolean,
+  ): Promise<C & { wrapped?: true }> {
+    if (devops) return Promise.resolve(cmd);
+    return shieldCommand(cmd, {
+      gitDirs: gitDirsOf(cwd),
+      mainCloneShield: this.cfg.mainCloneShield,
+      sandboxMode: this.cfg.sandbox,
+    });
   }
 
   /** The runtime configuration an account's sessions run with (see `accountClaudeConfig`). */
@@ -2345,11 +2360,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (bk) Object.assign(cmd.env, bk.env);
     const parser = new ClaudeStreamParser();
     const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // The sandbox leaves an empty read-only .git/config.lock behind on the host: removed when the clone's last shift ends.
+    // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
+    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
     const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
     return spawnSession({
-      bin: cmd.bin,
-      args: cmd.args,
+      bin: shielded.bin,
+      args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,
@@ -2515,11 +2532,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (bk) Object.assign(cmd.env, bk.env);
     const parser = new ClaudeStreamParser();
     const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // A mention that works leaves the same git lock leftovers a shift does: removed when the clone's last session ends.
-    const releaseRepo = input.work ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
+    // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
+    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
+    const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
     return spawnSession({
-      bin: cmd.bin,
-      args: cmd.args,
+      bin: shielded.bin,
+      args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,

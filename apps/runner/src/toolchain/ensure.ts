@@ -126,6 +126,11 @@ export interface EnsureDeps {
    * one, and every dependency step, is not run and is listed in `deferred` (it waits for one local yes).
    */
   toolsOnly?: boolean;
+  /**
+   * A12.4: in a `toolsOnly` run, the repositories whose dependency steps may still run (Standard plus the
+   * per-repository allowance in policy.json). Absent: none, every dependency step is deferred.
+   */
+  depsAllowed?: (remoteUrlNormalized: string) => boolean;
   /** quiet-approvals [B1]: only these tool ids (`aom toolchain ensure <tool>` in the box). */
   onlyTools?: readonly string[];
   /**
@@ -371,7 +376,11 @@ export const TOOL_FOLDER_CHANGED =
   "the Guildwise tool folder changed outside Guildwise's own installs: see the Desk (nothing was installed)";
 
 /** The report of `ensureEnvironment`, plus what a `toolsOnly` run left for a local yes. */
-export type EnsureReport = EnvironmentReport & { deferred?: string[] };
+export type EnsureReport = EnvironmentReport & {
+  deferred?: string[];
+  /** A12.4: deferred dependency items -> the repository name (only alongside `deferred`). */
+  deferredDeps?: Record<string, string>;
+};
 
 /** [D3] What a tools-only run says for a tool or step it may not run by itself. */
 export const TOOLS_ONLY_DEFERRED =
@@ -636,14 +645,26 @@ async function finishReport(
   const deferred: string[] = reports
     .filter((r) => r.status === 'needs_access' && r.detail === TOOLS_ONLY_DEFERRED)
     .map((r) => r.tool);
+  const deferredDeps: Record<string, string> = {};
   if (deps.toolsOnly) {
-    if (deps.installDependencies !== false && !deps.onlyTools)
-      for (const run of runs)
+    if (deps.installDependencies !== false && !deps.onlyTools) {
+      // A12.4: the repositories accepted at setup install here, but only when every tool is in place (a deferred tool
+      // holds the command anyway, and the replay after the yes runs everything)
+      const allowed = deferred.length === 0 ? runs.filter((r) => deps.depsAllowed?.(r.remote) === true) : [];
+      if (allowed.length)
+        reports.push(...(await installDependencies(allowed, tables, p.access, done, deps, log)));
+      for (const run of runs) {
+        if (allowed.includes(run)) continue;
         for (const d of run.detections) {
           const stack = tables.stacks.find((x) => x.id === d.id);
-          for (const step of stack?.deps?.(d, deps.platform) ?? [])
-            deferred.push(runs.length > 1 ? `${step.name} (${run.name})` : step.name);
+          for (const step of stack?.deps?.(d, deps.platform) ?? []) {
+            const item = runs.length > 1 ? `${step.name} (${run.name})` : step.name;
+            deferred.push(item);
+            deferredDeps[item] = run.name;
+          }
         }
+      }
+    }
   } else if (deps.installDependencies !== false)
     reports.push(...(await installDependencies(runs, tables, p.access, done, deps, log)));
 
@@ -689,6 +710,7 @@ async function finishReport(
     logTail,
     ...(emptyRepos.length ? { emptyRepos } : {}),
     ...(deps.toolsOnly && deferred.length ? { deferred } : {}),
+    ...(deps.toolsOnly && deferred.length && Object.keys(deferredDeps).length ? { deferredDeps } : {}),
   };
 }
 

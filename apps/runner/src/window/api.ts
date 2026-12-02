@@ -287,6 +287,9 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       trustProfile: profileOf(p),
       trustProfileContents: standardContents(),
       trustProfilePhrase: STANDARD_ACCEPT_PHRASE,
+      // A12.4: the repositories whose dependency installs run without asking (empty under Strict)
+      dependencyInstallRepos:
+        profileOf(p) === 'standard' ? Object.keys(p.dependencyInstallRepos ?? {}).sort() : [],
       devopsRequests: p.devopsRequests,
       devopsInstall: p.devopsInstall === true,
       // quiet-approvals rows 8 and 9; absent means never chosen here: they ask, and the page shows "New: fewer questions"
@@ -429,6 +432,8 @@ export const ChangeSchema = z.discriminatedUnion('action', [
       accept: z.string().max(200).optional(),
     })
     .strict(),
+  // A12.4: one click narrows; there is no add (repositories are added only by setup's typed acceptance)
+  z.object({ action: z.literal('trust.depsRepo.remove'), repo: z.string().min(1).max(500) }).strict(),
   z.object({ action: z.literal('devops.hygiene'), mode: z.enum(['run', 'ask']) }).strict(),
   z
     .object({
@@ -637,6 +642,16 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => p.trustProfile ?? null,
         );
       }
+      case 'trust.depsRepo.remove':
+        return policyChange(
+          'dependencyInstallRepos',
+          (p) =>
+            grants.dependencyInstallRepos(
+              p,
+              Object.keys(p.dependencyInstallRepos ?? {}).filter((id) => id !== c.repo),
+            ),
+          (p) => (p.dependencyInstallRepos ? Object.keys(p.dependencyInstallRepos).sort() : null),
+        );
       case 'devops.toolInstall':
         return policyChange(
           'toolInstall',
