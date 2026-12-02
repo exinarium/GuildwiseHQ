@@ -650,3 +650,68 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   expect((await cancel(api, b, 'list')).status()).toBe(200); // leave nothing open
   await runnerTookCancel(b, 2);
 });
+
+/** The open hold of a request on the workstation, or undefined. */
+const openHold = async (requestId: string) =>
+  (
+    await q<{ hold_id: string }>(
+      `SELECT hold_id FROM workstation_holds WHERE devops_request_id=$1 AND closed_at IS NULL`,
+      [requestId],
+    )
+  )[0]?.hold_id;
+
+test('a held request blocks only itself: a second request is held next to it, and cancelling or retrying one leaves the other held', async () => {
+  // (1) request A is held on the workstation and waits for a local yes
+  const a = await askDevops('delete the old temporary exports');
+  const holdA = await heldOnWorkstation(a);
+  const statusA = (await requestById(a)).status;
+  expect(['done', 'failed', 'cancelled']).not.toContain(statusA);
+
+  // (2) with A still held, an unrelated request B of the same workstation is dispatched and held too: it does not
+  // wait in the queue behind A
+  const b = await askDevops('delete the old coverage reports');
+  const holdB = await heldOnWorkstation(b);
+  expect(holdB).not.toBe(holdA);
+  expect(await openHold(a)).toBe(holdA);
+
+  // (3) cancelling B (from the approvals page) withdraws only B on the workstation; A stays held and untouched
+  const res = await cancel(api, b, 'approvals');
+  expect(res.status(), await res.text()).toBe(200);
+  await runnerTookCancel(b, 1);
+  await waitFor(
+    'the runner withdrew the held item of B',
+    async () => runnerLog(),
+    (log) => log.includes(`held devops.task ${holdB} withdrawn: `),
+    15_000,
+  );
+  expect(await requestById(b)).toMatchObject({
+    status: 'cancelled',
+    cancel_source: 'approvals',
+    shift_id: null,
+  });
+  expect(runnerLog()).not.toContain(`held devops.task ${holdA} withdrawn`);
+  expect(await openHold(a)).toBe(holdA);
+  const ra = await requestById(a);
+  expect(ra.status).toBe(statusA);
+  expect(ra.cancelled_at).toBeNull();
+  expect(
+    await q(`SELECT 1 FROM events WHERE type='DevOpsRequestCancelled' AND payload->>'requestId'=$1`, [a]),
+  ).toHaveLength(0);
+  expect((await actionsOf(api, a)).cancel).toBe(true);
+
+  // (4) retrying B while A is still held: B attempt 2 is held again on its own (not queued behind A)
+  expect((await retry(api, b, 'approvals')).status()).toBe(200);
+  await waitFor(
+    `request ${b.slice(0, 8)} attempt 2 is held next to A`,
+    async () => ({ r: await requestById(b), hold: await openHold(b) }),
+    ({ r, hold }) => r.attempt === 2 && !!hold && hold !== holdB,
+    60_000,
+  );
+  expect(await openHold(a)).toBe(holdA);
+
+  // leave nothing open
+  expect((await cancel(api, a, 'card')).status()).toBe(200);
+  expect((await cancel(api, b, 'card')).status()).toBe(200);
+  await runnerTookCancel(a, 1);
+  await runnerTookCancel(b, 2);
+});
