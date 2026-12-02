@@ -5,6 +5,7 @@ import { assertNotAgentSession, checkSeal, readPolicyKey, seal } from '../policy
 import { writeFileAtomic } from '../policy/store.ts';
 import { LABEL } from './docker-proxy.ts';
 import { type BridgePort, bridgeContainer } from './port-bridge.ts';
+import { HOST_PORT_LABEL, isPostgresImage, POSTGRES_SHM_BYTES } from './postgres-shm.ts';
 import { type RecipeApproval, recipeBinding, recipeEgress } from './recipe-approval.ts';
 
 /**
@@ -146,16 +147,25 @@ export function planTestServices(o: {
   }));
   return {
     network: { Name: net, Internal: !egress, Labels: labels },
-    services: o.recipe.services.map((s) => ({
-      name: `${prefix}-${s.name}`,
-      body: {
-        Image: s.image,
-        ...(s.cmd ? { Cmd: s.cmd } : {}),
-        Env: Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`),
-        Labels: labels,
-        HostConfig: { NetworkMode: net, CapDrop: ['ALL'], ReadonlyRootfs: false },
-      },
-    })),
+    services: o.recipe.services.map((s) => {
+      // Postgres needs more than Docker's default 64 MB /dev/shm; the label lets the doctor find it behind the bridge.
+      const pg = isPostgresImage(s.image);
+      return {
+        name: `${prefix}-${s.name}`,
+        body: {
+          Image: s.image,
+          ...(s.cmd ? { Cmd: s.cmd } : {}),
+          Env: Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`),
+          Labels: pg ? { ...labels, [HOST_PORT_LABEL]: String(s.hostPort) } : labels,
+          HostConfig: {
+            NetworkMode: net,
+            CapDrop: ['ALL'],
+            ReadonlyRootfs: false,
+            ...(pg ? { ShmSize: POSTGRES_SHM_BYTES } : {}),
+          },
+        },
+      };
+    }),
     bridge: {
       name: `${prefix}-bridge`,
       body: bridgeContainer({

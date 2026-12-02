@@ -101,6 +101,9 @@ describe('reporter contract', () => {
       signals: [],
       highRiskMerges: [],
       highRiskMergesMore: 0,
+      highRiskApprovalOff: [],
+      highRiskWithoutApproval: [],
+      highRiskWithoutApprovalMore: 0,
       backingOff: [],
       devopsOpen: [],
       resolvedByBa: [],
@@ -156,6 +159,70 @@ describe('reporter contract', () => {
     expect(text).toContain('Tokio 2.0 (article, tokio.rs)');
     expect(text).toContain('and 1 more on the desk');
     expect(text).toContain('Interest AI weekly cannot run (3 tries): no curator online');
+    expect(text).not.toContain('owner approval for high-risk cards is off');
+    expect(text).not.toContain('High-risk changes merged without owner approval');
+    const waived = renderFloorReportFallback({
+      ...d,
+      highRiskApprovalOff: [
+        { projectKey: 'TOY', projectName: 'Toy', byName: 'Pat', at: '2026-11-09T10:00:00.000Z' },
+      ],
+      highRiskWithoutApproval: [
+        {
+          ref: 'TOY-7',
+          title: 'Login rework',
+          projectKey: 'TOY',
+          categories: ['authentication, permissions or secrets'],
+          landed: 'abc1234def',
+          at: '2026-11-10T05:00:00.000Z',
+        },
+      ],
+      highRiskWithoutApprovalMore: 1,
+    });
+    expect(waived).toContain(
+      'Warning: owner approval for high-risk cards is off in TOY (turned off by Pat on 2026-11-09).',
+    );
+    expect(waived).toContain(
+      '## High-risk changes merged without owner approval\n- TOY-7 Login rework (TOY): authentication, permissions or secrets; landed as abc1234def at 2026-11-10T05:00:00.000Z\n- and 1 more',
+    );
+  });
+
+  it('a high-risk merge without owner approval makes a report; the warning alone does not', () => {
+    const base = {
+      generatedAt: '2026-11-10T06:00:00.000Z',
+      localDate: '2026-11-10',
+      since: null,
+      phases: [],
+      signals: [],
+      backingOff: [],
+      devopsOpen: [],
+      resolvedByBa: [],
+      failures: [],
+      spend: { currency: 'USD', sinceMicros: 0, monthMicros: 0, overheadMonthMicros: 0, projects: [] },
+    };
+    // a digest stored before the fields existed still parses
+    const old = FloorDigestSchema.parse(base);
+    expect(old.highRiskApprovalOff).toEqual([]);
+    expect(old.highRiskWithoutApproval).toEqual([]);
+    expect(old.highRiskWithoutApprovalMore).toBe(0);
+    const warningOnly = FloorDigestSchema.parse({
+      ...base,
+      highRiskApprovalOff: [{ projectKey: 'TOY', projectName: 'Toy', byName: 'Pat', at: null }],
+    });
+    expect(floorDigestIsEmpty(warningOnly)).toBe(true);
+    const merged = FloorDigestSchema.parse({
+      ...base,
+      highRiskWithoutApproval: [
+        {
+          ref: 'TOY-7',
+          title: 'x',
+          projectKey: 'TOY',
+          categories: [],
+          landed: null,
+          at: '2026-11-10T05:00:00.000Z',
+        },
+      ],
+    });
+    expect(floorDigestIsEmpty(merged)).toBe(false);
   });
 });
 
