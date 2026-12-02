@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -295,6 +296,7 @@ import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
+import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -418,6 +420,15 @@ export interface SupervisorDeps {
    * request's project, under the local `toolInstall` tick (answered by the runner).
    */
   toolchainEnsure?: (msg: ShiftStartMsg, tool: string) => Promise<IpcRpcResponse>;
+  /**
+   * `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. `outDirs` are the
+   * folders `--out` may write below. Absent: the verb is not available.
+   */
+  fetchPinned?: (
+    msg: ShiftStartMsg,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ) => Promise<FetchBody>;
   /** quiet-approvals R4-B2: the Docker gatekeeper's settings for an outer-box shift with Docker allowed (null: no Docker). */
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
@@ -2857,6 +2868,52 @@ export class ShiftSupervisor {
       : ({ ok: false, error: boxRefusal('toolchain ensure') } as IpcRpcResponse);
   }
 
+  /**
+   * `aom fetch-pinned` of a builder or DevOps shift (in the box too). The result always carries `ok:true` and the body, so the
+   * CLI can return the body's exit code. Every call is logged on the card and in `logs/fetch-pinned.jsonl`.
+   */
+  private async fetchPinnedRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const { msg } = s;
+    if (!mayFetchPinned(msg))
+      return { ok: false, error: '`aom fetch-pinned` is for builder and DevOps shifts' } as IpcRpcResponse;
+    if (!this.deps.fetchPinned)
+      return { ok: false, error: '`aom fetch-pinned` is not available on this runner' } as IpcRpcResponse;
+    const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
+    const body = await this.deps.fetchPinned(msg, params, { outDirs });
+    const url = body.file.url;
+    const key = body.ok ? body.verification.key : body.key;
+    const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : 'no key';
+    const note = fetchNote(body);
+    try {
+      appendFileSync(
+        join(this.deps.paths.logs, 'fetch-pinned.jsonl'),
+        `${JSON.stringify({
+          ts: new Date().toISOString(),
+          shiftId: msg.shiftId,
+          card: msg.kind === 'devops' ? undefined : msg.brief?.card?.ref,
+          url,
+          signature: body.ok ? (body.verification.signatureUrl ?? body.verification.checksumUrl) : undefined,
+          key: key ? keyText : undefined,
+          status: body.status,
+          sha256: body.ok ? body.file.sha256 : undefined,
+          size: body.ok ? body.file.size : undefined,
+        })}\n`,
+        { mode: 0o600 },
+      );
+    } catch (err) {
+      this.log.warn(
+        `could not write logs/fetch-pinned.jsonl: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      if (msg.kind === 'devops') await this.deps.rpc(msg.shiftId, 'card.comment', { note });
+      else await this.submit(s, { kind: 'comment', note });
+    } catch (err) {
+      this.log.warn(`could not post the fetch note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return { ok: true, result: body } as IpcRpcResponse;
+  }
+
   private handlerFor(s: ActiveShift): ShiftIpcHandler {
     return {
       report: async (req: IpcReportRequest) => this.submit(s, req.report),
@@ -2884,6 +2941,7 @@ export class ShiftSupervisor {
             ok: false,
             error: `\`${req.method}\` is only for a DevOps shift inside the box`,
           } as IpcRpcResponse;
+        if (req.method === 'fetch.pinned') return this.fetchPinnedRpc(s, req.params);
         if (req.method === 'skill.show' || req.method === 'skill.list')
           return skillRpc(
             this.deps.capabilities,

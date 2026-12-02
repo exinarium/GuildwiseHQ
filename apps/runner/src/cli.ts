@@ -118,6 +118,7 @@ import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
 import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } from './toolchain/extras.ts';
+import { PgpTool } from './toolchain/pgp-verify.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
 import { detectLayout, ensureGuildwiseAlias } from './update/layout.ts';
@@ -723,6 +724,14 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     d && d.exitCode === 0 ? true : 'warn',
     'docker',
     d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
+  );
+  // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
+  line(
+    PgpTool.discover() ? true : 'warn',
+    'pinned fetch',
+    PgpTool.discover()
+      ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
+      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
   );
   // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
   for (const l of await ytDlpDoctorLines()) line(l.ok, l.name, l.detail);
