@@ -4,6 +4,7 @@ import {
   type CreateDevOpsRequest,
   DEFAULT_AVATAR_STYLE,
   DESK_SUBKIND,
+  DEVOPS_REQUEST_OPEN,
   DEVOPS_OUTCOME_APPROVAL,
   DEVOPS_OUTCOME_DONE,
   DEVOPS_ROLE_KEY,
@@ -457,7 +458,9 @@ export async function createDevOpsRequest(
   });
 }
 
-const REQUEST_SQL = `SELECT r.*, w.name AS workstation_name, a.name AS agent_name, c.ref AS card_ref
+const REQUEST_SQL = `SELECT r.*, w.name AS workstation_name, a.name AS agent_name, c.ref AS card_ref,
+   a.status AS agent_status, w.status AS workstation_status,
+   (SELECT e.id FROM run_environments e WHERE e.devops_request_id = r.id LIMIT 1) AS env_id
    FROM devops_requests r JOIN workstations w ON w.id = r.workstation_id
    JOIN agents a ON a.id = r.devops_agent_id LEFT JOIN cards c ON c.id = r.card_id`;
 
@@ -465,13 +468,33 @@ const REQUEST_SQL = `SELECT r.*, w.name AS workstation_name, a.name AS agent_nam
 const VISIBLE_SQL = `(w.user_id = $1 OR EXISTS (SELECT 1 FROM org_members om WHERE om.user_id = $1 AND om.org_id = r.org_id
    AND om.status = 'active' AND om.role IN ('owner','admin')))`;
 
-function toRequestDto(r: Row): DevOpsRequestDto {
+/** Why a failed or cancelled request cannot be retried from here (null: it can). */
+export function retryBlockedReason(r: Row): string | null {
+  if (r.origin === 'conflict')
+    return 'The card starts its own attempts at a merge conflict; use the card page.';
+  if (r.hygiene) return 'Hygiene runs are scheduled; use "Run hygiene now" on the workstation.';
+  if (r.env_id) return 'Use "Try again" on the run environment.';
+  if (r.agent_status && r.agent_status !== 'active')
+    return 'The DevOps engineer of this request is retired; ask again from the workstation page.';
+  if (r.workstation_status && r.workstation_status !== 'active')
+    return 'This workstation is not active; ask again from the workstation page.';
+  return null;
+}
+
+/** Whether the runner of the workstation reports this request as held for a local yes right now. */
+function isHeld(ctx: Ctx, r: Row): boolean {
+  const items = ctx.services.runners.get(r.workstation_id)?.heldItems ?? [];
+  return items.some((h) => h.requestId === r.id || (r.shift_id && h.shiftId === r.shift_id));
+}
+
+// The viewer is always someone who may act: VISIBLE_SQL is the same set as the rights to cancel and retry.
+function toRequestDto(r: Row, held = false): DevOpsRequestDto {
   const ap = r.approval as {
     deskItemId: string;
     action: string;
     reason: string;
     commands: string[];
-    resolution: 'approved' | 'rejected' | null;
+    resolution: 'approved' | 'rejected' | 'cancelled' | null;
     managerApproved?: boolean;
     workstationUserAgreed?: boolean;
   } | null;
@@ -501,6 +524,22 @@ function toRequestDto(r: Row): DevOpsRequestDto {
     resultSummary: r.result_summary,
     createdAt: iso(r.created_at) as string,
     updatedAt: iso(r.updated_at) as string,
+    attempt: r.attempt ?? 1,
+    cancelled:
+      r.status === 'cancelled' && r.cancelled_at
+        ? {
+            byName: r.cancelled_by_name ?? 'someone',
+            at: iso(r.cancelled_at) as string,
+            source: r.cancel_source ?? 'workstation',
+            reason: r.cancel_reason ?? null,
+          }
+        : null,
+    held,
+    actions: {
+      cancel: (DEVOPS_REQUEST_OPEN as readonly string[]).includes(r.status),
+      retry: (r.status === 'failed' || r.status === 'cancelled') && retryBlockedReason(r) === null,
+      retryBlocked: r.status === 'failed' || r.status === 'cancelled' ? retryBlockedReason(r) : null,
+    },
   };
 }
 
@@ -508,15 +547,17 @@ function toRequestDto(r: Row): DevOpsRequestDto {
 export async function listDevOpsRequests(
   ctx: Ctx,
   userId: string,
-  filter: { workstationId?: string; status?: string } = {},
+  filter: { workstationId?: string; status?: string; cardId?: string } = {},
 ): Promise<DevOpsRequestDto[]> {
   const r = await rows(
     ctx.pool,
     `${REQUEST_SQL} WHERE ${VISIBLE_SQL} AND ($2::uuid IS NULL OR r.workstation_id = $2) AND ($3::text IS NULL OR r.status = $3)
+      AND ($4::uuid IS NULL OR r.card_id = $4
+           OR EXISTS (SELECT 1 FROM cards pc WHERE pc.id = $4 AND pc.parked_request_id = r.id))
       ORDER BY r.created_at DESC, r.id DESC LIMIT 200`,
-    [userId, filter.workstationId ?? null, filter.status ?? null],
+    [userId, filter.workstationId ?? null, filter.status ?? null, filter.cardId ?? null],
   );
-  return r.map(toRequestDto);
+  return r.map((x) => toRequestDto(x, isHeld(ctx, x)));
 }
 
 export async function getDevOpsRequest(ctx: Ctx, userId: string, id: string): Promise<DevOpsRequestDetail> {
@@ -538,7 +579,7 @@ export async function getDevOpsRequest(ctx: Ctx, userId: string, id: string): Pr
     [id],
   );
   return {
-    request: toRequestDto(r),
+    request: toRequestDto(r, isHeld(ctx, r)),
     messages: messages.map((m) => ({
       id: m.id,
       authorKind: m.author_kind,
@@ -718,7 +759,7 @@ export function blockedText(
         ask.command,
         `Docker is off for ${workstationName}. Turn it on to let this request use Docker through the runner's gatekeeper.`,
         'Turn on Docker turns "Docker" on for this workstation; the request then continues by itself. A single command cannot be allowed: Docker access is the whole gatekeeper, not one command.',
-        'If you do not want this, reject the request here.',
+        'If you do not want this, press Cancel (or Reject) here.',
       ].join('\n\n'),
     };
   // runner-authority-fixes T10: the guard refused this exact command; the owner allows it once or always
@@ -747,7 +788,7 @@ export function blockedText(
                 : 'It cannot be allowed always: the folder is, or holds, something sensitive (the home folder, credentials or settings).',
             ]),
         'Your yes never opens the card folders, the approval settings, secrets or protected branches.',
-        'If you do not want this, reject the request here.',
+        'If you do not want this, press Cancel (or Reject) here.',
       ].join('\n\n'),
     };
   }
@@ -761,7 +802,7 @@ export function blockedText(
             'Or on the computer itself: paste the command shown with this item, or use Approvals on this computer.',
           ]
         : []),
-      'If you do not want this, reject the request here.',
+      'If you do not want this, press Cancel (or Reject) here.',
     ].join('\n\n'),
   };
 }
@@ -1163,6 +1204,7 @@ export async function applyDevopsReport(
           workstationId: ws.id,
           workstationName: String(wsRow?.name ?? ''),
           requestId: req.id,
+          devopsRequestId: req.id,
           ...(exact ? { exactCommand: exact } : {}),
           allowOnce: onceOffered,
           allowAlways: alwaysOffered,
@@ -1222,6 +1264,7 @@ export async function applyDevopsReport(
       cardId: req.card_id,
       routeToUserId: ws.userId,
       context: { requestId: req.id, workstationId: ws.id, commands: data.data.commands },
+      data: { devopsRequestId: req.id },
     });
     await ctx.store.append(
       [
@@ -1275,7 +1318,7 @@ export function devopsShiftEndEvents(
   // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
   const requeue = !refusedLocally && (outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
   const text = refusedLocally
-    ? `Refused on the workstation: ${finalText || 'the person at the computer said no'}. The request is closed; ask again if it is still needed.`
+    ? `Refused on the workstation: ${finalText || 'the person at the computer said no'}. The request is closed; press Retry on the request if it is still needed.`
     : requeue
       ? `The DevOps shift did not complete (${outcome}); the request is back in the queue.`
       : `The DevOps shift ended without a report (${outcome}).${finalText ? `\n\n${finalText}` : ''}`;

@@ -184,6 +184,7 @@ import {
 } from './commands-queue.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
+import { enqueueRunnerCommand } from './commands-queue.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
@@ -233,6 +234,9 @@ type Payload<T extends ServerToRunner['type']> = Omit<
   Extract<ServerToRunner, { type: T }>,
   'v' | 'id' | 'type' | 'ts'
 >;
+
+/** Held requests already told to drop on a connection (see `resendCancelled`). */
+const cancelResent = new WeakMap<RunnerConn, Set<string>>();
 
 export class RunnerHandlers {
   constructor(private readonly ctx: Ctx) {}
@@ -1679,11 +1683,17 @@ export class RunnerHandlers {
           summary: h.summary.slice(0, 160),
           command: h.command as string,
           shiftId: h.shiftId,
+          requestId: h.requestId,
         })),
     ];
     const withCards = [];
     for (const e of entries) {
       let cardIds: string[] = [];
+      let devopsRequestId: string | undefined = (e as { requestId?: string }).requestId;
+      if (e.shiftId && !devopsRequestId) {
+        const req = await one(this.ctx.pool, 'SELECT id FROM devops_requests WHERE shift_id=$1', [e.shiftId]);
+        if (req) devopsRequestId = String(req.id);
+      }
       if (e.shiftId) {
         const shift = await one(this.ctx.pool, 'SELECT card_id, desk_item_id FROM shifts WHERE id=$1', [
           e.shiftId,
@@ -1691,7 +1701,14 @@ export class RunnerHandlers {
         const card = shift ? (await cardOfShift(this.ctx, shift)).card_id : null;
         if (card) cardIds = [String(card)];
       }
-      withCards.push({ key: e.key, kind: e.kind, summary: e.summary, command: e.command, cardIds });
+      withCards.push({
+        key: e.key,
+        kind: e.kind,
+        summary: e.summary,
+        command: e.command,
+        cardIds,
+        ...(devopsRequestId ? { devopsRequestId } : {}),
+      });
     }
     await syncLocalStepNotices(
       this.ctx,
@@ -1699,6 +1716,35 @@ export class RunnerHandlers {
       withCards,
       localStepText,
     );
+    await this.resendCancelled(conn);
+  }
+
+  /**
+   * A held item whose request was cancelled on the server (the runner was offline, or restarted with an old held file):
+   * tell it again to drop it, once per connection and request, so no "still waits for your yes" line ever comes back.
+   */
+  private async resendCancelled(conn: RunnerConn): Promise<void> {
+    const ids = (conn.heldItems ?? []).map((h) => h.requestId).filter((x): x is string => !!x);
+    if (ids.length === 0) return;
+    let sent = cancelResent.get(conn);
+    if (!sent) cancelResent.set(conn, (sent = new Set()));
+    const todo = ids.filter((id) => !sent?.has(id));
+    if (todo.length === 0) return;
+    const cancelled = await rows(
+      this.ctx.pool,
+      `SELECT id, attempt, cancelled_by_name FROM devops_requests
+        WHERE id = ANY($1::uuid[]) AND workstation_id=$2 AND status='cancelled'`,
+      [todo, conn.workstationId],
+    );
+    for (const r of cancelled) {
+      sent.add(r.id as string);
+      await enqueueRunnerCommand(this.ctx.pool, conn.workstationId, 'devops.cancel', {
+        requestId: r.id,
+        attempt: r.attempt ?? 1,
+        by: r.cancelled_by_name ?? 'someone',
+      });
+    }
+    if (cancelled.length > 0) deliver(this.ctx, [conn.workstationId]);
   }
 
   /** `aom devops "<text>"` from a running shift: a request for this workstation's DevOps engineer (non-terminal). */

@@ -168,6 +168,43 @@ export const devopsProjectors: Record<string, Projector> = {
       [p.requestId, p.status, p.summary, e.createdAt],
     );
   },
+  DevOpsRequestCancelled: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestCancelled'>).payload;
+    const summary =
+      p.reason === 'no_longer_needed' ? 'Closed: no longer needed' : `Cancelled by ${p.by.name}`;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3,
+              cancelled_by_kind=$4, cancelled_by_id=$5, cancelled_by_name=$6, cancel_source=$7, cancel_reason=$8,
+              approval = CASE WHEN approval IS NULL THEN NULL
+                              ELSE approval || jsonb_build_object('resolution', 'cancelled') END
+        WHERE id=$1`,
+      [
+        p.requestId,
+        summary,
+        e.createdAt,
+        p.by.kind,
+        p.by.userId ?? null,
+        p.by.name,
+        p.source,
+        p.reason ?? null,
+      ],
+    );
+  },
+  // The same request, a new attempt. The earlier approval is cleared: a retry never carries a yes.
+  DevOpsRequestRetried: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestRetried'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
+              cancel_source=NULL, cancel_reason=NULL
+        WHERE id=$1`,
+      [p.requestId, p.attempt, e.createdAt],
+    );
+  },
   DevOpsAccessChanged: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsAccessChanged'>).payload;
     await exec(tx, 'UPDATE workstations SET devops_access=$2::jsonb WHERE id=$1', [

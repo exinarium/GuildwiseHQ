@@ -28,7 +28,7 @@ export async function testGapResultPass(ctx: Ctx): Promise<number> {
     ctx.pool,
     `SELECT g.card_id, g.request_id, r.status, r.result_summary, c.org_id, c.project_id, c.ref
        FROM card_test_gaps g JOIN devops_requests r ON r.id = g.request_id JOIN cards c ON c.id = g.card_id
-      WHERE g.result_at IS NULL AND r.status IN ('done','failed')`,
+      WHERE g.result_at IS NULL AND r.status IN ('done','failed','cancelled')`,
   );
   let posted = 0;
   for (const g of done) {
@@ -76,7 +76,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
             EXISTS (SELECT 1 FROM workflow_stages ms WHERE ms.workflow_version_id = c.workflow_version_id
                       AND ms.stage_id = 'merge_review') AS has_merge_review FROM cards c
        JOIN devops_requests r ON r.id = c.parked_request_id
-      WHERE c.status='waiting' AND r.status IN ('done','failed')`,
+      WHERE c.status='waiting' AND r.status IN ('done','failed','cancelled')`,
   );
   for (const c of parked) {
     await withAppendTx(ctx.pool, async (tx) => {

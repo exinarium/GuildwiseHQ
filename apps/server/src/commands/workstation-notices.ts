@@ -307,6 +307,8 @@ export interface LocalStepNoticeInput {
   summary: string;
   command: string;
   cardIds: string[];
+  /** The DevOps request a held shift start belongs to (so cancelling the request closes the notice). */
+  devopsRequestId?: string;
 }
 
 /** One plain sentence and the command, for a step that waits on the workstation (no mail: Overnight decision 11). */
@@ -367,6 +369,7 @@ export async function syncLocalStepNotices(
         command: s.command,
         stepKind: s.kind,
         workstationName: w.name,
+        ...(s.devopsRequestId ? { devopsRequestId: s.devopsRequestId } : {}),
         ...(heldDenyCommand(s.key, s.command) ? { denyCommand: heldDenyCommand(s.key, s.command) } : {}),
       },
     }));

@@ -58,6 +58,8 @@ export const HeldItemSchema = z.object({
   command: LocalCommandField,
   /** The shift this item belongs to, so the card that waits can show the command. */
   shiftId: z.uuid().optional().catch(undefined),
+  /** The DevOps request of a held DevOps shift start (so the web app can offer Cancel). */
+  requestId: z.uuid().optional().catch(undefined),
 });
 export type HeldItem = z.infer<typeof HeldItemSchema>;
 

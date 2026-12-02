@@ -1470,6 +1470,7 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.list_merged_prs',
   'pr_review.run',
   'pr_review.cancel',
+  'devops.cancel',
   'pr_review.post',
   'pr_review.notice',
   'release.ship',
@@ -1603,6 +1604,13 @@ export const CommandPayloadSchemas = {
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
+  /** A DevOps request was cancelled (web app or terminal deny): drop its hold, stop its shift, refuse later starts of that attempt. */
+  'devops.cancel': z.object({
+    requestId: z.uuid(),
+    attempt: z.number().int().min(1),
+    by: z.string().max(200),
+    shiftId: z.uuid().optional(),
+  }),
   'pr_review.post': PrReviewPostPayloadSchema,
   'pr_review.notice': PrReviewNoticePayloadSchema,
   'release.ship': ReleaseShipPayloadSchema,
@@ -1943,6 +1951,10 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
    * 24 hours. The server ends the request instead of re-queueing it (a re-queue held it again every minute).
    */
   refusedLocally: z.boolean().optional(),
+  /** With `refusedLocally`: the person denied it (not the 24 h expiry), so the request is cancelled, not failed. */
+  cancelled: z.boolean().optional(),
+  /** The DevOps request of the denied held shift (lets the server cancel it even when the shift was already ended). */
+  requestId: z.uuid().optional(),
   /** Set with `reason: 'usage_limited'`: when the usage limit resets (ISO); `detail` is that time as the workstation reads it. */
   limitedUntil: z.iso.datetime().optional(),
   /** With reason usage_limited | auth_expired | runtime_unavailable (account_missing): the account concerned. */

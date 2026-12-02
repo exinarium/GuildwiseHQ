@@ -500,7 +500,7 @@ async function devopsStatus(ctx: Ctx, orgId: string, requestId: string): Promise
   return {
     requestId: r.id,
     status: r.status,
-    done: r.status === 'done' || r.status === 'failed',
+    done: r.status === 'done' || r.status === 'failed' || r.status === 'cancelled',
     summary: r.result_summary ?? null,
     progress: lines
       .reverse()
