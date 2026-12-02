@@ -282,6 +282,7 @@ import {
   TEST_SERVICE_ROLES,
   type TestServiceDecision,
   type TestServicesSeen,
+  testerBrowserNote,
   testerScratchNote,
   testerShiftEnv,
   testServiceDomains,
@@ -299,6 +300,7 @@ import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
+import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -2072,11 +2074,26 @@ export class ShiftSupervisor {
       else if (d.answering === false) this.addProgress(s, 'status', notAnsweringLine(d));
     this.recordTestServices(msg, testDecisions);
     // The tester's per-shift E2E scratch: under its own TMPDIR, so inside the write allow-list and swept at shift end.
-    const testerEnv = testerShiftEnv({ isTester, autoBridged, tmp: sandbox.tmp, binDir: paths.bin });
+    // The shared Playwright browser cache, only when the sandbox can read it (inside a tool folder the shift may read)
+    const cache = playwrightBrowsersPath();
+    const browsersPath =
+      isTester &&
+      existsSync(cache) &&
+      (tc?.readDirs ?? []).some((d) => cache === join(d, PLAYWRIGHT_BROWSERS_DIR))
+        ? cache
+        : undefined;
+    const testerEnv = testerShiftEnv({
+      isTester,
+      autoBridged,
+      tmp: sandbox.tmp,
+      binDir: paths.bin,
+      ...(browsersPath ? { browsersPath } : {}),
+    });
     if (testerEnv.AOM_E2E_DIR && testerEnv.AOM_AGENT_TMP_ROOT && testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR) {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
       texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
+      if (browsersPath) texts.instructions += `\n${testerBrowserNote(browsersPath)}\n`;
     }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.

@@ -288,6 +288,7 @@ import {
   type GateDecision,
   gateCommand,
   gateDevopsShift,
+  heldEnvEnsure,
   localEnvEnsure,
   narrowAccess,
   plainText,
@@ -301,6 +302,7 @@ import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { toolDownloadsAllowed } from './policy/trust-profile.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -360,6 +362,7 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
+import { playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -1068,6 +1071,11 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      browsersPath: () => {
+        const root = opts.toolchainsRoot ?? toolchainsRoot();
+        const p = playwrightBrowsersPath(root);
+        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+      },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
       submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
@@ -2785,7 +2793,7 @@ export class Runner {
           createHash('sha256').update(remote).digest('hex').slice(0, 16),
         );
         mkdirSync(depsHome, { recursive: true, mode: 0o700 });
-        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome, tcRoot));
       };
     }
     const accHome = accountHome();
@@ -3201,7 +3209,11 @@ export class Runner {
         this.learnRepo(r.repoId, r.remoteUrlNormalized);
     this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
     const policy = this.authority.policy();
-    const d = gateCommand(policy, command, payload, { remoteOf: (id) => this.remoteOfRepo(id) });
+    const d = gateCommand(policy, command, payload, {
+      remoteOf: (id) => this.remoteOfRepo(id),
+      codeRoots: this.freshConfig().repoRoots,
+      folderOk: this.ceilingFolderOk,
+    });
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
       void this.ensureToolsOnly(commandId, payload);
@@ -3264,7 +3276,7 @@ export class Runner {
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = gateCommand({ ...this.authority.policy(), toolInstall: false }, 'env.ensure', payload);
+      const held = heldEnvEnsure(this.authority.policy(), payload, report.deferred);
       if (held.action !== 'hold') {
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
@@ -3913,7 +3925,7 @@ export class Runner {
     tool: string,
   ): Promise<IpcRpcResponse> {
     const policy = this.authority.policy();
-    if (policy.toolInstall !== true || setupPending(policy))
+    if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
         error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,

@@ -225,6 +225,8 @@ export function testerShiftEnv(o: {
   autoBridged: boolean;
   tmp: string;
   binDir: string;
+  /** The shared Playwright browser cache (`toolchain/playwright.ts`), when it exists and the sandbox can read it. */
+  browsersPath?: string;
 }): Record<string, string> {
   if (!o.isTester) return {};
   const e2e = testerE2eDir(o.tmp);
@@ -235,7 +237,17 @@ export function testerShiftEnv(o: {
     AOM_E2E_DIR: e2e,
     AOM_AGENT_TMP_ROOT: join(e2e, 'agent-tmp'),
     PLAYWRIGHT_HTML_OUTPUT_DIR: join(e2e, 'playwright-report'),
+    ...(o.browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: o.browsersPath } : {}),
   };
+}
+
+/** What a tester is told about the browser: where it comes from and what a launch failure on libraries means. */
+export function testerBrowserNote(browsersPath: string): string {
+  return [
+    '## Playwright browser',
+    `Chromium comes from the shared browser cache in \`$PLAYWRIGHT_BROWSERS_PATH\` (${browsersPath}), installed by the Development environment check. Do not run \`playwright install\` and do not change the variable.`,
+    'If the browser cannot start because system libraries are missing, the machine owner has the exact install command on the Development environment page: record the browser E2E as not run, say why, and do not ask DevOps.',
+  ].join('\n');
 }
 
 /** The line for a declared, opened service that did not answer the runner's own connect at shift start. */

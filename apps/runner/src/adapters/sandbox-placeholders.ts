@@ -228,13 +228,15 @@ export async function placeholderPathsBetween(
   a: string,
   b: string,
   paths: Iterable<string>,
+  /** git in the repository the commits are read from (default: `cwd`; the private merge repository for the review diff) */
+  run: (args: string[]) => Promise<{ stdout: string }> = (args) => git(cwd, args),
 ): Promise<Set<string>> {
   const out = new Set<string>();
   const candidates = [...paths].filter(isSandboxStubName);
   if (candidates.length === 0) return out;
   const blobs = async (rev: string): Promise<Map<string, string>> => {
     const m = new Map<string, string>();
-    const r = await git(cwd, ['ls-tree', '-z', rev, '--', ...candidates]);
+    const r = await run(['ls-tree', '-z', rev, '--', ...candidates]);
     for (const e of r.stdout.split('\0')) {
       const x = /^\d+ (\w+) ([0-9a-f]{40,64})\t(.+)$/.exec(e);
       if (x) m.set(x[3] as string, x[1] === 'blob' ? (x[2] as string) : `tree:${x[2]}`);
