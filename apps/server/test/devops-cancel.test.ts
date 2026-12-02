@@ -21,9 +21,10 @@ const post = <T = any>(url: string, body: unknown = {}, status = 200) =>
   ok<T>(w.t.req('POST', url, { cookie: w.owner.cookie, body }), status);
 const request = (summary: string) =>
   post('/api/devops/requests', { workstationId: w.workstationId, summary }, 201);
-const row = async (id: string) => (await q('SELECT * FROM devops_requests WHERE id=$1', [id]))[0];
+const row = async (id: string): Promise<any> =>
+  (await q('SELECT * FROM devops_requests WHERE id=$1', [id]))[0];
 
-async function nextDevopsShift(from: number) {
+async function nextDevopsShift(from: number): Promise<any> {
   await dispatcher().run();
   return r.waitFor('shift.start', (f) => f.kind === 'devops', 5000, from);
 }
@@ -100,7 +101,7 @@ describe('cancel a DevOps request', () => {
     const res = await post(`/api/devops/requests/${id}/cancel`, { source: 'desk' });
     expect(res.request.status).toBe('cancelled');
     await r.waitFor('shift.stop', (f) => f.shiftId === start.shiftId, 5000, from);
-    const shift = (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0];
+    const shift: any = (await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0];
     expect(shift.status).toBe('ended');
     await dispatcher().run();
     expect((await row(id)).status).toBe('cancelled');
@@ -147,8 +148,10 @@ describe('the terminal deny', () => {
     });
     await until(async () => (await row(id)).status === 'cancelled', 3000, 'cancelled');
     const rec = await row(id);
-    expect(rec.cancel_source).toBe('workstation');
-    expect(rec.cancelled_by_name).toBeTruthy();
-    expect((await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0].status).toBe('ended');
+    expect(rec?.cancel_source).toBe('workstation');
+    expect(rec?.cancelled_by_name).toBeTruthy();
+    expect(((await q('SELECT status FROM shifts WHERE id=$1', [start.shiftId]))[0] as any).status).toBe(
+      'ended',
+    );
   });
 });
