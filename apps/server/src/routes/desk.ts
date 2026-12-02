@@ -49,10 +49,13 @@ export function deskRoutes(ctx: Ctx) {
     app.get('/api/desk', { schema: { querystring: DeskQuerySchema } }, async (req) => {
       const s = await requireUser(ctx, req);
       const orgId = await resolveOrgId(ctx, s, requestedOrgId(req));
-      return listDesk(ctx.pool, s.user.id, orgId, req.query, {
-        runners: ctx.services.runners,
-        now: ctx.clock.now(),
-      });
+      return listDesk(
+        ctx.pool,
+        s.user.id,
+        orgId,
+        { ...req.query, snoozed: req.query.snoozed === 'true', now: ctx.clock.now() },
+        { runners: ctx.services.runners, now: ctx.clock.now() },
+      );
     });
 
     // The CEO's own decisions, for the Owner and Admins to acknowledge or correct (informational items).

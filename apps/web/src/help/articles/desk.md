@@ -5,7 +5,7 @@ keywords: [desk, question, approval, blocking, standing order, ledger]
 order: 8
 ---
 
-The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO** and **CEO decisions**) and a sort order (Priority, Oldest, Newest). Items are grouped as **Needs you first**, **Blocking work**, **Decisions** and **Heads-up**.
+The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are grouped as **Needs you first**, **Blocking work**, **Decisions** and **Heads-up**.
 
 ## Desk items {#desk-items}
 
@@ -70,7 +70,7 @@ A push notification for an approval has **Approve** and **Reject** buttons; one 
 
 A question, approval, escalation or digest rating that is still open after **3 days** reminds the person it is waiting for: a notification on their devices (the **Reminders for open items** category in notification settings) and a **Reminded** mark on the item. It repeats at most once per period. An item that sits with an agent is handed back to the agent once instead.
 
-Use **Snooze** on an item to hold its next reminder back for a day up to two weeks. An Owner or Admin changes the period, or turns reminders off with 0, under **Settings > General > Reminders for open items**.
+Use **Snooze** on an item to hide it from your desk, and hold its reminders back, for a day up to two weeks. It comes back by itself when the time is up. Only you stop seeing it: others who can see the item still do. Find your snoozed items under **Snoozed**, where each one shows when it comes back and has **Unsnooze**. An item also comes back at once when it is escalated, asked again, merged with a question that blocks more work, reopened, or starts blocking its card. A size exception cannot be snoozed. An Owner or Admin changes the period, or turns reminders off with 0, under **Settings > General > Reminders for open items**.
 
 A pull request that waits for you (it timed out twice within its size budget, it waits for you to start a review by hand, or it needs your approval to spend past the daily review limit) reminds you once when you have not acted for **2 working days**. Working days are Monday to Friday in your own time zone (set in your profile; UTC if none). Public holidays are not skipped, and a wait that starts on a Saturday or Sunday counts from Monday morning. You get a notification and a reminder on your Desk. Nothing else changes: the pull request stays **not reviewed** until you act, and acting on it removes the reminder.
 

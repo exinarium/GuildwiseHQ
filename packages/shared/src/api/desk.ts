@@ -301,7 +301,7 @@ export const DeskItemDtoSchema = z.object({
     .optional(),
   /** False for members who may see but not answer (owner_only on a shared card). */
   canAnswer: z.boolean(),
-  /** S-B2 follow-up and chase: present once the item was nudged or snoozed. */
+  /** S-B2 follow-up and chase: present once the item was nudged or snoozed by you (`snoozedUntil` is your own snooze). */
   followUp: z
     .object({
       nudgedAt: IsoTime.nullable(),
@@ -316,6 +316,8 @@ export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
 export const DeskQuerySchema = z.object({
   projectId: z.uuid().optional(),
   status: z.enum(['open', 'closed', 'all']).default('open'),
+  /** `true`: only the items the caller has snoozed (the Snoozed view). */
+  snoozed: z.enum(['true', 'false']).optional(),
 });
 export type DeskQuery = z.infer<typeof DeskQuerySchema>;
 
@@ -330,6 +332,8 @@ export const DeskListResponseSchema = z.object({
     ceoDecisions: z.number().int().optional(),
     /** A24: holds waiting for the user's approval on their own workstations (the Workstations nav badge). */
     workstationHolds: z.number().int().optional(),
+    /** Open items you have snoozed (left out when none): hidden from the list and from the counts above until they come back. */
+    snoozed: z.number().int().optional(),
   }),
 });
 export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;

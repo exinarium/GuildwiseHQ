@@ -37,6 +37,7 @@ beforeEach(async () => {
   send.mockResolvedValue({ statusCode: 201 });
   await q('TRUNCATE desk_items, ledger_entries CASCADE');
   await q('DELETE FROM desk_follow_ups');
+  await q('DELETE FROM desk_snoozes');
   await q('DELETE FROM org_follow_up');
   await q('DELETE FROM push_deliveries');
 });
@@ -45,9 +46,8 @@ beforeEach(async () => {
 async function age(ms: number) {
   const iv = `${ms} * interval '1 millisecond'`;
   await q(`UPDATE desk_items SET created_at = created_at - ${iv}, updated_at = updated_at - ${iv}`);
-  await q(
-    `UPDATE desk_follow_ups SET last_nudge_at = last_nudge_at - ${iv}, snoozed_until = snoozed_until - ${iv}`,
-  );
+  await q(`UPDATE desk_follow_ups SET last_nudge_at = last_nudge_at - ${iv}`);
+  await q(`UPDATE desk_snoozes SET until = until - ${iv}, snoozed_at = snoozed_at - ${iv}`);
 }
 const sweep = () => followUpSweep(w.t.app.ctx);
 const pushes = () => send.mock.calls.map((c) => JSON.parse(c[1] as string));
