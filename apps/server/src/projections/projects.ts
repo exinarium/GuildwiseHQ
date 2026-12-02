@@ -190,6 +190,11 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     'DELETE FROM workstation_repos WHERE project_repo_id IN (SELECT id FROM project_repos WHERE project_id=$1)',
     P,
   );
+  await exec(
+    tx,
+    'DELETE FROM workstation_broken_repos WHERE project_repo_id IN (SELECT id FROM project_repos WHERE project_id=$1)',
+    P,
+  );
   await exec(tx, 'DELETE FROM repo_pr_requests WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM project_repos WHERE project_id=$1', P);
   await exec(

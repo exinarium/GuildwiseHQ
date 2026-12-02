@@ -207,6 +207,20 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
       return `the card shares the worktree of another card, whose workstation has no eligible ${roleLower}.`;
     if (allFail('repo_ok')) {
       const repo = (await rows(ctx.pool, 'SELECT name FROM project_repos WHERE id=$1', [c.repo_id]))[0];
+      // a clone on an eligible workstation where git fails is named, instead of the generic "holds repo"
+      const broken = await rows(
+        ctx.pool,
+        `SELECT w.name, b.error FROM workstation_broken_repos b JOIN workstations w ON w.id = b.workstation_id
+          WHERE b.project_repo_id = $1 AND b.workstation_id = ANY($2::uuid[])
+          ORDER BY b.reported_at DESC, w.name`,
+        [c.repo_id, free.map((a) => a.workstation_id)],
+      );
+      if (broken[0]) {
+        const more = new Set(broken.map((b) => b.name)).size - 1;
+        return `the clone of ${repo?.name ?? 'the repository'} on ${broken[0].name} is broken: ${broken[0].error}${
+          more > 0 ? ` (and on ${more} more workstation${more === 1 ? '' : 's'})` : ''
+        }.`;
+      }
       return `no workstation with an eligible ${roleLower} holds repo ${repo?.name ?? 'of this card'}.`;
     }
     if (allFail('env_ok')) {
