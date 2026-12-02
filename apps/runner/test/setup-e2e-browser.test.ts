@@ -289,8 +289,8 @@ describe('installE2eBrowserNow (the install behind item 11)', () => {
       ok: true,
       detail: 'installed',
     }));
-    const check = vi.fn(async () => null);
-    const r = await installE2eBrowserNow(() => {}, install, check, status);
+    const check = vi.fn(async (_o: { version: string }) => null);
+    const r = await installE2eBrowserNow(() => {}, install, check as never, status);
     expect(install).toHaveBeenCalledTimes(1);
     expect(install.mock.calls[0]?.[0]).not.toHaveProperty('version');
     expect(check).toHaveBeenCalledTimes(1);
