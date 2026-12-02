@@ -3,6 +3,7 @@ import {
   type ActionClass,
   CEO_DECISION_SUBKIND,
   type CeoActionName,
+  ceoLimitText,
   DESK_SUBKIND,
   type DeskActor,
   deskMode,
@@ -543,7 +544,10 @@ const message: ActionDef<z.infer<typeof MessageP>> = {
       subjectKind: 'card',
       subjectId: card.id as string,
       subjectLabel: `${card.ref} ${truncate(card.title, 80)}`,
-      limitReached: Number(sent?.n ?? 0) >= cap ? `${cap} messages per card per day` : undefined,
+      limitReached:
+        Number(sent?.n ?? 0) >= cap
+          ? ceoLimitText('maxMessagesPerAgentPerDay', cap, { n: Number(sent?.n ?? 0), window: 'today' })
+          : undefined,
       data: { card },
     };
   },

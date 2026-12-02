@@ -3,6 +3,7 @@ import {
   type ActionClass,
   type CeoActionName,
   type CeoInverse,
+  ceoLimitText,
   effortBelowRoleMinimum,
   modelTier,
   rewordForOrg,
@@ -496,13 +497,26 @@ export async function hireChecks(
         'a hire must cite a current HR recommendation or open signal as evidence (--evidence hr:<id> or signal:<id>)',
     };
   const lim = env.ceo.policy.limits;
-  if ((await countHiredToday(env)) + count > lim.maxHiresPerDay)
-    return { limit: `${lim.maxHiresPerDay} hires a day` };
-  if ((await ceoHiredActive(env)) + count > lim.maxCeoHiredActive)
-    return { limit: `${lim.maxCeoHiredActive} CEO-hired agents at most` };
-  for (const pid of projectIds)
-    if ((await roleCountOn(env, roleKey, pid)) + count > lim.maxAgentsPerRolePerProject)
-      return { limit: `${lim.maxAgentsPerRolePerProject} ${roleKey} agents per project at most` };
+  const hiredToday = await countHiredToday(env);
+  if (hiredToday + count > lim.maxHiresPerDay)
+    return {
+      limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
+    };
+  const hiredActive = await ceoHiredActive(env);
+  if (hiredActive + count > lim.maxCeoHiredActive)
+    return {
+      limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
+    };
+  for (const pid of projectIds) {
+    const onProject = await roleCountOn(env, roleKey, pid);
+    if (onProject + count > lim.maxAgentsPerRolePerProject)
+      return {
+        limit: ceoLimitText('maxAgentsPerRolePerProject', lim.maxAgentsPerRolePerProject, {
+          n: onProject,
+          window: `for ${roleKey} on this project`,
+        }),
+      };
+  }
   const budget = await budgetBlock(env, projectIds, 'hire');
   if (budget) return { limit: budget };
   return {};
