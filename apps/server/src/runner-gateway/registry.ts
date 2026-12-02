@@ -1,4 +1,5 @@
 import {
+  type BrokenRepoReport,
   type HeldItem,
   type HelloLocal,
   type LocalStep,
@@ -23,6 +24,8 @@ export interface RunnerConn {
   /** Chats (CEO owner and order turns) the runner reported as running in `hello`. */
   helloChatIds?: string[];
   lastRepos: RepoReport[];
+  /** Clones where git fails, as last reported (never holders; A25b). */
+  lastBrokenRepos: BrokenRepoReport[];
   /** shiftId -> consecutive heartbeats that did not report it. */
   missing: Map<string, number>;
   stopSentAt: Map<string, number>;

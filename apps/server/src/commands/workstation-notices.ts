@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   DESK_SUBKIND,
   localCommandOk,
@@ -413,4 +413,60 @@ export async function syncWindowErrorNotice(
         : [],
     ),
   );
+}
+
+// ---------------------------------------------------------------- broken clones (A25b)
+
+/** A clone must stay broken this long before it raises a Desk item (a sandboxed command can hold a placeholder briefly). */
+export const BROKEN_CLONE_NOTICE_AFTER_MS = 5 * 60_000;
+
+export interface BrokenCloneHit {
+  repoId: string;
+  repoName: string;
+  projectName: string;
+  orgId: string;
+  localPath: string;
+  error: string;
+  brokenSince: Date;
+}
+
+const nameList = (names: string[]): string => [...new Set(names)].sort().join(', ');
+
+/**
+ * After a repository match: one notice per broken clone (a clone that has stayed broken for a while), closed by itself
+ * when a later report no longer lists it. Mailed once.
+ */
+export async function syncBrokenCloneNotices(ctx: Ctx, ws: WsRef, hits: BrokenCloneHit[]): Promise<void> {
+  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  if (!w) return;
+  const now = ctx.clock.now().getTime();
+  const byPath = new Map<string, BrokenCloneHit[]>();
+  for (const h of hits) byPath.set(h.localPath, [...(byPath.get(h.localPath) ?? []), h]);
+  const wanted: Notice[] = [];
+  for (const [localPath, group] of byPath) {
+    const since = Math.min(...group.map((g) => g.brokenSince.getTime()));
+    if (now - since < BROKEN_CLONE_NOTICE_AFTER_MS) continue;
+    const error = group[0]?.error ?? '';
+    const repoNames = nameList(group.map((g) => g.repoName));
+    const projectNames = nameList(group.map((g) => g.projectName));
+    const title = `The clone of ${repoNames} on ${w.name} is broken`;
+    const body = `Git cannot read the clone at ${localPath} on ${w.name}: ${error}.
+
+Cards of ${projectNames} that need ${repoNames} cannot start on ${w.name} until the clone works again.
+
+How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named *.claude-sandbox-quarantine-*), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the runner finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
+    wanted.push({
+      key: `broken_clone:${ws.id}:${createHash('sha256').update(localPath).digest('hex').slice(0, 16)}`,
+      subkind: DESK_SUBKIND.brokenClone,
+      title,
+      body,
+      orgIds: [...new Set(group.map((g) => g.orgId))],
+      data: { localPath, error, repoIds: [...new Set(group.map((g) => g.repoId))] },
+      mail: { subject: title, text: `${body}\n` },
+    });
+  }
+  const mails = await withAppendTx(ctx.pool, async (tx) =>
+    reconcile(ctx, tx, ws, DESK_SUBKIND.brokenClone, `broken_clone:${ws.id}:`, wanted),
+  );
+  await sendMails(ctx, ws, mails);
 }

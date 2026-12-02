@@ -50,7 +50,7 @@ import {
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
 import { gitVersion } from './git/git.ts';
-import { scanRepos } from './git/repo-scan.ts';
+import { scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { connectionLine } from './health/connection.ts';
 import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
@@ -767,12 +767,19 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     line('warn', 'sealing key', err instanceof Error ? err.message : String(err));
   }
   if (config) {
-    const repos = await scanRepos(config.repoRoots);
+    const scanned = await scanAllRepos(config.repoRoots);
+    const repos = withRemote(scanned);
     line(
       repos.length > 0 ? true : 'warn',
       'repos',
       `${repos.length} found under ${config.repoRoots.length} root(s)`,
     );
+    for (const b of scanned.filter((r) => r.broken))
+      line(
+        false,
+        'repo',
+        `${b.localPath} is broken: ${b.broken} (remove the empty placeholder files in its .git, or re-clone it)`,
+      );
     // runner-bare-bin: a hand run has no NODE_EXTRA_CA_CERTS; the instance CA the unit passes is trusted for these fetches only
     const ca = loadInstanceCa();
     const caPem = ca.kind === 'ok' ? ca.pem : undefined;
@@ -1014,10 +1021,13 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
 
 async function reposList(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const config = loadConfig(pairingPaths(opts).config);
-  const repos = await scanRepos(config.repoRoots);
-  if (repos.length === 0)
+  const scanned = await scanAllRepos(config.repoRoots);
+  const repos = withRemote(scanned);
+  const broken = scanned.filter((r) => r.broken);
+  if (repos.length === 0 && broken.length === 0)
     console.log('No repositories found. Add a folder with `guildwise-runner repos add <path>`.');
   for (const r of repos) console.log(`${r.localPath}\t${r.remoteUrl}\t${r.headBranch ?? '(detached)'}`);
+  for (const r of broken) console.log(`${r.localPath}\tBROKEN\t${r.broken}`);
 }
 
 /** Reads one line from the terminal without echoing it (a token); from a pipe when stdin is not a terminal. */
