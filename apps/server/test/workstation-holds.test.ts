@@ -133,12 +133,11 @@ describe('the Desk item of a hold', () => {
     const again = await w.connectRunner();
     again.send('approvals.held', { items: [item('hold000006')] });
     await until(
-      async () =>
-        (await q(`SELECT 1 FROM workstation_holds WHERE last_seen_at > now() - interval '5 seconds'`))
-          .length > 0,
+      async () => (ctx().services.runners.get(w.workstationId)?.heldItems?.length ?? 0) === 1,
       3000,
       'seen',
     );
+    await ctx().services.runners.get(w.workstationId)?.heldSync;
     expect(await deskItems()).toHaveLength(1);
     expect((await deskItems())[0]?.id).toBe(itemId);
     again.close();
