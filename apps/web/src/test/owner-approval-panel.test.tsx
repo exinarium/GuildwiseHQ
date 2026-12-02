@@ -56,6 +56,69 @@ describe('lean team project settings', () => {
     expect(screen.getByTestId('owner-approval-readonly')).toBeInTheDocument();
   });
 
+  it('shows the high-risk and large switches on by default; the owner turns high risk off after a confirmation', async () => {
+    const user = userEvent.setup();
+    wrap(<OwnerApprovalPanel projectId="p1" project={project({ myRole: 'owner' })} canChange />);
+    expect(screen.getByTestId('owner-approval-high-risk')).toBeChecked();
+    expect(screen.getByTestId('owner-approval-large')).toBeChecked();
+    expect(screen.queryByTestId('owner-approval-high-risk-warning')).toBeNull();
+    await user.click(screen.getByTestId('owner-approval-high-risk'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('owner-approval-high-risk-confirm')).toHaveTextContent(/confirm it's you/);
+    await user.click(screen.getByTestId('owner-approval-high-risk-confirm-off'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(last()).toMatchObject({
+      url: expect.stringContaining('/projects/p1/high-risk-approval'),
+      method: 'PUT',
+      body: { required: false },
+    });
+  });
+
+  it('the large switch writes the merge policy (off = merge large changes without approval)', async () => {
+    const user = userEvent.setup();
+    wrap(<OwnerApprovalPanel projectId="p1" project={project({ myRole: 'owner' })} canChange />);
+    await user.click(screen.getByTestId('owner-approval-large'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(last()).toMatchObject({
+      url: expect.stringContaining('/projects/p1/merge-policy'),
+      body: { mergeLargeWithoutApproval: true },
+    });
+  });
+
+  it('while high risk is off it warns with who and when, and the history lists the changes', () => {
+    wrap(
+      <OwnerApprovalPanel
+        projectId="p1"
+        project={project({
+          myRole: 'owner',
+          ownerApprovalHighRisk: false,
+          ownerApprovalHighRiskChanged: { byName: 'Pat Owner', at: '2026-12-01T10:00:00.000Z' },
+        })}
+        canChange
+        history={[
+          { setting: 'high_risk', from: true, to: false, byName: 'Pat Owner', at: '2026-12-01T10:00:00.000Z' },
+        ]}
+      />,
+    );
+    expect(screen.getByTestId('owner-approval-high-risk')).not.toBeChecked();
+    expect(screen.getByTestId('owner-approval-high-risk-warning')).toHaveTextContent(
+      /Owner approval for high-risk cards is off\. Turned off by Pat Owner/,
+    );
+    expect(screen.getByTestId('owner-approval-state')).toHaveTextContent('Large cards only');
+    expect(screen.getByTestId('owner-approval-history')).toHaveTextContent(
+      /Pat Owner turned owner approval for high-risk cards off/,
+    );
+  });
+
+  it('the switches are read-only for anyone but the project owner, also an organization admin', () => {
+    wrap(<OwnerApprovalPanel projectId="p1" project={project({ myRole: 'manager' })} canChange />);
+    expect(screen.getByTestId('owner-approval-high-risk')).toBeDisabled();
+    expect(screen.getByTestId('owner-approval-large')).toBeDisabled();
+    expect(screen.getByTestId('owner-approval-switches-readonly')).toBeInTheDocument();
+    // "Every card" keeps its own rule
+    expect(screen.getByTestId('owner-approval-always')).toBeEnabled();
+  });
+
   it('shows nothing for a project whose workflow is not the lean team flow (no upgrade button either)', () => {
     wrap(<OwnerApprovalPanel projectId="p1" project={project({ leanTeam: false })} canChange />);
     expect(screen.queryByTestId('owner-approval-always')).toBeNull();
