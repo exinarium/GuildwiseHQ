@@ -3,9 +3,11 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { liveSessionState } from '../session/shift-credential.ts';
 import {
   IPC_REPORT_PATH,
   IPC_RPC_PATH,
+  IPC_SESSION_PATH,
   type IpcReportRequest,
   IpcReportRequestSchema,
   type IpcReportResponse,
@@ -104,6 +106,7 @@ export class IpcServer {
   }
 
   private async handle(req: IncomingMessage): Promise<{ status: number; body: unknown }> {
+    if (req.url === IPC_SESSION_PATH) return this.handleSession(req);
     const auth = req.headers.authorization ?? '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     const handler = token ? this.shifts.get(token) : undefined;
@@ -133,6 +136,23 @@ export class IpcServer {
       return { status: 200, body: await handler.rpc(parsed.data) };
     }
     return { status: 404, body: { error: 'not found' } };
+  }
+
+  /** `{sessionId, restore?}` -> `{state}`. No bearer: the caller may be a shell that lost its token file. */
+  private async handleSession(req: IncomingMessage): Promise<{ status: number; body: unknown }> {
+    if (req.method !== 'POST') return { status: 405, body: { error: 'POST only' } };
+    let json: unknown;
+    try {
+      json = JSON.parse(await readBody(req));
+    } catch {
+      return { status: 400, body: { error: 'body must be JSON' } };
+    }
+    const b = json && typeof json === 'object' ? (json as Record<string, unknown>) : {};
+    if (typeof b.sessionId !== 'string' || !b.sessionId || b.sessionId.length > 200)
+      return { status: 400, body: { error: 'sessionId is required' } };
+    if (b.restore !== undefined && typeof b.restore !== 'boolean')
+      return { status: 400, body: { error: 'restore must be a boolean' } };
+    return { status: 200, body: { state: liveSessionState(b.sessionId, b.restore === true) } };
   }
 }
 

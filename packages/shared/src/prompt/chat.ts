@@ -1,6 +1,7 @@
 import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
 import { JIRA_SKILL_MD } from '../external/index.ts';
 import type { AgentRuntimeSpec, ChatContext } from '../protocol/runner.ts';
+import { BOARD_REPORT_RULE } from './board-report.ts';
 import { renderCeoChatSection } from './ceo.ts';
 import { type ReadableFolder, renderReadableFolders } from './readable.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
@@ -65,6 +66,8 @@ export function renderChatInstructions(
           : 'You are not working a card in this conversation: do not claim cards, do not report outcomes and do not change files outside your scratch directory.',
     ].join('\n'),
   );
+  out.push('# Reporting');
+  out.push(BOARD_REPORT_RULE);
   out.push('# Tools');
   out.push(
     [
