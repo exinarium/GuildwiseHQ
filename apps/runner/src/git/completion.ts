@@ -45,6 +45,7 @@ import {
   MergeRepoError,
   mergeTrees,
   originTipInOrWhy,
+  type PushCredentials,
   pushFrom,
   withMergeRepo,
 } from './merge-repo.ts';
@@ -71,6 +72,8 @@ export interface CompletionInput {
     url: string,
     forge?: FinalizeExecutePayload['forge'],
   ) => Promise<{ args: string[]; env: Record<string, string> }>;
+  /** Drops the app token the host refused for a push to `url`, so the next `auth` mints a new one (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /**
    * Branch protection of the working branch, read through the repository's forge adapter (GitHub, GitLab, Azure
    * DevOps, Bitbucket). Null: unknown (not connected, no permission, plain git); the merge is then tried and a
@@ -395,20 +398,25 @@ async function recordPush(input: CompletionInput, target: { name: string; free: 
   }
 }
 
+/** Where a push gets its credential: asked for inside the repo lock, right before the push, and renewed once if refused. */
+const pushCreds = (input: CompletionInput): PushCredentials => ({
+  ...(input.auth ? { auth: (u: string) => input.auth!(u, input.payload.forge) } : {}),
+  ...(input.renew ? { renew: input.renew } : {}),
+  plan: input.payload.postAs ?? null,
+});
+
 /**
  * `git push origin <sha>:refs/heads/<remote>` (never -u: it writes .git/config, which the sandbox locks) with the host's
  * credentials when the runner has any. gate-fixes-2 Rule D: by the sha the runner checked, never the branch name.
  */
 async function pushBranch(input: CompletionInput, wt: string, sha: string, remoteName?: string) {
   const { payload: p } = input;
-  const url = (await git(wt, ['remote', 'get-url', 'origin'])).stdout.trim();
-  const a = input.auth && url ? await input.auth(url, p.forge) : { args: [], env: {} };
   // D1: pushed from the runner's private merge repository; the sha comes in through upload-pack and must be the recorded one
   return withMergeRepo(input.repoPath, async (mr) => {
     const rec = (await latestTip(wt, `refs/heads/${p.branchName}`))?.sha ?? null;
     const got = await ingest(mr, sha, { recorded: rec, what: 'the card branch' });
     if (!got.ok) return { stdout: '', stderr: got.reason, exitCode: 1 };
-    return pushFrom(mr, sha, `refs/heads/${remoteName ?? p.branchName}`, a);
+    return pushFrom(mr, sha, `refs/heads/${remoteName ?? p.branchName}`, pushCreds(input));
   });
 }
 
@@ -540,9 +548,7 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
       throw err;
     }
     if (remote) {
-      const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
-      const a = input.auth && url ? await input.auth(url, p.forge) : { args: [], env: {} };
-      const push = await pushFrom(mr, mergeCommit, `refs/heads/${base}`, a);
+      const push = await pushFrom(mr, mergeCommit, `refs/heads/${base}`, pushCreds(input));
       if (push.exitCode !== 0) {
         const why = (push.stderr || push.stdout).trim();
         // The host refused (branch policy we could not read beforehand): fall back to a change.

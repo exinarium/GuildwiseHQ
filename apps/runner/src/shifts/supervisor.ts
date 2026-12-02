@@ -522,6 +522,8 @@ export interface SupervisorDeps {
    */
   shiftCredentials?: (plan: PostAsPlan | null | undefined) => {
     auth: GitAuth;
+    /** Drops a token the host refused for a push to `url` (app repositories). */
+    renew?(url: string, rejected: string): Promise<void>;
     originRefusal(url: string | null | undefined): string | null;
     /** The app a remote URL posts as under this plan (null = today's credentials and identity). No secret. */
     appFor?(url: string): { label: string; botName: string; botEmail: string } | null;
@@ -1657,6 +1659,7 @@ export class ShiftSupervisor {
       const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
+        const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;
         const synced = await syncMainIntoWorking({
           repoPath: repo.localPath,
           ...(msg.prepare.syncMain.mainBranch ? { mainBranch: msg.prepare.syncMain.mainBranch } : {}),
@@ -1666,6 +1669,7 @@ export class ShiftSupervisor {
           postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
           integrationDir: paths.integration,
           ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+          ...(renewOf ? { renew: renewOf } : {}),
         }).catch((err) => {
           // A selected app that cannot mint stops the shift: the merge is never made under another identity.
           if (err instanceof AppIdentityError) return err;

@@ -1193,6 +1193,7 @@ export class Runner {
         const scope = this.scopeFor(plan);
         return {
           auth: scope.auth,
+          renew: scope.renew,
           originRefusal: (url) => appOriginRefusal(scope, url),
           appFor: (url) => {
             const a = scope.actorFor(url)?.app;
@@ -4464,6 +4465,7 @@ export class Runner {
                     ledger: BranchLedger.forRoot(this.paths.root, (m) => this.log.warn(m)),
                     pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
                     auth: scope.auth,
+                    renew: scope.renew,
                     rules:
                       this.opts.branchRules ??
                       ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
@@ -4652,15 +4654,17 @@ export class Runner {
         // "No clone here", "not merged yet" and every git or forge refusal are answers (ok:true): the server decides.
         const p = CommandPayloadSchemas['release.publish'].parse(payload);
         const repo = await this.findRepo(p.remoteUrlNormalized);
+        const relScope = this.scopeFor(p.postAs);
         const result = repo
           ? await publishRelease({
               payload: p,
               repoPath: repo.localPath,
               appProbe: this.appProbe,
               integrationDir: this.paths.integration,
-              forgeEnv: this.scopeFor(p.postAs).forgeEnv,
-              auth: this.scopeFor(p.postAs).auth,
-              pr: this.opts.prCreator ?? forgePrCreator(this.scopeFor(p.postAs).forgeEnv),
+              forgeEnv: relScope.forgeEnv,
+              auth: relScope.auth,
+              renew: relScope.renew,
+              pr: this.opts.prCreator ?? forgePrCreator(relScope.forgeEnv),
             })
           : {
               ok: false,

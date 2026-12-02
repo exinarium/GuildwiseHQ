@@ -138,6 +138,13 @@ export const setPushScope = (privatePath: string, clone: string): void => {
   pushScopes.set(resolve(privatePath), clone);
 };
 
+/** The app entry a push from `cwd` (a private merge repository counts as its clone) to `url` would hit. Read-only. */
+export function appPushEntry(cwd: string, url: string): { label: string; integrationId: string } | null {
+  const scope = pushScopes.get(resolve(cwd)) ?? cwd;
+  if (!appRepos.watches(scope)) return null;
+  return appRepos.find(scope, normalizeRemoteUrl(url));
+}
+
 async function pushTripwire(
   cwd: string,
   args: string[],
