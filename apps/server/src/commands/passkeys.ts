@@ -2,6 +2,8 @@ import { createHash, createPublicKey, randomUUID } from 'node:crypto';
 import {
   type AddPasskeyRequest,
   type ApprovalItemDto,
+  approvalChallengePreimage,
+  type HeldItem,
   PASSKEY_ALGS,
   PASSKEY_APPROVABLE_KINDS,
   type PasskeyApprovalRequest,
@@ -49,6 +51,35 @@ export function passkeyRp(ctx: Ctx): { rpId: string; origin: string } {
 
 export const isPasskeyKind = (kind: string): boolean =>
   (PASSKEY_APPROVABLE_KINDS as readonly string[]).includes(kind);
+
+/**
+ * The v2 binding check: the runner's challenge recomputes for THIS workstation, this item, its kind and its request
+ * hash. An unbound (1.10.x) or misrouted challenge is never offered or relayed; the runner checks it again in any case.
+ */
+export function approvalBindingOk(
+  workstationId: string,
+  item: Pick<HeldItem, 'id' | 'kind' | 'requestHash' | 'passkey'>,
+): boolean {
+  if (item.passkey?.v !== 2 || !item.requestHash) return false;
+  try {
+    const want = createHash('sha256')
+      .update(
+        approvalChallengePreimage({
+          workstationId,
+          itemId: item.id,
+          kind: item.kind,
+          requestHash: item.requestHash,
+          nonce: item.passkey.nonce,
+          expiresAt: item.passkey.expiresAt,
+        }),
+        'utf8',
+      )
+      .digest('base64url');
+    return want === item.passkey.challenge;
+  } catch {
+    return false;
+  }
+}
 
 async function ownWorkstation(db: Queryable, userId: string, id: string): Promise<{ name: string }> {
   const w = await one<{ name: string; user_id: string }>(
@@ -311,8 +342,9 @@ export async function workstationApprovals(
   const held = heldItemsOf(ctx.services.runners, workstationId);
   const now = ctx.clock.now();
   const items = held.items.map((i): ApprovalItemDto => {
-    // A passkey challenge on any other kind is dropped here as well (the runner refuses it in any case).
-    const allowed = isPasskeyKind(i.kind) && !!i.passkey;
+    // A passkey challenge on any other kind, or one not bound to this workstation and request, is dropped here as well
+    // (the runner refuses it in any case).
+    const allowed = isPasskeyKind(i.kind) && !!i.passkey && approvalBindingOk(workstationId, i);
     const { passkey, ...rest } = i;
     return allowed
       ? { ...rest, passkey, passkeyApprovable: Date.parse(passkey?.expiresAt ?? '') > now.getTime() }
@@ -400,6 +432,13 @@ export async function relayPasskeyApproval(
   } catch {
     throw badRequest('passkey_invalid', 'The passkey answer could not be read.');
   }
+  if (!approvalBindingOk(workstationId, item))
+    throw conflict(
+      'passkey_binding',
+      'This approval request is not bound to this workstation and request. Approve it on the workstation.',
+    );
+  if (body.requestHash && body.requestHash !== item.requestHash)
+    throw conflict('held_item_changed', 'This request changed after you opened it. Look again.');
   if (client.type !== 'webauthn.get' || client.challenge !== item.passkey.challenge)
     throw badRequest('passkey_invalid', 'The passkey answer is not for this item.');
   const commandId = await enqueueRunnerCommand(
