@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DESK_SUBKIND } from '@aom/shared';
+import { environmentQuestionAnswered } from '../src/commands/env-questions.ts';
 import { releaseSwitchItem, switchSubjectKey } from '../src/commands/devops.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -232,5 +234,59 @@ describe('a request that leaves a shared item without an answer', () => {
     await release(b);
     items = await openSwitchItems();
     expect(items).toHaveLength(0);
+  });
+});
+
+describe('an environment question answered while requests wait on a shared item', () => {
+  it('withdrawing one request leaves the item open for the other', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await q(`UPDATE devops_requests SET problem_key='env-p1' WHERE id=$1`, [a]);
+    const orgId = (await q('SELECT org_id FROM devops_requests WHERE id=$1', [a]))[0]!.org_id as string;
+    await withAppendTx(w.t.app.ctx.pool, (tx) =>
+      environmentQuestionAnswered(
+        w.t.app.ctx,
+        tx,
+        {
+          id: '00000000-0000-4000-8000-000000000001',
+          org_id: orgId,
+          subkind: DESK_SUBKIND.environmentProblem,
+          subject_key: 'env-p1',
+          title: 'q',
+        } as any,
+        'fixed',
+        'fixed it',
+        {
+          user: { id: w.owner.id, displayName: 'Owner' },
+          actor: { kind: 'user', userId: w.owner.id },
+        } as any,
+        [],
+      ),
+    );
+    expect(await statusOf(a)).toBe('failed');
+    expect(await statusOf(b)).toBe('needs_approval');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b, exactCommand: 'git clone y /srv/app/b' });
+    expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
+  });
+});
+
+describe("hand-over takes the next request's own offer", () => {
+  it('a switch-only Docker request after a command request shows no stale command', async () => {
+    const dockerAsk = (cmds: string[], once?: false) => ({
+      action: 'docker',
+      reason: 'docker is off',
+      commands: cmds,
+      blockedBy: 'allowDocker',
+      ...(once === false ? { onceOffered: false } : {}),
+    });
+    const a = await blockedRequest('docker a', dockerAsk(['docker ps']));
+    const b = await blockedRequest('docker b', dockerAsk(['docker ps'], false));
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'once' });
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b, allowOnce: false });
+    expect((items[0]!.data as any).exactCommand).toBeUndefined();
   });
 });

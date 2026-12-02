@@ -827,10 +827,16 @@ export async function handOverSwitchItem(
   const next = waiting[0] as Row;
   const d = old.data as Record<string, any>;
   const sw = d.devopsSwitch as DevopsSwitch;
-  const ap = next.approval as { commands?: string[]; onceOffered?: boolean };
+  const ap = next.approval as {
+    commands?: string[];
+    onceOffered?: boolean;
+    alwaysPath?: string;
+  };
   const agentRow = await one(tx, 'SELECT name FROM agents WHERE id=$1', [next.devops_agent_id]);
   const exact = ap.commands?.[0];
-  const onceOffered = d.allowOnce !== false;
+  const onceOffered = !!exact && ap.onceOffered !== false;
+  const alwaysPath = ap.alwaysPath;
+  const grantFolder = d.grantFolder as string | undefined; // same subject key, so the same folder
   const text = blockedText(
     sw,
     String(d.workstationName ?? 'this workstation'),
@@ -839,11 +845,11 @@ export async function handOverSwitchItem(
     exact
       ? {
           command: (ap.commands?.length ?? 0) > 1 ? (ap.commands as string[]).join('\n') : exact,
-          alwaysOffered: d.allowAlways !== false,
-          ...(d.alwaysPath ? { alwaysPath: d.alwaysPath as string } : {}),
+          alwaysOffered: sw !== 'allowedPaths' || !!alwaysPath,
+          ...(alwaysPath ? { alwaysPath } : {}),
           ...(onceOffered ? {} : { onceOffered: false as const }),
-          ...(d.grantFolder ? { grantFolder: d.grantFolder as string } : {}),
-          ...(d.alwaysRefusal ? { alwaysRefusal: d.alwaysRefusal as string } : {}),
+          ...(grantFolder ? { grantFolder } : {}),
+          ...(!alwaysPath && d.alwaysRefusal ? { alwaysRefusal: d.alwaysRefusal as string } : {}),
         }
       : undefined,
   );
@@ -858,7 +864,17 @@ export async function handOverSwitchItem(
     orgId: old.org_id as string,
     routeToUserId: old.addressee_user_id as string,
     context: { requestId: next.id, workstationId: d.workstationId, blockedBy: sw },
-    data: { ...d, requestId: next.id, ...(exact ? { exactCommand: exact } : {}) },
+    data: (() => {
+      const { exactCommand: _stale, ...rest } = d;
+      return {
+        ...rest,
+        requestId: next.id,
+        allowOnce: onceOffered,
+        allowAlways: sw !== 'allowedPaths' || !!alwaysPath,
+        ...(alwaysPath ? { alwaysPath } : {}),
+        ...(exact ? { exactCommand: exact } : {}),
+      };
+    })(),
   });
   const events: AppendInput[] = waiting.map((w) => ({
     streamId: streamId.thread(w.id as string),
