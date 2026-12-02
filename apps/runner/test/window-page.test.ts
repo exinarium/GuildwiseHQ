@@ -286,3 +286,100 @@ describe('gate-fixes-6 (R4): the confirm dialog', () => {
     expect(page.dialogChildren('q', 'details', 'X', 'E', 'A')).toHaveLength(5);
   });
 });
+
+describe('A12: the trust profile phrase survives the 5 s refresh', () => {
+  const PHRASE = 'I accept the Standard profile';
+  class ListenEl extends FakeEl {
+    value = '';
+    id = '';
+    listeners: Record<string, Array<() => void>> = {};
+    override setAttribute(k: string, v: string) {
+      super.setAttribute(k, v);
+      if (k === 'id') this.id = v;
+    }
+    override addEventListener(t?: string, f?: () => void) {
+      if (!t || !f) return;
+      if (!this.listeners[t]) this.listeners[t] = [];
+      this.listeners[t].push(f);
+    }
+    type(v: string) {
+      this.value = v;
+      for (const f of this.listeners.input ?? []) f();
+    }
+  }
+  function loadListening() {
+    const doc: Record<string, unknown> = {
+      createElement: (t: string) => new ListenEl(t.toUpperCase()),
+      createTextNode: (s: string) => new FakeText(s),
+      getElementById: () => null,
+      activeElement: null,
+    };
+    const sandbox: Record<string, unknown> = { document: doc };
+    sandbox.self = sandbox;
+    runInNewContext(js, sandbox);
+    return {
+      page: sandbox.gwApprovals as ReturnType<typeof loadPage> & { typingTrustPhrase: () => boolean },
+      doc,
+    };
+  }
+  function find(n: FakeEl | FakeText, pred: (e: ListenEl) => boolean): ListenEl | null {
+    if (n instanceof FakeText) return null;
+    if (pred(n as ListenEl)) return n as ListenEl;
+    for (const c of n.childNodes) {
+      const f = find(c, pred);
+      if (f) return f;
+    }
+    return null;
+  }
+  const state = (profile: string) => {
+    const s = structuredClone(stateFixture) as Record<string, any>;
+    s.allows.trustProfile = profile;
+    s.allows.trustProfilePhrase = PHRASE;
+    s.allows.trustProfileContents = ['checksum-verified tool downloads'];
+    return s;
+  };
+  const render = (page: { renderState: (s: unknown) => FakeEl[] }, profile: string) => {
+    const els = page.renderState(state(profile));
+    const pick = (pred: (e: ListenEl) => boolean) => els.map((e) => find(e, pred)).find(Boolean) ?? null;
+    return {
+      field: pick((e) => e.tagName === 'INPUT' && e.id === 'trust-phrase'),
+      widen: pick((e) => e.tagName === 'BUTTON' && e.textContent === 'Switch to Standard'),
+    };
+  };
+
+  it('a half-typed phrase and the button state are kept when the page is rebuilt', () => {
+    const { page } = loadListening();
+    const first = render(page, 'strict');
+    expect(first.field?.value).toBe('');
+    expect(first.widen?.disabled).toBe(true);
+    first.field!.type('I accept the');
+    const second = render(page, 'strict');
+    expect(second.field).not.toBe(first.field);
+    expect(second.field?.value).toBe('I accept the');
+    expect(second.widen?.disabled).toBe(true);
+    second.field!.type(PHRASE);
+    expect(second.widen?.disabled).toBe(false);
+    const third = render(page, 'strict');
+    expect(third.field?.value).toBe(PHRASE);
+    expect(third.widen?.disabled).toBe(false);
+  });
+
+  it('once the profile is Standard the kept phrase is cleared', () => {
+    const { page } = loadListening();
+    render(page, 'strict').field!.type(PHRASE);
+    render(page, 'standard');
+    const back = render(page, 'strict');
+    expect(back.field?.value).toBe('');
+    expect(back.widen?.disabled).toBe(true);
+  });
+
+  it('refresh waits while the phrase field has the focus', () => {
+    const { page, doc } = loadListening();
+    const { field } = render(page, 'strict');
+    expect(page.typingTrustPhrase()).toBe(false);
+    doc.activeElement = field;
+    expect(page.typingTrustPhrase()).toBe(true);
+    doc.activeElement = new ListenEl('BUTTON');
+    expect(page.typingTrustPhrase()).toBe(false);
+  });
+});

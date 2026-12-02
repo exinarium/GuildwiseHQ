@@ -22,6 +22,8 @@ export interface ReleaseCounts {
 /** The counts the navigation shows: the Desk's, and optionally the Releases badge. */
 export interface NavCounts extends DeskCounts {
   releases?: ReleaseCounts | undefined;
+  /** A24: holds waiting for the user's approval on their workstations (the Workstations badge). */
+  workstationHolds?: number | undefined;
 }
 
 /** The count pill of a navigation link. Nothing when the count is 0. */
@@ -79,6 +81,18 @@ function ReleasesPill({ counts, collapsed }: { counts: ReleaseCounts | undefined
   );
 }
 
+function WorkstationsPill({ count, collapsed }: { count: number; collapsed: boolean }) {
+  return (
+    <CountPill
+      count={count}
+      tone="accent"
+      collapsed={collapsed}
+      testId="workstations-badge"
+      title={`${count} waiting for your approval`}
+    />
+  );
+}
+
 function Item({
   entry,
   collapsed,
@@ -100,6 +114,9 @@ function Item({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       {...(releases > 0 ? { 'aria-label': `${entry.label}, ${releases} waiting` } : {})}
+      {...(entry.id === 'workstations' && (counts.workstationHolds ?? 0) > 0
+        ? { 'aria-label': `${entry.label}, ${counts.workstationHolds} waiting for approval` }
+        : {})}
       data-tour={`nav-${entry.id}`}
       {...(entry.testId ? { 'data-testid': entry.testId } : {})}
       className={cx(
@@ -116,6 +133,9 @@ function Item({
       <entry.icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
       <span className={collapsed ? 'sr-only' : 'flex-1 truncate'}>{entry.label}</span>
       {entry.id === 'desk' && <DeskPill counts={counts} collapsed={collapsed} />}
+      {entry.id === 'workstations' && (
+        <WorkstationsPill count={counts.workstationHolds ?? 0} collapsed={collapsed} />
+      )}
       {entry.id === 'releases' && <ReleasesPill counts={counts.releases} collapsed={collapsed} />}
     </Link>
   );

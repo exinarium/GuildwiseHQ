@@ -93,6 +93,8 @@ export const DESK_SUBKIND = {
   claudeAuthExpired: 'claude_auth_expired',
   /** easy-runner-setup: a step that waits on the workstation, with its copy-paste command (`data.command`). No mail. */
   workstationLocalStep: 'workstation_local_step',
+  /** A24: something a workstation holds until its owner approves it there (or with a passkey). One item per hold. */
+  workstationHold: 'workstation_hold',
   /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
   workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */

@@ -4,6 +4,7 @@ import {
   FloorDigestSchema,
   floorDigestIsEmpty,
   floorReportDue,
+  holdAgeText,
   isReporterTaskKind,
   isValidTimeZone,
   localParts,
@@ -222,5 +223,57 @@ describe('reporter contract', () => {
       ],
     });
     expect(floorDigestIsEmpty(merged)).toBe(false);
+  });
+});
+
+describe('A24: holds waiting on a workstation in the daily report', () => {
+  const base: FloorDigest = {
+    generatedAt: '2026-10-27T12:00:00Z',
+    localDate: '2026-10-27',
+    since: null,
+    phases: [],
+    signals: [],
+    highRiskMerges: [],
+    highRiskMergesMore: 0,
+    backingOff: [],
+    devopsOpen: [],
+    resolvedByBa: [],
+    failures: [],
+    interests: { count: 0, active: 0, runs: 0, delivered: 0, unrated: 0, highlights: [], failing: [] },
+    spend: { currency: 'USD', sinceMicros: 0, monthMicros: 0, overheadMonthMicros: 0, projects: [] },
+  } as unknown as FloorDigest;
+
+  it('an older digest without the field still parses, and prints no such section', () => {
+    expect(FloorDigestSchema.shape.localHolds.safeParse(undefined).success).toBe(true);
+    expect(renderFloorReportFallback(base)).not.toContain('Waiting for approval on a workstation');
+  });
+
+  it('lists each hold with workstation, kind, card and age, and makes the day worth a report', () => {
+    const d = {
+      ...base,
+      localHolds: [
+        {
+          workstation: 'Studio',
+          kind: 'devops.task',
+          card: 'TOY-4',
+          heldAt: '2026-10-27T09:00:00Z',
+          ageMinutes: 185,
+        },
+        {
+          workstation: 'Studio',
+          kind: 'env.ensure',
+          card: null,
+          heldAt: '2026-10-27T11:00:00Z',
+          ageMinutes: 65,
+        },
+      ],
+    };
+    const text = renderFloorReportFallback(d);
+    expect(text).toContain('## Waiting for approval on a workstation (over 1 hour)');
+    expect(text).toContain('devops.task for TOY-4 on Studio, waiting 3 h 5 min');
+    expect(text).toContain('env.ensure for - on Studio, waiting 1 h 5 min');
+    expect(floorDigestIsEmpty(d)).toBe(false);
+    expect(holdAgeText(45)).toBe('45 min');
+    expect(holdAgeText(120)).toBe('2 h');
   });
 });

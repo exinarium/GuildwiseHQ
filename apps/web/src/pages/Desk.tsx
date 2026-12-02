@@ -73,6 +73,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
+import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
   answerText,
@@ -103,7 +104,11 @@ const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => 
   { key: 'all', label: 'All', test: () => true },
   { key: 'blocking', label: 'Blocking', test: (i) => i.blocking },
   { key: 'questions', label: 'Questions', test: (i) => i.kind === 'question' || i.kind === 'escalation' },
-  { key: 'approvals', label: 'Approvals', test: (i) => i.kind === 'approval' },
+  {
+    key: 'approvals',
+    label: 'Approvals',
+    test: (i) => i.kind === 'approval' || i.subkind === DESK_SUBKIND.workstationHold,
+  },
   { key: 'notices', label: 'Notices', test: (i) => i.kind === 'alert' || i.kind === 'rating' },
   { key: 'ceo', label: 'Handled by CEO', test: (i) => !!i.ceo?.actionId },
   { key: 'ceoDecisions', label: 'CEO decisions', test: isCeoDecision },
@@ -686,6 +691,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           {item.status}
           {item.answer ? `: ${item.answer}` : ''}
         </p>
+      ) : item.subkind === DESK_SUBKIND.workstationHold ? (
+        <WorkstationHoldDeskItem item={item} />
       ) : !item.canAnswer ? (
         <p className="mt-3 text-sm text-subtle" data-testid="read-only">
           Read only:{' '}

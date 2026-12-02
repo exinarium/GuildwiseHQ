@@ -60,6 +60,10 @@ export interface RunnerConn {
   setupPending?: boolean;
   /** The runner refused to start and connected only to say why (R21); it runs nothing. */
   startupRefused?: string;
+  /** A24: the runner executes `approval.deny` (announced in `hello.capabilities`). */
+  relaysHeldDeny?: boolean;
+  /** A24: reports of held items are applied one after the other (the chain's tail). */
+  heldSync?: Promise<unknown>;
   /** What the runner holds until a local approval (`approvals.held`, the latest full list; in memory only). */
   heldItems?: HeldItem[];
   /** easy-runner-setup: local steps waiting on the machine (`approvals.held` `steps`), and `hello.local`. */

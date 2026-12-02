@@ -3,6 +3,7 @@ import {
   CHAT_ACTIVITY_FEATURE,
   DELEGATE_GRANTS_FEATURE,
   HEARTBEAT_SEC,
+  HELD_DENY_CAPABILITY,
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
@@ -128,6 +129,7 @@ import {
   markVaultStatus,
   queueVaultConfigure,
 } from '../commands/vaults.ts';
+import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import {
   type BrokenCloneHit,
   syncBrokenCloneNotices,
@@ -1146,6 +1148,7 @@ export class RunnerHandlers {
     conn.limitSource = shiftLimitSourceFor(ctx, setting);
     conn.limitChangedAt = now;
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
+    conn.relaysHeldDeny = (msg.capabilities ?? []).includes(HELD_DENY_CAPABILITY);
     conn.lastRepos = msg.repos;
     conn.lastBrokenRepos = msg.brokenRepos ?? [];
     // 1.10.0 (R18-S): what the runner decides itself. A runner that reports any of it keeps its grants locally, so the
@@ -1714,6 +1717,12 @@ export class RunnerHandlers {
     void this.syncLocalSteps(conn).catch((err) =>
       this.ctx.log.warn({ err }, 'local step notices not synced'),
     );
+    // A24: one persisted hold and one Desk item per held item. Reports are applied in order, one after the other.
+    const ws = { id: conn.workstationId, userId: conn.userId };
+    const items = msg.items;
+    conn.heldSync = (conn.heldSync ?? Promise.resolve())
+      .then(() => syncWorkstationHolds(this.ctx, ws, items))
+      .catch((err) => this.ctx.log.warn({ err }, 'workstation holds not synced'));
   }
 
   private async syncLocalSteps(conn: RunnerConn): Promise<void> {
@@ -1725,15 +1734,6 @@ export class RunnerHandlers {
         command: s.command,
         shiftId: s.shiftId,
       })),
-      ...(conn.heldItems ?? [])
-        .filter((h) => h.command)
-        .map((h) => ({
-          key: `held:${h.id}`,
-          kind: 'held',
-          summary: h.summary.slice(0, 160),
-          command: h.command as string,
-          shiftId: h.shiftId,
-        })),
     ];
     const withCards = [];
     for (const e of entries) {

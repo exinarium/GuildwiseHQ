@@ -849,6 +849,27 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
 
+### Trust profile (Standard / Strict)
+
+`trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
+
+- **Strict** (the default, and what a policy without the field means): every gated action asks, exactly as in 1.10.x.
+- **Standard**: the routine jobs below run without a hold. Anything else still asks, and the hold names the exact part that is beyond the profile (for example `write to /opt/foo is outside the runner code folder (/home/runner/code)`).
+
+What Standard allows (the list lives in one place, `STANDARD_ALLOWS` in `apps/runner/src/policy/trust-profile.ts`):
+
+| Entry | Meaning |
+|---|---|
+| Tool downloads | checksum-verified tools into the runner's own toolchains folder, as with the "download tools without asking" tick (setup must be done) |
+| Code folder writes | a "Check again" (`env.ensure`) whose extra folders are all new folders inside the runner's code folder runs without a hold; clones by the runner already run in both profiles |
+| Docker | only through the runner's gatekeeper and only where the ceiling allows Docker (unchanged: the profile never opens Docker) |
+
+Dependency installs (`pnpm install` and the like) are **not** part of Standard: they still wait for one local yes, listed with the rest of that "Check again". Never part of Standard: deploys, recipe writes, release packaging and signing, secrets, provider keys, vault delivery writes, new vault remotes, DevOps runs outside the safety box, writes outside the code folder, and tools without a checksum.
+
+The ceiling stays above the profile: a folder inside the code folder but beyond "The most DevOps may get" is refused, not held, and a missing setup holds everything. The seal covers the field like the rest of the policy; a hand edit is a bad seal and everything asks until `guildwise-runner policy accept`. The server can neither set nor widen the profile: it exists only on Approvals on this computer.
+
+Change it on Approvals on this computer, "What this computer allows": **Switch to Strict** is one click; **Switch to Standard** needs the sentence `I accept the Standard profile` typed exactly. Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a wrong sentence is refused and audited as `refused`.
+
 ### Installer flags
 
 | Flag | Meaning |
@@ -915,7 +936,7 @@ Security in brief:
 - Every request must have `Host: 127.0.0.1:<port>`; changes also need a matching `Origin`, same-origin and JSON. No CORS headers, no inline script, no external files.
 - Pairing: the browser makes a key that cannot be exported (stored in the browser), the page shows a code and fingerprint, and `approvals pair <code>` on a terminal as the runner user moves the public key into `window/devices.json`. The code is not secret.
 - Each visit signs a single-use challenge. The session token lives in runner memory only, lasts 30 minutes idle and ends when the runner restarts.
-- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
+- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, the trust profile, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
 - Every change is a JSON line in `window/audit.log` (mode 600).
 - The header shows the instance and server; a named instance other than `prod` gets a warning-coloured band.
 

@@ -131,6 +131,7 @@ function Shell({ name, live }: { name: string; live: string }) {
   const counts = {
     open: desk.data?.counts.open ?? 0,
     blocking: desk.data?.counts.blocking ?? 0,
+    workstationHolds: desk.data?.counts.workstationHolds ?? 0,
     releases: { waiting: releases.waiting, ship: releases.ship },
   };
   const relayOffline = useRelayOfflineNotice(org);

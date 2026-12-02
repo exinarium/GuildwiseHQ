@@ -14,6 +14,7 @@ import {
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
 import { localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
+import { beyondKind, inCodeFolder, profileOf, SETUP_BEYOND } from './trust-profile.ts';
 
 /**
  * The runner's decision for a privileged server command (R18-S), kept pure so every rule is a unit test: run it now,
@@ -31,8 +32,35 @@ export type GateDecision =
       commandHash: string;
       pin?: { base: string; bound: string | null };
       note?: string;
+      /** A12: what is beyond the Standard profile (set by a gate, folded into the text by `withBeyond`). */
+      beyond?: string[];
     }
   | { action: 'refuse'; reason: string };
+
+/**
+ * A12: under the Standard profile a hold says in plain words what is beyond the profile (appended to the detail, the
+ * first line to the summary). Under Strict nothing changes: summary, detail and commandHash stay as in 1.10.x. The
+ * commandHash never depends on the profile, so an approval stays bound to the same request.
+ */
+export function withBeyond(policy: Policy, d: GateDecision, extra: string[] = []): GateDecision {
+  if (d.action !== 'hold') return d;
+  const { beyond, ...rest } = d;
+  if (profileOf(policy) !== 'standard') return rest;
+  const lines = [...(beyond ?? []), ...extra];
+  // env.ensure is partly inside Standard: when setup pending is the only reason it waits, the setup line alone says why
+  const onlySetup = d.kind === 'env.ensure' && setupPending(policy);
+  if (!lines.length && !onlySetup) {
+    const k = beyondKind(policy, d.kind);
+    if (k) lines.push(k);
+  }
+  if (setupPending(policy)) lines.push(SETUP_BEYOND);
+  if (!lines.length) return rest;
+  return {
+    ...rest,
+    summary: `${rest.summary} (beyond Standard: ${lines[0]})`.slice(0, 300),
+    detail: `${rest.detail}\n\nBeyond the Standard trust profile on this computer:\n${lines.map((l) => `  - ${l}`).join('\n')}`,
+  };
+}
 
 /** Commands that always wait for a local yes (R18-S "Held until a local approval"). */
 export const ALWAYS_HELD: Readonly<Record<string, string>> = {
@@ -251,16 +279,7 @@ export function localEnvEnsure(policy: Policy, p: EnvEnsurePayload): EnvEnsurePa
   return { ...p, access: narrowAccess(policy, p.access) };
 }
 
-export function gateEnvEnsure(policy: Policy, payload: unknown): GateDecision {
-  const parsed = EnvEnsurePayloadSchema.safeParse(payload);
-  if (!parsed.success) return { action: 'refuse', reason: 'malformed env.ensure payload' };
-  const p: EnvEnsurePayload = parsed.data;
-  const widens = p.access.allowInstall || p.access.allowedPaths.length > 0;
-  if (!widens) return { action: 'run' }; // nothing beyond the locally granted rights is asked for
-  // quiet-approvals [D3]: with the local `toolInstall` tick (and no extra paths, setup done) the checksum-verified tool
-  // downloads run without asking; dependency steps and tools without a checksum still wait for one local yes
-  if (policy.toolInstall === true && p.access.allowedPaths.length === 0 && !setupPending(policy))
-    return { action: 'run', toolsOnly: true };
+function envEnsureHold(policy: Policy, p: EnvEnsurePayload, beyond?: string[]): GateDecision {
   return {
     action: 'hold',
     kind: 'env.ensure',
@@ -276,7 +295,70 @@ export function gateEnvEnsure(policy: Policy, payload: unknown): GateDecision {
     ].join('\n'),
     commandHash: commandHashOf('env.ensure', { ...p, requestId: undefined }),
     ...(setupPending(policy) ? { note: SETUP_PENDING_NOTE } : {}),
+    ...(beyond?.length ? { beyond } : {}),
   };
+}
+
+export function gateEnvEnsure(
+  policy: Policy,
+  payload: unknown,
+  ctx: {
+    /** The runner's code folders (`config.repoRoots`); absent: nothing is inside the Standard profile. */
+    codeRoots?: readonly string[];
+    folderOk?: (path: string, roots: readonly string[]) => boolean;
+  } = {},
+): GateDecision {
+  const parsed = EnvEnsurePayloadSchema.safeParse(payload);
+  if (!parsed.success) return { action: 'refuse', reason: 'malformed env.ensure payload' };
+  const p: EnvEnsurePayload = parsed.data;
+  const widens = p.access.allowInstall || p.access.allowedPaths.length > 0;
+  if (!widens) return { action: 'run' }; // nothing beyond the locally granted rights is asked for
+  // quiet-approvals [D3]: with the local `toolInstall` tick (and no extra paths, setup done) the checksum-verified tool
+  // downloads run without asking; dependency steps and tools without a checksum still wait for one local yes
+  if (policy.toolInstall === true && p.access.allowedPaths.length === 0 && !setupPending(policy))
+    return { action: 'run', toolsOnly: true };
+  // A12 Standard profile: the same tools-only run, also with paths, when every path is a new folder inside the code folder
+  if (profileOf(policy) === 'standard' && !setupPending(policy)) {
+    const roots = ctx.codeRoots ?? [];
+    const outside = p.access.allowedPaths
+      .filter((x) => !inCodeFolder(x, roots))
+      .map((x) =>
+        roots.length
+          ? `write to ${x} is outside the runner code folder (${roots.join(', ')})`
+          : `write to ${x}: this computer has no runner code folder`,
+      );
+    const overCeiling = p.access.allowedPaths.filter(
+      (x) =>
+        inCodeFolder(x, roots) &&
+        (!policy.ceiling.mountRoots.length || !(ctx.folderOk?.(x, policy.ceiling.mountRoots) ?? false)),
+    );
+    // the ceiling wins over the profile
+    if (overCeiling.length)
+      return {
+        action: 'refuse',
+        reason: `the folder ${overCeiling[0]} is inside the Standard profile but beyond the most this computer gives DevOps (Approvals on this computer > folders DevOps may be given): nothing ran`,
+      };
+    if (outside.length) return envEnsureHold(policy, p, outside);
+    return { action: 'run', toolsOnly: true };
+  }
+  return envEnsureHold(policy, p);
+}
+
+/**
+ * `env.ensure` held after its allowed part (the checksum-verified downloads) ran: the same hold as without the tick,
+ * plus what is left. Under Standard each left item says why it is beyond the profile.
+ */
+export function heldEnvEnsure(policy: Policy, payload: unknown, left: string[]): GateDecision {
+  const parsed = EnvEnsurePayloadSchema.safeParse(payload);
+  if (!parsed.success) return { action: 'refuse', reason: 'malformed env.ensure payload' };
+  const held = envEnsureHold({ ...policy, toolInstall: false }, parsed.data);
+  return withBeyond(
+    policy,
+    held,
+    left.map(
+      (x) => `${x} is a dependency install or a tool without a checksum: not part of the Standard profile`,
+    ),
+  );
 }
 
 const touchesDelivery = (path: unknown): boolean =>
@@ -379,14 +461,32 @@ export function gateCommand(
   policy: Policy,
   command: string,
   payload: Record<string, unknown>,
-  ctx: { remoteOf?: (repoId: string) => string | null } = {},
+  ctx: {
+    remoteOf?: (repoId: string) => string | null;
+    /** A12: the runner's code folders and the ceiling check (the Standard profile's env.ensure paths). */
+    codeRoots?: readonly string[];
+    folderOk?: (path: string, roots: readonly string[]) => boolean;
+  } = {},
+): GateDecision {
+  return withBeyond(policy, gateCommandBase(policy, command, payload, ctx));
+}
+
+function gateCommandBase(
+  policy: Policy,
+  command: string,
+  payload: Record<string, unknown>,
+  ctx: {
+    remoteOf?: (repoId: string) => string | null;
+    codeRoots?: readonly string[];
+    folderOk?: (path: string, roots: readonly string[]) => boolean;
+  },
 ): GateDecision {
   const vault = gateVaultWrite(policy, command, payload);
   if (vault) return vault;
   if (command === 'release.prepare') return gateReleasePrepare(policy, payload, ctx.remoteOf);
   if (command === 'deploy.exec') return gateDeploy(policy, payload);
   if (command === 'release.sign') return gateReleaseSign(policy, payload);
-  if (command === 'env.ensure') return gateEnvEnsure(policy, payload);
+  if (command === 'env.ensure') return gateEnvEnsure(policy, payload, ctx);
   if (command === 'vault.configure') return gateVaultConfigure(policy, payload);
   const kind = ALWAYS_HELD[command];
   if (!kind) return { action: 'run' };
@@ -507,7 +607,7 @@ export function gateDevopsShift(
     };
   const pending = setupPending(policy);
   if (policy.devopsRequests === 'auto' && !pending) return { action: 'run' };
-  return {
+  return withBeyond(policy, {
     action: 'hold',
     kind: 'devops.task',
     summary: `DevOps task for ${s.agentName ?? s.agentId}${s.cardTitle ? `: ${s.cardTitle}` : ''}`.slice(
@@ -558,7 +658,7 @@ export function gateDevopsShift(
       .join('\n'),
     commandHash: commandHashOf('devops.task', s),
     ...(pending ? { note: SETUP_PENDING_NOTE } : {}),
-  };
+  });
 }
 
 // ---------------------------------------------------------------- quiet-approvals [B4]: the tidy-up
@@ -573,7 +673,7 @@ export function gateHygiene(
 ): GateDecision {
   const pending = setupPending(policy);
   if (policy.hygiene === 'run' && !pending) return { action: 'run' };
-  return {
+  return withBeyond(policy, {
     action: 'hold',
     kind: 'devops.task',
     summary: `Tidy the code folders (fixed routine) for ${s.agentName ?? s.agentId}`.slice(0, 300),
@@ -587,5 +687,5 @@ export function gateHygiene(
     ].join('\n'),
     commandHash: commandHashOf('devops.hygiene', { orgId: s.orgId, repos: s.repos }),
     ...(pending ? { note: SETUP_PENDING_NOTE } : {}),
-  };
+  });
 }
