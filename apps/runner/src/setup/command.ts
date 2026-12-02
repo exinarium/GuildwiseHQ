@@ -4,13 +4,47 @@ import type { Command } from 'commander';
 import { resolveDataDir } from '../paths.ts';
 import { POLICY_FILE } from '../policy/schema.ts';
 import { policyDir } from '../policy/store.ts';
+import { chromiumLibraryCheck } from '../toolchain/ensure.ts';
 import { realExecutor } from '../toolchain/exec.ts';
 import { installExtra, keepingToolPin } from '../toolchain/extras.ts';
+import {
+  installPlaywrightChromium,
+  type RunnerChromiumStatus,
+  runnerChromiumStatus,
+} from '../toolchain/playwright.ts';
+import type { Platform } from '../toolchain/types.ts';
 import { parseSetupOptions, type RawSetupFlags, SetupError } from './options.ts';
 import { terminalPrompter } from './prompt.ts';
 import { runSetup } from './setup.ts';
 
 const collect = (v: string, prev: string[] = []) => [...prev, v];
+
+/**
+ * Item 11: the runner's own Playwright Chromium into the shared cache (the same checksum-verified path as the
+ * environment check), then the missing-libraries check once. Never installs a system package.
+ */
+export async function installE2eBrowserNow(
+  log: (l: string) => void,
+  install: typeof installPlaywrightChromium = installPlaywrightChromium,
+  libraryCheck: typeof chromiumLibraryCheck = chromiumLibraryCheck,
+  status: () => RunnerChromiumStatus = () => runnerChromiumStatus(),
+): Promise<{ ok: boolean; detail: string; libs: { detail: string; fix?: string } | null }> {
+  const r = await install({ log });
+  if (!r.ok) return { ...r, libs: null };
+  const s = status();
+  if (!s.supported) return { ...r, libs: null };
+  const libs = await libraryCheck({
+    version: s.version,
+    exec: realExecutor,
+    platform: process.platform as Platform,
+    log,
+  });
+  return {
+    ok: true,
+    detail: `Playwright ${s.version} Chromium (rev ${s.revision}) in ${s.browsersPath}`,
+    libs: libs ? { detail: libs.detail ?? '', ...(libs.fix ? { fix: libs.fix } : {}) } : null,
+  };
+}
 
 /** Registers `guildwise-runner setup` (R20) on the runner CLI. */
 export function registerSetupCommand(program: Command): void {
@@ -54,6 +88,14 @@ export function registerSetupCommand(program: Command): void {
     )
     .option('--with-ytdlp', "install yt-dlp (video transcripts) into the runner's own folder (the default)")
     .option('--no-ytdlp', 'do not install yt-dlp')
+    .option(
+      '--with-playwright-browser',
+      "download the browser end-to-end tests use (Playwright Chromium, checksum-checked) into the runner's shared browser cache now",
+    )
+    .option(
+      '--no-playwright-browser',
+      'do not download it now (the default; the environment check installs it later)',
+    )
     .option('--wsl-distro-name <name>', 'Windows: the WSL distro the runner lives in (installer only)')
     .option(
       '--docker <mode>',
@@ -100,6 +142,18 @@ export function registerSetupCommand(program: Command): void {
               keepingToolPin(
                 policyDir(),
                 () => installExtra(name, { log: (l) => console.log(`    ${l}`) }),
+                undefined,
+                (l) => console.log(`    ${l}`),
+              ),
+            e2eBrowserStatus: () => {
+              const s = runnerChromiumStatus();
+              return { supported: s.supported, installed: s.supported && s.installed };
+            },
+            // the cache is under the pinned Guildwise tool folder: keep its pin across this terminal install
+            installE2eBrowser: () =>
+              keepingToolPin(
+                policyDir(),
+                () => installE2eBrowserNow((l) => console.log(`    ${l}`)),
                 undefined,
                 (l) => console.log(`    ${l}`),
               ),

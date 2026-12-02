@@ -947,19 +947,47 @@ async function chromiumLibraryReport(
   deps: EnsureDeps,
   log: (l: string) => void,
 ): Promise<ToolReport | null> {
-  if (deps.platform !== 'linux') return null;
   const version = playwrightVersionFor(params);
-  const b = version ? chromiumBuildFor(version, deps.platform, process.arch) : null;
-  if (!b?.ok) return null;
-  const exe = join(playwrightBrowsersPath(rootOf(deps)), b.folder, b.exe);
-  const missing = await missingChromiumLibraries(deps.exec, exe).catch(() => null);
+  if (!version) return null;
+  return chromiumLibraryCheck({
+    version,
+    exec: deps.exec,
+    platform: deps.platform,
+    root: rootOf(deps),
+    detected,
+    ...(deps.osRelease ? { osRelease: deps.osRelease } : {}),
+    log,
+  });
+}
+
+/**
+ * The missing-libraries check for an installed Playwright Chromium of `version` (shared by the environment check and
+ * setup, so both show the same text). Linux only. null: not Linux, no pinned build, none missing, or no `ldd`.
+ * `detected` absent: the package managers are probed (only to name the owner's command; nothing is installed).
+ */
+export async function chromiumLibraryCheck(o: {
+  version: string;
+  exec: Executor;
+  platform: Platform;
+  root?: string;
+  arch?: string;
+  detected?: DetectedManager[];
+  osRelease?: () => string | null;
+  log: (l: string) => void;
+}): Promise<ToolReport | null> {
+  if (o.platform !== 'linux') return null;
+  const b = chromiumBuildFor(o.version, o.platform, o.arch ?? process.arch);
+  if (!b.ok) return null;
+  const exe = join(playwrightBrowsersPath(o.root), b.folder, b.exe);
+  const missing = await missingChromiumLibraries(o.exec, exe).catch(() => null);
   if (missing === null) {
-    log('Chromium system libraries: not checked (no ldd here)');
+    o.log('Chromium system libraries: not checked (no ldd here)');
     return null;
   }
   if (!missing.length) return null;
-  log(`Chromium system libraries missing: ${missing.join(', ')}`);
-  return chromiumLibrariesReport(missing, detected, deps.osRelease ? deps.osRelease() : readOsRelease());
+  o.log(`Chromium system libraries missing: ${missing.join(', ')}`);
+  const detected = o.detected ?? (await detectManagers(o.exec, o.platform));
+  return chromiumLibrariesReport(missing, detected, o.osRelease ? o.osRelease() : readOsRelease());
 }
 
 function readOsRelease(): string | null {
