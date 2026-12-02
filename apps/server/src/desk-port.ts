@@ -32,6 +32,8 @@ export interface DeskItemRequest {
   context: Record<string, unknown>;
   /** What the Desk renders besides the text (a blocked DevOps request: the switch, the workstation, the command). */
   data?: Record<string, unknown>;
+  /** What the item is about; a later request for the same subject attaches to the open item instead of raising another. */
+  subjectKey?: string;
 }
 
 /** Appends `DeskItemCreated` in `tx` (an append transaction) and returns the new item id. */
@@ -57,6 +59,7 @@ export async function raiseDeskItem(ctx: Ctx, tx: Tx, req: DeskItemRequest): Pro
             askedBy: { kind: 'system' },
             addresseeUserId: req.routeToUserId,
             ...(req.data ? { data: req.data } : {}),
+            ...(req.subjectKey ? { subjectKey: req.subjectKey } : {}),
           },
         },
         actor: SYSTEM_ACTOR,

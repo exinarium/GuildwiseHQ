@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { localCommandOk, type RunnerToServerOf, streamId } from '@aom/shared';
+import { DEVOPS_FIX_PLACE, localCommandOk, type RunnerToServerOf, streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -209,6 +209,9 @@ export async function parkOnRejection(
               workstationName: wsName,
               cause: block.cause,
               missing: block.missing,
+              fixPlace:
+                block.cause === 'grant' || block.cause === 'box' ? DEVOPS_FIX_PLACE[block.cause] : 'terminal',
+              parkedCount: requests.length,
               ...(block.command ? { command: block.command } : {}),
             },
             askedBy: { kind: 'system' },
