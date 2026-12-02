@@ -630,6 +630,8 @@ async function commitPrepare(
       parents: [analysed],
       messages: [message],
       env: commitEnv(identity),
+      // as before: the squash is a plain commit-tree (unsigned); only the carry-over below signs, as a cherry-pick did
+      unsigned: true,
     });
   } catch (err) {
     return failed(`git commit-tree failed: ${errMsg(err)}`);

@@ -416,6 +416,8 @@ export async function commitIn(
     signOff?: boolean;
     env: Record<string, string>;
     authorDate?: string;
+    /** Never sign (a plain `git commit-tree` does not sign even when `commit.gpgsign` is on). */
+    unsigned?: boolean;
   },
 ): Promise<string> {
   const msgs = o.messages.map((m) => (o.clean ? cleanMessage(m) : m));
@@ -425,7 +427,7 @@ export async function commitIn(
     if (!who) throw new MergeRepoError('the commit identity could not be read');
     msgs[0] = addSignOff(msgs[0] as string, { name: who[1] as string, email: who[2] as string });
   }
-  const sig = await signingArgs(mr.clone);
+  const sig = o.unsigned ? { conf: [] as string[], sign: false } : await signingArgs(mr.clone);
   const r = await gitIn(
     mr,
     [

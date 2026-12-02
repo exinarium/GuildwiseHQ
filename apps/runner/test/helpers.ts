@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { afterAll } from 'vitest';
 import { type RunnerConfig, RunnerConfigSchema } from '../src/config.ts';
@@ -117,4 +118,19 @@ export function gitCommit(dir: string): void {
     const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   }
+}
+
+/** Replaces the loose object `id` (a blob) in the clone's object store with `content`: the same id, other content. */
+export function forgeBlob(clone: string, id: string, content: string): void {
+  const file = join(clone, '.git', 'objects', id.slice(0, 2), id.slice(2));
+  const raw = Buffer.from(content);
+  mkdirSync(dirname(file), { recursive: true });
+  if (existsSync(file)) chmodSync(file, 0o644);
+  writeFileSync(file, deflateSync(Buffer.concat([Buffer.from(`blob ${raw.length}\0`), raw])));
+}
+
+/** Makes a writer's `objects/info/alternates` in the clone point at `dir`. */
+export function addAlternates(clone: string, dir: string): void {
+  mkdirSync(join(clone, '.git', 'objects', 'info'), { recursive: true });
+  writeFileSync(join(clone, '.git', 'objects', 'info', 'alternates'), `${dir}\n`);
 }
