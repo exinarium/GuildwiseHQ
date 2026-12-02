@@ -246,6 +246,36 @@ describe('pushFrom: the credential of an app push', () => {
     expect(h.pushes()).toHaveLength(0);
   });
 
+  it('a rejected push whose renewal cannot mint: one push, no retry, the error carries the mint reason', async () => {
+    const repo = makeRepo();
+    registerApp(repo);
+    const h = hookOrigin(repo.origin);
+    const b = brokerOf();
+    const inner = b.creds();
+    const first = (await b.broker.getAccessToken(INSTANCE, { repositories: ['toy'] })).token;
+    h.refuse(first);
+    let renews = 0;
+    const creds: PushCredentials = {
+      ...inner,
+      renew: async () => {
+        renews++;
+        throw new AppIdentityError(APP, 'The app could not be used.', undefined, {
+          code: 'unexpected',
+          status: 503,
+          message: 'GitHub answered 503.',
+        });
+      },
+    };
+    const err = await withTip(repo, (mr, tip) => pushFrom(mr, tip, 'refs/heads/other', creds)).catch(
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(AppIdentityError);
+    expect(err.message).toContain('minting the app token failed: GitHub answered 503.');
+    expect(err.message).not.toContain(first);
+    expect(renews).toBe(1);
+    expect(h.pushes()).toHaveLength(1);
+  });
+
   it('a mint that fails once is asked again before the push', async () => {
     const repo = makeRepo();
     registerApp(repo);

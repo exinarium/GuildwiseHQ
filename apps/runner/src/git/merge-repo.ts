@@ -422,7 +422,14 @@ export async function pushFrom(
         appFailure: 'not_attached',
       };
     }
-    if (token && creds.renew) await creds.renew(url, token);
+    if (token && creds.renew) {
+      try {
+        await creds.renew(url, token);
+      } catch (err) {
+        if (!(err instanceof AppIdentityError)) throw err;
+        throw new AppIdentityError(err.app, mintFailureText(err), err.ctx, err.mint);
+      }
+    }
   }
   /* c8 ignore next */
   return { stdout: '', stderr: 'the push was not made', exitCode: 1 };

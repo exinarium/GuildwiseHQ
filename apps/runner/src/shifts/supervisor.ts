@@ -1659,6 +1659,7 @@ export class ShiftSupervisor {
       const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
       let sync: SyncMainOutcome | undefined;
       if (syncWanted && msg.prepare.syncMain) {
+        const renewOf = this.deps.shiftCredentials?.(msg.postAs).renew;
         const synced = await syncMainIntoWorking({
           repoPath: repo.localPath,
           ...(msg.prepare.syncMain.mainBranch ? { mainBranch: msg.prepare.syncMain.mainBranch } : {}),
@@ -1668,9 +1669,7 @@ export class ShiftSupervisor {
           postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
           integrationDir: paths.integration,
           ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
-          ...(this.deps.shiftCredentials?.(msg.postAs).renew
-            ? { renew: this.deps.shiftCredentials(msg.postAs).renew }
-            : {}),
+          ...(renewOf ? { renew: renewOf } : {}),
         }).catch((err) => {
           // A selected app that cannot mint stops the shift: the merge is never made under another identity.
           if (err instanceof AppIdentityError) return err;
