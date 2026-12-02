@@ -79,3 +79,22 @@ export function useRelayPasskeyApproval(id: string) {
     onSuccess: () => qc.invalidateQueries({ queryKey: approvalsKey(id) }),
   });
 }
+
+/** Refuse a held item from the Desk (the runner refuses it; approving is never relayed this way). */
+export function useDenyHeldItem(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (itemId: string) =>
+      post<PasskeyApprovalResponse>(
+        `/workstations/${id}/approvals/${encodeURIComponent(itemId)}/deny`,
+        undefined,
+        PasskeyApprovalResponseSchema,
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: approvalsKey(id) });
+      void qc.invalidateQueries({ queryKey: ['desk'] });
+      void qc.invalidateQueries({ queryKey: ['card'] });
+      void qc.invalidateQueries({ queryKey: ['workstations'] });
+    },
+  });
+}

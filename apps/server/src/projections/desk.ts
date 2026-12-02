@@ -185,6 +185,7 @@ export const deskProjectors: Record<string, Projector> = {
       data: p.data,
       addresseeUserId: p.addresseeUserId,
       topic: p.topic,
+      subjectKey: p.subjectKey,
     });
   },
 

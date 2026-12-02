@@ -36,6 +36,8 @@ export type WorkstationHygiene = z.infer<typeof WorkstationHygieneSchema>;
 
 export const WorkstationDtoSchema = z.object({
   id: z.uuid(),
+  /** A24: holds waiting on this workstation for its owner's approval. */
+  heldCount: z.number().int().optional(),
   userId: z.uuid(),
   name: z.string(),
   platform: z.string().nullable(),

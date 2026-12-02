@@ -257,6 +257,9 @@ This request runs inside a sandbox like a builder's, without asking the owner:
 ${TOOLCHAIN_AND_CLONES}
 - Inspections, reading logs and configuration, and preparing changes all work here.
 
+First check that the problem still exists (see "Before you ask for more access"); if it is already fixed, end with
+\`aom devops-done --summary "Already fixed: <what you checked>"\` and ask for nothing.
+
 If the request needs something the box does not allow (Docker, a deploy, git writes in a clone, publishing a branch, an
 install outside your folders, a remote host), do not try to work around it. Run:
 

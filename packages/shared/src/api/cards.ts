@@ -25,6 +25,7 @@ import { CardQaSchema } from './qa.ts';
 import { PublicationDtoSchema } from './research.ts';
 import { ShiftDtoSchema } from './shifts.ts';
 import { CardTestingSchema } from './testing.ts';
+import { WaitingOnWorkstationSchema } from './workstation-holds.ts';
 
 /** lean team facts of a card (see `CardDto.lean`). */
 export const LeanCardDtoSchema = z.object({
@@ -333,6 +334,8 @@ export const CardDetailResponseSchema = z.object({
   blockers: z
     .array(z.object({ deskItemId: z.uuid(), title: z.string(), keepBlockedUntil: z.string().optional() }))
     .default([]),
+  /** A24: workstations this card waits on for an approval. */
+  waitingOnWorkstations: z.array(WaitingOnWorkstationSchema).optional(),
   /** M4: test runs (evidence), bug child / parent links and the finalize state. */
   testing: CardTestingSchema.optional(),
   /** Manual QA: the steps, the assignee, the decision and the held outgoing comment (absent: the card has no QA). */

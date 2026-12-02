@@ -1,0 +1,80 @@
+import { isAbsolute, relative, resolve } from 'node:path';
+import type { Policy } from './schema.ts';
+
+/**
+ * The trust profile chosen on this computer (Approvals on this computer). `standard` lets the routine DevOps actions
+ * listed below run without a local yes; `strict` (and a policy without the field) asks for everything, as in 1.10.x.
+ * Never taken from the server. The ceiling, "setup pending" and the deny lists still apply above every entry.
+ */
+export type TrustProfile = 'strict' | 'standard';
+export type ProfileAction = 'toolInstall' | 'codeFolderWrites' | 'dependencyInstalls' | 'dockerViaGatekeeper';
+
+/**
+ * What Standard allows without a local yes. THE place to adjust (docs/RUNNER.md, "Trust profile").
+ * Owner decision 2026-12-02: dependency installs are NOT part of Standard; they still ask once.
+ */
+export const STANDARD_ALLOWS: Readonly<Record<ProfileAction, boolean>> = {
+  toolInstall: true,
+  codeFolderWrites: true,
+  dependencyInstalls: false,
+  dockerViaGatekeeper: true,
+};
+
+/** Plain lines for the approvals page and the docs, one per entry of `STANDARD_ALLOWS`. */
+export const STANDARD_DESCRIPTION: Readonly<Record<ProfileAction, string>> = {
+  toolInstall: "Download checksum-verified tools into the runner's own toolchains folder.",
+  codeFolderWrites: "Clone and write in new folders inside the runner's code folder.",
+  dependencyInstalls: "Install a project's dependencies (pnpm install and the like).",
+  dockerViaGatekeeper:
+    "Use Docker, only through the runner's Docker gatekeeper and only where this computer allows it.",
+};
+
+/** What the owner types to widen to Standard (exact, case-sensitive). */
+export const STANDARD_ACCEPT_PHRASE = 'I accept the Standard profile';
+
+export const profileOf = (p: Pick<Policy, 'trustProfile'>): TrustProfile => p.trustProfile ?? 'strict';
+
+export const profileAllows = (p: Pick<Policy, 'trustProfile'>, a: ProfileAction): boolean =>
+  profileOf(p) === 'standard' && STANDARD_ALLOWS[a];
+
+/** The descriptions of what the Standard profile allows right now (entries that are true). */
+export const standardContents = (): string[] =>
+  (Object.keys(STANDARD_ALLOWS) as ProfileAction[])
+    .filter((k) => STANDARD_ALLOWS[k])
+    .map((k) => STANDARD_DESCRIPTION[k]);
+
+/** Tool downloads without asking: the old local tick OR the Standard profile, setup done either way. */
+export const toolDownloadsAllowed = (p: {
+  trustProfile?: TrustProfile | undefined;
+  toolInstall?: boolean | undefined;
+  setupDone?: boolean | undefined;
+}): boolean => (p.toolInstall === true || profileAllows(p, 'toolInstall')) && p.setupDone === true;
+
+/** Strictly inside one of the code folders (never the folder itself). Lexical, on resolved paths. */
+export function inCodeFolder(path: string, codeRoots: readonly string[]): boolean {
+  if (!isAbsolute(path)) return false;
+  const target = resolve(path);
+  return codeRoots.some((root) => {
+    if (!isAbsolute(root)) return false;
+    const rel = relative(resolve(root), target);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  });
+}
+
+/** Why a held kind is beyond Standard, in plain words (null under Strict: nothing is "beyond" when everything asks). */
+export function beyondKind(p: Pick<Policy, 'trustProfile'>, kind: string): string | null {
+  if (profileOf(p) !== 'standard') return null;
+  switch (kind) {
+    case 'deploy.exec':
+    case 'deploy.commit_redeploy':
+      return 'a deploy is not part of the Standard profile';
+    case 'recipe.write':
+      return 'writing a deploy recipe is not part of the Standard profile';
+    case 'devops.task':
+      return 'a DevOps run outside the safety box is not part of the Standard profile';
+    default:
+      return `${kind} is not part of the Standard profile`;
+  }
+}
+
+export const SETUP_BEYOND = 'setup is not finished on this computer: the profile applies only after setup';

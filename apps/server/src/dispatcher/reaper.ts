@@ -7,6 +7,7 @@ import { endDevopsShift } from '../commands/devops.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { expirePackRequests } from '../commands/pack-hire.ts';
 import { releaseClaimEvents } from '../commands/shifts.ts';
+import { expireWorkstationHolds } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -54,6 +55,9 @@ export class Reaper {
         );
         await pruneRelayRequests(this.ctx).catch((err) =>
           this.ctx.log.error({ err }, 'relay requests prune failed'),
+        );
+        await expireWorkstationHolds(this.ctx).catch((err) =>
+          this.ctx.log.error({ err }, 'workstation holds expiry failed'),
         );
       }
     });

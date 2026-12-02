@@ -184,6 +184,7 @@ import {
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
+  ApprovalDenyPayloadSchema,
   ApprovalPasskeyPayloadSchema,
   ApprovalsHeldPayloadSchema,
   HelloLocalSchema,
@@ -1392,6 +1393,8 @@ export const UNLIMITED_SHIFTS = 100_000;
 export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
+export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
  * Announced by a runner that reports the shift limit it enforces (`heartbeat.load.maxShifts` and `limitSource`),
  * ignores the retired `pairings.json` `maxConcurrentShifts` and sends `capacity` with a `busy` rejection.
@@ -1561,6 +1564,8 @@ export const RunnerCommandNameSchema = z.enum([
   'passkey.offer',
   'passkey.withdraw',
   'approval.passkey',
+  // A24: refuse a held item from the web (never approves)
+  'approval.deny',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1698,6 +1703,8 @@ export const CommandPayloadSchemas = {
   'passkey.offer': PasskeyOfferPayloadSchema,
   'passkey.withdraw': PasskeyWithdrawPayloadSchema,
   'approval.passkey': ApprovalPasskeyPayloadSchema,
+  /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
+  'approval.deny': ApprovalDenyPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */

@@ -48,6 +48,8 @@ export interface RouteInput {
   topic?: string | null;
   /** The desk item's subkind: a stop-loss arbitration goes from the architect straight to the owner. */
   subkind?: string | null;
+  /** An environment problem: only the owner can fix a host, so it goes straight to the desk. */
+  environment?: boolean;
 }
 
 /** Active, non-DevOps agents of the org on a connected workstation whose runtime is available, least recently busy first. */
@@ -176,12 +178,13 @@ async function ceoRoute(
  * Who gets the question next (docs/ARCHITECTURE.md section 15). Pure of side effects. A named topic is asked first
  * (the card's architect, BA or builder); then the card's previous holder and the asker's seniors; then the CEO when the
  * organization has an active one (the BA is skipped then), else the BA; then the manager's desk. A stop-loss arbitration (the architect decides,
- * else the owner) goes from the architect straight to the desk. Environment, sandbox and tooling questions are not
- * routed here: they become a DevOps request (`commands/questions.ts`).
+ * else the owner) goes from the architect straight to the desk. Environment, sandbox and tooling questions go straight to
+ * the desk (`commands/env-questions.ts`): the owner decides whether DevOps is asked.
  */
 export async function nextRoute(ctx: Ctx, db: Queryable, i: RouteInput): Promise<Route> {
   const desk: Route = { routedTo: 'manager', level: 'desk' };
   if (i.from === 'desk' || i.from === 'ceo' || i.askerRole === 'ceo') return desk;
+  if (i.environment || i.subkind === DESK_SUBKIND.environmentProblem) return desk;
   if (i.subkind === DESK_SUBKIND.stopLoss && i.from !== 'raise') return desk;
   const agents = await onlineAgents(ctx, db, i);
   const { route: ceo, unreachable } = await ceoRoute(ctx, db, i);
@@ -491,6 +494,12 @@ export async function applyQuestionReport(
     const keep = (report.keepBlockedUntil as string | undefined)?.trim() || undefined;
     if (optionId && !(item.options as Array<{ id: string }>).some((o) => o.id === optionId))
       return { accepted: false, error: `--option ${optionId} is not one of the item's options` };
+    if (item.subkind === DESK_SUBKIND.environmentProblem)
+      return {
+        accepted: false,
+        error:
+          'an environment problem is decided by the owner (whether it is fixed or DevOps should fix it): escalate it with `aom escalate`.',
+      };
     const blocked = await rows<{ card_id: string }>(
       tx,
       `SELECT b.card_id FROM card_blockers b JOIN cards c ON c.id = b.card_id

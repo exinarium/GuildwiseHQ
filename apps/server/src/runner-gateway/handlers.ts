@@ -5,6 +5,7 @@ import {
   DEVOPS_PARK_FEATURE,
   DEVOPS_STATE_CAPABILITY,
   HEARTBEAT_SEC,
+  HELD_DENY_CAPABILITY,
   isDelegateServerRpc,
   LOCAL_VAULT_CAPABILITY,
   localStepText,
@@ -50,6 +51,7 @@ import {
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
+import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
 import { applyForgeReposResult, applyGitReport, applyJiraReport } from '../commands/forges.ts';
@@ -131,6 +133,7 @@ import {
   markVaultStatus,
   queueVaultConfigure,
 } from '../commands/vaults.ts';
+import { syncWorkstationHolds } from '../commands/workstation-holds.ts';
 import {
   type BrokenCloneHit,
   syncBrokenCloneNotices,
@@ -1159,6 +1162,7 @@ export class RunnerHandlers {
     conn.limitChangedAt = now;
     conn.reportsShiftLimit = (msg.capabilities ?? []).includes(SHIFT_LIMIT_REPORT_CAPABILITY);
     conn.pushesDevopsState = (msg.capabilities ?? []).includes(DEVOPS_STATE_CAPABILITY);
+    conn.relaysHeldDeny = (msg.capabilities ?? []).includes(HELD_DENY_CAPABILITY);
     conn.lastRepos = msg.repos;
     conn.lastBrokenRepos = msg.brokenRepos ?? [];
     // 1.10.0 (R18-S): what the runner decides itself. A runner that reports any of it keeps its grants locally, so the
@@ -1728,6 +1732,12 @@ export class RunnerHandlers {
     void this.syncLocalSteps(conn).catch((err) =>
       this.ctx.log.warn({ err }, 'local step notices not synced'),
     );
+    // A24: one persisted hold and one Desk item per held item. Reports are applied in order, one after the other.
+    const ws = { id: conn.workstationId, userId: conn.userId };
+    const items = msg.items;
+    conn.heldSync = (conn.heldSync ?? Promise.resolve())
+      .then(() => syncWorkstationHolds(this.ctx, ws, items))
+      .catch((err) => this.ctx.log.warn({ err }, 'workstation holds not synced'));
   }
 
   private async syncLocalSteps(conn: RunnerConn): Promise<void> {
@@ -1739,15 +1749,6 @@ export class RunnerHandlers {
         command: s.command,
         shiftId: s.shiftId,
       })),
-      ...(conn.heldItems ?? [])
-        .filter((h) => h.command)
-        .map((h) => ({
-          key: `held:${h.id}`,
-          kind: 'held',
-          summary: h.summary.slice(0, 160),
-          command: h.command as string,
-          shiftId: h.shiftId,
-        })),
     ];
     // A20: a missing DevOps grant or box setup is already one Desk item of its own while its work is parked
     const parked = await parkedStepKeys(this.ctx.pool, conn.workstationId);
@@ -1796,6 +1797,12 @@ export class RunnerHandlers {
         undefined,
         '`aom devops` is not available to the platform team: describe the need in your handoff',
       ];
+    // An environment problem with an open or recently answered question for the owner is not filed again here.
+    const problem = problemOfText(text, conn.workstationId);
+    const gate = problem
+      ? await environmentProblemGate(this.ctx.pool, agent.org_id, problem.key, this.ctx.clock.now())
+      : undefined;
+    if (gate) return [false, undefined, environmentGateRefusal(gate)];
     // Scoped to the agent's own organization: only that organization's DevOps engineer on this workstation takes it,
     // never another organization's (before 1.10.0 the oldest engineer on the machine did). Checked inside the append
     // transaction (`strictOrg`), so an engineer retired in between cannot make it fall back.
@@ -1809,6 +1816,7 @@ export class RunnerHandlers {
           cardId: shift.card_id ?? undefined,
           orgId: agent.org_id,
           strictOrg: true,
+          ...(problem ? { problemKey: problem.key } : {}),
         }),
       );
     } catch (err) {

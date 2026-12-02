@@ -60,6 +60,8 @@ export const DESK_SUBKIND = {
   loopParked: 'loop_parked',
   /** The same question asked again on the same card and stage with nothing changed: the card is parked (one item). */
   repeatQuestion: 'repeat_question',
+  /** An environment problem a card asked about (a broken test database, a full disk): one question per problem. */
+  environmentProblem: 'environment_problem',
   /** The same question was answered and asked again `SERIAL_REPEAT.parkAt` times with nothing changed: the card is parked (one item). */
   repeatLoop: 'repeat_loop',
   /** A card used its budget of passes, rounds or shifts: the architect arbitrates, then the owner. */
@@ -95,6 +97,8 @@ export const DESK_SUBKIND = {
   claudeAuthExpired: 'claude_auth_expired',
   /** easy-runner-setup: a step that waits on the workstation, with its copy-paste command (`data.command`). No mail. */
   workstationLocalStep: 'workstation_local_step',
+  /** A24: something a workstation holds until its owner approves it there (or with a passkey). One item per hold. */
+  workstationHold: 'workstation_hold',
   /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
   workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */
