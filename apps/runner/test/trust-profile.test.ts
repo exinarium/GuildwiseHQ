@@ -176,6 +176,16 @@ describe('the profile and its one list', () => {
     hold(gateEnvEnsure(set({ setupDone: false }), env(), ctx));
   });
 
+  it('setup pending alone does not call env.ensure "not part of the Standard profile"', () => {
+    const p = set({ trustProfile: 'standard', setupDone: false });
+    const via = gateCommand(p, 'env.ensure', env(), ctx);
+    expect(via.action).toBe('hold');
+    if (via.action !== 'hold') return;
+    expect(via.detail).toContain('setup is not finished');
+    expect(via.detail).not.toContain('env.ensure is not part of the Standard profile');
+    expect(via.summary).toContain('beyond Standard: setup is not finished');
+  });
+
   it('the local toolInstall tick still works first under Strict', () => {
     expect(gateEnvEnsure(set({ toolInstall: true }), env(), ctx)).toEqual({ action: 'run', toolsOnly: true });
   });

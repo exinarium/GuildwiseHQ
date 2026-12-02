@@ -47,7 +47,9 @@ export function withBeyond(policy: Policy, d: GateDecision, extra: string[] = []
   const { beyond, ...rest } = d;
   if (profileOf(policy) !== 'standard') return rest;
   const lines = [...(beyond ?? []), ...extra];
-  if (!lines.length) {
+  // env.ensure is partly inside Standard: when setup pending is the only reason it waits, the setup line alone says why
+  const onlySetup = d.kind === 'env.ensure' && setupPending(policy);
+  if (!lines.length && !onlySetup) {
     const k = beyondKind(policy, d.kind);
     if (k) lines.push(k);
   }

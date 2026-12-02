@@ -10,6 +10,8 @@
     hello: null,
     state: null,
     dialogOpen: false,
+    // the typed acceptance sentence for Standard: kept here so the 5 s refresh does not empty the field mid-typing
+    trustPhrase: '',
     timer: null,
     pairTimer: null,
   };
@@ -376,23 +378,30 @@
     const standard = a.trustProfile === 'standard';
     const list = h('ul', null, ...(a.trustProfileContents || []).map((t) => h('li', { text: t })));
     const note = h('p', { class: 'muted', text: '' });
+    if (standard) S.trustPhrase = '';
     const field = h('input', {
+      id: 'trust-phrase',
       type: 'text',
       placeholder: a.trustProfilePhrase,
       'aria-label': 'Sentence to type',
     });
+    field.value = S.trustPhrase;
     const widen = h('button', {
       class: 'btn',
       type: 'button',
       text: 'Switch to Standard',
-      disabled: true,
       onclick: async () => {
         const err = await send({ action: 'trust.profile', profile: 'standard', accept: field.value });
         if (err) note.textContent = err;
-        else refresh();
+        else {
+          S.trustPhrase = '';
+          refresh();
+        }
       },
     });
+    widen.disabled = S.trustPhrase !== a.trustProfilePhrase;
     field.addEventListener('input', () => {
+      S.trustPhrase = field.value;
       widen.disabled = field.value !== a.trustProfilePhrase;
     });
     return h(
@@ -986,12 +995,17 @@
   }
 
   // ------------------------------------------------------------ refresh
+  /** True while the owner is typing the Standard acceptance sentence: a re-render would take the focus away. */
+  function typingTrustPhrase() {
+    const el = typeof document.activeElement === 'undefined' ? null : document.activeElement;
+    return !!el && el.id === 'trust-phrase';
+  }
   async function refresh() {
-    if (S.dialogOpen) return;
+    if (S.dialogOpen || typingTrustPhrase()) return;
     let r = await api('GET', '/api/state');
     if (r.status === 401 && (await signIn())) r = await api('GET', '/api/state');
     if (r.status === 401) return showSignIn('This browser is not signed in any more. Pair it again.');
-    if (r.status !== 200) return;
+    if (r.status !== 200 || typingTrustPhrase()) return;
     S.state = r.data;
     renderHeader(r.data.header);
     document.getElementById('app').replaceChildren(...renderState(r.data));
@@ -1046,6 +1060,6 @@
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren };
+  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren, typingTrustPhrase };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();
