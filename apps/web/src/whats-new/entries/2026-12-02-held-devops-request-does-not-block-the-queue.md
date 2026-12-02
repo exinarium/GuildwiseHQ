@@ -1,5 +1,5 @@
 ---
-title: A DevOps request waiting for your yes no longer blocks the others
+title: A held DevOps request no longer blocks the others
 date: 2026-12-02
 audience: admin
 help: /help/devops-and-hygiene#devops-queue
