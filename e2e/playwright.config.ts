@@ -63,6 +63,8 @@ const config = defineConfig({
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
+    // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
+    { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },

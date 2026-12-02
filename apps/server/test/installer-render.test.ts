@@ -295,3 +295,26 @@ describe('yt-dlp is not installed by the installer', () => {
     }
   });
 });
+
+describe('one-command installer (A12.4)', () => {
+  it('the Linux main waits for the projects after the doctor; macOS does not', () => {
+    const linux = renderBash('linux', base);
+    const main = linux.slice(linux.lastIndexOf('  STEP_TOTAL='));
+    expect(main).toContain('step "Preparing your projects"');
+    expect(main.indexOf('wait_for_projects')).toBeGreaterThan(main.indexOf('run_doctor'));
+    expect(main.indexOf('wait_for_projects')).toBeLessThan(main.indexOf('summary'));
+    const mac = renderBash('macos', base);
+    const macMain = mac.slice(mac.lastIndexOf('  STEP_TOTAL='));
+    expect(macMain).not.toContain('wait_for_projects');
+    expect(macMain).not.toContain('Preparing your projects');
+  });
+
+  it('the server never chooses the trust profile: no profile variable or flag in the script or its header', () => {
+    for (const os of ['linux', 'macos'] as const) {
+      const script = renderBash(os, base);
+      expect(script, os).not.toMatch(/TRUST_PROFILE|--trust|--standard|--profile/);
+      expect(script, os).not.toContain('I accept the Standard profile');
+    }
+    expect(renderPowerShell(win)).not.toMatch(/TRUST_PROFILE|-Standard\b|--standard/);
+  });
+});

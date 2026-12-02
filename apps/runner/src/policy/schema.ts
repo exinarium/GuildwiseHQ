@@ -221,6 +221,13 @@ export const PolicySchema = z
      */
     trustProfile: z.enum(['strict', 'standard']).optional(),
     /**
+     * A12.4: repositories (normalized remote, the `installScripts` key) whose dependency installs run without a local yes
+     * while `trustProfile` is `standard`. Written only by `guildwise-runner setup` after the typed Standard acceptance,
+     * for exactly the repositories it listed. Repositories added later are not in it and still ask. Removed when the
+     * profile narrows to strict. Absent: none. Never taken from the server.
+     */
+    dependencyInstallRepos: z.record(z.string().min(1).max(500), z.literal(true)).optional(),
+    /**
      * quiet-approvals [B4]: the daily repository tidy-up runs as a fixed routine (`run`: no AI session, only branches
      * this computer pushed) or waits for a local yes (`ask`). Absent: ask.
      */
@@ -262,6 +269,15 @@ export const PolicySchema = z
       });
     if (p.docker === 'shared' && !p.dockerHost)
       ctx.addIssue({ code: 'custom', path: ['dockerHost'], message: 'docker "shared" needs dockerHost' });
+    if (
+      p.dependencyInstallRepos &&
+      Object.keys(p.dependencyInstallRepos).length > DEPENDENCY_INSTALL_REPOS_MAX
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dependencyInstallRepos'],
+        message: `at most ${DEPENDENCY_INSTALL_REPOS_MAX} repositories`,
+      });
     const ids = new Set<string>();
     for (const k of p.signingKeys) {
       if (ids.has(k.keyId))
@@ -274,6 +290,9 @@ export const PolicySchema = z
     }
   });
 export type Policy = z.infer<typeof PolicySchema>;
+
+/** A12.4: the most repositories `dependencyInstallRepos` may hold. */
+export const DEPENDENCY_INSTALL_REPOS_MAX = 500;
 
 /** The policy of a machine that never ran `setup`: every grant off, deploys ask, nothing trusted. */
 export const DEFAULT_POLICY: Policy = PolicySchema.parse({});

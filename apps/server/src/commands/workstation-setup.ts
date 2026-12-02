@@ -375,6 +375,7 @@ export async function applyEnvEnsureResult(
         summary: `Not checked: the runner could not check the environment${error ? ` (${error})` : ''}. Update the runner and check again.`,
         logTail: [],
       };
+  let askedAgain = false;
   await withAppendTx(ctx.pool, async (tx) => {
     const project = await one(tx, 'SELECT id, org_id FROM projects WHERE id=$1', [payload.projectId]);
     if (!project) return;
@@ -396,7 +397,21 @@ export async function applyEnvEnsureResult(
     const empty = report.emptyRepos ?? [];
     await syncEmptyRepoNotices(ctx, tx, project, workstationId, empty);
     if (empty.length === 0) await syncEnvironmentNotice(ctx, tx, project, workstationId, report);
+    // A12.4: a check that started before "Install packages and tools" reached the server ends "not ready" under the old
+    // access; the switch change skipped it while it was preparing, so ask once more with the access as it is now
+    if (report.state !== 'ready' && payload.access && typeof payload.access.allowInstall === 'boolean') {
+      const ws = await one(tx, 'SELECT devops_access FROM workstations WHERE id=$1', [workstationId]);
+      const now = DevOpsAccessSchema.parse(ws?.devops_access ?? {});
+      if (now.allowInstall !== payload.access.allowInstall) {
+        const again = await environmentRequestEvents(ctx, tx, project.id, workstationId, 'access_changed');
+        if (again.length) {
+          await ctx.store.append(again, { tx });
+          askedAgain = true;
+        }
+      }
+    }
   });
+  if (askedAgain) deliver(ctx, [workstationId]);
   ctx.services.dispatcher.trigger();
 }
 

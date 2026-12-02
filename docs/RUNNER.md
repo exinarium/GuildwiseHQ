@@ -32,7 +32,8 @@ The link works for 30 minutes. The script embeds the server URL, a fresh **singl
 7. pairs (`guildwise-runner pair`) with the workstation the one-time code belongs to. A machine that already has a runner (any server or organization) keeps it: the installer upgrades it only if the server offers a newer version, and the new code pairs it with the new workstation instead of failing or installing a second copy; a code that was already used (the same command run again) is reported and the existing pairing stays;
 8. asks which folders hold your code (suggests `~/src`) and runs `guildwise-runner repos add` for each;
 9. walks you through the `claude` sign-in: subscription (browser login, usage counts against your plan) or API key (stored in `config.json`, mode 0600), or later;
-10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard.
+10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard;
+11. **Preparing your projects**: waits for the projects' clones and development environments with `guildwise-runner ready --wait 900` and ends with **Ready**, or with exactly what is still missing and how to fix it (see "Ready command").
 
 **1.10.0 changes to the install** (the numbering above is the older flow; the installer now adds these steps).
 
@@ -76,6 +77,13 @@ runtime reports itself unavailable (no agent is scheduled) unless you opt out ex
 
 macOS needs none of this: it uses the built-in Seatbelt sandbox and no extra installs. Linux needs `bubblewrap` and
 `socat` (step 4).
+
+On Linux and WSL2 the runner starts every agent session on a linked worktree inside a private mount view in which the
+main clone is a copy-on-write overlay (bubblewrap 0.9 or newer; `mainCloneShield`, `auto` by default). The sandbox's
+empty mount-point files then never reach the clone's `.git`; commits, refs, logs and worktree metadata still go to the
+real disk. If the shield cannot start, the runner logs a warning once and falls back to a sweep that removes empty,
+read-only sandbox leftovers (and `*.claude-sandbox-quarantine-*` files) when the clone's last session ends and at
+start-up before the repository scan. Non-empty files are never removed.
 
 1. **Enable WSL2.** In an administrator PowerShell: `wsl --install -d Ubuntu`, then reboot when asked and create the Linux
    user when Ubuntu first starts. Check with `wsl -l -v` that Ubuntu runs as VERSION 2.
@@ -870,6 +878,22 @@ The ceiling stays above the profile: a folder inside the code folder but beyond 
 
 Change it on Approvals on this computer, "What this computer allows": **Switch to Strict** is one click; **Switch to Standard** needs the sentence `I accept the Standard profile` typed exactly. Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a wrong sentence is refused and audited as `refused`.
 
+#### Choosing the profile during setup
+
+`guildwise-runner setup` (the installer's "Setting local permissions" step) asks first, before the screen of choices: "How much may DevOps do on this computer without asking you?" The block names everything Standard would write on this computer:
+
+- the trust profile `standard`;
+- the DevOps grant for each DevOps helper the server offers for this workstation (each by name and organisation);
+- "Install packages and tools" for this workstation (item 7);
+- the runner's code folders (`repoRoots` of the runner config) added to "The most DevOps may get" (ceiling folders), each checked as the Approvals page checks a folder; a refused folder is left out and the block says why;
+- dependency installs without asking for exactly the project repositories the server offered at that moment (`dependencyInstallRepos` in `policy.json`, keyed by the normalized remote). Install scripts still follow line 5.
+
+Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard.
+
+There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
+
+Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
+
 ### Installer flags
 
 | Flag | Meaning |
@@ -1060,6 +1084,29 @@ guildwise-runner status [--data-dir <path>]
 ```
 
 Shows config summary and whether a runner process is alive (with PID, connection state, active shifts, pending outbox). With several pairings it prints one block per pairing (`--pairing <id|name>` picks one); `guildwise-runner pairings` lists them in one line each.
+
+### Ready command
+
+```sh
+guildwise-runner ready [--wait <seconds>] [--quiet-for <seconds>] [--pairing <id|name>] [--data-dir <path>]
+```
+
+Says whether the projects of this workstation are ready. The running runner records in `<pairing dir>/readiness.json` (mode 0600, written atomically, at most 100 projects and 200 clones) what it did since it connected: each `repo.clone` (cloning, cloned, failed with the reason) and each `env.ensure` (preparing, ready, failed or needs access with the summary and the first fix, or held for a local yes with what is beyond the trust profile). A reconnect keeps the log; a restart of the runner starts a new one.
+
+Without `--wait` it prints the state as it is. With `--wait` it polls every 3 s until the projects have settled: the runner is connected, nothing is cloning or preparing, nothing new happened for `--quiet-for` seconds (default 30), and at least 60 s passed since the connection (time for the server's queued commands to arrive). It prints doctor-style lines:
+
+```
+ok    project website, api: Ready: Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0
+wait  project website: still preparing
+held  project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): …
+FAIL  repository api: could not clone: authentication failed. Fix: see the Repositories tab of the project, then press Try again
+FAIL  project website: Docker is not available to the runner. Fix: …
+ok    projects: none for this workstation yet (add a repository to a project; this computer prepares it by itself)
+```
+
+Exit codes: 0 when every project is ready or there are none; 1 for any `FAIL` or `held` line (also when the runner is not connected); 4 when the wait ran out while something was still preparing.
+
+The Linux installer (and the Windows installer through Ubuntu) runs `guildwise-runner ready --wait 900` as its last step, **Preparing your projects**, after `guildwise-runner doctor` passed. It reports each line to the wizard as a health check and prints **"<App> is ready."** only when the doctor and every project are ok. A `FAIL` or `held` line ends with "installed, but these are still missing:" and the lines (exit 2); a timeout ends with "installed and still preparing your projects" (exit 0, the wizard is not told success). A runner release without `ready` gets a note and the earlier summary. The macOS installer and `install.ps1` itself are unchanged.
 
 ### PDF copy of form answers
 
