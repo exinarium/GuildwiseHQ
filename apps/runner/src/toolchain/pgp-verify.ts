@@ -36,9 +36,20 @@ const plainRun: PgpRun = (cmd, args, cwd) =>
     execFile(
       cmd,
       args,
-      { cwd, env: { ...ENV }, timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: 'utf8', windowsHide: true },
+      {
+        cwd,
+        env: { ...ENV },
+        timeout: TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+        encoding: 'utf8',
+        windowsHide: true,
+      },
       (err, stdout, stderr) => {
-        const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0;
+        const code = err
+          ? typeof (err as { code?: unknown }).code === 'number'
+            ? (err as { code: number }).code
+            : 1
+          : 0;
         resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
       },
     );
@@ -91,7 +102,9 @@ export function boxArgs(work: string, cmd: string, args: string[]): string[] {
   ];
 }
 
-export type PgpKeyInfo = { ok: true; fingerprints: string[]; revoked: boolean } | { ok: false; reason: string };
+export type PgpKeyInfo =
+  | { ok: true; fingerprints: string[]; revoked: boolean }
+  | { ok: false; reason: string };
 
 export type PgpOutcome =
   | { kind: 'good'; fingerprint: string }
@@ -117,9 +130,7 @@ export class PgpTool {
     const boxed = o.boxed ?? Boolean(bwrap);
     const base = o.run ?? plainRun;
     const run: PgpRun =
-      boxed && bwrap && !o.run
-        ? (cmd, args, cwd) => base(bwrap, boxArgs(cwd, cmd, args), cwd)
-        : base;
+      boxed && bwrap && !o.run ? (cmd, args, cwd) => base(bwrap, boxArgs(cwd, cmd, args), cwd) : base;
     return new PgpTool(gpg, gpgv, run);
   }
 
@@ -131,7 +142,14 @@ export class PgpTool {
   async inspectKey(work: string, keyFile: string): Promise<PgpKeyInfo> {
     const r = await this.run(
       this.gpg,
-      [...this.common(join(work, 'gnupg')), '--with-colons', '--import-options', 'show-only', '--import', keyFile],
+      [
+        ...this.common(join(work, 'gnupg')),
+        '--with-colons',
+        '--import-options',
+        'show-only',
+        '--import',
+        keyFile,
+      ],
       work,
     );
     if (r.code !== 0) return { ok: false, reason: `gpg could not read the key file: ${firstLine(r.stderr)}` };
@@ -152,20 +170,22 @@ export class PgpTool {
     return { ok: true, fingerprints, revoked };
   }
 
-  /** A keyring file holding only the key `fingerprint` of `keyFile`. */
-  async makeKeyring(work: string, keyFile: string, fingerprint: string): Promise<{ ok: true; keyring: string } | { ok: false; reason: string }> {
-    const home = join(work, 'gnupg');
-    const imp = await this.run(this.gpg, [...this.common(home), '--import', keyFile], work);
-    if (imp.code !== 0) return { ok: false, reason: `gpg could not import the key: ${firstLine(imp.stderr)}` };
+  /**
+   * A keyring file for `gpgv` from the key file (already shown to hold exactly the pinned key): the armour taken off with
+   * `gpg --dearmor`, no import and no agent. A key file that is not armoured is used as it is.
+   */
+  async makeKeyring(
+    work: string,
+    keyFile: string,
+  ): Promise<{ ok: true; keyring: string } | { ok: false; reason: string }> {
     const keyring = join(work, 'keyring.gpg');
-    const exp = await this.run(
+    const r = await this.run(
       this.gpg,
-      [...this.common(home), '--export-options', 'export-minimal', '--output', keyring, '--export', fingerprint],
+      [...this.common(join(work, 'gnupg')), '--output', keyring, '--dearmor', keyFile],
       work,
     );
-    if (exp.code !== 0 || !existsSync(keyring))
-      return { ok: false, reason: `gpg could not export the key: ${firstLine(exp.stderr)}` };
-    return { ok: true, keyring };
+    if (r.code === 0 && existsSync(keyring)) return { ok: true, keyring };
+    return { ok: true, keyring: keyFile };
   }
 
   /** `gpgv` of a detached signature against `keyring`; success needs GOODSIG and a VALIDSIG of the pinned primary key. */
@@ -185,7 +205,8 @@ export class PgpTool {
   }
 }
 
-const firstLine = (t: string): string => (t.split('\n').find((l) => l.trim()) ?? 'no message').trim().slice(0, 200);
+const firstLine = (t: string): string =>
+  (t.split('\n').find((l) => l.trim()) ?? 'no message').trim().slice(0, 200);
 
 /** The decision from gpgv's `--status-fd` lines. Exported for tests. */
 export function judgeStatus(status: string, code: number, pinned: string, stderr = ''): PgpOutcome {
@@ -198,11 +219,15 @@ export function judgeStatus(status: string, code: number, pinned: string, stderr
   if (has('BADSIG'))
     return { kind: 'bad', reason: 'the signature does not match the file (tampered or the wrong file)' };
   if (has('REVKEYSIG')) return { kind: 'bad', reason: 'the signing key has been revoked' };
-  if (has('EXPKEYSIG') || has('EXPSIG')) return { kind: 'bad', reason: 'the signature or the signing key has expired' };
+  if (has('EXPKEYSIG') || has('EXPSIG'))
+    return { kind: 'bad', reason: 'the signature or the signing key has expired' };
   const missing = get('NO_PUBKEY');
   const errsig = get('ERRSIG');
   if (missing || errsig) {
-    const issuer = (errsig?.[7] && /^[0-9A-Fa-f]{16,}$/.test(errsig[7]) ? errsig[7] : undefined) ?? errsig?.[1] ?? missing?.[1];
+    const issuer =
+      (errsig?.[7] && /^[0-9A-Fa-f]{16,}$/.test(errsig[7]) ? errsig[7] : undefined) ??
+      errsig?.[1] ??
+      missing?.[1];
     return {
       kind: 'other_key',
       ...(issuer ? { issuer: issuer.toUpperCase() } : {}),
@@ -213,7 +238,14 @@ export function judgeStatus(status: string, code: number, pinned: string, stderr
   if (code === 0 && has('GOODSIG') && valid) {
     const primary = (valid[valid.length - 1] ?? '').toUpperCase();
     if (primary === pinned.toUpperCase()) return { kind: 'good', fingerprint: primary };
-    return { kind: 'other_key', issuer: primary, reason: `signed by ${primary}, not by the pinned key ${pinned}` };
+    return {
+      kind: 'other_key',
+      issuer: primary,
+      reason: `signed by ${primary}, not by the pinned key ${pinned}`,
+    };
   }
-  return { kind: 'bad', reason: `gpgv did not confirm the signature (${firstLine(stderr) || `exit ${code}`})` };
+  return {
+    kind: 'bad',
+    reason: `gpgv did not confirm the signature (${firstLine(stderr) || `exit ${code}`})`,
+  };
 }

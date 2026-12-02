@@ -296,7 +296,7 @@ import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
-import type { FetchBody } from '../toolchain/pinned-fetch.ts';
+import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
@@ -2874,8 +2874,7 @@ export class ShiftSupervisor {
    */
   private async fetchPinnedRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
     const { msg } = s;
-    const mayFetch = msg.agent.isDevops === true || (msg.kind === 'card' && msg.agent.roleKey === 'builder');
-    if (!mayFetch)
+    if (!mayFetchPinned(msg))
       return { ok: false, error: '`aom fetch-pinned` is for builder and DevOps shifts' } as IpcRpcResponse;
     if (!this.deps.fetchPinned)
       return { ok: false, error: '`aom fetch-pinned` is not available on this runner' } as IpcRpcResponse;
@@ -2884,9 +2883,7 @@ export class ShiftSupervisor {
     const url = body.file.url;
     const key = body.ok ? body.verification.key : body.key;
     const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : 'no key';
-    const note = body.ok
-      ? `Fetched and checked ${url}: ${body.verification.result}${body.verification.key ? ` with ${keyText}` : ''}${body.verification.checksumUrl ? ` against ${body.verification.checksumUrl}` : ''}, sha256 ${body.file.sha256}, ${body.file.size} bytes.`
-      : `Fetch of ${url} FAILED (${body.status.replace('_', ' ')}): ${body.reason}`;
+    const note = fetchNote(body);
     try {
       appendFileSync(
         join(this.deps.paths.logs, 'fetch-pinned.jsonl'),
@@ -2904,7 +2901,9 @@ export class ShiftSupervisor {
         { mode: 0o600 },
       );
     } catch (err) {
-      this.log.warn(`could not write logs/fetch-pinned.jsonl: ${err instanceof Error ? err.message : String(err)}`);
+      this.log.warn(
+        `could not write logs/fetch-pinned.jsonl: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     try {
       if (msg.kind === 'devops') await this.deps.rpc(msg.shiftId, 'card.comment', { note });

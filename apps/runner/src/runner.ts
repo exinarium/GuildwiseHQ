@@ -353,9 +353,9 @@ import {
   withEnsureLock,
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
+import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad } from './toolchain/pinned-keys.ts';
-import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -3844,7 +3844,8 @@ export class Runner {
     params: Record<string, unknown>,
     shift: { outDirs: string[] },
   ): Promise<FetchBody> {
-    const str = (k: string): string | undefined => (typeof params[k] === 'string' ? (params[k] as string) : undefined);
+    const str = (k: string): string | undefined =>
+      typeof params[k] === 'string' ? (params[k] as string) : undefined;
     const limits = this.freshConfig().fetchPinned;
     const file = { name: 'download', url: str('url') ?? '' };
     if (!limits.enabled)
@@ -3859,7 +3860,9 @@ export class Runner {
       typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? Math.min(cfg, ask) : cfg;
     const list: PinnedLoad = msg.vault
       ? await this.vaults
-          .exclusive(msg.vault.vaultId, async (dir) => loadPinnedKeys(dir, (msg.vault as { folder: string }).folder))
+          .exclusive(msg.vault.vaultId, async (dir) =>
+            loadPinnedKeys(dir, (msg.vault as { folder: string }).folder),
+          )
           .catch(
             (err): PinnedLoad => ({
               ok: false,

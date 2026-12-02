@@ -23,7 +23,8 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,60}$/;
 const prefixSchema = (o: PinnedOptions) =>
   z.string().superRefine((v, ctx) => {
     const bad = (m: string) => ctx.addIssue({ code: 'custom', message: m });
-    if (!v.startsWith('https://') || !v.endsWith('/')) return bad(`prefix ${v}: must be https://<host>/<path>/`);
+    if (!v.startsWith('https://') || !v.endsWith('/'))
+      return bad(`prefix ${v}: must be https://<host>/<path>/`);
     let u: URL;
     try {
       u = new URL(v);
@@ -31,7 +32,8 @@ const prefixSchema = (o: PinnedOptions) =>
       return bad(`prefix ${v}: not a URL`);
     }
     if (u.username || u.password) return bad(`prefix ${v}: no user info`);
-    if (u.search || u.hash || v.includes('?') || v.includes('#')) return bad(`prefix ${v}: no query or fragment`);
+    if (u.search || u.hash || v.includes('?') || v.includes('#'))
+      return bad(`prefix ${v}: no query or fragment`);
     if (!o.allowPorts && (u.port || /^https:\/\/[^/]*:/.test(v))) return bad(`prefix ${v}: no port`);
     if (u.hostname !== u.hostname.toLowerCase() || /[A-Z]/.test(v.slice(8).split('/')[0] ?? ''))
       return bad(`prefix ${v}: the host must be lower case`);
@@ -159,7 +161,10 @@ export function loadPinnedKeys(vaultDir: string, folder: string, o: PinnedOption
         ok: false,
         reason: `the project has no pinned-key list (${folder}/${PINNED_KEYS_FILE} is missing in the project vault)`,
       };
-    return { ok: false, reason: `could not read the list: ${err instanceof Error ? err.message : String(err)}` };
+    return {
+      ok: false,
+      reason: `could not read the list: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
 
@@ -171,7 +176,10 @@ function rawPathUnsafe(rawPath: string): boolean {
 }
 
 /** The URL as the trust rules see it, or a reason it is not acceptable at all. */
-export function checkFetchUrl(raw: string, o: PinnedOptions = {}): { ok: true; url: URL } | { ok: false; reason: string } {
+export function checkFetchUrl(
+  raw: string,
+  o: PinnedOptions = {},
+): { ok: true; url: URL } | { ok: false; reason: string } {
   let u: URL;
   try {
     u = new URL(raw);
@@ -184,7 +192,8 @@ export function checkFetchUrl(raw: string, o: PinnedOptions = {}): { ok: true; u
   if (u.search || u.hash || raw.includes('?') || raw.includes('#'))
     return { ok: false, reason: 'a URL with a query or a fragment is refused' };
   const afterHost = raw.replace(/^https:\/\/[^/]*/i, '');
-  if (rawPathUnsafe(afterHost)) return { ok: false, reason: 'the URL path holds dot segments or encoded separators' };
+  if (rawPathUnsafe(afterHost))
+    return { ok: false, reason: 'the URL path holds dot segments or encoded separators' };
   return { ok: true, url: u };
 }
 
@@ -230,8 +239,6 @@ export function pickKeys(
   return list.keys.filter((k) => {
     if (!urls.every((u) => keyCovers(k, u, o))) return false;
     if (!want) return true;
-    return (
-      k.name === want || (k.type === 'openpgp' ? k.fingerprint === w : k.keyId === w)
-    );
+    return k.name === want || (k.type === 'openpgp' ? k.fingerprint === w : k.keyId === w);
   });
 }

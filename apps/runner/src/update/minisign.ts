@@ -66,7 +66,11 @@ export function verifyMinisignFile(
     minisig,
     publicKey,
   );
-  if (tooLarge) return { ok: false, reason: 'a legacy minisign signature over a file larger than 64 MiB is not supported' };
+  if (tooLarge)
+    return {
+      ok: false,
+      reason: 'a legacy minisign signature over a file larger than 64 MiB is not supported',
+    };
   return r;
 }
 

@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto';
 import {
   closeSync,
-  constants as fsc,
   createReadStream,
   createWriteStream,
+  constants as fsc,
   mkdirSync,
+  mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  mkdtempSync,
   statSync,
-  readdirSync,
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
@@ -20,17 +20,17 @@ import type { Socket } from 'node:net';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
-import { minisigKeyId, verifyMinisignFile } from '../update/minisign.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
+import { minisigKeyId, verifyMinisignFile } from '../update/minisign.ts';
 import { PgpTool } from './pgp-verify.ts';
 import {
   checkFetchUrl,
+  covers,
   fetchAllowHosts,
   type PinnedKey,
+  type PinnedList,
   type PinnedLoad,
   type PinnedOptions,
-  type PinnedList,
-  covers,
   pickKeys,
 } from './pinned-keys.ts';
 
@@ -118,7 +118,11 @@ export interface FetchContext {
 export interface FetchDeps {
   startProxy?: typeof startEgressProxy;
   /** Test hooks, passed to the proxy. */
-  proxyHooks?: { resolve?: (host: string) => Promise<string>; allowPrivate?: boolean; allowedPorts?: number[] };
+  proxyHooks?: {
+    resolve?: (host: string) => Promise<string>;
+    allowPrivate?: boolean;
+    allowedPorts?: number[];
+  };
   /** Test hook: trust this CA for the upstream servers. */
   ca?: string | Buffer;
   pinned?: PinnedOptions;
@@ -179,6 +183,8 @@ class Budget {
 
 interface Hop {
   socketPath: string;
+  /** Test hook: a TCP proxy to connect to instead of the Unix socket. */
+  endpoint?: { host: string; port: number };
   budget: Budget;
   ca?: string | Buffer;
   idleMs: number;
@@ -187,7 +193,7 @@ interface Hop {
 function tunnel(h: Hop, host: string, port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const req = http.request({
-      socketPath: h.socketPath,
+      ...(h.endpoint ? { host: h.endpoint.host, port: h.endpoint.port } : { socketPath: h.socketPath }),
       method: 'CONNECT',
       path: `${host}:${port}`,
       headers: { host: `${host}:${port}` },
@@ -197,14 +203,21 @@ function tunnel(h: Hop, host: string, port: number): Promise<Socket> {
       if (res.statusCode === 200) return resolve(socket);
       socket.destroy();
       if (res.statusCode === 403)
-        reject(new PinnedFetchError('refused', `the host ${host} is not allowed by the runner's fetch rules`));
-      else reject(new PinnedFetchError('download', `could not reach ${host} (the proxy answered ${res.statusCode})`));
+        reject(
+          new PinnedFetchError('refused', `the host ${host} is not allowed by the runner's fetch rules`),
+        );
+      else
+        reject(
+          new PinnedFetchError('download', `could not reach ${host} (the proxy answered ${res.statusCode})`),
+        );
     });
     req.on('response', (res) => {
       res.resume();
       reject(new PinnedFetchError('download', `the proxy refused the connection to ${host}`));
     });
-    req.on('error', (err) => reject(h.budget.fail(`could not reach the runner's egress proxy: ${err.message}`)));
+    req.on('error', (err) =>
+      reject(h.budget.fail(`could not reach the runner's egress proxy: ${err.message}`)),
+    );
     req.end();
   });
 }
@@ -227,8 +240,8 @@ async function getOnce(h: Hop, url: URL): Promise<http.IncomingMessage> {
   secure.setTimeout(h.idleMs, () => secure.destroy(new Error('idle')));
   return new Promise((resolve, reject) => {
     const req = https.request({
+      // no agent: the request then uses exactly this already-tunnelled, already-verified TLS socket (no DNS, no new connection)
       createConnection: () => secure,
-      agent: false,
       host: url.hostname,
       port,
       path: url.pathname,
@@ -236,7 +249,9 @@ async function getOnce(h: Hop, url: URL): Promise<http.IncomingMessage> {
       headers: { 'accept-encoding': 'identity', 'user-agent': 'guildwise-runner', host: url.host },
     });
     req.on('response', resolve);
-    req.on('error', (err) => reject(h.budget.fail(`the download from ${url.hostname} failed: ${err.message}`)));
+    req.on('error', (err) =>
+      reject(h.budget.fail(`the download from ${url.hostname} failed: ${err.message}`)),
+    );
     req.end();
   });
 }
@@ -269,7 +284,10 @@ export async function proxiedDownload(
     }
     if (status !== 200) {
       res.resume();
-      throw new PinnedFetchError('download', `${current.hostname} answered HTTP ${status} for ${current.pathname}`);
+      throw new PinnedFetchError(
+        'download',
+        `${current.hostname} answered HTTP ${status} for ${current.pathname}`,
+      );
     }
     const enc = String(res.headers['content-encoding'] ?? 'identity').toLowerCase();
     if (enc !== 'identity') {
@@ -279,7 +297,10 @@ export async function proxiedDownload(
     const len = Number(res.headers['content-length']);
     if (Number.isFinite(len) && len > o.maxBytes) {
       res.resume();
-      throw new PinnedFetchError('download', `the file is over the size limit (${len} > ${o.maxBytes} bytes)`);
+      throw new PinnedFetchError(
+        'download',
+        `the file is over the size limit (${len} > ${o.maxBytes} bytes)`,
+      );
     }
     const h256 = createHash('sha256');
     const h512 = createHash('sha512');
@@ -306,8 +327,14 @@ export async function proxiedDownload(
         out,
       );
     } catch (err) {
-      if (over) throw new PinnedFetchError('download', `the file is over the size limit (more than ${o.maxBytes} bytes)`);
-      throw o.budget.fail(`the download was interrupted: ${err instanceof Error ? err.message : String(err)}`);
+      if (over)
+        throw new PinnedFetchError(
+          'download',
+          `the file is over the size limit (more than ${o.maxBytes} bytes)`,
+        );
+      throw o.budget.fail(
+        `the download was interrupted: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     if (Number.isFinite(len) && len !== size)
       throw new PinnedFetchError('download', 'the download ended before its announced length');
@@ -325,7 +352,9 @@ export async function proxiedDownload(
 
 // ------------------------------------------------------------------------------------------------ checksum file
 
-export type ChecksumEntry = { ok: true; algo: 'sha256' | 'sha512'; hex: string } | { ok: false; reason: string };
+export type ChecksumEntry =
+  | { ok: true; algo: 'sha256' | 'sha512'; hex: string }
+  | { ok: false; reason: string };
 
 /**
  * The strict reading of a publisher's checksum file: the GNU form `<hex>  [*]<name>` and the BSD form
@@ -338,7 +367,10 @@ export function strictChecksum(text: string, name: string, checksumUrl: string):
     if (h.length === 64) found.set(h, 'sha256');
     else if (h.length === 128) found.set(h, 'sha512');
   };
-  const lines = text.replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '');
+  const lines = text
+    .replace(/\r/g, '')
+    .split('\n')
+    .filter((l) => l.trim() !== '');
   for (const line of lines) {
     const gnu = /^([0-9a-fA-F]{64}|[0-9a-fA-F]{128}) [ *](.+)$/.exec(line);
     if (gnu && gnu[2] === name) add(gnu[1] as string);
@@ -363,7 +395,8 @@ export function strictChecksum(text: string, name: string, checksumUrl: string):
 
 // ------------------------------------------------------------------------------------------------ the call
 
-const looksLikeKeyId = (s: string): boolean => /^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}|[0-9A-Fa-f]{16})$/.test(s.replace(/\s+/g, ''));
+const looksLikeKeyId = (s: string): boolean =>
+  /^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}|[0-9A-Fa-f]{16})$/.test(s.replace(/\s+/g, ''));
 
 const fileName = (url: string): string => {
   try {
@@ -393,11 +426,7 @@ function dirOf(url: string): string {
   }
 }
 
-function failBody(
-  err: PinnedFetchError,
-  file: { name: string; url: string },
-  key?: KeyRef,
-): FetchBody {
+function failBody(err: PinnedFetchError, file: { name: string; url: string }, key?: KeyRef): FetchBody {
   const status: FetchStatus =
     err.kind === 'refused' ? 'refused' : err.kind === 'verify' ? 'verification_failed' : 'download_failed';
   return {
@@ -447,7 +476,8 @@ function checkOut(out: string, outDirs: readonly string[]): string {
   if (!roots.some((r) => parent === r || parent.startsWith(r + sep)))
     throw refusal('--out must be a file in your scratch folder or temp folder');
   const target = join(parent, basename(out));
-  if (basename(out) === '' || basename(out) === '..' || basename(out) === '.') throw refusal('--out is not a file name');
+  if (basename(out) === '' || basename(out) === '..' || basename(out) === '.')
+    throw refusal('--out is not a file name');
   return target;
 }
 
@@ -457,7 +487,9 @@ async function copyOutDone(from: string, target: string): Promise<void> {
   try {
     fd = openSync(target, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o644);
   } catch (err) {
-    throw refusal(`--out: could not create ${target} (${(err as NodeJS.ErrnoException).code ?? 'error'}); it must not exist yet`);
+    throw refusal(
+      `--out: could not create ${target} (${(err as NodeJS.ErrnoException).code ?? 'error'}); it must not exist yet`,
+    );
   }
   await pipeline(createReadStream(from), createWriteStream(target, { fd, autoClose: true }));
 }
@@ -479,14 +511,19 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     const po: PinnedOptions = d.pinned ?? {};
 
     // ---- the request
-    if (!req.url) throw refusal('usage: aom fetch-pinned --url <https file URL> (--sig <URL> | --checksums <URL>)');
+    if (!req.url)
+      throw refusal('usage: aom fetch-pinned --url <https file URL> (--sig <URL> | --checksums <URL>)');
     const mode = req.sig ? 'signature' : req.checksums ? 'checksum' : undefined;
     if (!mode || (req.sig && req.checksums))
-      throw refusal('give exactly one of --sig (a detached signature) or --checksums (a publisher checksum file)');
+      throw refusal(
+        'give exactly one of --sig (a detached signature) or --checksums (a publisher checksum file)',
+      );
     if (req.checksumsSig && !req.checksums) throw refusal('--checksums-sig needs --checksums');
     if (req.name !== undefined && (!req.checksums || req.name === '' || /[/\\]/.test(req.name)))
       throw refusal('--name is the file name inside the checksum file');
-    const urls = [req.url, req.sig, req.checksums, req.checksumsSig].filter((u): u is string => typeof u === 'string');
+    const urls = [req.url, req.sig, req.checksums, req.checksumsSig].filter(
+      (u): u is string => typeof u === 'string',
+    );
     for (const u of urls) {
       const c = checkFetchUrl(u, po);
       if (!c.ok) throw refusal(`${c.reason}: ${u.slice(0, 200)}`);
@@ -509,7 +546,8 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
       const covered = (req.sig ? [req.url, sigUrl] : [req.checksums as string, sigUrl, req.url]) as string[];
       const all = pickKeys(list, covered, req.key, po).filter((k) => k.type === format);
       if (all.length === 0) {
-        const needed = req.key && looksLikeKeyId(req.key) ? req.key.replace(/\s+/g, '').toUpperCase() : undefined;
+        const needed =
+          req.key && looksLikeKeyId(req.key) ? req.key.replace(/\s+/g, '').toUpperCase() : undefined;
         throw refusal(
           `no pinned ${format === 'minisign' ? 'minisign' : 'OpenPGP'} key${req.key ? ` matching ${req.key}` : ''} may sign for ${req.url}`,
           deskHintFor(format === 'minisign' ? 'minisign key' : 'OpenPGP key', needed, dirOf(req.url)),
@@ -520,10 +558,15 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
           `several pinned keys may sign for ${req.url} (${all.map((k) => k.name).join(', ')}); name one with --key`,
         );
       key = all[0] as PinnedKey;
-      keyRef = key.type === 'openpgp' ? { name: key.name, fingerprint: key.fingerprint } : { name: key.name, keyId: key.keyId };
+      keyRef =
+        key.type === 'openpgp'
+          ? { name: key.name, fingerprint: key.fingerprint }
+          : { name: key.name, keyId: key.keyId };
     } else {
       const src = list.checksumSources.find(
-        (c) => c.prefixes.some((p) => covers(p, req.checksums as string, po)) && c.prefixes.some((p) => covers(p, req.url, po)),
+        (c) =>
+          c.prefixes.some((p) => covers(p, req.checksums as string, po)) &&
+          c.prefixes.some((p) => covers(p, req.url, po)),
       );
       if (!src)
         throw refusal(
@@ -556,8 +599,20 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
       ...(d.proxyHooks?.allowPrivate ? { allowPrivate: true } : {}),
     });
     budget = new Budget(Math.max(1000, ctx.limits.timeoutMs));
-    const hop: Hop = { socketPath, budget, ...(d.ca ? { ca: d.ca } : {}), idleMs: d.idleMs ?? 30_000 };
-    const small = (u: string, f: string) => proxiedDownload(u, join(q, f), { ...hop, maxBytes: SMALL_MAX, ...(d.maxRedirects ? { maxRedirects: d.maxRedirects } : {}) });
+    const endpoint = (proxy as { endpoint?: { host: string; port: number } }).endpoint;
+    const hop: Hop = {
+      socketPath,
+      budget,
+      ...(endpoint ? { endpoint } : {}),
+      ...(d.ca ? { ca: d.ca } : {}),
+      idleMs: d.idleMs ?? 30_000,
+    };
+    const small = (u: string, f: string) =>
+      proxiedDownload(u, join(q, f), {
+        ...hop,
+        maxBytes: SMALL_MAX,
+        ...(d.maxRedirects ? { maxRedirects: d.maxRedirects } : {}),
+      });
     const maxBytes = ctx.limits.maxBytes;
 
     // ---- the file
@@ -577,20 +632,43 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
       if (req.checksumsSig) {
         signatureUrl = req.checksumsSig;
         const sig = await small(req.checksumsSig, 'sums.sig');
-        await verifySignature({ key: key as PinnedKey, format, q, pgp: pgp ?? null, d, signed: sums, sig, hop, small });
+        await verifySignature({
+          key: key as PinnedKey,
+          format,
+          q,
+          pgp: pgp ?? null,
+          d,
+          signed: sums,
+          sig,
+          hop,
+          small,
+        });
         result = 'signature verified';
       } else result = 'checksum matched';
       const entry = strictChecksum(readFileSync(sums.path, 'utf8'), name, req.checksums);
       if (!entry.ok) throw new PinnedFetchError('verify', entry.reason);
       const have = entry.algo === 'sha256' ? file.sha256 : file.sha512;
       if (have !== entry.hex)
-        throw new PinnedFetchError('verify', `checksum mismatch: ${name} does not match its entry in ${req.checksums}`);
+        throw new PinnedFetchError(
+          'verify',
+          `checksum mismatch: ${name} does not match its entry in ${req.checksums}`,
+        );
       // a signed checksum file is a checksum check whose list is signed
       if (req.checksumsSig) result = 'signature verified';
     } else {
       signatureUrl = req.sig as string;
       const sig = await small(signatureUrl, 'file.sig');
-      await verifySignature({ key: key as PinnedKey, format, q, pgp: pgp ?? null, d, signed: file, sig, hop, small });
+      await verifySignature({
+        key: key as PinnedKey,
+        format,
+        q,
+        pgp: pgp ?? null,
+        d,
+        signed: file,
+        sig,
+        hop,
+        small,
+      });
       result = 'signature verified';
     }
 
@@ -614,7 +692,10 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
   } catch (err) {
     if (err instanceof PinnedFetchError) return failBody(err, fileRef, keyRef);
     return failBody(
-      new PinnedFetchError('download', `unexpected error: ${err instanceof Error ? err.message : String(err)}`),
+      new PinnedFetchError(
+        'download',
+        `unexpected error: ${err instanceof Error ? err.message : String(err)}`,
+      ),
       fileRef,
       keyRef,
     );
@@ -647,7 +728,10 @@ async function verifySignature(j: SigJob): Promise<void> {
     const text = readFileSync(j.sig.path, 'utf8');
     const id = minisigKeyId(text);
     if (id && id !== key.keyId)
-      throw new PinnedFetchError('verify', `signed by minisign key ${id}, not by the pinned key ${key.name} (${key.keyId})`);
+      throw new PinnedFetchError(
+        'verify',
+        `signed by minisign key ${id}, not by the pinned key ${key.name} (${key.keyId})`,
+      );
     const r = verifyMinisignFile(
       {
         blake2b512: j.signed.blake2b512,
@@ -669,16 +753,36 @@ async function verifySignature(j: SigJob): Promise<void> {
   const info = await pgp.inspectKey(j.q, keyFile);
   if (!info.ok) throw new PinnedFetchError('verify', info.reason);
   if (info.fingerprints.length !== 1)
-    throw new PinnedFetchError('verify', `the key material for ${key.name} holds ${info.fingerprints.length} keys, expected exactly one`);
+    throw new PinnedFetchError(
+      'verify',
+      `the key material for ${key.name} holds ${info.fingerprints.length} keys, expected exactly one`,
+    );
   if (info.fingerprints[0] !== key.fingerprint)
     throw new PinnedFetchError(
       'verify',
       `the key material for ${key.name} has the fingerprint ${info.fingerprints[0]}, not the pinned ${key.fingerprint}`,
     );
   if (info.revoked) throw new PinnedFetchError('verify', `the pinned key ${key.name} has been revoked`);
-  const ring = await pgp.makeKeyring(j.q, keyFile, key.fingerprint);
+  const ring = await pgp.makeKeyring(j.q, keyFile);
   if (!ring.ok) throw new PinnedFetchError('verify', ring.reason);
   const out = await pgp.verify(j.q, ring.keyring, j.sig.path, j.signed.path, key.fingerprint);
   if (out.kind === 'good') return;
   throw new PinnedFetchError('verify', out.reason);
+}
+
+/** `aom fetch-pinned` is for builder card shifts and DevOps shifts (in the box and outside it). */
+export function mayFetchPinned(msg: {
+  kind: string;
+  agent: { isDevops?: boolean | undefined; roleKey: string };
+}): boolean {
+  return msg.agent.isDevops === true || (msg.kind === 'card' && msg.agent.roleKey === 'builder');
+}
+
+/** The card note and the log line of one call: where a pin in a Dockerfile or lock file came from. */
+export function fetchNote(body: FetchBody): string {
+  const key = body.ok ? body.verification.key : body.key;
+  const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : '';
+  if (!body.ok) return `Fetch of ${body.file.url} FAILED (${body.status.replace('_', ' ')}): ${body.reason}`;
+  const v = body.verification;
+  return `Fetched and checked ${body.file.url}: ${v.result}${keyText && v.key ? ` with ${keyText}` : ''}${v.checksumUrl ? ` against ${v.checksumUrl}` : ''}, sha256 ${body.file.sha256}, ${body.file.size} bytes.`;
 }
