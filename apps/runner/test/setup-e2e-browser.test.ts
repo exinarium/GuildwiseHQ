@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { type Policy, parsePolicy } from '../src/policy/schema.ts';
 import {
   applyEdit,
   type Choices,
@@ -16,7 +17,6 @@ import { policyPath } from '../src/setup/policy-file.ts';
 import type { Prompter } from '../src/setup/prompt.ts';
 import { editItem, renderScreen } from '../src/setup/screen.ts';
 import { runSetup, type SetupDeps } from '../src/setup/setup.ts';
-import { parsePolicy, type Policy } from '../src/policy/schema.ts';
 import type { Executor } from '../src/toolchain/exec.ts';
 
 const opts = (raw: RawSetupFlags = {}, env: NodeJS.ProcessEnv = {}) => parseSetupOptions(raw, env);
@@ -65,7 +65,9 @@ describe('item 11: the end-to-end test browser on the setup screen', () => {
 
   it('renders No / Yes, with the size and the runner folder; the edit flips it', () => {
     const c = choices({ e2e: SUPPORTED });
-    expect(screenLine(c)).toMatch(/Browser for end-to-end tests \(Playwright Chromium, about 100 MB, runner's own folder\) \.+ No$/);
+    expect(screenLine(c)).toMatch(
+      /Browser for end-to-end tests \(Playwright Chromium, about 100 MB, runner's own folder\) \.+ No$/,
+    );
     expect(editableKeys(c)).toContain(E2E_BROWSER_KEY);
     const yes = applyEdit(c, E2E_BROWSER_KEY, true);
     expect(yes.e2eBrowser).toBe(true);
@@ -163,7 +165,10 @@ describe('setup runs (or skips) the end-to-end test browser install', () => {
       detail: 'Playwright 1.65.0 Chromium (rev 1254) in /x/playwright-browsers',
       libs: null,
     }));
-    const r = await runSetup(m.deps({ installE2eBrowser: install }), opts({ yes: true, withPlaywrightBrowser: true }));
+    const r = await runSetup(
+      m.deps({ installE2eBrowser: install }),
+      opts({ yes: true, withPlaywrightBrowser: true }),
+    );
     expect(r.exitCode).toBe(0);
     expect(install).toHaveBeenCalledTimes(1);
     expect(e2eLines(m.out)).toEqual([
@@ -192,7 +197,10 @@ describe('setup runs (or skips) the end-to-end test browser install', () => {
         fix: 'Ask the machine owner to run: sudo apt-get install -y libnss3 (Guildwise does not install system packages), then check again.',
       },
     }));
-    const r = await runSetup(m.deps({ installE2eBrowser: install }), opts({ yes: true, withPlaywrightBrowser: true }));
+    const r = await runSetup(
+      m.deps({ installE2eBrowser: install }),
+      opts({ yes: true, withPlaywrightBrowser: true }),
+    );
     expect(r.exitCode).toBe(0);
     const text = m.out.join('\n');
     expect(text.split('system libraries missing for Chromium').length - 1).toBe(1);
@@ -209,7 +217,10 @@ describe('setup runs (or skips) the end-to-end test browser install', () => {
       },
     ]) {
       const m = machine();
-      const r = await runSetup(m.deps({ installE2eBrowser: install }), opts({ yes: true, withPlaywrightBrowser: true }));
+      const r = await runSetup(
+        m.deps({ installE2eBrowser: install }),
+        opts({ yes: true, withPlaywrightBrowser: true }),
+      );
       expect(r.exitCode).toBe(0);
       const lines = e2eLines(m.out);
       expect(lines).toHaveLength(1);
@@ -221,7 +232,10 @@ describe('setup runs (or skips) the end-to-end test browser install', () => {
 
   it('the choice is never written to the policy', async () => {
     const a = machine();
-    await runSetup(a.deps({ installE2eBrowser: async () => ({ ok: true, detail: 'ok', libs: null }) }), opts({ yes: true, withPlaywrightBrowser: true }));
+    await runSetup(
+      a.deps({ installE2eBrowser: async () => ({ ok: true, detail: 'ok', libs: null }) }),
+      opts({ yes: true, withPlaywrightBrowser: true }),
+    );
     const b = machine();
     await runSetup(b.deps(), opts({ yes: true }));
     const strip = (t: string): Policy => {
@@ -236,7 +250,10 @@ describe('setup runs (or skips) the end-to-end test browser install', () => {
     const m = machine();
     const install = vi.fn();
     await runSetup(
-      m.deps({ installE2eBrowser: install, e2eBrowserStatus: () => ({ supported: false, installed: false }) }),
+      m.deps({
+        installE2eBrowser: install,
+        e2eBrowserStatus: () => ({ supported: false, installed: false }),
+      }),
       opts({ yes: true, withPlaywrightBrowser: true }),
     );
     expect(install).not.toHaveBeenCalled();

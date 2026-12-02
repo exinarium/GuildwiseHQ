@@ -104,7 +104,12 @@ describe('a DevOps box that breaks after the first probe', () => {
     const rej = await h.server.waitFor('shift.rejected', (m) => m.shiftId === start.shiftId);
     expect(rej.devopsBlocked).toMatchObject({ cause: 'box', missing: expect.stringContaining('bubblewrap') });
     // the refusal drops the stale probe: the broken box is reported
-    await until(() => h!.server.of('devops.state').slice(before).some((m) => m.boxes.some((b) => b.missing !== null)));
+    await until(() =>
+      h!.server
+        .of('devops.state')
+        .slice(before)
+        .some((m) => m.boxes.some((b) => b.missing !== null)),
+    );
 
     // fixed: the re-probe (at most every 30 s while broken; aged here instead of waited for) reports it
     broken = null;

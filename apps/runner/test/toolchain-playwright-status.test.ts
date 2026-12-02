@@ -95,13 +95,22 @@ describe('chromiumLibraryCheck (shared by the environment check and setup)', () 
     expect(r?.fix).toContain('Guildwise does not install system packages');
     // only ldd ran: no package manager install
     expect(exec.calls.every(([c]) => c === '/usr/bin/ldd')).toBe(true);
-    expect(exec.calls[0]?.[1]).toContain(join('chromium_headless_shell-1254', 'chrome-headless-shell-linux64'));
+    expect(exec.calls[0]?.[1]).toContain(
+      join('chromium_headless_shell-1254', 'chrome-headless-shell-linux64'),
+    );
   });
 
   it('null when nothing is missing, off Linux, or on an unpinned build', async () => {
-    expect(await chromiumLibraryCheck({ ...base, root: tmp(), exec: ldd('\tlibc.so.6 => /lib/libc.so.6\n') })).toBeNull();
     expect(
-      await chromiumLibraryCheck({ ...base, platform: 'darwin', root: tmp(), exec: ldd('\tx => not found\n') }),
+      await chromiumLibraryCheck({ ...base, root: tmp(), exec: ldd('\tlibc.so.6 => /lib/libc.so.6\n') }),
+    ).toBeNull();
+    expect(
+      await chromiumLibraryCheck({
+        ...base,
+        platform: 'darwin',
+        root: tmp(),
+        exec: ldd('\tx => not found\n'),
+      }),
     ).toBeNull();
     expect(
       await chromiumLibraryCheck({ ...base, arch: 'arm64', root: tmp(), exec: ldd('\tx => not found\n') }),

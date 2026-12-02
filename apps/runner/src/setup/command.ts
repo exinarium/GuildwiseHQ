@@ -92,7 +92,10 @@ export function registerSetupCommand(program: Command): void {
       '--with-playwright-browser',
       "download the browser end-to-end tests use (Playwright Chromium, checksum-checked) into the runner's shared browser cache now",
     )
-    .option('--no-playwright-browser', 'do not download it now (the default; the environment check installs it later)')
+    .option(
+      '--no-playwright-browser',
+      'do not download it now (the default; the environment check installs it later)',
+    )
     .option('--wsl-distro-name <name>', 'Windows: the WSL distro the runner lives in (installer only)')
     .option(
       '--docker <mode>',

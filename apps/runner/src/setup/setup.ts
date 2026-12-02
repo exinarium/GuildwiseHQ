@@ -57,7 +57,11 @@ export interface SetupDeps {
    * Item 11: installs the runner's own Playwright Chromium into the shared browser cache (checksum-verified, the same
    * path the environment check uses). `libs`: the missing-libraries report after an ok install (null: none missing).
    */
-  installE2eBrowser?: () => Promise<{ ok: boolean; detail: string; libs?: { detail: string; fix?: string } | null }>;
+  installE2eBrowser?: () => Promise<{
+    ok: boolean;
+    detail: string;
+    libs?: { detail: string; fix?: string } | null;
+  }>;
 }
 
 /** A status probe that throws only hides the line (setup never fails on it). */
