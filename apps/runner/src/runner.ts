@@ -259,6 +259,7 @@ import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
+import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
@@ -278,7 +279,6 @@ import {
 import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-folder.ts';
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
-import { ReadinessLog } from './health/readiness.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
 import { Approvals } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';

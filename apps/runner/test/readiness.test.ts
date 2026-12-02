@@ -50,7 +50,9 @@ describe('settle', () => {
   });
   it('ready, held or failed after the quiet time: settled', () => {
     for (const state of ['ready', 'held', 'failed'] as const)
-      expect(settle(true, base({ projects: { p: { repos: ['web'], state, at: iso(T0) } } }), LATE)).toBe(true);
+      expect(settle(true, base({ projects: { p: { repos: ['web'], state, at: iso(T0) } } }), LATE)).toBe(
+        true,
+      );
   });
   it('something new less than the quiet time ago: not settled', () => {
     expect(settle(true, base({ lastEventAt: iso(LATE - 10_000) }), LATE)).toBe(false);
@@ -60,7 +62,9 @@ describe('settle', () => {
 describe('readinessLines and the exit code', () => {
   it('no projects: one ok line, exit 0', () => {
     const l = readinessLines(true, base());
-    expect(l).toEqual([{ tag: 'ok', text: expect.stringContaining('projects: none for this workstation yet') }]);
+    expect(l).toEqual([
+      { tag: 'ok', text: expect.stringContaining('projects: none for this workstation yet') },
+    ]);
     expect(readyExitCode(l)).toBe(0);
   });
   it('a ready project: ok with its summary, exit 0', () => {
@@ -68,7 +72,12 @@ describe('readinessLines and the exit code', () => {
       true,
       base({
         projects: {
-          p: { repos: ['website', 'api'], state: 'ready', summary: 'Ready: Node.js 22.23.5, pnpm 12.8.1', at: '' },
+          p: {
+            repos: ['website', 'api'],
+            state: 'ready',
+            summary: 'Ready: Node.js 22.23.5, pnpm 12.8.1',
+            at: '',
+          },
         },
       }),
     );
@@ -127,10 +136,7 @@ describe('readinessLines and the exit code', () => {
     expect(l[0]?.text).toContain('repository api: could not clone: authentication failed');
   });
   it('preparing is a wait line, exit 4', () => {
-    const l = readinessLines(
-      true,
-      base({ projects: { p: { repos: ['web'], state: 'preparing', at: '' } } }),
-    );
+    const l = readinessLines(true, base({ projects: { p: { repos: ['web'], state: 'preparing', at: '' } } }));
     expect(l).toEqual([{ tag: 'wait', text: 'project web: still preparing' }]);
     expect(readyExitCode(l)).toBe(4);
   });
@@ -200,17 +206,29 @@ describe('waitReady', () => {
   });
 });
 
+/** A clock that moves one second forward on every read. */
+function ticking(): () => Date {
+  let t = T0;
+  return () => {
+    t += 1000;
+    return new Date(t);
+  };
+}
+
 describe('ReadinessLog', () => {
   it('writes atomically with mode 600 and reads back what happened', () => {
     dir = mkdtempSync(join(tmpdir(), 'readiness-'));
     const file = join(dir, 'readiness.json');
-    let t = T0;
-    const log = new ReadinessLog(file, () => new Date((t += 1000)));
+    const log = new ReadinessLog(file, ticking());
     log.connected();
     log.cloneStart('github.com/acme/web', 'web');
     log.cloneEnd('github.com/acme/web', 'web', { ok: true, state: 'cloned', detail: 'Cloned' });
     log.cloneStart('github.com/acme/api', 'api');
-    log.cloneEnd('github.com/acme/api', 'api', { ok: false, state: 'failed', error: 'authentication failed' });
+    log.cloneEnd('github.com/acme/api', 'api', {
+      ok: false,
+      state: 'failed',
+      error: 'authentication failed',
+    });
     log.ensureStart('p1', ['web']);
     log.ensureEnd('p1', ['web'], {
       state: 'failed',
@@ -222,16 +240,22 @@ describe('ReadinessLog', () => {
     const r = readReadiness(file);
     expect(r.connectedAt).toBe(iso(T0 + 1000));
     expect(r.clones['github.com/acme/web']?.state).toBe('cloned');
-    expect(r.clones['github.com/acme/api']).toMatchObject({ state: 'failed', detail: 'authentication failed' });
-    expect(r.projects.p1).toMatchObject({ state: 'failed', summary: 'Docker is missing', fix: 'install Docker' });
+    expect(r.clones['github.com/acme/api']).toMatchObject({
+      state: 'failed',
+      detail: 'authentication failed',
+    });
+    expect(r.projects.p1).toMatchObject({
+      state: 'failed',
+      summary: 'Docker is missing',
+      fix: 'install Docker',
+    });
     expect(r.projects.p2).toMatchObject({ state: 'held', beyond: ['beyond it'] });
     expect(JSON.parse(readFileSync(file, 'utf8')).lastEventAt).toBe(iso(T0 + 8000));
   });
 
   it('keeps the newest projects only', () => {
     dir = mkdtempSync(join(tmpdir(), 'readiness-'));
-    let t = T0;
-    const log = new ReadinessLog(join(dir, 'r.json'), () => new Date((t += 1000)));
+    const log = new ReadinessLog(join(dir, 'r.json'), ticking());
     for (let i = 0; i < MAX_PROJECTS + 5; i++) log.ensureStart(`p${i}`, ['x']);
     const r = log.snapshot();
     expect(Object.keys(r.projects)).toHaveLength(MAX_PROJECTS);

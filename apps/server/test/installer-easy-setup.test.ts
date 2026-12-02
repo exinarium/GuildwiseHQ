@@ -147,7 +147,9 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     });
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).toContain('runner ready --wait 900');
-    expect(r.log).toContain('report doctor:project website, api|ok|Ready (Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0)');
+    expect(r.log).toContain(
+      'report doctor:project website, api|ok|Ready (Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0)',
+    );
     expect(r.stdout).toContain('is ready.');
     expect(r.stdout).toContain('state=ready');
     expect(r.log).toContain('report summary|done|success');
@@ -155,7 +157,10 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
 
   it('no projects yet is Ready too', () => {
     setup = shHome();
-    const r = run({ READY_OUT: 'ok    projects: none for this workstation yet (add a repository)\\n', READY_RC: '0' });
+    const r = run({
+      READY_OUT: 'ok    projects: none for this workstation yet (add a repository)\\n',
+      READY_RC: '0',
+    });
     expect(r.stdout).toContain('is ready.');
     expect(r.stdout).toContain('state=none');
   });
@@ -170,7 +175,9 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).not.toContain('is ready.');
     expect(r.stdout).toContain('is installed, but these are still missing:');
-    expect(r.stdout).toContain('- project website: Docker is not available to the runner. Fix: run the installer again');
+    expect(r.stdout).toContain(
+      '- project website: Docker is not available to the runner. Fix: run the installer again',
+    );
     expect(r.stdout).toContain('you do not need to run the installer again');
     expect(r.stdout).toContain('state=missing');
     expect(r.log).toContain('report doctor:project website|fail|Docker is not available');
@@ -191,7 +198,10 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
 
   it('the wait ran out (exit 4): "still preparing", no Ready, and the wizard is not told success', () => {
     setup = shHome();
-    const r = run({ READY_OUT: 'wait  project website: still preparing (installing pnpm 12.8.1)\\n', READY_RC: '4' });
+    const r = run({
+      READY_OUT: 'wait  project website: still preparing (installing pnpm 12.8.1)\\n',
+      READY_RC: '4',
+    });
     expect(r.stdout).toContain('is installed and still preparing your projects.');
     expect(r.stdout).not.toContain('is ready.');
     expect(r.stdout).toContain('state=preparing');
@@ -199,7 +209,7 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     expect(r.log).toContain('report summary|done|failed: still preparing');
   });
 
-  it('an older runner without `ready`: a note and today\'s summary', () => {
+  it("an older runner without `ready`: a note and today's summary", () => {
     setup = shHome();
     const r = run({ OLD_RUNNER: '1', READY_OUT: '', READY_RC: '0' });
     expect(r.stdout).toContain('This runner version cannot check the projects');

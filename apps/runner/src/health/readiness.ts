@@ -84,7 +84,11 @@ export class ReadinessLog {
     this.setClone(remote, { name, state: 'cloning' });
   }
 
-  cloneEnd(remote: string, name: string, r: Pick<RepoCloneResult, 'ok' | 'state' | 'detail' | 'error'>): void {
+  cloneEnd(
+    remote: string,
+    name: string,
+    r: Pick<RepoCloneResult, 'ok' | 'state' | 'detail' | 'error'>,
+  ): void {
     const ok = r.ok && (r.state === 'cloned' || r.state === 'created');
     this.setClone(remote, {
       name,
@@ -97,7 +101,11 @@ export class ReadinessLog {
     this.setProject(projectId, { repos, state: 'preparing' });
   }
 
-  ensureEnd(projectId: string, repos: string[], report: Pick<EnvironmentReport, 'state' | 'summary' | 'tools'>): void {
+  ensureEnd(
+    projectId: string,
+    repos: string[],
+    report: Pick<EnvironmentReport, 'state' | 'summary' | 'tools'>,
+  ): void {
     const fix = report.tools?.find((t) => t.fix)?.fix;
     this.setProject(projectId, {
       repos,
@@ -111,7 +119,13 @@ export class ReadinessLog {
     this.setProject(projectId, { repos, state: 'failed', summary: cut(error) });
   }
 
-  ensureHeld(projectId: string, repos: string[], summary: string, beyond: string[] = [], heldId?: string): void {
+  ensureHeld(
+    projectId: string,
+    repos: string[],
+    summary: string,
+    beyond: string[] = [],
+    heldId?: string,
+  ): void {
     this.setProject(projectId, {
       repos,
       state: 'held',
@@ -161,7 +175,12 @@ export interface SettleOptions {
 export const SETTLE_DEFAULTS: SettleOptions = { quietForMs: 30_000, minSinceConnectMs: 60_000 };
 
 /** True when the projects have settled: connected, nothing busy, quiet for a while, and not just after connecting. */
-export function settle(connected: boolean, r: Readiness, nowMs: number, opts: SettleOptions = SETTLE_DEFAULTS): boolean {
+export function settle(
+  connected: boolean,
+  r: Readiness,
+  nowMs: number,
+  opts: SettleOptions = SETTLE_DEFAULTS,
+): boolean {
   if (!connected || !r.connectedAt) return false;
   const since = Date.parse(r.connectedAt);
   if (!Number.isFinite(since) || nowMs - since < opts.minSinceConnectMs) return false;
@@ -260,7 +279,10 @@ export async function waitReady(
   let lines = readinessLines(connected, r, deps.approvalsUrl?.());
   // the wait ran out before the first minute or the quiet time: nothing failed yet, so it is still preparing
   if (!settled && opts.waitMs > 0 && connected && !lines.some((l) => l.tag !== 'ok'))
-    lines = [...lines.filter((l) => !l.text.startsWith('projects: none')), { tag: 'wait', text: 'projects: still arriving from the server' }];
+    lines = [
+      ...lines.filter((l) => !l.text.startsWith('projects: none')),
+      { tag: 'wait', text: 'projects: still arriving from the server' },
+    ];
   for (const l of lines) deps.print(formatLine(l));
   return readyExitCode(lines);
 }
