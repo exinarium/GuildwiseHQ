@@ -65,6 +65,17 @@ export const GIT_HARDEN_ARGS: readonly string[] = [
   'core.useReplaceRefs=false',
   '-c',
   'core.commitGraph=false',
+  // Sessions on a main clone see its top-level files (`packed-refs` among them) through the main-clone shield's overlay,
+  // fixed at session start; only `refs/` is live. A `pack-refs --prune` on the host (what `gc --auto` runs, started by a
+  // fetch's `maintenance run --auto` or a commit) moves loose refs into a `packed-refs` those sessions cannot see and
+  // deletes the loose files: a live session's own branch would vanish. The runner's git never packs refs and never starts
+  // automatic housekeeping in any clone (sandbox/main-clone-shield.ts).
+  '-c',
+  'gc.auto=0',
+  '-c',
+  'maintenance.auto=false',
+  '-c',
+  'gc.packRefs=false',
 ];
 
 /** Environment of every git the runner starts: no system-wide configuration, no prompts. */

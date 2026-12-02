@@ -150,8 +150,14 @@ are needed so the deny stays a readable bind. Note this as the one intentional h
 
 **Known limit (document in the module comment):** a file at the top of `C` that the runner replaces on the host
 mid-session (for example `packed-refs` after `git pack-refs`, or `config`) can look stale through the overlay until the
-session ends. `refs/` is bound live, so loose refs (what fetch and commit write) are always current. Today's per-command
-binds pin those files too, just for a shorter time. This is acceptable; say so in the comment.
+session ends. `refs/` is bound live, but loose refs are only current while nothing packs them (correction found in
+review): `pack-refs --all --prune`, which `gc --auto` runs and which a fetch (`maintenance run --auto`) or a commit can
+start, moves the loose refs into the host's `packed-refs` and deletes the loose files. A live session then sees neither:
+its own branch is gone, HEAD is unborn, and its next commit is a parentless root commit. Therefore every git the runner
+starts carries `-c gc.auto=0 -c maintenance.auto=false -c gc.packRefs=false` (`GIT_HARDEN_ARGS`), agents are denied
+`pack-refs`, and `packed-refs` is in the common dir's deny list, so an agent's `gc --auto` cannot rewrite it. The owner's
+own `git gc` or `git pack-refs` in the main clone while sessions run is the remaining case; run it with no session on the
+clone.
 
 **Not in scope, unchanged:** `createSandboxPlaceholders` and `removeSandboxStubs` for the card worktree (`cwd`). Those stubs
 live in the card's own worktree, not the main clone, and are handled at shift end already.
@@ -281,7 +287,9 @@ another card's `C/worktrees/<other>/HEAD` all fail, and that a commit in the car
   and falls back with a WARN. It could not be tried from inside this design sandbox (no namespaces there), so UAT must
   confirm it on the workstation.
 - **Overlay over a lower that changes on the host**: the staleness note above. Only `refs`, `objects`, `logs` and
-  `worktrees` are guaranteed live.
+  `worktrees` are live, and loose refs stay loose only because nothing the runner or an agent runs packs them.
+- **Clone filesystem as an overlay lower**: the probe overlays each clone root itself (cached per filesystem), so a
+  clone on a filesystem overlayfs refuses (WSL drvfs under /mnt/c, fuse) falls back instead of failing every start.
 - **Signals**: bwrap does not forward SIGTERM; kill the process group.
 - **Fallback mode** keeps today's live-plant window (the scan can fail while sessions run). GWP-42's broken report makes
   that visible instead of silent.

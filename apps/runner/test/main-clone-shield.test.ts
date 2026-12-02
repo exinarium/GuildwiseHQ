@@ -1,10 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   mainCloneShieldArgs,
+  probeArgs,
+  resetShieldProbe,
   resetShieldWarning,
+  shieldAvailable,
   shieldCommand,
   versionAtLeast,
 } from '../src/sandbox/main-clone-shield.ts';
@@ -112,6 +115,89 @@ describe('shieldCommand', () => {
     expect(b).toBe(cmd);
     expect(warns).toHaveLength(1);
     expect(warns[0]).toContain('main-clone shield unavailable (nested bwrap does not start)');
+  });
+
+  it('probes the clone roots it would overlay, and warns once per clone', async () => {
+    const one = common();
+    const bare = common('bare');
+    const seen: string[][] = [];
+    const probe = async (roots: string[]) => {
+      seen.push(roots);
+      return roots.includes(bare.root)
+        ? { ok: false as const, reason: 'overlay refused' }
+        : { ok: true as const };
+    };
+    const warns: string[] = [];
+    const a = await shieldCommand(cmd, {
+      ...base,
+      gitDirs: [one.c, one.c],
+      probe,
+      warn: (m) => warns.push(m),
+    });
+    const b = await shieldCommand(cmd, { ...base, gitDirs: [bare.c], probe, warn: (m) => warns.push(m) });
+    const c = await shieldCommand(cmd, { ...base, gitDirs: [bare.c], probe, warn: (m) => warns.push(m) });
+    expect(seen[0]).toEqual([one.root]);
+    expect(seen[1]).toEqual([bare.root]);
+    expect(a.bin).toBe('bwrap');
+    expect(b).toBe(cmd);
+    expect(c).toBe(cmd);
+    expect(warns).toHaveLength(1);
+  });
+});
+
+describe('shieldAvailable', () => {
+  afterEach(() => resetShieldProbe());
+
+  /** A fake bwrap: prints a version, logs every call, and refuses an overlay of a folder named `refuse-*`. */
+  function fakeBwrap(): { bin: string; calls: () => string[] } {
+    const d = mkdtempSync(join(tmpdir(), 'fake-bwrap-'));
+    dirs.push(d);
+    const log = join(d, 'calls');
+    writeFileSync(log, '');
+    const bin = join(d, 'bwrap');
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "bubblewrap 0.11.0"; exit 0; fi\necho "$*" >> "${log}"\ncase "$*" in *refuse-*) echo "overlay: wrong fs type" >&2; exit 1;; esac\nexit 0\n`,
+    );
+    chmodSync(bin, 0o755);
+    return { bin, calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+  }
+
+  it('probes an overlay of the clone root itself, once per filesystem', async () => {
+    const f = fakeBwrap();
+    const { root } = common();
+    expect(await shieldAvailable(f.bin, [root])).toEqual({ ok: true });
+    expect(await shieldAvailable(f.bin, [root])).toEqual({ ok: true });
+    const calls = f.calls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe(probeArgs(f.bin, root).join(' '));
+  });
+
+  it('fails, naming the root, when the clone filesystem cannot be an overlay lower layer', async () => {
+    const f = fakeBwrap();
+    const parent = mkdtempSync(join(tmpdir(), 'refuse-'));
+    dirs.push(parent);
+    const r = await shieldAvailable(f.bin, [parent]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toContain('wrong fs type');
+      expect(r.reason).toContain(parent);
+    }
+  });
+
+  it('fails when bwrap is missing or too old', async () => {
+    expect(await shieldAvailable('/nonexistent/bwrap', ['/tmp'])).toEqual({
+      ok: false,
+      reason: 'bwrap is not installed',
+    });
+    resetShieldProbe();
+    const d = mkdtempSync(join(tmpdir(), 'old-bwrap-'));
+    dirs.push(d);
+    const bin = join(d, 'bwrap');
+    writeFileSync(bin, '#!/bin/sh\necho "bubblewrap 0.8.0"\n');
+    chmodSync(bin, 0o755);
+    const r = await shieldAvailable(bin, ['/tmp']);
+    expect(r.ok).toBe(false);
   });
 });
 

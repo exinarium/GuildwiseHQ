@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -15,9 +15,17 @@ import { basename, dirname, join, resolve } from 'node:path';
  * are bound through to the real disk (what a commit must reach). The deny lists are unchanged: inside the shield every listed
  * path is still bound over, so the protection is the same; only the place of the mount points moved.
  *
- * Known limit: a file at the top of the common dir that the runner replaces on the host mid-session (`packed-refs` after
- * `git pack-refs`, `config`) can look stale through the overlay until the session ends. `refs/` is bound live, so loose refs
- * (what fetch and commit write) are always current. Today's per-command binds pin those files too, for a shorter time.
+ * Known limit: a file at the top of the common dir that is replaced on the host mid-session (`packed-refs`, `config`) can
+ * look stale through the overlay until the session ends. `refs/` is bound live, but loose refs are only current while
+ * nothing packs them: `pack-refs --prune` (run by `gc --auto`, which a fetch or commit can start) moves them into the host's
+ * `packed-refs` and deletes the loose files, and a session would then no longer see its own branch. So nothing packs refs
+ * in a main clone while sessions use it:
+ *  - every git the runner starts carries `gc.auto=0`, `maintenance.auto=false` and `gc.packRefs=false` (git/harden.ts
+ *    `GIT_HARDEN_ARGS`);
+ *  - agents are denied `pack-refs`, and `packed-refs` is in the deny list of the common dir (git/harden.ts
+ *    `commonDirFence`), so an agent's `gc --auto` cannot rewrite it.
+ * The owner's own `git gc` or `git pack-refs` in the main clone while sessions run is not covered: run it with no session
+ * on the clone (or with `-c gc.packRefs=false`).
  *
  * The one intentional host write stays: `commonDirFence` creates a missing `info/`, `packed-refs` and `objects/info`. They are
  * valid git state, not placeholders.
@@ -79,50 +87,95 @@ export const versionAtLeast = (text: string, min: [number, number]): boolean => 
   return maj > min[0] || (maj === min[0] && mino >= min[1]);
 };
 
-let probe: Promise<ShieldProbe> | undefined;
+let version: Promise<ShieldProbe> | undefined;
+/** Cached per filesystem (device id) of a clone root: an overlay lower layer must be a filesystem overlayfs accepts. */
+const perFs = new Map<string, Promise<ShieldProbe>>();
 
-/** Probe (cached for the process): bwrap >= 0.9 with `--tmp-overlay`, and a nested bwrap inside it works. */
-export function shieldAvailable(bwrap = 'bwrap'): Promise<ShieldProbe> {
-  probe ??= (async (): Promise<ShieldProbe> => {
+const deviceOf = (p: string): string | undefined => {
+  try {
+    return String(statSync(p).dev);
+  } catch {
+    return undefined;
+  }
+};
+
+/** bwrap args of one probe: `dir` as an overlay with a private upper layer, and a nested bwrap inside it. */
+export const probeArgs = (bwrap: string, dir: string): string[] => [
+  '--dev-bind',
+  '/',
+  '/',
+  '--overlay-src',
+  dir,
+  '--tmp-overlay',
+  dir,
+  '--die-with-parent',
+  '--',
+  bwrap,
+  '--dev-bind',
+  '/',
+  '/',
+  '--',
+  'true',
+];
+
+/**
+ * Probe: bwrap >= 0.9 with `--tmp-overlay`, and for the filesystem of every `root` (the clone roots the shield would
+ * overlay) an overlay of that root with a nested bwrap inside it works. A clone on a filesystem overlayfs refuses as a lower
+ * layer (WSL's drvfs under /mnt/c, some fuse mounts) fails here and the session falls back, instead of failing to start.
+ * The overlay's upper layer is a tmpfs, so the probe writes nothing to the clone. Cached per process and filesystem.
+ * Without roots, a fresh folder under the temp dir is probed.
+ */
+export async function shieldAvailable(bwrap = 'bwrap', roots: readonly string[] = []): Promise<ShieldProbe> {
+  version ??= (async (): Promise<ShieldProbe> => {
     const v = await run(bwrap, ['--version']);
     if (v.code !== 0) return { ok: false, reason: 'bwrap is not installed' };
     if (!versionAtLeast(v.out, [0, 9]))
       return { ok: false, reason: `bwrap too old for --tmp-overlay (${v.out})` };
+    return { ok: true };
+  })();
+  const v = await version;
+  if (!v.ok) return v;
+  if (!roots.length) {
     const dir = mkdtempSync(join(tmpdir(), 'shield-probe-'));
     try {
-      const r = await run(bwrap, [
-        '--dev-bind',
-        '/',
-        '/',
-        '--overlay-src',
-        dir,
-        '--tmp-overlay',
-        dir,
-        '--die-with-parent',
-        '--',
-        bwrap,
-        '--dev-bind',
-        '/',
-        '/',
-        '--',
-        'true',
-      ]);
-      return r.code === 0
-        ? { ok: true }
-        : { ok: false, reason: `nested bwrap does not start: ${r.out.slice(0, 200)}` };
+      return await probeOne(bwrap, dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  })();
-  return probe;
+  }
+  for (const root of new Set(roots.map((r) => resolve(r)))) {
+    const dev = deviceOf(root);
+    const key = dev === undefined ? `path:${root}` : `dev:${dev}`;
+    let p = perFs.get(key);
+    if (!p) {
+      p = probeOne(bwrap, root);
+      perFs.set(key, p);
+    }
+    const r = await p;
+    if (!r.ok) return { ok: false, reason: `${r.reason} (overlay of ${root})` };
+  }
+  return { ok: true };
 }
 
-/** Test only: forget the cached probe. */
+async function probeOne(bwrap: string, dir: string): Promise<ShieldProbe> {
+  const r = await run(bwrap, probeArgs(bwrap, dir));
+  return r.code === 0
+    ? { ok: true }
+    : { ok: false, reason: `nested bwrap does not start: ${r.out.slice(0, 200)}` };
+}
+
+/** Test only: forget the cached probes. */
 export function resetShieldProbe(): void {
-  probe = undefined;
+  version = undefined;
+  perFs.clear();
 }
 
-let warned = false;
+const warned = new Set<string>();
+
+/** The clone roots the shield overlays for `gitDirs`. */
+export const shieldRoots = (gitDirs: readonly string[]): string[] => [
+  ...new Set(gitDirs.map((d) => rootOf(resolve(d)))),
+];
 
 export interface ShieldableCommand {
   bin: string;
@@ -141,17 +194,19 @@ export async function shieldCommand<C extends ShieldableCommand>(
     sandboxMode: 'required' | 'best_effort' | 'off';
     platform?: NodeJS.Platform;
     warn?: (m: string) => void;
-    probe?: () => Promise<ShieldProbe>;
+    probe?: (roots: string[]) => Promise<ShieldProbe>;
   },
 ): Promise<C> {
   if ((o.platform ?? process.platform) !== 'linux') return cmd;
   if (o.mainCloneShield === 'off' || o.sandboxMode === 'off') return cmd;
   const args = mainCloneShieldArgs({ gitDirs: o.gitDirs });
   if (!args) return cmd;
-  const p = await (o.probe ?? shieldAvailable)();
+  const roots = shieldRoots(o.gitDirs);
+  const p = await (o.probe ?? ((r: string[]) => shieldAvailable('bwrap', r)))(roots);
   if (!p.ok) {
-    if (!warned) {
-      warned = true;
+    const key = roots.join('\0');
+    if (!warned.has(key)) {
+      warned.add(key);
       (o.warn ?? ((m: string) => process.stderr.write(`${m}\n`)))(
         `WARN sandbox: main-clone shield unavailable (${p.reason}); sandbox stubs can reach ${[...new Set(o.gitDirs)].join(', ')} while sessions run`,
       );
@@ -161,7 +216,7 @@ export async function shieldCommand<C extends ShieldableCommand>(
   return { ...cmd, bin: 'bwrap', args: [...args, '--', cmd.bin, ...cmd.args] };
 }
 
-/** Test only: allow the one-time warning again. */
+/** Test only: allow the one-time warnings again. */
 export function resetShieldWarning(): void {
-  warned = false;
+  warned.clear();
 }
