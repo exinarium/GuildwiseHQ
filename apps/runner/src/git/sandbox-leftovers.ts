@@ -1,8 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { COMMON_DIR_DENIED_NAMES, OBJECTS_DENIED } from './harden.ts';
 import { isLockStub, SANDBOX_LOCK_NAMES } from './config-lock.ts';
+import { COMMON_DIR_DENIED_NAMES, OBJECTS_DENIED } from './harden.ts';
 
 /**
  * The sandbox binds over every path it protects and, for a path that does not exist, first creates it on the host as an empty
@@ -65,15 +65,16 @@ function consider(
   tracked?: (p: string) => boolean,
   allowDir = true,
   quiet = false,
-): void {
+): boolean {
   let st: ReturnType<typeof lstatSync>;
   try {
     st = lstatSync(p);
   } catch {
-    return; // not there: nothing to do
+    return false; // not there: nothing to do
   }
-  const keep = (why: string): void => {
+  const keep = (why: string): false => {
     if (!quiet) res.kept.push({ path: p, why });
+    return false;
   };
   if (st.isSymbolicLink()) return keep('not a plain file (symlink)');
   if (st.isDirectory()) {
@@ -89,10 +90,10 @@ function consider(
     try {
       rmdirSync(p);
       res.removed.push(p);
+      return true;
     } catch {
-      keep('folder cannot be removed');
+      return keep('folder cannot be removed');
     }
-    return;
   }
   if (!st.isFile()) return keep('not a plain file');
   if (st.size > 0)
@@ -109,8 +110,9 @@ function consider(
     if (!again.isFile() || again.size !== 0 || again.ino !== st.ino) return keep('changed while sweeping');
     unlinkSync(p);
     res.removed.push(p);
+    return true;
   } catch {
-    keep('cannot be removed');
+    return keep('cannot be removed');
   }
 }
 
@@ -174,7 +176,10 @@ export function describeSweep(r: SweepResult): string {
  * Removes the sandbox's leftovers from one main clone. The common dir is swept with filesystem calls only; git is asked
  * (`ls-files`) afterwards, and only for work-tree paths.
  */
-export function sweepSandboxLeftovers(repoRoot: string, opts: { log?: (r: SweepResult) => void } = {}): SweepResult {
+export function sweepSandboxLeftovers(
+  repoRoot: string,
+  opts: { log?: (r: SweepResult) => void } = {},
+): SweepResult {
   const root = resolve(repoRoot);
   const res: SweepResult = { repo: root, removed: [], kept: [] };
   const common = commonDirOf(root);
@@ -232,4 +237,42 @@ export function cloneRootsUnder(root: string, depth = 0, out: string[] = []): st
     if (e.isDirectory() && !WALK_SKIP.has(e.name) && !e.name.startsWith('.'))
       cloneRootsUnder(join(base, e.name), depth + 1, out);
   return out;
+}
+
+export interface StartupSweepSteps {
+  repoRoots: readonly string[];
+  /** Kills the sessions an earlier runner process left (shifts/orphans.ts); null: cannot be looked for on this platform. */
+  killOrphans: () => number | null;
+  /** The repository scan: runs only after every clone was swept. */
+  scan: () => Promise<void>;
+  log: { info: (m: string) => void; warn: (m: string) => void };
+  /** Test seam: the sweep of one clone. */
+  sweep?: (repo: string, opts: { log?: (r: SweepResult) => void }) => SweepResult;
+  /** Test seam: the clones under one repo root. */
+  clones?: (root: string) => string[];
+}
+
+/**
+ * Runner start-up, in this order: the sessions of an earlier process are killed (no live session holds a plant any more),
+ * then every clone under the repo roots is swept (an empty `.git/commondir` would make the scan drop the clone), then the scan.
+ * A failed sweep of one clone is logged and never stops the others or the scan.
+ */
+export async function sweepThenScan(s: StartupSweepSteps): Promise<void> {
+  const killed = s.killOrphans();
+  if (killed === null) s.log.warn('orphaned agent sessions cannot be looked for on this platform');
+  else if (killed > 0) s.log.warn(`killed ${killed} process(es) of agent sessions an earlier runner left`);
+  const sweep = s.sweep ?? sweepSandboxLeftovers;
+  const clones = s.clones ?? ((r: string) => cloneRootsUnder(r));
+  for (const root of s.repoRoots) {
+    for (const repo of clones(root)) {
+      try {
+        sweep(repo, {
+          log: (r) => (r.kept.length ? s.log.warn(describeSweep(r)) : s.log.info(describeSweep(r))),
+        });
+      } catch (err) {
+        s.log.warn(`sandbox leftovers sweep of ${repo} failed: ${String(err)}`);
+      }
+    }
+  }
+  await s.scan();
 }

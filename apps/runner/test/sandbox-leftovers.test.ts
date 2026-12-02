@@ -16,10 +16,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { holdSandboxRepo } from '../src/git/config-lock.ts';
 import { COMMON_DIR_DENIED_NAMES } from '../src/git/harden.ts';
+import { scanRepos } from '../src/git/repo-scan.ts';
 import {
   cloneRootsUnder,
   describeSweep,
   sweepSandboxLeftovers,
+  sweepThenScan,
 } from '../src/git/sandbox-leftovers.ts';
 
 const dirs: string[] = [];
@@ -181,5 +183,130 @@ describe('holdSandboxRepo with a fake sandbox', () => {
     writeFileSync(join(common, 'MERGE_HEAD'), 'abc\n');
     release();
     expect(existsSync(join(common, 'MERGE_HEAD'))).toBe(true);
+  });
+});
+
+describe('sweepThenScan (runner start-up)', () => {
+  const quietLog = () => {
+    const lines: string[] = [];
+    return {
+      lines,
+      log: { info: (m: string) => lines.push(m), warn: (m: string) => lines.push(`WARN ${m}`) },
+    };
+  };
+
+  it('kills orphans, then sweeps every clone, then scans: a clone with sandbox leftovers is reported as a normal repo', async () => {
+    const { base, clone, common } = makeClone();
+    git(clone, 'remote', 'add', 'origin', 'https://example.test/acme/repo.git');
+    fakeSandboxPlants(clone, common);
+    expect(() => git(clone, 'status')).toThrow(); // empty commondir: git is broken before the sweep
+    const calls: string[] = [];
+    let reported: Awaited<ReturnType<typeof scanRepos>> = [];
+    const { lines, log } = quietLog();
+    await sweepThenScan({
+      repoRoots: [base],
+      killOrphans: () => {
+        calls.push('killOrphans');
+        return 2;
+      },
+      sweep: (repo, o) => {
+        calls.push(`sweep ${repo}`);
+        return sweepSandboxLeftovers(repo, o);
+      },
+      scan: async () => {
+        calls.push('scan');
+        reported = await scanRepos([base]);
+      },
+      log,
+    });
+    expect(calls).toEqual(['killOrphans', `sweep ${clone}`, 'scan']);
+    expect(reported).toEqual([
+      expect.objectContaining({
+        localPath: clone,
+        remoteUrl: 'https://example.test/acme/repo.git',
+        headBranch: 'main',
+      }),
+    ]);
+    expect(list(common).filter((n) => n.startsWith('commondir'))).toEqual([]);
+    expect(lines[0]).toBe('WARN killed 2 process(es) of agent sessions an earlier runner left');
+    expect(lines[1]).toMatch(/^sandbox leftovers .*: removed \d+/);
+  });
+
+  it('sweeps every clone under every root, and a failed sweep stops neither the others nor the scan', async () => {
+    const a = makeClone();
+    const b = makeClone();
+    plant(join(b.common, 'commondir'));
+    const calls: string[] = [];
+    const { lines, log } = quietLog();
+    await sweepThenScan({
+      repoRoots: [a.base, b.base],
+      killOrphans: () => null,
+      sweep: (repo, o) => {
+        calls.push(`sweep ${repo}`);
+        if (repo === a.clone) throw new Error('boom');
+        return sweepSandboxLeftovers(repo, o);
+      },
+      scan: async () => {
+        calls.push('scan');
+      },
+      log,
+    });
+    expect(calls).toEqual([`sweep ${a.clone}`, `sweep ${b.clone}`, 'scan']);
+    expect(existsSync(join(b.common, 'commondir'))).toBe(false);
+    expect(lines).toContain('WARN orphaned agent sessions cannot be looked for on this platform');
+    expect(lines).toContain(`WARN sandbox leftovers sweep of ${a.clone} failed: Error: boom`);
+  });
+
+  it('SIGKILL with no release: the plants of a killed fake sandbox are removed at the next start-up, real files kept', async () => {
+    const { base, clone, common } = makeClone();
+    writeFileSync(join(common, 'MERGE_HEAD'), 'abc\n'); // a real merge in progress
+    // The fake sandbox: a separate process that plants mount points, like bwrap does, and then is killed with -9 while the
+    // session holds the clone. The runner died with it, so no holdSandboxRepo release ever runs.
+    const script = [
+      "const fs = require('node:fs'), path = require('node:path');",
+      'const plant = (p) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.closeSync(fs.openSync(p, "wx", 0o444)); };',
+      'for (const p of process.argv.slice(1)) plant(p);',
+      "process.stdout.write('ready\\n');",
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    const plants = [
+      join(common, 'commondir'),
+      join(common, 'ORIG_HEAD'),
+      join(common, 'config.lock'),
+      join(common, '.claude', 'hooks'),
+      join(common, '.mcp.json'),
+      join(common, 'commondir.claude-sandbox-quarantine-0123456789ab'),
+      join(clone, '.mcp.json'),
+    ];
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['-e', script, ...plants], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await new Promise<void>((res, rej) => {
+      child.stdout.once('data', () => res());
+      child.once('exit', (c) => rej(new Error(`fake sandbox exited early (${c})`)));
+    });
+    const exited = new Promise((r) => child.once('exit', (_c, sig) => r(sig)));
+    child.kill('SIGKILL');
+    expect(await exited).toBe('SIGKILL');
+    for (const p of plants) expect(existsSync(p)).toBe(true); // nothing cleaned them: the release never ran
+    expect(() => git(clone, 'status')).toThrow();
+
+    let scanned = false;
+    const { log } = quietLog();
+    await sweepThenScan({
+      repoRoots: [base],
+      killOrphans: () => 0,
+      scan: async () => {
+        scanned = true;
+        expect(git(clone, 'rev-parse', '--git-common-dir').trim()).toBe('.git'); // clean before the scan
+      },
+      log,
+    });
+    expect(scanned).toBe(true);
+    for (const p of plants) expect(existsSync(p)).toBe(false);
+    expect(existsSync(join(common, '.claude'))).toBe(false);
+    expect(existsSync(join(common, 'MERGE_HEAD'))).toBe(true);
+    expect(git(clone, 'status', '--short')).toBe('');
   });
 });

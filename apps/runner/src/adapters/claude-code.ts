@@ -58,12 +58,12 @@ import {
 } from '../devops/guard.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { holdSandboxRepo } from '../git/config-lock.ts';
-import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
@@ -723,7 +723,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /** The command inside the main-clone shield when it applies (sandbox/main-clone-shield.ts); DevOps outside a box is never shielded. */
-  private shielded<C extends { bin: string; args: string[] }>(cmd: C, cwd: string, devops: boolean): Promise<C> {
+  private shielded<C extends { bin: string; args: string[] }>(
+    cmd: C,
+    cwd: string,
+    devops: boolean,
+  ): Promise<C> {
     if (devops) return Promise.resolve(cmd);
     return shieldCommand(cmd, {
       gitDirs: gitDirsOf(cwd),

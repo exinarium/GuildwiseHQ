@@ -25,30 +25,51 @@ function common(name = '.git'): { root: string; c: string } {
 
 const ok = async () => ({ ok: true as const });
 const cmd = { bin: '/usr/bin/claude', args: ['-p', 'x'], env: { A: '1' }, cwd: '/w', stdin: 's' };
-const base = { mainCloneShield: 'auto' as const, sandboxMode: 'required' as const, platform: 'linux' as const };
+const base = {
+  mainCloneShield: 'auto' as const,
+  sandboxMode: 'required' as const,
+  platform: 'linux' as const,
+};
 
 describe('mainCloneShieldArgs', () => {
   it('overlays the root, binds the real parts, then the info overlay, in order', () => {
     const { root, c } = common();
     expect(mainCloneShieldArgs({ gitDirs: [c] })).toEqual([
-      '--dev-bind', '/', '/',
-      '--overlay-src', root, '--tmp-overlay', root,
-      '--bind', `${c}/objects`, `${c}/objects`,
-      '--bind', `${c}/refs`, `${c}/refs`,
-      '--bind', `${c}/logs`, `${c}/logs`,
-      '--bind', `${c}/worktrees`, `${c}/worktrees`,
-      '--overlay-src', `${c}/objects/info`, '--tmp-overlay', `${c}/objects/info`,
+      '--dev-bind',
+      '/',
+      '/',
+      '--overlay-src',
+      root,
+      '--tmp-overlay',
+      root,
+      '--bind',
+      `${c}/objects`,
+      `${c}/objects`,
+      '--bind',
+      `${c}/refs`,
+      `${c}/refs`,
+      '--bind',
+      `${c}/logs`,
+      `${c}/logs`,
+      '--bind',
+      `${c}/worktrees`,
+      `${c}/worktrees`,
+      '--overlay-src',
+      `${c}/objects/info`,
+      '--tmp-overlay',
+      `${c}/objects/info`,
       '--die-with-parent',
     ]);
   });
 
-  it('handles a bare common dir, duplicates, two clones and keepReal', () => {
+  it('handles a bare common dir, duplicates and two clones', () => {
     const bare = common('bare');
     const two = common();
-    const args = mainCloneShieldArgs({ gitDirs: [bare.c, bare.c, two.c], keepReal: [two.root] }) as string[];
+    const args = mainCloneShieldArgs({ gitDirs: [bare.c, bare.c, two.c] }) as string[];
     expect(args.filter((a) => a === '--tmp-overlay')).toHaveLength(4);
     expect(args).toContain(bare.root);
-    expect(args.slice(-4)).toEqual(['--bind', two.root, two.root, '--die-with-parent']);
+    expect(args).not.toContain(join(two.root, '.git', 'config'));
+    expect(args.at(-1)).toBe('--die-with-parent');
   });
 
   it('skips parts that do not exist and returns nothing without a common dir', () => {

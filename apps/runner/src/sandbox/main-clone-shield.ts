@@ -26,12 +26,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 export interface ShieldInput {
   /** `gitDirsOf(cwd)`: the common dirs of the session's linked worktree. */
   gitDirs: string[];
-  /** Write roots of the session that lie under a shielded root (normally none): bound through as they are. */
-  keepReal?: string[];
   bwrap?: string;
 }
 
-/** The parts of a common dir that stay on the real disk. */
+/**
+ * The parts of a common dir that stay on the real disk. Every write root a session has under a main clone is one of these
+ * (claude-policy `gitWriteScope`: the worktree's admin dir under `worktrees/`, `objects`, `refs`, `logs`); the session's
+ * other write roots (its home, scratch, tmp, caches and the card worktree itself) lie outside every clone.
+ */
 const REAL_PARTS = ['objects', 'refs', 'logs', 'worktrees'] as const;
 
 /** The repository root of a common dir: `<root>/.git` -> `<root>`; a bare common dir is its own root. */
@@ -52,7 +54,6 @@ export function mainCloneShieldArgs(i: ShieldInput): string[] | undefined {
     const info = join(c, 'objects', 'info');
     if (existsSync(info)) args.push('--overlay-src', info, '--tmp-overlay', info);
   }
-  for (const p of i.keepReal ?? []) if (existsSync(p)) args.push('--bind', p, p);
   args.push('--die-with-parent');
   return args;
 }
@@ -62,7 +63,11 @@ export type ShieldProbe = { ok: true } | { ok: false; reason: string };
 const run = (bin: string, args: string[]): Promise<{ code: number; out: string }> =>
   new Promise((res) => {
     execFile(bin, args, { timeout: 15_000 }, (err, stdout, stderr) => {
-      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0;
+      const code = err
+        ? typeof (err as { code?: unknown }).code === 'number'
+          ? (err as { code: number }).code
+          : 1
+        : 0;
       res({ code, out: `${stdout}${stderr}`.trim() });
     });
   });
@@ -81,7 +86,8 @@ export function shieldAvailable(bwrap = 'bwrap'): Promise<ShieldProbe> {
   probe ??= (async (): Promise<ShieldProbe> => {
     const v = await run(bwrap, ['--version']);
     if (v.code !== 0) return { ok: false, reason: 'bwrap is not installed' };
-    if (!versionAtLeast(v.out, [0, 9])) return { ok: false, reason: `bwrap too old for --tmp-overlay (${v.out})` };
+    if (!versionAtLeast(v.out, [0, 9]))
+      return { ok: false, reason: `bwrap too old for --tmp-overlay (${v.out})` };
     const dir = mkdtempSync(join(tmpdir(), 'shield-probe-'));
     try {
       const r = await run(bwrap, [
@@ -101,7 +107,9 @@ export function shieldAvailable(bwrap = 'bwrap'): Promise<ShieldProbe> {
         '--',
         'true',
       ]);
-      return r.code === 0 ? { ok: true } : { ok: false, reason: `nested bwrap does not start: ${r.out.slice(0, 200)}` };
+      return r.code === 0
+        ? { ok: true }
+        : { ok: false, reason: `nested bwrap does not start: ${r.out.slice(0, 200)}` };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -132,14 +140,13 @@ export async function shieldCommand<C extends ShieldableCommand>(
     mainCloneShield: 'auto' | 'off';
     sandboxMode: 'required' | 'best_effort' | 'off';
     platform?: NodeJS.Platform;
-    keepReal?: string[];
     warn?: (m: string) => void;
     probe?: () => Promise<ShieldProbe>;
   },
 ): Promise<C> {
   if ((o.platform ?? process.platform) !== 'linux') return cmd;
   if (o.mainCloneShield === 'off' || o.sandboxMode === 'off') return cmd;
-  const args = mainCloneShieldArgs({ gitDirs: o.gitDirs, ...(o.keepReal ? { keepReal: o.keepReal } : {}) });
+  const args = mainCloneShieldArgs({ gitDirs: o.gitDirs });
   if (!args) return cmd;
   const p = await (o.probe ?? shieldAvailable)();
   if (!p.ok) {
