@@ -22,8 +22,8 @@ describe('the board report rule', () => {
     expect(renderChatInstructions({ ...(agent as object), roleKey: 'builder' } as never, ctx)).toContain(
       BOARD_REPORT_RULE,
     );
-    expect(
-      renderDirectSystemPrompt({ chat: { agent, context: ctx }, tools: [] }),
-    ).toContain(BOARD_REPORT_RULE);
+    expect(renderDirectSystemPrompt({ chat: { agent, context: ctx }, tools: [] })).toContain(
+      BOARD_REPORT_RULE,
+    );
   });
 });

@@ -22,7 +22,10 @@ describe('the session env dir is allowed by the session own settings file, not t
   async function setup() {
     const t = tmp();
     const bin = join(t, 'fakeclaude');
-    writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(t, 'args.txt')}"\necho '{"type":"system"}'\nexit 0\n`);
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(t, 'args.txt')}"\necho '{"type":"system"}'\nexit 0\n`,
+    );
     chmodSync(bin, 0o755);
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
@@ -59,7 +62,12 @@ describe('the session env dir is allowed by the session own settings file, not t
         },
         agent,
       };
-      const s = await (adapter as any).startChatSession(input, input, false, (adapter as any).account('main'));
+      const s = await (adapter as any).startChatSession(
+        input,
+        input,
+        false,
+        (adapter as any).account('main'),
+      );
       for await (const _ of s.events());
       return readFileSync(join(t, 'args.txt'), 'utf8').split('\n');
     };
@@ -90,7 +98,9 @@ describe('the session env dir is allowed by the session own settings file, not t
     const first = readFileSync(join(d1, 'settings.json'), 'utf8');
     await s.chat('chat-2', d2);
     expect(readFileSync(join(d1, 'settings.json'), 'utf8')).toBe(first);
-    expect(JSON.parse(readFileSync(join(d2, 'settings.json'), 'utf8')).sandbox.filesystem.allowRead).toEqual([d2]);
+    expect(JSON.parse(readFileSync(join(d2, 'settings.json'), 'utf8')).sandbox.filesystem.allowRead).toEqual([
+      d2,
+    ]);
     const shared = JSON.stringify(s.shared());
     expect(shared).not.toContain(d1);
     expect(shared).not.toContain(d2);

@@ -39,7 +39,10 @@ async function setup(name = 'chat') {
         report: async () => ({ accepted: true, message: 'ok' }),
         rpc: async (req) => {
           created.push(req.params);
-          return { ok: true, result: { ref: `GWP-${created.length}`, stage: 'investigate', status: 'ready' } };
+          return {
+            ok: true,
+            result: { ref: `GWP-${created.length}`, stage: 'investigate', status: 'ready' },
+          };
         },
       },
     },
@@ -121,9 +124,10 @@ describe('aom recovers from a lost session env file', () => {
   it('a file that stays unreadable while the session is live says so, not that it ended', async () => {
     const s = await setup();
     const ctx = s.ctxFor();
-    ctx.resolveEnv = (e) => resolveShiftEnv(e, () => {
-      throw Object.assign(new Error('denied'), { code: 'EACCES' });
-    });
+    ctx.resolveEnv = (e) =>
+      resolveShiftEnv(e, () => {
+        throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      });
     ctx.env = { ...s.raw };
     const code = await runAom(['card', 'specify', 'GWP-1'], ctx);
     expect(code).not.toBe(0);
@@ -134,7 +138,7 @@ describe('aom recovers from a lost session env file', () => {
     expect(text).not.toContain(s.cred.token);
   });
 
-  it('no pointer: today\'s message and no retry', async () => {
+  it("no pointer: today's message and no retry", async () => {
     const s = await setup();
     const ctx = s.ctxFor();
     ctx.env = { AOM_IPC_URL: s.ipc.url };
@@ -173,7 +177,10 @@ describe('live session registry', () => {
   it('GET-less /v1/session needs no bearer, answers only the state and rejects bad bodies', async () => {
     const s = await setup('http');
     const post = (body: unknown) =>
-      fetch(`${s.ipc.url}/v1/session`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+      fetch(`${s.ipc.url}/v1/session`, {
+        method: 'POST',
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      });
     const ok = await post({ sessionId: s.sid });
     expect(ok.status).toBe(200);
     const json = (await ok.json()) as Record<string, unknown>;

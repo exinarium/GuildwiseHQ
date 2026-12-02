@@ -3,7 +3,6 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { liveSessionState } from '../session/shift-credential.ts';
 import {
   IPC_REPORT_PATH,
   IPC_RPC_PATH,
@@ -15,6 +14,7 @@ import {
   IpcRpcRequestSchema,
   type IpcRpcResponse,
 } from '@aom/shared';
+import { liveSessionState } from '../session/shift-credential.ts';
 
 export interface ShiftIpcHandler {
   report(req: IpcReportRequest): Promise<IpcReportResponse | { status: number; error: string }>;

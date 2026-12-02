@@ -1,7 +1,7 @@
 import {
   ACTION_CLASSES,
-  CEO_BOARD_REPORT_RULE,
   type ActionClass,
+  CEO_BOARD_REPORT_RULE,
   type CeoPolicy,
   type CeoShift,
   CLASS_LABEL,

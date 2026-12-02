@@ -335,7 +335,9 @@ async function post(
         body: JSON.stringify(body),
       });
     } catch (err) {
-      throw new Error(`cannot reach the runner at ${c.url}: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(
+        `cannot reach the runner at ${c.url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     let json: Record<string, unknown> = {};
     try {
