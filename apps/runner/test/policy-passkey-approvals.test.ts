@@ -169,6 +169,18 @@ describe('publishing a v2 challenge', () => {
     expect(a.last(r.id)?.passkey).toBeUndefined();
   });
 
+  it('credentialIds lists passkeys bound to this workstation and legacy unbound ones, never one bound elsewhere', () => {
+    const elsewhere: TrustedPasskey = { ...TRUSTED, credentialId: 'cred-elsewhere', workstationId: WS2 };
+    const { workstationId: _ws, ...legacyBase } = TRUSTED;
+    const legacy: TrustedPasskey = { ...legacyBase, credentialId: 'cred-legacy' };
+    const a = env({ trusted: [TRUSTED, elsewhere, legacy] });
+    const r = recipe(a);
+    const ids = a.last(r.id)?.passkey?.credentialIds ?? [];
+    expect(ids).toContain(TRUSTED.credentialId);
+    expect(ids).toContain('cred-legacy');
+    expect(ids).not.toContain('cred-elsewhere');
+  });
+
   it('an ineligible item gets a request hash only', () => {
     const a = env();
     const r = envEnsure(a, [tool, { ...deps, fields: { ...deps.fields, scripts: 'allowed' } }]);

@@ -51,6 +51,16 @@ export function approvalChallengePreimage(b: ApprovalChallengeBinding): string {
   ].join('\n');
 }
 
+/** Length of the request code: the start of the request hash both the Desk and the workstation show, to compare them. */
+export const APPROVAL_REQUEST_CODE_LENGTH = 12;
+
+/** The short request code of a request hash (the item's version, or the group hash); null without a hash. */
+export function approvalRequestCode(requestHash: string | undefined | null): string | null {
+  return typeof requestHash === 'string' && requestHash.length > 0
+    ? requestHash.slice(0, APPROVAL_REQUEST_CODE_LENGTH)
+    : null;
+}
+
 /** Fixed vectors: the runner, server and web tests check that each side hashes the same bytes. */
 export const APPROVAL_CHALLENGE_VECTORS: readonly { binding: ApprovalChallengeBinding; challenge: string }[] =
   [

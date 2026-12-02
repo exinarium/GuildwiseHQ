@@ -1,9 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HeldItem } from '@aom/shared';
+import { approvalRequestCode, type HeldItem } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { Approvals } from '../src/policy/approvals.ts';
+import { Approvals, requestHashOf } from '../src/policy/approvals.ts';
 import { approve, deny, type PolicyCliDeps, pendingList } from '../src/policy/cli.ts';
 import { sha256Hex } from '../src/policy/deploy-pin.ts';
 import {
@@ -518,6 +518,28 @@ describe('approvals page and CLI', () => {
     const lines = readAudit(a.dir).filter((l) => l.action !== 'refused');
     expect(lines.map((l) => l.action)).toEqual(['group.approve', 'held.approve', 'held.approve']);
     expect(lines[1]?.after).toMatchObject({ group: g.id, groupHash: g.group.hash });
+  });
+
+  it('the page shows the same request code as the Desk: the group hash for a group, the version for a single item', () => {
+    const a = env();
+    const e = holdEnv(a, 'c1');
+    holdRecipe(a);
+    const d = holdDeploy(a);
+    const waiting = buildState(ctxOf(a)).waiting as Array<{
+      id: string;
+      version?: string;
+      requestCode?: string;
+      group?: { hash: string };
+    }>;
+    const g = waiting.find((w) => w.id === e.group?.id);
+    const single = waiting.find((w) => w.id === d.id);
+    expect(g?.requestCode).toBe(g?.group?.hash.slice(0, 12));
+    expect(g?.requestCode).toMatch(/^[0-9a-f]{12}$/);
+    expect(single?.requestCode).toBe(single?.version?.slice(0, 12));
+    // the request hash the Desk is sent is exactly what the code is cut from
+    const rec = a.held.get(d.id);
+    if (!rec) throw new Error('no record');
+    expect(single?.requestCode).toBe(approvalRequestCode(requestHashOf(rec)));
   });
 
   it('the page refuses a whole group with held.denyGroup', async () => {

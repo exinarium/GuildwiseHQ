@@ -1,4 +1,4 @@
-import { approvalChallengePreimage, type HeldItem } from '@aom/shared';
+import { approvalChallengePreimage, approvalRequestCode, type HeldItem } from '@aom/shared';
 
 function base64url(bytes: ArrayBuffer): string {
   let s = '';
@@ -39,4 +39,4 @@ export async function approvalChallengeMatches(
 
 /** The short request code both the Desk and the workstation's own Approvals page show, to compare them. */
 export const requestCode = (requestHash: string | undefined): string | null =>
-  requestHash ? requestHash.slice(0, 12) : null;
+  approvalRequestCode(requestHash);

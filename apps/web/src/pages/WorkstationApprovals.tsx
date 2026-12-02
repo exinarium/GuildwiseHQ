@@ -27,11 +27,13 @@ import {
   TextInput,
 } from '../components/ui.tsx';
 import { GroupSteps } from '../components/WorkstationHoldDeskItem.tsx';
+import { requestCode } from '../lib/approval-challenge.ts';
 
 /*
  * Workstation page > Approvals (R22, DESIGN R18-S2). What the runner holds for a local yes, and the passkeys it may trust.
- * A passkey approves only a redeploy at a new commit and a recipe write, and only once the workstation trusts it
- * (`guildwise-runner passkey trust` on the machine). This page comes from the server, so it can never be the authority:
+ * A passkey approves only the routine kinds (PASSKEY_APPROVABLE_KINDS, and for env.ensure and groups only what the runner
+ * marks eligible), only once the workstation trusts it (`guildwise-runner passkey trust` on the machine), and only for
+ * that workstation and that exact request: each row shows the request code the workstation's own page shows. This page comes from the server, so it can never be the authority:
  * the runner checks every assertion itself, and everything else needs `guildwise-runner approve` on the machine.
  */
 
@@ -70,9 +72,11 @@ export function WorkstationApprovals() {
         back={{ to: '/workstations', label: 'Workstations' }}
       />
       <Callout className="mb-5" data-testid="approvals-rule">
-        The workstation decides what runs on it. A passkey can approve only two routine things: a redeploy at
-        a new commit and a recipe change, and only after you trust it on the workstation with{' '}
-        <code>guildwise-runner passkey trust</code>. Everything else needs{' '}
+        The workstation decides what runs on it. A passkey can approve only routine things: a redeploy at a
+        new commit, a recipe change, internet for test services, an environment check that only installs
+        checksum-verified tools or script-free dependencies, and a group made only of these. It works only
+        after you trust it on that workstation with <code>guildwise-runner passkey trust</code>, and each
+        approval is bound to that workstation and that exact request. Everything else needs{' '}
         <code>guildwise-runner approve</code> on the workstation itself.
       </Callout>
       <div className="flex flex-col gap-5">
@@ -184,6 +188,12 @@ function HeldRow({
       {/* the runner's own words, shown as text */}
       <p className="text-sm break-words text-fg">{item.summary}</p>
       {item.group && <GroupSteps actions={item.group.actions} ranWithout={item.group.ranWithout} />}
+      {requestCode(item.requestHash) && (
+        <p className="text-xs text-muted" data-testid={`request-code-${item.id}`}>
+          Request code <code>{requestCode(item.requestHash)}</code>: the workstation's own Approvals page
+          shows the same code for this request.
+        </p>
+      )}
       {item.passkeyApprovable ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button

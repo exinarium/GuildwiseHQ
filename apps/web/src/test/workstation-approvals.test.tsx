@@ -173,6 +173,15 @@ describe('Approvals page (R22)', () => {
     expect(screen.getByTestId('approvals-rule').textContent).toContain('guildwise-runner passkey trust');
   });
 
+  it('shows the request code beside an item with a request hash, and none without one', async () => {
+    renderPage();
+    const recipe = await screen.findByTestId('held-recipe-1');
+    expect(within(recipe).getByTestId('request-code-recipe-1').textContent).toContain(
+      `Request code ${REQ.slice(0, 12)}`,
+    );
+    expect(screen.queryByTestId('request-code-grant-1')).toBeNull();
+  });
+
   it('asks the passkey for the runner’s challenge, relays the assertion and shows the runner’s answer', async () => {
     webauthn.startAuthentication.mockResolvedValue({
       id: CRED,

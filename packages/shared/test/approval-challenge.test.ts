@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APPROVAL_CHALLENGE_VECTORS,
   approvalChallengePreimage,
+  approvalRequestCode,
   PASSKEY_APPROVABLE_KINDS,
 } from '../src/index.ts';
 
@@ -56,5 +57,11 @@ describe('the v2 passkey approval challenge', () => {
 
   it('env.ensure and group may be passkey-approvable (the runner decides per item)', () => {
     expect(PASSKEY_APPROVABLE_KINDS).toEqual(expect.arrayContaining(['env.ensure', 'group']));
+  });
+
+  it('the request code is the first 12 characters of the request hash, and null without one', () => {
+    expect(approvalRequestCode('0123456789abcdef'.repeat(4))).toBe('0123456789ab');
+    expect(approvalRequestCode(undefined)).toBeNull();
+    expect(approvalRequestCode('')).toBeNull();
   });
 });

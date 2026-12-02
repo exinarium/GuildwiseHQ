@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { urlHasPassword } from '@aom/shared';
+import { approvalRequestCode as requestCodeOf, urlHasPassword } from '@aom/shared';
 import { z } from 'zod';
 import { ceilingRootRefusal } from '../box/folder-check.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
@@ -205,6 +205,8 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
     expiresAt: g.expiresAt,
     canPin: false,
     command: cmd(ctx, 'approve', [g.id]),
+    // the same short code the Desk shows for this request (first 12 characters of the group hash), to compare them
+    requestCode: requestCodeOf(g.hash),
     group: {
       hash: g.hash,
       actions: g.actions.map((a) => ({ label: a.label, fields: a.fields })),
@@ -225,6 +227,8 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       id: r.id,
       // S2: the page sends back the version it shows; an item that changed meanwhile is refused (409)
       version: r.version ?? heldVersion(r),
+      // the same short code the Desk shows for this request (first 12 characters of the request hash)
+      requestCode: requestCodeOf(r.version ?? heldVersion(r)),
       kind: r.kind,
       what: HELD_WHAT[r.kind] ?? r.kind,
       summary: r.summary,

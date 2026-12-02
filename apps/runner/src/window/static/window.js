@@ -335,6 +335,10 @@
             )
           : null,
         it.note ? h('p', { class: 'muted', text: it.note }) : null,
+        // the Desk's passkey dialog shows the same code for this exact request: compare them before you approve there
+        typeof it.requestCode === 'string' && it.requestCode
+          ? h('p', { class: 'muted request-code', text: `Request code ${it.requestCode}` })
+          : null,
         h('p', { class: 'muted', text: `Asked ${when(it.createdAt)}. Waits until ${when(it.expiresAt)}.` }),
         it.terminalOnly
           ? h(
