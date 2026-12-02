@@ -58,6 +58,21 @@ export const HeldItemSchema = z.object({
   command: LocalCommandField,
   /** The shift this item belongs to, so the card that waits can show the command. */
   shiftId: z.uuid().optional().catch(undefined),
+  /**
+   * Present on a grouped approval (`kind: 'group'`): related held items of one setup answered with one yes. `actions`
+   * are the exact steps it runs, in order; `ranWithout` the steps that need no yes. Dropped (not refused) when invalid.
+   */
+  group: z
+    .object({
+      members: z
+        .array(z.object({ id: z.string().max(64), kind: z.string().max(60), summary: z.string().max(500) }))
+        .max(50),
+      actions: z.array(z.string().max(300)).max(50),
+      ranWithout: z.array(z.string().max(300)).max(20),
+      shiftIds: z.array(z.uuid()).max(50),
+    })
+    .optional()
+    .catch(undefined),
 });
 export type HeldItem = z.infer<typeof HeldItemSchema>;
 

@@ -315,6 +315,25 @@
         { class: it.id === linked ? 'card linked' : 'card', id: `held-${it.id}` },
         h('div', { class: 'card-head' }, h('strong', { text: it.what }), badge(it.kind, '')),
         h('p', { text: it.summary }),
+        it.group
+          ? h(
+              'ol',
+              { class: 'list' },
+              it.group.actions.map((a) => h('li', { text: a.label })),
+            )
+          : null,
+        it.group && it.group.ranWithout.length
+          ? h(
+              'div',
+              null,
+              h('p', { class: 'muted', text: 'Runs without your yes:' }),
+              h(
+                'ul',
+                { class: 'plain' },
+                it.group.ranWithout.map((l) => h('li', { text: l })),
+              ),
+            )
+          : null,
         it.note ? h('p', { class: 'muted', text: it.note }) : null,
         h('p', { class: 'muted', text: `Asked ${when(it.createdAt)}. Waits until ${when(it.expiresAt)}.` }),
         it.terminalOnly
@@ -912,6 +931,25 @@
     dlg.showModal();
   }
   function confirmHeld(it, approve, always) {
+    // a grouped approval: one yes for exactly the listed steps (the hash and member versions shown here)
+    if (it.group) {
+      const n = it.group.members.length;
+      if (!approve) {
+        ask(`Refuse all ${n} steps of "${it.summary}"? None of them will run.`, it.detail, 'Yes, refuse all', () =>
+          send({ action: 'held.denyGroup', id: it.id, members: it.group.members.map((m) => ({ id: m.id })) }),
+        );
+        return;
+      }
+      ask(`${it.summary}: run exactly these ${n} steps?`, it.detail, `Yes, run these ${n} steps`, () =>
+        send({
+          action: 'held.approveGroup',
+          id: it.id,
+          hash: it.group.hash,
+          members: it.group.members.map((m) => ({ id: m.id, version: m.version })),
+        }),
+      );
+      return;
+    }
     if (!approve) {
       ask(`Deny "${it.what}"? It will not run.`, it.detail, 'Yes, deny', () =>
         send({ action: 'held.deny', id: it.id }),
