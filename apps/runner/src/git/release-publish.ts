@@ -219,6 +219,9 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     const sig = await signingArgs(repoPath);
     const tagSign =
       (await git(repoPath, ['config', '--local', '--get', 'tag.gpgsign'])).stdout.trim() === 'true';
+    // neither origin nor the clone has the tag (decideTag): a copy left in the private repository by an earlier
+    // attempt that stopped before the bring-back is stale
+    await gitIn(mr, ['update-ref', '-d', `refs/tags/${p.tag}`]);
     const made = await gitIn(
       mr,
       [

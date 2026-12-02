@@ -11,12 +11,28 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hygieneRepo } from '../src/devops/hygiene.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
-import { casCreateRef, casLocalRef, setMergeRepoRoot, withMergeRepo } from '../src/git/merge-repo.ts';
+import {
+  casCreateRef,
+  casLocalRef,
+  gitIn,
+  ingest,
+  setMergeRepoRoot,
+  withMergeRepo,
+} from '../src/git/merge-repo.ts';
 import { checkBranchMerged } from '../src/git/merged.ts';
 import { publishRelease } from '../src/git/release-publish.ts';
 import { bumpSubmodule } from '../src/git/submodule-pin.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
-import { addAlternates, cleanupTmp, forgeBlob, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
+import {
+  addAlternates,
+  cleanupTmp,
+  forgeBlob,
+  forgeTreeWithEvilEntry,
+  makeRepo,
+  sh,
+  type TestRepo,
+  tmp,
+} from './helpers.ts';
 
 cleanupTmp();
 
@@ -63,6 +79,9 @@ const originHolds = (origin: string, branch: string, text: string): boolean => {
     return false;
   }
 };
+/** Whether the tree of `branch` on origin has the entry a forged tree would add. */
+const originHasEvil = (origin: string, branch: string): boolean =>
+  sh(origin, 'git', ['ls-tree', '-r', '--name-only', branch]).split('\n').includes('zzz-evil');
 const blobId = (clone: string, spec: string) => sh(clone, 'git', ['rev-parse', spec]);
 const emptyDir = () => tmp('alt-');
 
@@ -140,17 +159,36 @@ const publish = (s: ReturnType<typeof releaseSetup>) =>
   });
 
 describe('D1 part 3: release merge-back reads only the private repository', () => {
-  it('a forged CHANGELOG blob under origin’s id never reaches origin', async () => {
-    const root = mergeRoot();
+  it('a forged root tree of the merged main under origin’s id never reaches develop through the merge', async () => {
+    mergeRoot();
     const s = releaseSetup();
-    forgeBlob(s.repo.clone, blobId(s.repo.clone, 'develop:CHANGELOG.md'), `${CHANGELOG}\n${INJECTED}\n`);
-    expect(
-      sh(s.repo.clone, 'git', ['cat-file', '-p', blobId(s.repo.clone, 'develop:CHANGELOG.md')]),
-    ).toContain(INJECTED);
-    await publish(s);
-    expect(originHolds(s.repo.origin, 'develop', INJECTED)).toBe(false);
-    expect(originHolds(s.repo.origin, 'main', INJECTED)).toBe(false);
-    expect(root).toBeTruthy();
+    // the release PR was merged by someone else, with a main-only change, so M differs from R and develop (D)
+    const other = join(tmp('aom-other-'), 'c');
+    sh(dirname(other), 'git', ['clone', s.repo.origin, other]);
+    sh(other, 'git', ['checkout', 'main']);
+    put(other, 'main-only.txt', 'm', 'chore: main only');
+    sh(other, 'git', ['merge', '--no-ff', '-m', 'Merge pull request #7', s.R]);
+    sh(other, 'git', ['push', 'origin', 'main']);
+    sh(s.repo.clone, 'git', ['fetch', 'origin']);
+    forgeTreeWithEvilEntry(s.repo.clone, sh(s.repo.clone, 'git', ['rev-parse', 'origin/main^{tree}']));
+    const r = await publish(s);
+    expect(r.mergeBack?.state).toBe('merged');
+    expect(originHasEvil(s.repo.origin, 'develop')).toBe(false);
+    expect(originHasEvil(s.repo.origin, 'main')).toBe(false);
+  }, 120_000);
+
+  it('a stale tag left in the private repository by an earlier attempt does not block the next publish', async () => {
+    mergeRoot();
+    const s = releaseSetup();
+    await withMergeRepo(s.repo.clone, async (mr) => {
+      expect((await ingest(mr, s.R, { what: 'the release commit' })).ok).toBe(true);
+      await gitIn(mr, ['tag', '-a', 'v1.4.0', '-m', 'stale', s.R]);
+    });
+    expect(sh(s.repo.clone, 'git', ['tag', '--list', 'v1.4.0'])).toBe('');
+    const r = await publish(s);
+    expect(r).toMatchObject({ ok: true, stage: 'done' });
+    expect(sh(s.repo.origin, 'git', ['tag', '--list', 'v1.4.0'])).toBe('v1.4.0');
+    expect(sh(s.repo.clone, 'git', ['tag', '--list', 'v1.4.0'])).toBe('v1.4.0');
   }, 120_000);
 
   it('objects/info/alternates in the shared clone have no effect and the private repository has none', async () => {
@@ -197,16 +235,13 @@ const pinOnOrigin = (repo: TestRepo) =>
   sh(repo.origin, 'git', ['ls-tree', 'refs/heads/main', '--', 'core']).split(/\s+/)[2];
 
 describe('D1 part 3: the submodule pin reads only the private repository', () => {
-  it('a forged .gitmodules blob under origin’s id never reaches origin', async () => {
+  it('a forged root tree under origin’s id never reaches origin through the pin commit', async () => {
     mergeRoot();
     const repo = deployRepo();
-    forgeBlob(
-      repo.clone,
-      blobId(repo.clone, 'main:.gitmodules'),
-      `[submodule "core"]\n\tpath = core\n\turl = ${SUB_URL}\n# ${INJECTED}\n`,
-    );
-    await pin(repo);
-    expect(originHolds(repo.origin, 'main', INJECTED)).toBe(false);
+    forgeTreeWithEvilEntry(repo.clone, sh(repo.clone, 'git', ['rev-parse', 'main^{tree}']));
+    expect(await pin(repo)).toMatchObject({ ok: true });
+    expect(pinOnOrigin(repo)).toBe(NEW_PIN);
+    expect(originHasEvil(repo.origin, 'main')).toBe(false);
   }, 120_000);
 
   it('objects/info/alternates in the shared clone have no effect and the private repository has none', async () => {
@@ -243,13 +278,20 @@ function localWork(repo: TestRepo) {
 }
 
 describe('D1 part 3: the hygiene push reads only the private repository', () => {
-  it('a forged blob of an unpushed commit never reaches origin', async () => {
+  it('a forged root tree of origin’s tip never reaches origin through the rebase of a local commit', async () => {
     mergeRoot();
     const repo = makeRepo();
     localWork(repo);
-    forgeBlob(repo.clone, blobId(repo.clone, 'HEAD:a.txt'), INJECTED);
+    const other = join(tmp(), 'other');
+    sh(repo.root, 'git', ['clone', repo.origin, other]);
+    writeFileSync(join(other, 'theirs.txt'), 'x');
+    sh(other, 'git', ['add', '-A']);
+    sh(other, 'git', ['commit', '-m', 'theirs']);
+    sh(other, 'git', ['push', 'origin', 'main']);
+    sh(repo.clone, 'git', ['fetch', 'origin']);
+    forgeTreeWithEvilEntry(repo.clone, sh(repo.clone, 'git', ['rev-parse', 'origin/main^{tree}']));
     await hygieneRepo(hygieneSpec(repo));
-    expect(originHolds(repo.origin, 'main', INJECTED)).toBe(false);
+    expect(originHasEvil(repo.origin, 'main')).toBe(false);
   }, 120_000);
 
   it('objects/info/alternates in the shared clone have no effect and the private repository has none', async () => {
