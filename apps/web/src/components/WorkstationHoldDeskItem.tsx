@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { passkeySupport, usePasskeyHeldApproval } from '../api/queries/passkey-approval.ts';
 import { useDenyHeldItem, useWorkstationApprovals, useWorkstationPasskeys } from '../api/queries/passkeys.ts';
+import { DevOpsRequestActions } from './devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from './LocalCommand.tsx';
 import { Badge, Button, Callout, ConfirmDialog } from './ui.tsx';
 
@@ -113,6 +114,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
         >
           Deny
         </Button>
+        {hold.devopsRequestId && <DevOpsRequestActions requestId={hold.devopsRequestId} source="desk" />}
         <Link
           to={approvalsPage}
           className="text-sm font-medium text-brand-text underline"
