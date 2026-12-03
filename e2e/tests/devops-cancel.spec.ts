@@ -13,7 +13,8 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { stepUp } from '../support/step-up.ts';
 import { expandWorkstation } from '../support/ui.ts';
 
 // Cancel and Retry of a DevOps request. Each request here asks to "delete ..." something, which needs a yes: it never
@@ -714,4 +715,242 @@ test('a held request blocks only itself: a second request is held next to it, an
   expect((await cancel(api, b, 'card')).status()).toBe(200);
   await runnerTookCancel(a, 1);
   await runnerTookCancel(b, 2);
+});
+
+// ------------------------------------------------------------- a grouped approval (environment step + DevOps request)
+
+interface HeldDto {
+  id: string;
+  kind: string;
+  summary: string;
+  requestId?: string;
+  group?: { members: Array<{ id: string; kind: string; summary: string; requestId?: string }> };
+}
+/** What the approvals page shows as waiting on the workstation (the runner's last report). */
+const approvalItems = async () =>
+  ((await (await api.get(`/api/workstations/${workstationId}/approvals`)).json()).items ?? []) as HeldDto[];
+const groupWith = (items: HeldDto[], requestId: string) =>
+  items.find((i) => i.kind === 'group' && i.group?.members.some((m) => m.requestId === requestId));
+const heldEnvEnsure = (items: HeldDto[]) => items.find((i) => i.kind === 'env.ensure');
+
+/** The open Desk item of a workstation hold, as the Desk list sends it to the browser. */
+const deskHoldItem = async (holdId: string) =>
+  (
+    (await (await api.get('/api/desk?status=open')).json()).items as Array<{
+      title: string;
+      data?: { devopsRequestIds?: string[] };
+      hold?: { holdId: string; devopsRequestId?: string | null };
+    }>
+  ).find((x) => x.hold?.holdId === holdId);
+
+// The approvals page row and the Desk item of a grouped hold render one Cancel per DevOps request named in the data
+// below (group member requestId, Desk data.devopsRequestIds); the web component tests cover that rendering. This test
+// drives the runner and the server through the same Cancel and Retry calls the buttons make.
+test('a DevOps request grouped with an environment step of its card repo: Cancel from the approvals page and from the Desk drops only the request; the environment step stays held alone; Retry is grouped and asked again', async () => {
+  test.setTimeout(300_000);
+  for (const r of await q<{ id: string }>(
+    `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
+    [workstationId],
+  ))
+    expect((await cancel(api, r.id, 'list')).status()).toBe(200);
+  const project = (await q<{ project_id: string }>('SELECT project_id FROM cards WHERE id=$1', [cardId]))[0]
+    ?.project_id as string;
+  // the toy repository of the card is found on the workstation (its folder of code repositories)
+  killRunner('SIGTERM', HOME);
+  await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
+  addRepoRoot(paths.repoRoot, HOME);
+  startRunner(OWN_TERMINAL, HOME);
+  await waitFor('the runner reconnected', connected, (c) => c, 30_000);
+  await waitFor(
+    'the card repository is on the workstation',
+    () =>
+      q(
+        `SELECT 1 FROM workstation_repos wr JOIN project_repos pr ON pr.id = wr.project_repo_id
+          WHERE wr.workstation_id=$1 AND pr.project_id=$2`,
+        [workstationId, project],
+      ),
+    (r) => r.length > 0,
+    60_000,
+  );
+
+  // (1) an environment prepare with installs is held on the workstation (installs on from the website)
+  await stepUp(api, { password: OWNER.password });
+  const access = await api.patch(`/api/workstations/${workstationId}/devops-access`, {
+    data: { allowInstall: true },
+  });
+  expect(access.status(), await access.text()).toBeLessThan(300);
+  const check = await api.post(`/api/projects/${project}/environment/check`, { data: {} });
+  expect(check.status(), await check.text()).toBeLessThan(300);
+  const env = await waitFor(
+    'the environment prepare is held',
+    approvalItems,
+    (items) => !!heldEnvEnsure(items),
+    90_000,
+  ).then((items) => heldEnvEnsure(items) as HeldDto);
+
+  // (2) a DevOps request of the card joins it: one grouped approval with both steps (the postgres + chromium case)
+  const id = await askDevops('delete the stale test database volume', cardId);
+  const g1 = await waitFor(
+    'the DevOps request waits in one group with the environment prepare',
+    approvalItems,
+    (items) => !!groupWith(items, id),
+    90_000,
+  ).then((items) => groupWith(items, id) as HeldDto);
+  expect(g1.group?.members.map((m) => m.kind).sort()).toEqual(['devops.task', 'env.ensure']);
+  const member1 = g1.group?.members.find((m) => m.requestId === id)?.id as string;
+  expect(await actionsOf(api, id)).toMatchObject({ cancel: true, retry: false });
+
+  // the Desk item of the grouped hold names the request too
+  const d1 = await waitFor(
+    'the grouped hold has a Desk item',
+    () => deskHoldItem(g1.id),
+    (x) => !!x,
+    30_000,
+  );
+  expect(d1?.data?.devopsRequestIds).toEqual([id]);
+
+  // (3) Cancel on the group row of the approvals page
+  const c1 = await cancel(api, id, 'approvals');
+  expect(c1.status(), await c1.text()).toBe(200);
+  expect(await requestById(id)).toMatchObject({
+    status: 'cancelled',
+    cancel_source: 'approvals',
+    cancelled_by_name: OWNER.name,
+    attempt: 1,
+    shift_id: null,
+  });
+  await runnerTookCancel(id, 1);
+  await waitFor(
+    'the runner withdrew the DevOps member of the group',
+    async () => runnerLog(),
+    (log) => log.includes(`held devops.task ${member1} withdrawn: `),
+    15_000,
+  );
+  // the environment prepare keeps waiting alone (the group collapsed to the single item)
+  const alone = await waitFor(
+    'the environment prepare waits alone',
+    approvalItems,
+    (items) => !groupWith(items, id) && !!heldEnvEnsure(items),
+    30_000,
+  );
+  expect(heldEnvEnsure(alone)?.id).toBe(env.id);
+  expect(alone.some((i) => i.kind === 'group')).toBe(false);
+  expect(heldEnvEnsure(alone)?.requestId).toBeUndefined();
+  await waitFor(
+    "the group's Desk item closed",
+    () => deskHoldItem(g1.id),
+    (x) => !x,
+    30_000,
+  );
+  expect(await threadBodies(cardId)).toContain(
+    `DevOps request "delete the stale test database volume": Cancelled by ${OWNER.name} (from the Approvals page). ${TAIL}`,
+  );
+  // nothing asks about the request again
+  const mark = runnerLog().length;
+  const shifts = (await dispatchedShifts(id)).length;
+  await sleep(12_000);
+  expect(runnerLog().slice(mark)).not.toContain('still waits for your yes');
+  expect(runnerLog().slice(mark)).not.toContain(member1);
+  expect((await dispatchedShifts(id)).length).toBe(shifts);
+  expect((await requestById(id)).status).toBe('cancelled');
+
+  // (4) Retry: attempt 2 is held again, grouped with the environment prepare that still waits (nothing approved)
+  expect((await retry(api, id, 'approvals')).status()).toBe(200);
+  const g2 = await waitFor(
+    'attempt 2 waits in a group with the environment prepare again',
+    async () => ({ r: await requestById(id), items: await approvalItems() }),
+    ({ r, items }) => r.attempt === 2 && !!groupWith(items, id),
+    90_000,
+  ).then(({ items }) => groupWith(items, id) as HeldDto);
+  const member2 = g2.group?.members.find((m) => m.requestId === id)?.id as string;
+  expect(member2).not.toBe(member1);
+  // held on the workstation (its shift waits there), never done and nothing approved
+  expect(['done', 'failed', 'cancelled']).not.toContain((await requestById(id)).status);
+  expect(
+    await q(
+      `SELECT 1 FROM events WHERE type='DevOpsApprovalResolved' AND payload->>'requestId'=$1 AND payload->>'resolution'='approved'`,
+      [id],
+    ),
+  ).toHaveLength(0);
+
+  // (5) Cancel on the Desk item of the grouped hold
+  const d2 = await waitFor(
+    'the new grouped hold has a Desk item naming the request',
+    () => deskHoldItem(g2.id),
+    (x) => !!x,
+    30_000,
+  );
+  expect(d2?.data?.devopsRequestIds).toEqual([id]);
+  const c2 = await cancel(api, id, 'desk');
+  expect(c2.status(), await c2.text()).toBe(200);
+  expect(await requestById(id)).toMatchObject({ status: 'cancelled', cancel_source: 'desk', attempt: 2 });
+  await runnerTookCancel(id, 2);
+  const after = await waitFor(
+    'the environment prepare waits alone again',
+    approvalItems,
+    (items) => !groupWith(items, id) && !!heldEnvEnsure(items),
+    30_000,
+  );
+  expect(heldEnvEnsure(after)?.id).toBe(env.id);
+  const mark2 = runnerLog().length;
+  await sleep(10_000);
+  expect(runnerLog().slice(mark2)).not.toContain('still waits for your yes');
+  expect(runnerLog().slice(mark2)).not.toContain(member2);
+  expect((await requestById(id)).status).toBe('cancelled');
+
+  // (6) cancelled while the workstation is offline: when it comes back it drops the grouped request again
+  expect((await retry(api, id, 'list')).status()).toBe(200);
+  const g3 = await waitFor(
+    'attempt 3 waits in a group with the environment prepare',
+    async () => ({ r: await requestById(id), items: await approvalItems() }),
+    ({ r, items }) => r.attempt === 3 && !!groupWith(items, id),
+    90_000,
+  ).then(({ items }) => groupWith(items, id) as HeldDto);
+  const member3 = g3.group?.members.find((m) => m.requestId === id)?.id as string;
+  killRunner('SIGTERM', HOME);
+  await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
+  const c3 = await cancel(api, id, 'list');
+  expect(c3.status(), await c3.text()).toBe(200);
+  expect(await requestById(id)).toMatchObject({ status: 'cancelled', cancel_source: 'list', attempt: 3 });
+  startRunner(OWN_TERMINAL, HOME);
+  await waitFor('the runner reconnected', connected, (c) => c, 30_000);
+  // the queued cancel, and the one the server sends again for a cancelled request the workstation still reports in a
+  // group: every one of them is taken
+  await waitFor(
+    `the workstation took the cancel of ${id.slice(0, 8)} (attempt 3) after reconnecting`,
+    () =>
+      q<{ status: string }>(
+        `SELECT status FROM runner_commands
+          WHERE workstation_id=$1 AND type='devops.cancel' AND payload->>'requestId'=$2
+            AND (payload->>'attempt')::int=3`,
+        [workstationId, id],
+      ),
+    (r) => r.length >= 1 && r.every((x) => x.status === 'done'),
+    30_000,
+  );
+  await waitFor(
+    'the runner withdrew the grouped request after reconnecting',
+    async () => runnerLog(),
+    (log) => log.includes(`held devops.task ${member3} withdrawn: `),
+    30_000,
+  );
+  const back = await waitFor(
+    'the environment prepare waits alone after the reconnect',
+    approvalItems,
+    (items) => !groupWith(items, id) && !!heldEnvEnsure(items),
+    30_000,
+  );
+  expect(heldEnvEnsure(back)?.id).toBe(env.id);
+  const mark3 = runnerLog().length;
+  await sleep(10_000);
+  expect(runnerLog().slice(mark3)).not.toContain('still waits for your yes');
+  expect(runnerLog().slice(mark3)).not.toContain(member3);
+  expect((await requestById(id)).status).toBe('cancelled');
+
+  // leave nothing held: deny the environment prepare on the workstation, installs off again
+  expect(runnerCli('deny', env.id)).toContain(`Denied ${env.id}`);
+  const off = await api.patch(`/api/workstations/${workstationId}/devops-access`, {
+    data: { allowInstall: false },
+  });
+  expect(off.status(), await off.text()).toBeLessThan(300);
 });
