@@ -3894,6 +3894,7 @@ export class Runner {
       if (this.cancelledRequests.has(c.requestId)) continue;
       if (this.boxMissing(c.msg) || this.boxBroken(c.msg)) continue;
       if (this.supervisor.devopsRequestActive(c.requestId, c.msg.shiftId)) continue;
+      if (!this.supervisor.hasFreeSlot()) return; // try again on a later scan
       this.approvals.markRechecked(r.id, new Date(now).toISOString());
       this.rechecking.set(c.requestId, c.msg.shiftId);
       this.log.info(
@@ -3908,8 +3909,9 @@ export class Runner {
         })
         .catch((err) => {
           this.log.warn(`re-check of ${r.id} failed: ${String(err)}`);
-          this.rechecking.delete(c.requestId);
-        });
+        })
+        // whatever happened, the re-check is over: a yes is no longer deferred and the next one may start
+        .finally(() => this.rechecking.delete(c.requestId));
       return; // one at a time
     }
   }

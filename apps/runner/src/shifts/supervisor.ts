@@ -905,6 +905,12 @@ export class ShiftSupervisor {
     return this.active.size;
   }
 
+  /** GWP-34: a card-style shift slot is free (a held re-check starts only then; it never asks the server for one). */
+  hasFreeSlot(): boolean {
+    const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
+    return holders.length < this.shiftCap().max;
+  }
+
   /** e2e-found-fixes S4: another shift of this DevOps request is active here (being prepared or running). */
   devopsRequestActive(requestId: string, exceptShiftId: string): boolean {
     for (const a of this.active.values())
@@ -1000,6 +1006,11 @@ export class ShiftSupervisor {
       const cap = this.shiftCap();
       const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
       if (holders.length >= cap.max) {
+        // GWP-34: a held re-check never rejects the held shift (the server would end it and re-dispatch the request)
+        if (opts.recheckOnly) {
+          this.log.info(`shift ${msg.shiftId}: re-check of a held request skipped (no free slot)`);
+          return;
+        }
         const capacity = capacityOf(cap, holders);
         this.reject(
           msg.shiftId,
@@ -1165,6 +1176,8 @@ export class ShiftSupervisor {
   }
 
   private persist(s: ActiveShift): void {
+    // GWP-34: a re-check is never resumed after a restart (it would run as a normal box session)
+    if (s.recheckOnly) return;
     try {
       mkdirSync(this.deps.paths.activeShifts, { recursive: true });
       const file = join(this.deps.paths.activeShifts, `${s.msg.shiftId}.json`);
@@ -1379,6 +1392,8 @@ export class ShiftSupervisor {
     // searching (backlog #79).
     const why = detail || reason.replaceAll('_', ' ');
     this.log.warn(`shift ${shiftId} rejected (${reason}): ${why}`);
+    // GWP-34: a held re-check that cannot start says nothing to the server: the held shift and its request stay as they are
+    if (this.active.get(shiftId)?.recheckOnly) return;
     this.deps.transport.send('shift.rejected', {
       shiftId,
       reason,

@@ -4,6 +4,7 @@ import type { ShiftStartInput } from '../src/adapters/types.ts';
 import { FileAuthority } from '../src/policy/authority.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
+import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { tmp, waitUntil } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -29,9 +30,9 @@ class BoxScripted extends ScriptedAdapter {
   }
 }
 
-type Recheck = (input: ShiftStartInput, ctl: Ctl) => Promise<unknown>;
+type Recheck = (input: ShiftStartInput, ctl: Ctl, call: number) => Promise<unknown>;
 
-async function setup(recheck: Recheck) {
+async function setup(recheck: Recheck, serverOpts: Record<string, unknown> = {}) {
   const dir = tmp('aom-rc-policy-');
   const store = new PolicyStore(dir);
   store.write({ ...store.get(), setupDone: true });
@@ -46,18 +47,15 @@ async function setup(recheck: Recheck) {
       await new Promise<void>((r) => ctl.signal.addEventListener('abort', () => r()));
       return;
     }
-    return recheck(input, ctl);
+    return recheck(input, ctl, calls);
   });
-  h = await startHarness(
-    {},
-    {
-      authority: new FileAuthority(store),
-      policyDir: dir,
-      approvalsPollMs: 50,
-      recheckScanMs: 50,
-      adapters: new Map([['mock', adapter]]),
-    },
-  );
+  h = await startHarness(serverOpts, {
+    authority: new FileAuthority(store),
+    policyDir: dir,
+    approvalsPollMs: 50,
+    recheckScanMs: 50,
+    adapters: new Map([['mock', adapter]]),
+  });
   const agentId = uuidv7();
   store.update((p) => ({ ...p, devops: { agents: { [ORG]: agentId } } }));
   const base = makeDevopsStart({ summary: 'recreate postgres-test', agentId }) as Record<string, any>;
@@ -83,7 +81,12 @@ describe('a held DevOps request is re-checked in the box', () => {
     age(env.held(), id, 10);
     await new Promise((r) => setTimeout(r, 600));
     expect(env.adapter.inputs).toHaveLength(1);
-    expect(env.held().list().some((r) => r.id === id && r.state === 'held')).toBe(true);
+    expect(
+      env
+        .held()
+        .list()
+        .some((r) => r.id === id && r.state === 'held'),
+    ).toBe(true);
   }, 60_000);
 
   it('closes it as not needed: the shift ends, the held record goes, nothing runs', async () => {
@@ -106,7 +109,11 @@ describe('a held DevOps request is re-checked in the box', () => {
     // no lifecycle messages for the re-check itself
     expect(env.harness.server.of('shift.accepted')).toHaveLength(acceptedBefore);
     await waitUntil(
-      () => !env.held().list().some((r) => r.id === id),
+      () =>
+        !env
+          .held()
+          .list()
+          .some((r) => r.id === id),
       10_000,
       'the held record is withdrawn',
     );
@@ -125,11 +132,19 @@ describe('a held DevOps request is re-checked in the box', () => {
     const id = await holdIt(env);
     age(env.held(), id, 40);
     await waitUntil(
-      () => env.held().list().find((r) => r.id === id)?.detail.includes('still needed') === true,
+      () =>
+        env
+          .held()
+          .list()
+          .find((r) => r.id === id)
+          ?.detail.includes('still needed') === true,
       30_000,
       'the held item is annotated',
     );
-    const rec = env.held().list().find((r) => r.id === id);
+    const rec = env
+      .held()
+      .list()
+      .find((r) => r.id === id);
     expect(rec?.state).toBe('held');
     expect(rec?.detail).toContain('the container still has the small shm-size');
     await new Promise((r) => setTimeout(r, 800));
@@ -143,7 +158,12 @@ describe('a held DevOps request is re-checked in the box', () => {
     age(env.held(), id, 40);
     await waitUntil(() => env.adapter.inputs.length === 2, 30_000, 'the re-check starts');
     await new Promise((r) => setTimeout(r, 800));
-    expect(env.held().list().find((r) => r.id === id)?.state).toBe('held');
+    expect(
+      env
+        .held()
+        .list()
+        .find((r) => r.id === id)?.state,
+    ).toBe('held');
     expect(env.harness.server.of('shift.ended').some((m) => m.shiftId === env.msg.shiftId)).toBe(false);
   }, 90_000);
 
@@ -168,6 +188,79 @@ describe('a held DevOps request is re-checked in the box', () => {
     await waitUntil(() => seen.outside !== undefined, 30_000, 'the re-check ran');
     expect(JSON.stringify(seen.done)).toMatch(/only re-checks/);
     expect(JSON.stringify(seen.outside)).toMatch(/only re-checks/);
-    expect(env.held().list().find((r) => r.id === id)?.state).toBe('held');
+    expect(
+      env
+        .held()
+        .list()
+        .find((r) => r.id === id)?.state,
+    ).toBe('held');
   }, 90_000);
+
+  it('a yes during a re-check is deferred: the record stays approved and runs after the re-check ends', async () => {
+    const env = await setup(async (_input, ctl, call) => {
+      if (call === 2) {
+        await new Promise<void>((r) => ctl.signal.addEventListener('abort', () => r()));
+        return;
+      }
+      await ctl.post('/v1/report', {
+        report: {
+          kind: 'outcome',
+          outcomeId: 'devops_done',
+          note: 'done',
+          data: { summary: 'done', commands: [] },
+        },
+      });
+    });
+    const id = await holdIt(env);
+    age(env.held(), id, 40);
+    await waitUntil(() => env.adapter.inputs.length === 2, 30_000, 'the re-check starts');
+    env.held().decide(id, 'approved', 'passkey');
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === env.msg.shiftId, 60_000);
+    // the yes ran the request after the re-check stopped: a third session, outside the box
+    expect(env.adapter.inputs).toHaveLength(3);
+    expect(env.adapter.inputs[2]?.devopsBox).toBeUndefined();
+  }, 90_000);
+
+  it('with no free slot it does not start, sends nothing for the held shift and keeps the record', async () => {
+    const env = await setup(
+      async (_input, ctl, call) => {
+        if (call === 2) {
+          // the card shift that fills the only slot
+          await new Promise<void>((r) => ctl.signal.addEventListener('abort', () => r()));
+          return;
+        }
+        await ctl.post('/v1/report', {
+          report: {
+            kind: 'outcome',
+            outcomeId: 'devops_done',
+            note: 'done',
+            data: { summary: 'done', commands: [] },
+          },
+        });
+      },
+      { maxConcurrentShifts: 1 },
+    );
+    const id = await holdIt(env);
+    const card = makeShiftStart({ remoteNormalized: env.harness.repo.remoteNormalized }) as Record<
+      string,
+      any
+    >;
+    env.harness.server.send('shift.start', card);
+    await waitUntil(() => env.adapter.inputs.length === 2, 30_000, 'the card shift runs');
+    age(env.held(), id, 40);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(env.adapter.inputs).toHaveLength(2);
+    expect(env.harness.server.of('shift.rejected').some((m) => m.shiftId === env.msg.shiftId)).toBe(false);
+    expect(
+      env
+        .held()
+        .list()
+        .find((r) => r.id === id)?.state,
+    ).toBe('held');
+    // a yes now runs it as usual once the slot is free
+    env.harness.server.send('shift.stop', { shiftId: card.shiftId, reason: 'manager' });
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === card.shiftId, 30_000);
+    env.held().decide(id, 'approved', 'passkey');
+    await env.harness.server.waitFor('shift.ended', (m) => m.shiftId === env.msg.shiftId, 60_000);
+  }, 120_000);
 });
