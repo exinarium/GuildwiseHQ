@@ -146,7 +146,11 @@ describe('DevOps request queue', () => {
       workstationName: 'Desk',
       access: { allowInstall: false, allowDocker: false, sudo: false },
     });
-    expect(start.brief.shift.outcomes.map((o) => o.id)).toEqual(['devops_done', 'devops_approval']);
+    expect(start.brief.shift.outcomes.map((o) => o.id)).toEqual([
+      'devops_done',
+      'devops_approval',
+      'devops_not_needed',
+    ]);
     expect(await statusOf(created.request.id)).toBe('running');
     await accept(start);
 
