@@ -1,13 +1,22 @@
 import { createHash, generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
+import { APPROVAL_CHALLENGE_VECTORS } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { checkPasskeyAssertion, newPasskeyChallenge } from '../src/policy/passkey.ts';
-import { PASSKEY_KINDS, passkeyMayApprove } from '../src/policy/passkey-kinds.ts';
+import type { HeldRecord } from '../src/policy/held.ts';
+import { checkPasskeyAssertion, newPasskeyChallenge, passkeyChallenge } from '../src/policy/passkey.ts';
+import {
+  PASSKEY_KINDS,
+  passkeyMayApprove,
+  passkeyMayApproveGroup,
+  passkeyMayApproveRecord,
+} from '../src/policy/passkey-kinds.ts';
 import type { TrustedPasskey } from '../src/policy/schema.ts';
 
 const RP = 'hq.example';
 const ORIGIN = 'https://hq.example';
 const NOW = Date.parse('2026-11-21T10:00:00.000Z');
 const HASH = 'a'.repeat(64);
+const WS = '0190a000-0000-7000-8000-0000000000aa';
+const WS2 = '0190a000-0000-7000-8000-0000000000bb';
 
 function authenticator(alg: -7 | -8 | -257) {
   const kp =
@@ -59,9 +68,20 @@ function assertion(
   };
 }
 
-function item(kind: string) {
-  const c = newPasskeyChallenge(HASH, NOW);
-  return { kind, commandHash: HASH, passkey: { ...c, usedNonce: false } };
+function item(kind: string, o: { ws?: string; hash?: string; itemId?: string } = {}) {
+  const itemId = o.itemId ?? 'abc123';
+  const c = newPasskeyChallenge(
+    { workstationId: o.ws ?? WS, itemId, kind, requestHash: o.hash ?? HASH },
+    NOW,
+  );
+  return {
+    itemId,
+    kind,
+    eligible: passkeyMayApprove(kind),
+    requestHash: HASH,
+    workstationId: WS,
+    passkey: { ...c, usedNonce: false },
+  };
 }
 
 describe('passkey approvals, verified by the runner (R22)', () => {
@@ -87,12 +107,17 @@ describe('passkey approvals, verified by the runner (R22)', () => {
         const it = item(kind);
         const r = checkPasskeyAssertion({
           assertion: assertion(a, it.passkey.challenge),
-          item: it,
+          request: it,
           trusted: [a.trusted],
           signCounts: {},
           now: NOW,
         });
-        expect(r).toEqual({ ok: true, credentialId: a.trusted.credentialId, signCount: 7 });
+        expect(r).toEqual({
+          ok: true,
+          credentialId: a.trusted.credentialId,
+          signCount: 7,
+          requestHash: HASH,
+        });
       }
     });
 
@@ -102,7 +127,7 @@ describe('passkey approvals, verified by the runner (R22)', () => {
       const it = item(kind);
       const r = checkPasskeyAssertion({
         assertion: assertion(a, it.passkey.challenge),
-        item: it,
+        request: it,
         trusted: [a.trusted],
         signCounts: {},
         now: NOW,
@@ -115,7 +140,7 @@ describe('passkey approvals, verified by the runner (R22)', () => {
     const a = authenticator(-7);
     const it = item('recipe.write');
     const check = (as: ReturnType<typeof assertion>, trusted = [a.trusted]) =>
-      checkPasskeyAssertion({ assertion: as, item: it, trusted, signCounts: {}, now: NOW });
+      checkPasskeyAssertion({ assertion: as, request: it, trusted, signCounts: {}, now: NOW });
     expect(check(assertion(a, it.passkey.challenge), [])).toMatchObject({ ok: false, reason: /not trusted/ });
     expect(check(assertion(a, it.passkey.challenge, { origin: 'https://evil.example' }))).toMatchObject({
       ok: false,
@@ -140,33 +165,161 @@ describe('passkey approvals, verified by the runner (R22)', () => {
     expect(
       checkPasskeyAssertion({
         ...base,
-        item: { ...it, passkey: { ...it.passkey, usedNonce: true } },
+        request: { ...it, passkey: { ...it.passkey, usedNonce: true } },
         signCounts: {},
       }).ok,
     ).toBe(false);
-    expect(checkPasskeyAssertion({ ...base, item: it, signCounts: {}, now: NOW + 6 * 60_000 }).ok).toBe(
+    expect(checkPasskeyAssertion({ ...base, request: it, signCounts: {}, now: NOW + 6 * 60_000 }).ok).toBe(
       false,
     );
     expect(
-      checkPasskeyAssertion({ ...base, item: it, signCounts: { [a.trusted.credentialId]: 9 } }),
+      checkPasskeyAssertion({ ...base, request: it, signCounts: { [a.trusted.credentialId]: 9 } }),
     ).toMatchObject({
       ok: false,
       reason: /sign count/,
     });
   });
 
-  it('a challenge only fits the item it was made for (command hash and nonce are bound in)', () => {
+  it('a challenge only fits the request it was made for (request hash and item are bound in)', () => {
     const a = authenticator(-7);
     const it = item('recipe.write');
-    const other = { ...it, commandHash: 'b'.repeat(64) };
-    expect(
+    const check = (request: typeof it) =>
       checkPasskeyAssertion({
         assertion: assertion(a, it.passkey.challenge),
-        item: other,
+        request,
         trusted: [a.trusted],
         signCounts: {},
         now: NOW,
-      }).ok,
-    ).toBe(false);
+      });
+    expect(check({ ...it, requestHash: 'b'.repeat(64) })).toMatchObject({
+      ok: false,
+      reason: /changed after it was shown/,
+    });
+    expect(check({ ...it, itemId: 'abc124' })).toMatchObject({ ok: false, reason: /does not belong/ });
+  });
+});
+
+describe('v2: bound to the workstation and the exact request', () => {
+  const a = authenticator(-7);
+  const run = (
+    request: ReturnType<typeof item>,
+    o: { trusted?: TrustedPasskey[]; requestHash?: string; now?: number } = {},
+  ) =>
+    checkPasskeyAssertion({
+      assertion: {
+        ...assertion(a, request.passkey.challenge),
+        ...(o.requestHash ? { requestHash: o.requestHash } : {}),
+      },
+      request,
+      trusted: o.trusted ?? [a.trusted],
+      signCounts: {},
+      now: o.now ?? NOW,
+    });
+
+  it('the runner hashes the shared fixed vectors to their recorded challenges', () => {
+    for (const v of APPROVAL_CHALLENGE_VECTORS) expect(passkeyChallenge(v.binding)).toBe(v.challenge);
+  });
+
+  it('an approval made for another workstation is refused', () => {
+    expect(run({ ...item('recipe.write', { ws: WS2 }) })).toMatchObject({
+      ok: false,
+      reason: /another workstation/,
+    });
+  });
+
+  it('a challenge whose stored workstation was rewritten does not verify', () => {
+    const it = item('recipe.write', { ws: WS2 });
+    expect(run({ ...it, passkey: { ...it.passkey, workstationId: WS } })).toMatchObject({
+      ok: false,
+      reason: /does not belong/,
+    });
+  });
+
+  it('a changed request (other hash than the challenge, or than the browser showed) is refused', () => {
+    expect(run(item('recipe.write', { hash: 'c'.repeat(64) }))).toMatchObject({
+      ok: false,
+      reason: /changed after/,
+    });
+    expect(run(item('recipe.write'), { requestHash: 'd'.repeat(64) })).toMatchObject({
+      ok: false,
+      reason: /changed after/,
+    });
+    expect(run(item('recipe.write'), { requestHash: HASH }).ok).toBe(true);
+  });
+
+  it('a 1.10.x challenge (no v), an expired one and one too far ahead are refused', () => {
+    const it = item('recipe.write');
+    const { v: _v, ...v1 } = it.passkey;
+    expect(run({ ...it, passkey: v1 as typeof it.passkey })).toMatchObject({
+      ok: false,
+      reason: /no passkey challenge/,
+    });
+    expect(run(it, { now: NOW + 6 * 60_000 })).toMatchObject({ ok: false, reason: /expired/ });
+    expect(run(it, { now: NOW - 10 * 60_000 })).toMatchObject({ ok: false, reason: /does not belong/ });
+  });
+
+  it('a passkey trusted for another workstation cannot approve; a legacy unbound one can', () => {
+    expect(run(item('recipe.write'), { trusted: [{ ...a.trusted, workstationId: WS2 }] })).toMatchObject({
+      ok: false,
+      reason: /not trusted for this workstation/,
+    });
+    expect(run(item('recipe.write'), { trusted: [{ ...a.trusted, workstationId: WS }] }).ok).toBe(true);
+    expect(run(item('recipe.write'), { trusted: [a.trusted] }).ok).toBe(true);
+  });
+
+  it('an ineligible request is refused before anything else', () => {
+    expect(run({ ...item('env.ensure'), eligible: false })).toMatchObject({
+      ok: false,
+      reason: /cannot approve env.ensure/,
+    });
+  });
+});
+
+describe('which held records a passkey may approve (owner decision 2026-12-02)', () => {
+  const tool = {
+    kind: 'tool.install',
+    label: 't',
+    hash: 'e'.repeat(64),
+    fields: { tool: 'node', checksum: `sha256:${'a'.repeat(64)}` },
+  };
+  const deps = {
+    kind: 'deps.install',
+    label: 'd',
+    hash: 'f'.repeat(64),
+    fields: { repo: 'x/r', lockfile: `pnpm-lock.yaml sha256:${'b'.repeat(64)}`, scripts: 'script-free' },
+  };
+  const rec = (kind: string, actions?: unknown[], writes?: string[]) =>
+    ({
+      id: 'abc123',
+      kind,
+      replay: { type: 'command', body: {}, ...(writes ? { writes } : {}) },
+      ...(actions ? { actions } : {}),
+    }) as unknown as HeldRecord;
+
+  it('the three kinds stay eligible, but never with write folders', () => {
+    expect(passkeyMayApproveRecord(rec('recipe.write'))).toBe(true);
+    expect(passkeyMayApproveRecord(rec('recipe.write', undefined, ['/opt/x']))).toBe(false);
+    expect(passkeyMayApproveRecord(rec('devops.task'))).toBe(false);
+  });
+
+  it('env.ensure: checksum downloads and script-free pinned dependency installs only', () => {
+    expect(passkeyMayApproveRecord(rec('env.ensure', [tool, deps]))).toBe(true);
+    expect(passkeyMayApproveRecord(rec('env.ensure'))).toBe(false);
+    expect(passkeyMayApproveRecord(rec('env.ensure', []))).toBe(false);
+    for (const bad of [
+      { ...tool, fields: { tool: 'foo', commands: 'curl | sh' } },
+      { ...tool, fields: { ...tool.fields, commands: 'x' } },
+      { ...deps, fields: { ...deps.fields, scripts: 'allowed' } },
+      { ...deps, fields: { ...deps.fields, lockfile: 'none' } },
+      { ...deps, fields: { ...deps.fields, lockfile: 'pnpm-lock.yaml not a plain file' } },
+      { kind: 'path.write', label: 'p', hash: 'a'.repeat(64), fields: { path: '/opt/x' } },
+    ])
+      expect(passkeyMayApproveRecord(rec('env.ensure', [tool, bad]))).toBe(false);
+  });
+
+  it('a group only when it has two or more members and every one is eligible', () => {
+    expect(passkeyMayApproveGroup([rec('env.ensure', [tool]), rec('test.recipe_egress')])).toBe(true);
+    expect(passkeyMayApproveGroup([rec('env.ensure', [tool])])).toBe(false);
+    expect(passkeyMayApproveGroup([rec('env.ensure', [tool]), rec('shift.start')])).toBe(false);
   });
 });

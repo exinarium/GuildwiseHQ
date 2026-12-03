@@ -265,14 +265,19 @@ export const RUNNER_SIGNATURE_REQUIRED = 'runner_signature_required';
 export const PASSKEY_ALGS = [-7, -8, -257] as const;
 export const PasskeyAlgSchema = z.union([z.literal(-7), z.literal(-8), z.literal(-257)]);
 /**
- * The only held kinds a passkey may approve (the runner hard-codes the same list in `policy/passkey-kinds.ts`):
- * a deploy whose whole-command pin equals an approved pin except the commit, and a recipe write.
+ * The held kinds a passkey may approve (the runner hard-codes its own rule in `policy/passkey-kinds.ts`, which is the
+ * authority): a deploy whose whole-command pin equals an approved pin except the commit, a recipe write, internet for one
+ * exact test-services recipe, and, decided per item by the runner, an environment setup whose every step is within the
+ * Standard profile and a group made only of eligible items. For `env.ensure` and `group` the runner publishes a challenge
+ * only when every step is eligible.
  */
 export const PASSKEY_APPROVABLE_KINDS = [
   'deploy.commit_redeploy',
   'recipe.write',
   // quiet-approvals D9: internet for one exact test-services recipe (sha256 + image digests), only inside the local ceiling
   'test.recipe_egress',
+  'env.ensure',
+  'group',
 ] as const;
 /** How long a passkey challenge published by the runner stays valid. */
 export const PASSKEY_CHALLENGE_TTL_SEC = 300;
@@ -302,4 +307,5 @@ export function parseMinisignPublicKey(line: string): { keyId: string; publicKey
     .toUpperCase();
   return { keyId: id, publicKey: bytes.slice(10) };
 }
+export * from './approval-challenge.ts';
 export * from './local-steps.ts';

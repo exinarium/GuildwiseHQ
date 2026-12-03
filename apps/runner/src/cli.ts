@@ -127,6 +127,7 @@ import { currentReleaseProof } from './update/proof.ts';
 import { Updater } from './update/updater.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
+import { audit } from './window/audit.ts';
 import { registerApprovalsCommands } from './window/cli.ts';
 import { startApprovalsWindow } from './window/server.ts';
 
@@ -2129,7 +2130,10 @@ export function buildProgram(): Command {
         console.log(`${e.id}: key ${k.keyId}`);
       }
     });
-  registerPolicyCommands(program);
+  registerPolicyCommands(program, () => ({
+    ...defaultCliDeps(),
+    audit: (e) => audit(policyDir(), null, { ...e, device: 'cli' }),
+  }));
   registerApprovalsCommands(program);
   program
     .command('graph-check <repo>')

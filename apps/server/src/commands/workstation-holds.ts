@@ -27,6 +27,7 @@ import { agentOrgs, heldDenyCommand } from './workstation-notices.ts';
  */
 
 const KIND_LABELS: Record<string, string> = {
+  group: 'setting up a project (several steps)',
   'devops.task': 'a DevOps task',
   'devops.request': 'a DevOps request',
   'env.ensure': 'preparing an environment',
@@ -37,6 +38,20 @@ const KIND_LABELS: Record<string, string> = {
   sudo: 'a sudo step',
 };
 export const holdKindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
+
+/** The Desk text of a hold: its summary, and for a grouped approval every step it runs and what runs without a yes. */
+export function holdBody(item: Pick<HeldItem, 'summary' | 'group'>): string {
+  if (!item.group) return item.summary;
+  const lines = [item.summary, '', 'What it runs (one yes for exactly these steps):'];
+  item.group.actions.forEach((a, i) => {
+    lines.push(`${i + 1}. ${a}`);
+  });
+  if (item.group.ranWithout.length) {
+    lines.push('', 'Runs without your yes:');
+    for (const l of item.group.ranWithout) lines.push(`- ${l}`);
+  }
+  return lines.join('\n').slice(0, 8000);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -226,7 +241,7 @@ export async function syncWorkstationHolds(
             kind: 'alert',
             subkind: DESK_SUBKIND.workstationHold,
             title: `Waiting for your approval on ${w.name}: ${holdKindLabel(item.kind)}`.slice(0, 200),
-            body: item.summary,
+            body: holdBody(item),
             options: [],
             blocking: false,
             pinned: true,
@@ -241,6 +256,9 @@ export async function syncWorkstationHolds(
               workstationName: w.name,
               holdRowId: rowId,
               holdId: item.id,
+              ...(item.group
+                ? { actions: item.group.actions.slice(0, 50), ranWithout: item.group.ranWithout.slice(0, 20) }
+                : {}),
             },
           },
         },

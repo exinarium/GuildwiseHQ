@@ -1162,9 +1162,10 @@ describe('a builder\'s test question under "Test without an environment"', () =>
       'shift ended',
     );
     const [req] = await q('SELECT id FROM devops_requests WHERE card_id=$1', [card.id]);
-    await q(`UPDATE devops_requests SET status='cancelled', result_summary='cancelled by Owner' WHERE id=$1`, [
-      req!.id,
-    ]);
+    await q(
+      `UPDATE devops_requests SET status='cancelled', result_summary='cancelled by Owner' WHERE id=$1`,
+      [req!.id],
+    );
     expect(await testGapResultPass(w.t.app.ctx)).toBe(1);
     const [gap] = await q('SELECT * FROM card_test_gaps WHERE card_id=$1', [card.id]);
     expect(gap).toMatchObject({ result_status: 'failed' });

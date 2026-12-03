@@ -190,6 +190,7 @@ export function passkeyTrust(p: Policy, o: PasskeyOfferRecord, now: number = Dat
         name: o.name,
         trustedAt: new Date(now).toISOString(),
         signCount: 0,
+        ...(o.workstationId ? { workstationId: o.workstationId } : {}),
       },
     ],
   };

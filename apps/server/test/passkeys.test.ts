@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { approvalChallengePreimage } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PROJECTION_TABLES } from '../src/projections/index.ts';
 import { ORIGIN, uniqueEmail } from './helpers/app.ts';
@@ -245,20 +246,50 @@ describe('approvals: the held list and the relay of an assertion', () => {
   const iso = (ms: number) => new Date(w.t.clock.now().getTime() + ms).toISOString();
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   const passkeyBlock = (credentialIds = [auth.id], ttl = 300_000) => ({
+    v: 2 as const,
     challenge: randomBytes(32).toString('base64url'),
     nonce: randomBytes(16).toString('base64url'),
     expiresAt: iso(ttl),
     credentialIds,
   });
-  const item = (id: string, kind: string, passkey?: ReturnType<typeof passkeyBlock>) => ({
-    id,
-    kind,
-    summary: `${kind} held`,
-    commandHash: hash(id),
-    createdAt: iso(0),
-    expiresAt: iso(86_400_000),
-    ...(passkey ? { passkey } : {}),
-  });
+  /** The v2 challenge the runner makes for this workstation, item, kind and request hash. */
+  const bound = (
+    workstationId: string,
+    id: string,
+    kind: string,
+    requestHash: string,
+    b: { nonce: string; expiresAt: string },
+  ) =>
+    createHash('sha256')
+      .update(
+        approvalChallengePreimage({
+          workstationId,
+          itemId: id,
+          kind,
+          requestHash,
+          nonce: b.nonce,
+          expiresAt: b.expiresAt,
+        }),
+        'utf8',
+      )
+      .digest('base64url');
+  // binds the block to this workstation in place (the tests sign `block.challenge`); `ws` binds it to another one
+  const item = (id: string, kind: string, passkey?: ReturnType<typeof passkeyBlock>, ws?: string) => {
+    const requestHash = hash(`v-${id}`);
+    // ids outside the runner's id grammar (`i-recipe.write`) stay unbound: those items are refused before the binding
+    if (passkey && /^[A-Za-z0-9_-]+$/.test(id))
+      passkey.challenge = bound(ws ?? w.workstationId, id, kind, requestHash, passkey);
+    return {
+      id,
+      kind,
+      summary: `${kind} held`,
+      commandHash: hash(id),
+      requestHash,
+      createdAt: iso(0),
+      expiresAt: iso(86_400_000),
+      ...(passkey ? { passkey } : {}),
+    };
+  };
 
   it('shows what the runner holds; a passkey challenge on any other kind is never offered', async () => {
     r = await w.connectRunner();
@@ -347,7 +378,7 @@ describe('approvals: the held list and the relay of an assertion', () => {
     const stale = passkeyBlock([auth.id], 1000);
     r.send('approvals.held', {
       items: [
-        ...Object.entries(blocks).map(([k, b]) => item(`i-${k}`, k, b)),
+        ...Object.entries(blocks).map(([k, b]) => item(`i-${k.replace('.', '_')}`, k, b)),
         item('i-stale', 'recipe.write', stale),
       ],
     });
@@ -358,19 +389,19 @@ describe('approvals: the held list and the relay of an assertion', () => {
       a.assert({ challenge: block.challenge, origin: ORIGIN, rpId: RP_ID });
 
     for (const k of ['devops.request', 'sudo', 'deploy.exec', 'installScripts']) {
-      const res = await post(`i-${k}`, assertFor(blocks[k] as { challenge: string }));
+      const res = await post(`i-${k.replace('.', '_')}`, assertFor(blocks[k] as { challenge: string }));
       expect(res.status, k).toBe(409);
       expect(res.body.error?.code ?? res.body.code).toBe('passkey_not_allowed');
     }
     // a passkey the runner does not list as trusted
     const untrusted = await post(
-      'i-recipe.write',
+      'i-recipe_write',
       assertFor(blocks['recipe.write'] as { challenge: string }, new SoftAuthenticator()),
     );
     expect(untrusted.status).toBe(409);
     expect(untrusted.body.error?.code ?? untrusted.body.code).toBe('passkey_not_trusted');
     // an assertion over another challenge, or of the wrong type
-    const wrong = await post('i-recipe.write', assertFor(blocks.sudo as { challenge: string }));
+    const wrong = await post('i-recipe_write', assertFor(blocks.sudo as { challenge: string }));
     expect(wrong.status).toBe(400);
     const created = auth.assert({
       challenge: (blocks['recipe.write'] as { challenge: string }).challenge,
@@ -378,7 +409,7 @@ describe('approvals: the held list and the relay of an assertion', () => {
       rpId: RP_ID,
       type: 'webauthn.create',
     });
-    expect((await post('i-recipe.write', created)).status).toBe(400);
+    expect((await post('i-recipe_write', created)).status).toBe(400);
     // an unknown item, and a challenge past its five minutes
     expect((await post('nope', assertFor(stale))).status).toBe(404);
     w.t.clock.advance(2000);
@@ -387,6 +418,55 @@ describe('approvals: the held list and the relay of an assertion', () => {
     expect(expired.body.error?.code ?? expired.body.code).toBe('passkey_challenge_expired');
 
     expect(await q(`SELECT 1 FROM runner_commands WHERE type='approval.passkey'`)).toHaveLength(0);
+  });
+
+  it('drops and refuses a challenge not bound to this workstation (or a 1.10.x one), and a changed request', async () => {
+    r ??= await w.connectRunner();
+    const foreign = passkeyBlock();
+    const legacy = passkeyBlock();
+    const good = passkeyBlock();
+    const legacyItem = item('b-legacy', 'recipe.write', legacy);
+    const { v: _v, ...legacyBlock } = legacy;
+    r.send('approvals.held', {
+      items: [
+        item('b-foreign', 'recipe.write', foreign, '0190a000-0000-7000-8000-00000000ffff'),
+        { ...legacyItem, passkey: legacyBlock },
+        item('b-good', 'recipe.write', good),
+      ],
+    });
+    await r.barrier();
+    const view = await ok<any>(w.t.req('GET', `${base()}/approvals`, as()));
+    const by = Object.fromEntries(view.items.map((i: any) => [i.id, i]));
+    expect(by['b-foreign']).toMatchObject({ passkeyApprovable: false });
+    expect(by['b-foreign'].passkey).toBeUndefined();
+    expect(by['b-legacy'].passkeyApprovable).toBe(false);
+    expect(by['b-good']).toMatchObject({ passkeyApprovable: true, requestHash: hash('v-b-good') });
+    const post = (id: string, body: unknown) =>
+      w.t.req('POST', `${base()}/approvals/${id}/passkey`, { ...as(), body });
+    const res = await post(
+      'b-foreign',
+      auth.assert({ challenge: foreign.challenge, origin: ORIGIN, rpId: RP_ID }),
+    );
+    expect(res.status).toBe(409);
+    expect(res.body.error?.code ?? res.body.code).toBe('passkey_binding');
+    const changed = await post('b-good', {
+      ...auth.assert({ challenge: good.challenge, origin: ORIGIN, rpId: RP_ID }),
+      requestHash: 'f'.repeat(64),
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error?.code ?? changed.body.code).toBe('held_item_changed');
+    const sent = await ok<any>(
+      post('b-good', {
+        ...auth.assert({ challenge: good.challenge, origin: ORIGIN, rpId: RP_ID }),
+        requestHash: hash('v-b-good'),
+      }),
+      202,
+    );
+    const cmd = await r.waitFor(
+      'command',
+      (f) => f.command === 'approval.passkey' && f.commandId === sent.commandId,
+    );
+    expect(cmd.payload).toMatchObject({ itemId: 'b-good', requestHash: hash('v-b-good') });
   });
 
   it('relays nothing to an offline workstation, and the list is empty after the runner left', async () => {

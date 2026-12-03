@@ -19,6 +19,8 @@ import {
   normalizeProjectPath,
   type ToolReport,
 } from '@aom/shared';
+import { canonicalJson, sha256Hex } from '../policy/deploy-pin.ts';
+import { actionHash, type HeldAction } from '../policy/held.ts';
 import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
 import { detectStacks, viewOf } from './detect.ts';
@@ -46,6 +48,7 @@ import {
   createUserInstaller,
   toolchainsRoot,
   type UserInstaller,
+  type UserInstallPlan,
   type UserInstallResolver,
 } from './user-install.ts';
 import { versionAtLeast } from './version.ts';
@@ -125,7 +128,8 @@ export interface EnsureDeps {
   toolsOnly?: boolean;
   /**
    * A12.4: in a `toolsOnly` run, the repositories whose dependency steps may still run (Standard plus the
-   * per-repository allowance in policy.json). Absent: none, every dependency step is deferred.
+   * per-repository allowance in policy.json). Absent: none, every dependency step is deferred. In a run with
+   * `approvedActions`, these repositories' dependency steps run without being in the approved set.
    */
   depsAllowed?: (remoteUrlNormalized: string) => boolean;
   /** quiet-approvals [B1]: only these tool ids (`aom toolchain ensure <tool>` in the box). */
@@ -154,6 +158,215 @@ export interface EnsureDeps {
   dockerDaemon?: () => Promise<DockerDaemonResult>;
   /** The text of `/etc/os-release` (names the distribution for the owner's library command). Default: the file. */
   osRelease?: () => string | null;
+  /**
+   * Grouped approvals: the hashes of the actions a local yes approved (`HeldAction.hash`). When set, a tool install or a
+   * dependency step runs only when its exact action (version, url, checksum, command, lockfile) is in the set; anything
+   * else is not run and says `CHANGED_SINCE_APPROVAL`. Absent: no such check (a run nothing had to approve).
+   */
+  approvedActions?: ReadonlySet<string>;
+  /**
+   * With `approvedActions`: the checksum-verified tool downloads the trust profile (or the download tick) allows run without
+   * being in the set. Dependency steps never do.
+   */
+  toolDownloadsOk?: boolean;
+}
+
+/** What a tool or step says when it is not exactly what the owner approved. */
+export const CHANGED_SINCE_APPROVAL =
+  'changed since it was approved (another version, repository or lockfile): it waits for a new yes';
+
+/** The lockfiles a dependency step's action names by hash (the first ones present in the project folder). */
+const LOCKFILES = [
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+  'packages.lock.json',
+  'poetry.lock',
+  'uv.lock',
+  'Pipfile.lock',
+  'requirements.txt',
+  'Cargo.lock',
+  'go.sum',
+  'Gemfile.lock',
+  'composer.lock',
+];
+const LOCKFILE_MAX = 32 * 1024 * 1024;
+
+/** The lockfiles in `dir` with their sha256, `none` when there is none (read without following links). */
+export function lockfileHashes(dir: string): string {
+  const out: string[] = [];
+  for (const f of LOCKFILES) {
+    const r = readPlainSmallFile(join(dir, f), LOCKFILE_MAX);
+    if (r === 'absent') continue;
+    out.push(r === 'refused' ? `${f} not a plain file` : `${f} sha256:${sha256Hex(r)}`);
+  }
+  return out.length ? out.join(' ') : 'none';
+}
+
+const cmdLine = (s: { cmd: string; args: string[] }): string => [s.cmd, ...s.args].join(' ');
+
+/** The exact `tool.install` action of a checksum-verified download (the resolved plan). */
+export function toolAction(spec: Pick<ToolSpec, 'id' | 'name'>, plan: UserInstallPlan): HeldAction {
+  const version = [...new Set(plan.archives.map((a) => a.version))].join(' ');
+  const fields: Record<string, string> = {
+    tool: spec.id,
+    name: spec.name,
+    version,
+    url: plan.archives.map((a) => a.url).join(' '),
+    checksum: plan.archives.map((a) => `${a.checksum.algo}:${a.checksum.hex}`).join(' '),
+    steps: (plan.steps ?? []).map(cmdLine).join(' && '),
+  };
+  return {
+    kind: 'tool.install',
+    label: `install ${spec.name}${version ? ` ${version}` : ''} (checksum-verified download)`.slice(0, 300),
+    fields: clip(fields),
+    hash: actionHash('tool.install', clip(fields)),
+  };
+}
+
+/** The exact `tool.install` action of a tool installed by recipe steps (no checksum). */
+export function recipeToolAction(
+  spec: Pick<ToolSpec, 'id' | 'name'>,
+  params: Params,
+  steps: Step[],
+): HeldAction {
+  const commands = steps.map(cmdLine).join(' && ');
+  const fields = clip({
+    tool: spec.id,
+    name: spec.name,
+    version: canonicalJson(params),
+    commands,
+  });
+  return {
+    kind: 'tool.install',
+    label: `install ${spec.name} with: ${commands} (no checksum)`.slice(0, 300),
+    fields,
+    hash: actionHash('tool.install', fields),
+  };
+}
+
+/** The exact `deps.install` action of one dependency step of one repository. */
+export function depsAction(
+  run: Pick<Run, 'name' | 'remote' | 'projectPath' | 'localPath'>,
+  step: DepStep,
+  args: string[],
+  scriptFree: boolean,
+): HeldAction {
+  const command = [step.cmd, ...args].join(' ');
+  const fields = clip({
+    repo: run.remote,
+    dir: run.projectPath,
+    command,
+    lockfile: lockfileHashes(run.localPath),
+    scripts: scriptFree ? 'script-free' : 'allowed',
+  });
+  return {
+    kind: 'deps.install',
+    label: `install dependencies of ${run.name} (${command})`.slice(0, 300),
+    fields,
+    hash: actionHash('deps.install', fields),
+  };
+}
+
+const clip = (f: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.slice(0, 2000)]));
+
+/** What a planning pass found: the exact actions a yes would approve, and what needs none or cannot be approved. */
+export interface EnvPlan {
+  actions: HeldAction[];
+  /** Already in place (clones, ready tools). */
+  ranWithout: string[];
+  /** Not something a yes can fix (missing clones, system packages, refused installs). */
+  problems: string[];
+  repoNames: string[];
+}
+
+/**
+ * Grouped approvals: what `ensureEnvironment` would install or run for this payload, without installing anything (checks,
+ * release metadata and checksum files only). Each action carries its exact details and hash, so a yes covers exactly
+ * these and a run with `approvedActions` refuses anything else.
+ */
+export async function planEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Promise<EnvPlan> {
+  const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
+  const { log } = makeLog(deps);
+  const det = await detectRuns(p, deps, tables, log);
+  const actions: HeldAction[] = [];
+  const problems = det.reports
+    .filter((r) => r.status === 'failed')
+    .map((r) => `${r.tool}: ${r.detail ?? 'failed'}`);
+  const ranWithout = det.runs.map(
+    (r) => `${r.name} cloned at ${shortPath(r.projectPath === '.' ? r.localPath : dirname(r.localPath))}`,
+  );
+  const manager = await detectManagers(deps.exec, deps.platform);
+  const installer = deps.userInstaller ?? createUserInstaller();
+  for (const t of det.need.values()) {
+    const { spec, params } = t;
+    if (deps.allowInstalls === false) {
+      problems.push(`${spec.name}: ${TOOL_FOLDER_CHANGED}`);
+      continue;
+    }
+    if (spec.id === PLAYWRIGHT_TOOL_ID) {
+      const v = playwrightVersionFor(params);
+      const b = v ? chromiumBuildFor(v, deps.platform, process.arch) : null;
+      if (b && !b.ok && b.reason === 'platform') continue;
+    }
+    const before = await probe(spec, params, deps);
+    if (before.ok) {
+      ranWithout.push(`${spec.name}${before.version ? ` ${before.version}` : ''}: ready`);
+      continue;
+    }
+    if (spec.id === 'docker-daemon') {
+      problems.push(`${spec.name}: ${before.output}`);
+      continue;
+    }
+    const recipes = spec.recipes(params, deps.platform);
+    const picked = pickResolver(spec, params, deps, before.output, recipes, manager, {
+      stack: t.stack,
+      tool: spec.name,
+    });
+    if ('report' in picked) {
+      problems.push(`${spec.name}: ${picked.report.detail ?? 'failed'}`);
+      continue;
+    }
+    let resolved: UserInstallPlan | null = null;
+    if (picked.resolver && installer.resolve)
+      try {
+        resolved = await installer.resolve(picked.resolver, params);
+      } catch (err) {
+        problems.push(
+          `${spec.name}: the download could not be planned (${err instanceof Error ? err.message : String(err)})`.slice(
+            0,
+            300,
+          ),
+        );
+        continue;
+      }
+    if (resolved) actions.push(toolAction(spec, resolved));
+    else if (recipes.any?.length) actions.push(recipeToolAction(spec, params, recipes.any));
+    else problems.push(`${spec.name}: ${SYSTEM_DEPENDENCY}`);
+  }
+  if (deps.installDependencies !== false && !deps.onlyTools && p.access.allowInstall)
+    for (const run of det.runs)
+      for (const d of run.detections) {
+        const stack = tables.stacks.find((x) => x.id === d.id);
+        for (const step of stack?.deps?.(d, deps.platform) ?? []) {
+          const plan = planInstall(
+            step,
+            run.localPath,
+            run.remote,
+            deps.installScriptsAllowed?.(run.remote) ?? false,
+          );
+          if (!plan.ok) {
+            problems.push(`${run.name}: ${plan.reason}`.slice(0, 300));
+            break;
+          }
+          actions.push(depsAction(run, step, plan.args, plan.scriptFree));
+        }
+      }
+  return { actions, ranWithout, problems, repoNames: p.repos.map((r) => r.name) };
 }
 
 /** What the runner's own Docker daemon check found: the daemon's version and socket, or the cause of the failure. */
@@ -234,6 +447,47 @@ const tail = (s: string, n = 3): string =>
  */
 export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Promise<EnsureReport> {
   const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
+  const { log, logTail } = makeLog(deps);
+  const { reports, stackList, need, runs, emptyRepos, advisoryTools } = await detectRuns(
+    p,
+    deps,
+    tables,
+    log,
+  );
+  const advisory = new Set<ToolReport>();
+
+  // 2. Verify, then install what is missing.
+  // package managers are only probed to name the owner's command for a system package
+  const manager = await detectManagers(deps.exec, deps.platform);
+  const done = new Map<string, ToolReport>();
+  for (const [toolId, t] of need) {
+    const report = await ensureTool(toolId, t, p.access, manager, deps, log, done);
+    done.set(toolId, report);
+    reports.push(report);
+    if (advisoryTools.has(toolId) || (toolId === PLAYWRIGHT_TOOL_ID && report.status === 'skipped'))
+      advisory.add(report);
+    // Chromium's system libraries come from the OS: one report for the owner, never a failed shift
+    if (toolId === PLAYWRIGHT_TOOL_ID && (report.status === 'ok' || report.status === 'installed')) {
+      const libs = await chromiumLibraryReport(t.params, manager, deps, log);
+      if (libs) {
+        reports.push(libs);
+        advisory.add(libs);
+      }
+    }
+  }
+  return finishReport(p, deps, tables, {
+    reports,
+    stackList,
+    runs,
+    emptyRepos,
+    advisory,
+    done,
+    log,
+    logTail,
+  });
+}
+
+function makeLog(deps: EnsureDeps): { log: (line: string) => void; logTail: string[] } {
   const logTail: string[] = [];
   const log = (line: string) => {
     const clean = redact(line);
@@ -248,10 +502,18 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
       }
     }
   };
+  return { log, logTail };
+}
+
+type Run = { name: string; localPath: string; detections: Detection[]; remote: string; projectPath: string };
+type Tables = { stacks: typeof STACKS; tools: Record<string, ToolSpec> };
+
+/** Step 1 of `ensureEnvironment` (read-only): what the repositories use, shared with `planEnvironment`. */
+async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables, log: (l: string) => void) {
   const reports: ToolReport[] = [];
   const stackList: EnvironmentReport['stacks'] = [];
   const need = new Map<string, { spec: ToolSpec; params: Params; stack: string }>();
-  const runs: Array<{ name: string; localPath: string; detections: Detection[]; remote: string }> = [];
+  const runs: Run[] = [];
   const emptyRepos: NonNullable<EnvironmentReport['emptyRepos']> = [];
 
   // 1. What the repositories use.
@@ -319,7 +581,13 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     log(
       `${r.name}${projectDir !== repo.localPath ? ` (${r.projectPath})` : ''}: ${detections.map((d) => d.name).join(', ') || 'no known stack'}`,
     );
-    runs.push({ name: r.name, localPath: projectDir, detections, remote: r.remoteUrlNormalized });
+    runs.push({
+      name: r.name,
+      localPath: projectDir,
+      detections,
+      remote: r.remoteUrlNormalized,
+      projectPath: projectDir === repo.localPath ? '.' : relative(repo.localPath, projectDir),
+    });
     for (const d of detections) {
       stackList.push({ id: d.id, name: d.name, repo: r.name });
       const stack = tables.stacks.find((s) => s.id === d.id);
@@ -353,28 +621,26 @@ export async function ensureEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): 
     need.set(PLAYWRIGHT_TOOL_ID, { spec: pw, params: {}, stack: 'tester' });
     advisoryTools.add(PLAYWRIGHT_TOOL_ID);
   }
-  const advisory = new Set<ToolReport>();
+  return { reports, stackList, need, runs, emptyRepos, advisoryTools };
+}
 
-  // 2. Verify, then install what is missing.
-  // package managers are only probed to name the owner's command for a system package
-  const manager = await detectManagers(deps.exec, deps.platform);
-  const done = new Map<string, ToolReport>();
-  for (const [toolId, t] of need) {
-    const report = await ensureTool(toolId, t, p.access, manager, deps, log, done);
-    done.set(toolId, report);
-    reports.push(report);
-    if (advisoryTools.has(toolId) || (toolId === PLAYWRIGHT_TOOL_ID && report.status === 'skipped'))
-      advisory.add(report);
-    // Chromium's system libraries come from the OS: one report for the owner, never a failed shift
-    if (toolId === PLAYWRIGHT_TOOL_ID && (report.status === 'ok' || report.status === 'installed')) {
-      const libs = await chromiumLibraryReport(t.params, manager, deps, log);
-      if (libs) {
-        reports.push(libs);
-        advisory.add(libs);
-      }
-    }
-  }
-
+/** Steps 3 and 4 of `ensureEnvironment`: the dependency installs and the verdict. */
+async function finishReport(
+  p: EnvEnsurePayload,
+  deps: EnsureDeps,
+  tables: Tables,
+  s: {
+    reports: ToolReport[];
+    stackList: EnvironmentReport['stacks'];
+    runs: Run[];
+    emptyRepos: NonNullable<EnvironmentReport['emptyRepos']>;
+    advisory: Set<ToolReport>;
+    done: Map<string, ToolReport>;
+    log: (l: string) => void;
+    logTail: string[];
+  },
+): Promise<EnsureReport> {
+  const { reports, stackList, runs, emptyRepos, advisory, done, log, logTail } = s;
   // 3. D6: the project's own dependencies (pnpm/pip/dotnet restore ...), once its tools are in place.
   // quiet-approvals [D3]: a tools-only run never runs one; each is listed for the local yes instead
   const deferred: string[] = reports
@@ -461,7 +727,7 @@ export function depCommand(step: DepStep, dir: string): string {
  * installing. A failing install makes the environment "failed" with the log tail, like a failing tool install.
  */
 async function installDependencies(
-  runs: Array<{ name: string; localPath: string; detections: Detection[]; remote: string }>,
+  runs: Run[],
   tables: { stacks: typeof STACKS; tools: Record<string, ToolSpec> },
   access: DevOpsAccess,
   done: Map<string, ToolReport>,
@@ -504,6 +770,17 @@ async function installDependencies(
             fix: allowScriptsHint(run.remote),
           });
           break;
+        }
+        // grouped approvals: a dependency step runs only as exactly approved (repo, folder, command, lockfile), unless the
+        // repository's installs were accepted at setup (A12.4 `depsAllowed`, Standard only)
+        if (deps.approvedActions && deps.depsAllowed?.(run.remote) !== true) {
+          const action = depsAction(run, step, plan.args, plan.scriptFree);
+          if (!deps.approvedActions.has(action.hash)) {
+            log(`  not run, ${CHANGED_SINCE_APPROVAL}: ${action.label}`);
+            out.push({ ...base, status: 'needs_access', detail: CHANGED_SINCE_APPROVAL });
+            break;
+          }
+          log(`  running the approved ${action.label} [${action.hash.slice(0, 12)}]`);
         }
         // tool-pin-lib S8/S4: the toolchain a rust-toolchain file names is installed in the recipe box first (the deps box
         // has every tool folder read-only, so the rustup proxy could not install it there)
@@ -761,7 +1038,7 @@ function containsToken(output: string, token: string): boolean {
 }
 
 async function ensureTool(
-  toolId: string,
+  _toolId: string,
   t: { spec: ToolSpec; params: Params; stack: string },
   access: DevOpsAccess,
   detected: DetectedManager[],
@@ -841,41 +1118,9 @@ async function ensureTool(
 
   // What may run: the user-space install (checksum verified) and steps the runner user runs itself.
   const recipes = spec.recipes(params, deps.platform);
-  let resolver: UserInstallResolver | undefined = spec.userInstall;
-  if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
-    // tool-pin-lib Decision 3: into the root the agents use when it is the Guildwise tool folder's own; any other root
-    // (`~/.dotnet`, a system root) is read-only to Guildwise, so the SDKs the project needs go into `<root>/dotnet`, which
-    // the agents then prefer. A configured root outside it is the owner's to fill.
-    const { sel, gap } = dotnetPlan(params, deps);
-    const own = join(rootOf(deps), 'dotnet');
-    const chosenRoot = sel.chosen?.root;
-    const ownChosen = !!chosenRoot && underDir(chosenRoot, rootOf(deps));
-    if (chosenRoot && !ownChosen && sel.reason === 'config')
-      return {
-        ...base,
-        status: 'failed',
-        detail: `the configured .NET root ${shortPath(chosenRoot)} is not Guildwise's own (${before.output})`,
-        fix: `Install the SDK into ${chosenRoot} yourself${ownerCommand(recipes, detected) ? ` (${ownerCommand(recipes, detected)})` : ''}, or set dotnetRoot in the runner's config.json to ${own} so DevOps installs it there, then check again.`,
-      };
-    const target = ownChosen ? gap : dotnetGaps(inspectDotnetRoot(own) ?? undefined, dotnetNeeds(params));
-    const sdk = target.channels.length
-      ? target.channels
-      : target.runtimeChannels.length
-        ? []
-        : [`${params.sdkMajor ?? '8'}.0`];
-    resolver = dotnetUserInstall(ownChosen ? chosenRoot : undefined, sdk, target.runtimeChannels);
-  }
-  // tool-pin-lib Decision 3: a workload goes into the chosen root, which must be Guildwise's own (the others are read-only)
-  if (spec.id.startsWith('dotnet-workload-') && deps.dotnet && deps.platform !== 'win32') {
-    const chosenRoot = deps.dotnet().chosen?.root;
-    if (chosenRoot && !underDir(chosenRoot, rootOf(deps)))
-      return {
-        ...base,
-        status: 'failed',
-        detail: `the .NET root ${shortPath(chosenRoot)} is the computer's own, which Guildwise does not change (${before.output})`,
-        fix: `Run "${manualBase ?? spec.name}" yourself, or set dotnetRoot in the runner's config.json to ${join(rootOf(deps), 'dotnet')} so DevOps installs .NET and its workloads there, then check again.`,
-      };
-  }
+  const picked = pickResolver(spec, params, deps, before.output, recipes, detected, base);
+  if ('report' in picked) return picked.report;
+  let resolver = picked.resolver;
   const steps = recipes.any;
   if (!resolver && !steps?.length) return systemDependency(base, recipes, detected, deps.platform, manual);
   // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
@@ -897,12 +1142,46 @@ async function ensureTool(
   const installer = deps.userInstaller ?? createUserInstaller();
   const blocked = resolver ? (deps.userInstallBlocked?.() ?? null) : null;
   if (blocked) return { ...base, status: 'failed', detail: blocked };
+  // grouped approvals: only the exact download the owner approved runs (resolved once, installed from that plan)
+  const changed: ToolReport = { ...base, status: 'needs_access', detail: CHANGED_SINCE_APPROVAL };
+  if (deps.approvedActions && resolver && !deps.toolDownloadsOk) {
+    let resolved: UserInstallPlan | null;
+    try {
+      if (!installer.resolve) return changed;
+      resolved = await installer.resolve(resolver, params);
+    } catch (err) {
+      return {
+        ...base,
+        status: 'failed',
+        detail: (err instanceof Error ? err.message : String(err)).slice(0, 600),
+      };
+    }
+    if (resolved) {
+      const action = toolAction(spec, resolved);
+      if (!deps.approvedActions.has(action.hash)) {
+        log(`${spec.name}: not installed, ${CHANGED_SINCE_APPROVAL}: ${action.label}`);
+        return changed;
+      }
+      const plan = resolved;
+      resolver = async () => plan;
+      log(`${spec.name}: installing the approved ${action.label} [${action.hash.slice(0, 12)}]`);
+    } else resolver = undefined;
+  }
+  if (deps.approvedActions && !resolver && steps?.length && !deps.toolsOnly) {
+    const action = recipeToolAction(spec, params, steps);
+    if (!deps.approvedActions.has(action.hash)) {
+      log(`${spec.name}: not installed, ${CHANGED_SINCE_APPROVAL}: ${action.label}`);
+      return changed;
+    }
+  }
   const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
   if (result) {
     if (!result.ok)
       return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
     how = "a checksum-verified download into the runner's toolchains folder";
   } else if (steps?.length && !deps.toolsOnly) {
+    if (deps.approvedActions && !deps.approvedActions.has(recipeToolAction(spec, params, steps).hash))
+      return changed;
     for (const step of steps) {
       log(`$ ${step.cmd} ${step.args.join(' ')}`);
       const r = await deps.exec.run(step.cmd, step.args, {
@@ -935,6 +1214,63 @@ async function ensureTool(
     detail: lastErr || after.output || 'still not found after installing',
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
+}
+
+/**
+ * The checksum-verified resolver of a tool (the .NET roots decide where an SDK or workload goes), or the report when
+ * the tool cannot be installed by Guildwise at all. Shared by the run and the planning pass, so both resolve alike.
+ */
+function pickResolver(
+  spec: ToolSpec,
+  params: Params,
+  deps: EnsureDeps,
+  beforeOutput: string,
+  recipes: Partial<Record<string, Step[]>>,
+  detected: DetectedManager[],
+  base: { stack: string; tool: string },
+): { resolver: UserInstallResolver | undefined } | { report: ToolReport } {
+  const manualBase = spec.manual?.(params, deps.platform);
+  const before = { output: beforeOutput };
+  let resolver: UserInstallResolver | undefined = spec.userInstall;
+  if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
+    // tool-pin-lib Decision 3: into the root the agents use when it is the Guildwise tool folder's own; any other root
+    // (`~/.dotnet`, a system root) is read-only to Guildwise, so the SDKs the project needs go into `<root>/dotnet`, which
+    // the agents then prefer. A configured root outside it is the owner's to fill.
+    const { sel, gap } = dotnetPlan(params, deps);
+    const own = join(rootOf(deps), 'dotnet');
+    const chosenRoot = sel.chosen?.root;
+    const ownChosen = !!chosenRoot && underDir(chosenRoot, rootOf(deps));
+    if (chosenRoot && !ownChosen && sel.reason === 'config')
+      return {
+        report: {
+          ...base,
+          status: 'failed',
+          detail: `the configured .NET root ${shortPath(chosenRoot)} is not Guildwise's own (${before.output})`,
+          fix: `Install the SDK into ${chosenRoot} yourself${ownerCommand(recipes, detected) ? ` (${ownerCommand(recipes, detected)})` : ''}, or set dotnetRoot in the runner's config.json to ${own} so DevOps installs it there, then check again.`,
+        },
+      };
+    const target = ownChosen ? gap : dotnetGaps(inspectDotnetRoot(own) ?? undefined, dotnetNeeds(params));
+    const sdk = target.channels.length
+      ? target.channels
+      : target.runtimeChannels.length
+        ? []
+        : [`${params.sdkMajor ?? '8'}.0`];
+    resolver = dotnetUserInstall(ownChosen ? chosenRoot : undefined, sdk, target.runtimeChannels);
+  }
+  // tool-pin-lib Decision 3: a workload goes into the chosen root, which must be Guildwise's own (the others are read-only)
+  if (spec.id.startsWith('dotnet-workload-') && deps.dotnet && deps.platform !== 'win32') {
+    const chosenRoot = deps.dotnet().chosen?.root;
+    if (chosenRoot && !underDir(chosenRoot, rootOf(deps)))
+      return {
+        report: {
+          ...base,
+          status: 'failed',
+          detail: `the .NET root ${shortPath(chosenRoot)} is the computer's own, which Guildwise does not change (${before.output})`,
+          fix: `Run "${manualBase ?? spec.name}" yourself, or set dotnetRoot in the runner's config.json to ${join(rootOf(deps), 'dotnet')} so DevOps installs .NET and its workloads there, then check again.`,
+        },
+      };
+  }
+  return { resolver };
 }
 
 /**
