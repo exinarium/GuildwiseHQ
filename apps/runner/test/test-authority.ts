@@ -13,7 +13,6 @@ export function grantedAuthority(over: Partial<Policy> = {}): LocalAuthority {
     setupDone: true,
     // the server's DevOps access (sudo, Docker) applies only where granted locally too, so grant both here
     devops: { agents: {}, sudo: true },
-    allowDocker: true,
     devopsRequests: 'ask',
     ceo: { fullPower: true },
     ...over,

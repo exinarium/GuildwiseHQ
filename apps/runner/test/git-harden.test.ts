@@ -148,6 +148,27 @@ describe('every git the runner starts overrides fsmonitor and hooks', () => {
       expect.arrayContaining(['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']),
     );
   });
+
+  it('never packs refs nor starts automatic housekeeping (sessions see loose refs live, packed-refs fixed)', async () => {
+    const at = (k: string) => GIT_HARDEN_ARGS[GIT_HARDEN_ARGS.indexOf(k) - 1];
+    for (const k of ['gc.auto=0', 'maintenance.auto=false', 'gc.packRefs=false']) expect(at(k)).toBe('-c');
+    // the owner's config asks for packing; the runner's gc still keeps every loose ref where it is
+    const f = fixture('no-pack');
+    sh(f.repo, ['config', 'gc.packRefs', 'true']);
+    sh(f.repo, ['config', 'gc.auto', '1']);
+    const loose = join(f.common, 'refs', 'heads', 'feat');
+    expect(existsSync(loose)).toBe(true);
+    writeFileSync(join(f.wt, 'b.txt'), 'b\n');
+    expect((await git(f.wt, ['add', 'b.txt'])).exitCode).toBe(0);
+    expect((await git(f.wt, ['commit', '-q', '-m', 'two'], { env })).exitCode).toBe(0);
+    expect((await git(f.repo, ['gc', '--quiet'])).exitCode).toBe(0);
+    expect(existsSync(loose)).toBe(true);
+    const packed = join(f.common, 'packed-refs');
+    expect(existsSync(packed) ? readFileSync(packed, 'utf8') : '').not.toContain('refs/heads/feat');
+    // control: the same gc without the runner's settings packs and removes the loose ref
+    sh(f.repo, ['gc', '--quiet']);
+    expect(existsSync(loose)).toBe(false);
+  });
 });
 
 describe('the sandboxes keep the pointers and the configuration read-only', () => {

@@ -179,6 +179,8 @@ OPT_INSTANCE="${GUILDWISE_INSTANCE:-}"
 OPT_DEVOPS_REQUESTS="${GUILDWISE_DEVOPS_REQUESTS:-}"
 OPT_ALLOW_SCRIPTS="${GUILDWISE_ALLOW_SCRIPTS:-}"
 OPT_WITH_YTDLP="${GUILDWISE_WITH_YTDLP:-}"
+# item 11: the end-to-end test browser now (opt-in; empty leaves setup's default No)
+OPT_WITH_PLAYWRIGHT_BROWSER="${GUILDWISE_WITH_PLAYWRIGHT_BROWSER:-}"
 OPT_WSL_DISTRO_NAME="${GUILDWISE_WSL_DISTRO_NAME:-}"
 # --new-workstation: the person's yes, given up front, to a NEW workstation when the link cannot re-link the one this
 # computer is paired as (another account, or it was unlinked). --yes never gives it (UAT 1.10.0 finding 5).
@@ -195,6 +197,8 @@ OPTIONS_HELP="--help, -h
 --allow-scripts <repo,...>
 --with-ytdlp
 --no-ytdlp
+--with-playwright-browser
+--no-playwright-browser
 --wsl-distro-name <name>
 --docker rootless|host|shared|none
 --accept-shared-daemon
@@ -257,6 +261,8 @@ parse_flags() {
       --new-workstation) OPT_NEW_WORKSTATION=1 ;;
       --with-ytdlp) OPT_WITH_YTDLP=1 ;;
       --no-ytdlp) OPT_WITH_YTDLP=0 ;;
+      --with-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=1 ;;
+      --no-playwright-browser) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;;
       --runner-user|--legacy|--devops-orgs|--docker|--docker-socket|--deploy|--allow-unsigned-from|--from-file|--ca-file|--instance|--devops-requests|--allow-scripts|--wsl-distro-name)
         [ "$#" -gt 0 ] || bad_flag "${a} needs a value."
         set_flag "${a}" "$1"; shift ;;
@@ -296,6 +302,7 @@ validate_flags() {
   fi
   case "${OPT_DEVOPS_REQUESTS}" in ''|ask|auto) ;; *) bad_flag "--devops-requests is ask or auto (got ${OPT_DEVOPS_REQUESTS})." ;; esac
   case "${OPT_WITH_YTDLP}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_YTDLP}" ] && OPT_WITH_YTDLP=1 ;; 0|n|N|no|false) OPT_WITH_YTDLP=0 ;; *) bad_flag "GUILDWISE_WITH_YTDLP is 1 or 0 (got ${OPT_WITH_YTDLP})." ;; esac
+  case "${OPT_WITH_PLAYWRIGHT_BROWSER}" in ''|1|y|Y|yes|true) [ -n "${OPT_WITH_PLAYWRIGHT_BROWSER}" ] && OPT_WITH_PLAYWRIGHT_BROWSER=1 ;; 0|n|N|no|false) OPT_WITH_PLAYWRIGHT_BROWSER=0 ;; *) bad_flag "GUILDWISE_WITH_PLAYWRIGHT_BROWSER is 1 or 0 (got ${OPT_WITH_PLAYWRIGHT_BROWSER})." ;; esac
   [[ "${OPT_ALLOW_SCRIPTS}" =~ [[:cntrl:][:space:]] ]] && bad_flag "--allow-scripts is repository URLs or names separated by commas, without spaces."
   if [ -n "${OPT_WSL_DISTRO_NAME}" ] && ! [[ "${OPT_WSL_DISTRO_NAME}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
     bad_flag "--wsl-distro-name takes letters, digits, dots, dashes and underscores (got ${OPT_WSL_DISTRO_NAME})."
@@ -1422,8 +1429,11 @@ set_local_permissions() {
   [ -n "${OPT_ALLOW_SCRIPTS}" ] && args+=(--allow-scripts "${OPT_ALLOW_SCRIPTS}")
   [ "${OPT_WITH_YTDLP}" = 1 ] && args+=(--with-ytdlp)
   [ "${OPT_WITH_YTDLP}" = 0 ] && args+=(--no-ytdlp)
+  [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 1 ] && args+=(--with-playwright-browser)
+  [ "${OPT_WITH_PLAYWRIGHT_BROWSER}" = 0 ] && args+=(--no-playwright-browser)
   [ -n "${OPT_WSL_DISTRO_NAME}" ] && args+=(--wsl-distro-name "${OPT_WSL_DISTRO_NAME}")
-  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts and video transcripts. Press Enter to accept."
+  note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
+  note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
   if interactive; then
     runner "${args[@]}" </dev/tty || rc=$?
   else
@@ -1451,6 +1461,50 @@ run_doctor() {
   done <<<"${out}"
   case "${out}" in
     *"FAIL  "*) return 1 ;;
+  esac
+  return 0
+}
+
+# ---- preparing your projects (one-command installer) ---------------------------------------------------------------------
+# The runner version has `guildwise-runner ready` (same rule as record_supported: the verb's own usage line counts).
+ready_supported() {
+  local h
+  h="$(runner ready --help 2>/dev/null)" || true
+  case "${h}" in *"ready"*"--wait"*) return 0 ;; esac
+  return 1
+}
+
+# Waits for the clones and development environments the server queued for this computer, prints them like the doctor
+# and sets PROJECTS_STATE: ready, none, missing, preparing, or unknown (a runner without `ready`).
+PROJECTS_STATE=unknown
+PROJECT_PROBLEMS=()
+wait_for_projects() {
+  local out rc=0 line status rest name
+  PROJECT_PROBLEMS=()
+  if ! ready_supported; then
+    PROJECTS_STATE=unknown
+    note "This runner version cannot check the projects; the Workstations page shows how they are prepared."
+    return 0
+  fi
+  note "Waiting for your projects to be cloned and prepared (up to 15 minutes; it carries on by itself after that)."
+  out="$(runner ready --wait 900 2>&1)" || rc=$?
+  printf '%s\n' "${out}" | sed 's/^/    /'
+  while IFS= read -r line; do
+    case "${line}" in
+      "ok    "*) status=ok; rest="${line#ok    }" ;;
+      "wait  "*) status=warn; rest="${line#wait  }" ;;
+      "held  "*) status=fail; rest="${line#held  }"; PROJECT_PROBLEMS+=("${rest}") ;;
+      "FAIL  "*) status=fail; rest="${line#FAIL  }"; PROJECT_PROBLEMS+=("${rest}") ;;
+      *) continue ;;
+    esac
+    name="${rest%%:*}"
+    report "doctor:${name}" "${status}" "${rest#*: }"
+  done <<<"${out}"
+  case "${rc}" in
+    0) case "${out}" in *"projects: none"*) PROJECTS_STATE=none ;; *) PROJECTS_STATE=ready ;; esac ;;
+    4) PROJECTS_STATE=preparing ;;
+    *) PROJECTS_STATE=missing
+       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("guildwise-runner ready ended with exit ${rc}: ${out:-no output}") ;;
   esac
   return 0
 }
@@ -1504,6 +1558,22 @@ open_approvals_page() {
 
 summary() {
   say ""
+  # the projects' own state (Linux "Preparing your projects"): Ready only when the doctor and every project are ok
+  if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = missing ]; then
+    printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    local m; for m in "${PROJECT_PROBLEMS[@]}"; do say "    - ${m}"; done
+    say "  Fix each as its line says. This computer carries on by itself once they are fixed; you do not need to run the installer again."
+    [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
+    help_footer
+    report "summary" "done" "failed: still missing: ${PROJECT_PROBLEMS[*]}"
+    return
+  fi
+  if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
+    printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    say "  It carries on by itself; follow it on ${SERVER_URL}/workstations (Development environment). You do not need to run the installer again."
+    report "summary" "done" "failed: still preparing"
+    return
+  fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ]; then
     printf '%s%s is ready.%s\n' "${C_GREEN}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
     if [ "${SERVICE_MODE}" = background ]; then

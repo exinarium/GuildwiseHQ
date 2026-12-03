@@ -100,7 +100,7 @@ describe('desk order (docs/ARCHITECTURE.md section 15)', () => {
       blocking: false,
       urgent: true,
     });
-    expect(res.counts).toEqual({ open: 7, blocking: 3, urgent: 4 });
+    expect(res.counts).toEqual({ open: 7, blocking: 3, urgent: 4, workstationHolds: 0 });
     expect(mails).toEqual([]);
   });
 

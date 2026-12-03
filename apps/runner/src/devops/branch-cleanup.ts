@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { type HygieneRepoResult, type HygieneRepoSpec, isSafeGitRef } from '@aom/shared';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { git, revParse } from '../git/git.ts';
+import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
 import { mayDeleteLocal, mayDeleteOrigin, type TidyUpContext, tidyUpRefusal } from './tidy-up-rules.ts';
 
 /**
@@ -268,21 +269,13 @@ export async function cleanFinishedCards(
         continue;
       }
       input.log(`git -C ${repoPath} push --delete origin ${ob}`);
-      const del = await git(
-        repoPath,
-        [
-          ...(input.auth?.args ?? []),
-          'push',
-          '--delete',
-          `--force-with-lease=refs/heads/${ob}:${originSha}`,
-          'origin',
-          '--',
-          ob,
-        ],
-        input.auth ? { env: input.auth.env } : {},
-      );
-      if (del.exitCode === 0) entry.origin = true;
-      else {
+      // D1: the delete leaves from the runner's private repository (with the lease on the sha it was decided at)
+      const del = await withMergeRepo(repoPath, (mr) => pushDeleteFrom(mr, ob, input.auth, originSha));
+      if (del.exitCode === 0) {
+        entry.origin = true;
+        // a push from the clone dropped its remote-tracking ref: the delete left from the private repository
+        await git(repoPath, ['update-ref', '-d', `refs/remotes/origin/${ob}`]);
+      } else {
         const why = (del.stderr || del.stdout).trim().split('\n')[0] ?? 'git failed';
         notes.push(`${ob} not removed from origin: ${why}`);
         // The local copy stays too: the next run decides again with the remote branch still there.

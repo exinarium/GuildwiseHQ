@@ -243,7 +243,11 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
             renderId: req.params.id,
           });
         await held(req, w, req.params.id, req.body.attempt, 'heartbeat');
-        await beatHeartbeat(ctx, 'render', { busy: 'render', version: w.version ?? null });
+        await beatHeartbeat(ctx, 'render', {
+          busy: 'render',
+          renderId: req.params.id,
+          version: w.version ?? null,
+        });
         const ok = await extendLease(
           ctx,
           { id: req.params.id, attempts: req.body.attempt },

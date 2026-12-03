@@ -12,11 +12,15 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { userInfo } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { assertNotAgentSession, checkSeal, readPolicyKey, seal } from '../policy/integrity.ts';
 import { writeFileAtomic } from '../policy/store.ts';
+import { toolDownloadsAllowed } from '../policy/trust-profile.ts';
 import type { ExecOptions, ExecResult, Executor } from '../toolchain/exec.ts';
+import { playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import { underRoot } from './folder-check.ts';
+import { type ResolverMount, resolverMount } from './resolver.ts';
 import {
   DigestCache,
   type Manifest,
@@ -157,12 +161,14 @@ export function isDevopsSubroot(p: string, toolchainsRoot: string): boolean {
  * "download tools" tick (`toolInstall`) and setup done; null otherwise. Never the whole tool folder, never a parent.
  */
 export function toolchainWriteDir(
-  policy: { toolInstall?: boolean | undefined; setupDone?: boolean | undefined },
+  policy: {
+    toolInstall?: boolean | undefined;
+    setupDone?: boolean | undefined;
+    trustProfile?: 'strict' | 'standard' | undefined;
+  },
   toolchainsRoot: string,
 ): string | null {
-  return policy.toolInstall === true && policy.setupDone === true
-    ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR)
-    : null;
+  return toolDownloadsAllowed(policy) ? join(toolchainsRoot, DEVOPS_TOOLCHAINS_DIR) : null;
 }
 
 /** The user-space tool folders of the user's own installs (read-only in every box; their bin folders stay pinned). */
@@ -621,7 +627,20 @@ export interface ToolBoxPlan {
   home: string;
   /** gate-fixes-3: read-only folders whose `bin` never goes on the box's PATH (`<tcRoot>/devops`: unpinned there). */
   noPath?: string[];
+  /** The resolver config to make reachable (default `/etc/resolv.conf`; a test hook). */
+  resolvConf?: string;
+  /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`): set only when the tool folder verified and it exists. */
+  browsersPath?: string;
 }
+
+/** The shared Playwright browser cache of a tool folder, when that folder verified (is in `before`) and the cache exists. */
+const browsersOf = (
+  before: readonly string[],
+  toolchainsRoot: string,
+): { browsersPath: string } | Record<string, never> => {
+  const p = playwrightBrowsersPath(toolchainsRoot);
+  return before.includes(toolchainsRoot) && existsSync(p) ? { browsersPath: p } : {};
+};
 
 /**
  * The tool folders a box may write: the Guildwise tool folder only (tool-pin-lib). The user's own folders (`~/.nvm`,
@@ -648,6 +667,7 @@ export function recipeBoxPlan(before: readonly string[], toolchainsRoot: string,
     noPath: [devops],
     repoDirs: [],
     home,
+    ...browsersOf(before, toolchainsRoot),
   };
 }
 
@@ -655,12 +675,36 @@ export function recipeBoxPlan(before: readonly string[], toolchainsRoot: string,
  * The deps box (a project's own install steps): every verified root read-only, the clone writable, a home of that
  * repository's own. A clone inside a tool folder is refused (it would make the folder writable).
  */
-export function depsBoxPlan(before: readonly string[], repoDir: string, home: string): ToolBoxPlan {
+export function depsBoxPlan(
+  before: readonly string[],
+  repoDir: string,
+  home: string,
+  toolchainsRoot?: string,
+): ToolBoxPlan {
   const repo = resolve(repoDir);
   for (const r of before)
     if (underRoot(repo, resolve(r)) || underRoot(realOr(repo) ?? repo, realOr(r) ?? resolve(r)))
       throw new Error(`the clone ${repoDir} lies inside the tool folder ${r}: its install steps cannot run`);
-  return { writable: [], readonly: before.filter((r) => existsSync(r)), repoDirs: [repoDir], home };
+  return {
+    writable: [],
+    readonly: before.filter((r) => existsSync(r)),
+    repoDirs: [repoDir],
+    home,
+    ...(toolchainsRoot ? browsersOf(before, toolchainsRoot) : {}),
+  };
+}
+
+export const NO_DNS = 'no DNS inside the tool box';
+const BOX_SYSTEM_ROOTS = ['/usr', '/etc', '/bin', '/sbin', '/lib', '/lib32', '/lib64'];
+
+/** What name resolution needs in the tool box (empty root, `--share-net`): the resolver file to bind, or why there is none. */
+export function toolBoxResolver(plan: ToolBoxPlan): ResolverMount {
+  const conf = plan.resolvConf ?? '/etc/resolv.conf';
+  // the folder holding resolv.conf is bound (/etc), so a plain file or a link inside /etc needs nothing
+  const visible = [...new Set([...BOX_SYSTEM_ROOTS, dirname(conf)].map((p) => realOr(p) ?? p))];
+  // never re-opened: the user's runtime dir and the account home (runner data, credentials)
+  const other = ['/run/user', userInfo().homedir];
+  return resolverMount(conf, [], other, visible);
 }
 
 /** bubblewrap arguments of the tool box around one command (`--share-net`: installs download; nothing private present). */
@@ -695,6 +739,8 @@ export function toolBoxArgs(plan: ToolBoxPlan, cwd: string | undefined): string[
       // not on this distribution
     }
   }
+  const dns = toolBoxResolver(plan);
+  if (dns.bind) args.push('--ro-bind', dns.bind, dns.bind);
   if (existsSync('/etc/ssh')) args.push('--tmpfs', '/etc/ssh');
   // review N2: one list sorted by length, so a read-only folder inside a writable one stays read-only (and the other
   // way round); a folder in both lists is read-only. The working folder is bound only inside a clone of the plan.
@@ -718,8 +764,14 @@ export function toolBoxArgs(plan: ToolBoxPlan, cwd: string | undefined): string[
 export function toolBoxExecutor(base: Executor, plan: ToolBoxPlan, bwrap = 'bwrap'): Executor {
   return {
     run(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
+      if (opts.needsDns) {
+        const dns = toolBoxResolver(plan);
+        if (!dns.bind && dns.problem)
+          return Promise.resolve({ exitCode: 1, stdout: '', stderr: `${NO_DNS}: ${dns.problem}` });
+      }
       const env = {
         ...(opts.env ?? {}),
+        ...(plan.browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: plan.browsersPath } : {}),
         HOME: plan.home,
         PATH: [
           ...[...plan.writable, ...(plan.readonly ?? [])]

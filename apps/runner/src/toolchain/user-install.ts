@@ -14,6 +14,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -73,6 +74,11 @@ export interface Archive {
   into?: { dir: string; mode: 'merge' | 'replace' };
   /** A path whose existence proves this archive is already installed (default: the install folder). */
   present?: string;
+  /**
+   * Empty files (relative names) written into the unpacked content before it is moved into place, so each exists only
+   * with a complete install (Playwright's `INSTALLATION_COMPLETE`).
+   */
+  markers?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
 }
@@ -378,6 +384,10 @@ async function installArchive(
           throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
         content = only;
       }
+      for (const m of a.markers ?? []) {
+        if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);
+        writeFileSync(join(content, m), '');
+      }
       if (a.into?.mode === 'merge') mergeInto(content, dest);
       else {
         mkdirSync(dirname(dest), { recursive: true });
@@ -442,11 +452,25 @@ export interface UserInstaller {
     params: Params,
     log: (l: string) => void,
   ): Promise<UserInstallResult | null>;
+  /**
+   * The plan the resolver gives now (release metadata and checksum files only; nothing is downloaded or installed).
+   * `install` with a resolver that returns this plan installs exactly it.
+   */
+  resolve?(resolver: UserInstallResolver, params: Params): Promise<UserInstallPlan | null>;
 }
 
 export function createUserInstaller(over: Partial<UserInstallDeps> = {}): UserInstaller {
   const deps: UserInstallDeps = { ...defaultUserInstallDeps(), ...over };
   return {
+    async resolve(resolver, params) {
+      return resolver({
+        params,
+        platform: deps.platform,
+        arch: deps.arch,
+        root: checkAccount(deps),
+        fetchText: deps.fetchText,
+      });
+    },
     async install(toolId, resolver, params, log) {
       try {
         const root = checkAccount(deps);

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { PAIR_CODE_RE } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type HeldRecord, heldVersion } from '../src/policy/held.ts';
+import { PolicyStore } from '../src/policy/store.ts';
 import { readAudit } from '../src/window/audit.ts';
 import { approvalsPair, approvalsPort } from '../src/window/cli.ts';
 import { DeviceStore, readPort } from '../src/window/pairing.ts';
@@ -485,6 +486,102 @@ describe('what the page may change [S1]', () => {
     });
     expect((await change(e.port, token, { action: 'devops.revoke', orgId: ORG_A })).status).toBe(200);
     expect(e.policy.get().devops.agents).toEqual({});
+  });
+
+  it('the trust profile: Strict is one click, Standard needs the exact sentence; both are sealed and audited (A12)', async () => {
+    const { e, b, token } = await signedIn();
+    const state = async () =>
+      (await authed(e.port, token, '/api/state')).json().allows as {
+        trustProfile: string;
+        trustProfilePhrase: string;
+        trustProfileContents: string[];
+      };
+    expect((await state()).trustProfile).toBe('strict');
+    expect((await state()).trustProfilePhrase).toBe('I accept the Standard profile');
+    expect((await state()).trustProfileContents.length).toBeGreaterThan(0);
+    const before = readFileSync(e.policy.file, 'utf8');
+    // no sentence, a wrong one, another case: refused, nothing written, a refused audit line each
+    for (const accept of [
+      undefined,
+      'yes',
+      'i accept the standard profile',
+      'I accept the Standard profile ',
+    ]) {
+      const r = await change(e.port, token, { action: 'trust.profile', profile: 'standard', accept });
+      expect(r.status).toBe(400);
+    }
+    expect(readFileSync(e.policy.file, 'utf8')).toBe(before);
+    expect(
+      readAudit(e.dir).filter((l) => l.action === 'refused' && l.target === 'trust.profile'),
+    ).toHaveLength(4);
+    // the exact sentence widens
+    const ok = await change(e.port, token, {
+      action: 'trust.profile',
+      profile: 'standard',
+      accept: 'I accept the Standard profile',
+    });
+    expect(ok.status).toBe(200);
+    expect(e.policy.get().trustProfile).toBe('standard');
+    expect(new PolicyStore(e.dir).read().error).toBeNull();
+    expect((await state()).trustProfile).toBe('standard');
+    expect(readAudit(e.dir).find((l) => l.action === 'trust.profile')).toMatchObject({
+      device: b.keyHash.slice(0, 12),
+      target: 'trustProfile',
+      before: null,
+      after: 'standard',
+    });
+    // narrowing is one click, no sentence
+    expect((await change(e.port, token, { action: 'trust.profile', profile: 'strict' })).status).toBe(200);
+    expect(e.policy.get().trustProfile).toBe('strict');
+    expect(
+      readAudit(e.dir)
+        .filter((l) => l.action === 'trust.profile')
+        .at(-1),
+    ).toMatchObject({
+      before: 'standard',
+      after: 'strict',
+    });
+    // another value or an extra field is not on the page's list
+    for (const body of [
+      { action: 'trust.profile', profile: 'open' },
+      { action: 'trust.profile', profile: 'strict', extra: 1 },
+    ])
+      expect((await change(e.port, token, body)).status).toBe(403);
+  });
+
+  it('dependency install repositories: listed under Standard, removed one click at a time, dropped by Strict (A12.4)', async () => {
+    const { e, token } = await signedIn();
+    e.policy.update((p) => ({
+      ...p,
+      trustProfile: 'standard',
+      dependencyInstallRepos: { 'github.com/acme/api': true, 'github.com/acme/website': true },
+    }));
+    const repos = async () =>
+      ((await authed(e.port, token, '/api/state')).json().allows as { dependencyInstallRepos: string[] })
+        .dependencyInstallRepos;
+    expect(await repos()).toEqual(['github.com/acme/api', 'github.com/acme/website']);
+    const r = await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'github.com/acme/api' });
+    expect(r.status).toBe(200);
+    expect(e.policy.get().dependencyInstallRepos).toEqual({ 'github.com/acme/website': true });
+    expect(new PolicyStore(e.dir).read().error).toBeNull();
+    expect(readAudit(e.dir).find((l) => l.action === 'trust.depsRepo.remove')).toMatchObject({
+      target: 'dependencyInstallRepos',
+      before: ['github.com/acme/api', 'github.com/acme/website'],
+      after: ['github.com/acme/website'],
+    });
+    // an extra field or an add is not on the page's list
+    expect(
+      (await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'x', extra: 1 })).status,
+    ).toBe(403);
+    expect((await change(e.port, token, { action: 'trust.depsRepo.add', repo: 'x' })).status).toBe(403);
+    // removing the last one deletes the field
+    await change(e.port, token, { action: 'trust.depsRepo.remove', repo: 'github.com/acme/website' });
+    expect('dependencyInstallRepos' in e.policy.get()).toBe(false);
+    // narrowing to Strict drops a list
+    e.policy.update((p) => ({ ...p, dependencyInstallRepos: { 'github.com/acme/api': true } }));
+    expect((await change(e.port, token, { action: 'trust.profile', profile: 'strict' })).status).toBe(200);
+    expect('dependencyInstallRepos' in e.policy.get()).toBe(false);
+    expect(await repos()).toEqual([]);
   });
 
   it('a stale grant (an old agent id) shows as such, and "Use the current helper" replaces it (UAT 1.10.0 finding 2)', async () => {

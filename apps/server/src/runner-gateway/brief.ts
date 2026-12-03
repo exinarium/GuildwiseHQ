@@ -8,6 +8,8 @@ import {
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
   checkSuites,
+  DESK_SUBKIND,
+  DEVOPS_RECHECK_AFTER_MS,
   DevOpsAccessSchema,
   type DevopsShift,
   devopsBriefOutcomes,
@@ -31,6 +33,7 @@ import {
   type Seniority,
   type ServerToRunnerOf,
   type ShiftBrief,
+  scrubRemoteUrl,
   streamId,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
@@ -1181,6 +1184,66 @@ async function conflictChecksOf(ctx: Ctx, req: Row): Promise<Partial<ShiftBrief>
   return { checks: { suites: checkSuites(integrationTestsOf(project), repoId), detect: false } };
 }
 
+/** The environment question behind a request (its `problem_key`, else the desk item it names), with the owner's answer. */
+async function environmentProblemBrief(
+  db: Queryable,
+  req: Row,
+): Promise<{ environmentProblem?: NonNullable<DevopsShift['environmentProblem']> }> {
+  const deskItemId = (req.context as { deskItemId?: string } | null)?.deskItemId;
+  const item = await one(
+    db,
+    `SELECT title, status, answer, answered_at FROM desk_items
+      WHERE org_id=$1 AND subkind=$2 AND (($3::text IS NOT NULL AND subject_key=$3) OR ($4::uuid IS NOT NULL AND id=$4))
+      ORDER BY (status='open') DESC, created_at DESC LIMIT 1`,
+    [req.org_id, DESK_SUBKIND.environmentProblem, req.problem_key ?? null, deskItemId ?? null],
+  );
+  if (!item || !['open', 'answered'].includes(item.status)) return {};
+  return {
+    environmentProblem: {
+      question: String(item.title).slice(0, 4000),
+      status: item.status,
+      ...(item.status === 'answered'
+        ? { answer: String(item.answer ?? '').slice(0, 4000), answeredAt: iso(item.answered_at) as string }
+        : {}),
+    },
+  };
+}
+
+/**
+ * The project repositories with a clone on a workstation, with their registered remote (credentials scrubbed). The
+ * runner uses it to broker fetch and push to a loopback or private git host. The server has no view of the
+ * workstation's network, so it sends all of them and the runner filters.
+ */
+export async function registeredReposOf(
+  db: Queryable,
+  workstationId: string,
+): Promise<NonNullable<DevopsShift['registeredRepos']>> {
+  const found = await rows<{
+    id: string;
+    name: string;
+    remote_url: string;
+    remote_url_normalized: string;
+    key: string;
+  }>(
+    db,
+    `SELECT DISTINCT pr.id, pr.name, pr.remote_url, pr.remote_url_normalized, p.key
+       FROM workstation_repos wr
+       JOIN project_repos pr ON pr.id = wr.project_repo_id AND pr.removed_at IS NULL
+       JOIN projects p ON p.id = pr.project_id
+      WHERE wr.workstation_id = $1
+      ORDER BY p.key, pr.name
+      LIMIT 200`,
+    [workstationId],
+  );
+  return found.map((r) => ({
+    repoId: r.id,
+    projectKey: r.key,
+    name: r.name,
+    remoteUrl: scrubRemoteUrl(r.remote_url),
+    remoteUrlNormalized: r.remote_url_normalized,
+  }));
+}
+
 export async function buildDevopsShiftStart(
   ctx: Ctx,
   requestId: string,
@@ -1200,6 +1263,22 @@ export async function buildDevopsShiftStart(
   const reqKind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
   const scanKind = reqKind === 'run_scan' || reqKind === 'deploy_scan' ? reqKind : undefined;
   const scan = scanKind ? ((await scanBriefFor(ctx, req)) ?? undefined) : undefined;
+  // A request picked up again (re-queued, resumed, retried): facts only, the runner writes the re-check instructions.
+  let recheck: { askedAt: string; earlierShifts: number } | undefined;
+  if (!scanKind && !req.hygiene && req.origin !== 'conflict') {
+    const dispatched = await one(
+      ctx.pool,
+      `SELECT count(*)::int AS n FROM events WHERE stream_id=$1 AND type='DevOpsShiftDispatched'`,
+      [streamId.thread(requestId)],
+    );
+    const earlier = Math.max(0, Number(dispatched?.n ?? 0) - 1);
+    const asked = new Date(req.created_at);
+    if (
+      (earlier >= 1 && ctx.clock.now().getTime() - asked.getTime() >= DEVOPS_RECHECK_AFTER_MS) ||
+      (req.attempt ?? 1) > 1
+    )
+      recheck = { askedAt: asked.toISOString(), earlierShifts: earlier };
+  }
   if (scanKind && !scan) {
     await ctx.store.append([
       {
@@ -1309,6 +1388,7 @@ export async function buildDevopsShiftStart(
       access: DevOpsAccessSchema.parse(ws.devops_access ?? {}),
       ...(await mergeWaiver(ctx, req.card_id)),
       ...(await conflictCardOf(ctx, req)),
+      ...(recheck ? { recheck } : {}),
       hygiene: req.hygiene ?? undefined,
       run: (await runBriefFor(ctx, req)) ?? undefined,
       ...(scan ? { scan } : {}),
@@ -1325,6 +1405,10 @@ export async function buildDevopsShiftStart(
       })),
       // p3 card 4: the job a CEO request runs (the runner keys its remembered yes on it, not on the CEO's wording)
       ...(req.origin === 'ceo' && typeof req.job_ref === 'string' ? { jobRef: req.job_ref } : {}),
+      // A retry is the same request again: the runner tells a retry from a late start of a cancelled attempt by this
+      ...((req.attempt ?? 1) > 1 ? { attempt: req.attempt } : {}),
+      registeredRepos: await registeredReposOf(ctx.pool, req.workstation_id),
+      ...(await environmentProblemBrief(ctx.pool, req)),
     },
     vault: null,
   };

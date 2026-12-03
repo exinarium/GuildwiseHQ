@@ -161,7 +161,7 @@ export type LocalStepKind = (typeof LOCAL_STEP_KINDS)[number];
  * allows, and that it is typed on the workstation.
  */
 export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> = {
-  held: 'This waits for your yes on the workstation. Paste the command there; it shows exactly what will run and asks you once more.',
+  held: 'This waits for your yes on the workstation. Paste the command there; it shows exactly what will run and asks you once more. Not needed any more? Press Cancel on this item, or run the deny command shown here on that computer.',
   'devops.grant':
     'This lets the DevOps helper of this organisation install tools and run commands on the workstation, outside the safety box.',
   'repo.scripts':

@@ -246,9 +246,9 @@ async function serialRepeat(
 }
 
 /**
- * `--topic environment|sandbox|tooling`: a DevOps request instead of a question shift. A blocking question parks the
- * card on the request (the same park as a tester without an environment, `environmentNotReadyEvents`); a waiting one
- * only files it. An open request of the card is attached to, not asked twice. Undefined: nobody to ask, the normal chain.
+ * The builder "test without an environment" path of `--topic tests`: the DevOps engineer is asked without parking the card
+ * (a deliberate test-run request). Every other environment question is one Desk question for the owner
+ * (`commands/env-questions.ts`) and never files a request by itself. Undefined: not this path.
  */
 export async function devopsTopicQuestion(
   ctx: Ctx,
@@ -272,111 +272,13 @@ export async function devopsTopicQuestion(
   // Only the card organization's own engineer on this workstation, never another organization's.
   const devops = await devopsAgentOn(tx, ws.id, card.org_id, { strict: true });
   const detail = report.text.replace(/\s+/g, ' ').trim().slice(0, 300);
-  // "Test without an environment": a builder's test-run question never parks the card. With no DevOps engineer on the
-  // workstation nobody can run the tests, so the gap is recorded without a request.
   const testGap = await isBuilderTestGapQuestion(tx, ws.id, card, agent, topic);
-  if (testGap && !devops) return builderTestGapWithoutDevops(ctx, tx, shift, card, agent, detail);
-  if (!devops) return undefined;
-  const problem =
-    topic === 'environment' || topic === 'tests' ? 'app_not_deployed' : (topic as 'sandbox' | 'tooling');
+  if (!testGap) return undefined;
+  // With no DevOps engineer on the workstation nobody can run the tests, so the gap is recorded without a request.
+  if (!devops) return builderTestGapWithoutDevops(ctx, tx, shift, card, agent, detail);
   const summary = `${card.ref} (${agent.name}, ${shift.stage ?? card.stage}) asks about ${topic}: ${detail}${report.doing ? `\nWhat it was doing: ${report.doing}` : ''}`;
-  const open = await one<{ id: string }>(
-    tx,
-    `SELECT id FROM devops_requests WHERE card_id=$1 AND status IN ('queued','running','needs_approval')
-      ORDER BY created_at DESC LIMIT 1`,
-    [card.id],
-  );
   const requestedBy = { kind: 'agent' as const, id: agent.id as string, name: agent.name as string };
-
-  // "Test without an environment": a builder's test-run question goes to DevOps without parking the card.
-  if (testGap)
-    return builderTestGap(ctx, tx, shift, card, agent, { wsId: ws.id, summary, detail, requestedBy });
-
-  if (!report.blocking) {
-    if (!open)
-      await createDevOpsRequestIn(ctx, tx, {
-        workstationId: ws.id,
-        summary,
-        requestedBy,
-        cardId: card.id,
-        orgId: card.org_id,
-        strictOrg: true,
-      });
-    await ctx.store.append(
-      [
-        cardMessage(
-          card,
-          { kind: 'agent', agentId: agent.id },
-          'question',
-          `${detail}\n\n(asked of DevOps: topic ${topic}${open ? ', attached to the open request' : ''})`,
-        ),
-      ],
-      { tx },
-    );
-    return {
-      accepted: true,
-      message: `Recorded. The DevOps engineer was ${open ? 'already working a request for this card; yours was attached to it' : 'asked'}. Carry on with your best assumption.`,
-    };
-  }
-
-  let events: AppendInput[];
-  let parkedOn: string | undefined;
-  if (open) {
-    events = [
-      {
-        streamId: streamId.card(card.id),
-        event: {
-          type: 'TestEnvironmentParked',
-          payload: { cardId: card.id, requestId: open.id, problem, detail },
-        },
-        actor: SYSTEM_ACTOR,
-        scope: projectScope(card.org_id, card.project_id),
-      },
-      cardMessage(
-        card,
-        { kind: 'system' },
-        'system',
-        `${agent.name} asked about ${topic}. The DevOps engineer is already working a request for this card; ${card.ref} is parked until it completes.${await devopsQueueSentence(tx, open.id, { asWaited: true, now: ctx.clock.now() })}`,
-        { requestId: open.id, problem },
-      ),
-    ];
-    parkedOn = open.id;
-  } else {
-    events = await environmentNotReadyEvents(
-      ctx,
-      tx,
-      { id: ws.id, userId: ws.user_id },
-      card,
-      { problem, detail },
-      { summary, requestedBy, fromQuestion: true },
-    );
-  }
-  await ctx.store.append(
-    await releaseClaimEvents(tx, card, 'question', null, null, [
-      cardMessage(
-        card,
-        { kind: 'agent', agentId: agent.id },
-        'question',
-        `${detail}\n\n(topic ${topic}: sent to the DevOps engineer)`,
-      ),
-      ...events,
-    ]),
-    { tx },
-  );
-  // The card is parked now (projections run in this transaction): tell the agent where its request stands.
-  const parkedReq =
-    parkedOn ??
-    ((await one(tx, 'SELECT parked_request_id FROM cards WHERE id=$1', [card.id]))?.parked_request_id as
-      | string
-      | null
-      | undefined);
-  const queue = parkedReq
-    ? await devopsQueueSentence(tx, parkedReq, { asWaited: true, now: ctx.clock.now() })
-    : '';
-  return {
-    accepted: true,
-    message: `Recorded. The DevOps engineer was asked about ${topic} and ${card.ref} is parked until the request completes.${queue} Finish now; do not make further changes.`,
-  };
+  return builderTestGap(ctx, tx, shift, card, agent, { wsId: ws.id, summary, detail, requestedBy });
 }
 
 /**
@@ -685,7 +587,7 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
         )
       : undefined;
     if (!req) return { state: 'none', ...base };
-    if (req.status === 'done' || req.status === 'failed')
+    if (req.status === 'done' || req.status === 'failed' || req.status === 'cancelled')
       return {
         state: 'answered',
         answer:

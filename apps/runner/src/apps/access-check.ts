@@ -14,6 +14,8 @@ import { type AppAccessScope, AppTokenError } from './types.ts';
 export interface AccessCheckBroker {
   readonly store: Pick<AppKeyStore, 'get'>;
   getAccessToken(instance: string, scope?: AppAccessScope): Promise<unknown>;
+  /** A new token instead of `rejected`. Optional so test doubles stay valid. */
+  renew?(instance: string, scope: AppAccessScope, rejected: string): Promise<unknown>;
   withToken<T>(
     instance: string,
     scope: AppAccessScope | undefined,
@@ -108,6 +110,7 @@ async function scopedMint(
   broker: AccessCheckBroker,
   { instance, integrationId }: { instance: string; integrationId: string },
   repoName: string,
+  rejected?: string,
 ): Promise<unknown> {
   const stored = broker.store.get(instance);
   if (!stored)
@@ -116,7 +119,21 @@ async function scopedMint(
     throw new AppTokenError('app_mismatch', APP_ERROR_TEXT.app_mismatch);
   // GitHub scopes an installation token by repository name (without the owner).
   const name = repoName.split('/').pop() ?? repoName;
-  return broker.getAccessToken(instance, { repositories: [name] });
+  const scope = { repositories: [name] };
+  if (rejected !== undefined && broker.renew) return broker.renew(instance, scope, rejected);
+  return broker.getAccessToken(instance, scope);
+}
+
+/** Drops the refused token `rejected` of one repository and mints a new one (same scope as {@link appAccessToken}). */
+export async function appRenewToken(
+  broker: AccessCheckBroker,
+  app: { instance: string; integrationId: string },
+  repoName: string,
+  rejected: string,
+): Promise<void> {
+  const got = (await scopedMint(broker, app, repoName, rejected)) as { token?: unknown } | null;
+  if (!got || typeof got.token !== 'string' || !got.token)
+    throw new AppTokenError('unexpected', 'The broker returned no token.');
 }
 
 /**

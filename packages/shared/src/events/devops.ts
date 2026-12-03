@@ -67,8 +67,24 @@ export const DevOpsRequestContextSchema = z.object({
 });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 
-export const DevOpsRequestStatus = z.enum(['queued', 'running', 'needs_approval', 'done', 'failed']);
+export const DevOpsRequestStatus = z.enum([
+  'queued',
+  'running',
+  'needs_approval',
+  'done',
+  'failed',
+  'cancelled',
+]);
 export type DevOpsRequestStatus = z.infer<typeof DevOpsRequestStatus>;
+
+/** A request in one of these is finished (a Retry reopens a failed or cancelled one). */
+export const DEVOPS_REQUEST_TERMINAL = ['done', 'failed', 'cancelled'] as const;
+/** A request in one of these can still be cancelled. */
+export const DEVOPS_REQUEST_OPEN = ['queued', 'running', 'needs_approval'] as const;
+
+/** Where a cancel or retry came from (`workstation` is the terminal deny, `devops` is the engineer itself). */
+export const DevOpsCancelSource = z.enum(['card', 'desk', 'list', 'approvals', 'workstation', 'devops']);
+export type DevOpsCancelSource = z.infer<typeof DevOpsCancelSource>;
 
 /** DevOps events (docs/ARCHITECTURE.md section 5.2, M3). Audience `org` of the workstation's owner. */
 export const devopsEvents = [
@@ -92,6 +108,8 @@ export const devopsEvents = [
        * --again <id>`, otherwise this request's own id. The runner keys its remembered yes on it instead of the wording.
        */
       jobRef: Id.optional(),
+      /** The environment problem this request is about (`env:<workstation>:<target>:<signature>`), additive. */
+      problemKey: z.string().max(500).optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */
@@ -167,11 +185,73 @@ export const devopsEvents = [
       note: z.string().optional(),
     }),
   ),
+  /**
+   * A12.3: requests blocked by the same switch (and folder) share one Desk item. When the item's primary request is
+   * answered, the item is handed over: this request now waits on the new item.
+   */
+  defineEvent('DevOpsApprovalItemMoved', z.object({ requestId: Id, deskItemId: Id })),
   /** The shift never started or was lost: back to the queue. */
   defineEvent('DevOpsRequestRequeued', z.object({ requestId: Id, reason: z.string() })),
+  /** A20: a DevOps shift was refused for a missing grant or box setup: the work of that (workstation, org, agent) waits. */
+  defineEvent(
+    'DevOpsWorkParked',
+    z.object({
+      parkId: Id,
+      workstationId: Id,
+      orgId: Id,
+      agentId: Id,
+      cause: z.string(),
+      missing: z.string(),
+      command: z.string().optional(),
+      deskItemId: Id,
+      nextProbeAt: z.iso.datetime(),
+      shiftId: Id,
+    }),
+  ),
+  /** A20: the backed-off probe of a park was dispatched; the next one is scheduled. */
+  defineEvent(
+    'DevOpsParkProbed',
+    z.object({ parkId: Id, shiftId: Id, attempt: z.number().int(), nextProbeAt: z.iso.datetime() }),
+  ),
+  /** A20: the missing grant or box setup is back: the parked requests are offered again. */
+  defineEvent(
+    'DevOpsWorkResumed',
+    z.object({
+      parkId: Id,
+      how: z.enum(['runner_state', 'shift_accepted', 'cause_changed']),
+      resumed: z.number().int(),
+    }),
+  ),
   defineEvent(
     'DevOpsRequestCompleted',
     z.object({ requestId: Id, status: z.enum(['done', 'failed']), summary: z.string() }),
+  ),
+  /** The request was cancelled (in the web app, by the terminal deny, or closed as no longer needed). */
+  defineEvent(
+    'DevOpsRequestCancelled',
+    z.object({
+      requestId: Id,
+      by: z.object({
+        kind: z.enum(['user', 'workstation', 'system']),
+        userId: Id.optional(),
+        name: z.string().max(200),
+      }),
+      source: DevOpsCancelSource,
+      /** A person's cancel leaves it out. */
+      reason: z.enum(['no_longer_needed']).optional(),
+      note: z.string().max(2000).optional(),
+    }),
+  ),
+  /** A failed or cancelled request is run again: the same request, a new attempt. Approves nothing. */
+  defineEvent(
+    'DevOpsRequestRetried',
+    z.object({
+      requestId: Id,
+      by: Id,
+      byName: z.string().max(200),
+      source: DevOpsCancelSource,
+      attempt: z.number().int().min(2),
+    }),
   ),
   defineEvent(
     'DevOpsAccessChanged',

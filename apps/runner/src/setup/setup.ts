@@ -1,6 +1,9 @@
+import { realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
+import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
 import { localCli } from '../policy/local-command.ts';
 import type { Policy } from '../policy/schema.ts';
@@ -18,6 +21,7 @@ import {
 import { policyPath, readPolicy, writePolicy } from './policy-file.ts';
 import type { Prompter } from './prompt.ts';
 import { runScreen } from './screen.ts';
+import { askTrustProfile, codeFoldersOf } from './trust.ts';
 import { clonesDir, ensureClonesDir, gitVersionAtLeast, MIN_FETCH_GIT } from './workspace.ts';
 
 /**
@@ -47,6 +51,29 @@ export interface SetupDeps {
    * (`toolchain/extras.ts`). Absent: nothing is installed and the command is printed instead.
    */
   installExtra?: (name: 'yt-dlp') => Promise<{ ok: boolean; detail: string }>;
+  /** Item 11: is the runner's own E2E browser pinned for this platform, and already in the shared cache? */
+  e2eBrowserStatus?: () => { supported: boolean; installed: boolean };
+  /**
+   * Item 11: installs the runner's own Playwright Chromium into the shared browser cache (checksum-verified, the same
+   * path the environment check uses). `libs`: the missing-libraries report after an ok install (null: none missing).
+   */
+  installE2eBrowser?: () => Promise<{
+    ok: boolean;
+    detail: string;
+    libs?: { detail: string; fix?: string } | null;
+  }>;
+}
+
+/** A status probe that throws only hides the line (setup never fails on it). */
+function safeE2eStatus(f: () => { supported: boolean; installed: boolean }): {
+  supported: boolean;
+  installed: boolean;
+} {
+  try {
+    return f();
+  } catch {
+    return { supported: false, installed: false };
+  }
 }
 
 export interface SetupResult {
@@ -67,6 +94,15 @@ export const MAC_DOCKER_WARNING =
 export const SHARED_WARNING =
   "The runner joins that daemon's group: it can then control every container on that daemon. Runners that share a daemon can each control the other's containers; your typed acceptance records that you chose it.";
 const SHARED_DAEMON_PHRASE = 'shared-daemon';
+const CHANGE_DOCKER_PHRASE = 'change-docker';
+
+function canonicalSocket(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 
 /**
  * The groups of the user that own a Docker socket (or `docker`): any of them reaches a daemon that is not the runner's
@@ -207,8 +243,19 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     opts,
     platform: deps.platform,
     interactive: p !== null,
+    ...(deps.e2eBrowserStatus ? { e2eBrowser: safeE2eStatus(deps.e2eBrowserStatus) } : {}),
   });
-  if (p) choices = await runScreen(choices, p, say);
+  // A12.4: the Standard block, before the screen; only a person at this keyboard can type the sentence
+  if (p) {
+    const code = codeFoldersOf(dirs, clones, {
+      home: deps.home,
+      policyRoot: dirname(policyFile),
+      runnerRoot: deps.dataRoot,
+      worktrees: join(deps.dataRoot, 'worktrees'),
+    });
+    choices = await askTrustProfile({ ...choices, codeFolders: code.folders }, p, say, code.notes);
+    choices = await runScreen(choices, p, say);
+  }
   applyChoices(choices, next);
   // UAT 1.10.0 finding 2: a grant for an agent the server no longer reports moves to the current helper (logged)
   for (const g of replacedGrants(choices))
@@ -232,20 +279,64 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   // [S4] a re-run that keeps the same root-equivalent Docker keeps its recorded acceptance
   if (!accept && docker === current.docker && current.acceptRootEquivalent && docker === 'host')
     accept = true;
-  if (found === 'shared' && socket && docker === 'shared')
+  // [A26] a re-run keeps the Docker choice unless --docker (or an edit of item 3) asks for another one; the installer's
+  // --docker-found / --docker-socket are hints and never count as a change
+  const reRun = current.setupDone;
+  const curSocket = current.dockerHost?.replace(/^unix:\/\//, '');
+  const givenSocket = socket ? canonicalSocket(socket) : undefined;
+  const asked =
+    reRun &&
+    (docker !== current.docker || (docker === 'shared' && !!givenSocket && givenSocket !== curSocket));
+  const keep = reRun && !asked;
+  if (asked) {
+    const sockText = (m: DockerMode, host?: string): string =>
+      daemonSocket({ docker: m, ...(host ? { dockerHost: host } : {}) }, deps.uid) ?? 'no socket';
+    say(
+      `Docker will change from ${current.docker} (${sockText(current.docker, current.dockerHost)}) to ${docker} (${sockText(docker, docker === 'shared' || (docker === 'host' && mac) ? (socket ? `unix://${socket}` : undefined) : undefined)})`,
+    );
+    const refuse = (): never => {
+      throw new SetupError(
+        `Not accepted: Docker stays ${current.docker} (${sockText(current.docker, current.dockerHost)}); nothing was written`,
+      );
+    };
+    if (docker === 'rootless' || docker === 'none') {
+      if (!opts.acceptDockerChange && !(await typed('', CHANGE_DOCKER_PHRASE))) refuse();
+    } else if (docker === 'shared') {
+      if (!socket || !SHARED_SOCKET_RE.test(socket))
+        throw new SetupError('--docker shared needs --docker-socket /run/<name>/docker.sock');
+      if (!acceptShared) {
+        say(SHARED_WARNING);
+        if (!(await typed('', SHARED_DAEMON_PHRASE))) refuse();
+      }
+      acceptShared = true;
+    } else if (!accept) {
+      say(mac ? MAC_DOCKER_WARNING : ROOTFUL_WARNING);
+      if (
+        !(await typed(
+          mac
+            ? 'Docker Desktop makes the runner user root-equivalent inside Docker.'
+            : 'The installed Docker daemon makes the runner user root-equivalent.',
+          ROOT_EQUIVALENT_PHRASE,
+        ))
+      )
+        refuse();
+      accept = true;
+    }
+  }
+  if (!keep && found === 'shared' && socket && docker === 'shared')
     say(`A rootless Docker daemon of another user is running (${socket}).`);
-  if (docker === 'host' && mac) say(MAC_DOCKER_WARNING);
-  if (docker === 'rootless' && (mac || !posix))
+  if (!keep && docker === 'host' && mac) say(MAC_DOCKER_WARNING);
+  if (!keep && docker === 'rootless' && (mac || !posix))
     throw new SetupError(
       'rootless Docker is a Linux set-up: on a Mac use Docker Desktop (--docker host), or none',
     );
-  if (docker === 'host' && mac) {
+  if (!keep && docker === 'host' && mac) {
     if (!socket || !DESKTOP_SOCKET_RE.test(socket))
       throw new SetupError(
         '--docker host on a Mac needs --docker-socket /Users/<you>/.docker/run/docker.sock',
       );
   }
-  if (docker === 'host' && !accept) {
+  if (!keep && docker === 'host' && !accept) {
     accept = await typed(
       mac
         ? 'Docker Desktop makes the runner user root-equivalent inside Docker.'
@@ -257,7 +348,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       docker = 'none';
     }
   }
-  if (docker === 'shared') {
+  if (!keep && docker === 'shared' && !asked) {
     if (!socket || !SHARED_SOCKET_RE.test(socket))
       throw new SetupError('--docker shared needs --docker-socket /run/<name>/docker.sock');
     if (!acceptShared) {
@@ -305,28 +396,39 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       `If ${deps.username} is root-equivalent, the runner refuses to start. Accept starting anyway, with a warning?`,
       ROOT_EQUIVALENT_PHRASE,
     ).catch(() => false);
-  next.docker = docker;
-  next.acceptRootEquivalent = accept;
-  delete next.dockerHost;
-  if (docker !== 'shared') delete next.sharedDocker;
-  if (docker === 'rootless') admin.push(adminCmd(['docker', 'rootless', ...userArg]));
-  else if (docker === 'host') {
-    if (mac && socket) next.dockerHost = `unix://${socket}`;
-    admin.push(
-      adminCmd([
-        'docker',
-        'host',
-        '--accept-root-equivalent',
-        ...(mac && socket ? ['--desktop-socket', socket] : []),
-        ...userArg,
-      ]),
+  if (keep) {
+    // untouched: docker, dockerHost, sharedDocker (and the recorded acceptance) stay exactly as the sealed policy has them
+    if (accept) next.acceptRootEquivalent = true;
+    const args = dockerAdminArgs(
+      { ...current, ...(next.runnerUser ? { runnerUser: next.runnerUser } : {}) },
+      deps.platform,
     );
-  } else if (docker === 'shared' && socket) {
-    next.dockerHost = `unix://${socket}`;
-    admin.push(
-      adminCmd(['docker', 'shared', '--docker-socket', socket, '--accept-shared-daemon', ...userArg]),
-    );
-  } else if (current.docker !== 'none') admin.push(adminCmd(['docker', 'none', ...userArg]));
+    if (args) admin.push(adminCmd(args));
+    else if (current.docker === 'none') admin.push(adminCmd(['docker', 'none', ...userArg]));
+  } else {
+    next.docker = docker;
+    next.acceptRootEquivalent = accept;
+    delete next.dockerHost;
+    if (docker !== 'shared') delete next.sharedDocker;
+    if (docker === 'rootless') admin.push(adminCmd(['docker', 'rootless', ...userArg]));
+    else if (docker === 'host') {
+      if (mac && socket) next.dockerHost = `unix://${socket}`;
+      admin.push(
+        adminCmd([
+          'docker',
+          'host',
+          '--accept-root-equivalent',
+          ...(mac && socket ? ['--desktop-socket', socket] : []),
+          ...userArg,
+        ]),
+      );
+    } else if (docker === 'shared' && socket) {
+      next.dockerHost = `unix://${socket}`;
+      admin.push(
+        adminCmd(['docker', 'shared', '--docker-socket', socket, '--accept-shared-daemon', ...userArg]),
+      );
+    } else if (current.docker !== 'none') admin.push(adminCmd(['docker', 'none', ...userArg]));
+  }
 
   // ---- 5. deploy defaults [R20 step 5]: the mode is item 4 of the screen; pinning to the commit keeps its flag
   next.deployPinCommit = opts.deployPinCommit ?? current.deployPinCommit;
@@ -350,6 +452,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   next.startupRefusal = true;
   next.setupDone = true;
   const written = writePolicy(policyFile, next);
+  try {
+    writeDockerChoice(dirname(policyFile), written, 'setup');
+  } catch {
+    // a visibility record only; the policy is written
+  }
   const orgName = (id: string) => offers.find((o) => o.orgId === id)?.orgName ?? id;
   say('');
   say(`Local policy written to ${policyFile} (mode 600):`);
@@ -358,15 +465,20 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   );
   say(`  clones           ${clones}`);
   say(
-    `  DevOps for       ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`,
+    `  trust profile    ${written.trustProfile === 'standard' ? `Standard${choices.standardAccepted ? ' (accepted at this keyboard)' : ''}` : 'Strict'}`,
   );
+  if (written.trustProfile === 'standard') {
+    const n = Object.keys(written.dependencyInstallRepos ?? {}).length;
+    say(`  dependency installs ${n} ${n === 1 ? 'repository' : 'repositories'} without asking`);
+  }
+  say(`  DevOps for     ${Object.keys(written.devops.agents).map(orgName).join(', ') || 'no organization'}`);
   say(`  website tasks    ${written.devopsRequests === 'ask' ? 'ask me first' : 'start without asking'}`);
   say(
     `  tool downloads   ${written.toolInstall === true ? 'without asking (checksum-checked)' : 'ask me first'}`,
   );
   say(`  daily tidy-up    ${written.hygiene === 'run' ? 'fixed routine, without asking' : 'ask me first'}`);
   say(
-    `  Docker           ${written.docker}${written.acceptRootEquivalent ? ' (root-equivalence accepted)' : ''}`,
+    `  Docker           ${written.docker}${written.acceptRootEquivalent ? ' (root-equivalence accepted)' : ''}${keep ? ', unchanged' : ''}`,
   );
   // quiet-approvals Rework 1 (REVIEW S4): DevOps needs bubblewrap 0.8 or newer for its safety box (Linux)
   if (deps.platform === 'linux' && !deps.skipT12Check) {
@@ -405,13 +517,34 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
         `  video transcripts run later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
       );
   } else say('  video transcripts off (yt-dlp not installed)');
+  // item 11: the end-to-end test browser in the shared browser cache (opt-in; never a package install, never a failure)
+  if (choices.e2eBrowserSupported) {
+    const later = `The environment check installs it when a project needs it (Check again), or run ${localCli({ username: deps.username, home: deps.home })} setup --with-playwright-browser`;
+    if (choices.e2eBrowserInstalled) say('  E2E browser      already installed in the shared browser cache');
+    else if (!choices.e2eBrowser)
+      say('  E2E browser      not installed now (the environment check installs it when a project needs it)');
+    else if (!deps.installE2eBrowser) say(`  E2E browser      not installed now. ${later}`);
+    else {
+      const r = await deps.installE2eBrowser().catch((err: unknown) => ({
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+        libs: null,
+      }));
+      if (!r.ok) say(`  E2E browser      not installed: ${r.detail}. ${later}`);
+      else if (r.libs)
+        say(
+          `  E2E browser      installed, but it cannot start yet: ${r.libs.detail}${r.libs.fix ? `. ${r.libs.fix}` : ''}`,
+        );
+      else say(`  E2E browser      ${r.detail}`);
+    }
+  }
   if (admin.length > 0) {
     say('');
     say('Finish the root part as an administrator:');
     for (const c of admin) say(`  ${c}`);
   }
   // installer-policy-seal: root never writes policy.json; the runner records the shared daemon in its sealed policy itself
-  if (written.docker === 'shared') {
+  if (written.docker === 'shared' && !(keep && written.sharedDocker)) {
     say(`Then, as ${deps.username}, record the shared Docker daemon in the sealed policy:`);
     say(
       `  ${localCli({ username: deps.username, home: deps.home })} policy record-shared-docker${mode === 'current' ? '   (after logging out and in again, so the new group counts)' : ''}`,

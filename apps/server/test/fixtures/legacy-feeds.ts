@@ -37,8 +37,8 @@ export async function buildLegacyFeeds(i: {
   const id = () => randomUUID();
   const newsId = id();
   const researchId = id();
-  const reloading = id();
-  const optics = id();
+  // sorted: the two InterestCreated events can share a millisecond, and the migration breaks that tie by id
+  const [reloading, optics] = [id(), id()].sort() as [string, string];
   const powders = id();
   const sRel = id();
   const sOpt = id();

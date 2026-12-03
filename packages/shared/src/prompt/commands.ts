@@ -47,6 +47,8 @@ export function commandForOutcome(outcome: BriefOutcome): string {
       return 'aom finalize --note "<note>"   # runs the card\'s own completion action; never pass --action, only the manager changes it';
     case 'devops_done':
       return 'aom devops-done --summary "<what you did>" --command "<command you ran>"';
+    case 'devops_not_needed':
+      return 'aom devops-not-needed --checked "<one line: what you checked and what you found>"';
     case 'devops_approval':
       return 'aom devops-approval --action "<what needs approval>" --reason "<why>" --command "<command you would run>"';
     case 'phase_report':

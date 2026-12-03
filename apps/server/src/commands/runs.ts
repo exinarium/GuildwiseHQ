@@ -12,6 +12,7 @@ import {
   isSafeGitRef,
   type RestartRunRequest,
   RUN_WORKTREE_KEEP_HOURS,
+  RunDockerAccessSchema,
   type RunEnvironmentDto,
   type RunnerToServerOf,
   type RunPlan,
@@ -161,6 +162,7 @@ async function toDto(
     waiting: waitingOf(r),
     canRetry: manage && r.state === 'failed' && r.purpose === 'manual',
     canDismiss: manage && (r.state === 'failed' || r.state === 'stopped') && r.dismissed_at == null,
+    docker: r.docker ? (RunDockerAccessSchema.safeParse(r.docker).data ?? null) : null,
   };
 }
 
@@ -285,7 +287,7 @@ export async function getRunSettings(
   };
 }
 
-/** "Run & test" settings: same permission as the other Project settings (the project owner). */
+/** Run settings (Environments > Your app): same permission as the other Project settings (the project owner). */
 export async function setRunSettings(
   ctx: Ctx,
   user: AuthSession['user'],
@@ -1131,7 +1133,8 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
               last_error = CASE WHEN $7::text IS NOT NULL THEN $7::text WHEN $2::text = 'healthy' THEN NULL ELSE last_error END,
               healthy_at = CASE WHEN $2::text = 'healthy' AND healthy_at IS NULL THEN $6 ELSE healthy_at END,
               stopped_at = CASE WHEN $8::boolean THEN $6 ELSE stopped_at END,
-              stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END
+              stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END,
+              docker = COALESCE($10::jsonb, docker)
         WHERE id=$1`,
       [
         r.id,
@@ -1143,6 +1146,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         msg.error ?? null,
         terminal,
         msg.endReason ?? (state === 'failed' ? 'failed' : 'stopped'),
+        msg.docker ? JSON.stringify(msg.docker) : null,
       ],
     );
     const events: AppendInput[] = [];
@@ -1345,7 +1349,7 @@ export async function expireRuns(ctx: Ctx): Promise<{ stopped: string[] }> {
           OR (e.state = 'requested' AND e.created_at <= $2)
           OR (e.state IN ('preparing','starting') AND e.devops_request_id IS NULL AND e.replayed AND e.updated_at <= $4)
           OR (e.state IN ('requested','preparing','starting') AND e.devops_request_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id AND q.status IN ('done','failed')
+                SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id AND q.status IN ('done','failed','cancelled')
                    AND q.updated_at <= $3))
         )`,
     [

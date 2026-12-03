@@ -15,6 +15,7 @@ import {
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
+  type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
   CEO_DIAGNOSTICS_CAPABILITY,
@@ -35,6 +36,10 @@ import {
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
+  DEVOPS_PARK_FEATURE,
+  DEVOPS_RECHECK_AFTER_MS,
+  DEVOPS_RECHECK_EVERY_MS,
+  DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
   type DeployExecPayload,
   DeployExecPayloadSchema,
@@ -44,6 +49,7 @@ import {
   defaultHost,
   type EnvEnsurePayload,
   EnvEnsurePayloadSchema,
+  HELD_DENY_CAPABILITY,
   INTEGRATIONS_VERSION,
   type IntegrationKindId,
   type IpcRpcResponse,
@@ -108,6 +114,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   type ShiftLimitSetting,
   type ShiftLimitSource,
+  SIGN_OFF_CAPABILITY,
   type SignedReleaseProof,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
@@ -115,6 +122,7 @@ import {
   TRACKER_POST_AS_CAPABILITY,
   UNLIMITED_SHIFTS,
   uuidv7,
+  type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
@@ -190,7 +198,7 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
-import { boxRefusal, type DevopsMode, OUTSIDE_HINT } from './devops/requests.ts';
+import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
@@ -236,6 +244,7 @@ import {
   NO_IDENTITY_WIRE,
   resolveCommitIdentity,
 } from './git/identity.ts';
+import { MERGE_REPO_DIR, setMergeRepoRoot, setMergeRepoSsh } from './git/merge-repo.ts';
 import { checkBranchMerged } from './git/merged.ts';
 import { recoverActiveClones, seedOnce, setTipStore, TipStore, tipStore } from './git/pushable-tips.ts';
 import { runReleaseDocsPrep } from './git/release-docs-prep.ts';
@@ -244,13 +253,15 @@ import { readReleaseFacts } from './git/release-facts.ts';
 import { openReleasePr } from './git/release-pr.ts';
 import { publishRelease } from './git/release-publish.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from './git/release-ship.ts';
-import { type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { brokenRepos, type ScannedRepo, scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { sweepThenScan } from './git/sandbox-leftovers.ts';
 import { httpsRetryFor } from './git/submodule-https-retry.ts';
 import { bumpSubmodule } from './git/submodule-pin.ts';
 import { sweepWorktrees } from './git/sweep.ts';
 import { SyncService, toRepoSyncStatus } from './git/sync-service.ts';
 import { removeWorktree } from './git/worktrees.ts';
 import { GraphService } from './graph/service.ts';
+import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './integrations/claude-store.ts';
@@ -271,19 +282,23 @@ import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-fol
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
-import { Approvals } from './policy/approvals.ts';
+import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
-import { daemonSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import { envPlanHold } from './policy/env-plan.ts';
 import {
   beyondCeiling,
+  beyondCeilingItems,
   type GateDecision,
   gateCommand,
   gateDevopsShift,
+  heldEnvEnsure,
   localEnvEnsure,
   narrowAccess,
+  outsidePaths,
   plainText,
   rememberVaultRemotes,
   setupPending,
@@ -295,6 +310,7 @@ import { PasskeyStore } from './policy/passkey-store.ts';
 import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-offers.ts';
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -307,6 +323,7 @@ import { RestartAfterReply } from './restart-after-reply.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
+import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
 import {
@@ -321,6 +338,7 @@ import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
 import { sweepSessionEnvFiles } from './session/shift-credential.ts';
+import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { killOrphanSessions } from './shifts/orphans.ts';
 import { clearServerLimit, loadServerLimit, saveServerLimit } from './shifts/server-limit.ts';
 import {
@@ -340,7 +358,13 @@ import {
 import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { selectDotnet } from './toolchain/dotnet.ts';
-import { ensureEnvironment } from './toolchain/ensure.ts';
+import {
+  CHANGED_SINCE_APPROVAL,
+  type EnsureDeps,
+  type EnvPlan,
+  ensureEnvironment,
+  planEnvironment,
+} from './toolchain/ensure.ts';
 import {
   ensureBusy,
   outsideState,
@@ -350,6 +374,9 @@ import {
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
+import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
+import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
+import { playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -361,6 +388,7 @@ import {
 } from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
+import { audit } from './window/audit.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
@@ -492,6 +520,8 @@ export interface RunnerOptions {
   minisign?: MinisignRunner;
   /** Test hook: how often decisions of held items are looked for (default 2 s). */
   approvalsPollMs?: number;
+  /** Test hook: how often held DevOps requests are looked at for a re-check (default 60 s). */
+  recheckScanMs?: number;
   /** Test seam: timings of the run supervision (see `runs/manager.ts`). */
   runTiming?: Partial<import('./runs/manager.ts').RunTiming>;
   /** Tests shorten the health polling of a deploy. */
@@ -522,9 +552,23 @@ export interface RunnerOptions {
   supervisorOverrides?: Partial<SupervisorDeps>;
 }
 
+interface EnsureEnvOpts {
+  toolsOnly?: boolean;
+  onlyTools?: readonly string[];
+  extraTools?: readonly string[];
+  /** Grouped approvals: only these exact actions run (an approved `env.ensure`). */
+  approvedActions?: ReadonlySet<string>;
+  /** With `approvedActions`: the checksum-verified downloads the profile or the tick allows run too. */
+  toolDownloadsOk?: boolean;
+  /** A12.4: in a `toolsOnly` run, the repositories whose dependency steps may still run. */
+  depsAllowed?: (remoteUrlNormalized: string) => boolean;
+}
+
 /** The long-running runner process: connection, IPC server, supervisor and command handlers. */
 export class Runner {
   readonly paths: RunnerPaths;
+  /** A12.4: clones and environment checks since the connection, for `guildwise-runner ready`. */
+  readonly readiness: ReadinessLog;
   readonly outbox: Outbox;
   readonly ipc = new IpcServer();
   readonly supervisor: ShiftSupervisor;
@@ -584,6 +628,8 @@ export class Runner {
   private readonly adapters: Map<string, RuntimeAdapter>;
   private readonly external: ExternalAdapters;
   private repos: RepoReport[] = [];
+  /** Clones where git fails, as last scanned: reported to the server beside (never inside) `repos`. */
+  private brokenRepos: BrokenRepoReport[] = [];
   /** Every clone under the repoRoots (with or without a remote) minus the folders that are never offered. */
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
@@ -645,6 +691,15 @@ export class Runner {
    * A new shift of such a request is now refused at once, as refused locally, for 24 hours.
    */
   private refusedRequests = new Map<string, number>();
+  /** The attempt of a request that was refused (denied) here, so a retry (a higher attempt) is held again. */
+  private refusedAttempts = new Map<string, number>();
+  /**
+   * GWP-32: DevOps requests cancelled in the web app (request id -> attempt, who). A start of that attempt that arrives
+   * later (the server sends `shift.start` after it commits) is refused; a retry (a higher attempt) goes through.
+   */
+  private cancelledRequests = new Map<string, { attempt: number; by: string }>();
+  /** GWP-32: the highest attempt of each DevOps request that reached this runner (a late cancel of an older one is ignored). */
+  private startedAttempts = new Map<string, number>();
   /**
    * e2e-found-fixes B1 (b): every DevOps request id this runner saw in a shift start, on any route (memory, capped at
    * 5000). A request seen before never runs an exact job approved under another request outside the box.
@@ -660,6 +715,11 @@ export class Runner {
   private readonly leftBox = new Set<string>();
   /** The local install choice last sent to the server on this connection (undefined: not yet). */
   private sentInstall: boolean | undefined;
+  /** A20: the last `devops.state` sent on this connection (serialised), the organisations this server named, the box probe. */
+  private sentDevopsState: string | undefined;
+  private readonly devopsOrgsSeen = new Set<string>();
+  private devopsBoxProbe: { at: number; boxes: { runtime: string; missing: string | null }[] } | undefined;
+  private devopsWasBlocked = new Set<string>();
   /** R18-S: policy.json and the local actions; held items and their approvals. */
   readonly authority: LocalAuthority;
   readonly approvals: Approvals;
@@ -683,6 +743,8 @@ export class Runner {
   private readonly approvedBundles: ApprovedBundles;
   /** Deploy commands whose approval text is being read before they are held (a re-delivery is not held twice). */
   private readonly describing = new Set<string>();
+  /** Grouped approvals: the approved action hashes of an `env.ensure` about to run, by commandId. */
+  private readonly approvedEnv = new Map<string, ReadonlySet<string>>();
   /** R21: the reason this runner refuses to start (it then only reports it), or null. */
   private refusedReason: string | null = null;
   /** T2 (S4): when this process created the policy key (shown in status.json). */
@@ -694,12 +756,17 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    this.readiness = new ReadinessLog(this.paths.readiness);
     // review 22-3: the runner's git and the grant check know the folders DevOps boxes were given for writing
     configureDevopsWritten({ dataRoot: this.paths.root, repoRoots: () => this.freshConfig().repoRoots });
     // T7: conflicts this runner sees itself (a later runner-run fast-forward needs one)
     setConflictRecords(ConflictRecords.forRoot(this.paths.root));
     // gate-fixes-2 P1: the tips this runner made or recorded (the only ones it pushes or merges)
     setTipStore(TipStore.forRoot(this.paths.root, (m) => this.log.warn(m)));
+    // D1: the runner's private merge repositories (the only place it merges and pushes from)
+    setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
+    // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
+    setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
     const pdir = opts.policyDir ?? policyDir();
@@ -735,13 +802,22 @@ export class Runner {
         if (this.client.isReady) this.client.send(type, payload);
       },
       execute: (r) => this.runApproved(r),
-      refuse: (r, reason) => this.refuseHeld(r, reason),
+      refuse: (r, reason, opts) => this.refuseHeld(r, reason, opts),
+      ceilingCovers: (path, p) => this.ceilingFolderOk(path, p.ceiling.mountRoots),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
-      onTick: () => this.reportInstallChoice(),
+      onTick: () => {
+        this.reportInstallChoice();
+        this.reportDevopsState();
+        this.maybeRecheckHeld();
+      },
+      defer: (r) => this.deferForRecheck(r),
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
+      // passkey approvals are bound to this pairing's workstation, and written to the local audit log
+      workstationId: opts.config.workstationId,
+      audit: (e) => audit(pdir, this.log, { ...e, device: e.device ?? 'passkey' }),
     });
     // the app repositories of this root survive a restart: a registry entry only ever refuses a push
     appRepos.persist(this.paths.root);
@@ -1046,10 +1122,7 @@ export class Runner {
     };
     this.runs = new RunManager({
       paths: this.paths,
-      localAllowDocker: () => {
-        const pol = this.authority.policy();
-        return pol.allowDocker && !setupPending(pol);
-      },
+      localDockerOff: () => localRunDockerOff(this.authority.policy()),
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
@@ -1057,6 +1130,11 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      browsersPath: () => {
+        const root = opts.toolchainsRoot ?? toolchainsRoot();
+        const p = playwrightBrowsersPath(root);
+        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+      },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
       submoduleHttpsRetry: (url, auth) => httpsRetryFor(url, { ssh: this.forgeEnv.ssh, auth }),
@@ -1072,9 +1150,11 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      fetchPinned: (msg, params, shift) => this.fetchPinned(msg, params, shift),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
       ceilingRoots: () => this.authority.policy().ceiling.mountRoots,
@@ -1092,8 +1172,8 @@ export class Runner {
       dockerGate: () => {
         const p = this.authority.policy();
         const upstream = daemonSocket(p, process.getuid?.() ?? null);
-        // gate-fixes-1 F3: the local Docker gate of a DevOps request is `ceiling.docker` (default yes); the legacy
-        // `allowDocker` key (R18-L, set by nothing) no longer closes it. The access the shift carries decides as well.
+        // gate-fixes-1 F3: the local Docker gate of a DevOps request is `ceiling.docker` (default yes). The access the
+        // shift carries decides as well. Run environments use the same ceiling (runs/docker-local.ts).
         if (!upstream || !p.ceiling.docker) return null;
         return {
           upstream,
@@ -1131,7 +1211,8 @@ export class Runner {
       graph: () => this.graph,
       recipeSave: (shiftId, params) => this.delivery.save(shiftId, params),
       deployProbe: (shiftId, params, targets) => this.delivery.probeFor(params, shiftId, targets),
-      writeVault: (cmd) => this.vaults.write(cmd),
+      // the pinned-key list (trust/) is never written by a shift: only the owner changes it
+      writeVault: refuseTrustWrites((cmd: VaultWriteCommand) => this.vaults.write(cmd)),
       http: this.serverHttp,
       rpc: (shiftId, method, params) =>
         // Answered here, not by the server: which worktrees have a running shift (repository hygiene defers those repos).
@@ -1192,6 +1273,7 @@ export class Runner {
         const scope = this.scopeFor(plan);
         return {
           auth: scope.auth,
+          renew: scope.renew,
           originRefusal: (url) => appOriginRefusal(scope, url),
           appFor: (url) => {
             const a = scope.actorFor(url)?.app;
@@ -1338,6 +1420,8 @@ export class Runner {
     this.client.on('message', (m) => this.onMessage(m));
     this.client.on('welcome', (w) => {
       this.sentInstall = undefined;
+      this.sentDevopsState = undefined;
+      this.devopsOrgsSeen.clear();
       this.reportInstallChoice();
       if (this.refusedReason) {
         // R21: the refusal is reported (hello.startupRefused); nothing runs, and the process ends with exit 78
@@ -1362,6 +1446,7 @@ export class Runner {
           this.log.warn(`could not keep the setup offers: ${String(err)}`);
         }
       this.serverFeatures = new Set(w.features ?? []);
+      this.reportDevopsState();
       // Also with nothing to serve: the server then drops whatever an earlier connection of this runner announced.
       this.announceRelay();
       this.storage.reportAll();
@@ -1380,6 +1465,8 @@ export class Runner {
       this.approvals.publish(true);
       this.applyShiftLimit(w.limits.shiftLimit, w.limits.maxConcurrentShifts, w.limits.source);
       this.writeStatus(true);
+      // the first connection of this process starts the readiness log; a reconnect keeps what was recorded
+      if (!this.readiness.snapshot().connectedAt) this.readiness.connected();
       this.scheduleStartupSweep();
       void this.roleSmokeOnce();
     });
@@ -1776,7 +1863,14 @@ export class Runner {
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
     this.repairPdfRenderer();
-    await this.scan();
+    // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
+    // (an empty .git/commondir would make the scan drop the clone)
+    await sweepThenScan({
+      repoRoots: this.opts.config.repoRoots,
+      killOrphans: () => killOrphanSessions(this.paths.root),
+      scan: () => this.scan(),
+      log: this.log,
+    });
     // gate-fixes-2 P1, before any writer starts: clones a session was running in when the runner stopped get untrusted
     // idle tips (R3-B1), then the one-time seeding of this version (D3)
     {
@@ -1863,8 +1957,7 @@ export class Runner {
           void this.reportIntegrations(false);
           // a reviewer token was set or removed: tell the server whether each repository has one
           this.client.send('repos.report', {
-            repos: this.reposWithReviewerToken(),
-            repoCatalog: this.repoCatalog(),
+            ...this.reposPayload(),
           });
           if (this.whatsapp.reload()) this.announceRelay();
         }
@@ -1909,7 +2002,9 @@ export class Runner {
     await this.pdfRepairRun?.done;
     await this.pdf.close();
     await this.ipc.stop();
-    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind
+    // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
+    // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
+    // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
     this.writeStatus(false);
   }
@@ -2362,10 +2457,10 @@ export class Runner {
         this.lastRuntimes = JSON.stringify(r);
         return r;
       }),
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
       vaults: await this.vaults.report(),
       activeShifts: this.supervisor.activeShifts(),
+      heldShifts: this.approvals.heldShiftIds(),
       activeChats: this.chat.activeIds(),
       // "Runner's own value" on the Workstations page: config.json as it is now, not the limit in force
       maxConcurrentShifts: this.freshConfig().maxConcurrentShifts,
@@ -2379,14 +2474,17 @@ export class Runner {
             ? ['runs:1', 'runs:2']
             : ['runs:1', 'runs:2', 'runs:3']),
         'ceo:1',
+        DEVOPS_STATE_CAPABILITY,
         STORAGE_CAPABILITY,
         APP_INTEGRATIONS_CAPABILITY,
         POST_AS_CAPABILITY,
         POST_AS_V2_CAPABILITY,
+        SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
+        HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
         READONLY_DESIGN_CAPABILITY,
         RELEASE_FACTS_CAPABILITY,
@@ -2471,8 +2569,7 @@ export class Runner {
   private async rescan(): Promise<void> {
     await this.scan();
     this.client.send('repos.report', {
-      repos: this.reposWithReviewerToken(),
-      repoCatalog: this.repoCatalog(),
+      ...this.reposPayload(),
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
     await this.reportRuntimes();
@@ -2686,23 +2783,31 @@ export class Runner {
   }
 
   /** `env.ensure`: detect the stacks of the project's repositories, verify and install their tools. */
-  private async ensureEnv(
-    payload: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] } = {},
-  ) {
+  private async ensureEnv(payload: EnvEnsurePayload, opts: EnsureEnvOpts = {}) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
     // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
     return withEnsureLock(
-      () => this.ensureEnvLocked(p, opts),
+      () => this.ensureEnvLocked(p, opts, ensureEnvironment),
       () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
     );
   }
 
-  private async ensureEnvLocked(
+  /** Grouped approvals: what an `env.ensure` would install, planned in the same tool box (nothing is installed). */
+  private async planEnv(payload: EnvEnsurePayload): Promise<EnvPlan> {
+    const p = localEnvEnsure(this.authority.policy(), payload);
+    return withEnsureLock(
+      () => this.ensureEnvLocked(p, {}, planEnvironment),
+      () =>
+        this.log.info(`env.ensure ${p.projectId}: planning waits for another environment preparation to end`),
+    );
+  }
+
+  private async ensureEnvLocked<T>(
     p: EnvEnsurePayload,
-    opts: { toolsOnly?: boolean; onlyTools?: readonly string[]; extraTools?: readonly string[] },
-  ) {
+    opts: EnsureEnvOpts,
+    run: (p: EnvEnsurePayload, deps: EnsureDeps) => Promise<T>,
+  ): Promise<T> {
     const g = this.guard();
     const tcRoot = this.opts.toolchainsRoot ?? toolchainsRoot();
     // quiet-approvals phase B / tool-pin-lib: checks and installs run in the recipe box (Linux; fail closed without
@@ -2762,7 +2867,7 @@ export class Runner {
           createHash('sha256').update(remote).digest('hex').slice(0, 16),
         );
         mkdirSync(depsHome, { recursive: true, mode: 0o700 });
-        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome));
+        return toolBoxExecutor(this.exec, depsBoxPlan(before, repoDir, depsHome, tcRoot));
       };
     }
     const accHome = accountHome();
@@ -2775,8 +2880,10 @@ export class Runner {
       guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
     try {
-      return await ensureEnvironment(p, {
+      return await run(p, {
         exec,
+        ...(opts.approvedActions ? { approvedActions: opts.approvedActions } : {}),
+        ...(opts.toolDownloadsOk ? { toolDownloadsOk: true } : {}),
         ...(depsExec ? { depsExec } : {}),
         userInstaller,
         toolchainsRoot: tcRoot,
@@ -2789,6 +2896,7 @@ export class Runner {
         ...(opts.toolsOnly ? { toolsOnly: true } : {}),
         ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
         ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        ...(opts.depsAllowed ? { depsAllowed: opts.depsAllowed } : {}),
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),
         logFile: join(this.paths.envLogs, `${p.projectId}.log`),
@@ -2805,7 +2913,11 @@ export class Runner {
         dockerDaemon: async () => {
           const why = this.dockerUnavailableReason();
           if (why) return { ok: false, cause: why };
-          const socket = daemonSocket(this.authority.policy(), process.getuid?.() ?? null);
+          const policy = this.authority.policy();
+          const uid = process.getuid?.() ?? null;
+          const missing = missingDockerSocket(policy, { uid, instance: instanceOfUser(currentUser()) });
+          if (missing) return { ok: false, cause: missing };
+          const socket = daemonSocket(policy, uid);
           return socket
             ? pingDockerDaemon(socket)
             : { ok: false, cause: 'no Docker daemon was found on this computer' };
@@ -2846,6 +2958,7 @@ export class Runner {
       repo: repo.localPath,
       branch: p.branch,
       identity,
+      ...(p.signOff ? { signOff: true } : {}),
       auth: (url) => gitAuthFor(this.forgeEnv, url),
     });
     if (r.ok) {
@@ -2853,6 +2966,19 @@ export class Runner {
       await this.scan().catch(() => undefined);
     }
     return r.ok ? { ok: true, sha: r.sha, branch: r.branch } : { ok: false, error: r.error };
+  }
+
+  /** The repository fields of `hello` and `repos.report`. */
+  private reposPayload(): {
+    repos: RepoReport[];
+    repoCatalog: ReturnType<Runner['repoCatalog']>;
+    brokenRepos: BrokenRepoReport[];
+  } {
+    return {
+      repos: this.reposWithReviewerToken(),
+      repoCatalog: this.repoCatalog(),
+      brokenRepos: this.brokenRepos,
+    };
   }
 
   /** The repositories as reported to the server, each with whether a reviewer token is held (never the token). */
@@ -2876,6 +3002,12 @@ export class Runner {
       return !g;
     });
     this.repos = withRemote(all);
+    const broken = brokenRepos(all);
+    const before = new Set(this.brokenRepos.map((b) => `${b.localPath}\n${b.error}`));
+    for (const b of broken)
+      if (!before.has(`${b.localPath}\n${b.error}`))
+        this.log.warn(`the clone ${b.localPath} is broken: ${b.error}`);
+    this.brokenRepos = broken;
     this.catalog = all.filter((r) => !forbiddenReadPath(r.localPath, this.paths.root));
   }
 
@@ -3154,10 +3286,15 @@ export class Runner {
         this.learnRepo(r.repoId, r.remoteUrlNormalized);
     this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
     const policy = this.authority.policy();
-    const d = gateCommand(policy, command, payload, { remoteOf: (id) => this.remoteOfRepo(id) });
+    const d = gateCommand(policy, command, payload, {
+      remoteOf: (id) => this.remoteOfRepo(id),
+      codeRoots: this.freshConfig().repoRoots,
+      folderOk: this.ceilingFolderOk,
+    });
+    if (command === 'env.ensure') this.readinessOfEnsure(payload, d);
     // quiet-approvals [D3]: the checksum-verified tool downloads run now; anything else waits for one local yes
     if (d.action === 'run' && d.toolsOnly && command === 'env.ensure') {
-      void this.ensureToolsOnly(commandId, payload);
+      void this.ensureToolsOnly(commandId, payload, d.depsRepos ?? []);
       return;
     }
     if (d.action === 'run' || (d.action === 'hold' && this.authority.autoApprove?.(d.kind))) {
@@ -3172,6 +3309,27 @@ export class Runner {
     if (d.action === 'refuse') {
       this.log.warn(`command ${command} refused by the local policy: ${d.reason}`);
       this.client.send('command.result', { commandId, ok: false, error: d.reason });
+      return;
+    }
+    // grouped approvals: an environment preparation is planned first, so the hold lists exactly what a yes runs
+    if (command === 'env.ensure') {
+      // the split for Standard with a folder outside the code folder: the checksum-verified downloads (inside the
+      // profile, and independent of the folders) run first; only the rest waits. Strict is unchanged.
+      if (
+        profileOf(policy) === 'standard' &&
+        !setupPending(policy) &&
+        outsidePaths(policy, payload, this.freshConfig().repoRoots).length
+      ) {
+        const repos = EnvEnsurePayloadSchema.safeParse(payload);
+        void this.ensureToolsOnly(
+          commandId,
+          payload,
+          repos.success ? depsAllowedFor(policy, repos.data.repos) : [],
+          d,
+        );
+        return;
+      }
+      this.holdEnvPlanned(commandId, payload, d);
       return;
     }
     const body: Record<string, unknown> = { commandId, command, payload };
@@ -3197,12 +3355,30 @@ export class Runner {
     this.holdOrAnswer(commandId, { decision: d, commandId, replay: { type: 'command', body } });
   }
 
+  /** A12.4: an `env.ensure` the gate decided on goes into the readiness log (running, waiting for a yes, refused). */
+  private readinessOfEnsure(payload: Record<string, unknown>, d: GateDecision): void {
+    const p = EnvEnsurePayloadSchema.safeParse(payload);
+    if (!p.success) return;
+    const names = p.data.repos.map((x) => x.name);
+    if (d.action === 'refuse') this.readiness.ensureFailed(p.data.projectId, names, d.reason);
+    else if (d.action === 'hold' && !this.authority.autoApprove?.(d.kind))
+      this.readiness.ensureHeld(p.data.projectId, names, d.summary, d.beyond ?? []);
+    else this.readiness.ensureStart(p.data.projectId, names);
+  }
+
   /**
    * quiet-approvals [D3]: `env.ensure` under the local `toolInstall` tick. The checksum-verified downloads run at once;
    * when the project also needs a dependency step or a tool without a checksum, the same command is then held for one
    * local yes (listing those), exactly as without the tick.
    */
-  private async ensureToolsOnly(commandId: string, payload: Record<string, unknown>): Promise<void> {
+  private async ensureToolsOnly(
+    commandId: string,
+    payload: Record<string, unknown>,
+    /** A12.4: the repositories whose dependency installs run without asking (Standard, accepted at setup). */
+    depsRepos: readonly string[] = [],
+    /** The gate's hold when this is the Standard split (a folder outside the code folder still waits). */
+    holdBase?: GateDecision,
+  ): Promise<void> {
     let p: EnvEnsurePayload;
     try {
       p = CommandPayloadSchemas['env.ensure'].parse(payload);
@@ -3211,32 +3387,97 @@ export class Runner {
       return;
     }
     try {
-      const report = await this.ensureEnv(p, { toolsOnly: true });
-      if (!report.deferred?.length) {
+      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+        toolsOnly: true,
+        ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
+      });
+      const names = p.repos.map((x) => x.name);
+      if (!report.deferred?.length && holdBase?.action !== 'hold') {
         const { deferred: _d, ...result } = report;
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result });
         return;
       }
-      const held = gateCommand({ ...this.authority.policy(), toolInstall: false }, 'env.ensure', payload);
+      const held =
+        holdBase?.action === 'hold'
+          ? holdBase
+          : heldEnvEnsure(
+              this.authority.policy(),
+              payload,
+              report.deferred ?? [],
+              (item) => deferredDeps?.[item],
+            );
       if (held.action !== 'hold') {
+        this.readiness.ensureEnd(p.projectId, names, report);
         this.client.send('command.result', { commandId, ok: true, result: report });
         return;
       }
+      // grouped approvals: the rest is planned again (the downloads that ran are now ready) and held as exact actions
+      this.readiness.ensureHeld(p.projectId, names, held.summary, held.beyond ?? report.deferred ?? []);
+      this.holdEnvPlanned(commandId, payload, held, { ranFirst: true });
+    } catch (err) {
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      this.readiness.ensureFailed(
+        p.projectId,
+        p.repos.map((x) => x.name),
+        error,
+      );
+      this.client.send('command.result', { commandId, ok: false, error });
+    }
+  }
+
+  /**
+   * Grouped approvals: holds an `env.ensure` with its plan (exact tool downloads, dependency steps and folders), so a
+   * yes covers exactly those and the approved run refuses anything that changed. Under Standard (or with the download
+   * tick) the checksum-verified downloads are not part of it; dependency installs always are. When planning fails the
+   * item is held with no actions: a yes then installs nothing beyond what may run without one.
+   */
+  private holdEnvPlanned(
+    commandId: string,
+    payload: Record<string, unknown>,
+    base: GateDecision,
+    opts: { ranFirst?: boolean } = {},
+  ): void {
+    if (base.action !== 'hold') return;
+    if (this.describing.has(commandId)) return;
+    this.describing.add(commandId);
+    void (async () => {
+      let p: EnvEnsurePayload;
+      try {
+        p = CommandPayloadSchemas['env.ensure'].parse(payload);
+      } catch (err) {
+        this.client.send('command.result', { commandId, ok: false, error: String(err).slice(0, 500) });
+        return;
+      }
+      const policy = this.authority.policy();
+      const standard = profileOf(policy) === 'standard' && !setupPending(policy);
+      let plan: EnvPlan | null = null;
+      let planError: string | undefined;
+      try {
+        plan = await this.planEnv(p);
+      } catch (err) {
+        planError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+        this.log.warn(`env.ensure ${p.projectId}: the plan could not be made: ${planError}`);
+      }
+      const depsRepos = depsAllowedFor(policy, p.repos);
+      const held = envPlanHold(base, p, plan, {
+        standard,
+        toolDownloadsOk: toolDownloadsAllowed(policy),
+        ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
+        paths: standard
+          ? outsidePaths(policy, payload, this.freshConfig().repoRoots)
+          : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
+        ...(opts.ranFirst ? { ranFirst: true } : {}),
+        ...(planError ? { planError } : {}),
+      });
       this.holdOrAnswer(commandId, {
-        decision: {
-          ...held,
-          detail: `${held.detail}\n\nThe checksum-verified tool downloads already ran. Still waiting for your yes:\n${report.deferred.map((x) => `  ${x}`).join('\n')}`,
-        },
+        decision: held.decision,
         commandId,
         replay: { type: 'command', body: { commandId, command: 'env.ensure', payload } },
+        actions: held.actions,
+        ranWithout: held.ranWithout,
       });
-    } catch (err) {
-      this.client.send('command.result', {
-        commandId,
-        ok: false,
-        error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-      });
-    }
+    })().finally(() => this.describing.delete(commandId));
   }
 
   /** Holds a command; if it cannot be held, the server gets an error answer instead of silence (Follow-up 3). */
@@ -3293,18 +3534,29 @@ export class Runner {
     }
     const policy = this.authority.policy();
     const orgId = msg.orgId ?? '';
+    if (orgId && msg.kind === 'devops') this.devopsOrgsSeen.add(orgId);
     const granted = this.authority.devopsGranted(orgId, msg.agent.agentId);
     // quiet-approvals R1-R3: decided here, locally; the server can ask, never choose. Routed (and remembered, R2) as it
     // will run: with the access narrowed to the local grants, so a box shift handed back is the same job
     const beyond = msg.devops?.access ? beyondCeiling(policy, msg.devops.access, this.ceilingFolderOk) : [];
-    if (beyond.length && msg.devops?.requestId)
-      this.approvals.needStep({
-        key: `devops.ceiling:${msg.devops.requestId}`,
-        kind: 'devops.ceiling',
-        summary: `DevOps asked for ${beyond.join(', ')}, above the limit set on this computer`,
-        verb: 'setup',
-        shiftId: msg.shiftId,
-      });
+    // A12.3: one local step per missing folder (or Docker), whatever the number of requests that ask for it; it drops
+    // by itself once the ceiling covers it
+    if (msg.devops?.requestId && msg.devops.access)
+      for (const b of beyondCeilingItems(policy, msg.devops.access, this.ceilingFolderOk))
+        this.approvals.needStep({
+          key:
+            b.kind === 'docker'
+              ? 'devops.ceiling:docker'
+              : `devops.ceiling:folder:${createHash('sha256').update(b.path).digest('hex').slice(0, 16)}`,
+          kind: 'devops.ceiling',
+          summary:
+            b.kind === 'docker'
+              ? 'DevOps asked for Docker, above the limit set on this computer'
+              : `DevOps asked for the folder ${b.path}, above the limit set on this computer`,
+          verb: 'setup',
+          match: b.kind === 'docker' ? ['docker'] : ['folder', b.path],
+          shiftId: msg.shiftId,
+        });
     if (beyond.length)
       this.log.info(
         `DevOps request ${msg.devops?.requestId?.slice(0, 8)}: ${beyond.join(', ')} needs a change on this computer (Approvals on this computer, "The most DevOps may get"); it runs without it`,
@@ -3320,6 +3572,7 @@ export class Runner {
       while (this.seenDevopsRequests.size > 5000)
         this.seenDevopsRequests.delete(this.seenDevopsRequests.values().next().value as string);
     }
+    if (requestId && this.refuseCancelledStart(msg, requestId)) return;
     // e2e-found-fixes S4: one active shift per DevOps request: a second one (box or outside) would share its folder
     if (this.busyRequest(msg)) return;
     const route = routeDevopsShift(policy, msg, {
@@ -3356,7 +3609,7 @@ export class Runner {
         } catch (err) {
           this.log.warn(`could not record the DevOps offer for setup: ${String(err)}`);
         }
-      this.supervisor.refuseStart(msg.shiftId, route.reason);
+      this.supervisor.refuseStart(msg.shiftId, route.reason, this.blockedOpts(msg, route.blocked));
       return;
     }
     switch (route.route) {
@@ -3374,7 +3627,20 @@ export class Runner {
               `could not forget the approved DevOps job of a request that ran in the box: ${String(err)}`,
             );
           }
-        void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, { devopsMode: 'box' });
+        {
+          const held = requestId ? this.approvals.heldOfRequest(requestId) : undefined;
+          const recheck: RecheckFacts | undefined =
+            msg.devops?.recheck || held
+              ? {
+                  ...(held ? { heldSince: held.createdAt } : {}),
+                  ...(msg.devops?.attempt ? { attempt: msg.devops.attempt } : {}),
+                }
+              : undefined;
+          void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, {
+            devopsMode: 'box',
+            ...(recheck ? { recheck } : {}),
+          });
+        }
         return;
       case 'outside':
         this.log.info(
@@ -3512,6 +3778,185 @@ export class Runner {
     return true;
   }
 
+  /**
+   * GWP-32: a start of a cancelled attempt is refused (the cancel can arrive while the server is still sending the
+   * start); a higher attempt is a retry: it forgets the cancel, an earlier refusal and every remembered yes of the
+   * request, so a retry never runs on an older yes.
+   */
+  private refuseCancelledStart(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    requestId: string,
+  ): boolean {
+    const attempt = msg.devops?.attempt ?? 1;
+    const cancelled = this.cancelledRequests.get(requestId);
+    if (attempt > (this.startedAttempts.get(requestId) ?? 0)) {
+      this.startedAttempts.set(requestId, attempt);
+      while (this.startedAttempts.size > 1000)
+        this.startedAttempts.delete(this.startedAttempts.keys().next().value as string);
+    }
+    if (cancelled && attempt <= cancelled.attempt) {
+      this.supervisor.refuseStart(msg.shiftId, `cancelled by ${cancelled.by}`);
+      return true;
+    }
+    if (cancelled) this.cancelledRequests.delete(requestId);
+    const refused = this.refusedAttempts.get(requestId);
+    if (refused !== undefined && attempt > refused) {
+      this.refusedRequests.delete(requestId);
+      this.refusedAttempts.delete(requestId);
+    }
+    if (attempt > 1 && (cancelled || refused !== undefined)) this.approved().drop(requestId);
+    return false;
+  }
+
+  /**
+   * GWP-32 `devops.cancel`: the request was cancelled in the web app. Drops its held item, forgets a remembered yes,
+   * stops a shift that is running for it and refuses a later start of the same attempt. Idempotent; a cancel of an
+   * attempt older than one already started here is ignored.
+   */
+  private cancelDevopsRequest(p: {
+    requestId: string;
+    attempt: number;
+    by: string;
+    shiftId?: string;
+    reason?: 'no_longer_needed';
+    keepShiftId?: string;
+  }): {
+    dropped: number;
+    stopped: boolean;
+  } {
+    // a late cancel of an older attempt never touches a retry that already reached this runner
+    const started = this.startedAttempts.get(p.requestId);
+    if (started !== undefined && started > p.attempt) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)}: ignoring the cancel of attempt ${p.attempt} (attempt ${started} runs)`,
+      );
+      return { dropped: 0, stopped: false };
+    }
+    const prev = this.cancelledRequests.get(p.requestId);
+    if (!prev || prev.attempt < p.attempt) {
+      this.cancelledRequests.set(p.requestId, { attempt: p.attempt, by: p.by });
+      while (this.cancelledRequests.size > 1000)
+        this.cancelledRequests.delete(this.cancelledRequests.keys().next().value as string);
+    }
+    const closed = p.reason === 'no_longer_needed';
+    const dropped = this.approvals.withdrawRequest(
+      p.requestId,
+      closed ? `no longer needed (checked by ${p.by})` : `cancelled by ${p.by}`,
+    );
+    this.approvals.clearStep(`devops.ceiling:${p.requestId}`);
+    this.blocked.delete(p.requestId);
+    this.approved().drop(p.requestId);
+    const shiftId = this.supervisor.devopsShiftOfRequest(p.requestId) ?? p.shiftId;
+    const stopped = !!shiftId && this.supervisor.hasShift(shiftId);
+    if (shiftId && shiftId === p.keepShiftId) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)} closed as no longer needed (checked by ${p.by}): its shift ${shiftId.slice(0, 8)} ends on its own`,
+      );
+      return { dropped, stopped: false };
+    }
+    if (shiftId) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)} ${closed ? 'closed as no longer needed' : 'cancelled'} by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`,
+      );
+      void this.supervisor.handleStop(shiftId, 'manager');
+    }
+    return { dropped, stopped };
+  }
+
+  /** GWP-34: the re-check sessions running now: request id -> shift id. */
+  private rechecking = new Map<string, string>();
+  private lastRecheckScan = 0;
+
+  /** The request id of a held DevOps task that may be re-checked in the box (a plain request, not hygiene/scan/run/conflict). */
+  private recheckableRequest(
+    r: HeldRecord,
+  ): { requestId: string; msg: Extract<ServerToRunner, { type: 'shift.start' }> } | null {
+    if (r.kind !== 'devops.task' || r.state !== 'held' || r.replay.type !== 'shift.start') return null;
+    const msg = r.replay.body as Extract<ServerToRunner, { type: 'shift.start' }>;
+    const d = msg.devops;
+    if (msg.kind !== 'devops' || !msg.agent?.isDevops || !d?.requestId) return null;
+    if (d.hygiene || d.run || d.scan || d.scanKind || d.conflictCard || d.conflictRepo) return null;
+    return { requestId: d.requestId, msg };
+  }
+
+  /**
+   * GWP-34: one short re-check session in the safety box for a request that waits for a yes: after 30 minutes, then every
+   * 2 hours. It only closes the request as no longer needed or notes that it is still needed; it never runs or approves it.
+   */
+  private maybeRecheckHeld(): void {
+    const now = Date.now();
+    if (now - this.lastRecheckScan < (this.opts.recheckScanMs ?? 60_000)) return;
+    this.lastRecheckScan = now;
+    if (this.rechecking.size > 0) return;
+    for (const r of this.approvals.list()) {
+      const c = this.recheckableRequest(r);
+      if (!c) continue;
+      if (now - Date.parse(r.createdAt) < DEVOPS_RECHECK_AFTER_MS) continue;
+      if (r.recheckedAt && now - Date.parse(r.recheckedAt) < DEVOPS_RECHECK_EVERY_MS) continue;
+      if (this.cancelledRequests.has(c.requestId)) continue;
+      if (this.boxMissing(c.msg) || this.boxBroken(c.msg)) continue;
+      if (this.supervisor.devopsRequestActive(c.requestId, c.msg.shiftId)) continue;
+      if (!this.supervisor.hasFreeSlot()) return; // try again on a later scan
+      this.approvals.markRechecked(r.id, new Date(now).toISOString());
+      this.rechecking.set(c.requestId, c.msg.shiftId);
+      this.log.info(
+        `held devops.task ${r.id}: re-checking whether request ${c.requestId.slice(0, 8)} is still needed`,
+      );
+      void this.supervisor
+        .handleStart(this.narrowShift(c.msg, 'proxy'), undefined, {
+          devopsMode: 'box',
+          recheckOnly: true,
+          startedSent: true,
+          recheck: { heldSince: r.createdAt },
+        })
+        .catch((err) => {
+          this.log.warn(`re-check of ${r.id} failed: ${String(err)}`);
+        })
+        // whatever happened, the re-check is over: a yes is no longer deferred and the next one may start
+        .finally(() => this.rechecking.delete(c.requestId));
+      return; // one at a time
+    }
+  }
+
+  /** A yes arrived while a re-check of that request runs: stop it; the record stays approved and runs on a later poll. */
+  private deferForRecheck(r: HeldRecord): boolean {
+    const key = requestKeyOf(r);
+    const id = key?.startsWith('devops:') ? key.slice('devops:'.length) : undefined;
+    const shiftId = id ? this.rechecking.get(id) : undefined;
+    if (!id || !shiftId) return false;
+    void this.supervisor.handleStop(shiftId, 'manager');
+    return true;
+  }
+
+  private recheckDone(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    res: { verdict: 'not_needed' | 'still_needed' | 'none'; checked?: string },
+  ): void {
+    const requestId = msg.devops?.requestId;
+    if (!requestId) return;
+    this.rechecking.delete(requestId);
+    // only a close voids the request's remembered yes; a deferred re-check keeps the owner's yes for the next poll
+    if (res.verdict === 'not_needed')
+      try {
+        this.approved().drop(requestId);
+      } catch {
+        // advisory
+      }
+    const held = this.approvals.heldOfRequest(requestId);
+    if (res.verdict === 'not_needed') {
+      this.approvals.withdrawRequest(requestId, 'no longer needed (re-checked by DevOps)');
+      this.log.info(`held devops.task of request ${requestId.slice(0, 8)} re-checked: no longer needed`);
+    } else if (res.verdict === 'still_needed' && held) {
+      this.approvals.annotate(
+        held.id,
+        `Re-checked by DevOps at ${new Date().toISOString()}: still needed. ${res.checked ?? ''}`.trim(),
+      );
+      this.log.info(`held devops.task ${held.id} re-checked: still needed (${res.checked ?? ''})`);
+    } else {
+      this.log.info(`held devops.task of request ${requestId.slice(0, 8)} re-check ended without an answer`);
+    }
+  }
+
   /** The exact-job memory (R2), created on first use. */
   private approved(): ApprovedRequests {
     this.approvedRequests ??= ApprovedRequests.forRoot(
@@ -3565,6 +4010,7 @@ export class Runner {
         return;
       }
       this.refusedRequests.delete(requestId);
+      this.refusedAttempts.delete(requestId);
     }
     this.client.send('shift.accepted', { shiftId: msg.shiftId });
     if (requestId) this.blocked.delete(requestId);
@@ -3623,7 +4069,7 @@ export class Runner {
       this.authority.devopsGranted(orgId, msg.agent.agentId),
     );
     if (d.action === 'refuse') {
-      this.supervisor.refuseStart(msg.shiftId, d.reason);
+      this.supervisor.refuseStart(msg.shiftId, d.reason, this.blockedOpts(msg, d.blocked));
       return;
     }
     if (d.action === 'run' || this.authority.autoApprove?.(d.kind)) {
@@ -3684,8 +4130,7 @@ export class Runner {
     const policy = this.authority.policy();
     const socket = daemonSocket(policy, process.getuid?.() ?? null);
     const bridgeImage = this.opts.config.testServicesBridgeImage;
-    // gate-fixes-1 S1: this job's own Docker access (the website switch AND the local ceiling, re-checked now); the legacy
-    // `policy.allowDocker` key is not consulted
+    // gate-fixes-1 S1: this job's own Docker access (the website switch AND the local ceiling, re-checked now)
     const access = msg.devops?.access
       ? narrowAccess(policy, msg.devops.access, this.ceilingFolderOk, 'proxy')
       : undefined;
@@ -3804,12 +4249,70 @@ export class Runner {
    * done; only a tool the request's project needs, by its signed checksum recipe (`toolsOnly`); no dependency step.
    * Without the tick it is refused with the way out (one local yes through `aom devops-outside`).
    */
+  /** `aom fetch-pinned`: one pinned upstream file, downloaded and checked here, outside the shift's sandbox. */
+  private async fetchPinned(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    params: Record<string, unknown>,
+    shift: { outDirs: string[] },
+  ): Promise<FetchBody> {
+    const str = (k: string): string | undefined =>
+      typeof params[k] === 'string' ? (params[k] as string) : undefined;
+    const limits = this.freshConfig().fetchPinned;
+    const file = { name: 'download', url: str('url') ?? '' };
+    if (!limits.enabled)
+      return {
+        ok: false,
+        status: 'refused',
+        exitCode: 5,
+        reason: '`aom fetch-pinned` is switched off on this computer (config fetchPinned.enabled)',
+        file,
+      };
+    const lower = (cfg: number, ask: unknown): number =>
+      typeof ask === 'number' && Number.isFinite(ask) && ask > 0 ? Math.min(cfg, ask) : cfg;
+    const list: PinnedLoad = msg.vault
+      ? await this.vaults
+          .exclusive(msg.vault.vaultId, async (dir) =>
+            loadPinnedKeys(dir, (msg.vault as { folder: string }).folder),
+          )
+          .catch(
+            (err): PinnedLoad => ({
+              ok: false,
+              reason: `the project vault is not available (${err instanceof Error ? err.message : String(err)})`,
+            }),
+          )
+      : { ok: false, reason: 'this project has no pinned-key list (no project vault); ask the owner' };
+    const quarantineRoot = join(this.paths.root, 'fetch-quarantine');
+    sweepQuarantine(quarantineRoot);
+    const url = str('url');
+    return fetchPinned(
+      {
+        url: url ?? '',
+        ...(str('sig') ? { sig: str('sig') as string } : {}),
+        ...(str('key') ? { key: str('key') as string } : {}),
+        ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
+        ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
+        ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('out') ? { out: str('out') as string } : {}),
+      },
+      {
+        list,
+        quarantineRoot,
+        limits: {
+          maxBytes: lower(limits.maxBytes, params.maxBytes),
+          timeoutMs: lower(limits.timeoutSec * 1000, params.timeoutMs),
+        },
+        outDirs: shift.outDirs,
+        shiftKey: msg.shiftId,
+      },
+    );
+  }
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,
   ): Promise<IpcRpcResponse> {
     const policy = this.authority.policy();
-    if (policy.toolInstall !== true || setupPending(policy))
+    if (!toolDownloadsAllowed(policy))
       return {
         ok: false,
         error: `Downloading tools is not allowed without asking on this computer. ${boxRefusal(`toolchain ensure ${tool}`)}`,
@@ -3915,7 +4418,80 @@ export class Runner {
     );
   }
 
+  /** A20: the refusal's structured cause, and whether this server parks on it (else the reason stays `internal`). */
+  private blockedOpts(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    blocked: { cause: string; missing: string; command: string | null } | undefined,
+  ): Parameters<ShiftSupervisor['refuseStart']>[2] {
+    if (!blocked || !msg.orgId) return {};
+    // a box refusal means the cached probe is stale: probe again on the next tick (and every 30 s while broken)
+    if (blocked.cause === 'box') this.devopsBoxProbe = undefined;
+    return {
+      devopsBlocked: {
+        cause: blocked.cause,
+        orgId: msg.orgId,
+        agentId: msg.agent.agentId,
+        missing: blocked.missing,
+        ...(blocked.command ? { command: blocked.command } : {}),
+      },
+      parkReason: this.serverFeatures.has(DEVOPS_PARK_FEATURE),
+    };
+  }
+
   /** Sends the local install choice to the server when it is set and not sent yet on this connection. */
+  /**
+   * A20: tells the server which DevOps grants and box setups this computer has, on welcome and whenever that changes, so
+   * parked DevOps work resumes within seconds of the fix. Only organisations this server named are listed (a runner paired
+   * with two servers never tells one about the other's), and the box is probed again at most every 30 s, only while broken.
+   */
+  private reportDevopsState(): void {
+    if (!this.client.isReady || !this.serverFeatures.has(DEVOPS_PARK_FEATURE)) return;
+    const named = new Set<string>(this.devopsOrgsSeen);
+    try {
+      for (const o of readSetupOffers(this.paths.root)) named.add(o.orgId);
+    } catch {
+      // no offers file yet
+    }
+    const agents = this.authority.policy().devops.agents;
+    const grants = Object.entries(agents)
+      .filter(([orgId]) => named.has(orgId))
+      .map(([orgId, agentId]) => ({ orgId, agentId }))
+      .sort((a, b) => a.orgId.localeCompare(b.orgId))
+      .slice(0, 500);
+    const now = Date.now();
+    const probe = this.devopsBoxProbe;
+    let boxes = probe?.boxes;
+    if (!boxes || (now - (probe?.at ?? 0) >= 30_000 && boxes.some((b) => b.missing !== null))) {
+      boxes = [...this.adapters.entries()]
+        .filter(([, a]) => !!a.boxMissing)
+        .map(([runtime, a]) => ({
+          runtime: runtime.slice(0, 40),
+          missing: a.boxMissing?.()?.slice(0, 300) ?? null,
+        }))
+        .slice(0, 20);
+      this.devopsBoxProbe = { at: now, boxes };
+    }
+    const state = { grants, boxes };
+    const text = JSON.stringify(state);
+    if (text === this.sentDevopsState) return;
+    this.sentDevopsState = text;
+    // one line when something that was blocked is fine again; nothing per tick
+    const okNow = new Set<string>([
+      ...grants.map((g) => `grant:${g.orgId}`),
+      ...boxes.filter((b) => b.missing === null).map((b) => `box:${b.runtime}`),
+    ]);
+    for (const k of this.devopsWasBlocked)
+      if (okNow.has(k))
+        this.log.info(
+          `DevOps ${k.startsWith('grant') ? 'grant' : 'box setup'} is present again (${k}): parked requests resume`,
+        );
+    this.devopsWasBlocked = new Set([
+      ...boxes.filter((b) => b.missing !== null).map((b) => `box:${b.runtime}`),
+      ...[...named].filter((o) => !okNow.has(`grant:${o}`)).map((o) => `grant:${o}`),
+    ]);
+    this.client.send('devops.state', state);
+  }
+
   private reportInstallChoice(): void {
     if (!this.client.isReady) return;
     const on = this.authority.policy().devopsInstall;
@@ -4054,6 +4630,10 @@ export class Runner {
           this.log.warn(`could not remember the approved DevOps job: ${String(err)}`);
         }
       const startedSent = this.leftBox.delete(msg.shiftId);
+      // GWP-34: after the yes the session still checks first whether the request is needed (it waited a while)
+      const waited = Date.now() - Date.parse(r.createdAt) >= DEVOPS_RECHECK_AFTER_MS;
+      const recheck: RecheckFacts | undefined =
+        request && (waited || msg.devops?.recheck) ? { heldSince: r.createdAt } : undefined;
       // p3 card 8: the `--write` folders open only after a LOCAL yes on exactly this item (never a passkey decision)
       const writes = request && r.decidedBy === 'local' ? r.replay.writes : undefined;
       await this.supervisor.handleStart(
@@ -4064,6 +4644,7 @@ export class Runner {
               devopsMode: 'outside',
               ...(startedSent ? { startedSent: true } : {}),
               ...(writes?.length ? { onceWriteFolders: writes } : {}),
+              ...(recheck ? { recheck } : {}),
             }
           : {},
       );
@@ -4097,25 +4678,32 @@ export class Runner {
       });
       return;
     }
+    // grouped approvals: an approved environment preparation runs exactly the listed actions (none when it had none)
+    if (b.command === 'env.ensure')
+      this.approvedEnv.set(b.commandId, new Set((r.actions ?? []).map((a) => a.hash)));
     await this.recordApprovedBundle(b.command, b.payload);
     await this.runCommand(b.commandId, b.command, b.payload);
   }
 
-  private refuseHeld(r: HeldRecord, reason: string): void {
+  private refuseHeld(r: HeldRecord, reason: string, opts: { denied?: boolean } = {}): void {
     if (r.replay.type === 'chat.start') {
       this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
       return;
     }
     if (r.replay.type === 'shift.start') {
       // REVIEW S1: a local no (or no answer in 24 h) ends the request; it is not sent back to the queue
-      const requestId = (r.replay.body as { devops?: { requestId?: unknown } }).devops?.requestId;
+      const devops = (r.replay.body as { devops?: { requestId?: unknown; attempt?: number } }).devops;
+      const requestId = devops?.requestId;
       if (typeof requestId === 'string') {
         this.refusedRequests.set(requestId, Date.now());
+        this.refusedAttempts.set(requestId, devops?.attempt ?? 1);
         while (this.refusedRequests.size > 1000)
           this.refusedRequests.delete(this.refusedRequests.keys().next().value as string);
       }
       this.supervisor.refuseStart((r.replay.body as { shiftId: string }).shiftId, reason, {
         refusedLocally: true,
+        // a deny (not the 24 h expiry) cancels the request on the server, like the web Cancel
+        ...(opts.denied && typeof requestId === 'string' ? { cancelled: true, requestId } : {}),
       });
       return;
     }
@@ -4285,6 +4873,11 @@ export class Runner {
         done(true, {});
       } else if (command === 'approval.passkey') {
         const r = await this.approvals.onPasskeyAssertion(ApprovalPasskeyPayloadSchema.parse(payload));
+        done(r.ok, r, r.ok ? undefined : r.reason);
+      } else if (command === 'approval.deny') {
+        const r = await this.approvals.onRemoteDeny(
+          CommandPayloadSchemas['approval.deny'].parse(payload).itemId,
+        );
         done(r.ok, r, r.ok ? undefined : r.reason);
       } else if (command === 'runner.pin') {
         // Safe mode: the platform team pinned (or unpinned) this workstation's runner version.
@@ -4464,6 +5057,7 @@ export class Runner {
                     ledger: BranchLedger.forRoot(this.paths.root, (m) => this.log.warn(m)),
                     pr: this.opts.prCreator ?? forgePrCreator(scope.forgeEnv),
                     auth: scope.auth,
+                    renew: scope.renew,
                     rules:
                       this.opts.branchRules ??
                       ((cwd, branch, forge) => branchRulesFor(scope.forgeEnv, cwd, branch, forge)),
@@ -4547,6 +5141,8 @@ export class Runner {
         // awaits the same run (one model session) and answers under its own command id.
         const p = CommandPayloadSchemas['pr_review.run'].parse(payload);
         done(true, await this.prReviews.run(p));
+      } else if (command === 'devops.cancel') {
+        done(true, this.cancelDevopsRequest(CommandPayloadSchemas['devops.cancel'].parse(payload)));
       } else if (command === 'pr_review.cancel') {
         const p = CommandPayloadSchemas['pr_review.cancel'].parse(payload);
         done(true, this.prReviews.cancel(p));
@@ -4652,15 +5248,17 @@ export class Runner {
         // "No clone here", "not merged yet" and every git or forge refusal are answers (ok:true): the server decides.
         const p = CommandPayloadSchemas['release.publish'].parse(payload);
         const repo = await this.findRepo(p.remoteUrlNormalized);
+        const relScope = this.scopeFor(p.postAs);
         const result = repo
           ? await publishRelease({
               payload: p,
               repoPath: repo.localPath,
               appProbe: this.appProbe,
               integrationDir: this.paths.integration,
-              forgeEnv: this.scopeFor(p.postAs).forgeEnv,
-              auth: this.scopeFor(p.postAs).auth,
-              pr: this.opts.prCreator ?? forgePrCreator(this.scopeFor(p.postAs).forgeEnv),
+              forgeEnv: relScope.forgeEnv,
+              auth: relScope.auth,
+              renew: relScope.renew,
+              pr: this.opts.prCreator ?? forgePrCreator(relScope.forgeEnv),
             })
           : {
               ok: false,
@@ -4726,9 +5324,58 @@ export class Runner {
         done(true, await this.repoCreator.run(CommandPayloadSchemas['repo.create'].parse(payload)));
       } else if (command === 'repo.clone') {
         // A clone that cannot be done is an answer (ok:true, result.ok:false): the Repositories tab shows why.
-        done(true, await this.repoCloner.run(CommandPayloadSchemas['repo.clone'].parse(payload)));
+        const p = CommandPayloadSchemas['repo.clone'].parse(payload);
+        this.readiness.cloneStart(p.remoteUrl, p.name);
+        let r: Awaited<ReturnType<RepoCloner['run']>>;
+        try {
+          r = await this.repoCloner.run(p);
+        } catch (err) {
+          this.readiness.cloneEnd(p.remoteUrl, p.name, {
+            ok: false,
+            state: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+        this.readiness.cloneEnd(p.remoteUrl, p.name, r);
+        done(true, r);
       } else if (command === 'env.ensure') {
-        done(true, await this.ensureEnv(CommandPayloadSchemas['env.ensure'].parse(payload)));
+        const approved = this.approvedEnv.get(commandId);
+        this.approvedEnv.delete(commandId);
+        const p = CommandPayloadSchemas['env.ensure'].parse(payload);
+        const names = p.repos.map((x) => x.name);
+        this.readiness.ensureStart(p.projectId, names);
+        if (!approved) {
+          let r: Awaited<ReturnType<Runner['ensureEnv']>>;
+          try {
+            r = await this.ensureEnv(p);
+          } catch (err) {
+            this.readiness.ensureFailed(p.projectId, names, err instanceof Error ? err.message : String(err));
+            throw err;
+          }
+          this.readiness.ensureEnd(p.projectId, names, r);
+          done(true, r);
+        } else {
+          const policy = this.authority.policy();
+          const depsRepos = depsAllowedFor(policy, p.repos);
+          const report = await this.ensureEnv(p, {
+            approvedActions: approved,
+            toolDownloadsOk: toolDownloadsAllowed(policy),
+            ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
+          });
+          const changed = report.tools.filter((t) => t.detail === CHANGED_SINCE_APPROVAL);
+          const again = changed.length ? heldEnvEnsure(policy, payload, []) : null;
+          if (again?.action === 'hold') {
+            // what changed after the yes is not covered: planned and held again (the same command waits for it)
+            this.log.info(
+              `env.ensure ${p.projectId}: ${changed.length} step(s) changed since your yes; they wait for a new one`,
+            );
+            this.holdEnvPlanned(commandId, payload, again);
+          } else {
+            this.readiness.ensureEnd(p.projectId, names, report);
+            done(true, report);
+          }
+        }
       } else if (command === 'repo.initial_commit') {
         // A refusal is an answer (ok:true, result.ok:false): the desk item says why.
         done(true, await this.initialCommit(CommandPayloadSchemas['repo.initial_commit'].parse(payload)));

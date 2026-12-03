@@ -64,7 +64,30 @@ export interface Choices {
    */
   ceilingDocker: boolean;
   containerEgress: boolean;
+  /**
+   * A12.4 item 0: the trust profile as the policy holds it now (absent = strict). Never from a flag or the server's
+   * offers: only the typed acceptance at this keyboard (`standardAccepted`) widens it, and an edit of item 0 narrows it.
+   */
+  trustProfile: 'strict' | 'standard';
+  /** The Standard sentence was typed in THIS run (writes the profile, the repositories and the code folders). */
+  standardAccepted: boolean;
+  /** The repositories whose dependency installs already run without asking (the policy's list). */
+  depsRepoIds: string[];
+  /** The runner's code folders that may go into the ceiling (filled by setup; refused folders are left out). */
+  codeFolders: string[];
+  /**
+   * Item 11: download the browser end-to-end tests use (Playwright Chromium) into the runner's shared browser cache now.
+   * Opt-in (default No). Never written to the policy: setup runs the install, or the environment check does it later.
+   */
+  e2eBrowser: boolean;
+  /** This runner has a pinned (checksum-known) browser build for this platform; the line is hidden otherwise. */
+  e2eBrowserSupported: boolean;
+  /** The runner's own revision is already in the shared cache: the line shows Installed and cannot be edited. */
+  e2eBrowserInstalled: boolean;
 }
+
+/** Item 11's key on the screen (after 10b; existing items are never renumbered). */
+export const E2E_BROWSER_KEY = '11';
 
 export interface ChoicesInput {
   current: Policy;
@@ -74,6 +97,8 @@ export interface ChoicesInput {
   platform: NodeJS.Platform;
   /** A person answers at the keyboard (the macOS Docker Desktop default needs their typed acceptance). */
   interactive?: boolean;
+  /** Item 11: the runner's own E2E browser on this machine (absent: not offered). */
+  e2eBrowser?: { supported: boolean; installed: boolean };
 }
 
 const letter = (i: number): string =>
@@ -145,12 +170,24 @@ function safeNormalize(url: string): string | null {
 }
 
 /** The Docker modes item 3 offers on this platform. */
-export function dockerOptionsFor(platform: NodeJS.Platform, opts: SetupOptions): DockerMode[] {
+export function dockerOptionsFor(
+  platform: NodeJS.Platform,
+  opts: SetupOptions,
+  current?: Pick<Policy, 'docker' | 'setupDone'>,
+): DockerMode[] {
   if (platform === 'win32') return ['none'];
-  if (platform === 'darwin')
-    return opts.dockerFound === 'desktop' || opts.dockerSocket ? ['none', 'host'] : ['none'];
+  if (platform === 'darwin') {
+    const o: DockerMode[] = opts.dockerFound === 'desktop' || opts.dockerSocket ? ['none', 'host'] : ['none'];
+    // a re-run offers the mode the machine already has
+    if (current?.setupDone && current.docker === 'host' && !o.includes('host')) o.push('host');
+    return o;
+  }
   const o: DockerMode[] = ['rootless', 'none', 'host'];
-  if (opts.dockerFound === 'shared' && opts.dockerSocket) o.push('shared');
+  if (
+    (opts.dockerFound === 'shared' && opts.dockerSocket) ||
+    (current?.setupDone && current.docker === 'shared')
+  )
+    o.push('shared');
   return o;
 }
 
@@ -158,7 +195,8 @@ function dockerDefault(input: ChoicesInput, options: readonly DockerMode[]): Doc
   const { opts, current, platform } = input;
   if (opts.docker) return opts.docker;
   // [S4] a re-run keeps what this machine already chose
-  if (current.setupDone && options.includes(current.docker)) return current.docker;
+  // (never a default or a re-detected mode: a shared choice stays shared even without the installer's hints)
+  if (current.setupDone) return current.docker;
   // Owner 2026-11-21: "If mac cannot run rootless docker, and we detect docker on mac then we use that docker setup".
   // Still guarded: choosing it asks for the typed "root-equivalent" after the /Users warning; declining gives none.
   if (
@@ -228,7 +266,9 @@ export function initialChoices(input: ChoicesInput): Choices {
   repos.forEach((r, i) => {
     r.key = `5${letter(i)}`;
   });
-  const dockerOptions = dockerOptionsFor(input.platform, opts);
+  const dockerOptions = dockerOptionsFor(input.platform, opts, current);
+  const e2eBrowserSupported = input.e2eBrowser?.supported === true;
+  const e2eBrowserInstalled = e2eBrowserSupported && input.e2eBrowser?.installed === true;
   return {
     orgs,
     devopsRequests: opts.devopsRequests ?? current.devopsRequests,
@@ -243,7 +283,44 @@ export function initialChoices(input: ChoicesInput): Choices {
     hygiene: (opts.hygiene ?? current.hygiene ?? 'run') === 'run',
     ceilingDocker: opts.ceilingDocker ?? current.ceiling.docker,
     containerEgress: opts.containerEgress ?? current.ceiling.containerEgress,
+    trustProfile: current.trustProfile ?? 'strict',
+    standardAccepted: false,
+    depsRepoIds: Object.keys(current.dependencyInstallRepos ?? {}).sort(),
+    codeFolders: [],
+    // opt-in only: --yes, no keyboard and a scripted install keep No
+    e2eBrowser: e2eBrowserSupported && !e2eBrowserInstalled && opts.withPlaywrightBrowser === true,
+    e2eBrowserSupported,
+    e2eBrowserInstalled,
   };
+}
+
+/** The offered repositories whose dependency installs would still ask (not in the policy's list yet). */
+export const reposNotAllowed = (c: Choices): RepoItem[] =>
+  c.repos.filter((r) => !c.depsRepoIds.includes(r.id));
+
+/**
+ * A12.4: the typed Standard acceptance. Every offered helper starts at Yes and item 7 at Yes; the screen may still set
+ * any of them back (narrowing). The profile, the repositories and the code folders are written by `applyChoices`.
+ */
+export function acceptStandard(c: Choices): Choices {
+  const next: Choices = structuredClone(c);
+  next.standardAccepted = true;
+  next.depsRepoIds = [...new Set([...next.depsRepoIds, ...next.repos.map((r) => r.id)])].sort();
+  // a re-run under Standard: the sentence adds exactly the repositories listed as new, nothing else
+  if (c.trustProfile === 'standard') {
+    next.codeFolders = [];
+    return next;
+  }
+  next.trustProfile = 'standard';
+  for (const o of next.orgs) if (o.agentId && !o.notOffered) o.allow = true;
+  next.devopsInstall = true;
+  next.devopsInstallChosen = true;
+  return next;
+}
+
+/** A12.4: item 0 narrowed to Strict (drops the repository list too). */
+export function chooseStrict(c: Choices): Choices {
+  return { ...structuredClone(c), trustProfile: 'strict', standardAccepted: false, depsRepoIds: [] };
 }
 
 /** The keys a person may type on the screen. Items 1 and 5 are hidden when nothing is offered. */
@@ -260,6 +337,7 @@ export function editableKeys(c: Choices): string[] {
     '9',
     '10a',
     '10b',
+    ...(c.e2eBrowserSupported && !c.e2eBrowserInstalled ? [E2E_BROWSER_KEY] : []),
   ];
 }
 
@@ -289,6 +367,13 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
   else if (key === '9' && typeof value === 'boolean') next.hygiene = value;
   else if (key === '10a' && typeof value === 'boolean') next.ceilingDocker = value;
   else if (key === '10b' && typeof value === 'boolean') next.containerEgress = value;
+  else if (
+    key === E2E_BROWSER_KEY &&
+    typeof value === 'boolean' &&
+    next.e2eBrowserSupported &&
+    !next.e2eBrowserInstalled
+  )
+    next.e2eBrowser = value;
   else throw new SetupError(`not an item on this screen: ${key}`);
   return next;
 }
@@ -325,4 +410,16 @@ export function applyChoices(c: Choices, next: Policy): void {
     else delete scripts[r.id];
   }
   next.installScripts = scripts;
+  // A12.4 item 0: only a typed acceptance widens; Enter or --yes writes nothing (a Strict policy stays byte-identical)
+  if (c.standardAccepted && c.trustProfile === 'standard') {
+    next.trustProfile = 'standard';
+    if (c.depsRepoIds.length)
+      next.dependencyInstallRepos = Object.fromEntries(c.depsRepoIds.map((id) => [id, true as const]));
+    const roots = [...next.ceiling.mountRoots];
+    for (const f of c.codeFolders) if (!roots.includes(f) && roots.length < 20) roots.push(f);
+    next.ceiling = { ...next.ceiling, mountRoots: roots };
+  } else if (c.trustProfile === 'strict' && next.trustProfile === 'standard') {
+    next.trustProfile = 'strict';
+    delete next.dependencyInstallRepos;
+  }
 }

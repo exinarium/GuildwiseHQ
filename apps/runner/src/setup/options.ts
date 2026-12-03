@@ -26,6 +26,7 @@ export interface RawSetupFlags {
   dockerFound?: string;
   dockerSocket?: string;
   acceptSharedDaemon?: boolean;
+  acceptDockerChange?: boolean;
   deploy?: string;
   deployPinCommit?: boolean;
   allowUnsignedFrom?: string[];
@@ -41,6 +42,10 @@ export interface RawSetupFlags {
   noYtdlp?: boolean;
   /** commander's `--no-ytdlp` sets `ytdlp: false`. */
   ytdlp?: boolean;
+  withPlaywrightBrowser?: boolean;
+  noPlaywrightBrowser?: boolean;
+  /** commander's `--no-playwright-browser` sets `playwrightBrowser: false`. */
+  playwrightBrowser?: boolean;
   wslDistroName?: string;
 }
 
@@ -77,6 +82,8 @@ export interface SetupOptions {
   allowScripts?: string[];
   /** Item 6: install yt-dlp into the runner's own folder (default yes). */
   withYtdlp?: boolean;
+  /** Item 11: download the end-to-end test browser (Playwright Chromium) now (default no). */
+  withPlaywrightBrowser?: boolean;
   /** Windows: the WSL distro the runner lives in (stored as runnerUser.wslDistro, used by the copy-paste commands). */
   wslDistroName?: string;
   docker?: DockerMode;
@@ -86,6 +93,8 @@ export interface SetupOptions {
   dockerSocket?: string;
   /** Typed acceptance of a shared rootless daemon (owner 2026-11-21). */
   acceptSharedDaemon: boolean;
+  /** A re-run: accepts changing the Docker mode to rootless or none (otherwise the typed `change-docker`). */
+  acceptDockerChange?: boolean;
   deploy?: 'ask' | 'off';
   deployPinCommit?: boolean;
   allowUnsignedFrom?: string[];
@@ -168,16 +177,22 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
       devopsOrgs = [...new Set(names.map((n) => (UUID_RE.test(n) ? n.toLowerCase() : n)))];
     }
   }
-  const ytdlpRaw =
-    raw.ytdlp === false || raw.noYtdlp === true
+  const yesNo = (off: boolean, on: boolean, envKey: string): boolean | undefined =>
+    off
       ? false
-      : raw.withYtdlp === true
+      : on
         ? true
-        : /^(1|true|yes|y)$/i.test(e('WITH_YTDLP') ?? '')
+        : /^(1|true|yes|y)$/i.test(e(envKey) ?? '')
           ? true
-          : /^(0|false|no|n)$/i.test(e('WITH_YTDLP') ?? '')
+          : /^(0|false|no|n)$/i.test(e(envKey) ?? '')
             ? false
             : undefined;
+  const ytdlpRaw = yesNo(raw.ytdlp === false || raw.noYtdlp === true, raw.withYtdlp === true, 'WITH_YTDLP');
+  const browserRaw = yesNo(
+    raw.playwrightBrowser === false || raw.noPlaywrightBrowser === true,
+    raw.withPlaywrightBrowser === true,
+    'WITH_PLAYWRIGHT_BROWSER',
+  );
   const scriptsRaw = list(raw.allowScripts ?? e('ALLOW_SCRIPTS'));
   const toolInstall = oneOf('tool-install', raw.toolInstall ?? e('TOOL_INSTALL'), ['on', 'off'] as const);
   const hygiene = oneOf('hygiene', raw.hygiene ?? e('HYGIENE'), ['run', 'ask'] as const);
@@ -212,6 +227,7 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
     ] as const),
     dockerSocket: raw.dockerSocket ?? e('DOCKER_SOCKET'),
     acceptSharedDaemon: raw.acceptSharedDaemon === true || truthy(e('ACCEPT_SHARED_DAEMON')),
+    acceptDockerChange: raw.acceptDockerChange === true || truthy(e('ACCEPT_DOCKER_CHANGE')),
     deploy: oneOf('deploy', raw.deploy ?? e('DEPLOY'), ['ask', 'off'] as const),
     deployPinCommit: raw.deployPinCommit === true || truthy(e('DEPLOY_PIN_COMMIT')) ? true : undefined,
     allowUnsignedFrom: unsignedRaw.length > 0 ? [...new Set(unsignedRaw.map(exactOrigin))] : undefined,
@@ -227,6 +243,7 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
     ...(containerEgress !== undefined ? { containerEgress: containerEgress === 'on' } : {}),
     ...(scriptsRaw.length > 0 ? { allowScripts: [...new Set(scriptsRaw)] } : {}),
     ...(ytdlpRaw !== undefined ? { withYtdlp: ytdlpRaw } : {}),
+    ...(browserRaw !== undefined ? { withPlaywrightBrowser: browserRaw } : {}),
     ...(distro !== undefined ? { wslDistroName: distro } : {}),
   };
   if (opts.docker === 'host' && !opts.acceptRootEquivalent)

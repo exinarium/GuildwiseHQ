@@ -17,8 +17,8 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind,
          requested_by_id, requested_by_name, card_id, summary, hygiene, status, created_at, updated_at, origin, context,
-         job_ref)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15)`,
+         job_ref, problem_key)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15,$16)`,
       [
         p.requestId,
         orgId,
@@ -35,6 +35,7 @@ export const devopsProjectors: Record<string, Projector> = {
         p.origin ?? null,
         p.context ? JSON.stringify(p.context) : null,
         p.jobRef ?? null,
+        p.problemKey ?? null,
       ],
     );
     if (p.hygiene)
@@ -112,6 +113,17 @@ export const devopsProjectors: Record<string, Projector> = {
       ],
     );
   },
+  // A12.3: the shared switch item was handed over; this request now waits on the new one.
+  DevOpsApprovalItemMoved: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsApprovalItemMoved'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET approval = COALESCE(approval, '{}'::jsonb) || jsonb_build_object('deskItemId', $2::text), updated_at = $3
+        WHERE id=$1`,
+      [p.requestId, p.deskItemId, e.createdAt],
+    );
+  },
   // G-Q8: one party said yes; the request keeps waiting for the other.
   DevOpsApprovalAgreed: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsApprovalAgreed'>).payload;
@@ -153,6 +165,43 @@ export const devopsProjectors: Record<string, Projector> = {
       [p.cardId, p.requestId, e.createdAt],
     );
   },
+  DevOpsWorkParked: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsWorkParked'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO devops_parks (id, workstation_id, org_id, agent_id, cause, missing, command, desk_item_id, attempts,
+         next_probe_at, parked_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$10)`,
+      [
+        p.parkId,
+        p.workstationId,
+        p.orgId,
+        p.agentId,
+        p.cause,
+        p.missing,
+        p.command ?? null,
+        p.deskItemId,
+        p.nextProbeAt,
+        e.createdAt,
+      ],
+    );
+  },
+  DevOpsParkProbed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsParkProbed'>).payload;
+    await exec(tx, `UPDATE devops_parks SET attempts=$2, next_probe_at=$3 WHERE id=$1`, [
+      p.parkId,
+      p.attempt,
+      p.nextProbeAt,
+    ]);
+  },
+  DevOpsWorkResumed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsWorkResumed'>).payload;
+    await exec(tx, `UPDATE devops_parks SET resumed_at=$2, resumed_how=$3 WHERE id=$1`, [
+      p.parkId,
+      e.createdAt,
+      p.how,
+    ]);
+  },
   DevOpsRequestRequeued: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRequeued'>).payload;
     await exec(tx, `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2 WHERE id=$1`, [
@@ -166,6 +215,47 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4 WHERE id=$1`,
       [p.requestId, p.status, p.summary, e.createdAt],
+    );
+  },
+  DevOpsRequestCancelled: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestCancelled'>).payload;
+    const summary =
+      p.reason === 'no_longer_needed'
+        ? p.note
+          ? `Closed: no longer needed. Checked: ${p.note}`.slice(0, 2000)
+          : 'Closed: no longer needed'
+        : `Cancelled by ${p.by.name}`;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3,
+              cancelled_by_kind=$4, cancelled_by_id=$5, cancelled_by_name=$6, cancel_source=$7, cancel_reason=$8,
+              approval = CASE WHEN approval IS NULL THEN NULL
+                              ELSE approval || jsonb_build_object('resolution', 'cancelled') END
+        WHERE id=$1`,
+      [
+        p.requestId,
+        summary,
+        e.createdAt,
+        p.by.kind,
+        p.by.userId ?? null,
+        p.by.name,
+        p.source,
+        p.reason ?? null,
+      ],
+    );
+  },
+  // The same request, a new attempt. The earlier approval is cleared: a retry never carries a yes.
+  DevOpsRequestRetried: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestRetried'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
+              cancel_source=NULL, cancel_reason=NULL
+        WHERE id=$1`,
+      [p.requestId, p.attempt, e.createdAt],
     );
   },
   DevOpsAccessChanged: async (tx, e) => {

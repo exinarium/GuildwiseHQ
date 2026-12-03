@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   clientChangeTitle,
@@ -5,23 +6,17 @@ import {
   type FinalizeResult,
   guardsInternalRef,
   isSafeGitRef,
+  maskSecrets,
   postAsFor,
+  signOffFor,
 } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import type { BranchRules } from '../forge/types.ts';
+import { maskHomeIn } from '../home-path.ts';
 import { type BranchLedger, ledgerRepoKey } from './branch-ledger.ts';
 import { recordCardConflict } from './conflict-record.ts';
 import { describePushRejection, isProtectedBranchRejection, type PrCreator } from './gh.ts';
-import {
-  advanceLocalBranch,
-  git,
-  gitOk,
-  hasCommit,
-  hasRemote,
-  originAuth,
-  originTip,
-  revParse,
-} from './git.ts';
+import { git, hasCommit, hasRemote, originAuth, originTip, revParse } from './git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -31,12 +26,34 @@ import {
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName, sweepIntegrationLeftovers } from './integration.ts';
 import { commitsWithInternalRef, describeCommits } from './internal-ref.ts';
-import { type LocalOnlyCommit, localOnlyCommits, localOnlyRefusal } from './local-only.ts';
-import { knowClone, latestTip } from './pushable-tips.ts';
+import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
+import {
+  baseMissingOnOrigin,
+  type LocalOnlyCommit,
+  localOnlyCommits,
+  localOnlyRefusal,
+} from './local-only.ts';
+import {
+  bringBack,
+  casLocalRef,
+  commitMerge,
+  fetchOrigin,
+  ingest,
+  isAncestorIn,
+  type MergeRepo,
+  MergeRepoError,
+  mergeTrees,
+  originTipInOrWhy,
+  type PushCredentials,
+  pushFrom,
+  withMergeRepo,
+} from './merge-repo.ts';
+import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { baseTarget, RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { sealBranch } from './sign-off.ts';
 import { ensureWorktree } from './worktrees.ts';
 
 export interface CompletionInput {
@@ -57,6 +74,8 @@ export interface CompletionInput {
     url: string,
     forge?: FinalizeExecutePayload['forge'],
   ) => Promise<{ args: string[]; env: Record<string, string> }>;
+  /** Drops the app token the host refused for a push to `url`, so the next `auth` mints a new one (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /**
    * Branch protection of the working branch, read through the repository's forge adapter (GitHub, GitLab, Azure
    * DevOps, Bitbucket). Null: unknown (not connected, no permission, plain git); the merge is then tried and a
@@ -230,7 +249,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
       p.commitAs,
       boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
       p.postAs ? input.auth : undefined,
-      { why: 'finalize', dropLocalOnly: false },
+      { why: 'finalize', dropLocalOnly: false, signOff: signOffFor(p.postAs, p.remoteUrlNormalized) },
     );
   } catch (err) {
     if (err instanceof RebaseConflictError)
@@ -240,6 +259,28 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
     if (err instanceof NoCommitIdentityError) return fail(action, err.message);
     if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
     return fail(action, `rebase failed: ${errMsg(err)}`);
+  }
+
+  // "Sign off commits (DCO)", the safety net: a commit that reached the card branch unsigned (outside a shift, or by an
+  // older runner) is signed before anything lands or is pushed, with the identity of this landing; normally nothing to do
+  if (signOffFor(p.postAs, p.remoteUrlNormalized)) {
+    try {
+      const ref = `refs/heads/${p.branchName}`;
+      const before = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+      const trusted = (await latestTip(wt, ref))?.sha === before;
+      const id = await requireCommitIdentity(
+        input.repoPath,
+        p.commitAs,
+        boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
+      );
+      const sealed = await sealBranch(wt, { branch: p.branchName, base: p.baseBranch, id });
+      if (sealed.rewritten > 0 && trusted)
+        await recordTip(wt, ref, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim(), 'rebased');
+    } catch (err) {
+      if (err instanceof NoCommitIdentityError) return fail(action, err.message);
+      if (err instanceof AppIdentityError) return fail(action, appIdentityWire(err));
+      return fail(action, `could not sign off the commits: ${errMsg(err)}`);
+    }
   }
 
   const sha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
@@ -381,42 +422,78 @@ async function recordPush(input: CompletionInput, target: { name: string; free: 
   }
 }
 
+/** Where a push gets its credential: asked for inside the repo lock, right before the push, and renewed once if refused. */
+const pushCreds = (input: CompletionInput): PushCredentials => ({
+  ...(input.auth ? { auth: (u: string) => input.auth!(u, input.payload.forge) } : {}),
+  ...(input.renew ? { renew: input.renew } : {}),
+  plan: input.payload.postAs ?? null,
+});
+
 /**
  * `git push origin <sha>:refs/heads/<remote>` (never -u: it writes .git/config, which the sandbox locks) with the host's
  * credentials when the runner has any. gate-fixes-2 Rule D: by the sha the runner checked, never the branch name.
  */
 async function pushBranch(input: CompletionInput, wt: string, sha: string, remoteName?: string) {
   const { payload: p } = input;
-  const url = (await git(wt, ['remote', 'get-url', 'origin'])).stdout.trim();
-  const a = input.auth && url ? await input.auth(url, p.forge) : { args: [], env: {} };
-  return git(wt, [...a.args, 'push', 'origin', '--', `${sha}:refs/heads/${remoteName ?? p.branchName}`], {
-    env: a.env,
+  // D1: pushed from the runner's private merge repository; the sha comes in through upload-pack and must be the recorded one
+  return withMergeRepo(input.repoPath, async (mr) => {
+    const rec = (await latestTip(wt, `refs/heads/${p.branchName}`))?.sha ?? null;
+    const got = await ingest(mr, sha, { recorded: rec, what: 'the card branch' });
+    if (!got.ok) return { stdout: '', stderr: got.reason, exitCode: 1 };
+    return pushFrom(mr, sha, `refs/heads/${remoteName ?? p.branchName}`, pushCreds(input));
   });
 }
 
 /**
- * gate-fixes-2 Rule B: the base to merge into, as a sha: origin's tip from ls-remote (fetched first, and here), or the
- * local base branch without a remote. Null when it cannot be read.
+ * gate-fixes-2 Rule B: the base to merge into, as a sha in the private merge repository: origin's tip from ls-remote
+ * (fetched first, and here), or the local base branch without a remote (ingested through upload-pack). Null when it
+ * cannot be read.
  */
-async function baseSha(input: CompletionInput, base: string): Promise<string | null> {
+async function baseSha(
+  input: CompletionInput,
+  mr: MergeRepo,
+  base: string,
+): Promise<{ sha: string } | { why: string }> {
   const repo = input.repoPath;
-  if (!(await hasRemote(repo))) return revParse(repo, `refs/heads/${base}`);
+  if (!(await hasRemote(repo))) {
+    const local = await revParse(repo, `refs/heads/${base}`);
+    return local && (await ingest(mr, local, { what: `the local ${base} branch` })).ok
+      ? { sha: local }
+      : { why: `base branch ${base} not found` };
+  }
   await fetchBase(input, repo, base);
   const url = (await git(repo, ['remote', 'get-url', 'origin'])).stdout.trim();
   const a = input.auth && url ? await input.auth(url, input.payload.forge) : undefined;
-  const sha = await originTip(repo, base, a).catch(() => null);
-  return sha && (await hasCommit(repo, sha)) ? sha : null;
+  // the clone gets a local base branch when it only has origin's (never moves an existing one); an error here is not
+  // fatal, the merge repository does its own lookup below
+  const lb = await ensureLocalBranch(
+    repo,
+    base,
+    input.auth ? { auth: (u) => input.auth!(u, input.payload.forge) } : {},
+  );
+  if (lb.status === 'missing') return { why: lb.message };
+  const f = await fetchOrigin(mr, [base], a);
+  const t = await originTipInOrWhy(mr, base, a, f);
+  if ('sha' in t) return t;
+  if ('error' in t) return { why: maskHomeIn(maskSecrets(t.error), homedir()) };
+  return { why: lb.status === 'exists' ? baseMissingOnOrigin(base) : branchNowhereMessage(base) };
 }
 
 /**
  * The tip of `origin/<base>` (or `<base>` without a remote) when the card branch's head is already part of it, else null.
- * Fetches the base first; a failed fetch just means the local view is used.
+ * Fetches the base first; a failed fetch just means the local view is used. Decided in the private merge repository.
  */
 async function alreadyLanded(input: CompletionInput, wt: string): Promise<string | null> {
-  const tip = await baseSha(input, input.payload.baseBranch);
   const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-  if (!tip || !head) return null;
-  return (await git(input.repoPath, ['merge-base', '--is-ancestor', head, tip])).exitCode === 0 ? tip : null;
+  if (!head) return null;
+  return withMergeRepo(input.repoPath, async (mr) => {
+    const baseTip = await baseSha(input, mr, input.payload.baseBranch);
+    if (!('sha' in baseTip)) return null;
+    const tip = baseTip.sha;
+    const rec = (await latestTip(wt, `refs/heads/${input.payload.branchName}`))?.sha ?? null;
+    if (!(await ingest(mr, head, { recorded: rec, what: 'the card branch' })).ok) return null;
+    return (await isAncestorIn(mr, head, tip)) ? tip : null;
+  });
 }
 
 async function merge(input: CompletionInput, wt: string, sha: string): Promise<FinalizeResult> {
@@ -433,73 +510,107 @@ async function mergeLocked(input: CompletionInput, wt: string, sha: string): Pro
     const rules = await input.rules(repoPath, base, p.forge).catch(() => null);
     if (rules && !rules.directPushAllowed) return viaChange(input, wt, base, sha);
   }
-  // gate-fixes-2 Rule B: the base as a sha read from origin; the card side is the checked sha (Rule D)
-  const startPoint = await baseSha(input, base);
-  if (!startPoint) return fail('merge', `base branch ${base} not found`);
+  // D1: the merge is made and pushed in the runner's private repository; leftovers of an older runner's integration
+  // worktree are still removed
+  await sweepIntegrationLeftovers({
+    repoPath,
+    dir: join(input.integrationDir, p.ref),
+    root: input.integrationDir,
+    tempBranch: integrationBranchName(p.ref.toLowerCase()),
+  });
+  return withMergeRepo(repoPath, async (mr): Promise<FinalizeResult> => {
+    // gate-fixes-2 Rule B: the base as a sha read from origin; the card side is the checked sha (Rule D)
+    const baseRes = await baseSha(input, mr, base);
+    if (!('sha' in baseRes)) return fail('merge', baseRes.why);
+    const startPoint = baseRes.sha;
+    // the card tip comes in through upload-pack and must be the one this runner recorded
+    const rec = (await latestTip(wt, `refs/heads/${p.branchName}`))?.sha ?? null;
+    const got = await ingest(mr, sha, { recorded: rec, what: 'the card branch' });
+    if (!got.ok) return fail('merge', got.reason);
 
-  // Already merged (a redelivered command): report the existing result.
-  const merged = await git(repoPath, ['merge-base', '--is-ancestor', sha, startPoint]);
-  if (merged.exitCode === 0) return { ok: true, action: 'merge', mergeCommit: startPoint };
+    // Already merged (a redelivered command): report the existing result.
+    if (await isAncestorIn(mr, sha, startPoint))
+      return { ok: true, action: 'merge', mergeCommit: startPoint };
 
-  const env = commitEnv(
-    await requireCommitIdentity(
-      repoPath,
-      p.commitAs,
-      boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
-    ),
-  );
-  const integration = join(input.integrationDir, p.ref);
-  const tempBranch = integrationBranchName(p.ref.toLowerCase());
-  const result = await withIntegrationWorktree(
-    { repoPath, dir: integration, root: input.integrationDir, tempBranch, startPoint },
-    async (): Promise<FinalizeResult> => {
-      const m = await git(integration, ['merge', '--no-ff', '-m', mergeMessage(p), sha], { env });
-      if (m.exitCode !== 0) {
-        const files = (await git(integration, ['diff', '--name-only', '--diff-filter=U'])).stdout
-          .split('\n')
-          .filter(Boolean);
-        await git(integration, ['merge', '--abort']);
-        // No conflicted file: git failed for another reason (a lock, a missing ref, the identity...). That is not a
-        // conflict for the builder to fix: report git's own words so the owner sees what happened.
-        // T7: the runner saw this conflict itself (the card branch at its head)
-        if (files.length > 0)
-          await recordCardConflict(wt, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim());
-        if (files.length === 0)
-          return fail(
-            'merge',
-            `git merge ${p.branchName} failed: ${(m.stderr || m.stdout).trim() || `exit ${m.exitCode}`}`,
-          );
-        return {
-          ok: false,
-          action: 'merge',
-          conflict: true,
-          conflictedFiles: files,
-          error: `merge conflict in ${files.join(', ')}`,
-        };
+    const env = commitEnv(
+      await requireCommitIdentity(
+        repoPath,
+        p.commitAs,
+        boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
+      ),
+    );
+    const expectedOld = await revParse(repoPath, `refs/heads/${base}`);
+    const merged = await mergeTrees(mr, startPoint, sha);
+    if (merged.kind === 'conflict' && merged.files.length > 0) {
+      // T7: the runner saw this conflict itself (the card branch at its head)
+      await recordCardConflict(wt, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim());
+      return {
+        ok: false,
+        action: 'merge',
+        conflict: true,
+        conflictedFiles: merged.files,
+        error: `merge conflict in ${merged.files.join(', ')}`,
+      };
+    }
+    // No conflicted file: git failed for another reason. That is not a conflict for the builder to fix: report git's
+    // own words so the owner sees what happened.
+    if (merged.kind !== 'clean')
+      return fail(
+        'merge',
+        `git merge ${p.branchName} failed: ${(merged.kind === 'error' ? merged.message : '') || 'merge failed'}`,
+      );
+    let mergeCommit: string;
+    try {
+      mergeCommit = await commitMerge(mr, {
+        tree: merged.tree,
+        parents: [startPoint, sha],
+        message: mergeMessage(p),
+        signOff: signOffFor(p.postAs, p.remoteUrlNormalized),
+        env,
+      });
+    } catch (err) {
+      if (err instanceof MergeRepoError) return fail('merge', err.message);
+      throw err;
+    }
+    if (remote) {
+      const push = await pushFrom(mr, mergeCommit, `refs/heads/${base}`, pushCreds(input));
+      if (push.exitCode !== 0) {
+        const why = (push.stderr || push.stdout).trim();
+        // The host refused (branch policy we could not read beforehand): fall back to a change.
+        if (isProtectedBranchRejection(why)) return viaChange(input, wt, base, sha, why);
+        return fail('merge', pushFailure(p, `pushing ${base} failed`, why));
       }
-      const mergeCommit = await gitOk(integration, ['rev-parse', 'HEAD']);
-      if (remote) {
-        const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
-        const a = input.auth && url ? await input.auth(url, p.forge) : { args: [], env: {} };
-        const push = await git(
-          integration,
-          [...a.args, 'push', 'origin', `${mergeCommit}:refs/heads/${base}`],
-          {
-            env: a.env,
-          },
-        );
-        if (push.exitCode !== 0) {
-          const why = (push.stderr || push.stdout).trim();
-          // The host refused (branch policy we could not read beforehand): fall back to a change.
-          if (isProtectedBranchRejection(why)) return viaChange(input, wt, base, sha, why);
-          return fail('merge', pushFailure(p, `pushing ${base} failed`, why));
-        }
-      }
-      await advanceLocalBranch(repoPath, base, mergeCommit);
-      return { ok: true, action: 'merge', mergeCommit };
-    },
-  );
-  return result.ok ? result.value : fail('merge', result.error);
+    }
+    // the clone's `origin/<base>` follows what was pushed (a push from the clone used to move it)
+    if (remote) await fetchBase(input, repoPath, base);
+    // Back into the shared clone: the objects, then the local base branch by compare-and-swap. A refused move is not
+    // pushed again (it landed on origin already); the local branch is left as it is, like a non-fast-forward one.
+    // the old fast-forward skipped silently; the move is still never retried, but the owner is told it did not happen
+    const back = await bringBack(mr, mergeCommit);
+    let skipped: string | null = null;
+    if (back.exitCode !== 0)
+      skipped = `could not be brought into the local clone: ${(back.stderr || back.stdout).trim()}`;
+    else if (expectedOld) {
+      const moved = await casLocalRef(
+        mr,
+        base,
+        mergeCommit,
+        expectedOld,
+        `merge ${p.branchName} into ${base}`,
+      );
+      if (!moved.ok) skipped = moved.reason;
+    }
+    return {
+      ok: true,
+      action: 'merge',
+      mergeCommit,
+      ...(skipped
+        ? {
+            notice: `landed ${mergeCommit.slice(0, 10)} on ${base}, but the local ${base} branch was left as it is: ${skipped}`,
+          }
+        : {}),
+    };
+  });
 }
 
 /**

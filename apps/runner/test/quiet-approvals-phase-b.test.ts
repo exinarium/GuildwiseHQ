@@ -18,7 +18,7 @@ afterAll(() => {
 });
 
 const policyOf = (over: Partial<Policy> = {}): Policy =>
-  PolicySchema.parse({ ...DEFAULT_POLICY, setupDone: true, allowDocker: true, ...over });
+  PolicySchema.parse({ ...DEFAULT_POLICY, setupDone: true, ...over });
 const access = (over = {}) => ({
   allowInstall: false,
   allowDocker: true,
@@ -39,7 +39,7 @@ describe('the local ceiling (D6/D9, D10 defaults)', () => {
       narrowAccess(policyOf({ ceiling: { docker: false, mountRoots: [], containerEgress: false } }), access())
         .allowDocker,
     ).toBe(false);
-    expect(narrowAccess(policyOf(), access()).allowDocker).toBe(true);
+    expect(narrowAccess(policyOf(), access(), undefined, 'proxy').allowDocker).toBe(true);
     // no roots (the default): no folder from a Desk click passes, whatever the server sent
     expect(narrowAccess(policyOf(), access({ allowedPaths: ['/srv/app'] }), ok).allowedPaths).toEqual([]);
     const withRoot = policyOf({ ceiling: { docker: true, mountRoots: ['/srv'], containerEgress: false } });

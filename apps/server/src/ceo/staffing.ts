@@ -1,3 +1,4 @@
+import { ceoLimitText } from '@aom/shared';
 import { one, rows } from '../db/sql.ts';
 import type { ActionEnv } from './types.ts';
 
@@ -31,7 +32,7 @@ export async function budgetBlock(
     );
     const add = kind === 'hire' ? org / Math.max(1, Number(nAgents?.n ?? 1)) : agentMonthMicros * 0.5;
     if (org + add > env.ceo.policy.limits.budgetHeadroom * st.budget)
-      return `the organization budget: the forecast ${money(org + add)} for the month would pass ${Math.round(env.ceo.policy.limits.budgetHeadroom * 100)}% of ${money(st.budget)}`;
+      return `the organization budget: the forecast ${money(org + add)} for the month would pass ${Math.round(env.ceo.policy.limits.budgetHeadroom * 100)}% of ${money(st.budget)}; ${ceoLimitText('budgetHeadroom', env.ceo.policy.limits.budgetHeadroom)}`;
   }
   const projects = await rows(
     env.ctx.pool,
@@ -56,7 +57,7 @@ export async function budgetBlock(
     const added = kind === 'hire' ? forecast / n : agentMonthMicros * 0.5;
     const budget = Number(p.budget_micros);
     if (forecast + added > limit * budget)
-      return `${p.key}: the forecast ${money(forecast + added)} for the month would pass ${Math.round(limit * 100)}% of the ${money(budget)} budget`;
+      return `${p.key}: the forecast ${money(forecast + added)} for the month would pass ${Math.round(limit * 100)}% of the ${money(budget)} budget; ${ceoLimitText('budgetHeadroom', limit)}`;
   }
   return undefined;
 }

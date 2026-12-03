@@ -49,6 +49,11 @@ export const TrustedPasskeySchema = z.object({
   trustedAt: z.iso.datetime().optional(),
   /** Highest authenticator sign count seen; a lower one is refused (cloned authenticator). */
   signCount: z.number().int().nonnegative().default(0),
+  /**
+   * The workstation (pairing) the passkey was offered for; it approves only there. Absent (trusted under 1.10.x): any
+   * workstation of its pinned origin, until trusted again.
+   */
+  workstationId: z.string().min(1).max(100).optional(),
 });
 export type TrustedPasskey = z.infer<typeof TrustedPasskeySchema>;
 
@@ -187,8 +192,6 @@ export const PolicySchema = z
      * "Install packages and tools" switch to it. Absent: never chosen here (the website's switch stays as it is).
      */
     devopsInstall: z.boolean().optional(),
-    /** Containers for shifts (local only; privileged containers and host mounts are refused anyway) (R18-L). */
-    allowDocker: z.boolean().default(false),
     /** CEO owner turns with full power start only from this machine (R18-S). */
     ceo: z.object({ fullPower: z.boolean().default(false) }).default({ fullPower: false }),
     /** Typed local confirmation that a root-equivalent runner may start (with the warning) [R21]. */
@@ -216,6 +219,19 @@ export const PolicySchema = z
      * `devopsInstall`, which mirrors the website's "Install packages and tools" switch.
      */
     toolInstall: z.boolean().optional(),
+    /**
+     * A12: the trust profile chosen on this computer (Approvals on this computer). `standard`: the routine DevOps actions
+     * listed in `policy/trust-profile.ts` run without a local yes; `strict`: everything asks, as in 1.10.x. Absent:
+     * strict. Never taken from the server.
+     */
+    trustProfile: z.enum(['strict', 'standard']).optional(),
+    /**
+     * A12.4: repositories (normalized remote, the `installScripts` key) whose dependency installs run without a local yes
+     * while `trustProfile` is `standard`. Written only by `guildwise-runner setup` after the typed Standard acceptance,
+     * for exactly the repositories it listed. Repositories added later are not in it and still ask. Removed when the
+     * profile narrows to strict. Absent: none. Never taken from the server.
+     */
+    dependencyInstallRepos: z.record(z.string().min(1).max(500), z.literal(true)).optional(),
     /**
      * quiet-approvals [B4]: the daily repository tidy-up runs as a fixed routine (`run`: no AI session, only branches
      * this computer pushed) or waits for a local yes (`ask`). Absent: ask.
@@ -258,6 +274,15 @@ export const PolicySchema = z
       });
     if (p.docker === 'shared' && !p.dockerHost)
       ctx.addIssue({ code: 'custom', path: ['dockerHost'], message: 'docker "shared" needs dockerHost' });
+    if (
+      p.dependencyInstallRepos &&
+      Object.keys(p.dependencyInstallRepos).length > DEPENDENCY_INSTALL_REPOS_MAX
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dependencyInstallRepos'],
+        message: `at most ${DEPENDENCY_INSTALL_REPOS_MAX} repositories`,
+      });
     const ids = new Set<string>();
     for (const k of p.signingKeys) {
       if (ids.has(k.keyId))
@@ -270,6 +295,9 @@ export const PolicySchema = z
     }
   });
 export type Policy = z.infer<typeof PolicySchema>;
+
+/** A12.4: the most repositories `dependencyInstallRepos` may hold. */
+export const DEPENDENCY_INSTALL_REPOS_MAX = 500;
 
 /** The policy of a machine that never ran `setup`: every grant off, deploys ask, nothing trusted. */
 export const DEFAULT_POLICY: Policy = PolicySchema.parse({});

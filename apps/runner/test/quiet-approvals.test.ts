@@ -418,6 +418,12 @@ describe('R1-R3: the local routing of a DevOps shift', () => {
       if (r.route === 'refuse') {
         expect(r.reason).toMatch(/DevOps cannot work on this computer yet: bubblewrap 0\.6\.1/);
         expect(r.reason).toMatch(/guildwise-runner setup/);
+        // A20: the structured cause the server parks on
+        expect(r.blocked).toMatchObject({
+          cause: 'box',
+          missing: 'bubblewrap 0.6.1 is too old for the DevOps safety box',
+        });
+        expect(r.blocked?.command).toMatch(/ setup$/);
       }
     }
   });
@@ -961,7 +967,9 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(same.shiftId).toBe(lost.shiftId);
     // the two lists together are exactly IDENTITY
     const key = (ps: readonly (readonly string[])[]) => ps.map((p) => p.join('.')).sort();
-    expect(key([...REBIND_FROM_NEXT, ...REBIND_FROM_APPROVED])).toEqual(key(IDENTITY));
+    // GWP-34: `devops.recheck` is taken from the next message but is bookkeeping, not an identity id
+    const nextIds = REBIND_FROM_NEXT.filter((p) => p.join('.') !== 'devops.recheck');
+    expect(key([...nextIds, ...REBIND_FROM_APPROVED])).toEqual(key(IDENTITY));
     expect(key(REBIND_FROM_APPROVED)).toEqual(['brief.card.id', 'brief.project.id', 'devops.threadId']);
     // N1 on the new message
     const other = uuidv7();

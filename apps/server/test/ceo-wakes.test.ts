@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { streamId } from '@aom/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { act, appoint, graduate, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -322,6 +322,10 @@ describe('routing: the CEO holds the non-urgent items', () => {
 });
 
 describe('the daily review', () => {
+  // the org existed before the report day; the dates below are fixed
+  beforeEach(async () => {
+    await q(`UPDATE users SET created_at='2026-01-01T00:00:00Z' WHERE id=$1`, [w.owner.id]);
+  });
   const setNow = async (iso: string) => {
     w.t.clock.setOffset(new Date(iso).getTime() - Date.now());
     w.owner.cookie = await w.t.login(w.owner.email);

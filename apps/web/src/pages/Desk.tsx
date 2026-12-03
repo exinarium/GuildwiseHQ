@@ -37,10 +37,12 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
+import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { EscalationTrail } from '../components/EscalationTrail.tsx';
 import { AgentAvatar, UserAvatar } from '../components/Face.tsx';
 import { isJourneyDeskSubkind, JourneyDeskItem } from '../components/JourneyDeskItem.tsx';
@@ -52,7 +54,7 @@ import { OutboundApproval } from '../components/OutboundApproval.tsx';
 import { PhaseDeskItem } from '../components/PhaseDeskItem.tsx';
 import { QaDeskItem } from '../components/QaDeskItem.tsx';
 import { ShipReleaseItem } from '../components/ShipReleaseItem.tsx';
-import { ReminderBadges, SnoozeSelect } from '../components/SnoozeReminder.tsx';
+import { ReminderBadges, SnoozeSelect, UnsnoozeButton } from '../components/SnoozeReminder.tsx';
 import { cx } from '../components/ui/cx.ts';
 import {
   Badge,
@@ -73,6 +75,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
+import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
   answerText,
@@ -90,15 +93,29 @@ import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 
-type FilterKey = 'all' | 'blocking' | 'questions' | 'approvals' | 'notices' | 'ceo' | 'ceoDecisions';
+type FilterKey =
+  | 'all'
+  | 'blocking'
+  | 'questions'
+  | 'approvals'
+  | 'notices'
+  | 'ceo'
+  | 'ceoDecisions'
+  | 'snoozed';
 const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => boolean }> = [
   { key: 'all', label: 'All', test: () => true },
   { key: 'blocking', label: 'Blocking', test: (i) => i.blocking },
   { key: 'questions', label: 'Questions', test: (i) => i.kind === 'question' || i.kind === 'escalation' },
-  { key: 'approvals', label: 'Approvals', test: (i) => i.kind === 'approval' },
+  {
+    key: 'approvals',
+    label: 'Approvals',
+    test: (i) => i.kind === 'approval' || i.subkind === DESK_SUBKIND.workstationHold,
+  },
   { key: 'notices', label: 'Notices', test: (i) => i.kind === 'alert' || i.kind === 'rating' },
   { key: 'ceo', label: 'Handled by CEO', test: (i) => !!i.ceo?.actionId },
   { key: 'ceoDecisions', label: 'CEO decisions', test: isCeoDecision },
+  // The items you snoozed are not in the list at all: this chip opens their own view.
+  { key: 'snoozed', label: 'Snoozed', test: () => false },
 ];
 
 const GROUPS: Array<{ id: string; label: string; test: (i: DeskItemDto) => boolean }> = [
@@ -154,13 +171,15 @@ export function Desk() {
     [open.data],
   );
   const onlyDecisions = filterKey === 'ceoDecisions';
+  const onlySnoozed = filterKey === 'snoozed';
+  const snoozedView = useDesk({ status: 'open', snoozed: true, enabled: onlySnoozed });
   const shown = useMemo(() => {
-    if (onlyDecisions) return [];
+    if (onlyDecisions || onlySnoozed) return [];
     const f = items.filter(filter.test);
     if (sort === 'oldest') return [...f].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     if (sort === 'newest') return [...f].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return f;
-  }, [items, filter, sort, onlyDecisions]);
+  }, [items, filter, sort, onlyDecisions, onlySnoozed]);
 
   // `#desk-item-<id>` links (from a blocked card) scroll to the item once it is rendered, and flash it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the hash changes
@@ -179,7 +198,7 @@ export function Desk() {
   // the closed items under "Answered and closed": all of them, or only the CEO's for the two CEO filters
   const closedShownFor = (f: (typeof FILTERS)[number]) =>
     (closed.data?.items ?? []).filter(f.key === 'ceo' || f.key === 'ceoDecisions' ? f.test : () => true);
-  const closedShown = closedShownFor(filter);
+  const closedShown = onlySnoozed ? [] : closedShownFor(filter);
 
   if (open.isPending)
     return (
@@ -193,8 +212,11 @@ export function Desk() {
   // closes what it handles, an acknowledged decision is closed), so their counts take those in too.
   const closedCount = (f: (typeof FILTERS)[number]) =>
     f.key === 'ceo' || f.key === 'ceoDecisions' ? closedShownFor(f).length : 0;
+  const snoozedCount = counts.snoozed ?? 0;
   const count = (f: (typeof FILTERS)[number]) =>
-    (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
+    f.key === 'snoozed'
+      ? snoozedCount
+      : (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
   // group the (already ordered) items; the h2 order inside `desk-list` stays the API order
   const grouped =
     sort === 'priority'
@@ -240,7 +262,7 @@ export function Desk() {
         <LedgerForm onDone={() => setShowLedger(false)} />
       </Dialog>
 
-      {items.length + decisions.length > 0 && (
+      {(items.length + decisions.length > 0 || snoozedCount > 0 || onlySnoozed) && (
         <div className="sticky top-[calc(3.5rem+var(--safe-top))] max-md:top-0 z-10 -mx-4 mb-4 flex items-center gap-2 border-b border-line bg-canvas/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div
             className="scroll-fade-x flex flex-1 gap-2 overflow-x-auto"
@@ -249,7 +271,7 @@ export function Desk() {
           >
             {FILTERS.filter(
               (f) =>
-                (f.key !== 'ceo' && f.key !== 'ceoDecisions') ||
+                (f.key !== 'ceo' && f.key !== 'ceoDecisions' && f.key !== 'snoozed') ||
                 filterKey === f.key ||
                 count(f) > 0 ||
                 (closed.data?.items ?? []).some(f.test),
@@ -284,7 +306,7 @@ export function Desk() {
         </div>
       )}
 
-      {items.length === 0 && decisions.length === 0 && (
+      {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
         <EmptyState
           data-testid="desk-empty"
           icon={CheckCheck}
@@ -294,7 +316,7 @@ export function Desk() {
           action={<ButtonLink to="/">Go to the board</ButtonLink>}
         />
       )}
-      {items.length > 0 && shown.length === 0 && !onlyDecisions && (
+      {items.length > 0 && shown.length === 0 && !onlyDecisions && !onlySnoozed && (
         <EmptyState
           icon={CheckCheck}
           tone="neutral"
@@ -323,6 +345,8 @@ export function Desk() {
           </section>
         ))}
       </div>
+
+      {onlySnoozed && <SnoozedList list={snoozedView} />}
 
       {(filterKey === 'all' || onlyDecisions) && (
         <div className={cx(grouped.length > 0 && 'mt-6')}>
@@ -395,6 +419,49 @@ export function Desk() {
         </BottomSheet>
       )}
     </div>
+  );
+}
+
+/** The items you snoozed, soonest back first, each with the time it comes back and Unsnooze. */
+function SnoozedList({ list }: { list: ReturnType<typeof useDesk> }) {
+  if (list.isPending) return <p className="text-sm text-muted">Loading snoozed items...</p>;
+  if (list.error) return <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
+  const items = list.data?.items ?? [];
+  if (items.length === 0)
+    return (
+      <EmptyState
+        data-testid="desk-snoozed-empty"
+        icon={CheckCheck}
+        tone="neutral"
+        title="Nothing is snoozed"
+        description="Items you snooze leave your desk until the time you chose, and wait here."
+      />
+    );
+  return (
+    <ul data-testid="desk-snoozed" aria-label="Snoozed items" className="flex flex-col gap-2">
+      {items.map((i) => {
+        const Icon = KIND_ICON[i.kind] ?? CircleHelp;
+        return (
+          <li key={i.id} data-testid={`desk-snoozed-${i.id}`}>
+            <Panel padding="compact">
+              <div className="flex items-center gap-3">
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-medium text-fg">{i.title}</p>
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-subtle">
+                    {i.card?.ref && <span>{i.card.ref}</span>}
+                    {i.followUp?.snoozedUntil && (
+                      <span data-testid="snoozed-until">Back {formatDateTime(i.followUp.snoozedUntil)}</span>
+                    )}
+                  </p>
+                </div>
+                <UnsnoozeButton item={i} />
+              </div>
+            </Panel>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -496,7 +563,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         <span className="tnum ml-auto text-xs text-subtle" title={formatDateTime(item.createdAt)}>
           asked {ageLabel(item.createdAt, now)} ago
         </span>
-        {item.subkind !== SIZE_EXCEPTION_SUBKIND && <SnoozeSelect item={item} />}
+        <SnoozeSelect item={item} />
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -570,8 +637,14 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.kind === 'approval' &&
         item.subkind === 'devops' &&
         typeof item.data?.devopsSwitch === 'string' && (
-          <DevopsSwitchBlock data={item.data as Record<string, unknown>} />
+          <DevopsSwitchBlock
+            data={item.data as Record<string, unknown>}
+            repeatCount={item.repeatCount ?? 1}
+          />
         )}
+      {item.subkind === DESK_SUBKIND.devopsParked && item.data && (
+        <DevopsParkedBlock data={item.data as Record<string, unknown>} />
+      )}
       {item.subkind === DESK_SUBKIND.repoEmpty && item.data && (
         <EmptyRepoBlock data={item.data as Record<string, unknown>} />
       )}
@@ -582,6 +655,11 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
             kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
             testId="desk-local-command"
           />
+        </div>
+      )}
+      {typeof item.data?.devopsRequestId === 'string' && (
+        <div className="mt-3" data-testid="desk-devops-actions">
+          <DevOpsRequestActions requestId={item.data.devopsRequestId} source="desk" />
         </div>
       )}
       {item.kind === 'rating' && item.interest && (
@@ -626,6 +704,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           {item.status}
           {item.answer ? `: ${item.answer}` : ''}
         </p>
+      ) : item.subkind === DESK_SUBKIND.workstationHold ? (
+        <WorkstationHoldDeskItem item={item} />
       ) : !item.canAnswer ? (
         <p className="mt-3 text-sm text-subtle" data-testid="read-only">
           Read only:{' '}
@@ -1196,7 +1276,11 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                 resolve.mutate({ id: item.id, body: { resolution: 'acknowledged' } }, done('Acknowledged'))
               }
             >
-              {item.subkind === 'vault_conflict' ? t.reword('Conflict resolved, resume sync') : 'Acknowledge'}
+              {item.subkind === 'vault_conflict'
+                ? t.reword('Conflict resolved, resume sync')
+                : item.subkind === DESK_SUBKIND.devopsParked
+                  ? 'Hide'
+                  : 'Acknowledge'}
             </Button>
           </>
         )}
@@ -1254,7 +1338,14 @@ export function devopsAllowShown(item: Pick<DeskItemDto, 'kind' | 'subkind' | 'd
  * UAT 1.10.0 finding 3: a DevOps request that waits for a switch of the workstation. The text names the switch; this adds
  * the one-click way to the switch and, for Install, the copy-paste command for the computer itself.
  */
-export function DevopsSwitchBlock({ data }: { data: Record<string, unknown> }) {
+export function DevopsSwitchBlock({
+  data,
+  repeatCount = 1,
+}: {
+  data: Record<string, unknown>;
+  /** A12.3: how many requests wait on this one item (the item's counter). */
+  repeatCount?: number;
+}) {
   const label = typeof data.switchLabel === 'string' ? data.switchLabel : 'the switch';
   const name =
     typeof data.workstationName === 'string' && data.workstationName
@@ -1316,6 +1407,12 @@ export function DevopsSwitchBlock({ data }: { data: Record<string, unknown> }) {
             </p>
           )}
         </div>
+      )}
+      {repeatCount > 1 && (
+        <p className="text-xs text-muted" data-testid="desk-devops-switch-more">
+          {repeatCount - 1} more request{repeatCount - 1 === 1 ? '' : 's'} wait for the same switch. Turning
+          it on (or Always allow) lets all of them go on. Allow once applies to the command above only.
+        </p>
       )}
       <Link
         to={

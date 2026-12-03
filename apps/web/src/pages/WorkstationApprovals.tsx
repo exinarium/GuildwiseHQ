@@ -1,22 +1,19 @@
 import type { AddPasskeyRequest, ApprovalItemDto, PasskeyRelayDto, WorkstationPasskeyDto } from '@aom/shared';
-import {
-  type PublicKeyCredentialCreationOptionsJSON,
-  startAuthentication,
-  startRegistration,
-} from '@simplewebauthn/browser';
+import { type PublicKeyCredentialCreationOptionsJSON, startRegistration } from '@simplewebauthn/browser';
 import { KeyRound } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { useParams } from 'react-router';
 import { errorMessage } from '../api/client.ts';
+import { passkeySupport, usePasskeyHeldApproval, webauthnMessage } from '../api/queries/passkey-approval.ts';
 import {
   passkeyRegistrationOptions,
   useAddPasskey,
-  useRelayPasskeyApproval,
   useRemovePasskey,
   useWorkstationApprovals,
   useWorkstationPasskeys,
 } from '../api/queries/passkeys.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from '../components/LocalCommand.tsx';
 import {
   Badge,
@@ -30,15 +27,19 @@ import {
   Panel,
   TextInput,
 } from '../components/ui.tsx';
+import { GroupSteps } from '../components/WorkstationHoldDeskItem.tsx';
+import { requestCode } from '../lib/approval-challenge.ts';
 
 /*
  * Workstation page > Approvals (R22, DESIGN R18-S2). What the runner holds for a local yes, and the passkeys it may trust.
- * A passkey approves only a redeploy at a new commit and a recipe write, and only once the workstation trusts it
- * (`guildwise-runner passkey trust` on the machine). This page comes from the server, so it can never be the authority:
+ * A passkey approves only the routine kinds (PASSKEY_APPROVABLE_KINDS, and for env.ensure and groups only what the runner
+ * marks eligible), only once the workstation trusts it (`guildwise-runner passkey trust` on the machine), and only for
+ * that workstation and that exact request: each row shows the request code the workstation's own page shows. This page comes from the server, so it can never be the authority:
  * the runner checks every assertion itself, and everything else needs `guildwise-runner approve` on the machine.
  */
 
 const KIND_LABELS: Record<string, string> = {
+  group: 'Set up a project (several steps)',
   'deploy.commit_redeploy': 'Redeploy at a new commit',
   'recipe.write': 'Recipe change',
   'test.recipe_egress': 'Internet for test services',
@@ -54,21 +55,6 @@ const KIND_LABELS: Record<string, string> = {
 const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
 const shortId = (id: string) => id.slice(0, 12);
 const when = (iso: string) => new Date(iso).toLocaleString();
-
-/** WebAuthn in this browser, on the one origin passkeys are made for. */
-function passkeySupport(origin: string | undefined): string | null {
-  if (typeof window === 'undefined' || typeof window.PublicKeyCredential === 'undefined')
-    return 'This browser cannot use passkeys.';
-  if (origin && window.location.origin !== origin) return `Passkeys work only on ${origin}.`;
-  return null;
-}
-
-/** A cancelled or timed-out passkey prompt reads as such, not as a failure. */
-function webauthnMessage(e: unknown): string {
-  if (e instanceof Error && (e.name === 'NotAllowedError' || e.name === 'AbortError'))
-    return 'The passkey prompt was cancelled or timed out.';
-  return errorMessage(e);
-}
 
 export function WorkstationApprovals() {
   const { id = '' } = useParams();
@@ -87,9 +73,11 @@ export function WorkstationApprovals() {
         back={{ to: '/workstations', label: 'Workstations' }}
       />
       <Callout className="mb-5" data-testid="approvals-rule">
-        The workstation decides what runs on it. A passkey can approve only two routine things: a redeploy at
-        a new commit and a recipe change, and only after you trust it on the workstation with{' '}
-        <code>guildwise-runner passkey trust</code>. Everything else needs{' '}
+        The workstation decides what runs on it. A passkey can approve only routine things: a redeploy at a
+        new commit, a recipe change, internet for test services, an environment check that only installs
+        checksum-verified tools or script-free dependencies, and a group made only of these. It works only
+        after you trust it on that workstation with <code>guildwise-runner passkey trust</code>, and each
+        approval is bound to that workstation and that exact request. Everything else needs{' '}
         <code>guildwise-runner approve</code> on the workstation itself.
       </Callout>
       <div className="flex flex-col gap-5">
@@ -111,40 +99,7 @@ function HeldPanel({
   rpId: string | undefined;
   support: string | null;
 }) {
-  const relay = useRelayPasskeyApproval(id);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ itemId: string; message: string } | null>(null);
-
-  async function approve(item: ApprovalItemDto) {
-    if (!item.passkey || !rpId) return;
-    setError(null);
-    setBusy(item.id);
-    try {
-      const a = await startAuthentication({
-        optionsJSON: {
-          challenge: item.passkey.challenge,
-          rpId,
-          allowCredentials: item.passkey.credentialIds.map((c) => ({ id: c, type: 'public-key' as const })),
-          userVerification: 'required',
-          timeout: 120_000,
-        },
-      });
-      await relay.mutateAsync({
-        itemId: item.id,
-        body: {
-          credentialId: a.rawId,
-          authenticatorData: a.response.authenticatorData,
-          clientDataJSON: a.response.clientDataJSON,
-          signature: a.response.signature,
-          ...(a.response.userHandle ? { userHandle: a.response.userHandle } : {}),
-        },
-      });
-    } catch (e) {
-      setError({ itemId: item.id, message: webauthnMessage(e) });
-    } finally {
-      setBusy(null);
-    }
-  }
+  const { approve, busy, error } = usePasskeyHeldApproval(id, rpId);
 
   const data = approvals.data;
   return (
@@ -206,6 +161,13 @@ function HeldPanel({
   );
 }
 
+/** The DevOps requests a held item waits for: its own, or those of a grouped hold's members. */
+const heldRequestIds = (item: ApprovalItemDto): string[] => [
+  ...new Set(
+    [item.requestId, ...(item.group?.members ?? []).map((m) => m.requestId)].filter((x): x is string => !!x),
+  ),
+];
+
 const latestRelay = (relays: PasskeyRelayDto[], itemId: string) => relays.find((r) => r.itemId === itemId);
 
 function HeldRow({
@@ -233,6 +195,13 @@ function HeldRow({
       </div>
       {/* the runner's own words, shown as text */}
       <p className="text-sm break-words text-fg">{item.summary}</p>
+      {item.group && <GroupSteps actions={item.group.actions} ranWithout={item.group.ranWithout} />}
+      {requestCode(item.requestHash) && (
+        <p className="text-xs text-muted" data-testid={`request-code-${item.id}`}>
+          Request code <code>{requestCode(item.requestHash)}</code>: the workstation's own Approvals page
+          shows the same code for this request.
+        </p>
+      )}
       {item.passkeyApprovable ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -260,6 +229,9 @@ function HeldRow({
           }
         />
       )}
+      {heldRequestIds(item).map((id) => (
+        <DevOpsRequestActions key={id} requestId={id} source="approvals" />
+      ))}
       {relay && <RelayStatus relay={relay} />}
       {error && (
         <p role="alert" className="text-sm text-danger">

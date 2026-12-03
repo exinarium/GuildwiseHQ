@@ -47,6 +47,7 @@ import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
 import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
+import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
@@ -486,6 +487,41 @@ export function CardDetailView({
         </Callout>
       )}
 
+      {(data.waitingOnWorkstations ?? []).map((w) => (
+        <Callout
+          key={w.workstationId}
+          tone="warning"
+          role="status"
+          data-testid="card-waiting-workstation"
+          className="mb-4"
+        >
+          Waiting for approval on <span className="font-medium">{w.workstationName}</span>
+          {w.online ? '' : ' (offline)'}
+          {w.count > 1 ? `: ${w.count} requests` : ''}.{' '}
+          {w.mine ? (
+            <>
+              <Link
+                to={`/workstations/${w.workstationId}/approvals`}
+                className="font-medium underline"
+                data-testid="card-waiting-approvals-link"
+              >
+                Open approvals page
+              </Link>
+              {w.deskItemId && (
+                <>
+                  {' · '}
+                  <Link to={`/desk#desk-item-${w.deskItemId}`} className="font-medium underline">
+                    Desk item
+                  </Link>
+                </>
+              )}
+            </>
+          ) : (
+            'Its owner decides there.'
+          )}
+        </Callout>
+      ))}
+
       <NeedsSplitPanel needsSplit={data.needsSplit} />
       <SplitLinks splitInto={data.splitInto} splitFrom={data.splitFrom} />
       <SubworkflowWaitLine data={data.subworkflows} />
@@ -590,6 +626,7 @@ export function CardDetailView({
               />
             </Sec>
             <Sec t="shifts">
+              <CardDevOpsRequests cardId={card.id} />
               <SubworkflowsPanel data={data.subworkflows} />
             </Sec>
             <Sec t="thread">

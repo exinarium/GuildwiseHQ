@@ -15,10 +15,11 @@ import {
   releaseCommitSubject,
   releaseSectionOf,
   replaceComponentVersion,
+  signOffFor,
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
-import { appOfPlan, isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { advanceLocalBranch, git, hasRemote, revParse, ruleBTip } from './git.ts';
+import { appOfPlan } from './gh.ts';
+import { git, hasRemote, revParse } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -28,10 +29,25 @@ import {
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName } from './integration.ts';
+import {
+  bringBack,
+  casLocalRef,
+  fetchOrigin,
+  gitIn,
+  ingest,
+  type MergeRepo,
+  originTipIn,
+  pushFastForwardFrom,
+  signingArgs,
+  withMergeRepo,
+  withPrivateWorktree,
+} from './merge-repo.ts';
+import { dropTip, latestTip, recordTip } from './pushable-tips.ts';
 import { componentFactsAt, escapeRe } from './release-facts.ts';
 import { formatNotice, formatReleaseFiles, type ReleaseExec } from './release-format.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff, signOffDecision } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 export interface ReleaseShipInput {
@@ -79,13 +95,15 @@ function fail(
  */
 export async function shipReleaseCommit(input: ReleaseShipInput): Promise<ReleaseShipResult> {
   try {
-    return await withRepoLock(input.repoPath, () => shipLocked(input));
+    return await withRepoLock(input.repoPath, () =>
+      withMergeRepo(input.repoPath, (mr) => shipLocked(input, mr)),
+    );
   } catch (err) {
     return fail('prepare', errMsg(err));
   }
 }
 
-async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
+async function shipLocked(input: ReleaseShipInput, mr: MergeRepo): Promise<ReleaseShipResult> {
   const { payload: p, repoPath } = input;
   const wb = p.workingBranch;
   const version = p.version;
@@ -108,14 +126,16 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
     [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
     authEnv,
   );
+  // D1: origin's branch and tags are fetched into the runner's private repository; everything below reads them there
+  await fetchOrigin(mr, [wb, 'refs/tags/*:refs/tags/*'], a);
   // gate-fixes-2 Rule B: origin's tip from ls-remote, never refs/remotes/origin/<wb>
-  const tip = await ruleBTip(repoPath, wb, a);
+  const tip = await originTipIn(mr, wb, a);
   if (!tip) return fail('prepare', `the working branch '${wb}' does not exist on origin`);
 
   // 2. already released: the version section is on the working branch
-  const shown = await git(repoPath, ['show', `${tip}:CHANGELOG.md`]);
+  const shown = await gitIn(mr, ['show', `${tip}:CHANGELOG.md`]);
   if (shown.exitCode === 0 && hasReleaseSection(shown.stdout, version)) {
-    const bySubject = await git(repoPath, [
+    const bySubject = await gitIn(mr, [
       'log',
       '-1',
       '--format=%H',
@@ -124,7 +144,7 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
     ]);
     const byLine = bySubject.stdout.trim()
       ? bySubject
-      : await git(repoPath, [
+      : await gitIn(mr, [
           'log',
           '-1',
           '--format=%H',
@@ -135,7 +155,7 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
         ]);
     const section = releaseSectionOf(shown.stdout, version);
     // the push went through on an earlier run that was lost before it cleaned up: the kept commit is not needed any more
-    await git(repoPath, ['update-ref', '-d', keptReleaseRef(version)]);
+    await dropKept(mr, repoPath, version);
     return {
       ok: true,
       step: 'push',
@@ -163,16 +183,27 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
 
   // 3. a commit that was made but not pushed (a failed push): push that one
   const kept = keptReleaseRef(version);
-  const keptSha = await revParse(repoPath, kept);
+  let keptSha = await revParse(repoPath, kept);
+  // only a commit this runner made (recorded) is pushed again: the kept ref lives in the shared clone sessions can write
+  if (keptSha && (await latestTip(repoPath, kept))?.sha !== keptSha) {
+    await dropKept(mr, repoPath, version);
+    notices.push(
+      'the kept release commit was not recorded by this runner: the release commit was made again',
+    );
+    keptSha = null;
+  }
   if (keptSha) {
-    const parent = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `${keptSha}^`])).stdout.trim();
+    const got = await ingest(mr, keptSha, { what: 'the kept release commit' });
+    const parent = got.ok
+      ? (await gitIn(mr, ['rev-parse', '--verify', '--quiet', `${keptSha}^`])).stdout.trim()
+      : '';
     if (parent === tip) {
       const signedOff = /^Signed-off-by:/m.test(
-        (await git(repoPath, ['log', '-1', '--format=%B', keptSha])).stdout,
+        (await gitIn(mr, ['log', '-1', '--format=%B', keptSha])).stdout,
       );
-      return pushCommit(input, keptSha, a, { resumed: true, signedOff, components: [], notices });
+      return pushCommit(input, mr, keptSha, a, { resumed: true, signedOff, components: [], notices });
     }
-    await git(repoPath, ['update-ref', '-d', kept]);
+    await dropKept(mr, repoPath, version);
     notices.push(`${wb} moved since the first attempt: the release commit was made again`);
   }
 
@@ -191,20 +222,33 @@ async function shipLocked(input: ReleaseShipInput): Promise<ReleaseShipResult> {
     );
   }
   const dir = join(input.integrationDir, `release-${p.repoId}`);
-  const made = await withIntegrationWorktree(
-    {
-      repoPath,
-      dir,
-      root: input.integrationDir,
-      tempBranch: integrationBranchName(`release-${version}`),
-      startPoint: tip,
-    },
-    (wt) => commitRelease(input, wt, tip, identity, notices),
-  );
+  const sig = await signingArgs(repoPath);
+  const made: { ok: true; value: ReleaseShipResult } | { ok: false; error: string } =
+    await withPrivateWorktree(
+      mr,
+      tip,
+      async (wt) => ({
+        ok: true as const,
+        value: await commitRelease(input, wt, tip, identity, notices, sig),
+      }),
+      { dir, sweep: { root: input.integrationDir, tempBranch: integrationBranchName(`release-${version}`) } },
+    ).catch((err: unknown) => ({
+      ok: false as const,
+      error: errMsg(err).replace(
+        /^could not make a private worktree/,
+        'could not create the integration worktree',
+      ),
+    }));
   if (!made.ok) return fail('prepare', made.error, { notices });
   const r = made.value;
   if (!r.ok || !r.commit) return r;
-  return pushCommit(input, r.commit, a, {
+  // the commit was made in the private repository: keep it in the shared clone too, recorded, so a retry resumes it
+  const back = await bringBack(mr, r.commit);
+  if (back.exitCode === 0) {
+    await git(repoPath, ['update-ref', kept, r.commit]);
+    await recordTip(repoPath, kept, r.commit, 'release');
+  }
+  return pushCommit(input, mr, r.commit, a, {
     resumed: false,
     signedOff: r.signedOff ?? false,
     ...(r.signOffReason ? { signOffReason: r.signOffReason } : {}),
@@ -220,6 +264,7 @@ async function commitRelease(
   tip: string,
   identity: { name: string; email: string },
   notices: string[],
+  sig: { conf: string[]; sign: boolean },
 ): Promise<ReleaseShipResult> {
   const { payload: p } = input;
   const written: string[] = [];
@@ -308,11 +353,19 @@ async function commitRelease(
   if (extra.length > 0)
     return fail('commit', `unexpected changes in the release worktree: ${extra.join(', ')}`);
   if (status.length === 0) return fail('commit', 'the release changes nothing: there is nothing to commit');
-  const sign =
-    p.signOff === undefined ? await detectSignOff(wt) : { required: p.signOff, reason: 'requested' };
+  // one rule (sign-off.ts): the setting wins when on; off keeps the request, else the detection of the repository
+  const sign = await signOffDecision(signOffFor(p.postAs, p.remoteUrlNormalized), async () =>
+    p.signOff === undefined ? detectSignOff(wt) : { required: p.signOff, reason: 'requested' },
+  );
   const commit = await git(
     wt,
-    ['commit', '-m', releaseCommitSubject(p.version), ...(sign.required ? ['--signoff'] : [])],
+    [
+      ...sig.conf,
+      ...(sig.sign ? ['-c', 'commit.gpgsign=true'] : []),
+      'commit',
+      '-m',
+      sign.required ? addSignOff(releaseCommitSubject(p.version), identity) : releaseCommitSubject(p.version),
+    ],
     { env: commitEnv(identity) },
   );
   if (commit.exitCode !== 0)
@@ -336,35 +389,17 @@ async function commitRelease(
   };
 }
 
-/**
- * A fast-forward push of `sha` to `refs/heads/<branch>` of origin: no --force and no leading '+'. Shared by the release
- * commit and Release prep (docs and videos); never a tag.
- */
-export async function pushFastForward(
-  repoPath: string,
-  sha: string,
-  branch: string,
-  a: { args: string[]; env: Record<string, string> },
-  /** The app the repository posts as: a refusal then names the bypass or permission it needs. */
-  app?: { label: string; botName?: string } | null,
-): Promise<{ ok: true } | { ok: false; error: string; report?: string }> {
-  const push = await git(repoPath, [...a.args, 'push', 'origin', `${sha}:refs/heads/${branch}`], {
-    env: a.env,
-  });
-  if (push.exitCode === 0) return { ok: true };
-  const why = (push.stderr || push.stdout).trim();
-  const report = withPushReport('', why, app).trim();
-  return {
-    ok: false,
-    error: isProtectedBranchRejection(why)
-      ? `${branch} is protected and refused the push: ${why}`
-      : `pushing ${branch} failed: ${why}`,
-    ...(report ? { report } : {}),
-  };
+/** Drops the kept release commit of `version` in the private repository, the shared clone and the record. */
+async function dropKept(mr: MergeRepo, repoPath: string, version: string): Promise<void> {
+  const kept = keptReleaseRef(version);
+  await gitIn(mr, ['update-ref', '-d', kept]);
+  await git(repoPath, ['update-ref', '-d', kept]);
+  await dropTip(repoPath, kept);
 }
 
 async function pushCommit(
   input: ReleaseShipInput,
+  mr: MergeRepo,
   sha: string,
   a: { args: string[]; env: Record<string, string> },
   carry: {
@@ -386,8 +421,10 @@ async function pushCommit(
     notices: carry.notices,
     ...(carry.section ? { section: carry.section } : {}),
   };
-  const pushed = await pushFastForward(
-    repoPath,
+  // the local branch follows only by compare-and-swap (best effort)
+  const expectedOld = await revParse(repoPath, `refs/heads/${p.workingBranch}`);
+  const pushed = await pushFastForwardFrom(
+    mr,
     sha,
     p.workingBranch,
     a,
@@ -400,11 +437,12 @@ async function pushCommit(
       error: pushed.report ? `${firstLine(pushed.error)}\n${pushed.report}` : firstLine(pushed.error),
       ...base,
     };
-  await git(repoPath, ['update-ref', '-d', keptReleaseRef(p.version)]);
-  await advanceLocalBranch(repoPath, p.workingBranch, sha);
+  await dropKept(mr, repoPath, p.version);
+  if (expectedOld && (await bringBack(mr, sha)).exitCode === 0)
+    await casLocalRef(mr, p.workingBranch, sha, expectedOld, 'release commit');
   let section = carry.section;
   if (!section) {
-    const text = await git(repoPath, ['show', `${sha}:CHANGELOG.md`]);
+    const text = await gitIn(mr, ['show', `${sha}:CHANGELOG.md`]);
     section = (text.exitCode === 0 ? releaseSectionOf(text.stdout, p.version) : null) ?? undefined;
   }
   return { ok: true, step: 'push', ...base, ...(section ? { section } : {}) };

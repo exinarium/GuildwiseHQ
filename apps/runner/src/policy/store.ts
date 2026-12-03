@@ -58,6 +58,9 @@ export function writeFileAtomic(file: string, text: string, mode: number): void 
  * the file changes. An unreadable or invalid file never grants anything: the default policy (everything off, deploys
  * ask, nothing trusted) applies until it is fixed on the machine.
  */
+const dockerKey = (p: Policy): string =>
+  JSON.stringify([p.docker, p.dockerHost ?? null, p.sharedDocker ?? null]);
+
 export class PolicyStore {
   readonly file: string;
   private cache: { stamp: string; read: PolicyRead } | null = null;
@@ -185,12 +188,17 @@ export class PolicyStore {
    * Changes the policy (CLI only). Refuses to build on an invalid file, so a typo is never silently replaced by the
    * defaults; the result is validated before it is written (mode 600, atomic).
    */
-  update(change: (p: Policy) => Policy | undefined): Policy {
+  update(change: (p: Policy) => Policy | undefined, opts: { dockerChange?: true } = {}): Policy {
     const cur = this.read();
     if (cur.error)
       throw new Error(`${this.file} is not a valid policy (${cur.error}); fix or remove it first`);
     const draft = structuredClone(cur.policy);
     const next = PolicySchema.parse(change(draft) ?? draft);
+    // the workstation's Docker choice is never changed by another change; only an accepted one (setup, record-shared-docker)
+    if (!opts.dockerChange && dockerKey(next) !== dockerKey(cur.policy))
+      throw new Error(
+        'this change would alter the Docker choice (docker, dockerHost, sharedDocker): change Docker with guildwise-runner setup',
+      );
     this.write(next);
     return next;
   }

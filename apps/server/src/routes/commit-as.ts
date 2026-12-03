@@ -1,7 +1,12 @@
-import { IdParamsSchema, SetCommitAsRequestSchema, SetPostAsRequestSchema } from '@aom/shared';
+import {
+  IdParamsSchema,
+  SetCommitAsRequestSchema,
+  SetPostAsRequestSchema,
+  SetSignOffRequestSchema,
+} from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireUser } from '../auth/guards.ts';
-import { getCommitAs, setCommitAs } from '../commands/commit-as.ts';
+import { getCommitAs, setCommitAs, setSignOff } from '../commands/commit-as.ts';
 import { assertCanCheckPostAs, requestPostAsChecks, setPostAsApps } from '../commands/post-as.ts';
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
@@ -22,6 +27,17 @@ export function commitAsRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         await setCommitAs(ctx, s.user, req.params.id, req.body.commitAs);
+        return getCommitAs(ctx, s.user, req.params.id);
+      },
+    );
+
+    // "Sign off commits (DCO)" of the project; answers with the whole Commit as response.
+    app.put(
+      '/api/projects/:id/sign-off',
+      { schema: { params: IdParamsSchema, body: SetSignOffRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setSignOff(ctx, s.user, req.params.id, req.body.signOff);
         return getCommitAs(ctx, s.user, req.params.id);
       },
     );

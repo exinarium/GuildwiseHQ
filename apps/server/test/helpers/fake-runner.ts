@@ -17,6 +17,8 @@ export interface HelloOptions {
   repos?: Array<{ remoteUrl: string; localPath: string; headBranch: string | null }>;
   runtimes?: Array<{ id: string; version: string; available: boolean; capabilities: string[] }>;
   activeShifts?: Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }>;
+  /** DevOps shift starts the runner holds for a local yes (`hello.heldShifts`). */
+  heldShifts?: string[];
   repoCatalog?: Array<{ name: string; localKey: string; remoteUrlNormalized: string | null }>;
   outboxPending?: number;
   maxConcurrentShifts?: number;
@@ -160,6 +162,7 @@ export class FakeRunner {
       ...(o.repoCatalog ? { repoCatalog: o.repoCatalog } : {}),
       vaults: [],
       activeShifts: o.activeShifts ?? [],
+      ...(o.heldShifts ? { heldShifts: o.heldShifts } : {}),
       outboxPending: o.outboxPending ?? 0,
       ...(o.maxConcurrentShifts ? { maxConcurrentShifts: o.maxConcurrentShifts } : {}),
       ...(o.sudoKey ? { sudoKey: o.sudoKey } : {}),

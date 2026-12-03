@@ -1,6 +1,7 @@
-import { applyEdit, type Choices, editableKeys } from './choices.ts';
+import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys } from './choices.ts';
 import type { DockerMode } from './options.ts';
 import type { Prompter } from './prompt.ts';
+import { editTrustProfile } from './trust.ts';
 
 /**
  * Renders the installer's one screen (DESIGN "Installer screen", exact text) and reads the edits. Names from the server
@@ -9,6 +10,8 @@ import type { Prompter } from './prompt.ts';
 
 export const SCREEN_PROMPT = 'Press Enter to accept, or type a number (like 1a) to change it:';
 const WIDTH = 60;
+/** The headless shell download (zip), rounded. */
+const E2E_BROWSER_SIZE = '100 MB';
 
 const DOCKER_LABEL: Record<DockerMode, string> = {
   rootless: 'Its own private Docker',
@@ -29,6 +32,15 @@ export function renderScreen(c: Choices): string[] {
     'The safe choice is already filled in. You can change it later in Approvals on this computer.',
     '',
   ];
+  // A12.4 item 0: the trust profile (changed only by the typed sentence or narrowed to Strict)
+  out.push(
+    row(
+      ' ',
+      '0',
+      'How much DevOps may do without asking',
+      c.trustProfile === 'standard' ? 'Standard' : 'Strict (asks for everything)',
+    ),
+  );
   if (c.orgs.length > 0) {
     out.push(' 1  DevOps helpers that may work outside the safety box here');
     for (const o of c.orgs) {
@@ -69,7 +81,7 @@ export function renderScreen(c: Choices): string[] {
       ' ',
       '8',
       "DevOps may download the tools projects need (checksum-checked, into the runner's own folder)",
-      c.toolInstall ? 'Yes' : 'No',
+      c.trustProfile === 'standard' ? 'included in Standard' : c.toolInstall ? 'Yes' : 'No',
     ),
   );
   out.push(
@@ -81,8 +93,25 @@ export function renderScreen(c: Choices): string[] {
     ),
   );
   out.push(' 10  The most DevOps may get from a click on the website');
-  out.push(row('      ', '10a', 'Docker (only Guildwise’s own containers)', c.ceilingDocker ? 'Yes' : 'No'));
+  out.push(
+    row(
+      '      ',
+      '10a',
+      'Docker (DevOps: only Guildwise’s own containers; run environments: docker/compose steps)',
+      c.ceilingDocker ? 'Yes' : 'No',
+    ),
+  );
   out.push(row('      ', '10b', 'Internet for test containers', c.containerEgress ? 'Yes' : 'No'));
+  // item 11: only where this runner has a checksum-pinned browser build for this platform
+  if (c.e2eBrowserSupported)
+    out.push(
+      row(
+        ' ',
+        E2E_BROWSER_KEY,
+        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, runner's own folder)`,
+        c.e2eBrowserInstalled ? 'Installed' : c.e2eBrowser ? 'Yes' : 'No',
+      ),
+    );
   out.push('');
   return out;
 }
@@ -201,6 +230,23 @@ export async function editItem(
           c.hygiene,
         ),
       );
+    case E2E_BROWSER_KEY:
+      if (!c.e2eBrowserSupported || c.e2eBrowserInstalled) {
+        say(
+          c.e2eBrowserInstalled
+            ? 'The browser for end-to-end tests is already installed.'
+            : `There is no item ${key} on this screen.`,
+        );
+        return c;
+      }
+      return applyEdit(
+        c,
+        E2E_BROWSER_KEY,
+        await p.confirm(
+          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the runner's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
+          c.e2eBrowser,
+        ),
+      );
     default:
       say(`There is no item ${key} on this screen.`);
       return c;
@@ -214,8 +260,12 @@ export async function runScreen(start: Choices, p: Prompter, say: (l: string) =>
     for (const l of renderScreen(c)) say(l);
     const a = (await p.text(SCREEN_PROMPT)).trim().toLowerCase();
     if (a === '') return c;
+    if (a === '0') {
+      c = await editTrustProfile(c, p, say);
+      continue;
+    }
     if (!editableKeys(c).includes(a) && !c.orgs.some((o) => o.key === a)) {
-      say(`There is no item ${a} to change. Type one of: ${editableKeys(c).join(', ')}.`);
+      say(`There is no item ${a} to change. Type one of: 0, ${editableKeys(c).join(', ')}.`);
       continue;
     }
     c = await editItem(c, a, p, say);

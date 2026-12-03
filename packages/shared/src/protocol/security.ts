@@ -39,11 +39,20 @@ export const HeldItemSchema = z.object({
   /** Held commands expire after 24 h. */
   expiresAt: z.iso.datetime(),
   /**
-   * Present only for a passkey-approvable kind with a trusted passkey: the WebAuthn challenge
-   * `base64url(sha256(commandHash || nonce || expiry))`, valid `PASSKEY_CHALLENGE_TTL_SEC`.
+   * What a yes covers (sha256 hex): the item's version over everything shown and run, or the group hash for a group.
+   * Bound into the v2 passkey challenge.
+   */
+  requestHash: Sha256Hex.optional(),
+  /** The full detail of a passkey-eligible single item, so the Desk shows what is approved (never a secret). */
+  detail: z.string().max(8000).optional(),
+  /**
+   * Present only for an item a passkey may approve, with a trusted passkey: the WebAuthn challenge (v2)
+   * `base64url(sha256(approvalChallengePreimage({workstationId, itemId, kind, requestHash, nonce, expiresAt})))`,
+   * valid `PASSKEY_CHALLENGE_TTL_SEC`.
    */
   passkey: z
     .object({
+      v: z.literal(2).optional(),
       challenge: B64Url.max(128),
       nonce: B64Url.max(64),
       expiresAt: z.iso.datetime(),
@@ -58,6 +67,31 @@ export const HeldItemSchema = z.object({
   command: LocalCommandField,
   /** The shift this item belongs to, so the card that waits can show the command. */
   shiftId: z.uuid().optional().catch(undefined),
+  /** The DevOps request of a held DevOps shift start (so the web app can offer Cancel). */
+  requestId: z.uuid().optional().catch(undefined),
+  /**
+   * Present on a grouped approval (`kind: 'group'`): related held items of one setup answered with one yes. `actions`
+   * are the exact steps it runs, in order; `ranWithout` the steps that need no yes. Dropped (not refused) when invalid.
+   */
+  group: z
+    .object({
+      members: z
+        .array(
+          z.object({
+            id: z.string().max(64),
+            kind: z.string().max(60),
+            summary: z.string().max(500),
+            /** The DevOps request of a member that is a held DevOps shift start (so the web app can offer Cancel). */
+            requestId: z.uuid().optional().catch(undefined),
+          }),
+        )
+        .max(50),
+      actions: z.array(z.string().max(300)).max(50),
+      ranWithout: z.array(z.string().max(300)).max(20),
+      shiftIds: z.array(z.uuid()).max(50),
+    })
+    .optional()
+    .catch(undefined),
 });
 export type HeldItem = z.infer<typeof HeldItemSchema>;
 
@@ -180,8 +214,14 @@ export const ApprovalPasskeyPayloadSchema = z.object({
   clientDataJSON: B64Url.max(8192),
   signature: B64Url.max(2048),
   userHandle: B64Url.max(512).optional(),
+  /** The request hash the browser showed; the runner compares it to say "changed after it was shown". */
+  requestHash: Sha256Hex.optional(),
 });
 export type ApprovalPasskeyPayload = z.infer<typeof ApprovalPasskeyPayloadSchema>;
+
+/** Command `approval.deny` (A24): the server relays a refusal of a held item. It can only refuse, never approve. */
+export const ApprovalDenyPayloadSchema = z.object({ itemId: z.string().min(1).max(64) });
+export type ApprovalDenyPayload = z.infer<typeof ApprovalDenyPayloadSchema>;
 
 /** The kinds a passkey may approve, as a schema (the runner's own hard-coded list is the authority). */
 export const PasskeyApprovableKindSchema = z.enum(PASSKEY_APPROVABLE_KINDS);

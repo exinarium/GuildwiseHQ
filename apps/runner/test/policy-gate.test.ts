@@ -207,11 +207,9 @@ describe('other held commands', () => {
     const access = { allowInstall: false, allowDocker: true, allowedPaths: [], sudo: true };
     expect(narrowAccess(set({}), access)).toMatchObject({ sudo: false, allowDocker: false });
     // an old policy.json with devops.sudo still parses, and grants no sudo (removed in 1.10.0)
-    expect(
-      narrowAccess(PolicySchema.parse({ devops: { agents: {}, sudo: true }, allowDocker: true }), access),
-    ).toMatchObject({
+    expect(narrowAccess(PolicySchema.parse({ devops: { agents: {}, sudo: true } }), access)).toMatchObject({
       sudo: false,
-      allowDocker: true,
+      allowDocker: false,
     });
     const payload = (a: object) => ({
       requestId: '0190a000-0000-7000-8000-000000000010',
@@ -267,6 +265,20 @@ describe('DevOps shifts [rv4-2]', () => {
     // a grant for another agent of the org is not a grant for this one
     expect(gateDevopsShift(set({ devops: { agents: { [ORG]: ORG } } }), s).action).toBe('refuse');
   });
+  it('A20: a missing grant is refused with a structured cause and the exact fix command; the text is unchanged', () => {
+    const d = gateDevopsShift(set({}), s);
+    expect(d).toMatchObject({
+      action: 'refuse',
+      reason: expect.stringContaining('DevOps is not granted to this agent on this workstation'),
+    });
+    if (d.action !== 'refuse') throw new Error('unreachable');
+    expect(d.blocked).toMatchObject({ cause: 'grant', missing: 'the DevOps grant for this organisation' });
+    expect(d.blocked?.command).toContain(`devops grant ${ORG} --agent ${AGENT}`);
+    // with the grant present nothing is blocked
+    const ok = gateDevopsShift(set({ devops: { agents: { [ORG]: AGENT } }, devopsRequests: 'auto' }), s);
+    expect(ok).toEqual({ action: 'run' });
+  });
+
   it('a granted agent is held until a local yes (ask, the default); auto runs, also for an old file with sudo', () => {
     const granted = { agents: { [ORG]: AGENT } };
     expect(gateDevopsShift(set({ devops: granted }), s)).toMatchObject({
@@ -409,30 +421,21 @@ describe('gate-fixes-1 F3: narrowAccess per Docker route', () => {
     allowedPaths: [],
     sudo: false,
   });
-  it('proxy (a request shift): the server switch AND ceiling.docker; direct also needs the legacy local key', () => {
+  it('proxy (a request shift): the server switch AND ceiling.docker; direct never gets Docker', () => {
     for (const server of [false, true])
-      for (const ceiling of [false, true])
-        for (const legacy of [false, true]) {
-          const p = set({
-            allowDocker: legacy,
-            ceiling: { docker: ceiling, mountRoots: [], containerEgress: false },
-          });
-          const name = `server=${server} ceiling=${ceiling} legacy=${legacy}`;
-          expect(narrowAccess(p, access(server), undefined, 'proxy').allowDocker, name).toBe(
-            server && ceiling,
-          );
-          expect(narrowAccess(p, access(server), undefined, 'direct').allowDocker, name).toBe(
-            server && ceiling && legacy,
-          );
-          // the default stays direct (chat, release prep, the unboxed fallback)
-          expect(narrowAccess(p, access(server)).allowDocker, name).toBe(server && ceiling && legacy);
-        }
+      for (const ceiling of [false, true]) {
+        const p = set({ ceiling: { docker: ceiling, mountRoots: [], containerEgress: false } });
+        const name = `server=${server} ceiling=${ceiling}`;
+        expect(narrowAccess(p, access(server), undefined, 'proxy').allowDocker, name).toBe(server && ceiling);
+        expect(narrowAccess(p, access(server), undefined, 'direct').allowDocker, name).toBe(false);
+        // the default stays direct (chat, release prep, the unboxed fallback)
+        expect(narrowAccess(p, access(server)).allowDocker, name).toBe(false);
+      }
   });
 
-  it('at the defaults (ceiling yes, legacy key unset) a request shift with the server switch on gets Docker', () => {
+  it('at the defaults (ceiling yes) a request shift with the server switch on gets Docker', () => {
     const p = set({});
     expect(p.ceiling.docker).toBe(true);
-    expect(p.allowDocker).toBe(false);
     expect(narrowAccess(p, access(true), undefined, 'proxy').allowDocker).toBe(true);
     // narrowing again can only lower it
     const once = narrowAccess(p, access(true), undefined, 'proxy');

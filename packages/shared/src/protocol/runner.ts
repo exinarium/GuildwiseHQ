@@ -155,6 +155,7 @@ import {
 } from '../runs/types.ts';
 import { VaultFolderSchema } from '../safe.ts';
 import { SignedReleaseProofSchema } from '../security/index.ts';
+import { localCommandOk } from '../security/local-steps.ts';
 import { SessionTurnSpecSchema } from '../sessions/index.ts';
 import {
   DIRECT_UNAVAILABLE_REASONS,
@@ -183,6 +184,7 @@ import {
 import { type AgentRuntimeSpec, AgentRuntimeSpecSchema } from './agent-runtime.ts';
 import { LedgerMatchSchema, RpcMethodSchema, ShiftReportSchema } from './ipc.ts';
 import {
+  ApprovalDenyPayloadSchema,
   ApprovalPasskeyPayloadSchema,
   ApprovalsHeldPayloadSchema,
   HelloLocalSchema,
@@ -283,8 +285,28 @@ export const RepoReportSchema = z.object({
   identity: RepoIdentityFactSchema.nullable().optional(),
   /** Whether this workstation holds a comment-only reviewer token for the repository (never the token). Additive. */
   reviewerToken: ReviewerTokenFactSchema.optional(),
+  /** The clone asks for a DCO sign-off (for example a DCO workflow); only the hint in project settings uses it. Additive. */
+  signOffRequired: z
+    .object({ reason: z.string().max(200) })
+    .nullable()
+    .optional(),
 });
 export type RepoReport = z.infer<typeof RepoReportSchema>;
+
+/** Max length of a broken clone's git error on the wire (the runner trims to this; longer is cut, never refused). */
+export const BROKEN_REPO_ERROR_MAX = 300;
+
+/**
+ * A clone under the repoRoots where git fails (for example an empty `.git/commondir`): never a holder of the repository.
+ * `remoteUrlNormalized` is read from `.git/config` without git (null: unreadable or no origin). `error` is git's first
+ * line, trimmed, with the clone's own path removed and credentials redacted.
+ */
+export const BrokenRepoReportSchema = z.object({
+  remoteUrlNormalized: z.string().max(500).nullable(),
+  localPath: z.string().max(1000),
+  error: z.string().max(BROKEN_REPO_ERROR_MAX),
+});
+export type BrokenRepoReport = z.infer<typeof BrokenRepoReportSchema>;
 
 /**
  * A repository found on the workstation under a repoRoot, for the "reference repositories" picker: any clone, with or
@@ -1371,6 +1393,8 @@ export const UNLIMITED_SHIFTS = 100_000;
 export const QUESTION_CONTINUE_CAPABILITY = 'question-continue:1';
 /** Announced in `hello.capabilities` by a runner that applies `limits.shiftLimit` and the `shifts.limit` command. */
 export const SHIFT_LIMIT_CAPABILITY = 'shift-limit:1';
+/** Announced by a runner that executes `approval.deny` (refuse a held item relayed from the web). */
+export const HELD_DENY_CAPABILITY = 'approvals.deny';
 /**
  * Announced by a runner that reports the shift limit it enforces (`heartbeat.load.maxShifts` and `limitSource`),
  * ignores the retired `pairings.json` `maxConcurrentShifts` and sends `capacity` with a `busy` rejection.
@@ -1470,6 +1494,7 @@ export const RunnerCommandNameSchema = z.enum([
   'repo.list_merged_prs',
   'pr_review.run',
   'pr_review.cancel',
+  'devops.cancel',
   'pr_review.post',
   'pr_review.notice',
   'release.ship',
@@ -1540,6 +1565,8 @@ export const RunnerCommandNameSchema = z.enum([
   'passkey.offer',
   'passkey.withdraw',
   'approval.passkey',
+  // A24: refuse a held item from the web (never approves)
+  'approval.deny',
   'release.sign',
   // W14 (R30): package the runner for a deploy target with its public key before it is signed
   'release.prepare',
@@ -1603,6 +1630,17 @@ export const CommandPayloadSchemas = {
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
+  /** A DevOps request was cancelled (web app or terminal deny): drop its hold, stop its shift, refuse later starts of that attempt. */
+  'devops.cancel': z.object({
+    requestId: z.uuid(),
+    attempt: z.number().int().min(1),
+    by: z.string().max(200),
+    shiftId: z.uuid().optional(),
+    /** Closed as no longer needed (by the DevOps shift itself) rather than cancelled by a person. */
+    reason: z.enum(['no_longer_needed']).optional(),
+    /** The shift that closed the request itself: it ends on its own, do not stop it. */
+    keepShiftId: z.uuid().optional(),
+  }),
   'pr_review.post': PrReviewPostPayloadSchema,
   'pr_review.notice': PrReviewNoticePayloadSchema,
   'release.ship': ReleaseShipPayloadSchema,
@@ -1677,6 +1715,8 @@ export const CommandPayloadSchemas = {
   'passkey.offer': PasskeyOfferPayloadSchema,
   'passkey.withdraw': PasskeyWithdrawPayloadSchema,
   'approval.passkey': ApprovalPasskeyPayloadSchema,
+  /** A24: refuse a held item from the web. The runner only ever sets it to denied; the server cannot approve. */
+  'approval.deny': ApprovalDenyPayloadSchema,
   /** Release signing per deploy target (R30): held until a local approval unless the key has `autoSign`. */
   'release.sign': ReleaseSignPayloadSchema,
   /** Packaging the runner for one target with that target's public key (R30, W14); answered by `release.artefact.prepared`. */
@@ -1731,6 +1771,11 @@ export const ShiftRejectReasonSchema = z.enum([
   'auth_expired',
   /** The model usage limit was hit (`limitedUntil` says when it resets): the card goes back to the queue, no penalty. */
   'usage_limited',
+  /**
+   * A DevOps shift was refused because the DevOps grant (or the box setup) is missing on this workstation. Sent only
+   * when `welcome.features` has `devops-park:1`; `devopsBlocked` says what is missing and where to fix it.
+   */
+  'devops_blocked',
   'internal',
 ]);
 export const ShiftStopReasonSchema = z.enum([
@@ -1763,6 +1808,8 @@ export const HelloSchema = msg('hello', {
   hostname: z.string(),
   runtimes: z.array(RuntimeInfoSchema),
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   /** Every repository under the repoRoots (with or without a remote), for the reference repositories picker. Absent from older runners. */
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
   vaults: z.array(z.object({ vaultId: z.string(), localPath: z.string(), clean: z.boolean() })).default([]),
@@ -1774,6 +1821,8 @@ export const HelloSchema = msg('hello', {
       startedAt: z.iso.datetime(),
     }),
   ),
+  /** DevOps shift starts held for a local yes; the server keeps them open across a reconnect. Absent from older runners. */
+  heldShifts: z.array(z.uuid()).max(200).optional(),
   /** Chats (CEO owner and order turns among them) the runner is running right now: the server fails the turns it holds as running but are not listed. Absent from older runners. */
   activeChats: z.array(z.string()).optional(),
   outboxPending: z.number().int().nonnegative(),
@@ -1931,18 +1980,43 @@ export const RunnerUpdateReportSchema = msg('runner.update', {
 });
 export const ReposReportSchema = msg('repos.report', {
   repos: z.array(RepoReportSchema),
+  /** Clones where git fails. Absent from older runners; never part of `repos`. A malformed list is dropped, not fatal. */
+  brokenRepos: z.array(BrokenRepoReportSchema).max(200).optional().catch(undefined),
   repoCatalog: z.array(CatalogRepoSchema).max(2000).optional(),
 });
+/** Announced in `welcome.features` by a server that parks DevOps work on a `devops_blocked` rejection and reads `devops.state`. */
+export const DEVOPS_PARK_FEATURE = 'devops-park:1';
+/** Announced in `hello.capabilities` by a runner that sends `devops.state`. */
+export const DEVOPS_STATE_CAPABILITY = 'devops-state:1';
+/** The causes a runner reports today. The wire field is a plain string so a newer runner's cause does not fail parsing. */
+export const DEVOPS_BLOCK_CAUSES = ['grant', 'box'] as const;
+export type DevopsBlockCause = (typeof DEVOPS_BLOCK_CAUSES)[number];
+export const DevopsBlockedSchema = z.object({
+  cause: z.string().max(40),
+  orgId: z.uuid(),
+  agentId: z.uuid(),
+  /** What is missing, in plain words. */
+  missing: z.string().min(1).max(300),
+  /** The exact local command that fixes it. */
+  command: z.string().max(400).refine(localCommandOk).optional().catch(undefined),
+});
+export type DevopsBlocked = z.infer<typeof DevopsBlockedSchema>;
 export const ShiftAcceptedSchema = msg('shift.accepted', { shiftId: z.uuid() });
 export const ShiftRejectedSchema = msg('shift.rejected', {
   shiftId: z.uuid(),
   reason: ShiftRejectReasonSchema,
   detail: z.string().optional(),
+  /** With `reason: 'devops_blocked'` (or `internal` from a runner that does not know the server parks): what is missing. */
+  devopsBlocked: DevopsBlockedSchema.optional(),
   /**
    * Rework 1 (REVIEW S1): the person at the workstation said no to this held DevOps shift, or did not answer within
    * 24 hours. The server ends the request instead of re-queueing it (a re-queue held it again every minute).
    */
   refusedLocally: z.boolean().optional(),
+  /** With `refusedLocally`: the person denied it (not the 24 h expiry), so the request is cancelled, not failed. */
+  cancelled: z.boolean().optional(),
+  /** The DevOps request of the denied held shift (lets the server cancel it even when the shift was already ended). */
+  requestId: z.uuid().optional(),
   /** Set with `reason: 'usage_limited'`: when the usage limit resets (ISO); `detail` is that time as the workstation reads it. */
   limitedUntil: z.iso.datetime().optional(),
   /** With reason usage_limited | auth_expired | runtime_unavailable (account_missing): the account concerned. */
@@ -2332,6 +2406,15 @@ export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSch
  * resumes DevOps requests that waited for it. Not acked: the next welcome sends it again.
  */
 export const DevopsInstallLocalSchema = msg('devops.install.local', { on: z.boolean() });
+/**
+ * A20: the DevOps preconditions of this workstation as the runner reads them now: the (organisation, DevOps engineer)
+ * pairs that hold the grant and, per runtime, why the DevOps box cannot start here (null: it can). Sent on welcome and
+ * whenever it changes; the server resumes parked DevOps work from it. Not acked.
+ */
+export const DevopsStateSchema = msg('devops.state', {
+  grants: z.array(z.object({ orgId: z.uuid(), agentId: z.uuid() })).max(500),
+  boxes: z.array(z.object({ runtime: z.string().max(40), missing: z.string().max(300).nullable() })).max(20),
+});
 /** 1.10.0 (R30): a deploy's package step produced the artefact to sign for a target (acked). */
 export const ReleaseArtefactPreparedSchema = msg(
   'release.artefact.prepared',
@@ -2836,6 +2919,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageDirectReportSchema,
   ApprovalsHeldSchema,
   DevopsInstallLocalSchema,
+  DevopsStateSchema,
   ReleaseArtefactPreparedSchema,
   AckSchema,
 ]);

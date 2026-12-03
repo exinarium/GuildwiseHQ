@@ -1,16 +1,19 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { urlHasPassword } from '@aom/shared';
+import { approvalRequestCode as requestCodeOf, urlHasPassword } from '@aom/shared';
 import { z } from 'zod';
 import { ceilingRootRefusal } from '../box/folder-check.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
 import { resolveDataDir } from '../paths.ts';
+import { groupAuditEntries } from '../policy/approvals.ts';
 import { setupPending } from '../policy/gate.ts';
 import * as grants from '../policy/grants.ts';
-import { type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
+import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
+import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
 import type { Policy } from '../policy/schema.ts';
+import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
   alwaysWritesTarget,
@@ -116,6 +119,7 @@ export function localWindowOffers(dataRoot: string = resolveDataDir()): WindowOf
 
 /** Plain names of what can be held, for people who are not developers. */
 const HELD_WHAT: Record<string, string> = {
+  group: 'Set up a project (several steps)',
   'deploy.exec': 'Publish an app',
   'deploy.commit_redeploy': 'Publish a new version of an app',
   'devops.task': 'A DevOps helper task outside the safety box',
@@ -123,6 +127,7 @@ const HELD_WHAT: Record<string, string> = {
   'release.sign': 'Sign a release',
   'release.prepare': 'Prepare a release',
   'vault.delivery': 'Send files out of a vault',
+  'vault.trust': 'Change the list of trusted download keys',
   'recipe.write': 'Change a deployment recipe',
   'vault.configure': 'Set up a vault',
   'env.secret': 'Store a secret for an app',
@@ -186,13 +191,44 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
     host: hostOf(o),
     connected: !!st.connected[o],
   }));
-  const waiting = deps.held
-    .list()
-    .filter((r) => r.state === 'held')
+  const held = deps.held.list().filter((r) => r.state === 'held');
+  // grouped approvals: related items of one setup are one entry; its id is the group, its members are folded in
+  const { groups } = groupsOf(held, held[0]?.pairing ?? '');
+  const grouped = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
+  const groupEntries = groups.map((g) => ({
+    id: g.id,
+    kind: 'group',
+    what: HELD_WHAT.group,
+    summary: g.summary,
+    detail: groupDetail(g),
+    createdAt: g.createdAt,
+    expiresAt: g.expiresAt,
+    canPin: false,
+    command: cmd(ctx, 'approve', [g.id]),
+    // the same short code the Desk shows for this request (first 12 characters of the group hash), to compare them
+    requestCode: requestCodeOf(g.hash),
+    group: {
+      hash: g.hash,
+      actions: g.actions.map((a) => ({ label: a.label, fields: a.fields })),
+      ranWithout: g.ranWithout,
+      members: g.members.map((m) => ({
+        id: m.id,
+        version: m.version ?? heldVersion(m),
+        kind: m.kind,
+        what: HELD_WHAT[m.kind] ?? m.kind,
+        summary: m.summary,
+        detail: m.detail,
+      })),
+    },
+  }));
+  const singles = held
+    .filter((r) => !grouped.has(r.id))
     .map((r) => ({
       id: r.id,
       // S2: the page sends back the version it shows; an item that changed meanwhile is refused (409)
       version: r.version ?? heldVersion(r),
+      // the same short code the Desk shows for this request (first 12 characters of the request hash)
+      requestCode: requestCodeOf(r.version ?? heldVersion(r)),
       kind: r.kind,
       what: HELD_WHAT[r.kind] ?? r.kind,
       summary: r.summary,
@@ -206,6 +242,7 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
       ...(TERMINAL_ONLY.has(r.kind) ? { terminalOnly: true } : {}),
       command: cmd(ctx, 'approve', [r.id]),
     }));
+  const waiting = [...groupEntries, ...singles].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const granted = p.devops.agents;
   return {
     header: headerInfo(ctx),
@@ -250,6 +287,13 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
         folders: [...e.folders],
       })),
       writeFoldersCommand: cmd(ctx, 'devops write-folders list'),
+      // A12: the trust profile (never set by the server); the page shows the contents and the phrase to widen
+      trustProfile: profileOf(p),
+      trustProfileContents: standardContents(),
+      trustProfilePhrase: STANDARD_ACCEPT_PHRASE,
+      // A12.4: the repositories whose dependency installs run without asking (empty under Strict)
+      dependencyInstallRepos:
+        profileOf(p) === 'standard' ? Object.keys(p.dependencyInstallRepos ?? {}).sort() : [],
       devopsRequests: p.devopsRequests,
       devopsInstall: p.devopsInstall === true,
       // quiet-approvals rows 8 and 9; absent means never chosen here: they ask, and the page shows "New: fewer questions"
@@ -320,7 +364,6 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
           value: p.installNetworkConfig ? 'Used' : 'Ignored (safe)',
           command: cmd(ctx, 'policy'),
         },
-        { label: 'Containers for shifts', value: p.allowDocker ? 'Yes' : 'No', command: cmd(ctx, 'policy') },
         {
           label: 'The account the runner uses',
           value: p.runnerUser ? `${p.runnerUser.name} (${p.runnerUser.mode})` : st.runnerUser,
@@ -336,6 +379,7 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
 const Uuid = z.string().regex(grants.UUID_RE);
 const Sha = z.string().regex(grants.SHA256_RE);
 const HeldId = z.string().regex(/^[a-z0-9]{6,32}$/);
+const GroupId = z.string().regex(GROUP_ID);
 const CredId = z
   .string()
   .regex(/^[A-Za-z0-9_-]+$/)
@@ -353,6 +397,28 @@ export const ChangeSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('held.deny'), id: HeldId }).strict(),
+  // grouped approvals: the page sends the hash and every member version it rendered (a compare-and-set over the group)
+  z
+    .object({
+      action: z.literal('held.approveGroup'),
+      id: GroupId,
+      hash: Sha,
+      members: z
+        .array(z.object({ id: HeldId, version: Sha }).strict())
+        .min(2)
+        .max(50),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('held.denyGroup'),
+      id: GroupId,
+      members: z
+        .array(z.object({ id: HeldId }).strict())
+        .min(1)
+        .max(50),
+    })
+    .strict(),
   z.object({ action: z.literal('devops.grant'), orgId: Uuid }).strict(),
   z.object({ action: z.literal('devops.revoke'), orgId: Uuid }).strict(),
   // p8 (S2): remove only; a write folder is added only by a local yes on a held item that names it
@@ -362,6 +428,16 @@ export const ChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('devops.requests'), mode: z.enum(['ask', 'auto']) }).strict(),
   z.object({ action: z.literal('devops.install'), on: z.boolean() }).strict(),
   z.object({ action: z.literal('devops.toolInstall'), on: z.boolean() }).strict(),
+  // A12: strict is one click; standard needs the exact typed sentence (checked in `applyChange`)
+  z
+    .object({
+      action: z.literal('trust.profile'),
+      profile: z.enum(['strict', 'standard']),
+      accept: z.string().max(200).optional(),
+    })
+    .strict(),
+  // A12.4: one click narrows; there is no add (repositories are added only by setup's typed acceptance)
+  z.object({ action: z.literal('trust.depsRepo.remove'), repo: z.string().min(1).max(500) }).strict(),
   z.object({ action: z.literal('devops.hygiene'), mode: z.enum(['run', 'ask']) }).strict(),
   z
     .object({
@@ -415,6 +491,39 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
   };
   try {
     switch (c.action) {
+      case 'held.approveGroup':
+      case 'held.denyGroup': {
+        const approve = c.action === 'held.approveGroup';
+        if (approve) {
+          const read = deps.policy.read();
+          if (read.error) return refuse(409, 'The local policy file is not valid; fix it first.');
+          if (setupPending(read.policy))
+            return refuse(409, `Setup is not finished on this computer. Run: ${cmd(ctx, 'setup')}`);
+        }
+        const before = deps.held.list().filter((r) => r.state === 'held');
+        const view = groupsOf(before, before[0]?.pairing ?? '').groups.find((g) => g.id === c.id);
+        if (approve && view?.members.some((m) => TERMINAL_ONLY.has(m.kind)))
+          return refuse(409, `This one is approved in the terminal: ${cmd(ctx, 'approve', [c.id])}`);
+        let decided: HeldRecord[];
+        try {
+          decided = deps.held.decideGroup(c.id, approve ? 'approved' : 'denied', 'local', {
+            ...(approve ? { hash: c.hash } : {}),
+            members: c.members,
+          });
+        } catch (err) {
+          if (err instanceof HeldVersionMismatch) return refuse(409, 'This group changed; look again.');
+          throw err;
+        }
+        for (const e of groupAuditEntries(
+          c.id,
+          approve ? 'approved' : 'denied',
+          approve ? c.hash : undefined,
+          view?.summary ?? '',
+          decided,
+        ))
+          audit(dir, deps.log, { ...e, device }, ctx.now);
+        return { status: 200, body: { ok: true, steps: decided.length } };
+      }
       case 'held.approve':
       case 'held.deny': {
         const r = deps.held.get(c.id);
@@ -525,6 +634,27 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           'devopsInstall',
           (p) => grants.devopsInstall(p, c.on),
           (p) => p.devopsInstall ?? null,
+        );
+      case 'trust.profile': {
+        if (c.profile === 'standard' && c.accept !== STANDARD_ACCEPT_PHRASE) {
+          audit(dir, deps.log, { action: 'refused', target: 'trust.profile', device }, ctx.now);
+          return refuse(400, 'Type the sentence exactly to switch to Standard.');
+        }
+        return policyChange(
+          'trustProfile',
+          (p) => grants.trustProfile(p, c.profile),
+          (p) => p.trustProfile ?? null,
+        );
+      }
+      case 'trust.depsRepo.remove':
+        return policyChange(
+          'dependencyInstallRepos',
+          (p) =>
+            grants.dependencyInstallRepos(
+              p,
+              Object.keys(p.dependencyInstallRepos ?? {}).filter((id) => id !== c.repo),
+            ),
+          (p) => (p.dependencyInstallRepos ? Object.keys(p.dependencyInstallRepos).sort() : null),
         );
       case 'devops.toolInstall':
         return policyChange(

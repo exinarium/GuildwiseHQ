@@ -24,10 +24,12 @@ import { RELEASE_PREP_DIR } from '../signing/release-prepare.ts';
 import { type MinisignRunner, runMinisign, secretKeyKind, signArtefact } from '../signing/release-sign.ts';
 import { ToolchainRegistry } from '../toolchain/registry.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { type ApprovalAuditEntry, groupAuditEntries } from './approvals.ts';
 import { openOwnerTurn } from './authority.ts';
 import { setupPending } from './gate.ts';
 import * as grants from './grants.ts';
-import { type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
+import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
+import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
 import { PasskeyStore } from './passkey-store.ts';
 import type { Policy } from './schema.ts';
@@ -66,6 +68,8 @@ export interface PolicyCliDeps {
   guardRoots?: () => GuardRoots;
   /** Where `toolchain trust` writes the full list of changes (default: the runner's logs folder). */
   logsDir?: () => string;
+  /** Writes one line of the local audit log (device `cli`); absent: nothing is written. */
+  audit?: (e: ApprovalAuditEntry) => void;
 }
 
 /** The offers of every pairing under the data dir (what `setup` shows); none when the runner is not paired. */
@@ -121,10 +125,25 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ---------------------------------------------------------------- held items
 
+/** The group with this id (or a unique prefix of a `g…` id) that has two or more held members. */
+export function findGroup(d: PolicyCliDeps, idOrPrefix: string): HeldGroupView | null {
+  if (!idOrPrefix.startsWith('g')) return null;
+  const held = d.held.list().filter((r) => r.state === 'held');
+  const groups = groupsOf(held, held[0]?.pairing ?? '').groups;
+  const exact = groups.find((g) => g.id === idOrPrefix);
+  if (exact) return exact;
+  const hits = groups.filter((g) => g.id.startsWith(idOrPrefix));
+  return hits.length === 1 ? (hits[0] as HeldGroupView) : null;
+}
+
 export function pendingList(d: PolicyCliDeps): HeldRecord[] {
   const items = d.held.list().filter((r) => r.state === 'held');
   if (items.length === 0) d.out('Nothing is waiting for an approval on this workstation.');
-  for (const r of items)
+  const { groups } = groupsOf(items, items[0]?.pairing ?? '');
+  const grouped = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
+  for (const g of groups)
+    d.out(`${g.id}  ${'group'.padEnd(22)} ${g.summary}  (${g.members.length} steps, until ${g.expiresAt})`);
+  for (const r of items.filter((x) => !grouped.has(x.id)))
     d.out(
       `${r.id}  ${r.kind.padEnd(22)} ${r.summary}${r.note ? `  [${r.note}]` : ''}  (until ${r.expiresAt})`,
     );
@@ -142,6 +161,10 @@ export async function approve(
   id: string,
   opts: { pin?: boolean; alwaysWrites?: boolean } = {},
 ): Promise<HeldRecord> {
+  const g = findGroup(d, id);
+  if (g) return (await approveGroup(d, g, opts))[0] as HeldRecord;
+  if (GROUP_ID.test(id) && !d.held.find(id))
+    throw new Error(`no waiting group ${id} (guildwise-runner pending lists them)`);
   const r = d.held.find(id);
   if (!r) throw new Error(`no held item ${id} (guildwise-runner pending lists them)`);
   if (r.state !== 'held') throw new Error(`item ${r.id} is already ${r.state}`);
@@ -227,7 +250,54 @@ export async function approve(
   return done;
 }
 
+/**
+ * `approve <gid>`: prints every step of the group, asks once, and approves exactly the printed members at their printed
+ * versions (a compare-and-set over the group hash). `--pin` and `--always-writes` belong to one step, never a group.
+ */
+export async function approveGroup(
+  d: PolicyCliDeps,
+  g: HeldGroupView,
+  opts: { pin?: boolean; alwaysWrites?: boolean } = {},
+): Promise<HeldRecord[]> {
+  const policy = d.store.read();
+  if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
+  if (setupPending(policy.policy))
+    throw new Error(
+      'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
+    );
+  if (opts.pin || opts.alwaysWrites)
+    throw new Error(
+      `--pin and --always-writes apply to one step, not a group: approve the step itself: guildwise-runner approve <itemId> (${g.members.map((m) => m.id).join(', ')})`,
+    );
+  d.out(groupDetail(g));
+  d.out(`group hash: ${g.hash}`);
+  const members = g.members.map((m) => ({ id: m.id, version: m.version ?? heldVersion(m) }));
+  if (!(await confirm(d, `Run these ${g.members.length} steps?`))) throw new Error('not approved');
+  let done: HeldRecord[];
+  try {
+    done = d.held.decideGroup(g.id, 'approved', 'local', { hash: g.hash, members });
+  } catch (err) {
+    if (err instanceof HeldVersionMismatch)
+      throw new Error(
+        `group ${g.id} changed after it was printed; nothing was approved. Run approve again to see it.`,
+      );
+    throw err;
+  }
+  for (const e of groupAuditEntries(g.id, 'approved', g.hash, g.summary, done)) d.audit?.(e);
+  d.out(`Approved group ${g.id} (${done.length} steps); the runner starts them within a few seconds.`);
+  return done;
+}
+
 export function deny(d: PolicyCliDeps, id: string): HeldRecord {
+  const g = findGroup(d, id);
+  if (g) {
+    const done = d.held.decideGroup(g.id, 'denied', 'local', {
+      members: g.members.map((m) => ({ id: m.id })),
+    });
+    for (const e of groupAuditEntries(g.id, 'denied', undefined, g.summary, done)) d.audit?.(e);
+    d.out(`Refused group ${g.id} (${done.length} steps): none of them runs.`);
+    return done[0] as HeldRecord;
+  }
   const r = d.held.find(id);
   if (!r) throw new Error(`no held item ${id}`);
   const done = d.held.decide(r.id, 'denied', 'local');

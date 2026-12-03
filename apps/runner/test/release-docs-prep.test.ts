@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ReleaseDocsPrepPayload, ReleaseDocsPrepResult } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
 import { areaOf, runReleaseDocsPrep } from '../src/git/release-docs-prep.ts';
 import { DOCS_PREP_STEP_HANDLERS } from '../src/git/release-docs-prep-steps.ts';
-import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
+import { addAlternates, cleanupTmp, forgeBlob, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -153,6 +154,28 @@ describe('release.docs_prep commit', () => {
     expect(sh(s.repo.origin, 'git', ['tag', '--list'])).toBe('v1.3.0');
     expect(sh(s.repo.origin, 'git', ['rev-parse', 'main'])).toBe(mainHead);
     expect(sh(s.repo.clone, 'git', ['for-each-ref', 'refs/guildwise/docs-prep'])).toBe('');
+  });
+
+  it('sign-off setting on: the docs commit carries exactly one trailer of the author identity; off adds none', async () => {
+    const message = async (signOff: string[]) => {
+      const s = setup();
+      const plan = { postAs: { repos: [], signOff: signOff.map(() => s.repo.remoteNormalized) } };
+      const a = await run(s, plan);
+      const common = {
+        summary: a.summary,
+        base: { sha: a.baseSha as string, tag: a.baseTag ?? null },
+        ...plan,
+      };
+      await run(s, { ...common, step: 'guide' });
+      await run(s, { ...common, step: 'commit', phase: 'prepare' });
+      const push = await run(s, { ...common, step: 'commit', phase: 'push' });
+      expect(push.state).toBe('passed');
+      return sh(s.repo.origin, 'git', ['log', '-1', '--format=%an <%ae>%n%B', 'release/1.4.0']);
+    };
+    const on = await message(['x']);
+    const trailers = on.split('\n').filter((l) => l.startsWith('Signed-off-by:'));
+    expect(trailers).toEqual(['Signed-off-by: Release Owner <owner@example.test>']);
+    expect(await message([])).not.toContain('Signed-off-by');
   });
 
   it('makes no commit in a repository where no step produced a file', async () => {
@@ -317,4 +340,41 @@ describe('release.docs_prep commit', () => {
     expect(['passed', 'failed']).toContain(r.state);
     if (r.state === 'failed') expect(r.error).toMatch(/identity|commit as/i);
   });
+});
+
+describe('D1 part 3: docs-prep reads only the private repository', () => {
+  const grepOrigin = (origin: string, text: string): boolean => {
+    try {
+      sh(origin, 'git', ['grep', '-q', text, 'release/1.4.0']);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('a forged blob under origin’s id never reaches origin through the whole run', async () => {
+    const root = mkdtempSync(join(tmp(), 'mroot-'));
+    setMergeRepoRoot(root);
+    const s = setup();
+    forgeBlob(
+      s.repo.clone,
+      sh(s.repo.clone, 'git', ['rev-parse', 'HEAD:docs/guide.md']),
+      'INJECTED-BY-A-WRITER',
+    );
+    await wholeRun(s);
+    expect(grepOrigin(s.repo.origin, 'INJECTED-BY-A-WRITER')).toBe(false);
+  }, 120_000);
+
+  it('objects/info/alternates in the shared clone have no effect and the private repository has none', async () => {
+    const root = mkdtempSync(join(tmp(), 'mroot-'));
+    setMergeRepoRoot(root);
+    const s = setup();
+    addAlternates(s.repo.clone, tmp('alt-'));
+    const before = originCount(s.repo.origin);
+    const r = await wholeRun(s);
+    expect(r.push.ok).toBe(true);
+    expect(originCount(s.repo.origin)).toBe(before + 1);
+    for (const d of readdirSync(root).filter((n) => n.endsWith('.git')))
+      expect(existsSync(join(root, d, 'objects', 'info', 'alternates'))).toBe(false);
+  }, 120_000);
 });

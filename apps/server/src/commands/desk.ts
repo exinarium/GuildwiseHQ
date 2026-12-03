@@ -48,6 +48,7 @@ import { plannedVaultPath } from './decisions.ts';
 import { needsSplitQuestionAnswered } from './design-size.ts';
 import { resolveDefinitionIn } from './designer.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
+import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
 import { resolveLargeMergeIn } from './finalize.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from './hygiene.ts';
@@ -111,6 +112,11 @@ export async function answerDeskItem(
   } = {};
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
+    if (item.subkind === DESK_SUBKIND.workstationHold)
+      throw conflict(
+        'decided_on_workstation',
+        'This request is decided on the workstation, not answered here.',
+      );
     if (item.status !== 'open') throw conflict('already_answered', `this item is already ${item.status}`);
     if (item.kind !== 'question' && item.kind !== 'escalation')
       throw badRequest('wrong_kind', 'approvals and alerts are resolved, not answered');
@@ -271,6 +277,16 @@ export async function answerDeskItem(
       actor: userActor(user.id),
       name: user.displayName,
     });
+    // An environment problem: "Let DevOps fix it" files the one request; any other answer withdraws the open ones.
+    await environmentQuestionAnswered(
+      ctx,
+      tx,
+      item,
+      req.optionId,
+      req.answer,
+      { user, actor: userActor(user.id) },
+      req.keepBlockedUntil ? [] : blocked.map((b) => b.card_id),
+    );
     after.item = item;
     return { ledgerEntryId: entryId, unblockedCardIds: blocked.map((b) => b.card_id) };
   });
@@ -349,6 +365,12 @@ async function closeItem(
   let playbookRun: { requestId: string; accepted: boolean } | undefined;
   await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
+    // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
+    if (item.subkind === DESK_SUBKIND.workstationHold)
+      throw conflict(
+        'decided_on_workstation',
+        'This request is decided on the workstation: refuse it here, approve it with a passkey, or open the approvals page.',
+      );
     // Acknowledging a "repository not created" alert is not giving up on the request: Retry still works on it while
     // the request is failed (retryRepoCreateIn enforces that), and the alert is not resolved a second time.
     const retryClosedAlert =
@@ -382,9 +404,13 @@ async function closeItem(
       // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
       if (resolution === 'acknowledged')
         throw badRequest('wrong_resolution', 'a DevOps approval is approved or rejected');
-      const req = await one(tx, `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1`, [
-        item.id,
-      ]);
+      // a shared switch item answers its primary request (data.requestId); others wait on it
+      const req = await one(
+        tx,
+        `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1
+          ORDER BY (id::text = $2) DESC, created_at LIMIT 1`,
+        [item.id, String((item.data as { requestId?: string } | null)?.requestId ?? '')],
+      );
       if (!req) throw notFound('devops request not found');
       const r = await resolveDevOpsApprovalIn(
         ctx,

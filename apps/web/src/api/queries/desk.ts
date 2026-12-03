@@ -10,12 +10,24 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, qs } from '../client.ts';
 
-export function useDesk(opts: { projectId?: string; status?: 'open' | 'closed' | 'all' } = {}) {
+export function useDesk(
+  opts: {
+    projectId?: string;
+    status?: 'open' | 'closed' | 'all';
+    /** Only the items you snoozed (the Snoozed view). */
+    snoozed?: boolean;
+    enabled?: boolean;
+  } = {},
+) {
   const status = opts.status ?? 'open';
   return useQuery({
-    queryKey: ['desk', opts.projectId ?? 'all', status],
+    queryKey: ['desk', opts.projectId ?? 'all', status, ...(opts.snoozed ? ['snoozed'] : [])],
     queryFn: () =>
-      get<DeskListResponse>(`/desk${qs({ projectId: opts.projectId, status })}`, DeskListResponseSchema),
+      get<DeskListResponse>(
+        `/desk${qs({ projectId: opts.projectId, status, snoozed: opts.snoozed ? 'true' : undefined })}`,
+        DeskListResponseSchema,
+      ),
+    enabled: opts.enabled ?? true,
   });
 }
 

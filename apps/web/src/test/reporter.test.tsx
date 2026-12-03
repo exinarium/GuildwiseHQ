@@ -203,6 +203,9 @@ const digest: FloorDigest = {
   since: null,
   highRiskMerges: [],
   highRiskMergesMore: 0,
+  highRiskApprovalOff: [],
+  highRiskWithoutApproval: [],
+  highRiskWithoutApprovalMore: 0,
   phases: [{ ref: 'TOY-P1', name: 'Autosave', status: 'open', projectKey: 'TOY', lateBugs: ['TOY-9'] }],
   signals: [
     {
@@ -368,6 +371,38 @@ describe('the older daily report on the desk', () => {
     );
     expect(
       within(screen.getByTestId('floor-report')).getByRole('heading', { name: /High-risk cards finished/ }),
+    ).toBeTruthy();
+  });
+
+  it('warns when owner approval for high-risk cards is off and lists the high-risk merges without it', () => {
+    const full = {
+      ...digest,
+      highRiskApprovalOff: [
+        { projectKey: 'TOY', projectName: 'Toy', byName: 'Pat', at: '2026-11-09T10:00:00.000Z' },
+      ],
+      highRiskWithoutApproval: [
+        {
+          ref: 'TOY-11',
+          title: 'Login rework',
+          projectKey: 'TOY',
+          categories: ['authentication, permissions or secrets'],
+          landed: 'abc1234def',
+          at: '2026-11-10T05:00:00.000Z',
+        },
+      ],
+    };
+    renderWith(<DeskItem item={{ ...base, floor: full }} now={Date.parse('2026-11-10T07:00:00.000Z')} />);
+    const report = within(screen.getByTestId('floor-report'));
+    expect(report.getByTestId('report-high-risk-approval-off')).toHaveTextContent(
+      'Warning: owner approval for high-risk cards is off in TOY (turned off by Pat on 2026-11-09).',
+    );
+    expect(
+      report.getByRole('heading', { name: /High-risk changes merged without owner approval/ }),
+    ).toBeTruthy();
+    expect(
+      report.getByText(
+        /TOY-11 Login rework \(TOY\): authentication, permissions or secrets; landed as abc1234def/,
+      ),
     ).toBeTruthy();
   });
 

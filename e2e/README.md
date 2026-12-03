@@ -8,15 +8,16 @@ stack and run in one worker, in the order the projects in `playwright.config.ts`
 Follow these steps in order. Run every command from the repository root (the worktree). Nothing here needs a question to
 anyone: when a check fails, step 10 says whom to ask for what.
 
-1. **Toolchains.** `node-nvm 22.23.4`, `pnpm-12.8.1`, `gwp-core-caa6a44` (cached dependencies), `playwright-browsers`,
+1. **Toolchains.** `node-nvm 22.23.4`, `pnpm-12.8.1`, `gwp-core-caa6a44` (cached dependencies),
    `gwp98-hosted-app` (the hosted build). Do not run `pnpm install`.
 2. **Copy the cached dependencies** (instead of installing): `bash e2e/scripts/copy-cached-deps.sh`. It refuses when the
    cache's `pnpm-lock.yaml` differs from this worktree's and says so. Then build once:
    `env pnpm_config_verify_deps_before_run=false pnpm build`.
 3. **Environment.** In a tester shift the runner already sets `AOM_E2E_DIR`, `AOM_AGENT_TMP_ROOT` and
-   `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"` and
-   `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright` (the `playwright-browsers` toolchain). Outside a shift set
-   `AOM_E2E_DIR` yourself.
+   `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"`. The runner
+   also sets `PLAYWRIGHT_BROWSERS_PATH` to the shared browser cache it installed for this repository's pinned Playwright
+   (no manual browser install, no `playwright install`; do not override it). Outside a shift set `AOM_E2E_DIR` yourself and
+   install the browser with `pnpm exec playwright install chromium-headless-shell`.
 4. **Services and ports.** The project's *Local test services* setting must declare the ports the suite connects to, and
    must not declare the ports the harness listens on (every shell of a shift bridges each declared port, so a declared port
    cannot be bound).

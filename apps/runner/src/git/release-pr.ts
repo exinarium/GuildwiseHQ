@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import { isSafeGitRef, type RepoOpenPrPayload, type RepoOpenPrResult } from '@aom/shared';
 import type { PrCreator } from './gh.ts';
 import { ambiguousMainMessage, git, hasRemote, originTip, resolveDefaultBranch, revParse } from './git.ts';
+import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { ruleA } from './pushable-tips.ts';
 import type { GitAuth } from './worktrees.ts';
 
@@ -104,8 +105,16 @@ export async function openReleasePr(input: ReleasePrInput): Promise<RepoOpenPrRe
         base,
         error: `NOT PUSHED: ${'notPushed' in decision ? decision.notPushed : head}. If that commit is yours, push it yourself`,
       };
-    const push = await git(repoPath, [...a.args, 'push', 'origin', `${localHead}:refs/heads/${head}`], {
-      env: a.env,
+    // D1: the head goes out from the runner's private repository: it comes in by upload-pack (re-hashed) first
+    const push = await withMergeRepo(repoPath, async (mr) => {
+      const got = await ingest(mr, localHead, { what: head });
+      if (!got.ok)
+        return {
+          stdout: '',
+          stderr: `${head} could not be read into the runner's private repository: ${got.reason}`,
+          exitCode: 1,
+        };
+      return pushFrom(mr, localHead, `refs/heads/${head}`, { auth: async () => a });
     });
     if (push.exitCode !== 0)
       return {

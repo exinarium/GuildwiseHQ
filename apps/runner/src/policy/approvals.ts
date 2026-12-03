@@ -16,10 +16,28 @@ import {
   SETUP_PENDING_NOTE,
   setupPending,
 } from './gate.ts';
-import { capDetail, HELD_TTL_MS, type HeldRecord, type HeldStore, heldVersion, newHeldId } from './held.ts';
+import {
+  capDetail,
+  GROUP_ID,
+  groupHash,
+  HELD_TTL_MS,
+  type HeldAction,
+  type HeldRecord,
+  type HeldStore,
+  HeldVersionMismatch,
+  heldVersion,
+  newGroupId,
+  newHeldId,
+} from './held.ts';
+import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
 import { localCommand } from './local-command.ts';
-import { checkPasskeyAssertion, newPasskeyChallenge } from './passkey.ts';
-import { passkeyMayApprove } from './passkey-kinds.ts';
+import {
+  CHANGED_AFTER_SHOWN,
+  checkPasskeyAssertion,
+  type HeldPasskey,
+  newPasskeyChallenge,
+} from './passkey.ts';
+import { passkeyMayApproveGroup, passkeyMayApproveRecord } from './passkey-kinds.ts';
 import type { PasskeyStore } from './passkey-store.ts';
 import type { Policy } from './schema.ts';
 
@@ -39,10 +57,12 @@ export interface ApprovalsDeps {
   pairing: string;
   serverOrigin: string;
   send: (type: 'approvals.held', payload: { items: HeldItem[]; steps?: LocalStep[] }) => void;
+  /** A12.3: whether the local ceiling now covers a folder (the file system check, so injected); absent: never. */
+  ceilingCovers?: (path: string, p: Policy) => boolean;
   /** Runs an approved item (replays the command or shift start it holds). */
   execute: (r: HeldRecord) => Promise<void>;
   /** Tells the server an item will not run (denied, expired, refused). */
-  refuse: (r: HeldRecord, reason: string) => void;
+  refuse: (r: HeldRecord, reason: string, opts?: { denied?: boolean }) => void;
   log: Logger;
   now?: () => number;
   pollMs?: number;
@@ -52,8 +72,51 @@ export interface ApprovalsDeps {
    */
   cli?: string;
   windowPort?: () => number | undefined;
+  /**
+   * GWP-34: an approved item that must not run right now (a re-check session of its request is still ending). It stays
+   * approved and runs on a later poll, so the owner's yes is never spent on a busy answer.
+   */
+  defer?: (r: HeldRecord) => boolean;
   /** Called on each poll (the runner sends its local install choice when it changed). */
   onTick?: () => void;
+  /**
+   * The server's workstation id of this pairing: bound into every passkey challenge, and a trusted passkey bound to
+   * another workstation never approves here. Absent: no passkey approvals at all.
+   */
+  workstationId?: string;
+  /** The local audit log, for decisions taken without the CLI or the page (a passkey). */
+  audit?: (e: ApprovalAuditEntry & { device?: string }) => void;
+}
+
+/** What a yes on a single item covers: its S2 version over everything shown and run. */
+export const requestHashOf = (r: HeldRecord): string => r.version ?? heldVersion(r);
+
+/** A stored challenge still good to publish for this binding (else a new one is made). */
+function challengeFresh(
+  pk: HeldPasskey | undefined,
+  b: { workstationId: string; requestHash: string; scope: 'item' | 'group'; group?: string },
+  now: number,
+): pk is HeldPasskey {
+  return (
+    !!pk &&
+    pk.v === 2 &&
+    !pk.usedNonce &&
+    Date.parse(pk.expiresAt) - now >= 60_000 &&
+    pk.workstationId === b.workstationId &&
+    pk.requestHash === b.requestHash &&
+    (pk.scope ?? 'item') === b.scope &&
+    (b.scope === 'item' || pk.group === b.group)
+  );
+}
+
+const samePasskey = (a: HeldPasskey | undefined, b: HeldPasskey | undefined): boolean =>
+  !!a && !!b && a.challenge === b.challenge && a.nonce === b.nonce && a.expiresAt === b.expiresAt;
+
+/** One line of the local audit log (written by the approvals page, the CLI and the runner). */
+export interface ApprovalAuditEntry {
+  action: string;
+  target: string;
+  after?: unknown;
 }
 
 /** A local step that is not a held item (a DevOps grant, install scripts, setup, ...), kept in memory with a TTL. */
@@ -63,13 +126,25 @@ export interface LocalStepRecord {
   summary: string;
   command: string;
   args: string[];
+  /** What the step is about, for `satisfied` (not part of the command). */
+  match?: string[];
   shiftId?: string;
   at: number;
 }
 
 /** A step is satisfied (and dropped) once the policy holds what its command would grant. */
-function satisfied(s: LocalStepRecord, p: Policy, pendingSetup: boolean): boolean {
+function satisfied(
+  s: LocalStepRecord,
+  p: Policy,
+  pendingSetup: boolean,
+  ceilingCovers?: (path: string, p: Policy) => boolean,
+): boolean {
   switch (s.kind) {
+    // A12.3: the owner raised the ceiling: Docker is allowed, or the folder is inside the allowed roots
+    case 'devops.ceiling':
+      if (s.match?.[0] === 'docker') return p.ceiling.docker === true;
+      if (s.match?.[0] === 'folder' && s.match[1]) return ceilingCovers?.(s.match[1], p) === true;
+      return false;
     case 'devops.grant':
       return !!s.args[0] && p.devops.agents[s.args[0]] === s.args[2];
     case 'setup':
@@ -98,10 +173,46 @@ export interface HoldInput {
    * updates that item's replay (same id, no new log line or Desk item) instead of holding a second one.
    */
   requestKey?: string;
+  /** The exact actions a yes on this item approves (shown and hashed). */
+  actions?: HeldAction[];
+  /** Steps that run (or ran) without a yes, shown with it. */
+  ranWithout?: string[];
+}
+
+/** The project of a held `env.ensure` command (null for anything else). */
+const envProjectOf = (r: Pick<HeldRecord, 'kind' | 'replay'>): string | null => {
+  const k = groupKeyOf(r);
+  return k?.startsWith('env:') && r.replay.type === 'command' ? k.slice(4) : null;
+};
+
+/**
+ * The audit lines of a group decision: one for the group, and one per member with the group, its hash and every action
+ * by hash and label, so each action stays recorded on its own.
+ */
+export function groupAuditEntries(
+  gid: string,
+  state: 'approved' | 'denied',
+  hash: string | undefined,
+  summary: string,
+  members: readonly HeldRecord[],
+): ApprovalAuditEntry[] {
+  const verb = state === 'approved' ? 'approve' : 'deny';
+  return [
+    { action: `group.${verb}`, target: gid, after: { hash, members: members.map((m) => m.id), summary } },
+    ...members.map((m) => ({
+      action: `held.${verb}`,
+      target: `${m.kind} ${m.id}`,
+      after: {
+        group: gid,
+        groupHash: hash,
+        actions: (m.actions ?? []).map((a) => ({ hash: a.hash, label: a.label })),
+      },
+    })),
+  ];
 }
 
 /** The DevOps request a held shift start belongs to. */
-const requestKeyOf = (r: HeldRecord): string | undefined => {
+export const requestKeyOf = (r: HeldRecord): string | undefined => {
   if (r.replay?.type !== 'shift.start') return undefined;
   const id = (r.replay.body as { devops?: { requestId?: unknown } } | null)?.devops?.requestId;
   return typeof id === 'string' ? `devops:${id}` : undefined;
@@ -205,7 +316,7 @@ export class Approvals {
             detail: capDetail(plainDetail(d.detail)),
           })) ?? same;
         this.deps.log.info(
-          `held ${same.kind} ${same.id} still waits for your yes (the same request, a new shift)`,
+          `held ${same.kind} ${same.id} still waits for your yes (the same request, a new shift).${this.cancelHint(same.kind, same.id)}`,
         );
         this.publish(true);
         return next;
@@ -218,6 +329,20 @@ export class Approvals {
           this.deps.held.remove(r.id);
           this.deps.log.info(`held ${r.kind} ${r.id} replaced by a newer vault set-up from the server`);
         }
+    // a newer check of a project replaces the older held one: env.ensure means "prepare project P now"
+    const project = envProjectOf({ kind: d.kind, replay: input.replay });
+    if (project)
+      for (const old of this.list())
+        if (old.state === 'held' && envProjectOf(old) === project) {
+          this.deps.held.remove(old.id);
+          this.deps.refuse(old, 'replaced by a newer check of the same project');
+          this.deps.log.info(`held ${old.kind} ${old.id} replaced by a newer check (same project)`);
+        }
+    const key = groupKeyOf({ kind: d.kind, replay: input.replay });
+    const open = key ? this.list() : [];
+    const joined = key
+      ? (groupFor({ kind: d.kind, replay: input.replay }, open) ?? { id: newGroupId(), key })
+      : null;
     const at = this.now();
     const r: HeldRecord = {
       id: newHeldId(),
@@ -232,13 +357,47 @@ export class Approvals {
       replay: input.replay,
       ...(d.pin ? { pin: d.pin } : {}),
       ...(d.note ? { note: d.note } : {}),
+      ...(input.actions?.length ? { actions: input.actions.slice(0, 50) } : {}),
+      ...(input.ranWithout?.length ? { ranWithout: input.ranWithout.slice(0, 20) } : {}),
+      ...(joined ? { group: joined } : {}),
       state: 'held',
     };
     r.version = heldVersion(r);
     this.deps.held.put(r);
-    this.deps.log.info(this.holdLine(r));
+    const g = joined
+      ? groupsOf(this.list(), this.deps.pairing).groups.find((x) => x.id === joined.id)
+      : undefined;
+    this.deps.log.info(
+      g
+        ? `${this.holdLine(r)}. It waits in group ${g.id}: ${this.holdLine({ kind: 'group', id: g.id, summary: `${g.summary} (${g.members.length} steps)` })}`
+        : this.holdLine(r),
+    );
     this.publish(true);
     return r;
+  }
+
+  /**
+   * One decision on a whole group, as shown (`HeldStore.decideGroup`), with the audit lines when a writer is given.
+   * Refused before setup, like a single decision.
+   */
+  decideGroup(
+    gid: string,
+    state: 'approved' | 'denied',
+    by: 'local' | 'passkey',
+    shown: { hash?: string; members: ReadonlyArray<{ id: string; version?: string }> },
+    audit?: (e: ApprovalAuditEntry) => void,
+  ): HeldRecord[] {
+    if (state === 'approved' && setupPending(this.deps.policy.get())) throw new Error(SETUP_PENDING_NOTE);
+    const view = groupsOf(this.list(), this.deps.pairing).groups.find((g) => g.id === gid);
+    const out = this.deps.held.decideGroup(gid, state, by, shown);
+    const write = audit ?? this.deps.audit;
+    for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out))
+      write?.(by === 'passkey' ? { ...e, device: 'passkey' } : e);
+    this.deps.log.info(
+      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the workstation'} (${out.length} steps)`,
+    );
+    void this.tick();
+    return out;
   }
 
   /** The copy-paste command that approves a held item (null without a CLI part or outside the grammar). */
@@ -250,7 +409,14 @@ export class Approvals {
   holdLine(r: Pick<HeldRecord, 'kind' | 'id' | 'summary'>): string {
     const cmd = this.commandFor(r.id) ?? `guildwise-runner approve ${r.id}`;
     const port = this.deps.windowPort?.();
-    return `held ${r.kind} ${r.id}: ${r.summary}. To approve, run on this computer: ${cmd}${port ? ` (or open Approvals on this computer: http://127.0.0.1:${port}/)` : ''}`;
+    return `held ${r.kind} ${r.id}: ${r.summary}. To approve, run on this computer: ${cmd}${port ? ` (or open Approvals on this computer: http://127.0.0.1:${port}/)` : ''}${this.cancelHint(r.kind, r.id)}`;
+  }
+
+  /** How to drop a held DevOps request that is not needed any more: the web Cancel button first, then the terminal. */
+  private cancelHint(kind: string, id: string): string {
+    if (kind !== 'devops.task' && kind !== 'devops.request') return '';
+    const deny = this.deps.cli ? localCommand(this.deps.cli, 'deny', [id]) : null;
+    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Workstations page), or run on this computer: ${deny ?? `guildwise-runner deny ${id}`}`;
   }
 
   /**
@@ -263,6 +429,7 @@ export class Approvals {
     summary: string;
     verb: string;
     args?: string[];
+    match?: string[];
     shiftId?: string;
   }): string | null {
     if (!this.deps.cli) return null;
@@ -275,6 +442,7 @@ export class Approvals {
       summary: step.summary.slice(0, 300),
       command,
       args: [...(step.args ?? [])],
+      ...(step.match ? { match: [...step.match] } : {}),
       ...(step.shiftId ? { shiftId: step.shiftId } : {}),
       at: this.now(),
     });
@@ -300,7 +468,8 @@ export class Approvals {
     const policy = this.deps.policy.get();
     const pending = setupPending(policy);
     for (const s of [...this.steps.values()])
-      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending)) this.steps.delete(s.key);
+      if (now - s.at > LOCAL_STEP_TTL_MS || satisfied(s, policy, pending, this.deps.ceilingCovers))
+        this.steps.delete(s.key);
     return [...this.steps.values()];
   }
 
@@ -309,6 +478,16 @@ export class Approvals {
     this.deps.held.update(id, (r) =>
       r.state !== 'held' ? r : { ...r, detail: capDetail(plainDetail(`${r.detail}\n\n${extra}`)) },
     );
+  }
+
+  /** GWP-34: the held item of a DevOps request, if one waits here. */
+  heldOfRequest(requestId: string): HeldRecord | undefined {
+    return this.list().find((r) => r.state === 'held' && requestKeyOf(r) === `devops:${requestId}`);
+  }
+
+  /** GWP-34: a re-check of this held item started now (set BEFORE the session starts, so a crash never loops). */
+  markRechecked(id: string, at: string): void {
+    this.deps.held.update(id, (r) => (r.state !== 'held' ? r : { ...r, recheckedAt: at }));
   }
 
   /** Drops held items the server withdrew (a stopped shift, a cancelled command). */
@@ -321,8 +500,24 @@ export class Approvals {
     this.publish();
   }
 
-  /** The server relays a passkey assertion for a held item (R22). Anything that does not check out stays held. */
+  /** Drops the held item(s) of one DevOps request (it was cancelled on the server). Returns how many were dropped. */
+  withdrawRequest(requestId: string, why: string): number {
+    let n = 0;
+    this.withdraw((r) => {
+      const hit = requestKeyOf(r) === `devops:${requestId}`;
+      if (hit) n += 1;
+      return hit;
+    }, why);
+    return n;
+  }
+
+  /**
+   * The server relays a passkey assertion for a held item or group (R22, v2). The runner checks it against the CURRENT
+   * workstation id and request hash and its own trusted passkeys, then decides with a compare-and-set that also spends
+   * the challenge. Anything that does not check out stays held.
+   */
   async onPasskeyAssertion(a: ApprovalPasskeyPayload): Promise<{ ok: boolean; reason?: string }> {
+    if (GROUP_ID.test(a.itemId)) return this.onGroupAssertion(a);
     const r = this.deps.held.get(a.itemId);
     if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
       return { ok: false, reason: 'no such held item' };
@@ -331,32 +526,158 @@ export class Approvals {
       this.deps.log.warn(`passkey approval of ${r.kind} ${r.id} refused: ${SETUP_PENDING_NOTE}`);
       return { ok: false, reason: SETUP_PENDING_NOTE };
     }
-    const check = checkPasskeyAssertion({
-      assertion: a,
-      item: r,
-      trusted: this.deps.policy.get().passkeys,
-      signCounts: this.deps.passkeys.signCounts(),
-      now: this.now(),
-    });
-    if (!check.ok) {
-      this.deps.log.warn(`passkey approval of ${r.kind} ${r.id} refused: ${check.reason}`);
-      return { ok: false, reason: check.reason };
-    }
+    const workstationId = this.deps.workstationId;
+    const requestHash = requestHashOf(r);
+    const check = workstationId
+      ? checkPasskeyAssertion({
+          assertion: a,
+          request: {
+            itemId: r.id,
+            kind: r.kind,
+            eligible: passkeyMayApproveRecord(r),
+            requestHash,
+            workstationId,
+            passkey: r.passkey,
+          },
+          trusted: this.deps.policy.get().passkeys,
+          signCounts: this.deps.passkeys.signCounts(),
+          now: this.now(),
+        })
+      : ({
+          ok: false,
+          reason: 'this runner does not know its workstation id: approve it on the workstation',
+        } as const);
+    if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
-    this.deps.held.put({
-      ...r,
-      ...(r.passkey ? { passkey: { ...r.passkey, usedNonce: true } } : {}),
-      state: 'approved',
-      decidedAt: new Date(this.now()).toISOString(),
-      decidedBy: 'passkey',
+    try {
+      this.deps.held.decide(
+        r.id,
+        'approved',
+        'passkey',
+        r.passkey ? { passkey: { ...r.passkey, usedNonce: true } } : {},
+        check.requestHash,
+      );
+    } catch (err) {
+      // changed between the check and the write, or already decided or removed: never a second use
+      return this.passkeyRefused(
+        `${r.kind} ${r.id}`,
+        err instanceof HeldVersionMismatch ? CHANGED_AFTER_SHOWN : 'no such held item',
+      );
+    }
+    this.deps.audit?.({
+      action: 'held.approve',
+      device: 'passkey',
+      target: `${r.kind} ${r.id}`,
+      after: { credential: check.credentialId.slice(0, 12), requestHash: check.requestHash, workstationId },
     });
     this.deps.log.info(`held ${r.kind} ${r.id} approved with passkey ${check.credentialId.slice(0, 12)}...`);
     await this.tick();
     return { ok: true };
   }
 
+  /** A group: the same challenge on every member, checked against the recomputed group hash, decided as one CAS. */
+  private async onGroupAssertion(a: ApprovalPasskeyPayload): Promise<{ ok: boolean; reason?: string }> {
+    const gid = a.itemId;
+    const members = this.deps.held.group(gid, this.deps.pairing);
+    if (members.length < 2) return { ok: false, reason: 'no such held item' };
+    if (setupPending(this.deps.policy.get())) {
+      this.deps.log.warn(`passkey approval of group ${gid} refused: ${SETUP_PENDING_NOTE}`);
+      return { ok: false, reason: SETUP_PENDING_NOTE };
+    }
+    const workstationId = this.deps.workstationId;
+    if (!workstationId)
+      return this.passkeyRefused(
+        `group ${gid}`,
+        'this runner does not know its workstation id: approve it on the workstation',
+      );
+    const first = members[0]?.passkey;
+    const common =
+      first &&
+      first.scope === 'group' &&
+      first.group === gid &&
+      members.every((m) => samePasskey(m.passkey, first))
+        ? first
+        : undefined;
+    const hash = groupHash(this.deps.pairing, gid, members);
+    const check = checkPasskeyAssertion({
+      assertion: a,
+      request: {
+        itemId: gid,
+        kind: 'group',
+        eligible: passkeyMayApproveGroup(members),
+        requestHash: hash,
+        workstationId,
+        passkey: common,
+      },
+      trusted: this.deps.policy.get().passkeys,
+      signCounts: this.deps.passkeys.signCounts(),
+      now: this.now(),
+    });
+    if (!check.ok) return this.passkeyRefused(`group ${gid}`, check.reason);
+    this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
+    try {
+      this.decideGroup(gid, 'approved', 'passkey', {
+        hash,
+        members: members.map((m) => ({ id: m.id, version: requestHashOf(m) })),
+      });
+    } catch (err) {
+      return this.passkeyRefused(
+        `group ${gid}`,
+        err instanceof HeldVersionMismatch
+          ? CHANGED_AFTER_SHOWN
+          : String(err instanceof Error ? err.message : err),
+      );
+    }
+    return { ok: true };
+  }
+
+  private passkeyRefused(target: string, reason: string): { ok: false; reason: string } {
+    this.deps.log.warn(`passkey approval of ${target} refused: ${reason}`);
+    this.deps.audit?.({ action: 'passkey.refused', device: 'passkey', target, after: { reason } });
+    return { ok: false, reason };
+  }
+
+  /**
+   * The server relays a refusal from the web (A24). It can only refuse: the item becomes `denied` and the next tick
+   * refuses and drops it. Approving stays a local or passkey decision.
+   */
+  async onRemoteDeny(itemId: string): Promise<{ ok: boolean; reason?: string }> {
+    if (GROUP_ID.test(itemId)) {
+      const members = this.deps.held.group(itemId, this.deps.pairing);
+      if (members.length === 0) return { ok: false, reason: 'no such held item' };
+      for (const m of members)
+        this.deps.held.put({
+          ...m,
+          state: 'denied',
+          decidedAt: new Date(this.now()).toISOString(),
+          decidedBy: 'web',
+        });
+      this.deps.log.info(`group ${itemId} refused from the web (${members.length} steps)`);
+      await this.tick();
+      return { ok: true };
+    }
+    const r = this.deps.held.get(itemId);
+    if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
+      return { ok: false, reason: 'no such held item' };
+    this.deps.held.put({
+      ...r,
+      state: 'denied',
+      decidedAt: new Date(this.now()).toISOString(),
+      decidedBy: 'web',
+    });
+    this.deps.log.info(`held ${r.kind} ${r.id} refused from the web`);
+    await this.tick();
+    return { ok: true };
+  }
+
   onPasskeyOffer(o: PasskeyOfferPayload): void {
-    this.deps.passkeys.addOffer(o, this.deps.pairing, this.deps.serverOrigin, new Date(this.now()));
+    this.deps.passkeys.addOffer(
+      o,
+      this.deps.pairing,
+      this.deps.serverOrigin,
+      new Date(this.now()),
+      this.deps.workstationId,
+    );
     this.deps.log.info(
       `passkey "${o.name}" offered by the server: it is NOT trusted until \`guildwise-runner passkey trust\` on this machine`,
     );
@@ -378,18 +699,22 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the workstation');
+        this.deps.refuse(r, 'denied on the workstation', { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
         this.deps.refuse(r, 'not approved on the workstation within 24 hours');
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
+        if (this.deps.defer?.(r)) continue;
         this.running.add(r.id);
         this.deps.held.remove(r.id);
         this.deps.log.info(
-          `running ${r.kind} ${r.id}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
+          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
         );
+        if (r.kind === 'env.ensure' || r.actions?.length)
+          for (const a of r.actions ?? [])
+            this.deps.log.info(`  approved step: ${a.label} [${a.hash.slice(0, 12)}]`);
         try {
           await this.deps.execute(r);
         } catch (err) {
@@ -402,38 +727,133 @@ export class Approvals {
     this.publish();
   }
 
+  /** The ids of the DevOps shift starts held for a yes (`hello.heldShifts`): the server keeps them open on reconnect. */
+  heldShiftIds(): string[] {
+    const ids: string[] = [];
+    for (const r of this.list()) {
+      if (r.state !== 'held' || r.replay?.type !== 'shift.start') continue;
+      const body = r.replay.body as { shiftId?: unknown; kind?: unknown } | null;
+      if (body?.kind === 'devops' && typeof body.shiftId === 'string') ids.push(body.shiftId);
+    }
+    return ids;
+  }
+
+  /**
+   * The common passkey challenge of an eligible group: the same object on every member, reissued to all of them when any
+   * member lacks it or it is stale. Undefined when the group is not passkey-approvable.
+   */
+  private groupChallenge(
+    g: { id: string; hash: string; members: HeldRecord[] },
+    workstationId: string,
+    now: number,
+  ): HeldPasskey | undefined {
+    if (!passkeyMayApproveGroup(g.members)) return undefined;
+    const b = { workstationId, requestHash: g.hash, scope: 'group' as const, group: g.id };
+    const first = g.members[0]?.passkey;
+    if (challengeFresh(first, b, now) && g.members.every((m) => samePasskey(m.passkey, first))) return first;
+    const passkey: HeldPasskey = {
+      ...newPasskeyChallenge({ workstationId, itemId: g.id, kind: 'group', requestHash: g.hash }, now),
+      usedNonce: false,
+      scope: 'group',
+      group: g.id,
+    };
+    for (const m of g.members) this.deps.held.update(m.id, (x) => ({ ...x, passkey }));
+    return passkey;
+  }
+
   /** Sends `approvals.held` when the list (or a passkey challenge) changed; `force` sends it anyway (after welcome). */
   publish(force = false): void {
     const policy = this.deps.policy.get();
-    const credentialIds = policy.passkeys.map((p) => p.credentialId);
+    const workstationId = this.deps.workstationId;
+    // only passkeys that may approve here: bound to this workstation, or trusted before binding existed
+    const credentialIds = workstationId
+      ? policy.passkeys
+          .filter((p) => p.workstationId === undefined || p.workstationId === workstationId)
+          .map((p) => p.credentialId)
+      : [];
     const now = this.now();
     const items: HeldItem[] = [];
+    const { groups } = groupsOf(this.list(), this.deps.pairing);
+    const inGroup = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
+    for (const g of groups) {
+      const command = this.commandFor(g.id);
+      const shiftIds = g.members
+        .map((m) =>
+          m.replay?.type === 'shift.start' ? (m.replay.body as { shiftId?: unknown }).shiftId : undefined,
+        )
+        .filter((x): x is string => typeof x === 'string');
+      const pk =
+        workstationId && credentialIds.length > 0 ? this.groupChallenge(g, workstationId, now) : undefined;
+      items.push({
+        id: g.id,
+        kind: 'group',
+        summary: g.summary,
+        commandHash: g.hash,
+        requestHash: g.hash,
+        ...(pk
+          ? {
+              passkey: {
+                v: 2 as const,
+                challenge: pk.challenge,
+                nonce: pk.nonce,
+                expiresAt: pk.expiresAt,
+                credentialIds,
+              },
+            }
+          : {}),
+        createdAt: g.createdAt,
+        expiresAt: g.expiresAt,
+        ...(command ? { command } : {}),
+        ...(shiftIds[0] ? { shiftId: shiftIds[0] } : {}),
+        group: {
+          members: g.members.map((m) => {
+            const requestId = requestKeyOf(m)?.slice('devops:'.length);
+            return { id: m.id, kind: m.kind, summary: m.summary, ...(requestId ? { requestId } : {}) };
+          }),
+          actions: g.actions.map((a) => a.label),
+          ranWithout: g.ranWithout,
+          shiftIds,
+        },
+      });
+    }
     for (const r of this.list()) {
-      if (r.state !== 'held') continue;
+      if (r.state !== 'held' || inGroup.has(r.id)) continue;
       let rec = r;
-      if (passkeyMayApprove(r.kind) && credentialIds.length > 0) {
-        // a fresh challenge (new nonce) when there is none or it has less than a minute left
-        if (!r.passkey || r.passkey.usedNonce || Date.parse(r.passkey.expiresAt) - now < 60_000) {
-          rec = { ...r, passkey: { ...newPasskeyChallenge(r.commandHash, now), usedNonce: false } };
-          this.deps.held.put(rec);
+      const eligible = !!workstationId && credentialIds.length > 0 && passkeyMayApproveRecord(r);
+      if (eligible && workstationId) {
+        const requestHash = requestHashOf(r);
+        // a fresh challenge (new nonce) when there is none, it is used, has less than a minute left, or was made for
+        // another workstation or another version of the request
+        if (!challengeFresh(r.passkey, { workstationId, requestHash, scope: 'item' }, now)) {
+          const passkey = {
+            ...newPasskeyChallenge({ workstationId, itemId: r.id, kind: r.kind, requestHash }, now),
+            usedNonce: false,
+            scope: 'item' as const,
+          };
+          rec = this.deps.held.update(r.id, (x) => ({ ...x, passkey })) ?? rec;
         }
       }
       const command = this.commandFor(rec.id);
       const shiftId =
         rec.replay?.type === 'shift.start' ? (rec.replay.body as { shiftId?: string }).shiftId : undefined;
+      const requestId = requestKeyOf(rec)?.slice('devops:'.length);
       items.push({
         id: rec.id,
         kind: rec.kind,
         ...(rec.commandId ? { commandId: rec.commandId } : {}),
         ...(command ? { command } : {}),
         ...(shiftId ? { shiftId } : {}),
+        ...(requestId ? { requestId } : {}),
         summary: rec.note ? `${rec.summary} (${rec.note})`.slice(0, 500) : rec.summary,
         commandHash: rec.commandHash,
+        requestHash: requestHashOf(rec),
         createdAt: rec.createdAt,
         expiresAt: rec.expiresAt,
-        ...(rec.passkey && passkeyMayApprove(rec.kind) && credentialIds.length > 0
+        ...(eligible ? { detail: capDetail(rec.detail, 8000) } : {}),
+        ...(rec.passkey?.v === 2 && eligible
           ? {
               passkey: {
+                v: 2 as const,
                 challenge: rec.passkey.challenge,
                 nonce: rec.passkey.nonce,
                 expiresAt: rec.passkey.expiresAt,

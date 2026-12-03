@@ -15,10 +15,27 @@ import {
   ruleBTip,
 } from './git.ts';
 import { type BoundPostAs, commitEnv, NoCommitIdentityError, requireCommitIdentity } from './identity.ts';
-import { integrationBranchName, withIntegrationWorktree } from './integration.ts';
+import { integrationBranchName, sweepIntegrationLeftovers } from './integration.ts';
 import { type LocalOnlyCommit, localOnlyCommits, localOnlyRefusal } from './local-only.ts';
+import {
+  bringBack,
+  cloneRootOf,
+  commitMerge,
+  fetchOrigin,
+  ingest,
+  isAncestorIn,
+  type MergeRepo,
+  MergeRepoError,
+  mergeTrees,
+  originTipIn,
+  type PushCredentials,
+  pushFrom,
+  revParseIn,
+  withMergeRepo,
+} from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
+import { addSignOff } from './sign-off.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**
@@ -39,10 +56,14 @@ export interface SyncMainInput {
   /** The runner's integration directory (a throwaway worktree is made below it). */
   integrationDir: string;
   auth?: GitAuth;
+  /** Drops the app token the host refused for a push to `url` (one retry per push). */
+  renew?: (url: string, rejected: string) => Promise<void>;
   /** The project's "Commit as" setting; absent: the repository's or the workstation's git identity. */
   commitAs?: CommitAs | null;
   /** This repository's entry of the project's post-as plan: with an app it is the app or nothing (fail closed). */
   postAs?: BoundPostAs | null;
+  /** "Sign off commits (DCO)" is on for the repository: the merge commit carries the identity's `Signed-off-by`. */
+  signOff?: boolean;
 }
 
 export type SyncMainOutcome =
@@ -61,19 +82,13 @@ export type SyncMainOutcome =
     };
 
 async function pushWorking(
-  repoPath: string,
-  integration: string,
+  mr: MergeRepo,
+  head: string,
   working: string,
-  auth?: GitAuth,
+  creds: PushCredentials,
 ): Promise<{ ok: true } | { ok: false; why: string; protectedBranch: boolean }> {
-  const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
-  const a = auth && url ? await auth(url) : { args: [], env: {} };
-  // gate-fixes-2: by the sha the runner just made in its integration worktree
-  const head = (await git(integration, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
-  if (!head) return { ok: false, why: 'the merge result could not be read', protectedBranch: false };
-  const push = await git(integration, [...a.args, 'push', 'origin', `${head}:refs/heads/${working}`], {
-    env: a.env,
-  });
+  // gate-fixes-2: by the sha the runner just made in the private merge repository
+  const push = await pushFrom(mr, head, `refs/heads/${working}`, creds);
   if (push.exitCode === 0) return { ok: true };
   const why = (push.stderr || push.stdout).trim();
   return { ok: false, why, protectedBranch: isProtectedBranchRejection(why) };
@@ -94,54 +109,66 @@ export async function syncMainIntoWorking(input: SyncMainInput): Promise<SyncMai
 
     const attempt = async (): Promise<SyncMainOutcome | 'retry'> => {
       const fa = await originAuth(repoPath, input.auth);
-      const fetched = fa
-        ? await git(repoPath, [...fa.args, 'fetch', '--', 'origin', main, working], { env: fa.env })
-        : { stdout: '', stderr: 'no credentials for origin', exitCode: 1 };
-      // A branch that is not on origin (yet) has nothing to sync; a failed fetch (offline) is not a reason to stop the shift.
-      if (fetched.exitCode !== 0) return { kind: 'nothing' };
-      // gate-fixes-2 Rule B: both tips from ls-remote (never refs/remotes, which an agent session can change), as shas
-      const tipOf = async (b: string) => {
-        const sha = await originTip(repoPath, b, fa ?? undefined).catch(() => null);
-        return sha && (await hasCommit(repoPath, sha)) ? sha : null;
-      };
-      const mainSha = await tipOf(main);
-      const workSha = await tipOf(working);
-      if (!mainSha || !workSha) return { kind: 'nothing' };
-      if ((await git(repoPath, ['merge-base', '--is-ancestor', mainSha, workSha])).exitCode === 0)
-        return { kind: 'nothing' };
+      // the shared clone keeps its own view of origin current too (the card branch is cut from it right after)
+      if (fa) await git(repoPath, [...fa.args, 'fetch', '--', 'origin', main, working], { env: fa.env });
+      // D1: both sides come from origin into the runner's private merge repository, which makes the merge and pushes it
+      return withMergeRepo(repoPath, async (mr): Promise<SyncMainOutcome | 'retry'> => {
+        const fetched = fa
+          ? await fetchOrigin(mr, [main, working], fa)
+          : { stdout: '', stderr: 'no credentials for origin', exitCode: 1 };
+        // A branch that is not on origin (yet) has nothing to sync; a failed fetch (offline) is not a reason to stop the shift.
+        if (fetched.exitCode !== 0) return { kind: 'nothing' };
+        // gate-fixes-2 Rule B: both tips from ls-remote (never refs/remotes, which an agent session can change), as shas
+        const mainSha = await originTipIn(mr, main, fa ?? undefined);
+        const workSha = await originTipIn(mr, working, fa ?? undefined);
+        if (!mainSha || !workSha) return { kind: 'nothing' };
+        if (await isAncestorIn(mr, mainSha, workSha)) return { kind: 'nothing' };
 
-      const out = await withIntegrationWorktree(
-        {
+        // leftovers of an older runner's integration worktree
+        await sweepIntegrationLeftovers({
           repoPath,
           dir: join(input.integrationDir, `${input.ref}-sync`),
           root: input.integrationDir,
           tempBranch: integrationBranchName(`${input.ref.toLowerCase()}-sync`),
-          startPoint: workSha,
-        },
-        async (integration): Promise<SyncMainOutcome | 'retry'> => {
-          const m = await git(integration, ['merge', '--no-ff', '-m', message, mainSha], { env });
-          if (m.exitCode !== 0) {
-            const files = (await git(integration, ['diff', '--name-only', '--diff-filter=U'])).stdout
-              .split('\n')
-              .filter(Boolean);
-            await git(integration, ['merge', '--abort']);
-            return { kind: 'needs_card_merge', reason: 'conflict', files, main: mainSha };
-          }
-          const commit = await gitOk(integration, ['rev-parse', 'HEAD']);
-          const pushed = await pushWorking(repoPath, integration, working, input.auth);
-          if (pushed.ok) return { kind: 'merged_into_working', commit, main: mainSha };
-          const app = input.postAs?.source === 'app' ? (input.postAs.app ?? null) : null;
-          const report = app ? describePushRejection(pushed.why, app) : null;
-          const extra = report ? { report } : {};
-          if (pushed.protectedBranch)
-            return { kind: 'needs_card_merge', reason: 'protected', files: [], main: mainSha, ...extra };
-          // The working branch moved while we merged: fetch again and retry once; any other failure falls back.
-          if (/non-fast-forward|fetch first|rejected|stale info/i.test(pushed.why)) return 'retry';
-          return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: mainSha, ...extra };
-        },
-      );
-      if (!out.ok) return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: mainSha };
-      return out.value;
+        });
+        const merged = await mergeTrees(mr, workSha, mainSha);
+        if (merged.kind !== 'clean')
+          return {
+            kind: 'needs_card_merge',
+            reason: 'conflict',
+            files: merged.kind === 'conflict' ? merged.files : [],
+            main: mainSha,
+          };
+        const commit = await commitMerge(mr, {
+          tree: merged.tree,
+          parents: [workSha, mainSha],
+          message,
+          ...(input.signOff ? { signOff: true } : {}),
+          env,
+        });
+        const pushed = await pushWorking(mr, commit, working, {
+          ...(input.auth ? { auth: input.auth } : {}),
+          ...(input.renew ? { renew: input.renew } : {}),
+          plan: input.postAs ? { repos: [input.postAs] } : null,
+        });
+        if (pushed.ok) {
+          // a push from the clone moved its `origin/<working>`; the push here is made elsewhere, so fetch it
+          if (fa) await git(repoPath, [...fa.args, 'fetch', '--', 'origin', working], { env: fa.env });
+          return { kind: 'merged_into_working', commit, main: mainSha };
+        }
+        const app = input.postAs?.source === 'app' ? (input.postAs.app ?? null) : null;
+        const report = app ? describePushRejection(pushed.why, app) : null;
+        const extra = report ? { report } : {};
+        if (pushed.protectedBranch)
+          return { kind: 'needs_card_merge', reason: 'protected', files: [], main: mainSha, ...extra };
+        // The working branch moved while we merged: fetch again and retry once; any other failure falls back.
+        if (/non-fast-forward|fetch first|rejected|stale info/i.test(pushed.why)) return 'retry';
+        return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: mainSha, ...extra };
+      }).catch((err): SyncMainOutcome => {
+        if (err instanceof MergeRepoError)
+          return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: '' };
+        throw err;
+      });
     };
 
     try {
@@ -149,8 +176,8 @@ export async function syncMainIntoWorking(input: SyncMainInput): Promise<SyncMai
       if (first !== 'retry') return first;
       const second = await attempt();
       if (second !== 'retry') return second;
-      const mainSha = (await revParse(repoPath, `refs/remotes/origin/${main}`)) ?? '';
-      return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: mainSha };
+      const mainSha = await withMergeRepo(repoPath, (mr) => revParseIn(mr, `refs/remotes/origin/${main}`));
+      return { kind: 'needs_card_merge', reason: 'push_failed', files: [], main: mainSha ?? '' };
     } catch (err) {
       if (err instanceof NoCommitIdentityError) throw err;
       return { kind: 'nothing' };
@@ -178,6 +205,8 @@ export async function mergeMainIntoCard(
     commitAs?: CommitAs | null;
     postAs?: BoundPostAs | null;
     auth?: GitAuth;
+    /** "Sign off commits (DCO)" is on for the repository. */
+    signOff?: boolean;
   },
 ): Promise<CardMergeOutcome | { error: string }> {
   let main = opts.mainBranch;
@@ -211,54 +240,94 @@ export async function mergeMainIntoCard(
     if (local.length)
       return { error: `the latest main was not merged: ${localOnlyRefusal(base ?? main, local)}` };
   }
-  const mainSha = await revParse(worktree, target);
-  if (!mainSha) return { error: `the main branch '${main}' does not exist in this repository` };
-  if ((await git(worktree, ['merge-base', '--is-ancestor', target, 'HEAD'])).exitCode === 0)
-    return { result: 'up_to_date', main: mainSha };
-  // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
-  const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
-  const mergeArgs = ['merge', '--no-ff', '-m', `Merge ${main} into the card branch`, target];
-  // gate-fixes-2 Rework 1 (B3): the merge runs detached at the head read here and moves the branch by compare-and-swap;
-  // the result is recorded only when that head was the branch's latest record
-  const branch = (await git(worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
-  const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
-  if (!branch || !isSafeGitRef(branch) || !head) return { error: 'the card worktree is not on a branch' };
-  await knowClone(worktree);
-  const trustedBefore = (await latestTip(worktree, `refs/heads/${branch}`))?.sha === head;
-  let files: string[] = [];
-  const moved = await moveBranchAt(
-    worktree,
-    branch,
-    head,
-    `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
-    () => git(worktree, mergeArgs, { env }),
-    async () => {
-      files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout
-        .split('\n')
-        .filter(Boolean);
+  const clone = await cloneRootOf(worktree);
+  if (!clone) return { error: 'the card worktree is not in a git clone' };
+  // D1: the merge is made in the runner's private merge repository. Origin's tip comes from origin, the card head from
+  // the shared clone through upload-pack; the card branch then moves to the result by compare-and-swap.
+  return withMergeRepo(clone, async (mr): Promise<CardMergeOutcome | { error: string }> => {
+    let mainSha: string | null = null;
+    if (await hasRemote(worktree)) {
+      const a = await originAuth(worktree, opts.auth);
+      if (a) await fetchOrigin(mr, [main], a);
+      mainSha = await originTipIn(mr, main, a ?? undefined);
+    }
+    if (!mainSha) {
+      const local = await revParse(worktree, target);
+      if (local && (await ingest(mr, local, { what: `the ${main} branch` })).ok) mainSha = local;
+    }
+    if (!mainSha) return { error: `the main branch '${main}' does not exist in this repository` };
+    const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+    // no `recorded` pin: nothing is pushed here, and an architect may merge on commits of its own shift that are not
+    // recorded yet (the sha is still pinned: fetched by sha). The record rule applies again at completion.
+    if (head) {
+      const got = await ingest(mr, head, { what: 'the card branch' });
+      if (!got.ok) return { error: `the card branch was not merged: ${got.reason}` };
+      if (await isAncestorIn(mr, mainSha, head)) return { result: 'up_to_date', main: mainSha };
+    }
+    // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
+    const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
+    const message = `Merge ${main} into the card branch`;
+    // gate-fixes-2 Rework 1 (B3): the branch moves by compare-and-swap from the head read here; the result is recorded
+    // only when that head was the branch's latest record
+    const branch = (await git(worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
+    if (!branch || !isSafeGitRef(branch) || !head) return { error: 'the card worktree is not on a branch' };
+    await knowClone(worktree);
+    const trustedBefore = (await latestTip(worktree, `refs/heads/${branch}`))?.sha === head;
+    const tm = await mergeTrees(mr, head, mainSha);
+    if (tm.kind === 'error') return { error: `git merge ${mainSha} failed: ${tm.message.slice(0, 300)}` };
+    if (tm.kind === 'clean') {
+      const result = await commitMerge(mr, {
+        tree: tm.tree,
+        parents: [head, mainSha],
+        message,
+        ...(opts.signOff ? { signOff: true } : {}),
+        env,
+      });
+      const back = await bringBack(mr, result);
+      if (back.exitCode !== 0)
+        return {
+          error: `the card branch was not moved: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
+        };
+      const moved = await moveBranchAt(
+        worktree,
+        branch,
+        head,
+        `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
+        () => git(worktree, ['merge', '--ff-only', result]),
+      );
+      if (!moved.ok) return { error: `the card branch was not moved: ${moved.reason}` };
+      if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
+      return { result: 'merged_into_card', commit: moved.sha, main: mainSha };
+    }
+    // A conflict is left in the worktree for the agent to resolve (on its branch): the merge stops before it moves
+    // anything, and the commit that resolves it is the session's own (recorded at its shift end, Rule D).
+    const back = await bringBack(mr, mainSha);
+    if (back.exitCode !== 0)
+      return {
+        error: `the latest main could not be brought in: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
+      };
+    // a conflict-free retry here makes a merge commit in the worktree: signed with the author of `env` when asked
+    const signed =
+      opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
+        ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
+        : message;
+    const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
+    if (again.exitCode === 0)
+      return {
+        result: 'merged_into_card',
+        commit: await gitOk(worktree, ['rev-parse', 'HEAD']),
+        main: mainSha,
+      };
+    const files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout
+      .split('\n')
+      .filter(Boolean);
+    if (files.length === 0) {
+      // Not a content conflict: nothing is left half done.
       await git(worktree, ['merge', '--abort']);
-    },
-  );
-  if (moved.ok) {
-    if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
-    return { result: 'merged_into_card', commit: moved.sha, main: mainSha };
-  }
-  if (!moved.opFailed) return { error: `the card branch was not moved: ${moved.reason}` };
-  if (files.length === 0)
-    // Not a content conflict (unrelated histories, dirty tree): nothing is left half done.
-    return {
-      error: `git merge ${target} failed: ${(moved.opFailed.stderr || moved.opFailed.stdout).trim().slice(0, 300)}`,
-    };
-  // A conflict is left in the worktree for the agent to resolve (on its branch, attached again): the merge stops before
-  // it moves anything, and the commit that resolves it is the session's own (recorded at its shift end, Rule D).
-  const again = await git(worktree, mergeArgs, { env });
-  if (again.exitCode === 0)
-    return {
-      result: 'merged_into_card',
-      commit: await gitOk(worktree, ['rev-parse', 'HEAD']),
-      main: mainSha,
-    };
-  return { result: 'conflict_in_card', files, main: mainSha };
+      return { error: `git merge ${mainSha} failed: ${(again.stderr || again.stdout).trim().slice(0, 300)}` };
+    }
+    return { result: 'conflict_in_card', files, main: mainSha };
+  });
 }
 
 /** Is a merge in progress in the worktree (conflicted or waiting for `git commit`)? */

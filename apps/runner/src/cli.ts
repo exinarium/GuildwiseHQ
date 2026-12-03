@@ -36,6 +36,7 @@ import {
 } from './apps/cli.ts';
 import { probeBwrap } from './box/bwrap.ts';
 import { t12Warning } from './box/t12.ts';
+import { declaredPorts, readShmContainers, shmDoctorLines, shmSockets } from './box/test-service-shm.ts';
 import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { requestRotatedToken } from './connection/rotate.ts';
@@ -50,9 +51,10 @@ import {
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
 import { gitVersion } from './git/git.ts';
-import { scanRepos } from './git/repo-scan.ts';
+import { scanAllRepos, withRemote } from './git/repo-scan.ts';
 import { connectionLine } from './health/connection.ts';
 import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
+import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
 import { AutomatedAppIntegration } from './integrations/automated-app.ts';
@@ -76,7 +78,14 @@ import {
 import { resolveDataDir, runnerPaths } from './paths.ts';
 import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
-import { applyDockerEnv } from './policy/docker-env.ts';
+import {
+  applyDockerEnv,
+  daemonSocket,
+  dockerChoiceNotice,
+  missingDockerSocket,
+  readDockerChoice,
+  writeDockerChoice,
+} from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import {
@@ -110,6 +119,7 @@ import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
 import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } from './toolchain/extras.ts';
+import { PgpTool } from './toolchain/pgp-verify.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
 import { detectLayout, ensureGuildwiseAlias } from './update/layout.ts';
@@ -117,6 +127,7 @@ import { currentReleaseProof } from './update/proof.ts';
 import { Updater } from './update/updater.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
+import { audit } from './window/audit.ts';
 import { registerApprovalsCommands } from './window/cli.ts';
 import { startApprovalsWindow } from './window/server.ts';
 
@@ -317,9 +328,25 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   ];
   // Order (deps-without-sudo §4): the first check sees the DOCKER_HOST the runner inherited; then applyDockerEnv points
   // DOCKER_HOST at the daemon policy.json names, and the later checks (after `welcome`) see that one.
+  const dockerNotices: string[] = [];
   const startupCheck = async (serverRequiresSigned: boolean) => {
     const policy = policyStore.get();
+    // the Docker choice: a socket the policy's mode needs but that is not there, and a mode that changed unnoticed
+    dockerNotices.length = 0;
+    if (!mock) {
+      const missing = missingDockerSocket(policy, {
+        uid: typeof process.getuid === 'function' ? process.getuid() : null,
+        instance: instanceOfUser(currentUser()),
+      });
+      if (missing) dockerNotices.push(missing);
+      const rec = readDockerChoice(policyStore.dir);
+      if (!rec && policyStore.exists() && !policyStore.read().error)
+        writeDockerChoice(policyStore.dir, policy, 'start');
+      const changed = dockerChoiceNotice(rec, policy);
+      if (changed) dockerNotices.push(changed);
+    }
     return decideStartup({
+      dockerNotices: [...dockerNotices],
       facts: await probeHost({
         paths: startupPaths,
         ...(policy.docker === 'shared' && policy.sharedDocker
@@ -341,9 +368,11 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
     );
   if (first.action === 'warn')
     for (const r of first.reasons)
-      log.warn(
-        `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
-      );
+      if (dockerNotices.includes(r)) log.warn(`start-up check: ${r}`);
+      else
+        log.warn(
+          `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
+        );
   if (first.action === 'refuse')
     log.error(`start-up refused (exit ${STARTUP_REFUSED_EXIT} after telling the server): ${first.reason}`);
   const policyRead = policyStore.read();
@@ -582,6 +611,55 @@ function recordedTestServices(statusFile: string): Record<string, TestServicesSe
   }
 }
 
+/** Whether the runner of this status file is alive and connected. */
+export function runnerConnected(statusFile: string): boolean {
+  try {
+    const s = JSON.parse(readFileSync(statusFile, 'utf8')) as { pid?: number; connected?: boolean };
+    if (typeof s.pid !== 'number') return false;
+    process.kill(s.pid, 0);
+    return s.connected === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A12.4 `guildwise-runner ready`: the projects' state as the runner recorded it (the installer's last step). */
+async function ready(opts: {
+  dataDir?: string;
+  pairing?: string;
+  wait?: string;
+  quietFor?: string;
+}): Promise<void> {
+  const sel = selectPairings(opts);
+  const paths = runnerPaths(entryDir(sel.root, sel.entries[0] as PairingEntry));
+  const seconds = (v: string | undefined, d: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.min(n, 86_400) : d;
+  };
+  const code = await waitReady(
+    {
+      connected: () => runnerConnected(paths.status),
+      read: () => readReadiness(paths.readiness),
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      print: (l) => console.log(l),
+      approvalsUrl: () => {
+        try {
+          const port = readFileSync(join(policyDir(), 'window', 'port'), 'utf8').trim();
+          return /^\d{4,5}$/.test(port) ? `http://127.0.0.1:${port}/` : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+    },
+    {
+      waitMs: seconds(opts.wait, 0) * 1000,
+      settle: { ...SETTLE_DEFAULTS, quietForMs: seconds(opts.quietFor, 30) * 1000 },
+    },
+  );
+  process.exitCode = code;
+}
+
 async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
@@ -677,6 +755,19 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     socat: !!socat && socat.exitCode === 0,
   }))
     line(l.ok, l.name, l.detail);
+  // Shared memory of a Postgres test service (docs/RUNNER.md "Local test services"): read-only, 2 s per request.
+  if (recorded && process.platform !== 'win32') {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    let policySocket: string | null = null;
+    try {
+      policySocket = daemonSocket(new PolicyStore().get(), uid);
+    } catch {
+      // no policy: the operator's sockets only
+    }
+    const sockets = shmSockets({ policySocket, env: process.env, uid });
+    const containers = await readShmContainers(sockets, declaredPorts(recorded), 2000).catch(() => null);
+    for (const l of shmDoctorLines(recorded, containers)) line(l.ok, l.name, l.detail);
+  }
   const d = await execa('docker', ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
     () => undefined,
   );
@@ -684,6 +775,14 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     d && d.exitCode === 0 ? true : 'warn',
     'docker',
     d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
+  );
+  // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
+  line(
+    PgpTool.discover() ? true : 'warn',
+    'pinned fetch',
+    PgpTool.discover()
+      ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
+      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
   );
   // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
   for (const l of await ytDlpDoctorLines()) line(l.ok, l.name, l.detail);
@@ -743,12 +842,19 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     line('warn', 'sealing key', err instanceof Error ? err.message : String(err));
   }
   if (config) {
-    const repos = await scanRepos(config.repoRoots);
+    const scanned = await scanAllRepos(config.repoRoots);
+    const repos = withRemote(scanned);
     line(
       repos.length > 0 ? true : 'warn',
       'repos',
       `${repos.length} found under ${config.repoRoots.length} root(s)`,
     );
+    for (const b of scanned.filter((r) => r.broken))
+      line(
+        false,
+        'repo',
+        `${b.localPath} is broken: ${b.broken} (remove the empty placeholder files in its .git, or re-clone it)`,
+      );
     // runner-bare-bin: a hand run has no NODE_EXTRA_CA_CERTS; the instance CA the unit passes is trusted for these fetches only
     const ca = loadInstanceCa();
     const caPem = ca.kind === 'ok' ? ca.pem : undefined;
@@ -990,10 +1096,13 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
 
 async function reposList(opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const config = loadConfig(pairingPaths(opts).config);
-  const repos = await scanRepos(config.repoRoots);
-  if (repos.length === 0)
+  const scanned = await scanAllRepos(config.repoRoots);
+  const repos = withRemote(scanned);
+  const broken = scanned.filter((r) => r.broken);
+  if (repos.length === 0 && broken.length === 0)
     console.log('No repositories found. Add a folder with `guildwise-runner repos add <path>`.');
   for (const r of repos) console.log(`${r.localPath}\t${r.remoteUrl}\t${r.headBranch ?? '(detached)'}`);
+  for (const r of broken) console.log(`${r.localPath}\tBROKEN\t${r.broken}`);
 }
 
 /** Reads one line from the terminal without echoing it (a token); from a pipe when stdin is not a terminal. */
@@ -1790,6 +1899,16 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(doctor);
   program
+    .command('ready')
+    .description(
+      'say whether the projects of this workstation are ready: clones and development environments since the runner connected (exit 0 ready, 1 missing, 4 still preparing)',
+    )
+    .option('--wait <seconds>', 'wait up to this long for the projects to settle', '0')
+    .option('--quiet-for <seconds>', 'settled once nothing new happened for this long', '30')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(ready);
+  program
     .command('pdf-renderer <action>')
     .description(
       'install or check the browser that makes PDF copies of form answers (action: install | status)',
@@ -2011,7 +2130,10 @@ export function buildProgram(): Command {
         console.log(`${e.id}: key ${k.keyId}`);
       }
     });
-  registerPolicyCommands(program);
+  registerPolicyCommands(program, () => ({
+    ...defaultCliDeps(),
+    audit: (e) => audit(policyDir(), null, { ...e, device: 'cli' }),
+  }));
   registerApprovalsCommands(program);
   program
     .command('graph-check <repo>')

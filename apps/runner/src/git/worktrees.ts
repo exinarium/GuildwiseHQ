@@ -18,6 +18,8 @@ import {
   resolveDefaultBranch,
   revParse,
 } from './git.ts';
+import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
+import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, fillSubmodules, type SubmoduleFill } from './submodule-fill.ts';
@@ -37,7 +39,7 @@ export class BaseBranchMissingError extends WorktreeError {
     readonly createFailed?: string,
   ) {
     super(
-      `working branch '${base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}${createFailed ? `; creating it failed: ${createFailed}` : ''}`,
+      `${branchNowhereMessage(base)}${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}${createFailed ? `; creating it failed: ${createFailed}` : ''}`,
     );
   }
 }
@@ -246,6 +248,13 @@ async function ensureWorktreeLocked(input: EnsureWorktreeInput): Promise<Worktre
   // the working branch below, and the shift says so on the card. Create mode starts from the working branch anyway.
   const recreated = spec.mode === 'reuse';
 
+  // A base that only origin has gets a local branch first (never moves an existing one). 'missing' falls through to
+  // the create-from-main fallback below.
+  const lb = await ensureLocalBranch(repoPath, base, input.auth ? { auth: input.auth } : {});
+  // An origin that cannot be asked falls through: the base then fails below with the reason in its message.
+  if (lb.status === 'error' && (lb.reason === 'unsafe-name' || lb.reason === 'create-failed'))
+    throw new WorktreeError(lb.message);
+
   let startPoint = base;
   if (await hasRemote(repoPath)) {
     // With the repo's git auth, like the card-branch fetch above: a private repo that needs a token would otherwise
@@ -349,9 +358,13 @@ async function createWorkingBranchLocked(
     const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
     const a = opts.auth && url ? await opts.auth(url) : { args: [], env: {} };
     // by the recorded sha, never the branch name
-    const push = await git(repoPath, [...a.args, 'push', 'origin', `${start}:refs/heads/${base}`], {
-      env: a.env,
+    // D1: the push leaves from the runner's private repository (the commit comes in by upload-pack, re-hashed)
+    const push = await withMergeRepo(repoPath, async (mr) => {
+      const got = await ingest(mr, start, { what: `the start of '${base}'` });
+      if (!got.ok) return { stdout: '', stderr: got.reason, exitCode: 1 };
+      return pushFrom(mr, start, `refs/heads/${base}`, { auth: async () => a });
     });
+    if (push.exitCode === 0) await git(repoPath, ['update-ref', `refs/remotes/origin/${base}`, start]);
     if (push.exitCode !== 0) {
       await git(repoPath, ['branch', '-D', '--', base]);
       return failed(
@@ -487,6 +500,10 @@ async function readOnlyCheckoutHeld(input: {
       await git(repoPath, ['worktree', 'remove', '--force', '--', path]);
       await rm(path, { recursive: true, force: true });
     }
+    const lb = await ensureLocalBranch(repoPath, base, input.auth ? { auth: input.auth } : {});
+    if (lb.status === 'missing') throw new BaseBranchMissingError(base, null, await branchNames(repoPath));
+    if (lb.status === 'error' && (lb.reason === 'unsafe-name' || lb.reason === 'create-failed'))
+      throw new WorktreeError(lb.message);
     let ref = base;
     if (await hasRemote(repoPath)) {
       const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();

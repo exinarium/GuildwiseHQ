@@ -15,6 +15,8 @@ const OfferRecordSchema = PasskeyOfferPayloadSchema.extend({
   pairing: z.string(),
   serverOrigin: z.string(),
   receivedAt: z.iso.datetime(),
+  /** The workstation id of that pairing; copied into the trusted entry so it approves only there. */
+  workstationId: z.string().min(1).max(100).optional(),
 });
 export type PasskeyOfferRecord = z.infer<typeof OfferRecordSchema>;
 
@@ -44,9 +46,21 @@ export class PasskeyStore {
     return readJson(this.offersFile, z.array(OfferRecordSchema), []);
   }
 
-  addOffer(o: PasskeyOfferPayload, pairing: string, serverOrigin: string, now = new Date()): void {
+  addOffer(
+    o: PasskeyOfferPayload,
+    pairing: string,
+    serverOrigin: string,
+    now = new Date(),
+    workstationId?: string,
+  ): void {
     const rest = this.offers().filter((x) => x.credentialId !== o.credentialId);
-    rest.push({ ...o, pairing, serverOrigin, receivedAt: now.toISOString() });
+    rest.push({
+      ...o,
+      pairing,
+      serverOrigin,
+      receivedAt: now.toISOString(),
+      ...(workstationId ? { workstationId } : {}),
+    });
     this.write(this.offersFile, rest.slice(-50));
   }
 

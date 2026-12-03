@@ -124,6 +124,8 @@ export const EnvEnsurePayloadSchema = z.object({
     )
     .min(1),
   access: DevOpsAccessSchema,
+  /** The organisation has an active tester agent (its E2E browser is wanted, advisory). Absent: unknown, not asked. */
+  testerRole: z.boolean().optional(),
 });
 export type EnvEnsurePayload = z.infer<typeof EnvEnsurePayloadSchema>;
 
@@ -140,6 +142,8 @@ export const RepoInitialCommitPayloadSchema = z.object({
   branch: z.string().min(1).max(250),
   /** The project's Commit as; absent: the clone's or the workstation's git identity. */
   commitAs: CommitAsSchema.optional(),
+  /** The "Sign off commits" setting in effect for the repository: the first commit then carries a Signed-off-by. */
+  signOff: z.boolean().optional(),
 });
 export type RepoInitialCommitPayload = z.infer<typeof RepoInitialCommitPayloadSchema>;
 

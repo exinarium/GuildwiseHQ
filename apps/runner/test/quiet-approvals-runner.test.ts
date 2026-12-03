@@ -326,7 +326,7 @@ describe('phase A: a DevOps chat turn runs inside the box', () => {
 });
 
 describe('phase B: a Desk click beyond the local ceiling', () => {
-  it('runs without it and raises one "needs a change on your computer" step', async () => {
+  it('runs without it and raises one "needs a change on your computer" step per thing (Docker, each folder)', async () => {
     const env = await withRealAuthority(async (_i, ctl) => done(ctl), {
       allowDocker: true,
       ceiling: { docker: false, mountRoots: [], containerEgress: false },
@@ -342,9 +342,11 @@ describe('phase B: a Desk click beyond the local ceiling', () => {
       .of('approvals.held')
       .flatMap((m) => m.steps ?? [])
       .filter((s) => s.kind === 'devops.ceiling');
-    expect(steps.length).toBeGreaterThan(0);
-    expect(steps[0]?.summary).toContain('Docker');
-    expect(steps[0]?.summary).toContain('the folder /srv/app');
+    // A12.3: one step for Docker and one for the folder, not one per request
+    expect([...new Set(steps.map((x) => x.summary))].sort()).toEqual([
+      'DevOps asked for Docker, above the limit set on this computer',
+      'DevOps asked for the folder /srv/app, above the limit set on this computer',
+    ]);
     // it ran in the box without Docker or the folder
     expect(env.adapter.inputs[0]?.devopsBox).toBe(true);
   }, 90_000);
@@ -383,7 +385,6 @@ describe('S6/D9 at runner level, on this computer’s real Docker (skipped witho
       store.write({
         ...store.get(),
         setupDone: true,
-        allowDocker: true,
         docker: 'shared',
         dockerHost: `unix://${SOCK}`,
         ceiling: { docker: true, mountRoots: [], containerEgress: true },
@@ -1108,7 +1109,7 @@ describe('gate-fixes-1 F3 (B1): Docker for an approved DevOps job is decided onc
   ) {
     const dir = tmp('aom-qa-policy-');
     const store = new PolicyStore(dir);
-    // the gate's setup: Docker shared, the ceiling at its default (yes), the legacy local `allowDocker` key unset
+    // the gate's setup: Docker shared, the ceiling at its default (yes)
     store.write({
       ...store.get(),
       setupDone: true,
@@ -1293,7 +1294,7 @@ describe('gate-fixes-1 S1: test services follow the website switch and the ceili
     const off = await up(devopsMsg(uuidv7(), 'services', { access: access(false) }), '{}');
     expect(off).toMatchObject({ ok: false });
     expect(off.error).toContain('Docker is off for this workstation');
-    // the legacy `allowDocker` key is unset: the switch check passes, the next check (no bridge image here) answers
+    // the switch check passes, the next check (no bridge image here) answers
     const on = await up(devopsMsg(uuidv7(), 'services', { access: access(true) }), '{}');
     expect(on.error).toContain('no port bridge image');
     store.update((p) => ({ ...p, ceiling: { ...p.ceiling, docker: false } }));

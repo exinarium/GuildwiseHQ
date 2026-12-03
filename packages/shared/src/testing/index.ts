@@ -30,6 +30,8 @@ export const DESK_SUBKIND = {
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
   handoffCheckBroken: 'handoff_check_broken',
   bugReported: 'bug_reported',
+  /** A clone on a workstation where git fails (for example an empty `.git/commondir`) stayed broken for minutes: one item per clone. */
+  brokenClone: 'broken_clone',
   /** A suite or regression run found the target app on another commit than the one it tests: no bug was filed. */
   regressionTargetMismatch: 'regression_target_mismatch',
   /** The regression loop stopped (redeploy failed, no DevOps engineer, cap, ...) or a rerun went green. */
@@ -58,6 +60,8 @@ export const DESK_SUBKIND = {
   loopParked: 'loop_parked',
   /** The same question asked again on the same card and stage with nothing changed: the card is parked (one item). */
   repeatQuestion: 'repeat_question',
+  /** An environment problem a card asked about (a broken test database, a full disk): one question per problem. */
+  environmentProblem: 'environment_problem',
   /** The same question was answered and asked again `SERIAL_REPEAT.parkAt` times with nothing changed: the card is parked (one item). */
   repeatLoop: 'repeat_loop',
   /** A card used its budget of passes, rounds or shifts: the architect arbitrates, then the owner. */
@@ -76,6 +80,8 @@ export const DESK_SUBKIND = {
    * (prior uncommitted work, ignored files that existed before, nothing could be kept): the owner checks by hand.
    */
   devopsCardWorktree: 'devops_card_worktree',
+  /** A20: DevOps cannot work on a workstation (grant or box setup missing); its requests are parked. */
+  devopsParked: 'devops_parked',
   /** G-Q2: DevOps is trying to resolve a rebase/merge conflict (a notice). */
   conflictAttempt: 'conflict_attempt',
   /** G-Q2: two DevOps attempts failed; the conflict needs a person. */
@@ -91,6 +97,8 @@ export const DESK_SUBKIND = {
   claudeAuthExpired: 'claude_auth_expired',
   /** easy-runner-setup: a step that waits on the workstation, with its copy-paste command (`data.command`). No mail. */
   workstationLocalStep: 'workstation_local_step',
+  /** A24: something a workstation holds until its owner approves it there (or with a passkey). One item per hold. */
+  workstationHold: 'workstation_hold',
   /** easy-runner-setup: the approvals page on the workstation could not start (another program uses its port). */
   workstationWindowError: 'workstation_window_error',
   /** The runner's role smoke test failed for a role on a workstation: that role gets no work there (an alert). */

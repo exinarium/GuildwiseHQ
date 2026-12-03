@@ -13,6 +13,7 @@ const STATUS: Record<DevOpsRequestDto['status'], { tone: Tone; label: string }> 
   needs_approval: { tone: 'amber', label: 'Needs your approval on the desk' },
   done: { tone: 'green', label: 'Done' },
   failed: { tone: 'red', label: 'DevOps could not fix it' },
+  cancelled: { tone: 'neutral', label: 'Cancelled' },
 };
 const ACTIVE = new Set<DevOpsRequestDto['status']>(['queued', 'running', 'needs_approval']);
 

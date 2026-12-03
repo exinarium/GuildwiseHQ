@@ -10,6 +10,8 @@
     hello: null,
     state: null,
     dialogOpen: false,
+    // the typed acceptance sentence for Standard: kept here so the 5 s refresh does not empty the field mid-typing
+    trustPhrase: '',
     timer: null,
     pairTimer: null,
   };
@@ -313,7 +315,30 @@
         { class: it.id === linked ? 'card linked' : 'card', id: `held-${it.id}` },
         h('div', { class: 'card-head' }, h('strong', { text: it.what }), badge(it.kind, '')),
         h('p', { text: it.summary }),
+        it.group
+          ? h(
+              'ol',
+              { class: 'list' },
+              it.group.actions.map((a) => h('li', { text: a.label })),
+            )
+          : null,
+        it.group && it.group.ranWithout.length
+          ? h(
+              'div',
+              null,
+              h('p', { class: 'muted', text: 'Runs without your yes:' }),
+              h(
+                'ul',
+                { class: 'plain' },
+                it.group.ranWithout.map((l) => h('li', { text: l })),
+              ),
+            )
+          : null,
         it.note ? h('p', { class: 'muted', text: it.note }) : null,
+        // the Desk's passkey dialog shows the same code for this exact request: compare them before you approve there
+        typeof it.requestCode === 'string' && it.requestCode
+          ? h('p', { class: 'muted request-code', text: `Request code ${it.requestCode}` })
+          : null,
         h('p', { class: 'muted', text: `Asked ${when(it.createdAt)}. Waits until ${when(it.expiresAt)}.` }),
         it.terminalOnly
           ? h(
@@ -370,6 +395,104 @@
       h('span', null, h('span', { text: label }), sub ? h('small', { text: sub }) : null),
     );
   }
+  /** A12: the trust profile. Strict: ask for everything. Standard: the routine jobs listed here run without asking. */
+  // A12.4: the repositories whose dependency installs run without asking; one click removes one (narrowing)
+  function depsReposBlock(a, note) {
+    const repos = a.dependencyInstallRepos || [];
+    if (!repos.length) return null;
+    return h(
+      'div',
+      { id: 'trust-deps-repos' },
+      h('p', { text: 'Dependency installs without asking (accepted at setup):' }),
+      h(
+        'ul',
+        null,
+        ...repos.map((r) =>
+          h(
+            'li',
+            null,
+            h('span', { text: `${r} ` }),
+            h('button', {
+              class: 'btn',
+              type: 'button',
+              text: 'Remove',
+              'aria-label': `Remove ${r}`,
+              onclick: async () => {
+                const err = await send({ action: 'trust.depsRepo.remove', repo: r });
+                if (err) note.textContent = err;
+                else refresh();
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  function trustProfileBlock(a) {
+    if (!a.trustProfile) return null;
+    const standard = a.trustProfile === 'standard';
+    const list = h('ul', null, ...(a.trustProfileContents || []).map((t) => h('li', { text: t })));
+    const note = h('p', { class: 'muted', text: '' });
+    if (standard) S.trustPhrase = '';
+    const field = h('input', {
+      id: 'trust-phrase',
+      type: 'text',
+      placeholder: a.trustProfilePhrase,
+      'aria-label': 'Sentence to type',
+    });
+    field.value = S.trustPhrase;
+    const widen = h('button', {
+      class: 'btn',
+      type: 'button',
+      text: 'Switch to Standard',
+      onclick: async () => {
+        const err = await send({ action: 'trust.profile', profile: 'standard', accept: field.value });
+        if (err) note.textContent = err;
+        else {
+          S.trustPhrase = '';
+          refresh();
+        }
+      },
+    });
+    widen.disabled = S.trustPhrase !== a.trustProfilePhrase;
+    field.addEventListener('input', () => {
+      S.trustPhrase = field.value;
+      widen.disabled = field.value !== a.trustProfilePhrase;
+    });
+    return h(
+      'div',
+      { id: 'trust-profile', class: 'card linked' },
+      h('h3', { text: `Trust profile: ${standard ? 'Standard' : 'Strict'}` }),
+      h('p', {
+        text: standard
+          ? 'Standard: these routine jobs run without asking you. Anything else still asks, and says what is beyond the profile.'
+          : 'Strict: every DevOps action asks you first. Standard would let these routine jobs run without asking:',
+      }),
+      list,
+      standard ? depsReposBlock(a, note) : null,
+      standard
+        ? h('button', {
+            class: 'btn',
+            type: 'button',
+            text: 'Switch to Strict (ask for everything)',
+            onclick: async () => {
+              const err = await send({ action: 'trust.profile', profile: 'strict' });
+              if (err) note.textContent = err;
+              else refresh();
+            },
+          })
+        : h(
+            'div',
+            null,
+            h('p', { class: 'muted', text: `To switch to Standard, type exactly: ${a.trustProfilePhrase}` }),
+            field,
+            widen,
+          ),
+      note,
+    );
+  }
+
   /** A checkbox change asks first; a cancel puts the box back. */
   const toggle = (question, change) => (box) => {
     const want = box.checked;
@@ -404,7 +527,7 @@
         text: 'A click on the website can allow DevOps up to this limit and never past it. Only this page changes it.',
       }),
       check(
-        'Docker (only Guildwise’s own containers, through a gatekeeper)',
+        'Docker (DevOps: only Guildwise’s own containers, through a gatekeeper; run environments: the docker/compose steps of projects that allow Docker)',
         null,
         c.docker,
         toggle(
@@ -568,6 +691,7 @@
       'section',
       { class: 'panel' },
       h('h2', { text: 'What this computer allows' }),
+      trustProfileBlock(a),
       // quiet-approvals: shown while rows 8 or 9 were never chosen here (they ask until then)
       a.fewerQuestions
         ? h(
@@ -845,6 +969,33 @@
     dlg.showModal();
   }
   function confirmHeld(it, approve, always) {
+    // a grouped approval: one yes for exactly the listed steps (the hash and member versions shown here)
+    if (it.group) {
+      const n = it.group.members.length;
+      if (!approve) {
+        ask(
+          `Refuse all ${n} steps of "${it.summary}"? None of them will run.`,
+          it.detail,
+          'Yes, refuse all',
+          () =>
+            send({
+              action: 'held.denyGroup',
+              id: it.id,
+              members: it.group.members.map((m) => ({ id: m.id })),
+            }),
+        );
+        return;
+      }
+      ask(`${it.summary}: run exactly these ${n} steps?`, it.detail, `Yes, run these ${n} steps`, () =>
+        send({
+          action: 'held.approveGroup',
+          id: it.id,
+          hash: it.group.hash,
+          members: it.group.members.map((m) => ({ id: m.id, version: m.version })),
+        }),
+      );
+      return;
+    }
     if (!approve) {
       ask(`Deny "${it.what}"? It will not run.`, it.detail, 'Yes, deny', () =>
         send({ action: 'held.deny', id: it.id }),
@@ -928,12 +1079,17 @@
   }
 
   // ------------------------------------------------------------ refresh
+  /** True while the owner is typing the Standard acceptance sentence: a re-render would take the focus away. */
+  function typingTrustPhrase() {
+    const el = typeof document.activeElement === 'undefined' ? null : document.activeElement;
+    return !!el && el.id === 'trust-phrase';
+  }
   async function refresh() {
-    if (S.dialogOpen) return;
+    if (S.dialogOpen || typingTrustPhrase()) return;
     let r = await api('GET', '/api/state');
     if (r.status === 401 && (await signIn())) r = await api('GET', '/api/state');
     if (r.status === 401) return showSignIn('This browser is not signed in any more. Pair it again.');
-    if (r.status !== 200) return;
+    if (r.status !== 200 || typingTrustPhrase()) return;
     S.state = r.data;
     renderHeader(r.data.header);
     document.getElementById('app').replaceChildren(...renderState(r.data));
@@ -988,6 +1144,6 @@
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren };
+  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren, typingTrustPhrase };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();

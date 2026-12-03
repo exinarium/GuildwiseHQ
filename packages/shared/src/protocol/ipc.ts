@@ -3,7 +3,11 @@ import { BuildHandoffDataSchema } from '../cards/lean-v6.ts';
 import { NEEDS_SPLIT_MAX_SEAMS } from '../cards/needs-split.ts';
 import { ReviewData, ReviewRisk, TestEvidence } from '../cards/types.ts';
 import { CeoDoneDataSchema, CeoReportDataSchema } from '../ceo/ipc.ts';
-import { DevopsApprovalDataSchema, DevopsDoneDataSchema } from '../devops/index.ts';
+import {
+  DevopsApprovalDataSchema,
+  DevopsDoneDataSchema,
+  DevopsNotNeededDataSchema,
+} from '../devops/index.ts';
 import { CandidatesDataSchema, DigestDataSchema } from '../feed/index.ts';
 import { AnswerReportSchema, EscalateReportSchema, FinalizeReportDataSchema } from '../intake/index.ts';
 import {
@@ -23,6 +27,8 @@ import { PublicationOutcomeSchema } from '../research/index.ts';
 
 export const IPC_REPORT_PATH = '/v1/report';
 export const IPC_RPC_PATH = '/v1/rpc';
+/** Unauthenticated: is this session still live (optionally restoring its env file)? Answers a state, never a token. */
+export const IPC_SESSION_PATH = '/v1/session';
 
 /** Sugar verbs all map to `outcome`. `data` is validated against the outcome's `data` kind (see `outcomeDataSchema`). */
 export const OutcomeReportSchema = z.object({
@@ -163,6 +169,8 @@ export function outcomeDataSchema(kind: string): z.ZodType {
       return DevopsDoneDataSchema;
     case 'devopsApproval':
       return DevopsApprovalDataSchema;
+    case 'devopsNotNeeded':
+      return DevopsNotNeededDataSchema;
     case 'candidates':
       return CandidatesDataSchema;
     case 'digest':
@@ -290,7 +298,10 @@ export const RpcMethodSchema = z.enum([
    * (runner-local, under the local `toolInstall` tick), and leaving the box (`aom devops-outside`: one local yes).
    */
   'toolchain.ensure',
+  /** `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. */
+  'fetch.pinned',
   'devops.outside',
+  'devops.still_needed',
   /** quiet-approvals S6: bring up the test services of a recipe (outer box only; the runner runs Docker itself). */
   'test.services.up',
   /** The DevOps engineer checks or starts this workstation's login to a code host; answered by the runner itself. */

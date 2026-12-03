@@ -1,8 +1,15 @@
 import type { ServerToRunnerOf } from '@aom/shared';
 import { isReadOnlyScan } from '../devops/requests.ts';
 import { type ApprovedRequest, type ApprovedRequests, c2Resume } from './approved-requests.ts';
-import { type DevopsShiftInput, type GateDecision, gateDevopsShift, gateHygiene } from './gate.ts';
+import {
+  type DevopsBlock,
+  type DevopsShiftInput,
+  type GateDecision,
+  gateDevopsShift,
+  gateHygiene,
+} from './gate.ts';
 import { rebind } from './held.ts';
+import { localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
@@ -21,7 +28,7 @@ type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
  * - everything else: inside the box, no hold.
  */
 export type DevopsRoute =
-  | { route: 'refuse'; reason: string }
+  | { route: 'refuse'; reason: string; blocked?: DevopsBlock }
   /** Not a DevOps request shift (release prep): runs exactly as before this change (its own guard). */
   | { route: 'asBefore' }
   | { route: 'scan' }
@@ -84,17 +91,21 @@ function heldTask(
   msg: ShiftStartMsg,
   granted: boolean,
   note: string,
-): Extract<GateDecision, { action: 'hold' }> | { action: 'refuse'; reason: string } {
+): Extract<GateDecision, { action: 'hold' }> | { action: 'refuse'; reason: string; blocked?: DevopsBlock } {
   const d = gateDevopsShift({ ...policy, devopsRequests: 'ask' }, devopsShiftInput(msg), granted);
   if (d.action === 'refuse') return d;
   if (d.action !== 'hold') throw new Error('unreachable');
   return { ...d, detail: `${d.detail}\n\n${note}`, note: d.note ?? note.slice(0, 300) };
 }
 
+function refuse(d: { reason: string; blocked?: DevopsBlock }): Extract<DevopsRoute, { route: 'refuse' }> {
+  return { route: 'refuse', reason: d.reason, ...(d.blocked ? { blocked: d.blocked } : {}) };
+}
+
 export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: RouteDeps): DevopsRoute {
   const input = devopsShiftInput(msg);
   const base = gateDevopsShift(policy, input, deps.granted);
-  if (base.action === 'refuse') return { route: 'refuse', reason: base.reason };
+  if (base.action === 'refuse') return refuse(base);
   // only DevOps request shifts are boxed; release prep keeps its own guard and local yes
   if (msg.kind !== 'devops')
     return base.action === 'hold' ? { route: 'hold', decision: base } : { route: 'asBefore' };
@@ -111,7 +122,16 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
         repos: hygiene.repos.map((r) => r.name),
       }),
     };
-  if (deps.boxMissing && deps.boxBroken) return { route: 'refuse', reason: boxBrokenText(deps.boxMissing) };
+  if (deps.boxMissing && deps.boxBroken)
+    return {
+      route: 'refuse',
+      reason: boxBrokenText(deps.boxMissing),
+      blocked: {
+        cause: 'box',
+        missing: deps.boxMissing,
+        command: localCommand(runnerCli(policy), 'setup'),
+      },
+    };
   // C3 closed by S7: conflict work runs in the box, in a scratch clone the runner makes; the runner moves the branch
   if ((msg.devops?.conflictCard || msg.devops?.conflictRepo) && deps.boxMissing) {
     const d = heldTask(
@@ -120,7 +140,7 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
       deps.granted,
       `The safety box cannot start on this computer (${deps.boxMissing}): approving runs this conflict work outside it.`,
     );
-    return d.action === 'refuse' ? { route: 'refuse', reason: d.reason } : { route: 'hold', decision: d };
+    return d.action === 'refuse' ? refuse(d) : { route: 'hold', decision: d };
   }
   // R2: exactly the job the owner approved on this computer, run as approved (only the ids are new)
   const requestId = msg.devops?.requestId;
@@ -146,7 +166,7 @@ export function routeDevopsShift(policy: Policy, msg: ShiftStartMsg, deps: Route
       deps.granted,
       `The safety box cannot start on this computer (${deps.boxMissing}): approving runs this request outside it.`,
     );
-    return d.action === 'refuse' ? { route: 'refuse', reason: d.reason } : { route: 'hold', decision: d };
+    return d.action === 'refuse' ? refuse(d) : { route: 'hold', decision: d };
   }
   return { route: 'box' };
 }

@@ -63,6 +63,7 @@ import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '..
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
 import { harnessMounts, systemRoBinds } from '../sandbox/harness-sandbox.ts';
+import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
@@ -143,6 +144,7 @@ import {
   type SandboxState,
   sandboxMissing,
   sandboxState,
+  sessionScopedSettings,
   shadowedWrites,
   splitOwnRepository,
   toolchainReadPaths,
@@ -452,7 +454,11 @@ export function cardAttachmentDirs(sandbox: { tmp: string }): string[] {
 }
 
 /** `claude -p <message> --resume <id> --output-format stream-json --verbose --include-partial-messages` (section 14). */
-export function buildClaudeChatCommand(input: ChatStartInput, cfg: ClaudeConfig): ClaudeCommand {
+export function buildClaudeChatCommand(
+  input: ChatStartInput,
+  cfg: ClaudeConfig,
+  opts: { launchSettings?: string } = {},
+): ClaudeCommand {
   const viaStdin = Buffer.byteLength(input.message) > MAX_ARGV_PROMPT_BYTES;
   const args = [
     '-p',
@@ -470,6 +476,7 @@ export function buildClaudeChatCommand(input: ChatStartInput, cfg: ClaudeConfig)
     'dontAsk',
     '--setting-sources',
     'user',
+    ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
     '--strict-mcp-config',
     '--mcp-config',
     join(input.sandbox.configDir, 'mcp.json'),
@@ -721,6 +728,20 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return a;
   }
 
+  /** The command inside the main-clone shield when it applies (sandbox/main-clone-shield.ts); DevOps outside a box is never shielded. */
+  private shielded<C extends { bin: string; args: string[] }>(
+    cmd: C,
+    cwd: string,
+    devops: boolean,
+  ): Promise<C & { wrapped?: true }> {
+    if (devops) return Promise.resolve(cmd);
+    return shieldCommand(cmd, {
+      gitDirs: gitDirsOf(cwd),
+      mainCloneShield: this.cfg.mainCloneShield,
+      sandboxMode: this.cfg.sandbox,
+    });
+  }
+
   /** The runtime configuration an account's sessions run with (see `accountClaudeConfig`). */
   private liveFor(a: ClaudeAccount): ClaudeConfig {
     return a.main ? this.live : accountClaudeConfig(this.cfg, a.credential());
@@ -806,6 +827,32 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** Effective OS-sandbox state of this runtime (see `sandboxState`). */
   sandboxStatus(): SandboxState {
     return sandboxState(this.cfg, this.host.platform, this.host.pathVar);
+  }
+
+  /**
+   * Keeps the session's own env dir out of the agent's shared settings file and into a file of its own (`--settings`).
+   * Concurrent sessions of one agent rewrite the shared file, and Claude Code applies those changes live: a later
+   * session's allow entry would mask this session's env file. The flag file lives in the session's own 0700 env dir.
+   * Returns the file to pass as `--settings`, or undefined when the session has no Claude sandbox or env dir.
+   */
+  private scopeSessionEnv(
+    settings: ClaudeSettings,
+    input: { env: Record<string, string>; sandbox: { home: string } },
+  ): string | undefined {
+    const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
+    const dir = sessionEnvDirOf(input.env.AOM_SHIFT_ENV_FILE, root);
+    const fs = settings.sandbox?.filesystem;
+    if (!dir || !fs) return undefined;
+    const file = join(dir, 'settings.json');
+    try {
+      writeFileSync(file, `${JSON.stringify(sessionScopedSettings(dir))}\n`, { mode: 0o600 });
+      chmodSync(file, 0o600);
+    } catch {
+      // without its own file the session keeps the shared allow entry: masked by a later session at worst, never lost
+      return undefined;
+    }
+    fs.allowRead = (fs.allowRead ?? []).filter((p) => p !== dir);
+    return file;
   }
 
   /** What this session may touch (see claude-policy.ts); without runner paths (unit tests) the data dir is unknown. */
@@ -2279,6 +2326,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     input = this.prepareSkills(dir, input, settings);
     input = this.prepareSubagents(dir, input, settings);
     if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+    const sessionSettings = this.scopeSessionEnv(settings, input);
     await writeFile(join(dir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
     // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
     const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
@@ -2307,15 +2355,18 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ],
       },
       bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
+      sessionSettings ? { launchSettings: sessionSettings } : {},
     );
     if (bk) Object.assign(cmd.env, bk.env);
     const parser = new ClaudeStreamParser();
     const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // The sandbox leaves an empty read-only .git/config.lock behind on the host: removed when the clone's last shift ends.
+    // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
+    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
     const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
     return spawnSession({
-      bin: cmd.bin,
-      args: cmd.args,
+      bin: shielded.bin,
+      args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,
@@ -2468,6 +2519,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const withSkills = review
       ? chatInput
       : this.prepareSubagents(dir, this.prepareSkills(dir, chatInput, chatSettings), chatSettings);
+    const sessionSettings = this.scopeSessionEnv(chatSettings, chatInput);
     await writeFile(join(dir, 'settings.json'), `${JSON.stringify(chatSettings, null, 2)}\n`);
     if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
     else await this.linkCredentials(dir, used, account.key);
@@ -2475,15 +2527,18 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const cmd = buildClaudeChatCommand(
       bk ? { ...chatInputFinal, agent: { ...chatInputFinal.agent, model: bk.model } } : chatInputFinal,
       bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
+      sessionSettings ? { launchSettings: sessionSettings } : {},
     );
     if (bk) Object.assign(cmd.env, bk.env);
     const parser = new ClaudeStreamParser();
     const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // A mention that works leaves the same git lock leftovers a shift does: removed when the clone's last session ends.
-    const releaseRepo = input.work ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
+    // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
+    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
+    const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
     return spawnSession({
-      bin: cmd.bin,
-      args: cmd.args,
+      bin: shielded.bin,
+      args: shielded.args,
+      ...(shielded.wrapped ? { agentWrapped: true } : {}),
       cwd: input.cwd,
       env: cmd.env,
       inheritEnv: false,
@@ -2549,8 +2604,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const mr = this.modelRoute('web_search');
     const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
     const base = buildClaudeOwnerTurnCommand(input, this.noClaudeToken(this.live), {});
+    const ownEnvDir = sessionEnvDirOf(input.env.AOM_SHIFT_ENV_FILE, root);
     const aomRead = [
       input.turnDir,
+      ...(ownEnvDir ? [ownEnvDir] : []),
       this.paths?.bin ?? join(root, 'bin'),
       ...selfCommand('aom')
         .slice(-1)

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { type HygieneRepoResult, looksLikeSecret, NO_COMMIT_IDENTITY_MESSAGE } from '@aom/shared';
 import { git } from '../git/git.ts';
 import { commitEnv, resolveCommitIdentity } from '../git/identity.ts';
+import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
+import { addSignOff } from '../git/sign-off.ts';
 
 type Saved = NonNullable<HygieneRepoResult['savedWork']>;
 
@@ -21,6 +23,12 @@ export const SAVED_WORK_RE = /saved work \d{4}-\d{2}-\d{2}T/;
 async function identityEnv(cwd: string): Promise<Record<string, string> | null> {
   const id = await resolveCommitIdentity(cwd);
   return id ? commitEnv(id) : null;
+}
+
+/** The message with the sign-off of the identity in `env` when "Sign off commits (DCO)" is on (one rule: sign-off.ts). */
+function signedMessage(env: Record<string, string>, message: string, signOff?: boolean): string {
+  if (!signOff || !env.GIT_AUTHOR_NAME || !env.GIT_AUTHOR_EMAIL) return message;
+  return addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL });
 }
 
 /** The stash entries as `{ sha, subject }`, newest first. */
@@ -49,15 +57,18 @@ export async function stashCommits(
   cwd: string,
   tip: string,
   message: string,
-  opts: { log?: (cmd: string) => void } = {},
+  opts: { log?: (cmd: string) => void; signOff?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   const env = await identityEnv(cwd);
   if (!env) return { ok: false, error: NO_COMMIT_IDENTITY_MESSAGE };
   const tree = (await git(cwd, ['rev-parse', `${tip}^{tree}`])).stdout.trim();
   if (!tree) return { ok: false, error: 'could not read the commits to keep' };
-  const i = await git(cwd, ['commit-tree', tree, '-p', tip, '-m', 'index on saved work'], { env });
+  const signed = (msg: string) => signedMessage(env, msg, opts.signOff);
+  const i = await git(cwd, ['commit-tree', tree, '-p', tip, '-m', signed('index on saved work')], { env });
   if (i.exitCode !== 0) return { ok: false, error: i.stderr.trim() || 'git commit-tree failed' };
-  const w = await git(cwd, ['commit-tree', tree, '-p', tip, '-p', i.stdout.trim(), '-m', message], { env });
+  const w = await git(cwd, ['commit-tree', tree, '-p', tip, '-p', i.stdout.trim(), '-m', signed(message)], {
+    env,
+  });
   if (w.exitCode !== 0) return { ok: false, error: w.stderr.trim() || 'git commit-tree failed' };
   opts.log?.(`git -C ${cwd} stash store -m "${message}" ${w.stdout.trim().slice(0, 7)}`);
   const store = await git(cwd, ['stash', 'store', '-m', message, w.stdout.trim()], { env });
@@ -73,7 +84,7 @@ export async function stashCommits(
 export async function saveCommitsStash(
   cwd: string,
   tip: string,
-  opts: { count: number; branch: string; now?: Date; log?: (cmd: string) => void },
+  opts: { count: number; branch: string; now?: Date; log?: (cmd: string) => void; signOff?: boolean },
 ): Promise<{ stash: string; error?: string }> {
   if (await stashKeeps(cwd, tip)) return { stash: 'an earlier saved-work stash' };
   const now = opts.now ?? new Date();
@@ -150,11 +161,8 @@ export async function migrateSavedWorkBranches(
       if (!name.startsWith(OLD_PREFIX)) continue;
       if (!(await keep(name, tip, 'from origin'))) continue;
       opts.log?.(`git -C ${cwd} push origin --delete ${name}`);
-      const del = await git(
-        cwd,
-        [...(opts.auth?.args ?? []), 'push', 'origin', '--delete', '--', name],
-        opts.auth ? { env: opts.auth.env } : {},
-      );
+      // D1: the delete leaves from the runner's private repository
+      const del = await withMergeRepo(cwd, (mr) => pushDeleteFrom(mr, name, opts.auth));
       if (del.exitCode === 0) {
         await git(cwd, ['update-ref', '-d', `refs/remotes/origin/${name}`]);
         actions.push(`kept the commits of origin/${name} in a stash and removed that branch from origin`);
@@ -194,7 +202,7 @@ export async function dirtyPaths(cwd: string): Promise<string[]> {
  */
 export async function saveUncommittedWork(
   cwd: string,
-  opts: { now?: Date; log?: (cmd: string) => void } = {},
+  opts: { now?: Date; log?: (cmd: string) => void; signOff?: boolean } = {},
 ): Promise<{ saved: Saved | null; error?: string }> {
   const all = await dirtyPaths(cwd);
   if (all.length === 0) return { saved: null };
@@ -252,9 +260,17 @@ export async function saveUncommittedWork(
     const headLine = (await git(cwd, ['log', '-1', '--format=%h %s', head])).stdout.trim();
     const branchName = (await git(cwd, ['branch', '--show-current'])).stdout.trim() || '(no branch)';
     const commit = async (tree: string, parents: string[], msg: string) => {
-      const r = await git(cwd, ['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', msg], {
-        env,
-      });
+      const r = await git(
+        cwd,
+        [
+          'commit-tree',
+          tree,
+          ...parents.flatMap((p) => ['-p', p]),
+          '-m',
+          signedMessage(ident, msg, opts.signOff),
+        ],
+        { env },
+      );
       return r.exitCode === 0 ? r.stdout.trim() : '';
     };
     const iCommit = await commit(headTree, [head], `index on ${branchName}: ${headLine}`);

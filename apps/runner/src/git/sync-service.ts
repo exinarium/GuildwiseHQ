@@ -158,7 +158,12 @@ export class SyncService {
         reasonMessage: safeSyncText(`the sync failed: ${why}`, this.deps.home),
       };
     }
-    const report: SyncStatusReport = { ...t, ...result, checkedAt };
+    if (result.created)
+      this.log.info(`created the local working branch ${t.workingBranch} in ${t.remoteUrlNormalized}`, {
+        repoId: t.repoId,
+      });
+    const { created: _created, ...wire } = result;
+    const report: SyncStatusReport = { ...t, ...wire, checkedAt };
     if (result.reason && !isQuietRepoSyncReason(result.reason))
       this.log.info(
         `working branch sync left ${t.workingBranch} unchanged in ${t.remoteUrlNormalized} ` +

@@ -456,28 +456,26 @@ describe('question shifts count for the loop breaker', () => {
 });
 
 describe('topic routing', () => {
-  it('environment goes to DevOps as a request and parks the card on it (no question for anyone else)', async () => {
+  it('environment is one Desk question for the owner: no DevOps request, no question for anyone else', async () => {
     await reset();
     await w.hire('Bea', 'builder', 'junior');
     await w.hire('Sam', 'builder', 'senior');
-    const { card, start, res } = await buildAndAsk('Needs the app', {
+    const { card, res } = await buildAndAsk('Needs the app', {
       text: 'The staging app is not running, how do I test?',
       topic: 'environment',
     });
     expect(res).toMatchObject({ accepted: true });
-    expect(res.message).toMatch(/DevOps/);
     const c = await cardRow(card.id);
-    expect(c).toMatchObject({ status: 'waiting', claim_id: null });
-    expect(c.parked_request_id).not.toBeNull();
-    const reqs = await q('SELECT * FROM devops_requests WHERE card_id=$1', [card.id]);
-    expect(reqs).toHaveLength(1);
-    expect(reqs[0]!.requested_by_id).toBe(await agentId('Bea'));
-    expect(reqs[0]!.summary).toMatch(/environment/);
-    // Sam, the senior peer, was not asked.
-    expect((await itemsOf(card.id)).filter((i) => i.kind === 'question')).toHaveLength(0);
+    expect(c).toMatchObject({ status: 'blocked', claim_id: null });
+    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(0);
+    const [item] = await itemsOf(card.id);
+    expect(item).toMatchObject({ subkind: 'environment_problem', routed_to: 'manager' });
+    expect((item!.options as Array<{ id: string }>).map((o) => o.id)).toEqual(
+      expect.arrayContaining(['env-fixed', 'env-devops']),
+    );
   });
 
-  it('the park messages and card facts say where the request stands in the DevOps queue', async () => {
+  it('the owner sending it to DevOps parks the card on the request, and the queue position is shown', async () => {
     await reset();
     await w.hire('Bea', 'builder', 'junior');
     const card = await w.card({ title: 'Waits in line' });
@@ -491,9 +489,15 @@ describe('topic routing', () => {
       }),
       201,
     );
-    const res = await ask(start.shiftId, { text: 'The staging app is not running', topic: 'environment' });
+    await ask(start.shiftId, { text: 'The staging app is not running', topic: 'environment' });
     r.ended(start.shiftId, 'reported');
-    expect(res.message).toMatch(/number 1 of 2 in the DevOps queue/);
+    const [item] = await itemsOf(card.id);
+    await ok(
+      w.t.req('POST', `/api/desk/${item!.id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { answer: 'Let DevOps fix it', optionId: 'env-devops' },
+      }),
+    );
     const c = await cardRow(card.id);
     expect(c.status).toBe('waiting');
     const notes = await q(
@@ -512,21 +516,16 @@ describe('topic routing', () => {
     expect((running[1] as any).environment.devopsRequest.queue).toMatch(/^running now/);
   });
 
-  it('a second environment question attaches to the open request', async () => {
+  it('a non-blocking environment question is a Desk item and files no request', async () => {
     await reset();
     await w.hire('Bea', 'builder', 'junior');
-    const { card, start } = await buildAndAsk('Waits twice', {
+    const { card } = await buildAndAsk('Waits twice', {
       topic: 'tooling',
       blocking: false,
       text: 'The linter binary is missing',
     });
-    const again = await ask(start.shiftId, {
-      topic: 'tooling',
-      blocking: false,
-      text: 'Still no linter binary on this machine',
-    });
-    expect(again.message).toMatch(/already working a request/);
-    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(1);
+    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(0);
+    expect((await itemsOf(card.id)).filter((i) => i.subkind === 'environment_problem')).toHaveLength(1);
     expect((await cardRow(card.id)).status).toBe('claimed');
   });
 
@@ -1070,19 +1069,18 @@ describe('a builder\'s test question under "Test without an environment"', () =>
     r.ended(start.shiftId, 'reported');
   });
 
-  it('OFF + tests: the card is parked on the request as today', async () => {
+  it('OFF + tests: the card is blocked on one Desk question for the owner, no request', async () => {
     await reset();
     await setting(false);
     await w.hire('Bea', 'builder', 'junior');
     const { card, res } = await buildAndAsk('Tests, setting off', testQuestion);
     expect(res.continueShift).toBeUndefined();
-    const c = await cardRow(card.id);
-    expect(c).toMatchObject({ status: 'waiting', claim_id: null });
-    expect(c.parked_request_id).not.toBeNull();
+    expect(await cardRow(card.id)).toMatchObject({ status: 'blocked', claim_id: null });
+    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(0);
     expect(await q('SELECT 1 FROM card_test_gaps WHERE card_id=$1', [card.id])).toHaveLength(0);
   });
 
-  it('ON + a deploy question (topic environment) still parks the card on a real request', async () => {
+  it('ON + a deploy question (topic environment) is a Desk question for the owner, no request', async () => {
     await reset();
     await setting(true);
     await w.hire('Bea', 'builder', 'junior');
@@ -1092,9 +1090,8 @@ describe('a builder\'s test question under "Test without an environment"', () =>
     });
     expect(res.continueShift).toBeUndefined();
     const c = await cardRow(card.id);
-    expect(c).toMatchObject({ status: 'waiting', claim_id: null });
-    expect(c.parked_request_id).not.toBeNull();
-    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(1);
+    expect(c).toMatchObject({ status: 'blocked', claim_id: null });
+    expect(await q('SELECT 1 FROM devops_requests WHERE card_id=$1', [card.id])).toHaveLength(0);
     expect(await q('SELECT 1 FROM card_test_gaps WHERE card_id=$1', [card.id])).toHaveLength(0);
   });
 
@@ -1146,6 +1143,34 @@ describe('a builder\'s test question under "Test without an environment"', () =>
     // idempotent
     expect(await testGapResultPass(w.t.app.ctx)).toBe(0);
     expect(await eventsOfType('BuilderTestsResultArrived')).toHaveLength(1);
+  });
+
+  it('a cancelled test-gap request posts a failed result and does not break the testing pass', async () => {
+    await reset();
+    await setting(true);
+    await w.hire('Bea', 'builder', 'junior');
+    await w.hire('Rex', 'reviewer', 'senior');
+    const card = await w.card({ title: 'Cancelled test gap' });
+    const start = await claimCard(card.id);
+    await p.startShift(r, start);
+    await ask(start.shiftId, testQuestion);
+    await p.report(r, start.shiftId, handoff('DB tests not run'), DIFF_SMALL);
+    r.ended(start.shiftId, 'reported');
+    await until(
+      async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'ended']))[0],
+      3000,
+      'shift ended',
+    );
+    const [req] = await q('SELECT id FROM devops_requests WHERE card_id=$1', [card.id]);
+    await q(
+      `UPDATE devops_requests SET status='cancelled', result_summary='cancelled by Owner' WHERE id=$1`,
+      [req!.id],
+    );
+    expect(await testGapResultPass(w.t.app.ctx)).toBe(1);
+    const [gap] = await q('SELECT * FROM card_test_gaps WHERE card_id=$1', [card.id]);
+    expect(gap).toMatchObject({ result_status: 'failed' });
+    expect(gap!.result_at).not.toBeNull();
+    expect(await testGapResultPass(w.t.app.ctx)).toBe(0);
   });
 
   it('a waiting test question that times out keeps the card claimed', async () => {

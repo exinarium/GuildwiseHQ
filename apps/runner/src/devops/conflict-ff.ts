@@ -3,6 +3,7 @@ import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { type ConflictRecords, conflictRefSnapshot } from '../git/conflict-record.ts';
 import { casUpdateRef, git, moveBranchAt } from '../git/git.ts';
+import { gitIn, ingest, isAncestorIn, mergeTrees, withMergeRepo } from '../git/merge-repo.ts';
 import { knowClone, latestTip, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { hasRunnerPrefix, tidyUpRefusal } from './tidy-up-rules.ts';
 
@@ -47,24 +48,6 @@ async function worktrees(repoPath: string): Promise<Array<{ path: string; branch
       branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1] ?? null,
     }))
     .filter((w) => w.path);
-}
-
-/** git's own merge of `a` and `b`: its tree and the paths it reports as conflicted. */
-async function gitMerge(
-  repoPath: string,
-  a: string,
-  b: string,
-): Promise<{ tree: string; conflicted: string[] } | null> {
-  const r = await git(repoPath, ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b]);
-  if (r.exitCode !== 0 && r.exitCode !== 1) return null;
-  const lines = r.stdout.split('\n');
-  const tree = lines[0]?.trim() ?? '';
-  if (!SHA.test(tree)) return null;
-  const conflicted = lines
-    .slice(1)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  return { tree, conflicted: [...new Set(conflicted)] };
 }
 
 export interface ConflictResolution {
@@ -114,7 +97,13 @@ export async function applyConflictResolution(o: {
     if ((await latestTip(t.repoPath, `refs/heads/${t.branch}`))?.sha !== head)
       return keep('its head is not the one this runner last recorded');
   } else {
-    const a = await ruleA(t.repoPath, t.branch, head, record.originHead ?? null);
+    // D1: ancestry is answered in the runner's private repository, where the commits came in by upload-pack
+    const a = await withMergeRepo(t.repoPath, async (mr) => {
+      const oh = record.originHead ?? null;
+      if (oh && !(await ingest(mr, oh, { what: `origin's ${t.branch}` })).ok)
+        return { push: false as const, notPushed: `origin's ${t.branch} could not be read` };
+      return ruleA(t.repoPath, t.branch, head, oh, (x, y) => isAncestorIn(mr, x, y));
+    });
     if (!a.push && 'notPushed' in a) return keep(a.notPushed);
   }
 
@@ -137,31 +126,66 @@ export async function applyConflictResolution(o: {
   const tip = o.tip ?? refTip;
   const scratch = scratchRef.slice('refs/heads/'.length);
   if (tip === head) return keep(`${scratch} holds no resolution`);
-  if ((await git(t.repoPath, ['merge-base', '--is-ancestor', head, tip])).exitCode !== 0)
-    return keep(`${scratch} does not build on ${t.branch} (merge the base into it, never rebase)`);
-
-  let paths: string[] | undefined;
-  if (t.kind === 'working') {
-    const originHead = record.originHead;
-    if (!originHead) return keep('the conflict record has no origin head');
-    const parents = (await git(t.repoPath, ['rev-list', '--parents', '-n', '1', tip])).stdout
-      .trim()
-      .split(' ')
-      .slice(1);
-    if (parents.length !== 2 || !parents.includes(head) || !parents.includes(originHead))
-      return keep(`${scratch} is not one merge of ${t.branch} and origin/${t.branch}`);
-    const merged = await gitMerge(t.repoPath, head, originHead);
-    if (!merged) return keep('git could not compute the merge to compare with');
-    const diff = await git(t.repoPath, ['diff', '--name-only', '--no-renames', merged.tree, `${tip}^{tree}`]);
-    if (diff.exitCode !== 0) return keep('the resolution could not be compared');
-    const changed = diff.stdout.split('\n').filter(Boolean);
-    const extra = changed.filter((p) => !merged.conflicted.includes(p));
-    if (extra.length)
-      return keep(
-        `${scratch} also changes files that were not in conflict (${extra.slice(0, 5).join(', ')})`,
-      );
-    paths = changed;
-  }
+  // D1: the checks read the runner's private repository: head, the resolution and (working branch) origin's head come in
+  // by upload-pack (re-hashed), so a swapped object in the shared store cannot hide a path from the comparison
+  const checked = await withMergeRepo(
+    t.repoPath,
+    async (mr): Promise<{ keep: string } | { paths?: string[] }> => {
+      const need: Array<[string, string]> = [
+        [t.branch, head],
+        [scratch, tip],
+      ];
+      if (t.kind === 'working' && record.originHead) need.push([`origin's ${t.branch}`, record.originHead]);
+      for (const [what, sha] of need) {
+        const got = await ingest(mr, sha, { what });
+        if (!got.ok) return { keep: `${what} could not be read into the runner's private repository` };
+      }
+      if (!(await isAncestorIn(mr, head, tip)))
+        return { keep: `${scratch} does not build on ${t.branch} (merge the base into it, never rebase)` };
+      if (t.kind !== 'working') return {};
+      const originHead = record.originHead;
+      if (!originHead) return { keep: 'the conflict record has no origin head' };
+      const parents = (await gitIn(mr, ['rev-list', '--parents', '-n', '1', tip])).stdout
+        .trim()
+        .split(' ')
+        .slice(1);
+      if (parents.length !== 2 || !parents.includes(head) || !parents.includes(originHead))
+        return { keep: `${scratch} is not one merge of ${t.branch} and origin/${t.branch}` };
+      const merged = await mergeTrees(mr, head, originHead);
+      if (merged.kind === 'error') return { keep: 'git could not compute the merge to compare with' };
+      const tree = merged.kind === 'clean' ? merged.tree : null;
+      // a conflicted merge has a tree too: merge-tree writes it with the markers
+      const mergedTree =
+        tree ??
+        (
+          await gitIn(mr, [
+            '-c',
+            `attr.tree=${head}`,
+            'merge-tree',
+            '--write-tree',
+            '--no-messages',
+            head,
+            originHead,
+          ])
+        ).stdout
+          .split('\n')[0]
+          ?.trim() ??
+        '';
+      if (!SHA.test(mergedTree)) return { keep: 'git could not compute the merge to compare with' };
+      const conflicted = merged.kind === 'conflict' ? merged.files : [];
+      const diff = await gitIn(mr, ['diff', '--name-only', '--no-renames', mergedTree, `${tip}^{tree}`]);
+      if (diff.exitCode !== 0) return { keep: 'the resolution could not be compared' };
+      const changed = diff.stdout.split('\n').filter(Boolean);
+      const extra = changed.filter((p) => !conflicted.includes(p));
+      if (extra.length)
+        return {
+          keep: `${scratch} also changes files that were not in conflict (${extra.slice(0, 5).join(', ')})`,
+        };
+      return { paths: changed };
+    },
+  );
+  if ('keep' in checked) return keep(checked.keep);
+  const paths = checked.paths;
 
   // the move
   const wts = await worktrees(t.repoPath);

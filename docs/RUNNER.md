@@ -32,7 +32,8 @@ The link works for 30 minutes. The script embeds the server URL, a fresh **singl
 7. pairs (`guildwise-runner pair`) with the workstation the one-time code belongs to. A machine that already has a runner (any server or organization) keeps it: the installer upgrades it only if the server offers a newer version, and the new code pairs it with the new workstation instead of failing or installing a second copy; a code that was already used (the same command run again) is reported and the existing pairing stays;
 8. asks which folders hold your code (suggests `~/src`) and runs `guildwise-runner repos add` for each;
 9. walks you through the `claude` sign-in: subscription (browser login, usage counts against your plan) or API key (stored in `config.json`, mode 0600), or later;
-10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard.
+10. installs the systemd **user service** `aom-runner` (unit in `~/.config/systemd/user`, `PATH` set to the Node and Claude directories), enables lingering (`loginctl enable-linger`) so it survives logout and starts at boot, waits for the runner to connect and runs `guildwise-runner doctor`, streaming each line to the wizard;
+11. **Preparing your projects**: waits for the projects' clones and development environments with `guildwise-runner ready --wait 900` and ends with **Ready**, or with exactly what is still missing and how to fix it (see "Ready command").
 
 **1.10.0 changes to the install** (the numbering above is the older flow; the installer now adds these steps).
 
@@ -76,6 +77,13 @@ runtime reports itself unavailable (no agent is scheduled) unless you opt out ex
 
 macOS needs none of this: it uses the built-in Seatbelt sandbox and no extra installs. Linux needs `bubblewrap` and
 `socat` (step 4).
+
+On Linux and WSL2 the runner starts every agent session on a linked worktree inside a private mount view in which the
+main clone is a copy-on-write overlay (bubblewrap 0.9 or newer; `mainCloneShield`, `auto` by default). The sandbox's
+empty mount-point files then never reach the clone's `.git`; commits, refs, logs and worktree metadata still go to the
+real disk. If the shield cannot start, the runner logs a warning once and falls back to a sweep that removes empty,
+read-only sandbox leftovers (and `*.claude-sandbox-quarantine-*` files) when the clone's last session ends and at
+start-up before the repository scan. Non-empty files are never removed.
 
 1. **Enable WSL2.** In an administrator PowerShell: `wsl --install -d Ubuntu`, then reboot when asked and create the Linux
    user when Ubuntu first starts. Check with `wsl -l -v` that Ubuntu runs as VERSION 2.
@@ -425,7 +433,14 @@ logs/
   devops-audit.jsonl            every shell command of the DevOps engineer, allowed or refused (see "DevOps guardrails")
   shifts/
     <shiftId>.jsonl             raw runtime output for each shift
+merge/
+  <key>.git                     the runner's private repository of one clone (see below)
+  <key>.wt/                     its throwaway worktrees
 ```
+
+### The runner's private repository
+
+A card session can write the clone's git object store, and git does not check an object's hash when it reads it. So the runner never merges, rebases, tags or pushes from the clone. For every clone it keeps one bare repository under `merge/<key>.git`. Objects get into it only through `fetch` (from origin, or from the clone by commit id), so every object is hashed on the way in; there are no alternates and no shared object directory. Every push of the runner to origin leaves from this repository: the release merge-back, tag, ship commit and release prep, the release pull request head, the submodule pin, the hygiene push and rebase, the deletes of merged and saved-work branches, the first commit of an empty repository, the new working branch and the pushes of `aom git push --repo`. The clone's local branches move only by compare-and-swap, after the result was fetched back. Exceptions that are not a shared project clone: the vault notes repository (`vaults/sync.ts`) and a new repository's first content (`repo/create.ts`). A test (`private-pushes.test.ts`) fails when another file passes `push` to git.
 
 ## Configuration
 
@@ -849,6 +864,43 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
 
+### Trust profile (Standard / Strict)
+
+`trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
+
+- **Strict** (the default, and what a policy without the field means): every gated action asks, exactly as in 1.10.x.
+- **Standard**: the routine jobs below run without a hold. Anything else still asks, and the hold names the exact part that is beyond the profile (for example `write to /opt/foo is outside the runner code folder (/home/runner/code)`).
+
+What Standard allows (the list lives in one place, `STANDARD_ALLOWS` in `apps/runner/src/policy/trust-profile.ts`):
+
+| Entry | Meaning |
+|---|---|
+| Tool downloads | checksum-verified tools into the runner's own toolchains folder, as with the "download tools without asking" tick (setup must be done) |
+| Code folder writes | a "Check again" (`env.ensure`) whose extra folders are all new folders inside the runner's code folder runs without a hold; clones by the runner already run in both profiles |
+| Docker | only through the runner's gatekeeper and only where the ceiling allows Docker (unchanged: the profile never opens Docker) |
+
+Dependency installs (`pnpm install` and the like) are **not** part of Standard: they still wait for one local yes, listed with the rest of that "Check again". Under Standard, a "Check again" with a folder outside the code folder runs its checksum-verified downloads first and then asks once, as one grouped approval, only for the rest (dependency installs, tools without a checksum, the outside folders). Never part of Standard: deploys, recipe writes, release packaging and signing, secrets, provider keys, vault delivery writes, new vault remotes, DevOps runs outside the safety box, writes outside the code folder, and tools without a checksum.
+
+The ceiling stays above the profile: a folder inside the code folder but beyond "The most DevOps may get" is refused, not held, and a missing setup holds everything. The seal covers the field like the rest of the policy; a hand edit is a bad seal and everything asks until `guildwise-runner policy accept`. The server can neither set nor widen the profile: it exists only on Approvals on this computer.
+
+Change it on Approvals on this computer, "What this computer allows": **Switch to Strict** is one click; **Switch to Standard** needs the sentence `I accept the Standard profile` typed exactly. Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a wrong sentence is refused and audited as `refused`.
+
+#### Choosing the profile during setup
+
+`guildwise-runner setup` (the installer's "Setting local permissions" step) asks first, before the screen of choices: "How much may DevOps do on this computer without asking you?" The block names everything Standard would write on this computer:
+
+- the trust profile `standard`;
+- the DevOps grant for each DevOps helper the server offers for this workstation (each by name and organisation);
+- "Install packages and tools" for this workstation (item 7);
+- the runner's code folders (`repoRoots` of the runner config) added to "The most DevOps may get" (ceiling folders), each checked as the Approvals page checks a folder; a refused folder is left out and the block says why;
+- dependency installs without asking for exactly the project repositories the server offered at that moment (`dependencyInstallRepos` in `policy.json`, keyed by the normalized remote). Install scripts still follow line 5.
+
+Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard.
+
+There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
+
+Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
+
 ### Installer flags
 
 | Flag | Meaning |
@@ -863,6 +915,7 @@ The DevOps engineer installs stack tools as the runner user, in the runner's own
 | `--devops-requests ask\|auto` | item 2: `ask` (default) holds website-started DevOps tasks for a local yes; `auto` lets them start |
 | `--allow-scripts <repo,...>` | item 5: repositories (URL or name) whose install scripts may run outside the sandbox |
 | `--with-ytdlp`, `--no-ytdlp` | item 6: install yt-dlp (default yes) or not. Env: `GUILDWISE_WITH_YTDLP=1\|0` |
+| `--with-playwright-browser`, `--no-playwright-browser` | item 11: download the browser for end-to-end tests now (default no). Env: `GUILDWISE_WITH_PLAYWRIGHT_BROWSER=1\|0`; with neither, setup's default applies |
 | `--wsl-distro-name <name>` | Windows: the WSL distribution the Linux installer runs in (letters, digits, `.`, `_`, `-`) |
 | `--deploy`, `--deploy-pin-commit`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
 
@@ -882,8 +935,9 @@ The installer asks for administrator rights once ("Administrator rights (once)":
 | 4 | publishing | Ask me first (or never) |
 | 5a... | install scripts per offered repository | No |
 | 6 | yt-dlp | Yes |
+| 11 | browser for end-to-end tests (Playwright Chromium, about 100 MB, shared browser cache) | No |
 
-Items 1 and 5 are left out when nothing is offered. Names come from the server as plain text; control characters are refused. `--yes` alone gives the defaults.
+Items 1 and 5 are left out when nothing is offered. Item 11 is shown only where this runner version has a checksum-pinned browser build for the platform (none is pinned yet, so it is hidden everywhere for now); it reads `Installed` when the runner's own revision is already in the shared cache. On yes, setup installs the runner's own Playwright version's Chromium through the same checksum-verified path as the environment check (see "Tester shifts"), keeps the tool folder's pin, then runs the same missing-libraries check once: missing libraries are printed with the owner's install command, and setup still exits 0 and installs no system package. A failure prints one line with the later path. On No nothing is downloaded: the environment check installs the browser when a project needs it (Check again), or run `guildwise-runner setup --with-playwright-browser`. The choice is not written to `policy.json`. Names come from the server as plain text; control characters are refused. `--yes` alone gives the defaults.
 
 ### yt-dlp
 
@@ -915,7 +969,7 @@ Security in brief:
 - Every request must have `Host: 127.0.0.1:<port>`; changes also need a matching `Origin`, same-origin and JSON. No CORS headers, no inline script, no external files.
 - Pairing: the browser makes a key that cannot be exported (stored in the browser), the page shows a code and fingerprint, and `approvals pair <code>` on a terminal as the runner user moves the public key into `window/devices.json`. The code is not secret.
 - Each visit signs a single-use challenge. The session token lives in runner memory only, lasts 30 minutes idle and ends when the runner restarts.
-- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
+- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, the trust profile, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
 - Every change is a JSON line in `window/audit.log` (mode 600).
 - The header shows the instance and server; a named instance other than `prod` gets a warning-coloured band.
 
@@ -930,6 +984,10 @@ guildwise-runner approve <id> --always-writes # DevOps items that name write fol
 guildwise-runner deny <id>
 ```
 
+`deny <id>` on a held DevOps request ends in the same server state as the **Cancel request** button in the web app (the request shows as cancelled, with the workstation's user as who). The other way round, the server sends the durable runner command `devops.cancel` `{requestId, attempt, by}`: the runner withdraws the held item of that request by request id (not by shift id), forgets a remembered yes for it, stops a shift that is running for it and refuses a later `shift.start` of the same attempt (`cancelled by <name>`). A retry is the same request with a higher `devops.attempt` on the shift start; it is held again and a refusal or cancel of an earlier attempt does not apply to it. The hold line and the "still waits for your yes" line say how to cancel: the web Cancel button, then `guildwise-runner deny <id>`.
+
+`devops.cancel` may carry `reason: 'no_longer_needed'` and `keepShiftId`: the shift that reported `aom devops-not-needed` closed the request itself, so the runner drops the hold and the remembered yes but does not stop that shift. A request that waits for a yes is re-checked by a short box session (`recheckOnly`, at most 15 minutes, one at a time, 30 minutes after the hold and then every 2 hours): it sends no `shift.accepted`, `shift.started` or `shift.ended`, may only report `aom devops-not-needed` (forwarded on the held shift id) or `aom devops-still-needed` (runner-local, annotates the held item), and never runs or approves the request. A yes that arrives during a re-check is deferred until the session has stopped.
+
 **Folders DevOps always writes.** A held DevOps item that asked to write outside the box (`aom devops-outside --write <folder>`) opens those folders for that one request. `approve <id> --always-writes`, or "Yes, and always for these folders" on Approvals on this computer, also remembers them in the sealed policy (`devops.writeFolders`) for that item's organization and DevOps engineer only. It is still one question. Every later DevOps request of that engineer then gets them in the inner and the outer box without asking, while the engineer still holds the grant. Each folder is checked again at every shift against the limit ("The most DevOps may get") and the never-lists, and is opened by checked folder handle. Only a local yes adds folders: a passkey decision and `devops requests auto` never do. Each organization and engineer can have at most 8 folders; when the list is full, "always" is refused and nothing is replaced. Removing is the only change: Remove on Approvals on this computer, or:
 
 ```sh
@@ -939,7 +997,35 @@ guildwise-runner devops write-folders remove <organization-id> <path>
 
 `devops revoke <organization-id>` drops that organization's folders. A shift that is already running keeps a removed folder until it ends.
 
-A redeploy at a new commit and a recipe change can also be approved with a passkey from the web page `/workstations/:id/approvals`; the runner verifies every assertion itself.
+**Passkey approvals from the Desk.** Some held items can also be approved with a passkey, from the Desk item of the hold or from the web page `/workstations/:id/approvals`: a redeploy at a new commit, a recipe change, internet for one exact test-services recipe, an environment setup whose every step the Standard profile would allow anyway (a checksum-verified tool download, or a dependency install with every lockfile pinned by sha256 and no install scripts), and a group made only of such items. A folder to write, a tool without a checksum, install scripts, DevOps runs outside the box, grants, deploys, reseals and release signing always need the workstation itself. Terminal and Approvals-page approvals are unchanged.
+
+The runner makes the challenge itself: `base64url(sha256(...))` over a fixed text that names the workstation id of this pairing, the item (or group) id, its kind, the request hash (the item's version over everything shown and run, or the group hash), a fresh nonce and an expiry 5 minutes ahead. The server shows and relays only a challenge that recomputes for that workstation and request; the browser refuses to sign one that does not. Both screens show the same **request code** (the first 12 characters of the request hash), so you can compare the Desk with the computer. When an assertion arrives, the runner checks, in this order, and keeps the item held on the first refusal: the item may be approved with a passkey; a v2 challenge was published (`no passkey challenge was published for this item`); it was not used (`this challenge was already used`); it has not expired (`the challenge expired`); it was made for this workstation (`the approval was made for another workstation`); the request is unchanged (`the request changed after it was shown: look again`); the challenge recomputes over the current values; the passkey is trusted here and, when it is bound, for this workstation (`the passkey is not trusted for this workstation`); then the WebAuthn checks (type, challenge, pinned origin, no cross-origin, RP id, user presence and verification, sign count, signature). The decision is a compare-and-set on the item (or on every member of a group) that spends the challenge in the same write, so it is used at most once, and each approved step is written to the local audit log with `device: passkey`. A passkey offered by the server is remembered with the workstation it was offered for; `passkey trust` binds it to that workstation. A passkey trusted before this version approves on any workstation of its origin until you trust it again. Remember that the server serves the web page: what a passkey can approve is limited to the list above for that reason.
+
+### Grouped approvals
+
+Held items that belong to one environment setup wait together as one group and are answered with one yes, instead of one question per step. The runner decides who joins; the server never names a group.
+
+| Held item | Joins |
+| --- | --- |
+| An environment check (`env.ensure`, "Check again") | the group of its project |
+| Internet for the test services of a project | the group of that project |
+| A DevOps run outside the box | the group of its request, or the project's group when the run works on one of the repositories the environment check prepares |
+| Deploys, recipe writes, releases, secrets, vault and provider changes, chats | never grouped: each is its own decision |
+
+- A newer environment check of a project replaces the older one that still waits (the older one is refused with "replaced by a newer check of the same project"), so "Check again" no longer piles up questions.
+- A group shows a one-line summary ("Set up App: install Node.js 22.23.5, install dependencies (1 repository); runs without your yes: 1 step") and the full list of its steps with their exact details (versions, download addresses and checksums, repositories, commands, folders). What runs without a yes (already done, inside the trust profile) is listed separately.
+- A yes covers exactly the listed steps: it is bound to a hash over every step and every member's version. If a step changed or a new one joined after the group was shown, nothing is approved ("This group changed; look again"); a step that joins later waits in a new group. One no refuses every shown step and none of them runs.
+- An environment check is planned before it waits: the runner works out, without installing anything, which tools it would download (exact version, download address and checksum), which tools it would install without a checksum (the exact commands), which dependency installs it would run (repository, folder, command, lockfile hash) and which folders it would write. Those are the steps of the item. When the approved check runs, it installs only steps whose exact details were approved; a step that changed in between (another version or checksum, another lockfile, another repository or folder) does not run, and the check waits for a new yes for it. If the plan cannot be made (no network, for example), the item says so and a yes installs nothing beyond what may run without one.
+- Dependency installs are always steps that wait for a yes, under both profiles. Under Standard (or with the download tick) the checksum-verified tool downloads are never part of the item: they are listed under "runs without your yes".
+- A step can still be decided on its own (`approve <itemId>`, for example for `--always-writes`); it then leaves the group.
+- A group of two or more is one item on Approvals on this computer ("Yes, run these N steps" / "No, refuse all"), one Desk item and one line in `pending`. A single item looks as before. A passkey approves a group only when every member may be approved with a passkey (the same challenge sits on every member, bound to the group hash), and `--pin` / `--always-writes` apply to one step only.
+- The local audit log (`window/audit.log`) gets one `group.approve` or `group.deny` line and one `held.approve` / `held.deny` line per step, each naming the group, the group hash and every step by hash and label. The CLI writes these lines too (device `cli`).
+
+```sh
+guildwise-runner pending          # a group is one line: <group id>  group  <summary>  (<n> steps)
+guildwise-runner approve <gid>    # prints every step and the group hash, asks once
+guildwise-runner deny <gid>       # refuses every step of the group
+```
 
 ### Grants
 
@@ -951,7 +1037,7 @@ A redeploy at a new commit and a recipe change can also be approved with a passk
 | `formatter pin` / `formatter unpin` | a release formatter runs only while its config is unchanged since pinned |
 | `deploy mode`, `deploy pin-commit`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to a commit (`deployPinCommit`), otherwise it builds whatever is on the deployed branch |
 | `updates allow-unsigned` / `updates disallow-unsigned` | whether this runner may install an unsigned update |
-| `passkey list`, `passkey trust`, `passkey remove` | passkeys whose approvals this runner accepts; a trusted passkey stays until removed here |
+| `passkey list`, `passkey trust`, `passkey remove` | passkeys whose approvals this runner accepts, each bound to the workstation it was offered for; a trusted passkey stays until removed here |
 | `signing add-key --key-id <id> --key-file <path>`, `signing remove-key`, `signing list` | release signing keys (only the path is stored) |
 | `ceo turn [--minutes N]` | one full-power CEO owner turn, up to 60 minutes (the opt-in `ceo full-power on|off` is described under "CEO full power") |
 
@@ -1039,6 +1125,29 @@ guildwise-runner status [--data-dir <path>]
 ```
 
 Shows config summary and whether a runner process is alive (with PID, connection state, active shifts, pending outbox). With several pairings it prints one block per pairing (`--pairing <id|name>` picks one); `guildwise-runner pairings` lists them in one line each.
+
+### Ready command
+
+```sh
+guildwise-runner ready [--wait <seconds>] [--quiet-for <seconds>] [--pairing <id|name>] [--data-dir <path>]
+```
+
+Says whether the projects of this workstation are ready. The running runner records in `<pairing dir>/readiness.json` (mode 0600, written atomically, at most 100 projects and 200 clones) what it did since it connected: each `repo.clone` (cloning, cloned, failed with the reason) and each `env.ensure` (preparing, ready, failed or needs access with the summary and the first fix, or held for a local yes with what is beyond the trust profile). A reconnect keeps the log; a restart of the runner starts a new one.
+
+Without `--wait` it prints the state as it is. With `--wait` it polls every 3 s until the projects have settled: the runner is connected, nothing is cloning or preparing, nothing new happened for `--quiet-for` seconds (default 30), and at least 60 s passed since the connection (time for the server's queued commands to arrive). It prints doctor-style lines:
+
+```
+ok    project website, api: Ready: Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0
+wait  project website: still preparing
+held  project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): …
+FAIL  repository api: could not clone: authentication failed. Fix: see the Repositories tab of the project, then press Try again
+FAIL  project website: Docker is not available to the runner. Fix: …
+ok    projects: none for this workstation yet (add a repository to a project; this computer prepares it by itself)
+```
+
+Exit codes: 0 when every project is ready or there are none; 1 for any `FAIL` or `held` line (also when the runner is not connected); 4 when the wait ran out while something was still preparing.
+
+The Linux installer (and the Windows installer through Ubuntu) runs `guildwise-runner ready --wait 900` as its last step, **Preparing your projects**, after `guildwise-runner doctor` passed. It reports each line to the wizard as a health check and prints **"<App> is ready."** only when the doctor and every project are ok. A `FAIL` or `held` line ends with "installed, but these are still missing:" and the lines (exit 2); a timeout ends with "installed and still preparing your projects" (exit 0, the wizard is not told success). A runner release without `ready` gets a note and the earlier summary. The macOS installer and `install.ps1` itself are unchanged.
 
 ### PDF copy of form answers
 
@@ -1178,6 +1287,7 @@ aom intake map --project <KEY> | aom intake unmapped --note "<why>"
 aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host <h>] --name <name> --private|--public --project <KEY> [--description "<text>"]   # BA chat and DevOps: asks the project owner; their runner creates it after approval
 #   name: owner/repo (github) | group[/subgroup]/project (gitlab) | organization/project/repo (azure-devops) | workspace/repo (bitbucket-cloud)
 aom git status [<provider>] | aom git connect <provider> [--host <h>]   # DevOps only: check or start this workstation's git host login
+aom git fetch|push --repo <dir> [<refspec>...]   # DevOps: the runner runs fetch or push in a registered clone (also for a git server on this computer or network)
 aom git fetch | merge-main | verify-merge   # architect only (investigate stages): the runner fetches origin, merges the latest main, checks a conflict resolution (`aom git push` is refused: agents never push)
 aom design --report <path> --summary "<text>" [--tests-only]   # architect: hand the designed card to build (outcome handoff); --tests-only: the Build stage goes to the tester
 aom design|design revise ... --size <n> --path "<folder or file>"... [--risk low|medium|high] [--seam "<title>: <folder>, <folder>"...]   # architect: size estimate in the project unit, paths touched, declared risk (only raises), split seams (2-8, needed when over budget)
@@ -1223,12 +1333,116 @@ The runner process (outside the agent sandbox, so the network allowlist does not
 - Results (exit code 0 in every case; the first line says which): `Status: ok` plus the header and text; `no transcript available` (`Status: none`); `transcript lookup failed` (`Status: error`); `transcript tool missing: yt-dlp` (`Status: tool_missing`; the agent raises `aom devops "install yt-dlp"`). Text is never invented.
 - A scout's report is rejected when a video or podcast candidate has no transcript lookup; the runner attaches the reference (`transcript: {status, path, chars, autoGenerated}`) to the items itself.
 
+**Pinned upstream files (builder and DevOps shifts):**
+```sh
+aom fetch-pinned --url <https file> --sig <.asc|.sig|.minisig URL> [--key <name|fingerprint|key id>]
+aom fetch-pinned --url <https file> --checksums <SHA256SUMS or .sha256 URL> [--name <file name in that list>] [--checksums-sig <URL> [--key <...>]]
+    [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]
+```
+See "Pinned upstream files (`aom fetch-pinned`)" below.
+
 **Exit codes:**
 - `0`: recorded successfully
 - `1`: error or rejected report (reason printed; can fix and retry within the shift)
 - `2`: verb not available in this version (or feature not yet implemented)
 
 **Full reference:** see `docs/USER-GUIDE.md` for the full `aom` reference and examples.
+
+## Pinned upstream files (`aom fetch-pinned`)
+
+A builder or DevOps shift that must pin an upstream file (a release tarball, a binary archive) in a Dockerfile or a lock file
+needs its SHA-256, and its sandbox usually cannot reach the publisher's host. `aom fetch-pinned` has the runner download the
+file outside the sandbox, check it against the publisher's signature or checksum file, and print the verified hash. A shift
+never asks the owner for a hash: it raises a Desk question only when the command refuses an unknown key (naming the
+fingerprint it needs) or a check fails.
+
+```sh
+aom fetch-pinned --url https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz --sig https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz.asc
+aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--checksums-sig <URL>]
+```
+
+- **Signature mode** (`--sig`): `.asc`, `.sig` or `.gpg` is OpenPGP, `.minisig` is minisign. The key must be in the project's
+  pinned-key list and its prefixes must cover both the file URL and the signature URL. `--key` (a name, a fingerprint or a
+  minisign key id) is only needed when more than one pinned key covers the URL.
+- **Checksum mode** (`--checksums`): the file name must match one entry of the checksum file exactly (GNU `<hash>  <name>`,
+  BSD `SHA256 (<name>) = <hash>`, or a bare `<name>.sha256` file). With `--checksums-sig` the checksum file's signature is
+  checked with a pinned key first. Without it, the checksum file and the file must both lie under a `checksumSources` prefix
+  of the list, and the trust is that of HTTPS to the publisher.
+- **Result and exit codes**: the file name, URL, size, SHA-256, the check (`signature verified` with the key name and
+  fingerprint, or `checksum matched` with the checksum-file URL) and, with `--json`, the shape below. Exit `0` verified; `3`
+  verification failed (tampered file, another key, key material that is not the pinned fingerprint, a bad or missing
+  checksum entry, an expired or revoked key); `4` download failed (DNS, TLS, HTTP status, size limit, timeout); `5` refused by
+  the trust rules (not https, a redirect to http, a host or URL no pinned key covers, an unknown key, a missing or invalid
+  list, gpg missing). A failure never prints a SHA-256.
+  ```json
+  { "ok": true, "status": "verified", "exitCode": 0,
+    "file": { "name": "…", "url": "…", "size": 123, "sha256": "<64 hex>" },
+    "verification": { "mode": "signature|checksum", "format": "openpgp|minisign|null", "result": "signature verified|checksum matched",
+                      "key": { "name": "…", "fingerprint": "…" }, "signatureUrl": "…", "checksumUrl": "…" },
+    "out": "…" }
+  ```
+  A failure is `{ "ok": false, "status": "verification_failed|download_failed|refused", "exitCode": 3|4|5, "reason": "…", "file": { "name", "url" }, "deskHint"?: "…" }`.
+- **Network**: for each call the runner starts its own egress proxy on a Unix socket in a private folder under its data dir
+  (`fetch-quarantine/q-*`). Its allow-list holds only the hosts of the pinned list's prefixes and key URLs (plus the GitHub
+  asset hosts for `github.com`), port 443 only, public addresses only. The shift's own sandbox allow-list is not touched.
+  Only `https://` URLs are accepted; redirects are followed only to `https://` and again through the proxy; at most 5.
+- **Limits** (`config.json`, `fetchPinned`): `maxBytes` (default 512 MiB), `timeoutSec` (default 300, all downloads of a call
+  together), `enabled` (default true). `--max-size` and `--timeout` can only lower them. At most two calls run at once on a
+  runner and one per shift.
+- **Quarantine**: the file is written with mode 0600 into the private folder, outside every repository and agent sandbox,
+  hashed while it streams in, and removed when the call ends (leftovers older than an hour are swept at the next call). It is
+  never unpacked, executed or handed to an interpreter or package manager. `--out <path>` copies it to a new file (mode 0644,
+  never an existing file or a link) in the shift's own scratch or temp folder.
+- **Log**: every call is posted as a note on the card (the URL, the key, the result, the SHA-256) and appended to
+  `logs/fetch-pinned.jsonl`, so a reviewer can see where a pin came from.
+- **Host tools**: OpenPGP checks use the host's `gpg` and `gpgv` from `/usr/bin`, `/usr/local/bin` or `/opt/homebrew/bin`
+  (Linux: `apt install gnupg gpgv`; macOS: `brew install gnupg`), in a throwaway home folder and, on Linux, in a bubblewrap
+  box without a network. `guildwise-runner doctor` warns when they are missing; the OpenPGP checks are then refused, never
+  skipped. minisign checks need no binary.
+
+### The pinned-key list, and how to add a key
+
+The list is a file in the project's vault, `<project folder>/trust/pinned-keys.json` (for example
+`projects/gwp/trust/pinned-keys.json`). A shift cannot change it: the vault is read-only to shifts, a runner-direct vault write
+into a `trust/` folder is refused, and a server-originated `vault.write`, `vault.write_file` or `vault.move` touching `trust/`
+waits for a local yes on this computer. A list that does not parse is refused as a whole (every call exits 5); nothing is
+skipped quietly.
+
+```json
+{
+  "version": 1,
+  "keys": [
+    {
+      "name": "ffmpeg-release",
+      "type": "openpgp",
+      "fingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8",
+      "keyUrl": "https://ffmpeg.org/ffmpeg-devel.asc",
+      "prefixes": ["https://ffmpeg.org/releases/"],
+      "source": "https://ffmpeg.org/download.html, read 2026-12-02"
+    },
+    {
+      "name": "example-tool",
+      "type": "minisign",
+      "keyId": "C13A269B72146859",
+      "publicKey": "RWRZaBRymyY6wdg0yjZ6gr6g+jA1COvQFbgKrPy4kldJPDz2tbAt+awo",
+      "prefixes": ["https://downloads.example.org/tool/"]
+    }
+  ],
+  "checksumSources": [{ "name": "nodejs-dist", "prefixes": ["https://nodejs.org/dist/"] }]
+}
+```
+
+Rules: `name` is unique (`a-z0-9._-`). An OpenPGP key has its full fingerprint (40 or 64 hex digits) and exactly one of
+`keyArmored` (the ASCII-armoured public key) or `keyUrl` (https); a key fetched from a URL is used only when the file holds
+exactly one key and its fingerprint is the pinned one. A minisign key has its `keyId` and `publicKey` (they must agree).
+Every prefix is `https://<lower-case host>/<path>/`: it must end with `/`, with no port, user info, query or fragment, so
+`https://ffmpeg.org/releases/` cannot cover `releases-evil/`.
+
+To add a key (the owner or the manager; a shift asks with a Desk question naming the fingerprint):
+1. Read the fingerprint from the publisher's own page, never from a mirror or from the file being checked.
+2. Add the entry to `projects/<folder>/trust/pinned-keys.json` in the project vault: edit the vault clone on this computer
+   directly, or change it from the web, where the change waits for your yes on this computer.
+3. Ask the shift to run `aom fetch-pinned` again.
 
 ## Adapters: Claude Code, Codex, Direct-model and Mock
 
@@ -1849,6 +2063,27 @@ The runner reports the identity each clone would use (`identity: {name, email, s
 web app shows it in Project settings. Tests set `GIT_CONFIG_GLOBAL` to a temporary file (`test/setup-git.ts`); nothing reads
 the real `~/.gitconfig`.
 
+### Sign off commits (DCO), capability `sign-off:1`
+
+The project setting **Sign off commits (DCO)** (default off, with a per-repository override) reaches the runner as
+`postAs.signOff`: the normalized remote URLs whose value in effect is on (`signOffFor(plan, url)` in `packages/shared`).
+The plan is `null` when no app is selected and nothing signs off, so payloads of everyone else are unchanged. One rule
+lives in `src/git/sign-off.ts`: the setting on means every commit gets `Signed-off-by: <name> <email>` of the identity
+resolved above (the author; never another one, and no identity still fails as before). The setting off means every path
+does what it did before: the release paths (`landByMerge`, `mergeBack`, `commitRelease`, `commitPrepare`) use the explicit
+request, else `detectSignOff` (`dco.ts`), the submodule pin always signs, and everything else adds nothing. `addSignOff`
+never adds an identical line twice.
+
+Agents run git themselves and no hook can force a trailer (`--no-verify`, `commit-tree`, `core.hooksPath`), so the runner
+signs what they made, with no agent process running: `sealBranch` rewrites the commits of the card branch that lack the
+line (same tree, author, committer and dates; merges included) and moves the branch by compare-and-swap. It runs at a
+build handoff, before the diff and the evidence head are measured, at the end of a shift before the shift-end tip is
+recorded, and again at finalize after the rebase, before anything is merged or pushed. Commits that are on origin or on the
+base branch are never rewritten. The runner's own commits (leftovers, merges, syncs of main, rebases, release and docs-prep
+commits, saved-work stashes, the first commit of `repo.create`) carry the trailer when they are made. The server refuses a
+command with `runner_too_old` when a repository signs off and the workstation lacks `sign-off:1`. The repository scan
+reports `signOffRequired` (from `detectSignOff`) for the hint in project settings.
+
 ### Acting as the project's app (push, fetch, `gh`)
 
 A project that posts as a GitHub App sends its post-as plan (`postAs`) with `shift.start`, `finalize.execute`,
@@ -2084,7 +2319,8 @@ unit runs under their own 10-minute budget.
   - **Setup for a workstation or project.**
     1. Postgres on the workstation: `docker compose -f docker-compose.dev.yml up -d postgres` (`127.0.0.1:5433`, user
        `aom` with `CREATEDB`, the test-only password from `docker-compose.dev.yml`; the suite reads its URL from
-       `apps/server/vitest.config.ts`, never from the setting).
+       `apps/server/vitest.config.ts`, never from the setting). It gets 1 GB of shared memory; see "Local test
+       services".
     2. Project settings > Local test services: name `postgres-test`, host `127.0.0.1`, port `5433` (plus Mailpit `1025`
        and `8025` if the server mail tests should run at handoff).
     3. Project settings > checks: the `apps/server` unit suite with a handoff command, for example
@@ -2092,7 +2328,8 @@ unit runs under their own 10-minute budget.
     4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test`.
     5. Check with `aom-runner doctor`: `ok handoff checks: GWP postgres-test 127.0.0.1:5433 reachable now`, or `warn ...
        not answering now` (the runner probes it live), `warn ... not bridged: no network namespace for checks on this
-       platform`, `warn handoff checks: socat not installed`.
+       platform`, `warn handoff checks: socat not installed`. The `test service shm` line reports the Postgres
+       container's shared memory (see "Local test services").
 - **What blocks.** Whole repository: a finding in **any** file at the card's head refuses the handoff, whoever introduced
   it; the refusal groups the findings as "In files this card changed" and "In other files", both blocking. A check that
   produced no verdict refuses too: `timeout`, and `error` (missing tool or script, with the "X: not found" line quoted;
@@ -2133,7 +2370,7 @@ unit runs under their own 10-minute budget.
   the unit suites did not run.
 - **Detection.** `detect` proposes checks, `detectUnits` (builder) proposes one unit suite per package with a `test:unit`
   or `test` script, from the base branch, with a `vitest related` or `jest --findRelatedTests` handoff command where the
-  runner knows one. Proposals wait unconfirmed (Project settings > Run and test).
+  runner knows one. Proposals wait unconfirmed (Environments > Test copies > Tests and settings).
 
 **Submodules are filled before the preparation.** For every card shift with a card worktree (fresh or reopened, never a
 resumed shift, DevOps conflict attempts included) the runner fills the submodules listed in the worktree's `.gitmodules`
@@ -2179,6 +2416,46 @@ All changes to one clone (worktree add and remove, branch create and delete, con
 completions) run one after another under a per-repository lock, so shifts starting together in one clone do not collide
 on `.git/config.lock`. A git command that still hits "could not lock" or `index.lock` is retried a few times.
 
+#### The DevOps git broker (`aom git fetch|push --repo`)
+
+The DevOps engineer's box has no route to a git server on this computer (loopback) or on the local network (private
+addresses): `privateEndpoints` stays empty and a raw `ssh` or `git` from the box to such a host is refused. For a
+repository registered to a project the engineer uses `aom git fetch --repo <dir>` and `aom git push --repo <dir>
+<branch>`: the runner runs git itself, outside the box, with its own credentials. The DevOps prompt lists the registered
+clones whose origin is on this computer or network (project, repository, folder, origin `host:port`).
+
+Where it runs: only in a clone inside `repoRoots` or the runner's `worktrees` folder, compared by real path. The
+temporary folder, an agent's folder (`agents/`, the agent tmp `/tmp/aom-<hash>`, which a box can write) and a folder
+opened for DevOps to write are refused: a box-written `.git/config` could start programs on this computer.
+
+Before any git command (check first, then act; a check that fails or cannot be read is a refusal and nothing runs):
+
+1. **Origin as written.** The clone's own `config` is read as one file without includes
+   (`git config --no-includes --file <common .git>/config --list -z`; a symlink or a file over 256 KiB is refused) and
+   `remote.origin.url` must occur once. Nothing uses `git remote get-url`, which follows `url.*.insteadOf`. Local paths,
+   `file://` and `<transport>::` origins are refused (tests only, `AOM_ALLOW_LOCAL_REMOTES=1`).
+2. **Class of the host.** An IP literal by its address class, `localhost` as loopback, any other name by every address it
+   resolves to (the worst wins). Link-local, metadata and reserved addresses are refused. A leading-zero IPv4 address, a
+   password in the url and a zone id are refused.
+3. **Every origin**: a local key that starts a program is refused: `include.*`, `includeIf.*`,
+   `remote.*.uploadpack|receivepack|vcs`, `core.gitProxy`, `core.askPass`, `credential.*`, `gpg.program`, and a
+   `core.sshCommand` that is not the runner's own (the one it wrote when it cloned). On a public origin an `insteadOf`
+   whose target is loopback, private or local is refused too.
+4. **Loopback or private origin**, in addition: `url.*.insteadOf|pushInsteadOf`, `remote.*.pushurl|proxy`, any `http.*`
+   key; the origin must be the registered repository of a project with a clone on this workstation: same host, same
+   protocol, the registered port (or the protocol default: 22 ssh, 443 https, 80 http, 9418 git), same path and, when the
+   registered url names one, the same ssh user. The server sends the registered urls with the DevOps request
+   (`registeredRepos`); an older server sends none, so these origins are refused. No card session may write in the clone
+   (live writer, checked under the per-clone lock); it works again when the session has ended.
+5. **Hardened run.** `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ALLOW_PROTOCOL` limited to the origin's
+   protocol, `GIT_SSH_COMMAND` the runner's own ssh command, and `-c` overrides for `uploadpack`, `receivepack` and
+   `push.gpgSign`. A self-hosted https server needs the workstation's own git login (`guildwise-runner git-connect`).
+
+A refusal names the key (the subsection of `url`, `credential`, `http` and `includeIf` keys is left out) and never a value,
+is returned to the agent and appears in the shift progress. Rule A, the card-branch rules and the app push refusal are
+unchanged for every origin. The runner's own git work (clone, fetch, worktrees, merge and push of card branches) does not
+go through the broker.
+
 #### Stale-worktree sweep
 
 A safety net for worktrees nobody removed (a crash, a card cancelled while the runner was offline, a database that was
@@ -2203,6 +2480,40 @@ before every ref and path), vault and repository URLs must be `https://`, `ssh:/
 credentials, and every worktree, integration and vault path is resolved with `realpath` and must lie strictly inside the
 runner's `worktrees/`, `integration/` or `vaults/` directory; a path outside (a `..`, an absolute path, a symlink) is
 refused and never deleted. `file://` and local-path remotes exist for tests only (`AOM_ALLOW_LOCAL_REMOTES=1`).
+
+### Local test services
+
+A local test service is a loopback service (name, host, port) that a project's Owner declares in Project settings >
+Local test services, for example `postgres-test` on `127.0.0.1:5433`. How shifts reach it is described in "Local test
+services (GWP-41)" under "Integration tests by the tester", and how handoff unit runs reach it in "Handoff checks",
+"Test services in unit runs (GWP-248)".
+
+- **Shared memory for Postgres.** Postgres keeps parallel-query shared memory in `/dev/shm`. A Postgres used by
+  parallel E2E workers (or parallel unit runs) needs `/dev/shm` of **at least 512 MB**; 1 GB is recommended. With
+  Docker's default of 64 MB, global setup and migrations fail with:
+
+  ```
+  could not resize shared memory segment "/PostgreSQL.…" to 33554432 bytes: No space left on device
+  ```
+
+- **The compose file sets 1 GB.** `docker-compose.dev.yml` gives the `postgres` service `shm_size: 1g`. Check it with
+  `docker exec aom-postgres df -h /dev/shm` (about `1.0G`) or `docker inspect -f '{{.HostConfig.ShmSize}}' aom-postgres`
+  (`1073741824`).
+- **Fixing an existing container.** The size cannot be changed in place (`docker update` has no shared-memory option);
+  the container has to be recreated. After pulling the change, run
+  `docker compose -f docker-compose.dev.yml up -d --force-recreate postgres`; the data stays in the `aom-pgdata` volume.
+  For a container made by hand: `docker rm -f <name>`, then `docker run` it again with `--shm-size=1g` and the same
+  volume and port.
+- **Test services from a recipe.** When the runner starts test services from a project's recipe, a Postgres image
+  (`postgres`, `postgis`, `pgvector`, `timescaledb`, `bitnami/postgresql`, ...) gets 1 GB of shared memory
+  automatically; other services keep their settings.
+- **The doctor.** `guildwise-runner doctor` looks up the container behind each declared loopback port on the Docker
+  daemons this user can read (the runner's own socket, a `unix://` `DOCKER_HOST`, `/run/user/<uid>/docker.sock`,
+  `/var/run/docker.sock`). It only reads container metadata (2 s per request) and never changes a container. It prints
+  `warn test service shm: GWP postgres-test 127.0.0.1:5433: container aom-postgres has 64 MB of shared memory ...` with
+  the fix for a small one, `ok test service shm: ... shared memory 1024 MB` for a healthy one, and `ok ... shared
+  memory not checked: ...` when it cannot tell (the container is stopped, not a container, uses the daemon default or a
+  shared `/dev/shm`, or no daemon is readable).
 
 ### Claude Code sandbox and permissions (per role)
 
@@ -2999,7 +3310,7 @@ and the DevOps engineer split the work:
   source folder sits inside one), case-insensitively, never the home directory or anything above it, and nothing for a clone that
   is not under a repo root. A guide that sits above several clones is listed once, with the repositories it applies to. Only when
   no `BUILD.md` exists anywhere are README files (`README.md`, `README`, `.txt`, `.rst`) used as a fallback. The project's **Build
-  guide** setting (absolute paths on this workstation, Project settings > Run and test; sent as `buildGuides` in `run.start`)
+  guide** setting (absolute paths on this workstation, Environments > Your app; sent as `buildGuides` in `run.start`)
   **replaces all discovery**, the repository's own `BUILD.md` included; the runner reads those files, they are never stored on
   the server. Guides outside the run worktrees are passed as text, and the brief carries the pairs *user's checkout => run
   worktree* (`pathMap`) with the instruction to map paths in a guide accordingly. The plan fingerprint (the runner's `buildHash`)
@@ -3144,13 +3455,14 @@ and the DevOps engineer split the work:
 
 ### Integration tests by the tester
 
-The project setting (Project settings > Run and test > Integration tests: `off`, `local`, `remote`) decides whether the `test` stage of workflow `code` v4 runs. With `local`, the server provisions a test environment per card and the tester works against it. Details of the design are in `docs/design/run-and-integration-tests.md` (sections 4 and 7, P3).
+The project setting (Environments > Test copies > Tests and settings: `off`, `local`, `remote`) decides whether the `test` stage of workflow `code` v4 runs. With `local`, the server provisions a test environment per card and the tester works against it. Details of the design are in `docs/design/run-and-integration-tests.md` (sections 4 and 7, P3).
 
 - **Provisioning.** A card queued at an `environment: 'project'` stage waits until an environment for it is `healthy` on its workstation. The server sends `run.start` with `purpose: 'test'` and `rebaseCard {repoId, cardWorktreePath, baseBranch}`: the runner first rebases the card branch onto its base branch in the card worktree (the stage's `rebaseBefore`, so the tester's own rebase finds nothing to do; a conflict fails the start and sends the card to Rework with the files, `run.status.rebaseConflictFiles`), then cuts the detached run worktrees from the rebased commit and replays the saved run plan (or the DevOps engineer works it out, as for a manual start). The environment lives until the tester's verdict (`run.stop` with `reason: verdict`), or `keepOnFailureMin` after a failed card, or four hours at most.
 - **Forwarders (D6).** Each Bash call of a sandboxed agent has its own network namespace, so `localhost:<port>` there is empty. For a tester shift with an environment the runner listens on one Unix socket per environment port in the agent's private tmp dir (`<tmp>/env/<port>.sock`), connects each connection to `127.0.0.1:<that port>` and nothing else, and refuses it as soon as the environment stops. `AOM_ENV_FORWARDS=<port>=<socket>,...` and `AOM_ENV_ID` are set in the agent's environment. The wrapper `bin/aom-env [--timeout <minutes>] -- <command>` (written next to the `aom` shim, needs `socat` and `timeout`, which the sandbox prerequisites already include) starts a `socat TCP-LISTEN:<port>,bind=127.0.0.1,fork UNIX-CONNECT:<socket>` per forward inside the command's namespace, waits until they listen and runs the command, which finds `http://localhost:<port>` exactly as on the host (same port numbers: cookies, CORS and hard-coded URLs keep working). `--timeout` kills the command's whole process group (exit status 124) so a hanging suite cannot keep the shift busy. Ports 3128 and 1080 (the sandbox proxy bridges) are never forwarded. The tester role already has `allowAllUnixSockets` (browsers) and `allowLocalBinding` (on macOS see "macOS: local binding (loopback) per role"). **Spike (a), 2026-10-14:** a real bubblewrap call with `--unshare-net` (the flags the Claude sandbox uses), `socat` bridging a host Unix socket to a host HTTP server, `curl` and Playwright Chromium to `http://localhost:<port>` inside it: both reach the app. Not available on macOS (Seatbelt has no network namespace; the environment stage is refused there with a message, phase 4).
 - **Commands for the tester** (all answered by the runner, over the IPC): `aom env info` (the environment, its ports and URLs, the suites), `aom env logs <service> [--lines N]`, `aom env restart` (same commit; needs a plan), `aom env suites` and `aom env suites propose --name ... --cmd "..."` (answered by the server: the suites the owner confirmed, and unconfirmed suggestions), and `aom test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]`. The runner reads the JUnit report (relative to the worktree, scratch or temp folder only; a report with failing cases cannot be recorded as passed), attaches the log or report to the card as an attachment (redacted: values of the environment's env files become `***`) and sends `test.suite` to the server, which records `TestSuiteReported`. The server turns a pass after an earlier failure of the same suite in the same shift into `flaky` and counts attempts. `aom test pass` is refused while a confirmed suite of the project has no passing (passed, flaky, skipped) result in the shift. A tester may attach to its own card only suite logs (`source: test suite`).
-- **Local test services (GWP-41).** A project's Owner declares loopback test services (name, host, port) in Project settings; the server stores the list with the project and sends it with the `shift.start` of a card shift whose agent is a builder, reviewer or tester (never DevOps, and no other shift kind carries it). The runner never hard-codes a host or port. `sandbox/test-services.ts` decides which declared services the shift gets: the host must be `127.0.0.1`, `::1` or `localhost`, the port 1 to 65535. A service is refused, and nothing is opened for it, when the role has no shell, the runtime has no per-port opening (neither `claude-code` nor a harness runtime behind the runner's egress proxy), the platform is not Linux or the sandbox is not enforced (macOS Seatbelt has no per-port loopback rule), on Claude Code only, Claude Code is older than 2.1.229 (the first version with port-qualified IP entries) or unknown, the port is the runner's own local HTTP port or a run environment's port, the port is already forwarded to the tester's environment, or the port is 3128 or 1080. The runner never falls back to a wider opening. Each allowed service becomes one exact `host:port` entry (`127.0.0.1:5433`, `[::1]:6379`) in the shift's `sandbox.network.allowedDomains`, which Claude Code's own proxy enforces; there is never a bare `127.0.0.1` or `localhost` entry. With no declared services the generated settings are byte-identical to before. Database drivers ignore proxy variables, so `bin/aom-env` also starts, for each allowed service in `AOM_TEST_SERVICES` (`127.0.0.1:5433,[::1]:6379`), a `socat TCP-LISTEN:<port>,bind=<loopback>,fork PROXY:<proxy>:<host>:<port>` inside the command's namespace that tunnels through the sandbox proxy in `HTTPS_PROXY` with its per-session credential (the way `GIT_SSH_COMMAND` does); the credential is never printed, and without a usable proxy nothing is listened on. The agent runs `aom-env --timeout 20 -- <command>` (for example the `apps/server` suite) and the service is at `127.0.0.1:<port>` as on the host. The shift's instructions have a "Local test services" section naming the reachable pairs, and the reasons for the refused ones; a refused service also adds a progress line. The change applies from the next shift that starts. The runner records the latest decision per project in `status.json` (`testServices`) and `aom-runner doctor` lists it (`ok test service: GWP postgres-test 127.0.0.1:5433 ...`, `warn ... not opened: <reason>`). The harness runtimes whose shell reaches the network only through the runner's egress proxy (Gemini CLI, opencode, and Codex in the harness box; `RuntimeAdapter.usesEgressProxy`) get the same decision, without the Claude Code version gate: each allowed service becomes one exact entry in the egress proxy's `testServices` option (`HarnessLaunch.testServices`), which is kept apart from `privateEndpoints` and is never read by the private-endpoint or org credential checks. The proxy lets a CONNECT or plain `http` request through only when host and port both exactly match an entry (`[::1]` and `::1` are the same host), connects straight to that loopback address, and refuses any other port, loopback address or private address as before (logged through the same `denied()`/`onDeny` path). Entries that are not a loopback test-service host with a valid port are dropped when the proxy starts. `aom-env` tunnels through the box bridge on `127.0.0.1:3128` (`HTTPS_PROXY`), so no shim changes. Only a builder, reviewer or tester card shift passes the list to the proxy, never a chat. Codex with its native sandbox (macOS, or `sandbox: native`) has no egress proxy and still gets no opening. Known limitation: the whole harness box shares one network namespace, so when two commands run through `aom-env` at the same time the second one reuses the first one's listener and loses it when the first ends; run it again. Credentials stay in the project's test configuration, not in the setting. A builder's handoff unit runs reach the same declared services through the runner's own forwarders, see "Handoff checks", "Test services in unit runs (GWP-248)".
+- **Local test services (GWP-41).** A project's Owner declares loopback test services (name, host, port) in Project settings; the server stores the list with the project and sends it with the `shift.start` of a card shift whose agent is a builder, reviewer or tester (never DevOps, and no other shift kind carries it). The runner never hard-codes a host or port. `sandbox/test-services.ts` decides which declared services the shift gets: the host must be `127.0.0.1`, `::1` or `localhost`, the port 1 to 65535. A service is refused, and nothing is opened for it, when the role has no shell, the runtime has no per-port opening (neither `claude-code` nor a harness runtime behind the runner's egress proxy), the platform is not Linux or the sandbox is not enforced (macOS Seatbelt has no per-port loopback rule), on Claude Code only, Claude Code is older than 2.1.229 (the first version with port-qualified IP entries) or unknown, the port is the runner's own local HTTP port or a run environment's port, the port is already forwarded to the tester's environment, or the port is 3128 or 1080. The runner never falls back to a wider opening. Each allowed service becomes one exact `host:port` entry (`127.0.0.1:5433`, `[::1]:6379`) in the shift's `sandbox.network.allowedDomains`, which Claude Code's own proxy enforces; there is never a bare `127.0.0.1` or `localhost` entry. With no declared services the generated settings are byte-identical to before. Database drivers ignore proxy variables, so `bin/aom-env` also starts, for each allowed service in `AOM_TEST_SERVICES` (`127.0.0.1:5433,[::1]:6379`), a `socat TCP-LISTEN:<port>,bind=<loopback>,fork PROXY:<proxy>:<host>:<port>` inside the command's namespace that tunnels through the sandbox proxy in `HTTPS_PROXY` with its per-session credential (the way `GIT_SSH_COMMAND` does); the credential is never printed, and without a usable proxy nothing is listened on. The agent runs `aom-env --timeout 20 -- <command>` (for example the `apps/server` suite) and the service is at `127.0.0.1:<port>` as on the host. The shift's instructions have a "Local test services" section naming the reachable pairs, and the reasons for the refused ones; a refused service also adds a progress line. The change applies from the next shift that starts. The runner records the latest decision per project in `status.json` (`testServices`) and `aom-runner doctor` lists it (`ok test service: GWP postgres-test 127.0.0.1:5433 ...`, `warn ... not opened: <reason>`). The harness runtimes whose shell reaches the network only through the runner's egress proxy (Gemini CLI, opencode, and Codex in the harness box; `RuntimeAdapter.usesEgressProxy`) get the same decision, without the Claude Code version gate: each allowed service becomes one exact entry in the egress proxy's `testServices` option (`HarnessLaunch.testServices`), which is kept apart from `privateEndpoints` and is never read by the private-endpoint or org credential checks. The proxy lets a CONNECT or plain `http` request through only when host and port both exactly match an entry (`[::1]` and `::1` are the same host), connects straight to that loopback address, and refuses any other port, loopback address or private address as before (logged through the same `denied()`/`onDeny` path). Entries that are not a loopback test-service host with a valid port are dropped when the proxy starts. `aom-env` tunnels through the box bridge on `127.0.0.1:3128` (`HTTPS_PROXY`), so no shim changes. Only a builder, reviewer or tester card shift passes the list to the proxy, never a chat. Codex with its native sandbox (macOS, or `sandbox: native`) has no egress proxy and still gets no opening. Known limitation: the whole harness box shares one network namespace, so when two commands run through `aom-env` at the same time the second one reuses the first one's listener and loses it when the first ends; run it again. Credentials stay in the project's test configuration, not in the setting. A builder's handoff unit runs reach the same declared services through the runner's own forwarders, see "Handoff checks", "Test services in unit runs (GWP-248)". A Postgres test service needs at least 512 MB of shared memory; see "Local test services".
 - **Tester shifts and the E2E suite (GWP-102).** A plain command never used an opened port: each Bash call has its own network namespace and `NO_PROXY` covers `127.0.0.1`, so only `aom-env` bridged it. A tester card shift with at least one allowed service now gets `BASH_ENV=<bin>/aom-bridges.sh` (and `SHLVL=1`: `bash -c` with a socket for stdin and `SHLVL` below 2 reads `~/.bashrc` instead of `BASH_ENV`). The sourced file holds the same bridge as `aom-env` (`shims.ts` `TEST_SERVICE_BRIDGE`): silent, once per shell, it skips a port that already listens, detaches each `socat` from the caller's output and ties it to the shell with `setpriv --pdeathsig KILL`, and installs no trap. So `curl`, `psql`, Node and Playwright reach the declared ports in any Bash call; the proxy still lets through only the exact `host:port` entries, so editing `AOM_TEST_SERVICES` opens nothing. Builders and reviewers keep `aom-env`. Every tester card shift also gets a per-shift scratch under its TMPDIR (in the write allow-list, swept at shift end): `AOM_E2E_DIR=<tmp>/e2e`, `PLAYWRIGHT_HTML_OUTPUT_DIR=<tmp>/e2e/playwright-report` and `AOM_AGENT_TMP_ROOT=<tmp>/e2e/agent-tmp`. A runner started inside the shift (the suite's mock runner) puts its agents' tmp dirs and run environments' tmp under `AOM_AGENT_TMP_ROOT` instead of `/tmp`, which is read-only in the sandbox (`agentTmpRoot()`; unset, production paths stay `/tmp/aom-*`). At shift start the runner connects to each allowed service (1 s); one that does not answer adds a progress line and a note line naming it and `Project settings > Local test services`, and the doctor shows `opened but not answering`. Refused lines name the setting too, and the tester note says every other local port is closed and only the Owner opens one. Docker is not available in any tester sandbox: specs that run docker are run through DevOps (`aom devops`).
+- **The browser for tester shifts (shared Playwright cache).** A repository with an E2E suite (a `playwright.config.*` or `@playwright/test` in a `package.json`) gets a `Playwright (E2E)` stack in the Development environment check with one tool, `Playwright Chromium`, which counts toward Ready like any tool. The check reads the Playwright version the lockfile pins (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock` or `bun.lock`; the exact `x.y.z`, the highest when there are several, never a range and never "latest"), maps it to the Chromium revision that release uses (`PLAYWRIGHT_CHROMIUM` in `toolchain/pins.ts`, for example Playwright 1.65 to revision 1254, Chrome 158.0.8127.18) and downloads that revision's Chrome Headless Shell (the browser a headless Playwright launch uses) through the same checksum-verified installer as `aom toolchain ensure`. Neither Playwright nor Chrome for Testing publishes a checksum, so the sha256 of each file is pinned in `pins.ts` (read from `cdn.playwright.dev` and `storage.googleapis.com/chrome-for-testing-public`; both digests must agree). An entry is added only with a verified digest, never with a placeholder (a unit test refuses an empty or non-hex sha256). **No platform is pinned yet:** until the digests for Chrome 158.0.8127.18 are added to `pins.ts`, every platform reports the item as `skipped` (not managed, advisory), nothing is downloaded and testers still need the browser from elsewhere. `playwright install` is never run: it verifies nothing. A mismatch fails the step with `checksum mismatch: refused` and installs nothing. The browser goes into one folder shared by every agent of the workstation account, `~/.local/share/guildwise/toolchains/playwright-browsers/chromium_headless_shell-<revision>` (an `INSTALLATION_COMPLETE` file is written with the content, so a revision is installed once; Check again with the same pin downloads nothing, a new pin installs the new revision and the old one is no longer used). Nothing is written into an agent's `~/.cache/ms-playwright`. A Playwright version this runner has no digest for (a newer release than the runner knows), a repository without a lockfile pin, and a platform without a pinned file say so in the item (the first two fail it; an unpinned platform is `skipped` and advisory): update the runner, or keep `@playwright/test` at a version it knows. A tester role in an organisation whose project has no E2E suite installs the runner's own Playwright revision too, but only as an advisory item: it never changes Ready. `PLAYWRIGHT_BROWSERS_PATH` is set to the cache in tester shifts (only when the sandbox can read it; the `guildwise` toolchain entry also counts when only the cache exists), in the recipe and deps tool boxes and in run environments; the folder is read-only to agents and to the deps box. The tester note tells the tester not to run `playwright install`. **Missing system libraries:** after the install the check runs `ldd` on the browser in the recipe box. If libraries are missing it adds one item, `Chromium system libraries` (`needs_access`), listing them with the exact command for this machine (for example `sudo apt-get install -y libnss3 libasound2t64`; the `t64` names on Ubuntu 24.04+ and Debian 13+), for the machine owner to run. Guildwise installs no system package. The item is advisory: the environment stays Ready, the shift is not marked failed, and the tester records the browser E2E as not run instead of asking DevOps. The runner entry point `installPlaywrightChromium()` (`toolchain/playwright.ts`) installs the runner's own revision through the same guarded path; `guildwise-runner setup` uses it for item 11 of the one screen ("The one screen of choices"), the opt-in pre-install on a new workstation, and runs the same missing-libraries check (`chromiumLibraryCheck` in `toolchain/ensure.ts`). The runner and this repository's `e2e/` suite both pin Playwright 1.65, so for this project a browser pre-installed at setup is the revision a later Check again looks for (a project pinning another version gets its own revision on Check again). The PDF renderer keeps its own browser in `<data dir>/browsers` (unchanged).
 - **Deployed targets (phase 4).** With the project in `remote` mode `brief.environment` has `mode: 'remote'` and a `target` (the deploy target's URL, extra hosts, whether destructive suites may run, the names of its test accounts). Nothing is started. The runner first probes the target URL (any answer below 500 except 502 to 504 counts) and rejects the shift with `environment_not_ready` / `target_unreachable` when it does not answer; the server answers with a blocking desk item. The adapter is given `extraAllowedDomains` = the hostnames of the URL and the extra hosts, so the sandbox's `allowedDomains` is the package registries plus exactly those hosts (an entry without a port opens every port of that host; an entry with a port, such as `127.0.0.1:5433`, opens only that port, see "Local test services"). `AOM_TARGET_URL` and `AOM_TARGET_NAME` are set. **Test accounts** are `env.secret.set` commands (the value sealed in the browser with the runner's public key, as for the sudo password; the payload is emptied on the server when answered and expires after a day): the runner keeps ciphertext only, in `secrets/targets.json` (0600), registers the plain values with the redaction registry at start-up, and for a tester shift on that target writes the declared names to a 0600 dotenv file in the shift's private tmp dir, named by `AOM_ENV_SECRETS_FILE`. Values are also removed from the logs the runner attaches. A name with no value on the workstation is noted in the shift's progress. **Spike (b), 2026-10-14**, a filtering proxy standing in for the sandbox's, reached through a socat bridge inside a real `bwrap --unshare-net` call: `curl` and Chromium pages (Playwright launched with its defaults) reach an allowed host and a blocked host answers 403; Node's `fetch` does only with `NODE_USE_ENV_PROXY=1` (`aom-env` sets it) and fails with `ENOTFOUND` without; Playwright's `request` fixture (APIRequestContext) ignores the proxy variables and needs `proxy: { server: process.env.HTTPS_PROXY }` (the tester instructions say so). **Spike (c), private-address targets (the 192.168.x UAT), not run**: it needs the sandbox's own proxy, which runs only inside an authenticated Claude session; known from the design: the sandbox's `NO_PROXY` covers private ranges, so a tool bypasses the proxy and finds no route in the empty network namespace whatever `allowedDomains` says. Proposal (not built): forward a private target's port through the same Unix-socket forwarders (the runner connects to `<private host>:<port>` instead of `127.0.0.1`), which also keeps the host name out of the sandbox; TLS certificates for a private address make `localhost:<port>` awkward, so it is a decision for when a private target is wanted. Not available on macOS (no network namespace; Seatbelt filters differently).
 - **Instructions.** The runner appends an "Environment" section to the tester's instructions (where the app is, `aom-env`, the suites to run) from `brief.environment`, so testers hired before the role gained its own Environment section (tester v6) work too.
 - **Capability.** The hello announces `runs:3` (not on native Windows). A server provisions only for a workstation that did.
@@ -3164,7 +3476,8 @@ Since quiet approvals, no DevOps request runs unboxed. The runner decides where 
 - **Outer box, after a local yes.** The DevOps profile with its guard (file read-only beside the config dir), the outer mount plan, and Docker only through the gatekeeper. A local yes remembers exactly that job (`approved-requests.json`, sealed, 24 h): the identical re-dispatch runs here without asking; a resume runs here only within the C2 rule (differences only in the approval, appended history, its own session and the resume message, for commands its session asked for; the runner renders the resume text).
 - **Both boxes are built by the runner** with bubblewrap (0.8.0 or newer with `--bind-fd`; `--unshare-all --unshare-user --disable-userns --cap-drop ALL`, `--unshare-net` with the egress proxy, an empty root, `/etc/ssh` hidden) around Claude Code, whose own sandbox is off. Writable: the request folder, `config/<inner|outer>/<requestId>` (reset to the runner's files and the resumed transcript at every start) and its tmp; the outer box also `<root>/devops-tools`. Never present: the policy dir, `held/`, `window/`, `keys/`, other agents, `~/.claude*`, `/run/user/<uid>`, `~/.config/systemd`, the Docker socket. On macOS the boxes are `(deny default)` Seatbelt profiles applied with `sandbox-exec` (Mac QA required).
 - **The model proxy.** No AI login in a box: `ANTHROPIC_BASE_URL` points at a route of the egress proxy that accepts only `/v1/messages` and `/v1/messages/count_tokens` with the session's bearer and adds the API key, OAuth token or the login's current access token outside. Without a credential it can carry, the work is held: "needs an API key for DevOps on this computer".
-- **The local ceiling** (`policy.json` `ceiling`, setup line 10 and the approvals page `#ceiling`): Docker (default yes), extra folders (default none; checked by real path, the never-list always refused, bound through an `O_PATH` fd) and test-container internet (default no). The effective access is the server's switches intersected with it; more raises a `devops.ceiling` step.
+- **The local ceiling** (`policy.json` `ceiling`, setup line 10 and the approvals page `#ceiling`): Docker (default yes), extra folders (default none; checked by real path, the never-list always refused, bound through an `O_PATH` fd) and test-container internet (default no). The effective access is the server's switches intersected with it; more raises a `devops.ceiling` local step per missing folder (`devops.ceiling:folder:<sha256 of the path, 16 hex>`) or for Docker (`devops.ceiling:docker`), whatever the number of requests that ask. `Approvals.listSteps` drops the step once the ceiling covers it (`satisfied`, with the folder check injected as `ceilingCovers`); a request that asked for more still runs narrowed to the ceiling.
+- **A missing grant or a broken DevOps box parks the work.** The runner refuses such a shift with `shift.rejected` reason `devops_blocked` and a `devopsBlocked` field (cause `grant` or `box`, what is missing, the exact local command), when the server announced `devops-park:1`; an older server gets `internal` with the same text. It also pushes `devops.state` (the granted organization and agent pairs, the box state) at welcome and when it changes. The server parks the requests of that workstation, organization and agent (they stay queued and keep their place), raises one `devops_parked` Desk item, probes with a backoff (4 to 30 minutes with `devops.state`, 3 to 15 for a runner that does not push it) and resumes within about a minute of the fix; the item then closes itself. The runner's `devops.grant` local step is not shown as a second item while the park lasts.
 - **The Docker gatekeeper** (`box/docker-proxy.ts`): canonical re-serialised JSON per endpoint, the `guildwise.runner` label on everything, proxy-made networks only, binds only at exact runner roots, no privileges, host modes, devices or off-loopback ports, ambiguous framing and API versions below 1.40 refused. Fronts the policy's daemon (own rootless, shared, Desktop or installed).
 - **Test services** (`aom test-services up <recipe.json>`, approved requests): the runner creates an internal network, the digest-pinned services and a digest-pinned port bridge on 127.0.0.1 (`config.json` `testServicesBridgeImage`). Internet only when the ceiling allows it and a passkey on the Desk approved exactly that recipe (`test.recipe_egress`).
 - **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch.
@@ -3288,7 +3601,10 @@ with no row (everything that existed before) are never held back. The runner (`s
   `packageManager` or the lock file; the Node major from `.nvmrc`, `.node-version`, `.tool-versions` or `engines`), Python
   (`pyproject.toml`, `requirements*.txt`, `Pipfile`; venv, uv, poetry, pipenv), Docker (`Dockerfile`, compose files: the
   CLI and a daemon the runner user may use), Go, Rust, Java (Maven, Gradle; a wrapper means no build tool is needed),
-  Ruby, PHP, and **native Android** (Gradle with the Android plugin, or an `AndroidManifest.xml`). Adding a stack is one
+  Ruby, PHP, **native Android** (Gradle with the Android plugin, or an `AndroidManifest.xml`) and **Playwright (E2E)** (a
+  `playwright.config.*` or `@playwright/test`; its Chromium at the lockfile's version, see "The browser for tester shifts").
+  Re-pin the browser digests in `src/toolchain/pins.ts` by downloading each file from both `cdn.playwright.dev` and
+  `storage.googleapis.com/chrome-for-testing-public` and pinning it only when the two sha256 agree. Adding a stack is one
   object in that table plus a fixture test (`test/toolchain-detect.test.ts`);
 - verifies each tool with its own check (`dotnet --version`, `dotnet workload list`, `node --version`, `docker info`, ...)
   against the version the repository asks for;
@@ -3719,7 +4035,7 @@ A tester shift needs something to test against. Two cases:
 - **A test environment for the card** (integration tests are on for the project, runner capability `runs:3`): the server starts the card's commit on this workstation before it hands the card to a tester (section "Integration tests by the tester" below). `shift.start` then carries `brief.environment`; the runner checks that environment is `healthy` on this workstation and rejects the shift with `environment_not_ready` / `run_failed` when it is not (the server then asks the DevOps engineer and parks the card). Docker is not checked.
 - **No environment** (the project has integration tests off, a runner without `runs:3`, suite and regression cards): as before. Before a tester shift starts, the runner checks that Docker is installed and responsive (`docker info`).
 
-**`.aom/test-env.json` is retired** (design D12): the runner no longer reads it. The health check comes from the run plan (Project settings > Run and test); the file can be deleted from the repository.
+**`.aom/test-env.json` is retired** (design D12): the runner no longer reads it. The health check comes from the run plan (Environments > Your app); the file can be deleted from the repository.
 
 **Mock mode** (testing): the card's `fields.mockEnv` field names a problem (`"docker_missing"` or `"app_not_deployed"`). The mock persists the problem in `.aom-runner/mock-state/` until fixed by mock DevOps.
 
