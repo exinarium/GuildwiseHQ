@@ -3931,12 +3931,13 @@ export class Runner {
     const requestId = msg.devops?.requestId;
     if (!requestId) return;
     this.rechecking.delete(requestId);
-    // a box run may write the request folder: it voids the request's remembered yes
-    try {
-      this.approved().drop(requestId);
-    } catch {
-      // advisory
-    }
+    // only a close voids the request's remembered yes; a deferred re-check keeps the owner's yes for the next poll
+    if (res.verdict === 'not_needed')
+      try {
+        this.approved().drop(requestId);
+      } catch {
+        // advisory
+      }
     const held = this.approvals.heldOfRequest(requestId);
     if (res.verdict === 'not_needed') {
       this.approvals.withdrawRequest(requestId, 'no longer needed (re-checked by DevOps)');

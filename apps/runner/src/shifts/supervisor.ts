@@ -2621,6 +2621,18 @@ export class ShiftSupervisor {
           ? 'still_needed'
           : 'none';
       this.log.info(`shift ${msg.shiftId}: re-check of a held request ended: ${verdict}`);
+      // the request is closed: the server kept this shift open for the close, so it ends here
+      if (verdict === 'not_needed') {
+        const endedFrame = this.deps.transport.send('shift.ended', {
+          shiftId: msg.shiftId,
+          outcome: 'reported',
+          exitCode: exit.code,
+          durationMs: Date.now() - s.startedAt.getTime(),
+          usage: s.session.usage(),
+          guardViolations: [],
+        });
+        this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+      }
       this.deps.onRecheckDone?.(msg, {
         verdict,
         ...(s.recheckStill !== undefined ? { checked: s.recheckStill } : {}),
@@ -3782,10 +3794,7 @@ export class ShiftSupervisor {
     this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
   }
 
-  /**
-   * quiet-approvals R1: `aom devops-outside --why --needs` in the box. The session ends; at its end the runner holds the
-   * same shift start as one `devops.task` with the reason, so one local yes runs it outside the box.
-   */
+  /** GWP-34: `aom devops-still-needed --checked` in a held re-check: the request keeps waiting; the session ends. */
   private devopsStillNeeded(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
     if (!s.recheckOnly)
       return {
@@ -3804,6 +3813,10 @@ export class ShiftSupervisor {
     return { ok: true, result: { message: 'Noted: it keeps waiting. Stop now.' } };
   }
 
+  /**
+   * quiet-approvals R1: `aom devops-outside --why --needs` in the box. The session ends; at its end the runner holds the
+   * same shift start as one `devops.task` with the reason, so one local yes runs it outside the box.
+   */
   private devopsOutside(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
     const clean = (v: unknown) =>
       typeof v === 'string'

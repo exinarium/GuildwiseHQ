@@ -967,7 +967,9 @@ describe('e2e-found-fixes D2: one yes covers the same job as the real server sen
     expect(same.shiftId).toBe(lost.shiftId);
     // the two lists together are exactly IDENTITY
     const key = (ps: readonly (readonly string[])[]) => ps.map((p) => p.join('.')).sort();
-    expect(key([...REBIND_FROM_NEXT, ...REBIND_FROM_APPROVED])).toEqual(key(IDENTITY));
+    // GWP-34: `devops.recheck` is taken from the next message but is bookkeeping, not an identity id
+    const nextIds = REBIND_FROM_NEXT.filter((p) => p.join('.') !== 'devops.recheck');
+    expect(key([...nextIds, ...REBIND_FROM_APPROVED])).toEqual(key(IDENTITY));
     expect(key(REBIND_FROM_APPROVED)).toEqual(['brief.card.id', 'brief.project.id', 'devops.threadId']);
     // N1 on the new message
     const other = uuidv7();
