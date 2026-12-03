@@ -145,7 +145,13 @@ describe('M3 protocol', () => {
     expect(outcomeDataSchema('devopsDone').safeParse({ summary: 's' }).success).toBe(true);
     expect(outcomeDataSchema('devopsDone').safeParse({}).success).toBe(false);
     expect(outcomeDataSchema('devopsApproval').safeParse({ action: 'a', reason: 'r' }).success).toBe(true);
-    expect(devopsBriefOutcomes().map((o) => o.id)).toEqual(['devops_done', 'devops_approval']);
+    expect(devopsBriefOutcomes().map((o) => o.id)).toEqual([
+      'devops_done',
+      'devops_approval',
+      'devops_not_needed',
+    ]);
+    expect(outcomeDataSchema('devopsNotNeeded').safeParse({ checked: 'in place' }).success).toBe(true);
+    expect(outcomeDataSchema('devopsNotNeeded').safeParse({ checked: ' ' }).success).toBe(false);
   });
 });
 

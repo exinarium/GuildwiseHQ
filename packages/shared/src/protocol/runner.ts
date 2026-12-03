@@ -1636,6 +1636,10 @@ export const CommandPayloadSchemas = {
     attempt: z.number().int().min(1),
     by: z.string().max(200),
     shiftId: z.uuid().optional(),
+    /** Closed as no longer needed (by the DevOps shift itself) rather than cancelled by a person. */
+    reason: z.enum(['no_longer_needed']).optional(),
+    /** The shift that closed the request itself: it ends on its own, do not stop it. */
+    keepShiftId: z.uuid().optional(),
   }),
   'pr_review.post': PrReviewPostPayloadSchema,
   'pr_review.notice': PrReviewNoticePayloadSchema,

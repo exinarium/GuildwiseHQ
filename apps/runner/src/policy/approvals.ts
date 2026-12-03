@@ -72,6 +72,11 @@ export interface ApprovalsDeps {
    */
   cli?: string;
   windowPort?: () => number | undefined;
+  /**
+   * GWP-34: an approved item that must not run right now (a re-check session of its request is still ending). It stays
+   * approved and runs on a later poll, so the owner's yes is never spent on a busy answer.
+   */
+  defer?: (r: HeldRecord) => boolean;
   /** Called on each poll (the runner sends its local install choice when it changed). */
   onTick?: () => void;
   /**
@@ -475,6 +480,16 @@ export class Approvals {
     );
   }
 
+  /** GWP-34: the held item of a DevOps request, if one waits here. */
+  heldOfRequest(requestId: string): HeldRecord | undefined {
+    return this.list().find((r) => r.state === 'held' && requestKeyOf(r) === `devops:${requestId}`);
+  }
+
+  /** GWP-34: a re-check of this held item started now (set BEFORE the session starts, so a crash never loops). */
+  markRechecked(id: string, at: string): void {
+    this.deps.held.update(id, (r) => (r.state !== 'held' ? r : { ...r, recheckedAt: at }));
+  }
+
   /** Drops held items the server withdrew (a stopped shift, a cancelled command). */
   withdraw(match: (r: HeldRecord) => boolean, why: string): void {
     for (const r of this.list())
@@ -691,6 +706,7 @@ export class Approvals {
         this.deps.refuse(r, 'not approved on the workstation within 24 hours');
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
+        if (this.deps.defer?.(r)) continue;
         this.running.add(r.id);
         this.deps.held.remove(r.id);
         this.deps.log.info(

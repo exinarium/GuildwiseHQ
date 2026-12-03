@@ -37,9 +37,10 @@ export function cancelledSentence(
   by: CancelBy,
   source: DevOpsCancelSource,
   reason?: 'no_longer_needed',
+  note?: string,
 ): string {
   if (reason === 'no_longer_needed')
-    return `Closed by ${by.name}: no longer needed. Nothing more runs for this request; Retry asks again.`;
+    return `Closed by ${by.name}: no longer needed.${note ? ` Checked: ${note.replace(/\s+/g, ' ').trim().replace(/\.$/, '')}.` : ''} Nothing was run for it; Retry asks again.`;
   return `Cancelled by ${by.name} (${PLACE[source]}). Nothing more runs for this request; Retry asks again.`;
 }
 
@@ -76,9 +77,15 @@ export async function cancelDevopsRequestIn(
   r: Row,
   by: CancelBy,
   source: DevOpsCancelSource,
-  opts: { reason?: 'no_longer_needed'; note?: string; notifyRunner?: boolean } = {},
+  opts: {
+    reason?: 'no_longer_needed';
+    note?: string;
+    notifyRunner?: boolean;
+    /** The reporting shift closed the request itself: it ends on its own (no ShiftEnded, no stop). */
+    keepShiftId?: string;
+  } = {},
 ): Promise<void> {
-  const sentence = cancelledSentence(by, source, opts.reason);
+  const sentence = cancelledSentence(by, source, opts.reason, opts.note);
   const actor = by.userId ? userActor(by.userId) : SYSTEM_ACTOR;
   const events: AppendInput[] = [
     {
@@ -112,7 +119,7 @@ export async function cancelDevopsRequestIn(
   }
   // The open shift of the request ends now (its slot is free at once); the runner's own report for it is absorbed.
   let shiftId: string | undefined;
-  if (r.shift_id) {
+  if (r.shift_id && r.shift_id !== opts.keepShiftId) {
     const s = await one(
       tx,
       `SELECT id, org_id, agent_id, card_id, workstation_id FROM shifts WHERE id=$1 AND status <> 'ended'`,
@@ -184,6 +191,8 @@ export async function cancelDevopsRequestIn(
       attempt: r.attempt ?? 1,
       by: by.name,
       ...(shiftId ? { shiftId } : {}),
+      ...(opts.reason ? { reason: opts.reason } : {}),
+      ...(opts.keepShiftId ? { keepShiftId: opts.keepShiftId } : {}),
     });
   afterCommit(tx, () => {
     if (shiftId) ctx.services.gateway.stopShift(r.workstation_id, shiftId, 'manager');

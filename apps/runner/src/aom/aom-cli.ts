@@ -2391,6 +2391,18 @@ const VERBS: Record<string, Verb> = {
     const summary = textFlag(ctx, p, 'summary', true) as string;
     return report(ctx, outcome('devops_done', summary, { summary, commands: many(p, 'command') }));
   },
+  /** GWP-34: the request is no longer needed (already in place). A terminal report; nothing the request asks for runs. */
+  'devops-not-needed': async (ctx, p) => {
+    const checked = textFlag(ctx, p, 'checked', true) as string;
+    return report(ctx, outcome('devops_not_needed', checked, { checked, commands: many(p, 'command') }));
+  },
+  /** GWP-34: only in a re-check session of a held request: it is still needed (or cannot be told); it keeps waiting. */
+  'devops-still-needed': async (ctx, p) => {
+    const checked = textFlag(ctx, p, 'checked', true) as string;
+    const r = (await rpc(ctx, 'devops.still_needed', { checked })) as { message?: string };
+    ctx.io.out(`${r.message ?? 'Noted. Stop now.'}\n`);
+    return 0;
+  },
   answer: async (ctx, p) => {
     const itemId = one(p, 'item');
     if (!itemId)
@@ -3107,6 +3119,8 @@ export const USAGE = `usage: aom <verb> [options]
   devops-approval --action "<a>" --reason "<r>" [--command "<c>"]...   DevOps engineer: ask the manager
   devops-question --text "<q>" --reason "<r>"   DevOps engineer: ask a question (goes through the normal chain; you resume with the answer)
   devops-done --summary "<text>" [--command "<c>"]...                  DevOps engineer: request completed
+  devops-not-needed --checked "<one line>" [--command "<c>"]...        DevOps engineer: the request is no longer needed (checked; nothing run)
+  devops-still-needed --checked "<one line>"                           DevOps re-check of a held request: still needed (it keeps waiting)
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
   devops-outside --needs "<what>" --why "<why>" [--write <full path>]...  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)

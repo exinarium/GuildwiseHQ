@@ -13,6 +13,19 @@ import { SetupAreaSchema } from '../setup/proposal.ts';
  */
 export const DEVOPS_OUTCOME_DONE = 'devops_done';
 export const DEVOPS_OUTCOME_APPROVAL = 'devops_approval';
+export const DEVOPS_OUTCOME_NOT_NEEDED = 'devops_not_needed';
+/** A request held (or waiting) at least this long is re-checked before it runs or is asked again. */
+export const DEVOPS_RECHECK_AFTER_MS = 30 * 60_000;
+/** A held request is re-checked in the safety box at most this often. */
+export const DEVOPS_RECHECK_EVERY_MS = 2 * 3_600_000;
+
+export const DevopsNotNeededDataSchema = z.object({
+  /** One line: what was checked and what was found. */
+  checked: z.string().trim().min(1).max(500),
+  /** Read-only commands run for the check (the record). */
+  commands: z.array(z.string().max(2000)).max(20).default([]),
+});
+export type DevopsNotNeededData = z.infer<typeof DevopsNotNeededDataSchema>;
 
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),
@@ -182,6 +195,10 @@ export const DevopsShiftSchema = z.object({
   requestId: z.uuid(),
   /** Which attempt of the request this shift is (a Retry makes 2, 3 ...). Absent: 1. */
   attempt: z.number().int().min(1).optional(),
+  /** The request is picked up again: when it was asked and how many shifts it had before. Facts only. Absent: first run. */
+  recheck: z
+    .object({ askedAt: z.iso.datetime(), earlierShifts: z.number().int().min(0).max(1000) })
+    .optional(),
   threadId: z.uuid(),
   summary: z.string(),
   requestedBy: DevOpsRequester,
@@ -319,6 +336,12 @@ export function devopsBriefOutcomes() {
       label: 'Needs the manager: destructive or outside the granted access',
       kind: 'success' as const,
       data: 'devopsApproval',
+    },
+    {
+      id: DEVOPS_OUTCOME_NOT_NEEDED,
+      label: 'No longer needed: what the request asks for is already in place (checked; nothing run)',
+      kind: 'success' as const,
+      data: 'devopsNotNeeded',
     },
   ];
 }

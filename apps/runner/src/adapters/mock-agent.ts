@@ -779,6 +779,11 @@ async function devopsMain(brief: DevopsBrief): Promise<number> {
     });
     return 0;
   }
+  if (/mock: not needed/i.test(d.summary)) {
+    const n = aom(['devops-not-needed', '--checked', 'mock: already in place']);
+    emit({ kind: 'final', text: `mock devops reported: ${(n.out || n.err).trim()}` });
+    return 0;
+  }
   const r =
     !d.approval && needsApproval(d.access, d.summary)
       ? aom([

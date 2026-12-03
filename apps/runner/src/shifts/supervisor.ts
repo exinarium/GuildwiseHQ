@@ -174,10 +174,12 @@ import {
   type DevopsMode,
   devopsGuardFor,
   devopsOutsideNote,
+  devopsRecheckNote,
   guardedShift,
   insideBoxRpc,
   isReadOnlyScan,
   OUTSIDE_HINT,
+  type RecheckFacts,
   SCAN_RPC_ALLOWED,
   shiftTexts,
 } from '../devops/requests.ts';
@@ -419,6 +421,11 @@ export interface SupervisorDeps {
    * `--write` folders are then never opened, and the answer says so.
    */
   devopsOutsideUnasked?: (msg: ShiftStartMsg) => boolean;
+  /** GWP-34: a re-check session of a held request ended (`none`: no report, a crash or a timeout). */
+  onRecheckDone?: (
+    msg: ShiftStartMsg,
+    r: { verdict: 'not_needed' | 'still_needed' | 'none'; checked?: string },
+  ) => void;
   /** quiet-approvals R2/C2: the Claude session of a DevOps shift, with how it runs (an outside run's session is recorded). */
   onDevopsSession?: (msg: ShiftStartMsg, sessionId: string, mode: DevopsMode | undefined) => void;
   /**
@@ -648,6 +655,12 @@ interface ActiveShift {
   docker?: DockerDecision;
   /** quiet-approvals R1: the box session asked to leave the box; at its end the runner holds the same shift. */
   devopsOutside?: { why: string; needs: string; writes?: string[] };
+  /** GWP-34: a re-check of a held request: no lifecycle messages, reports only `devops_not_needed`. */
+  recheckOnly?: boolean;
+  /** GWP-34: what the re-check session said (`aom devops-still-needed`). */
+  recheckStill?: string;
+  /** GWP-34: facts for the re-check instructions of this session (runner-made, never server text). */
+  recheck?: RecheckFacts;
   /**
    * p3 card 8: the folders outside the box this run may write in (`aom devops-outside --write`), passed only by a LOCAL yes
    * on the held item (`runApproved`); the box opens each one again through `openGrantFolder` (ceiling, deny lists).
@@ -892,6 +905,12 @@ export class ShiftSupervisor {
     return this.active.size;
   }
 
+  /** GWP-34: a card-style shift slot is free (a held re-check starts only then; it never asks the server for one). */
+  hasFreeSlot(): boolean {
+    const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
+    return holders.length < this.shiftCap().max;
+  }
+
   /** e2e-found-fixes S4: another shift of this DevOps request is active here (being prepared or running). */
   devopsRequestActive(requestId: string, exceptShiftId: string): boolean {
     for (const a of this.active.values())
@@ -966,7 +985,13 @@ export class ShiftSupervisor {
       baseSha?: string;
       dirtyAtStart?: DirtySnapshot;
     },
-    opts: { devopsMode?: DevopsMode; startedSent?: boolean; onceWriteFolders?: string[] } = {},
+    opts: {
+      devopsMode?: DevopsMode;
+      startedSent?: boolean;
+      onceWriteFolders?: string[];
+      recheckOnly?: boolean;
+      recheck?: RecheckFacts;
+    } = {},
   ): Promise<void> {
     if (this.active.has(msg.shiftId)) return; // redelivery
     // The CEO's management shift has a slot of its own (one at a time, outside the owner's limit like a chat): a
@@ -981,6 +1006,11 @@ export class ShiftSupervisor {
       const cap = this.shiftCap();
       const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
       if (holders.length >= cap.max) {
+        // GWP-34: a held re-check never rejects the held shift (the server would end it and re-dispatch the request)
+        if (opts.recheckOnly) {
+          this.log.info(`shift ${msg.shiftId}: re-check of a held request skipped (no free slot)`);
+          return;
+        }
         const capacity = capacityOf(cap, holders);
         this.reject(
           msg.shiftId,
@@ -1024,6 +1054,8 @@ export class ShiftSupervisor {
         : {}),
       // a shift that left the box: the server already saw it start
       ...(opts.startedSent ? { startedSent: true } : {}),
+      ...(opts.recheckOnly ? { recheckOnly: true } : {}),
+      ...(opts.recheck ? { recheck: opts.recheck } : {}),
     };
     this.active.set(msg.shiftId, shift);
     // tool-pin-lib S6: an approved run outside the box runs as the user and could write the Guildwise tool folder
@@ -1144,6 +1176,8 @@ export class ShiftSupervisor {
   }
 
   private persist(s: ActiveShift): void {
+    // GWP-34: a re-check is never resumed after a restart (it would run as a normal box session)
+    if (s.recheckOnly) return;
     try {
       mkdirSync(this.deps.paths.activeShifts, { recursive: true });
       const file = join(this.deps.paths.activeShifts, `${s.msg.shiftId}.json`);
@@ -1358,6 +1392,8 @@ export class ShiftSupervisor {
     // searching (backlog #79).
     const why = detail || reason.replaceAll('_', ' ');
     this.log.warn(`shift ${shiftId} rejected (${reason}): ${why}`);
+    // GWP-34: a held re-check that cannot start says nothing to the server: the held shift and its request stay as they are
+    if (this.active.get(shiftId)?.recheckOnly) return;
     this.deps.transport.send('shift.rejected', {
       shiftId,
       reason,
@@ -1907,7 +1943,7 @@ export class ShiftSupervisor {
       }
     }
 
-    if (!s.resumed) this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
+    if (!s.resumed && !s.recheckOnly) this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
     this.persist(s);
 
     // The card worktree's submodules are filled before the agent starts (after the accept: the server releases a shift
@@ -2087,6 +2123,17 @@ export class ShiftSupervisor {
     }
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
     if (s.devopsMode === 'box') texts.instructions += `\n${DEVOPS_BOX_NOTE}\n`;
+    // GWP-34: the re-check of a request that is picked up again (facts from the server and the runner, text from here)
+    if (msg.kind === 'devops' && msg.devops && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
+      const sr = msg.devops.recheck;
+      const facts: RecheckFacts = {
+        ...(sr ? { askedAt: sr.askedAt, earlierShifts: sr.earlierShifts } : {}),
+        ...(msg.devops.attempt ? { attempt: msg.devops.attempt } : {}),
+        ...s.recheck,
+      };
+      if (s.recheckOnly) texts.instructions += `\n${devopsRecheckNote(facts, 'only')}\n`;
+      else if (sr || s.recheck) texts.instructions += `\n${devopsRecheckNote(facts, 'first')}\n`;
+    }
     if (s.devopsMode === 'outside' && s.docker)
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.deps.toolchainWrite?.()?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
@@ -2421,7 +2468,8 @@ export class ShiftSupervisor {
         : `shift started on ${msg.agent.runtime}`,
     );
 
-    const maxMs = this.deps.maxShiftMsOverride ?? msg.maxShiftMinutes * 60_000;
+    const maxMs =
+      this.deps.maxShiftMsOverride ?? Math.min(msg.maxShiftMinutes, s.recheckOnly ? 15 : Infinity) * 60_000;
     const timeout = setTimeout(() => {
       s.stopReason ??= 'timeout';
       void s.session?.stop('timeout');
@@ -2578,6 +2626,33 @@ export class ShiftSupervisor {
           `${msg.brief.card.ref} shift ${msg.shiftId}: Rule D record ${s.worktree.branchName} = ${tip.slice(0, 7)} (shift-end)`,
         );
       }
+    }
+
+    // GWP-34: a re-check of a held request sends no `shift.ended`: the server keeps the held shift as it is
+    if (s.recheckOnly) {
+      const verdict = s.reportAccepted
+        ? 'not_needed'
+        : s.recheckStill !== undefined
+          ? 'still_needed'
+          : 'none';
+      this.log.info(`shift ${msg.shiftId}: re-check of a held request ended: ${verdict}`);
+      // the request is closed: the server kept this shift open for the close, so it ends here
+      if (verdict === 'not_needed') {
+        const endedFrame = this.deps.transport.send('shift.ended', {
+          shiftId: msg.shiftId,
+          outcome: 'reported',
+          exitCode: exit.code,
+          durationMs: Date.now() - s.startedAt.getTime(),
+          usage: s.session.usage(),
+          guardViolations: [],
+        });
+        this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+      }
+      this.deps.onRecheckDone?.(msg, {
+        verdict,
+        ...(s.recheckStill !== undefined ? { checked: s.recheckStill } : {}),
+      });
+      return;
     }
 
     // quiet-approvals R1: the box session asked to leave the box. No `shift.ended`: the server keeps the claim (it saw
@@ -2997,7 +3072,16 @@ export class ShiftSupervisor {
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
             return { ok: false, error: boxRefusal(req.method) } as IpcRpcResponse;
-          if (req.method === 'devops.outside') return this.devopsOutside(s, req.params);
+          if (req.method === 'devops.outside') {
+            if (s.recheckOnly)
+              return {
+                ok: false,
+                error:
+                  'This session only re-checks the request: report `aom devops-not-needed` or `aom devops-still-needed`.',
+              } as IpcRpcResponse;
+            return this.devopsOutside(s, req.params);
+          }
+          if (req.method === 'devops.still_needed') return this.devopsStillNeeded(s, req.params);
           if (req.method === 'toolchain.ensure') return this.toolchainEnsureRpc(s, req.params);
         } else if (req.method === 'toolchain.ensure' && s.devopsMode === 'outside')
           // card 22: an outside run uses the same signed, checksum-verified recipe (never a hand-built toolchain)
@@ -3005,6 +3089,11 @@ export class ShiftSupervisor {
         else if (req.method === 'devops.outside' && s.devopsMode === 'outside')
           // gate-fixes-1 F3: the old refusal was right, its text was not (a shift read it as "ask again")
           return { ok: false, error: DEVOPS_ALREADY_OUTSIDE } as IpcRpcResponse;
+        else if (req.method === 'devops.still_needed')
+          return {
+            ok: true,
+            result: { message: 'Only a re-check session uses this; carry on with the request.' },
+          };
         else if (req.method === 'devops.outside' || req.method === 'toolchain.ensure')
           return {
             ok: false,
@@ -3718,6 +3807,25 @@ export class ShiftSupervisor {
       guardViolations: [],
     });
     this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+  }
+
+  /** GWP-34: `aom devops-still-needed --checked` in a held re-check: the request keeps waiting; the session ends. */
+  private devopsStillNeeded(s: ActiveShift, params: Record<string, unknown>): IpcRpcResponse {
+    if (!s.recheckOnly)
+      return {
+        ok: true,
+        result: { message: 'Only a re-check session uses this; carry on with the request.' },
+      };
+    const checked =
+      typeof params.checked === 'string'
+        ? params.checked
+            .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, ' ')
+            .trim()
+            .slice(0, 500)
+        : '';
+    s.recheckStill = checked || 'still needed';
+    setTimeout(() => void s.session?.stop('recheck_done'), 1_000).unref?.();
+    return { ok: true, result: { message: 'Noted: it keeps waiting. Stop now.' } };
   }
 
   /**
@@ -5084,6 +5192,15 @@ export class ShiftSupervisor {
     )
       return rejected(
         `You work inside the safety box: an approval is not asked from here. If the request needs something the box does not allow, run \`${OUTSIDE_HINT}\`.`,
+      );
+    // GWP-34: a re-check session only closes the request as not needed; it never finishes, approves or runs it
+    if (
+      s.recheckOnly &&
+      report.kind === 'outcome' &&
+      (report as { outcomeId?: string }).outcomeId !== 'devops_not_needed'
+    )
+      return rejected(
+        'This session only re-checks the request; report `aom devops-not-needed` or `aom devops-still-needed`.',
       );
     // a session that asked to leave the box reports nothing more (the owner is asked first)
     if (s.devopsOutside)

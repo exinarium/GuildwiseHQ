@@ -39,7 +39,14 @@ export function CardDevOpsRequests({ cardId }: { cardId: string }) {
             </div>
             {r.cancelled && (
               <p className="text-xs text-subtle">
-                Cancelled by {r.cancelled.byName}, {formatDateTime(r.cancelled.at)}
+                {r.cancelled.reason === 'no_longer_needed'
+                  ? `No longer needed (checked by ${r.cancelled.byName}, ${formatDateTime(r.cancelled.at)})`
+                  : `Cancelled by ${r.cancelled.byName}, ${formatDateTime(r.cancelled.at)}`}
+                {r.cancelled.reason === 'no_longer_needed' && r.resultSummary && (
+                  <span className="block" data-testid="devops-checked-note">
+                    {r.resultSummary}
+                  </span>
+                )}
               </p>
             )}
             <DevOpsRequestActions request={r} source="card" />

@@ -3,7 +3,11 @@ import { BuildHandoffDataSchema } from '../cards/lean-v6.ts';
 import { NEEDS_SPLIT_MAX_SEAMS } from '../cards/needs-split.ts';
 import { ReviewData, ReviewRisk, TestEvidence } from '../cards/types.ts';
 import { CeoDoneDataSchema, CeoReportDataSchema } from '../ceo/ipc.ts';
-import { DevopsApprovalDataSchema, DevopsDoneDataSchema } from '../devops/index.ts';
+import {
+  DevopsApprovalDataSchema,
+  DevopsDoneDataSchema,
+  DevopsNotNeededDataSchema,
+} from '../devops/index.ts';
 import { CandidatesDataSchema, DigestDataSchema } from '../feed/index.ts';
 import { AnswerReportSchema, EscalateReportSchema, FinalizeReportDataSchema } from '../intake/index.ts';
 import {
@@ -165,6 +169,8 @@ export function outcomeDataSchema(kind: string): z.ZodType {
       return DevopsDoneDataSchema;
     case 'devopsApproval':
       return DevopsApprovalDataSchema;
+    case 'devopsNotNeeded':
+      return DevopsNotNeededDataSchema;
     case 'candidates':
       return CandidatesDataSchema;
     case 'digest':
@@ -295,6 +301,7 @@ export const RpcMethodSchema = z.enum([
   /** `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. */
   'fetch.pinned',
   'devops.outside',
+  'devops.still_needed',
   /** quiet-approvals S6: bring up the test services of a recipe (outer box only; the runner runs Docker itself). */
   'test.services.up',
   /** The DevOps engineer checks or starts this workstation's login to a code host; answered by the runner itself. */

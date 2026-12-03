@@ -220,7 +220,11 @@ export const devopsProjectors: Record<string, Projector> = {
   DevOpsRequestCancelled: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestCancelled'>).payload;
     const summary =
-      p.reason === 'no_longer_needed' ? 'Closed: no longer needed' : `Cancelled by ${p.by.name}`;
+      p.reason === 'no_longer_needed'
+        ? p.note
+          ? `Closed: no longer needed. Checked: ${p.note}`.slice(0, 2000)
+          : 'Closed: no longer needed'
+        : `Cancelled by ${p.by.name}`;
     await exec(
       tx,
       `UPDATE devops_requests

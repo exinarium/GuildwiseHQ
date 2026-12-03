@@ -122,6 +122,8 @@ export const HeldRecordSchema = z.object({
   actions: z.array(HeldActionSchema).max(50).optional(),
   /** Lines for "runs without your yes" (already done, inside the trust profile, clones by the runner). */
   ranWithout: z.array(z.string().max(300)).max(20).optional(),
+  /** GWP-34: when DevOps last re-checked this held request (in the box, no yes needed). Not part of the version. */
+  recheckedAt: z.iso.datetime().optional(),
   /** The group this item waits in: `key` decides who joins, `id` is what people approve. Not part of the version. */
   group: z.object({ id: z.string().regex(GROUP_ID), key: z.string().max(200) }).optional(),
   /** Set at a group decision: the group hash the owner saw. */
@@ -257,7 +259,8 @@ export const JOB_KEY_FIELDS = {
 /** D2: the fields of `devops` and of its history entries that are bookkeeping (out of the key; the approved value runs). */
 export const BOOKKEEPING = {
   // registeredRepos: the project repositories of this workstation as the server lists them (GWP-6); a repository added or removed is not a new job
-  devops: ['workstationName', 'registeredRepos'],
+  // recheck (GWP-34): when the request was asked and how many shifts it had; facts, never part of the job
+  devops: ['workstationName', 'registeredRepos', 'recheck'],
   historyEntry: ['at'],
   historyKind: 'system',
 } as const;
@@ -375,6 +378,8 @@ export const REBIND_FROM_NEXT: readonly (readonly string[])[] = [
   ['claimId'],
   ['brief', 'shift', 'id'],
   ['devops', 'requestId'],
+  // GWP-34: facts of a request picked up again (when asked, how many shifts); never part of the job
+  ['devops', 'recheck'],
 ];
 
 /**
