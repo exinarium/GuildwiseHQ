@@ -55,6 +55,12 @@ export function holdBody(item: Pick<HeldItem, 'summary' | 'group'>): string {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The DevOps requests waiting in a grouped hold (each gets its own Cancel on the Desk item). */
+export function groupRequestIds(item: HeldItem): string[] {
+  const ids = (item.group?.members ?? []).map((m) => m.requestId).filter((x): x is string => !!x);
+  return [...new Set(ids)].slice(0, 50);
+}
+
 interface Subject {
   cardId: string | null;
   devopsRequestId: string | null;
@@ -98,6 +104,20 @@ async function holdSubject(tx: Tx, workstationId: string, item: HeldItem): Promi
     const p = cmd?.payload ?? {};
     if (typeof p.cardId === 'string' && UUID.test(p.cardId)) out.cardId = p.cardId;
     if (typeof p.projectId === 'string' && UUID.test(p.projectId)) out.projectId = p.projectId;
+  }
+  // a grouped hold whose first step is not the DevOps run still belongs to the DevOps request waiting in it
+  const grouped = groupRequestIds(item)[0];
+  if (!out.devopsRequestId && grouped) {
+    const req = await one<{ id: string; card_id: string | null; org_id: string }>(
+      tx,
+      'SELECT id, card_id, org_id FROM devops_requests WHERE id=$1 AND workstation_id=$2',
+      [grouped, workstationId],
+    );
+    if (req) {
+      out.devopsRequestId = req.id;
+      out.orgId = out.orgId ?? req.org_id;
+      out.cardId = out.cardId ?? req.card_id;
+    }
   }
   if (out.cardId) {
     const c = await one<{ org_id: string; project_id: string }>(
@@ -259,6 +279,7 @@ export async function syncWorkstationHolds(
               ...(item.group
                 ? { actions: item.group.actions.slice(0, 50), ranWithout: item.group.ranWithout.slice(0, 20) }
                 : {}),
+              ...(groupRequestIds(item).length ? { devopsRequestIds: groupRequestIds(item) } : {}),
             },
           },
         },

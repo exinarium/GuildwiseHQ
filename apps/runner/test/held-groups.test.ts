@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvalRequestCode, type HeldItem } from '@aom/shared';
+import { approvalRequestCode, type HeldItem, HeldItemSchema } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { Approvals, requestHashOf } from '../src/policy/approvals.ts';
 import { approve, deny, type PolicyCliDeps, pendingList } from '../src/policy/cli.ts';
@@ -248,6 +248,39 @@ describe('Approvals.hold grouping', () => {
     expect(g?.group?.shiftIds).toEqual(['0190a000-0000-7000-8000-0000000000cc']);
     expect(g?.commandHash).toBe(groupHash(PAIRING, e.group?.id ?? '', a.held.group(e.group?.id ?? '')));
     expect(items.find((i) => i.kind === 'deploy.exec')?.id).toBe(d.id);
+  });
+
+  it('a grouped DevOps run names its request on its member; cancelling it shrinks the group or leaves a single item', () => {
+    const a = env();
+    const e = holdEnv(a, 'c1');
+    const t = holdRecipe(a);
+    const s = holdShift(a);
+    const g = (a.sent.at(-1)?.items ?? []).find((i) => i.kind === 'group');
+    expect(g?.requestId).toBeUndefined();
+    expect(g?.group?.members.find((m) => m.id === s.id)?.requestId).toBe(REQUEST);
+    expect(g?.group?.members.filter((m) => m.id !== s.id).map((m) => m.requestId)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // the server schema keeps the member's request id
+    expect(HeldItemSchema.parse(g).group?.members.find((m) => m.id === s.id)?.requestId).toBe(REQUEST);
+
+    expect(a.approvals.withdrawRequest(REQUEST, 'cancelled by Pieter')).toBe(1);
+    expect(a.held.get(s.id)).toBeNull();
+    const shrunk = (a.sent.at(-1)?.items ?? []).find((i) => i.kind === 'group');
+    expect(shrunk?.id).toBe(g?.id);
+    expect(shrunk?.group?.members.map((m) => m.id).sort()).toEqual([e.id, t.id].sort());
+    expect(shrunk?.group?.members.some((m) => m.requestId)).toBe(false);
+
+    const b = env();
+    const e2 = holdEnv(b, 'c1');
+    holdShift(b);
+    expect((b.sent.at(-1)?.items ?? []).map((i) => i.kind)).toEqual(['group']);
+    expect(b.approvals.withdrawRequest(REQUEST, 'cancelled by Pieter')).toBe(1);
+    const left = b.sent.at(-1)?.items ?? [];
+    expect(left.map((i) => [i.id, i.kind])).toEqual([[e2.id, 'env.ensure']]);
+    expect(left[0]?.group).toBeUndefined();
+    expect(left[0]?.requestId).toBeUndefined();
   });
 
   it('a single item is published as before (no group field), with its request hash', () => {

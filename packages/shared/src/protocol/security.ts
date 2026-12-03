@@ -76,7 +76,15 @@ export const HeldItemSchema = z.object({
   group: z
     .object({
       members: z
-        .array(z.object({ id: z.string().max(64), kind: z.string().max(60), summary: z.string().max(500) }))
+        .array(
+          z.object({
+            id: z.string().max(64),
+            kind: z.string().max(60),
+            summary: z.string().max(500),
+            /** The DevOps request of a member that is a held DevOps shift start (so the web app can offer Cancel). */
+            requestId: z.uuid().optional().catch(undefined),
+          }),
+        )
         .max(50),
       actions: z.array(z.string().max(300)).max(50),
       ranWithout: z.array(z.string().max(300)).max(20),

@@ -119,6 +119,32 @@ describe('the hold Desk item', () => {
     expect(await screen.findByTestId(`devops-cancel-${REQ}`)).toBeTruthy();
   });
 
+  it('offers Cancel request for a DevOps request waiting in a grouped hold', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter>
+            <WorkstationHoldDeskItem
+              item={
+                {
+                  ...item(hold({ kind: 'group', card: null })),
+                  data: {
+                    actions: ['install Chromium', 'DevOps task'],
+                    ranWithout: [],
+                    devopsRequestIds: [REQ],
+                  },
+                } as DeskItemDto
+              }
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('hold-group-steps')).toBeTruthy();
+    expect(await screen.findByTestId(`devops-cancel-${REQ}`)).toBeTruthy();
+    expect(screen.getAllByTestId(`devops-actions-${REQ}`)).toHaveLength(1);
+  });
+
   it('offers no Cancel request on a hold that is not a DevOps request', () => {
     show(hold());
     expect(screen.queryByTestId(`devops-cancel-${REQ}`)).toBeNull();

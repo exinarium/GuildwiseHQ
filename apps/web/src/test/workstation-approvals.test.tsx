@@ -18,6 +18,7 @@ vi.mock('@simplewebauthn/browser', () => webauthn);
 const WS = '0192f3a0-0000-7000-8000-000000000010';
 const PK = '0192f3a0-0000-7000-8000-000000000020';
 const CRED = 'Y3JlZGVudGlhbC1pZC1vbmUtdHdvLXRocmVl';
+const DEVOPS = '0192f3a0-0000-7000-8000-000000000050';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 // the runner's v2 challenge, bound to this workstation, the item, its kind and its request hash
@@ -105,6 +106,15 @@ beforeEach(() => {
       if (url === `/api/workstations/${WS}/passkeys` && method === 'GET')
         return json({ passkeys, rpId: window.location.hostname, origin: window.location.origin });
       if (url === `/api/workstations/${WS}/approvals`) return json(approvals);
+      if (url === `/api/devops/requests/${DEVOPS}`)
+        return json({
+          request: {
+            id: DEVOPS,
+            summary: 'recreate the postgres-test container',
+            status: 'needs_approval',
+            actions: { cancel: true, retry: false, retryBlocked: null },
+          },
+        });
       if (url === `/api/workstations/${WS}/approvals/recipe-1/passkey`) {
         approvals = held({
           relays: [
@@ -180,6 +190,37 @@ describe('Approvals page (R22)', () => {
       `Request code ${REQ.slice(0, 12)}`,
     );
     expect(screen.queryByTestId('request-code-grant-1')).toBeNull();
+  });
+
+  it('offers Cancel request for a DevOps request waiting in a grouped hold, and none for the other items', async () => {
+    approvals = held({
+      items: [
+        {
+          id: 'group-1',
+          kind: 'group',
+          summary: 'Set up App: install Chromium, run DevOps outside the box',
+          commandHash: 'd'.repeat(64),
+          createdAt: '2026-11-21T09:57:00.000Z',
+          expiresAt: '2026-11-22T09:57:00.000Z',
+          passkeyApprovable: false,
+          group: {
+            members: [
+              { id: 'env-1', kind: 'env.ensure', summary: 'prepare the environment' },
+              { id: 'shift-1', kind: 'devops.task', summary: 'DevOps task', requestId: DEVOPS },
+            ],
+            actions: ['install Chromium', 'DevOps task'],
+            ranWithout: [],
+            shiftIds: [],
+          },
+        },
+        ...held().items,
+      ],
+    });
+    renderPage();
+    const group = await screen.findByTestId('held-group-1');
+    expect(await within(group).findByTestId(`devops-cancel-${DEVOPS}`)).toBeTruthy();
+    expect(within(screen.getByTestId('held-recipe-1')).queryByTestId(`devops-cancel-${DEVOPS}`)).toBeNull();
+    expect(within(screen.getByTestId('held-grant-1')).queryByTestId(`devops-cancel-${DEVOPS}`)).toBeNull();
   });
 
   it('asks the passkey for the runner’s challenge, relays the assertion and shows the runner’s answer', async () => {

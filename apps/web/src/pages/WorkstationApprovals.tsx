@@ -161,6 +161,13 @@ function HeldPanel({
   );
 }
 
+/** The DevOps requests a held item waits for: its own, or those of a grouped hold's members. */
+const heldRequestIds = (item: ApprovalItemDto): string[] => [
+  ...new Set(
+    [item.requestId, ...(item.group?.members ?? []).map((m) => m.requestId)].filter((x): x is string => !!x),
+  ),
+];
+
 const latestRelay = (relays: PasskeyRelayDto[], itemId: string) => relays.find((r) => r.itemId === itemId);
 
 function HeldRow({
@@ -222,7 +229,9 @@ function HeldRow({
           }
         />
       )}
-      {item.requestId && <DevOpsRequestActions requestId={item.requestId} source="approvals" />}
+      {heldRequestIds(item).map((id) => (
+        <DevOpsRequestActions key={id} requestId={id} source="approvals" />
+      ))}
       {relay && <RelayStatus relay={relay} />}
       {error && (
         <p role="alert" className="text-sm text-danger">

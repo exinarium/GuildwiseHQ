@@ -132,6 +132,59 @@ describe('retry a DevOps request', () => {
   });
 });
 
+describe('a cancelled request waiting in a grouped hold', () => {
+  it('the runner is told again to drop it, and the Desk item of the group names it', async () => {
+    const created = await request('recreate the postgres-test container');
+    const id = created.request.id;
+    await post(`/api/devops/requests/${id}/cancel`, { source: 'approvals' });
+    const from = r.received.length;
+    const gid = `g-${id.slice(0, 8)}`;
+    r.send('approvals.held', {
+      items: [
+        {
+          id: gid,
+          kind: 'group',
+          summary: 'Set up App: install Chromium, run DevOps outside the box',
+          commandHash: 'b'.repeat(64),
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+          group: {
+            members: [
+              { id: `e-${id.slice(0, 8)}`, kind: 'env.ensure', summary: 'prepare the environment' },
+              { id: `s-${id.slice(0, 8)}`, kind: 'devops.task', summary: 'DevOps task', requestId: id },
+            ],
+            actions: ['install Chromium', 'DevOps task'],
+            ranWithout: [],
+            shiftIds: [],
+          },
+        },
+      ],
+    });
+    const cmd = await r.waitFor(
+      'command',
+      (f) => f.command === 'devops.cancel' && f.payload?.requestId === id,
+      5000,
+      from,
+    );
+    expect(cmd.payload).toMatchObject({ requestId: id, attempt: 1 });
+    await until(
+      async () => (await q(`SELECT 1 FROM desk_items WHERE data->>'holdId'=$1`, [gid])).length > 0,
+      3000,
+      'the hold Desk item',
+    );
+    const [item] = await q(`SELECT data FROM desk_items WHERE data->>'holdId'=$1`, [gid]);
+    expect((item as any).data.devopsRequestIds).toEqual([id]);
+    const [hold] = await q('SELECT devops_request_id FROM workstation_holds WHERE hold_id=$1', [gid]);
+    expect((hold as any).devops_request_id).toBe(id);
+    // the Desk sends the list to the browser (it offers Cancel for each request in the group)
+    const desk = await ok<any>(w.t.req('GET', '/api/desk?status=open', { cookie: w.owner.cookie }));
+    const dto = (desk.items ?? desk).find((x: any) => x.hold?.holdId === gid);
+    expect(dto?.data?.devopsRequestIds).toEqual([id]);
+    expect(dto?.hold?.devopsRequestId).toBe(id);
+    r.send('approvals.held', { items: [] });
+  });
+});
+
 describe('the terminal deny', () => {
   it('shift.rejected {refusedLocally, cancelled} gives the same state as a web cancel', async () => {
     const from = r.received.length;

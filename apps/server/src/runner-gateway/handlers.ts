@@ -1794,7 +1794,13 @@ export class RunnerHandlers {
    * tell it again to drop it, once per connection and request, so no "still waits for your yes" line ever comes back.
    */
   private async resendCancelled(conn: RunnerConn): Promise<void> {
-    const ids = (conn.heldItems ?? []).map((h) => h.requestId).filter((x): x is string => !!x);
+    const ids = [
+      ...new Set(
+        (conn.heldItems ?? [])
+          .flatMap((h) => [h.requestId, ...(h.group?.members ?? []).map((m) => m.requestId)])
+          .filter((x): x is string => !!x),
+      ),
+    ];
     if (ids.length === 0) return;
     const sent = cancelResent.get(conn) ?? new Set<string>();
     cancelResent.set(conn, sent);

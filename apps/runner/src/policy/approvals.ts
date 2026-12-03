@@ -790,7 +790,10 @@ export class Approvals {
         ...(command ? { command } : {}),
         ...(shiftIds[0] ? { shiftId: shiftIds[0] } : {}),
         group: {
-          members: g.members.map((m) => ({ id: m.id, kind: m.kind, summary: m.summary })),
+          members: g.members.map((m) => {
+            const requestId = requestKeyOf(m)?.slice('devops:'.length);
+            return { id: m.id, kind: m.kind, summary: m.summary, ...(requestId ? { requestId } : {}) };
+          }),
           actions: g.actions.map((a) => a.label),
           ranWithout: g.ranWithout,
           shiftIds,
