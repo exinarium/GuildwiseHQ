@@ -45,7 +45,8 @@ const notNeeded = (shiftId: string, checked: string) =>
 describe('a DevOps request that is no longer needed', () => {
   it('is closed with what was checked, nothing runs, and Retry asks again', async () => {
     const { id, start, from } = await runningRequest('recreate postgres-test with a larger --shm-size');
-    expect(start.devops.recheck).toBeUndefined();
+    expect(start.devops).toBeDefined();
+    expect(start.devops?.recheck).toBeUndefined();
     const { reportId } = notNeeded(start.shiftId, 'postgres-test runs with shm 1g');
     expect((await r.waitFor('shift.report.result', (f) => f.reportId === reportId)).accepted).toBe(true);
     const rec = await row(id);
@@ -73,7 +74,7 @@ describe('a DevOps request that is no longer needed', () => {
     expect(res.request).toMatchObject({ id, status: 'queued', attempt: 2 });
     await dispatcher().run();
     const again = await r.waitFor('shift.start', (f) => f.kind === 'devops', 5000, f2);
-    expect(again.devops.recheck).toMatchObject({ earlierShifts: 1 });
+    expect(again.devops?.recheck).toMatchObject({ earlierShifts: 1 });
     await post(`/api/devops/requests/${id}/cancel`, { source: 'card' });
   });
 
