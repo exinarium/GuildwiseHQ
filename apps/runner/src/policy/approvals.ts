@@ -62,7 +62,7 @@ export interface ApprovalsDeps {
   /** Runs an approved item (replays the command or shift start it holds). */
   execute: (r: HeldRecord) => Promise<void>;
   /** Tells the server an item will not run (denied, expired, refused). */
-  refuse: (r: HeldRecord, reason: string) => void;
+  refuse: (r: HeldRecord, reason: string, opts?: { denied?: boolean }) => void;
   log: Logger;
   now?: () => number;
   pollMs?: number;
@@ -207,7 +207,7 @@ export function groupAuditEntries(
 }
 
 /** The DevOps request a held shift start belongs to. */
-const requestKeyOf = (r: HeldRecord): string | undefined => {
+export const requestKeyOf = (r: HeldRecord): string | undefined => {
   if (r.replay?.type !== 'shift.start') return undefined;
   const id = (r.replay.body as { devops?: { requestId?: unknown } } | null)?.devops?.requestId;
   return typeof id === 'string' ? `devops:${id}` : undefined;
@@ -311,7 +311,7 @@ export class Approvals {
             detail: capDetail(plainDetail(d.detail)),
           })) ?? same;
         this.deps.log.info(
-          `held ${same.kind} ${same.id} still waits for your yes (the same request, a new shift)`,
+          `held ${same.kind} ${same.id} still waits for your yes (the same request, a new shift).${this.cancelHint(same.kind, same.id)}`,
         );
         this.publish(true);
         return next;
@@ -404,7 +404,14 @@ export class Approvals {
   holdLine(r: Pick<HeldRecord, 'kind' | 'id' | 'summary'>): string {
     const cmd = this.commandFor(r.id) ?? `guildwise-runner approve ${r.id}`;
     const port = this.deps.windowPort?.();
-    return `held ${r.kind} ${r.id}: ${r.summary}. To approve, run on this computer: ${cmd}${port ? ` (or open Approvals on this computer: http://127.0.0.1:${port}/)` : ''}`;
+    return `held ${r.kind} ${r.id}: ${r.summary}. To approve, run on this computer: ${cmd}${port ? ` (or open Approvals on this computer: http://127.0.0.1:${port}/)` : ''}${this.cancelHint(r.kind, r.id)}`;
+  }
+
+  /** How to drop a held DevOps request that is not needed any more: the web Cancel button first, then the terminal. */
+  private cancelHint(kind: string, id: string): string {
+    if (kind !== 'devops.task' && kind !== 'devops.request') return '';
+    const deny = this.deps.cli ? localCommand(this.deps.cli, 'deny', [id]) : null;
+    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Workstations page), or run on this computer: ${deny ?? `guildwise-runner deny ${id}`}`;
   }
 
   /**
@@ -476,6 +483,17 @@ export class Approvals {
         this.deps.log.info(`held ${r.kind} ${r.id} withdrawn: ${why}`);
       }
     this.publish();
+  }
+
+  /** Drops the held item(s) of one DevOps request (it was cancelled on the server). Returns how many were dropped. */
+  withdrawRequest(requestId: string, why: string): number {
+    let n = 0;
+    this.withdraw((r) => {
+      const hit = requestKeyOf(r) === `devops:${requestId}`;
+      if (hit) n += 1;
+      return hit;
+    }, why);
+    return n;
   }
 
   /**
@@ -666,7 +684,7 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the workstation');
+        this.deps.refuse(r, 'denied on the workstation', { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
@@ -772,7 +790,10 @@ export class Approvals {
         ...(command ? { command } : {}),
         ...(shiftIds[0] ? { shiftId: shiftIds[0] } : {}),
         group: {
-          members: g.members.map((m) => ({ id: m.id, kind: m.kind, summary: m.summary })),
+          members: g.members.map((m) => {
+            const requestId = requestKeyOf(m)?.slice('devops:'.length);
+            return { id: m.id, kind: m.kind, summary: m.summary, ...(requestId ? { requestId } : {}) };
+          }),
           actions: g.actions.map((a) => a.label),
           ranWithout: g.ranWithout,
           shiftIds,
@@ -799,12 +820,14 @@ export class Approvals {
       const command = this.commandFor(rec.id);
       const shiftId =
         rec.replay?.type === 'shift.start' ? (rec.replay.body as { shiftId?: string }).shiftId : undefined;
+      const requestId = requestKeyOf(rec)?.slice('devops:'.length);
       items.push({
         id: rec.id,
         kind: rec.kind,
         ...(rec.commandId ? { commandId: rec.commandId } : {}),
         ...(command ? { command } : {}),
         ...(shiftId ? { shiftId } : {}),
+        ...(requestId ? { requestId } : {}),
         summary: rec.note ? `${rec.summary} (${rec.note})`.slice(0, 500) : rec.summary,
         commandHash: rec.commandHash,
         requestHash: requestHashOf(rec),

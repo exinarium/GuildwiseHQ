@@ -47,6 +47,7 @@ import { DependenciesPanel } from '../components/DependenciesPanel.tsx';
 import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
+import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
@@ -625,6 +626,7 @@ export function CardDetailView({
               />
             </Sec>
             <Sec t="shifts">
+              <CardDevOpsRequests cardId={card.id} />
               <SubworkflowsPanel data={data.subworkflows} />
             </Sec>
             <Sec t="thread">

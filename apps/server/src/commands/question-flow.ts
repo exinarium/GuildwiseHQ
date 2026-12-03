@@ -587,7 +587,7 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
         )
       : undefined;
     if (!req) return { state: 'none', ...base };
-    if (req.status === 'done' || req.status === 'failed')
+    if (req.status === 'done' || req.status === 'failed' || req.status === 'cancelled')
       return {
         state: 'answered',
         answer:

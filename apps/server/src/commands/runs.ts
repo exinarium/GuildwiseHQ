@@ -1349,7 +1349,7 @@ export async function expireRuns(ctx: Ctx): Promise<{ stopped: string[] }> {
           OR (e.state = 'requested' AND e.created_at <= $2)
           OR (e.state IN ('preparing','starting') AND e.devops_request_id IS NULL AND e.replayed AND e.updated_at <= $4)
           OR (e.state IN ('requested','preparing','starting') AND e.devops_request_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id AND q.status IN ('done','failed')
+                SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id AND q.status IN ('done','failed','cancelled')
                    AND q.updated_at <= $3))
         )`,
     [

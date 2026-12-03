@@ -256,6 +256,14 @@ export function toDeskDto(
                     : {}),
                 }
               : {}),
+            // the DevOps requests waiting in a grouped workstation hold (the item offers Cancel for each)
+            ...(r.subkind === 'workstation_hold' && Array.isArray(r.data.devopsRequestIds)
+              ? {
+                  devopsRequestIds: (r.data.devopsRequestIds as unknown[])
+                    .filter((x): x is string => typeof x === 'string')
+                    .slice(0, 50),
+                }
+              : {}),
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'
               ? { threadId: r.data.threadId }
               : {}),

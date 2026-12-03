@@ -42,6 +42,7 @@ import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { EscalationTrail } from '../components/EscalationTrail.tsx';
 import { AgentAvatar, UserAvatar } from '../components/Face.tsx';
 import { isJourneyDeskSubkind, JourneyDeskItem } from '../components/JourneyDeskItem.tsx';
@@ -654,6 +655,11 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
             kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
             testId="desk-local-command"
           />
+        </div>
+      )}
+      {typeof item.data?.devopsRequestId === 'string' && (
+        <div className="mt-3" data-testid="desk-devops-actions">
+          <DevOpsRequestActions requestId={item.data.devopsRequestId} source="desk" />
         </div>
       )}
       {item.kind === 'rating' && item.interest && (

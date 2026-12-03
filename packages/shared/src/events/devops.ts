@@ -67,8 +67,24 @@ export const DevOpsRequestContextSchema = z.object({
 });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 
-export const DevOpsRequestStatus = z.enum(['queued', 'running', 'needs_approval', 'done', 'failed']);
+export const DevOpsRequestStatus = z.enum([
+  'queued',
+  'running',
+  'needs_approval',
+  'done',
+  'failed',
+  'cancelled',
+]);
 export type DevOpsRequestStatus = z.infer<typeof DevOpsRequestStatus>;
+
+/** A request in one of these is finished (a Retry reopens a failed or cancelled one). */
+export const DEVOPS_REQUEST_TERMINAL = ['done', 'failed', 'cancelled'] as const;
+/** A request in one of these can still be cancelled. */
+export const DEVOPS_REQUEST_OPEN = ['queued', 'running', 'needs_approval'] as const;
+
+/** Where a cancel or retry came from (`workstation` is the terminal deny, `devops` is the engineer itself). */
+export const DevOpsCancelSource = z.enum(['card', 'desk', 'list', 'approvals', 'workstation', 'devops']);
+export type DevOpsCancelSource = z.infer<typeof DevOpsCancelSource>;
 
 /** DevOps events (docs/ARCHITECTURE.md section 5.2, M3). Audience `org` of the workstation's owner. */
 export const devopsEvents = [
@@ -209,6 +225,33 @@ export const devopsEvents = [
   defineEvent(
     'DevOpsRequestCompleted',
     z.object({ requestId: Id, status: z.enum(['done', 'failed']), summary: z.string() }),
+  ),
+  /** The request was cancelled (in the web app, by the terminal deny, or closed as no longer needed). */
+  defineEvent(
+    'DevOpsRequestCancelled',
+    z.object({
+      requestId: Id,
+      by: z.object({
+        kind: z.enum(['user', 'workstation', 'system']),
+        userId: Id.optional(),
+        name: z.string().max(200),
+      }),
+      source: DevOpsCancelSource,
+      /** A person's cancel leaves it out. */
+      reason: z.enum(['no_longer_needed']).optional(),
+      note: z.string().max(2000).optional(),
+    }),
+  ),
+  /** A failed or cancelled request is run again: the same request, a new attempt. Approves nothing. */
+  defineEvent(
+    'DevOpsRequestRetried',
+    z.object({
+      requestId: Id,
+      by: Id,
+      byName: z.string().max(200),
+      source: DevOpsCancelSource,
+      attempt: z.number().int().min(2),
+    }),
   ),
   defineEvent(
     'DevOpsAccessChanged',

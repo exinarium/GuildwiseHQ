@@ -1387,6 +1387,8 @@ export async function buildDevopsShiftStart(
       })),
       // p3 card 4: the job a CEO request runs (the runner keys its remembered yes on it, not on the CEO's wording)
       ...(req.origin === 'ceo' && typeof req.job_ref === 'string' ? { jobRef: req.job_ref } : {}),
+      // A retry is the same request again: the runner tells a retry from a late start of a cancelled attempt by this
+      ...((req.attempt ?? 1) > 1 ? { attempt: req.attempt } : {}),
       registeredRepos: await registeredReposOf(ctx.pool, req.workstation_id),
       ...(await environmentProblemBrief(ctx.pool, req)),
     },

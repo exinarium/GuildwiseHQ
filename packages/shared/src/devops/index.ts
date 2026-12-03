@@ -180,6 +180,8 @@ export type DevopsScan = z.infer<typeof DevopsScanSchema>;
 /** The `devops` part of `shift.start` for `kind: 'devops'`. */
 export const DevopsShiftSchema = z.object({
   requestId: z.uuid(),
+  /** Which attempt of the request this shift is (a Retry makes 2, 3 ...). Absent: 1. */
+  attempt: z.number().int().min(1).optional(),
   threadId: z.uuid(),
   summary: z.string(),
   requestedBy: DevOpsRequester,

@@ -231,7 +231,7 @@ async function redeployFinishedStep(ctx: Ctx): Promise<void> {
   const finished = await rows(
     ctx.pool,
     `SELECT l.run_card_id FROM regression_loops l JOIN devops_requests d ON d.id = l.devops_request_id
-      WHERE l.state = 'redeploying' AND d.status IN ('done','failed')`,
+      WHERE l.state = 'redeploying' AND d.status IN ('done','failed','cancelled')`,
   );
   for (const f of finished)
     await withAppendTx(ctx.pool, async (tx) => {
@@ -240,11 +240,11 @@ async function redeployFinishedStep(ctx: Ctx): Promise<void> {
       const d = await one(tx, 'SELECT id, status, result_summary FROM devops_requests WHERE id=$1', [
         l.devops_request_id,
       ]);
-      if (!d || !['done', 'failed'].includes(d.status)) return;
+      if (!d || !['done', 'failed', 'cancelled'].includes(d.status)) return;
       const run = await runCard(tx, l.run_card_id);
       if (!run) return;
       const summary = String(d.result_summary ?? '');
-      if (d.status === 'failed') {
+      if (d.status === 'failed' || d.status === 'cancelled') {
         await ctx.store.append(
           loopStoppedEvents(
             run,

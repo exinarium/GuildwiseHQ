@@ -5,6 +5,7 @@ import { errorMessage } from '../api/client.ts';
 import { passkeySupport, usePasskeyHeldApproval } from '../api/queries/passkey-approval.ts';
 import { useDenyHeldItem, useWorkstationApprovals, useWorkstationPasskeys } from '../api/queries/passkeys.ts';
 import { requestCode } from '../lib/approval-challenge.ts';
+import { DevOpsRequestActions } from './devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from './LocalCommand.tsx';
 import { Badge, Button, Callout, ConfirmDialog } from './ui.tsx';
 
@@ -59,6 +60,13 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
   const canApprove = live && hold.passkeyKind && !!live2?.passkeyApprovable && !support;
   const approvalsPage = `/workstations/${hold.workstationId}/approvals`;
   const sent = !!hold.denyRequestedAt;
+  // the hold's own request, and every DevOps request waiting in a grouped hold: each gets its own Cancel
+  const requestIds = [
+    ...new Set([
+      ...(hold.devopsRequestId ? [hold.devopsRequestId] : []),
+      ...stringList(item.data?.devopsRequestIds),
+    ]),
+  ];
   const ageMinutes = Math.max(0, Math.floor((Date.now() - Date.parse(hold.heldAt)) / 60_000));
 
   return (
@@ -145,6 +153,9 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
         >
           Deny
         </Button>
+        {requestIds.map((id) => (
+          <DevOpsRequestActions key={id} requestId={id} source="desk" />
+        ))}
         <Link
           to={approvalsPage}
           className="text-sm font-medium text-brand-text underline"

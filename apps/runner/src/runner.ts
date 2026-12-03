@@ -687,6 +687,15 @@ export class Runner {
    * A new shift of such a request is now refused at once, as refused locally, for 24 hours.
    */
   private refusedRequests = new Map<string, number>();
+  /** The attempt of a request that was refused (denied) here, so a retry (a higher attempt) is held again. */
+  private refusedAttempts = new Map<string, number>();
+  /**
+   * GWP-32: DevOps requests cancelled in the web app (request id -> attempt, who). A start of that attempt that arrives
+   * later (the server sends `shift.start` after it commits) is refused; a retry (a higher attempt) goes through.
+   */
+  private cancelledRequests = new Map<string, { attempt: number; by: string }>();
+  /** GWP-32: the highest attempt of each DevOps request that reached this runner (a late cancel of an older one is ignored). */
+  private startedAttempts = new Map<string, number>();
   /**
    * e2e-found-fixes B1 (b): every DevOps request id this runner saw in a shift start, on any route (memory, capped at
    * 5000). A request seen before never runs an exact job approved under another request outside the box.
@@ -787,7 +796,7 @@ export class Runner {
         if (this.client.isReady) this.client.send(type, payload);
       },
       execute: (r) => this.runApproved(r),
-      refuse: (r, reason) => this.refuseHeld(r, reason),
+      refuse: (r, reason, opts) => this.refuseHeld(r, reason, opts),
       ceilingCovers: (path, p) => this.ceilingFolderOk(path, p.ceiling.mountRoots),
       log: this.log,
       ...(opts.approvalsPollMs ? { pollMs: opts.approvalsPollMs } : {}),
@@ -3554,6 +3563,7 @@ export class Runner {
       while (this.seenDevopsRequests.size > 5000)
         this.seenDevopsRequests.delete(this.seenDevopsRequests.values().next().value as string);
     }
+    if (requestId && this.refuseCancelledStart(msg, requestId)) return;
     // e2e-found-fixes S4: one active shift per DevOps request: a second one (box or outside) would share its folder
     if (this.busyRequest(msg)) return;
     const route = routeDevopsShift(policy, msg, {
@@ -3746,6 +3756,74 @@ export class Runner {
     return true;
   }
 
+  /**
+   * GWP-32: a start of a cancelled attempt is refused (the cancel can arrive while the server is still sending the
+   * start); a higher attempt is a retry: it forgets the cancel, an earlier refusal and every remembered yes of the
+   * request, so a retry never runs on an older yes.
+   */
+  private refuseCancelledStart(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    requestId: string,
+  ): boolean {
+    const attempt = msg.devops?.attempt ?? 1;
+    const cancelled = this.cancelledRequests.get(requestId);
+    if (attempt > (this.startedAttempts.get(requestId) ?? 0)) {
+      this.startedAttempts.set(requestId, attempt);
+      while (this.startedAttempts.size > 1000)
+        this.startedAttempts.delete(this.startedAttempts.keys().next().value as string);
+    }
+    if (cancelled && attempt <= cancelled.attempt) {
+      this.supervisor.refuseStart(msg.shiftId, `cancelled by ${cancelled.by}`);
+      return true;
+    }
+    if (cancelled) this.cancelledRequests.delete(requestId);
+    const refused = this.refusedAttempts.get(requestId);
+    if (refused !== undefined && attempt > refused) {
+      this.refusedRequests.delete(requestId);
+      this.refusedAttempts.delete(requestId);
+    }
+    if (attempt > 1 && (cancelled || refused !== undefined)) this.approved().drop(requestId);
+    return false;
+  }
+
+  /**
+   * GWP-32 `devops.cancel`: the request was cancelled in the web app. Drops its held item, forgets a remembered yes,
+   * stops a shift that is running for it and refuses a later start of the same attempt. Idempotent; a cancel of an
+   * attempt older than one already started here is ignored.
+   */
+  private cancelDevopsRequest(p: { requestId: string; attempt: number; by: string; shiftId?: string }): {
+    dropped: number;
+    stopped: boolean;
+  } {
+    // a late cancel of an older attempt never touches a retry that already reached this runner
+    const started = this.startedAttempts.get(p.requestId);
+    if (started !== undefined && started > p.attempt) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)}: ignoring the cancel of attempt ${p.attempt} (attempt ${started} runs)`,
+      );
+      return { dropped: 0, stopped: false };
+    }
+    const prev = this.cancelledRequests.get(p.requestId);
+    if (!prev || prev.attempt < p.attempt) {
+      this.cancelledRequests.set(p.requestId, { attempt: p.attempt, by: p.by });
+      while (this.cancelledRequests.size > 1000)
+        this.cancelledRequests.delete(this.cancelledRequests.keys().next().value as string);
+    }
+    const dropped = this.approvals.withdrawRequest(p.requestId, `cancelled by ${p.by}`);
+    this.approvals.clearStep(`devops.ceiling:${p.requestId}`);
+    this.blocked.delete(p.requestId);
+    this.approved().drop(p.requestId);
+    const shiftId = this.supervisor.devopsShiftOfRequest(p.requestId) ?? p.shiftId;
+    const stopped = !!shiftId && this.supervisor.hasShift(shiftId);
+    if (shiftId) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)} cancelled by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`,
+      );
+      void this.supervisor.handleStop(shiftId, 'manager');
+    }
+    return { dropped, stopped };
+  }
+
   /** The exact-job memory (R2), created on first use. */
   private approved(): ApprovedRequests {
     this.approvedRequests ??= ApprovedRequests.forRoot(
@@ -3799,6 +3877,7 @@ export class Runner {
         return;
       }
       this.refusedRequests.delete(requestId);
+      this.refusedAttempts.delete(requestId);
     }
     this.client.send('shift.accepted', { shiftId: msg.shiftId });
     if (requestId) this.blocked.delete(requestId);
@@ -4468,21 +4547,25 @@ export class Runner {
     await this.runCommand(b.commandId, b.command, b.payload);
   }
 
-  private refuseHeld(r: HeldRecord, reason: string): void {
+  private refuseHeld(r: HeldRecord, reason: string, opts: { denied?: boolean } = {}): void {
     if (r.replay.type === 'chat.start') {
       this.chat.refuseStart(r.replay.body as Extract<ServerToRunner, { type: 'chat.start' }>, reason);
       return;
     }
     if (r.replay.type === 'shift.start') {
       // REVIEW S1: a local no (or no answer in 24 h) ends the request; it is not sent back to the queue
-      const requestId = (r.replay.body as { devops?: { requestId?: unknown } }).devops?.requestId;
+      const devops = (r.replay.body as { devops?: { requestId?: unknown; attempt?: number } }).devops;
+      const requestId = devops?.requestId;
       if (typeof requestId === 'string') {
         this.refusedRequests.set(requestId, Date.now());
+        this.refusedAttempts.set(requestId, devops?.attempt ?? 1);
         while (this.refusedRequests.size > 1000)
           this.refusedRequests.delete(this.refusedRequests.keys().next().value as string);
       }
       this.supervisor.refuseStart((r.replay.body as { shiftId: string }).shiftId, reason, {
         refusedLocally: true,
+        // a deny (not the 24 h expiry) cancels the request on the server, like the web Cancel
+        ...(opts.denied && typeof requestId === 'string' ? { cancelled: true, requestId } : {}),
       });
       return;
     }
@@ -4920,6 +5003,8 @@ export class Runner {
         // awaits the same run (one model session) and answers under its own command id.
         const p = CommandPayloadSchemas['pr_review.run'].parse(payload);
         done(true, await this.prReviews.run(p));
+      } else if (command === 'devops.cancel') {
+        done(true, this.cancelDevopsRequest(CommandPayloadSchemas['devops.cancel'].parse(payload)));
       } else if (command === 'pr_review.cancel') {
         const p = CommandPayloadSchemas['pr_review.cancel'].parse(payload);
         done(true, this.prReviews.cancel(p));

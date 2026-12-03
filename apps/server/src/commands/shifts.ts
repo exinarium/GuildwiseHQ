@@ -79,6 +79,7 @@ import {
 } from './design-size.ts';
 import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
+import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
@@ -1448,6 +1449,29 @@ export async function applyShiftRejected(
   msg: RunnerToServerOf<'shift.rejected'>,
 ) {
   const s = await one(tx, 'SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2', [msg.shiftId, ws.id]);
+  // The person at the computer denied a held DevOps request (`guildwise-runner devops deny`): the same state as a web
+  // cancel, also when the server had already ended that shift (re-queued between shifts).
+  if (msg.cancelled && msg.refusedLocally && (s?.kind === 'devops' || msg.requestId)) {
+    const r = await one(
+      tx,
+      `SELECT r.*, u.display_name AS ws_user_name FROM devops_requests r
+         JOIN workstations w ON w.id = r.workstation_id JOIN users u ON u.id = w.user_id
+        WHERE r.workstation_id=$1 AND r.status IN ('queued','running','needs_approval')
+          AND (r.id = $2 OR (r.shift_id = $3 AND $2::uuid IS NULL)) FOR UPDATE OF r`,
+      [ws.id, msg.requestId ?? null, msg.shiftId],
+    );
+    if (r) {
+      await cancelDevopsRequestIn(
+        ctx,
+        tx,
+        r,
+        { kind: 'workstation', userId: ws.userId, name: r.ws_user_name },
+        'workstation',
+        { notifyRunner: false },
+      );
+      return;
+    }
+  }
   if (!s || s.status === 'ended') return;
   // An account that is out (or missing) is known to the dispatcher at once (docs/design/claude-accounts.md 2.4).
   const accountKey = msg.accountKey ?? s.account_key ?? undefined;

@@ -13,6 +13,7 @@ import {
   useWorkstationPasskeys,
 } from '../api/queries/passkeys.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { LocalCommand } from '../components/LocalCommand.tsx';
 import {
   Badge,
@@ -160,6 +161,13 @@ function HeldPanel({
   );
 }
 
+/** The DevOps requests a held item waits for: its own, or those of a grouped hold's members. */
+const heldRequestIds = (item: ApprovalItemDto): string[] => [
+  ...new Set(
+    [item.requestId, ...(item.group?.members ?? []).map((m) => m.requestId)].filter((x): x is string => !!x),
+  ),
+];
+
 const latestRelay = (relays: PasskeyRelayDto[], itemId: string) => relays.find((r) => r.itemId === itemId);
 
 function HeldRow({
@@ -221,6 +229,9 @@ function HeldRow({
           }
         />
       )}
+      {heldRequestIds(item).map((id) => (
+        <DevOpsRequestActions key={id} requestId={id} source="approvals" />
+      ))}
       {relay && <RelayStatus relay={relay} />}
       {error && (
         <p role="alert" className="text-sm text-danger">

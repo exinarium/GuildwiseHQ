@@ -1,9 +1,11 @@
 import {
+  CancelDevOpsRequestSchema,
   CreateDevOpsRequestSchema,
   DevOpsRequestsQuerySchema,
   IdParamsSchema,
   PatchDevOpsAccessRequestSchema,
   ResolveDevOpsApprovalRequestSchema,
+  RetryDevOpsRequestSchema,
   UpdateHygieneRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -17,6 +19,7 @@ import {
   patchDevOpsAccess,
   resolveDevOpsApproval,
 } from '../commands/devops.ts';
+import { cancelDevOpsRequest, retryDevOpsRequest } from '../commands/devops-cancel.ts';
 import { runHygieneNow, setHygieneInterval } from '../commands/hygiene.ts';
 import { sudoKeyOf, verifyRightsNow } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
@@ -64,6 +67,26 @@ export function devopsRoutes(ctx: Ctx) {
           req.body.scope,
         );
         return getDevOpsRequest(ctx, s.user.id, req.params.id);
+      },
+    );
+
+    /** Cancel a request that is queued, running or waiting for a yes; the workstation drops it. Idempotent, no step-up. */
+    app.post(
+      '/api/devops/requests/:id/cancel',
+      { schema: { params: IdParamsSchema, body: CancelDevOpsRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return cancelDevOpsRequest(ctx, s.user, req.params.id, req.body);
+      },
+    );
+
+    /** Retry a failed or cancelled request: the same request, a new attempt (asks again for anything that needs a yes). */
+    app.post(
+      '/api/devops/requests/:id/retry',
+      { schema: { params: IdParamsSchema, body: RetryDevOpsRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return retryDevOpsRequest(ctx, s.user, req.params.id, req.body);
       },
     );
 

@@ -18,6 +18,7 @@ vi.mock('@simplewebauthn/browser', () => webauthn);
 
 const WS = '0192f3a0-0000-7000-8000-000000000010';
 const CARD = '0192f3a0-0000-7000-8000-000000000030';
+const REQ = '0192f3a0-0000-7000-8000-000000000050';
 const CLI = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -68,6 +69,15 @@ beforeEach(() => {
       calls.push([method, url]);
       if (url === `/api/workstations/${WS}/approvals`)
         return json({ online: true, reportedAt: null, items: live, relays: [] });
+      if (url === `/api/devops/requests/${REQ}`)
+        return json({
+          request: {
+            id: REQ,
+            summary: 'x',
+            status: 'needs_approval',
+            actions: { cancel: true, retry: false, retryBlocked: null },
+          },
+        });
       if (url === `/api/workstations/${WS}/passkeys`)
         return json({ passkeys: [], rpId: window.location.hostname, origin: window.location.origin });
       if (url === `/api/workstations/${WS}/approvals/abcdef1234/deny`)
@@ -102,6 +112,42 @@ describe('the hold Desk item', () => {
     expect(screen.getByTestId('hold-open-approvals').getAttribute('href')).toBe(
       `/workstations/${WS}/approvals`,
     );
+  });
+
+  it('offers Cancel request for a held DevOps request and none for another hold', async () => {
+    show(hold({ devopsRequestId: REQ }));
+    expect(await screen.findByTestId(`devops-cancel-${REQ}`)).toBeTruthy();
+  });
+
+  it('offers Cancel request for a DevOps request waiting in a grouped hold', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <MemoryRouter>
+            <WorkstationHoldDeskItem
+              item={
+                {
+                  ...item(hold({ kind: 'group', card: null })),
+                  data: {
+                    actions: ['install Chromium', 'DevOps task'],
+                    ranWithout: [],
+                    devopsRequestIds: [REQ],
+                  },
+                } as DeskItemDto
+              }
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('hold-group-steps')).toBeTruthy();
+    expect(await screen.findByTestId(`devops-cancel-${REQ}`)).toBeTruthy();
+    expect(screen.getAllByTestId(`devops-actions-${REQ}`)).toHaveLength(1);
+  });
+
+  it('offers no Cancel request on a hold that is not a DevOps request', () => {
+    show(hold());
+    expect(screen.queryByTestId(`devops-cancel-${REQ}`)).toBeNull();
   });
 
   it('offers no Approve for a kind a passkey may not approve, only Deny and the approvals page', () => {

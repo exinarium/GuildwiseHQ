@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DevOpsCancelSource,
   DevOpsRequestContextSchema,
   DevOpsRequester,
   DevOpsRequestOrigin,
@@ -26,7 +27,7 @@ export const DevOpsRequestDtoSchema = z.object({
       action: z.string(),
       reason: z.string(),
       commands: z.array(z.string()),
-      resolution: z.enum(['approved', 'rejected']).nullable(),
+      resolution: z.enum(['approved', 'rejected', 'cancelled']).nullable(),
       /** G-Q8: two-party approval on a member's workstation. Optional so older rows still parse. */
       managerApproved: z.boolean().optional(),
       workstationUserAgreed: z.boolean().optional(),
@@ -35,6 +36,23 @@ export const DevOpsRequestDtoSchema = z.object({
   resultSummary: z.string().nullable(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
+  /** Which attempt this is (a Retry runs the same request again as attempt 2, 3 ...). */
+  attempt: z.number().int().min(1).optional(),
+  cancelled: z
+    .object({
+      byName: z.string(),
+      at: IsoTime,
+      source: DevOpsCancelSource,
+      reason: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  /** The runner reports this request as held for a local yes right now. */
+  held: z.boolean().optional(),
+  /** What the viewer may do (computed by the server from the status and the viewer's rights). */
+  actions: z
+    .object({ cancel: z.boolean(), retry: z.boolean(), retryBlocked: z.string().nullable() })
+    .optional(),
 });
 export type DevOpsRequestDto = z.infer<typeof DevOpsRequestDtoSchema>;
 export const DevOpsRequestsResponseSchema = z.object({ requests: z.array(DevOpsRequestDtoSchema) });
@@ -74,6 +92,7 @@ export type CreateDevOpsRequest = z.infer<typeof CreateDevOpsRequestSchema>;
 export const DevOpsRequestsQuerySchema = z.object({
   workstationId: z.uuid().optional(),
   status: DevOpsRequestStatus.optional(),
+  cardId: z.uuid().optional(),
 });
 
 /** `PATCH /api/workstations/:id/devops-access`. */
@@ -98,3 +117,24 @@ export const ResolveDevOpsApprovalRequestSchema = z.object({
   scope: z.enum(['once', 'always']).optional(),
 });
 export type ResolveDevOpsApprovalRequest = z.infer<typeof ResolveDevOpsApprovalRequestSchema>;
+
+/** `POST /api/devops/requests/:id/cancel`. */
+export const CancelDevOpsRequestSchema = z.object({
+  source: z.enum(['card', 'desk', 'list', 'approvals']),
+  note: z.string().max(2000).optional(),
+});
+export type CancelDevOpsRequest = z.infer<typeof CancelDevOpsRequestSchema>;
+
+/** `POST /api/devops/requests/:id/retry`. */
+export const RetryDevOpsRequestSchema = z.object({
+  source: z.enum(['card', 'desk', 'list', 'approvals']),
+});
+export type RetryDevOpsRequest = z.infer<typeof RetryDevOpsRequestSchema>;
+
+export const DevOpsRequestActionResponseSchema = z.object({
+  request: DevOpsRequestDtoSchema,
+  /** False when the request was already finished (a second cancel is a no-op, not an error). */
+  changed: z.boolean(),
+  message: z.string(),
+});
+export type DevOpsRequestActionResponse = z.infer<typeof DevOpsRequestActionResponseSchema>;
