@@ -37,6 +37,8 @@ import {
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   DEVOPS_PARK_FEATURE,
+  DEVOPS_RECHECK_AFTER_MS,
+  DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
   DEVOPS_SWITCH_LABEL,
   type DeployExecPayload,
@@ -196,7 +198,7 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
-import { boxRefusal, type DevopsMode, OUTSIDE_HINT } from './devops/requests.ts';
+import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { ProviderStore } from './direct/store.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
@@ -280,7 +282,7 @@ import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-fol
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
 import { type RunnerPaths, runnerPaths } from './paths.ts';
-import { Approvals } from './policy/approvals.ts';
+import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
@@ -518,6 +520,8 @@ export interface RunnerOptions {
   minisign?: MinisignRunner;
   /** Test hook: how often decisions of held items are looked for (default 2 s). */
   approvalsPollMs?: number;
+  /** Test hook: how often held DevOps requests are looked at for a re-check (default 60 s). */
+  recheckScanMs?: number;
   /** Test seam: timings of the run supervision (see `runs/manager.ts`). */
   runTiming?: Partial<import('./runs/manager.ts').RunTiming>;
   /** Tests shorten the health polling of a deploy. */
@@ -803,7 +807,9 @@ export class Runner {
       onTick: () => {
         this.reportInstallChoice();
         this.reportDevopsState();
+        this.maybeRecheckHeld();
       },
+      defer: (r) => this.deferForRecheck(r),
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
@@ -1142,6 +1148,7 @@ export class Runner {
         this.noteAskedCommands(msg, data, mode);
       },
       onDevopsOutside: (msg, ask) => this.holdOutside(msg, ask),
+      onRecheckDone: (msg, res) => this.recheckDone(msg, res),
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
@@ -3618,7 +3625,20 @@ export class Runner {
               `could not forget the approved DevOps job of a request that ran in the box: ${String(err)}`,
             );
           }
-        void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, { devopsMode: 'box' });
+        {
+          const held = requestId ? this.approvals.heldOfRequest(requestId) : undefined;
+          const recheck: RecheckFacts | undefined =
+            msg.devops?.recheck || held
+              ? {
+                  ...(held ? { heldSince: held.createdAt } : {}),
+                  ...(msg.devops?.attempt ? { attempt: msg.devops.attempt } : {}),
+                }
+              : undefined;
+          void this.supervisor.handleStart(this.narrowShift(msg, 'proxy'), undefined, {
+            devopsMode: 'box',
+            ...(recheck ? { recheck } : {}),
+          });
+        }
         return;
       case 'outside':
         this.log.info(
@@ -3791,7 +3811,14 @@ export class Runner {
    * stops a shift that is running for it and refuses a later start of the same attempt. Idempotent; a cancel of an
    * attempt older than one already started here is ignored.
    */
-  private cancelDevopsRequest(p: { requestId: string; attempt: number; by: string; shiftId?: string }): {
+  private cancelDevopsRequest(p: {
+    requestId: string;
+    attempt: number;
+    by: string;
+    shiftId?: string;
+    reason?: 'no_longer_needed';
+    keepShiftId?: string;
+  }): {
     dropped: number;
     stopped: boolean;
   } {
@@ -3809,19 +3836,120 @@ export class Runner {
       while (this.cancelledRequests.size > 1000)
         this.cancelledRequests.delete(this.cancelledRequests.keys().next().value as string);
     }
-    const dropped = this.approvals.withdrawRequest(p.requestId, `cancelled by ${p.by}`);
+    const closed = p.reason === 'no_longer_needed';
+    const dropped = this.approvals.withdrawRequest(
+      p.requestId,
+      closed ? `no longer needed (checked by ${p.by})` : `cancelled by ${p.by}`,
+    );
     this.approvals.clearStep(`devops.ceiling:${p.requestId}`);
     this.blocked.delete(p.requestId);
     this.approved().drop(p.requestId);
     const shiftId = this.supervisor.devopsShiftOfRequest(p.requestId) ?? p.shiftId;
     const stopped = !!shiftId && this.supervisor.hasShift(shiftId);
+    if (shiftId && shiftId === p.keepShiftId) {
+      this.log.info(
+        `DevOps request ${p.requestId.slice(0, 8)} closed as no longer needed (checked by ${p.by}): its shift ${shiftId.slice(0, 8)} ends on its own`,
+      );
+      return { dropped, stopped: false };
+    }
     if (shiftId) {
       this.log.info(
-        `DevOps request ${p.requestId.slice(0, 8)} cancelled by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`,
+        `DevOps request ${p.requestId.slice(0, 8)} ${closed ? 'closed as no longer needed' : 'cancelled'} by ${p.by}: stopping shift ${shiftId.slice(0, 8)}`,
       );
       void this.supervisor.handleStop(shiftId, 'manager');
     }
     return { dropped, stopped };
+  }
+
+  /** GWP-34: the re-check sessions running now: request id -> shift id. */
+  private rechecking = new Map<string, string>();
+  private lastRecheckScan = 0;
+
+  /** The request id of a held DevOps task that may be re-checked in the box (a plain request, not hygiene/scan/run/conflict). */
+  private recheckableRequest(
+    r: HeldRecord,
+  ): { requestId: string; msg: Extract<ServerToRunner, { type: 'shift.start' }> } | null {
+    if (r.kind !== 'devops.task' || r.state !== 'held' || r.replay.type !== 'shift.start') return null;
+    const msg = r.replay.body as Extract<ServerToRunner, { type: 'shift.start' }>;
+    const d = msg.devops;
+    if (msg.kind !== 'devops' || !msg.agent?.isDevops || !d?.requestId) return null;
+    if (d.hygiene || d.run || d.scan || d.scanKind || d.conflictCard || d.conflictRepo) return null;
+    return { requestId: d.requestId, msg };
+  }
+
+  /**
+   * GWP-34: one short re-check session in the safety box for a request that waits for a yes: after 30 minutes, then every
+   * 2 hours. It only closes the request as no longer needed or notes that it is still needed; it never runs or approves it.
+   */
+  private maybeRecheckHeld(): void {
+    const now = Date.now();
+    if (now - this.lastRecheckScan < (this.opts.recheckScanMs ?? 60_000)) return;
+    this.lastRecheckScan = now;
+    if (this.rechecking.size > 0) return;
+    for (const r of this.approvals.list()) {
+      const c = this.recheckableRequest(r);
+      if (!c) continue;
+      if (now - Date.parse(r.createdAt) < DEVOPS_RECHECK_AFTER_MS) continue;
+      if (r.recheckedAt && now - Date.parse(r.recheckedAt) < DEVOPS_RECHECK_EVERY_MS) continue;
+      if (this.cancelledRequests.has(c.requestId)) continue;
+      if (this.boxMissing(c.msg) || this.boxBroken(c.msg)) continue;
+      if (this.supervisor.devopsRequestActive(c.requestId, c.msg.shiftId)) continue;
+      this.approvals.markRechecked(r.id, new Date(now).toISOString());
+      this.rechecking.set(c.requestId, c.msg.shiftId);
+      this.log.info(
+        `held devops.task ${r.id}: re-checking whether request ${c.requestId.slice(0, 8)} is still needed`,
+      );
+      void this.supervisor
+        .handleStart(this.narrowShift(c.msg, 'proxy'), undefined, {
+          devopsMode: 'box',
+          recheckOnly: true,
+          startedSent: true,
+          recheck: { heldSince: r.createdAt },
+        })
+        .catch((err) => {
+          this.log.warn(`re-check of ${r.id} failed: ${String(err)}`);
+          this.rechecking.delete(c.requestId);
+        });
+      return; // one at a time
+    }
+  }
+
+  /** A yes arrived while a re-check of that request runs: stop it; the record stays approved and runs on a later poll. */
+  private deferForRecheck(r: HeldRecord): boolean {
+    const key = requestKeyOf(r);
+    const id = key?.startsWith('devops:') ? key.slice('devops:'.length) : undefined;
+    const shiftId = id ? this.rechecking.get(id) : undefined;
+    if (!id || !shiftId) return false;
+    void this.supervisor.handleStop(shiftId, 'manager');
+    return true;
+  }
+
+  private recheckDone(
+    msg: Extract<ServerToRunner, { type: 'shift.start' }>,
+    res: { verdict: 'not_needed' | 'still_needed' | 'none'; checked?: string },
+  ): void {
+    const requestId = msg.devops?.requestId;
+    if (!requestId) return;
+    this.rechecking.delete(requestId);
+    // a box run may write the request folder: it voids the request's remembered yes
+    try {
+      this.approved().drop(requestId);
+    } catch {
+      // advisory
+    }
+    const held = this.approvals.heldOfRequest(requestId);
+    if (res.verdict === 'not_needed') {
+      this.approvals.withdrawRequest(requestId, 'no longer needed (re-checked by DevOps)');
+      this.log.info(`held devops.task of request ${requestId.slice(0, 8)} re-checked: no longer needed`);
+    } else if (res.verdict === 'still_needed' && held) {
+      this.approvals.annotate(
+        held.id,
+        `Re-checked by DevOps at ${new Date().toISOString()}: still needed. ${res.checked ?? ''}`.trim(),
+      );
+      this.log.info(`held devops.task ${held.id} re-checked: still needed (${res.checked ?? ''})`);
+    } else {
+      this.log.info(`held devops.task of request ${requestId.slice(0, 8)} re-check ended without an answer`);
+    }
   }
 
   /** The exact-job memory (R2), created on first use. */
@@ -4497,6 +4625,10 @@ export class Runner {
           this.log.warn(`could not remember the approved DevOps job: ${String(err)}`);
         }
       const startedSent = this.leftBox.delete(msg.shiftId);
+      // GWP-34: after the yes the session still checks first whether the request is needed (it waited a while)
+      const waited = Date.now() - Date.parse(r.createdAt) >= DEVOPS_RECHECK_AFTER_MS;
+      const recheck: RecheckFacts | undefined =
+        request && (waited || msg.devops?.recheck) ? { heldSince: r.createdAt } : undefined;
       // p3 card 8: the `--write` folders open only after a LOCAL yes on exactly this item (never a passkey decision)
       const writes = request && r.decidedBy === 'local' ? r.replay.writes : undefined;
       await this.supervisor.handleStart(
@@ -4507,6 +4639,7 @@ export class Runner {
               devopsMode: 'outside',
               ...(startedSent ? { startedSent: true } : {}),
               ...(writes?.length ? { onceWriteFolders: writes } : {}),
+              ...(recheck ? { recheck } : {}),
             }
           : {},
       );

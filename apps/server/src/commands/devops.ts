@@ -6,6 +6,7 @@ import {
   DESK_SUBKIND,
   DEVOPS_OUTCOME_APPROVAL,
   DEVOPS_OUTCOME_DONE,
+  DEVOPS_OUTCOME_NOT_NEEDED,
   DEVOPS_REQUEST_OPEN,
   DEVOPS_ROLE_KEY,
   DEVOPS_SWITCH_LABEL,
@@ -18,6 +19,7 @@ import {
   type DevOpsRequestOrigin,
   DevopsApprovalDataSchema,
   DevopsDoneDataSchema,
+  DevopsNotNeededDataSchema,
   type DevopsSwitch,
   devopsSwitchOn,
   type HygieneSpec,
@@ -45,6 +47,7 @@ import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
+import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import {
   autoApprovalEvents,
   devopsQuestionEvents,
@@ -483,6 +486,25 @@ export function retryBlockedReason(r: Row): string | null {
   if (r.workstation_status && r.workstation_status !== 'active')
     return 'This workstation is not active; ask again from the workstation page.';
   return null;
+}
+
+/**
+ * Why a request may not be closed as "no longer needed" by the DevOps shift itself: the kinds Retry refuses (conflict,
+ * hygiene, run environment) and the read-only scans. Null: it may close.
+ */
+export function notNeededRefusal(r: Row, requestKind: string | undefined, hasEnv: boolean): string | null {
+  const kind =
+    r.origin === 'conflict'
+      ? 'merge conflict'
+      : r.hygiene
+        ? 'hygiene run'
+        : hasEnv
+          ? 'run environment'
+          : requestKind === 'run_scan' || requestKind === 'deploy_scan'
+            ? 'scan'
+            : null;
+  if (!kind) return null;
+  return `This request cannot be closed as no longer needed (${kind}); finish it with \`aom devops-done\` instead.`;
 }
 
 /** Whether the runner of the workstation reports this request as held for a local yes right now. */
@@ -1257,6 +1279,30 @@ export async function applyDevopsReport(
     return { accepted: true };
   }
 
+  if (report.outcomeId === DEVOPS_OUTCOME_NOT_NEEDED) {
+    const data = DevopsNotNeededDataSchema.safeParse(report.data);
+    if (!data.success)
+      return { accepted: false, error: `invalid devops-not-needed data: ${data.error.message}` };
+    const kind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
+    const env = await one(tx, 'SELECT id FROM run_environments WHERE devops_request_id=$1 LIMIT 1', [req.id]);
+    const why = notNeededRefusal(req, kind, env !== null && env !== undefined);
+    if (why) return { accepted: false, error: why };
+    const agentRow = await one(tx, 'SELECT name FROM agents WHERE id=$1', [shift.agent_id]);
+    await cancelDevopsRequestIn(
+      ctx,
+      tx,
+      req,
+      { kind: 'system', name: String(agentRow?.name ?? 'The DevOps engineer') },
+      'devops',
+      {
+        reason: 'no_longer_needed',
+        note: data.data.checked.replace(/\s+/g, ' ').trim(),
+        keepShiftId: shift.id,
+      },
+    );
+    return { accepted: true };
+  }
+
   if (report.outcomeId === DEVOPS_OUTCOME_APPROVAL) {
     const data = DevopsApprovalDataSchema.safeParse(report.data);
     if (!data.success)
@@ -1502,7 +1548,7 @@ export async function applyDevopsReport(
 
   return {
     accepted: false,
-    error: `outcome '${report.outcomeId}' is not available in a DevOps shift (allowed: ${DEVOPS_OUTCOME_DONE}, ${DEVOPS_OUTCOME_APPROVAL})`,
+    error: `outcome '${report.outcomeId}' is not available in a DevOps shift (allowed: ${DEVOPS_OUTCOME_DONE}, ${DEVOPS_OUTCOME_APPROVAL}, ${DEVOPS_OUTCOME_NOT_NEEDED})`,
   };
 }
 

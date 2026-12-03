@@ -225,6 +225,7 @@ export const INSIDE_BOX_RPC: ReadonlySet<string> = new Set([
   'toolchain.ensure',
   'fetch.pinned',
   'devops.outside',
+  'devops.still_needed',
 ]);
 
 export const insideBoxRpc = (method: string): boolean =>
@@ -269,6 +270,49 @@ That ends this session and asks the owner once on this computer; after the yes t
 To write in a folder outside the box, name each one by its full path with \`--write <full path>\` (at most 8): the same yes
 then opens it for this request, when this computer allows it. A plain write error in the box asks nobody.
 Report with \`aom devops-done\`, \`aom devops-question\` and \`aom devops-comment\` as usual; \`aom devops-approval\` is not used here.`;
+
+/** What the runner knows about a request that is picked up again. Facts only: no server text is interpolated. */
+export interface RecheckFacts {
+  askedAt?: string;
+  earlierShifts?: number;
+  attempt?: number;
+  heldSince?: string;
+}
+
+const isoOrNothing = (v: string | undefined): string | undefined => {
+  if (!v) return undefined;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+};
+
+/**
+ * GWP-34: the runner's own instructions for the re-check of a request that is picked up again (`first`: a normal session
+ * that starts by checking whether the request is still needed) or of one that waits for a yes (`only`: it does nothing
+ * but check). Only enum words, numbers and timestamps of the facts are interpolated.
+ */
+export function devopsRecheckNote(f: RecheckFacts, mode: 'first' | 'only'): string {
+  const asked = isoOrNothing(f.askedAt);
+  const held = isoOrNothing(f.heldSince);
+  const why: string[] = [];
+  if (f.attempt !== undefined && f.attempt > 1) why.push(`this is attempt ${Math.trunc(f.attempt)}`);
+  if (f.earlierShifts !== undefined && f.earlierShifts > 0)
+    why.push(`${Math.trunc(f.earlierShifts)} earlier shift(s) did not finish it`);
+  if (held) why.push(`it has waited for a yes on this computer since ${held}`);
+  const facts =
+    `${asked ? `It was asked at ${asked}. ` : ''}${why.length ? `It is picked up again: ${why.join('; ')}.` : ''}`.trim();
+  if (mode === 'only')
+    return `# Only check: is this request still needed?
+
+${facts || "This request waits for the owner's yes on this computer."}
+This session does not do the request. Read and look only: do not install, start, stop or change anything, and write only in your scratch folder. Read the request thread and the card comments (a person may have said it is fixed) and look at the current state with read-only commands.
+- If it is no longer needed: \`aom devops-not-needed --checked "<one line: what you checked and found>"\` (the request is closed, its hold is dropped, nothing it asks for runs).
+- If it is still needed, or you cannot tell from here (for example it needs Docker to look): \`aom devops-still-needed --checked "<one line>"\` (it keeps waiting for the yes).
+\`aom devops-outside\`, \`aom devops-done\` and \`aom devops-approval\` are not used here.`;
+  return `# First: is this request still needed?
+
+${facts}
+Before you change anything, read the request thread and the card comments (a person may have said it is fixed) and look at the current state with read-only commands. If it is no longer needed, run nothing the request asks for and close it with \`aom devops-not-needed --checked "<one line: what you checked and found>"\`. If it is still needed, or you cannot tell, carry on as usual.`;
+}
 
 /** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */
 export const DEVOPS_ALREADY_OUTSIDE =

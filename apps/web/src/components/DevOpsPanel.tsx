@@ -348,8 +348,15 @@ function RequestRow({ r }: { r: DevOpsRequestDto }) {
       </button>
       {r.cancelled && (
         <p className="mt-1 text-xs text-subtle" data-testid="devops-cancelled-note">
-          Cancelled by {r.cancelled.byName}, {formatDateTime(r.cancelled.at)}
+          {r.cancelled.reason === 'no_longer_needed'
+            ? `No longer needed (checked by ${r.cancelled.byName}, ${formatDateTime(r.cancelled.at)})`
+            : `Cancelled by ${r.cancelled.byName}, ${formatDateTime(r.cancelled.at)}`}
           {(r.attempt ?? 1) > 1 ? ` · attempt ${r.attempt}` : ''}
+          {r.cancelled.reason === 'no_longer_needed' && r.resultSummary && (
+            <span className="block" data-testid="devops-checked-note">
+              {r.resultSummary}
+            </span>
+          )}
         </p>
       )}
       <div className="mt-1">

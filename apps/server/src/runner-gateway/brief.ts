@@ -9,6 +9,7 @@ import {
   type CheckEvidence,
   checkSuites,
   DESK_SUBKIND,
+  DEVOPS_RECHECK_AFTER_MS,
   DevOpsAccessSchema,
   type DevopsShift,
   devopsBriefOutcomes,
@@ -1262,6 +1263,22 @@ export async function buildDevopsShiftStart(
   const reqKind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
   const scanKind = reqKind === 'run_scan' || reqKind === 'deploy_scan' ? reqKind : undefined;
   const scan = scanKind ? ((await scanBriefFor(ctx, req)) ?? undefined) : undefined;
+  // A request picked up again (re-queued, resumed, retried): facts only, the runner writes the re-check instructions.
+  let recheck: { askedAt: string; earlierShifts: number } | undefined;
+  if (!scanKind && !req.hygiene && req.origin !== 'conflict') {
+    const dispatched = await one(
+      ctx.pool,
+      `SELECT count(*)::int AS n FROM events WHERE stream_id=$1 AND type='DevOpsShiftDispatched'`,
+      [streamId.thread(requestId)],
+    );
+    const earlier = Math.max(0, Number(dispatched?.n ?? 0) - 1);
+    const asked = new Date(req.created_at);
+    if (
+      (earlier >= 1 && ctx.clock.now().getTime() - asked.getTime() >= DEVOPS_RECHECK_AFTER_MS) ||
+      (req.attempt ?? 1) > 1
+    )
+      recheck = { askedAt: asked.toISOString(), earlierShifts: earlier };
+  }
   if (scanKind && !scan) {
     await ctx.store.append([
       {
@@ -1371,6 +1388,7 @@ export async function buildDevopsShiftStart(
       access: DevOpsAccessSchema.parse(ws.devops_access ?? {}),
       ...(await mergeWaiver(ctx, req.card_id)),
       ...(await conflictCardOf(ctx, req)),
+      ...(recheck ? { recheck } : {}),
       hygiene: req.hygiene ?? undefined,
       run: (await runBriefFor(ctx, req)) ?? undefined,
       ...(scan ? { scan } : {}),

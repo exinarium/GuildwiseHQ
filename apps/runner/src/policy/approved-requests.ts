@@ -194,7 +194,7 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 function resumeInvariant(body: Obj): Obj {
   const { resumeSessionId: _s, resumeMessage: _m, ...rest } = body;
   const devops = obj(rest.devops);
-  const { approval: _a, history: _h, ...devopsRest } = devops;
+  const { approval: _a, history: _h, recheck: _r, ...devopsRest } = devops;
   return { ...rest, ...(rest.devops !== undefined ? { devops: devopsRest } : {}) };
 }
 
