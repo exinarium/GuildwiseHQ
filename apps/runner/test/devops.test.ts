@@ -93,9 +93,12 @@ describe('DevOps shifts (mock agent, real aom CLI)', () => {
 
   it('with the access granted, or the approval attached, the same request completes', async () => {
     h = await startHarness();
-    const granted = await run(
+    // F3: an unboxed run never gets Docker, even with the access granted
+    const docker = await run(
       makeDevopsStart({ summary: 'install docker', access: { allowInstall: true, allowDocker: true } }),
     );
+    expect(reportOf(docker.shiftId)[0]?.report).toMatchObject({ outcomeId: 'devops_approval' });
+    const granted = await run(makeDevopsStart({ summary: 'install node', access: { allowInstall: true } }));
     expect(reportOf(granted.shiftId)[0]?.report).toMatchObject({ outcomeId: 'devops_done' });
     const approved = await run(
       makeDevopsStart({

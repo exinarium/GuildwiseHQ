@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeRemoteUrl, type RepoClonePayload } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { forgePrCreator, gitAuthFor, gitConnections, MemoryTokenStore } from '../src/forge/index.ts';
 import {
   checkSsh,
@@ -15,6 +15,7 @@ import {
 } from '../src/forge/ssh.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
 import { executeCompletion } from '../src/git/completion.ts';
+import { setMergeRepoSsh } from '../src/git/merge-repo.ts';
 import { scanRepos } from '../src/git/repo-scan.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { RepoAccessUpdater } from '../src/repo/access.ts';
@@ -23,6 +24,7 @@ import { type ExecOptions, type ExecResult, type Executor, realExecutor } from '
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
+afterEach(() => setMergeRepoSsh(() => undefined));
 
 /** Scripted commands; unmatched ones fail like a missing binary. */
 class FakeExec implements Executor {
@@ -286,6 +288,7 @@ describe('git over ssh end to end (fake ssh program)', () => {
     ssh.settings.set('example.test', { default: 'https', key: 'path', keyPath: key });
     const root = tmp('aom-clone-root-');
     const env = forgeEnv(ssh);
+    setMergeRepoSsh(() => ssh);
     const cloner = new RepoCloner({
       repoRoots: () => [root],
       exec: realExecutor,

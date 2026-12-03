@@ -1,28 +1,43 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RUNNER_PRIVATE } from '../src/adapters/claude-policy.ts';
 import { appRepos } from '../src/forge/app-repos.ts';
+import { type SshEnv, SshSettingsStore } from '../src/forge/ssh.ts';
 import { setGitAfterHook } from '../src/git/git.ts';
 import {
   casLocalRef,
   cloneRootOf,
   commitMerge,
+  gitIn,
   ingest,
   MERGE_REPO_DIR,
   MergeRepoError,
   mergeTrees,
   pushFrom,
   setMergeRepoRoot,
+  setMergeRepoSsh,
   withMergeRepo,
 } from '../src/git/merge-repo.ts';
 import { syncMainIntoWorking } from '../src/git/sync-main.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
-afterEach(() => setGitAfterHook(null));
+afterEach(() => {
+  setGitAfterHook(null);
+  setMergeRepoSsh(() => undefined);
+});
 
 const commitIn = (dir: string, file: string, text: string, msg: string) => {
   writeFileSync(join(dir, file), text);
@@ -283,5 +298,85 @@ describe('D1: commitMerge is byte-for-byte what git merge --no-ff makes', () => 
       return mergeTrees(mr, a, b);
     });
     expect(r.kind).toBe('clean');
+  });
+});
+
+describe('the merge repository ssh command comes from the runner, never from the clone', () => {
+  const SSH_URL = 'git@example.test:acme/web.git';
+  const runnerSsh = (): SshEnv => {
+    const dir = tmp('aom-mr-ssh-');
+    const key = join(dir, 'id');
+    writeFileSync(key, 'PRIVATE');
+    const settings = new SshSettingsStore(join(dir, 'secrets', 'git-ssh.json'));
+    settings.set('example.test', { default: 'ssh', key: 'path', keyPath: key });
+    return { settings, knownHosts: join(dir, 'secrets', 'known_hosts'), home: join(dir, 'home') };
+  };
+  const sshCommandOf = (path: string): string => {
+    try {
+      return execFileSync('git', ['--git-dir', path, 'config', '--get', 'core.sshCommand'], {
+        encoding: 'utf8',
+      }).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  it('an ssh origin gets the runner command; a foreign clone command is never copied or run', async () => {
+    const repo = makeRepo();
+    mergeRoot();
+    const pwned = join(tmp(), 'pwned');
+    sh(repo.clone, 'git', ['remote', 'set-url', 'origin', SSH_URL]);
+    sh(repo.clone, 'git', ['config', 'core.sshCommand', `touch ${pwned}; ssh`]);
+    const ssh = runnerSsh();
+    setMergeRepoSsh(() => ssh);
+    const path = await withMergeRepo(repo.clone, async (mr) => mr.path);
+    const cmd = sshCommandOf(path);
+    expect(cmd).toContain('UserKnownHostsFile=');
+    expect(cmd).toContain(ssh.knownHosts);
+    expect(cmd).not.toContain('pwned');
+    expect(existsSync(pwned)).toBe(false);
+  });
+
+  it('a real fetch over ssh runs the runner command, never the clone one', async () => {
+    const repo = makeRepo();
+    mergeRoot();
+    // a fake ssh that logs its args and serves origin from a local folder
+    const serveRoot = tmp('aom-mr-serve-');
+    mkdirSync(join(serveRoot, 'acme'));
+    symlinkSync(repo.origin, join(serveRoot, 'acme', 'web.git'));
+    const log = join(tmp('aom-mr-sshlog-'), 'log');
+    writeFileSync(log, '');
+    const bin = join(tmp('aom-mr-fakessh-'), 'ssh');
+    writeFileSync(
+      bin,
+      `#!/bin/sh\necho "$@" >> '${log}'\nfor last; do :; done\ncd '${serveRoot}' && exec sh -c "$last"\n`,
+    );
+    chmodSync(bin, 0o755);
+    const pwned = join(tmp(), 'pwned');
+    sh(repo.clone, 'git', ['remote', 'set-url', 'origin', SSH_URL]);
+    sh(repo.clone, 'git', ['config', 'core.sshCommand', `touch ${pwned}; ssh`]);
+    const ssh = { ...runnerSsh(), sshBin: bin };
+    setMergeRepoSsh(() => ssh);
+    const r = await withMergeRepo(repo.clone, (mr) => gitIn(mr, ['fetch', '--no-tags', 'origin', 'main']));
+    expect(r.exitCode).toBe(0);
+    expect(readFileSync(log, 'utf8')).toContain('UserKnownHostsFile=');
+    expect(existsSync(pwned)).toBe(false);
+  });
+
+  it('https, or no runner ssh settings: core.sshCommand is unset', async () => {
+    const repo = makeRepo();
+    mergeRoot();
+    sh(repo.clone, 'git', ['remote', 'set-url', 'origin', SSH_URL]);
+    const ssh = runnerSsh();
+    setMergeRepoSsh(() => ssh);
+    const path = await withMergeRepo(repo.clone, async (mr) => mr.path);
+    expect(sshCommandOf(path)).not.toBe('');
+    setMergeRepoSsh(() => undefined);
+    await withMergeRepo(repo.clone, async () => undefined);
+    expect(sshCommandOf(path)).toBe('');
+    setMergeRepoSsh(() => ssh);
+    sh(repo.clone, 'git', ['remote', 'set-url', 'origin', 'https://example.test/acme/web.git']);
+    await withMergeRepo(repo.clone, async () => undefined);
+    expect(sshCommandOf(path)).toBe('');
   });
 });

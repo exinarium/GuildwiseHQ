@@ -192,7 +192,7 @@ describe('a sealed policy that still holds the removed `allowDocker` key', () =>
     const dir = tmp();
     const store = new PolicyStore(dir);
     ensurePolicyKey(dir);
-    store.update((p) => ({ ...p, setupDone: true, docker: 'rootless' }));
+    store.update((p) => ({ ...p, setupDone: true, docker: 'rootless' }), { dockerChange: true });
     // what an older runner wrote: the key in the body, sealed over the raw body
     const { integrity: _i, ...body } = JSON.parse(readFileSync(store.file, 'utf8'));
     const key = readPolicyKey(dir) as Buffer;

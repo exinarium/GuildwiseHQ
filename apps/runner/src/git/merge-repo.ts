@@ -5,6 +5,7 @@ import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
+import { type SshEnv, sshGitAuth } from '../forge/ssh.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
 import { isProtectedBranchRejection, withPushReport } from './gh.ts';
@@ -34,6 +35,15 @@ let root: string | null = null;
 /** Set once at start (the test setup sets one per test file). Unset: every call throws (fail closed). */
 export const setMergeRepoRoot = (dir: string | null): void => {
   root = dir;
+};
+
+let sshSettings: () => SshEnv | undefined = () => undefined;
+/**
+ * The runner's ssh settings (read lazily, on every open). The merge repository's `core.sshCommand` comes only from these,
+ * never from the shared clone's config: a foreign `core.sshCommand` there is never copied or run.
+ */
+export const setMergeRepoSsh = (get: () => SshEnv | undefined): void => {
+  sshSettings = get;
 };
 
 export interface MergeRepo {
@@ -127,6 +137,10 @@ async function openMergeRepo(clone: string): Promise<MergeRepo> {
     if (have) await gitIn(mr, ['remote', 'set-url', 'origin', url]);
     else await gitIn(mr, ['remote', 'add', 'origin', url]);
   }
+  // ssh: the runner's own command for this url (key, known_hosts); anything else unset
+  const cmd = url ? sshGitAuth(sshSettings(), url)?.env.GIT_SSH_COMMAND : undefined;
+  if (cmd) await gitIn(mr, ['config', 'core.sshCommand', cmd]);
+  else await gitIn(mr, ['config', '--unset-all', 'core.sshCommand']);
   // ingested tips of earlier runs are no longer needed (so gc can collect them)
   const old = (await gitIn(mr, ['for-each-ref', '--format=%(refname)', 'refs/guildwise/ingest'])).stdout
     .split('\n')
