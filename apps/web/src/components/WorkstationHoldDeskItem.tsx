@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { passkeySupport, usePasskeyHeldApproval } from '../api/queries/passkey-approval.ts';
 import { useDenyHeldItem, useWorkstationApprovals, useWorkstationPasskeys } from '../api/queries/passkeys.ts';
+import { requestCode } from '../lib/approval-challenge.ts';
 import { LocalCommand } from './LocalCommand.tsx';
 import { Badge, Button, Callout, ConfirmDialog } from './ui.tsx';
 
@@ -51,6 +52,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
   const { approve, busy, error } = usePasskeyHeldApproval(wsId, passkeys.data?.rpId);
   const deny = useDenyHeldItem(wsId);
   const [confirming, setConfirming] = useState(false);
+  const [approving, setApproving] = useState(false);
   if (!hold) return null;
   const live2: ApprovalItemDto | undefined = approvals.data?.items.find((i) => i.id === hold.holdId);
   const support = passkeySupport(passkeys.data?.origin);
@@ -129,7 +131,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
           <Button
             variant="primary"
             loading={busy === hold.holdId}
-            onClick={() => void approve(live2)}
+            onClick={() => setApproving(true)}
             data-testid="hold-approve"
           >
             Approve with passkey
@@ -151,6 +153,46 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
           Open approvals page
         </Link>
       </div>
+      {live2 && (
+        <ConfirmDialog
+          open={approving}
+          onOpenChange={setApproving}
+          title="Approve with your passkey?"
+          description={`${hold.workstationName} runs exactly this, and nothing else. It checks your passkey itself.`}
+          confirmLabel="Approve with passkey"
+          tone="primary"
+          pending={busy === hold.holdId}
+          onConfirm={() => {
+            setApproving(false);
+            void approve(live2);
+          }}
+        >
+          <div className="flex flex-col gap-2 text-sm" data-testid="hold-approve-confirm">
+            <p className="break-words text-fg">{live2.summary}</p>
+            {live2.group ? (
+              <GroupSteps actions={live2.group.actions} ranWithout={live2.group.ranWithout} />
+            ) : (
+              live2.detail && (
+                <pre
+                  className="max-h-64 overflow-auto rounded bg-surface-2 p-2 text-xs whitespace-pre-wrap"
+                  data-testid="hold-approve-detail"
+                >
+                  {live2.detail}
+                </pre>
+              )
+            )}
+            {requestCode(live2.requestHash) && (
+              <p className="text-xs text-muted" data-testid="hold-request-code">
+                Request code <code>{requestCode(live2.requestHash)}</code>
+                {live2.passkey
+                  ? `, valid until ${new Date(live2.passkey.expiresAt).toLocaleTimeString()}`
+                  : ''}
+                . The workstation's own Approvals page shows the same code.
+              </p>
+            )}
+          </div>
+        </ConfirmDialog>
+      )}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

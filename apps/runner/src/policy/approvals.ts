@@ -19,18 +19,25 @@ import {
 import {
   capDetail,
   GROUP_ID,
+  groupHash,
   HELD_TTL_MS,
   type HeldAction,
   type HeldRecord,
   type HeldStore,
+  HeldVersionMismatch,
   heldVersion,
   newGroupId,
   newHeldId,
 } from './held.ts';
 import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
 import { localCommand } from './local-command.ts';
-import { checkPasskeyAssertion, newPasskeyChallenge } from './passkey.ts';
-import { passkeyMayApprove } from './passkey-kinds.ts';
+import {
+  CHANGED_AFTER_SHOWN,
+  checkPasskeyAssertion,
+  type HeldPasskey,
+  newPasskeyChallenge,
+} from './passkey.ts';
+import { passkeyMayApproveGroup, passkeyMayApproveRecord } from './passkey-kinds.ts';
 import type { PasskeyStore } from './passkey-store.ts';
 import type { Policy } from './schema.ts';
 
@@ -67,7 +74,38 @@ export interface ApprovalsDeps {
   windowPort?: () => number | undefined;
   /** Called on each poll (the runner sends its local install choice when it changed). */
   onTick?: () => void;
+  /**
+   * The server's workstation id of this pairing: bound into every passkey challenge, and a trusted passkey bound to
+   * another workstation never approves here. Absent: no passkey approvals at all.
+   */
+  workstationId?: string;
+  /** The local audit log, for decisions taken without the CLI or the page (a passkey). */
+  audit?: (e: ApprovalAuditEntry & { device?: string }) => void;
 }
+
+/** What a yes on a single item covers: its S2 version over everything shown and run. */
+export const requestHashOf = (r: HeldRecord): string => r.version ?? heldVersion(r);
+
+/** A stored challenge still good to publish for this binding (else a new one is made). */
+function challengeFresh(
+  pk: HeldPasskey | undefined,
+  b: { workstationId: string; requestHash: string; scope: 'item' | 'group'; group?: string },
+  now: number,
+): pk is HeldPasskey {
+  return (
+    !!pk &&
+    pk.v === 2 &&
+    !pk.usedNonce &&
+    Date.parse(pk.expiresAt) - now >= 60_000 &&
+    pk.workstationId === b.workstationId &&
+    pk.requestHash === b.requestHash &&
+    (pk.scope ?? 'item') === b.scope &&
+    (b.scope === 'item' || pk.group === b.group)
+  );
+}
+
+const samePasskey = (a: HeldPasskey | undefined, b: HeldPasskey | undefined): boolean =>
+  !!a && !!b && a.challenge === b.challenge && a.nonce === b.nonce && a.expiresAt === b.expiresAt;
 
 /** One line of the local audit log (written by the approvals page, the CLI and the runner). */
 export interface ApprovalAuditEntry {
@@ -347,9 +385,11 @@ export class Approvals {
     if (state === 'approved' && setupPending(this.deps.policy.get())) throw new Error(SETUP_PENDING_NOTE);
     const view = groupsOf(this.list(), this.deps.pairing).groups.find((g) => g.id === gid);
     const out = this.deps.held.decideGroup(gid, state, by, shown);
-    for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out)) audit?.(e);
+    const write = audit ?? this.deps.audit;
+    for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out))
+      write?.(by === 'passkey' ? { ...e, device: 'passkey' } : e);
     this.deps.log.info(
-      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} on the workstation (${out.length} steps)`,
+      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the workstation'} (${out.length} steps)`,
     );
     void this.tick();
     return out;
@@ -438,9 +478,13 @@ export class Approvals {
     this.publish();
   }
 
-  /** The server relays a passkey assertion for a held item (R22). Anything that does not check out stays held. */
+  /**
+   * The server relays a passkey assertion for a held item or group (R22, v2). The runner checks it against the CURRENT
+   * workstation id and request hash and its own trusted passkeys, then decides with a compare-and-set that also spends
+   * the challenge. Anything that does not check out stays held.
+   */
   async onPasskeyAssertion(a: ApprovalPasskeyPayload): Promise<{ ok: boolean; reason?: string }> {
-    if (GROUP_ID.test(a.itemId)) return { ok: false, reason: 'a group is approved on this computer' };
+    if (GROUP_ID.test(a.itemId)) return this.onGroupAssertion(a);
     const r = this.deps.held.get(a.itemId);
     if (!r || r.pairing !== this.deps.pairing || r.state !== 'held')
       return { ok: false, reason: 'no such held item' };
@@ -449,28 +493,115 @@ export class Approvals {
       this.deps.log.warn(`passkey approval of ${r.kind} ${r.id} refused: ${SETUP_PENDING_NOTE}`);
       return { ok: false, reason: SETUP_PENDING_NOTE };
     }
-    const check = checkPasskeyAssertion({
-      assertion: a,
-      item: r,
-      trusted: this.deps.policy.get().passkeys,
-      signCounts: this.deps.passkeys.signCounts(),
-      now: this.now(),
-    });
-    if (!check.ok) {
-      this.deps.log.warn(`passkey approval of ${r.kind} ${r.id} refused: ${check.reason}`);
-      return { ok: false, reason: check.reason };
-    }
+    const workstationId = this.deps.workstationId;
+    const requestHash = requestHashOf(r);
+    const check = workstationId
+      ? checkPasskeyAssertion({
+          assertion: a,
+          request: {
+            itemId: r.id,
+            kind: r.kind,
+            eligible: passkeyMayApproveRecord(r),
+            requestHash,
+            workstationId,
+            passkey: r.passkey,
+          },
+          trusted: this.deps.policy.get().passkeys,
+          signCounts: this.deps.passkeys.signCounts(),
+          now: this.now(),
+        })
+      : ({
+          ok: false,
+          reason: 'this runner does not know its workstation id: approve it on the workstation',
+        } as const);
+    if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
-    this.deps.held.put({
-      ...r,
-      ...(r.passkey ? { passkey: { ...r.passkey, usedNonce: true } } : {}),
-      state: 'approved',
-      decidedAt: new Date(this.now()).toISOString(),
-      decidedBy: 'passkey',
+    try {
+      this.deps.held.decide(
+        r.id,
+        'approved',
+        'passkey',
+        r.passkey ? { passkey: { ...r.passkey, usedNonce: true } } : {},
+        check.requestHash,
+      );
+    } catch (err) {
+      // changed between the check and the write, or already decided or removed: never a second use
+      return this.passkeyRefused(
+        `${r.kind} ${r.id}`,
+        err instanceof HeldVersionMismatch ? CHANGED_AFTER_SHOWN : 'no such held item',
+      );
+    }
+    this.deps.audit?.({
+      action: 'held.approve',
+      device: 'passkey',
+      target: `${r.kind} ${r.id}`,
+      after: { credential: check.credentialId.slice(0, 12), requestHash: check.requestHash, workstationId },
     });
     this.deps.log.info(`held ${r.kind} ${r.id} approved with passkey ${check.credentialId.slice(0, 12)}...`);
     await this.tick();
     return { ok: true };
+  }
+
+  /** A group: the same challenge on every member, checked against the recomputed group hash, decided as one CAS. */
+  private async onGroupAssertion(a: ApprovalPasskeyPayload): Promise<{ ok: boolean; reason?: string }> {
+    const gid = a.itemId;
+    const members = this.deps.held.group(gid, this.deps.pairing);
+    if (members.length < 2) return { ok: false, reason: 'no such held item' };
+    if (setupPending(this.deps.policy.get())) {
+      this.deps.log.warn(`passkey approval of group ${gid} refused: ${SETUP_PENDING_NOTE}`);
+      return { ok: false, reason: SETUP_PENDING_NOTE };
+    }
+    const workstationId = this.deps.workstationId;
+    if (!workstationId)
+      return this.passkeyRefused(
+        `group ${gid}`,
+        'this runner does not know its workstation id: approve it on the workstation',
+      );
+    const first = members[0]?.passkey;
+    const common =
+      first &&
+      first.scope === 'group' &&
+      first.group === gid &&
+      members.every((m) => samePasskey(m.passkey, first))
+        ? first
+        : undefined;
+    const hash = groupHash(this.deps.pairing, gid, members);
+    const check = checkPasskeyAssertion({
+      assertion: a,
+      request: {
+        itemId: gid,
+        kind: 'group',
+        eligible: passkeyMayApproveGroup(members),
+        requestHash: hash,
+        workstationId,
+        passkey: common,
+      },
+      trusted: this.deps.policy.get().passkeys,
+      signCounts: this.deps.passkeys.signCounts(),
+      now: this.now(),
+    });
+    if (!check.ok) return this.passkeyRefused(`group ${gid}`, check.reason);
+    this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
+    try {
+      this.decideGroup(gid, 'approved', 'passkey', {
+        hash,
+        members: members.map((m) => ({ id: m.id, version: requestHashOf(m) })),
+      });
+    } catch (err) {
+      return this.passkeyRefused(
+        `group ${gid}`,
+        err instanceof HeldVersionMismatch
+          ? CHANGED_AFTER_SHOWN
+          : String(err instanceof Error ? err.message : err),
+      );
+    }
+    return { ok: true };
+  }
+
+  private passkeyRefused(target: string, reason: string): { ok: false; reason: string } {
+    this.deps.log.warn(`passkey approval of ${target} refused: ${reason}`);
+    this.deps.audit?.({ action: 'passkey.refused', device: 'passkey', target, after: { reason } });
+    return { ok: false, reason };
   }
 
   /**
@@ -507,7 +638,13 @@ export class Approvals {
   }
 
   onPasskeyOffer(o: PasskeyOfferPayload): void {
-    this.deps.passkeys.addOffer(o, this.deps.pairing, this.deps.serverOrigin, new Date(this.now()));
+    this.deps.passkeys.addOffer(
+      o,
+      this.deps.pairing,
+      this.deps.serverOrigin,
+      new Date(this.now()),
+      this.deps.workstationId,
+    );
     this.deps.log.info(
       `passkey "${o.name}" offered by the server: it is NOT trusted until \`guildwise-runner passkey trust\` on this machine`,
     );
@@ -567,10 +704,39 @@ export class Approvals {
     return ids;
   }
 
+  /**
+   * The common passkey challenge of an eligible group: the same object on every member, reissued to all of them when any
+   * member lacks it or it is stale. Undefined when the group is not passkey-approvable.
+   */
+  private groupChallenge(
+    g: { id: string; hash: string; members: HeldRecord[] },
+    workstationId: string,
+    now: number,
+  ): HeldPasskey | undefined {
+    if (!passkeyMayApproveGroup(g.members)) return undefined;
+    const b = { workstationId, requestHash: g.hash, scope: 'group' as const, group: g.id };
+    const first = g.members[0]?.passkey;
+    if (challengeFresh(first, b, now) && g.members.every((m) => samePasskey(m.passkey, first))) return first;
+    const passkey: HeldPasskey = {
+      ...newPasskeyChallenge({ workstationId, itemId: g.id, kind: 'group', requestHash: g.hash }, now),
+      usedNonce: false,
+      scope: 'group',
+      group: g.id,
+    };
+    for (const m of g.members) this.deps.held.update(m.id, (x) => ({ ...x, passkey }));
+    return passkey;
+  }
+
   /** Sends `approvals.held` when the list (or a passkey challenge) changed; `force` sends it anyway (after welcome). */
   publish(force = false): void {
     const policy = this.deps.policy.get();
-    const credentialIds = policy.passkeys.map((p) => p.credentialId);
+    const workstationId = this.deps.workstationId;
+    // only passkeys that may approve here: bound to this workstation, or trusted before binding existed
+    const credentialIds = workstationId
+      ? policy.passkeys
+          .filter((p) => p.workstationId === undefined || p.workstationId === workstationId)
+          .map((p) => p.credentialId)
+      : [];
     const now = this.now();
     const items: HeldItem[] = [];
     const { groups } = groupsOf(this.list(), this.deps.pairing);
@@ -582,11 +748,25 @@ export class Approvals {
           m.replay?.type === 'shift.start' ? (m.replay.body as { shiftId?: unknown }).shiftId : undefined,
         )
         .filter((x): x is string => typeof x === 'string');
+      const pk =
+        workstationId && credentialIds.length > 0 ? this.groupChallenge(g, workstationId, now) : undefined;
       items.push({
         id: g.id,
         kind: 'group',
         summary: g.summary,
         commandHash: g.hash,
+        requestHash: g.hash,
+        ...(pk
+          ? {
+              passkey: {
+                v: 2 as const,
+                challenge: pk.challenge,
+                nonce: pk.nonce,
+                expiresAt: pk.expiresAt,
+                credentialIds,
+              },
+            }
+          : {}),
         createdAt: g.createdAt,
         expiresAt: g.expiresAt,
         ...(command ? { command } : {}),
@@ -602,11 +782,18 @@ export class Approvals {
     for (const r of this.list()) {
       if (r.state !== 'held' || inGroup.has(r.id)) continue;
       let rec = r;
-      if (passkeyMayApprove(r.kind) && credentialIds.length > 0) {
-        // a fresh challenge (new nonce) when there is none or it has less than a minute left
-        if (!r.passkey || r.passkey.usedNonce || Date.parse(r.passkey.expiresAt) - now < 60_000) {
-          rec = { ...r, passkey: { ...newPasskeyChallenge(r.commandHash, now), usedNonce: false } };
-          this.deps.held.put(rec);
+      const eligible = !!workstationId && credentialIds.length > 0 && passkeyMayApproveRecord(r);
+      if (eligible && workstationId) {
+        const requestHash = requestHashOf(r);
+        // a fresh challenge (new nonce) when there is none, it is used, has less than a minute left, or was made for
+        // another workstation or another version of the request
+        if (!challengeFresh(r.passkey, { workstationId, requestHash, scope: 'item' }, now)) {
+          const passkey = {
+            ...newPasskeyChallenge({ workstationId, itemId: r.id, kind: r.kind, requestHash }, now),
+            usedNonce: false,
+            scope: 'item' as const,
+          };
+          rec = this.deps.held.update(r.id, (x) => ({ ...x, passkey })) ?? rec;
         }
       }
       const command = this.commandFor(rec.id);
@@ -620,11 +807,14 @@ export class Approvals {
         ...(shiftId ? { shiftId } : {}),
         summary: rec.note ? `${rec.summary} (${rec.note})`.slice(0, 500) : rec.summary,
         commandHash: rec.commandHash,
+        requestHash: requestHashOf(rec),
         createdAt: rec.createdAt,
         expiresAt: rec.expiresAt,
-        ...(rec.passkey && passkeyMayApprove(rec.kind) && credentialIds.length > 0
+        ...(eligible ? { detail: capDetail(rec.detail, 8000) } : {}),
+        ...(rec.passkey?.v === 2 && eligible
           ? {
               passkey: {
+                v: 2 as const,
                 challenge: rec.passkey.challenge,
                 nonce: rec.passkey.nonce,
                 expiresAt: rec.passkey.expiresAt,

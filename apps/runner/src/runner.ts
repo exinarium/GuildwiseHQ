@@ -386,6 +386,7 @@ import {
 } from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
+import { audit } from './window/audit.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
@@ -797,6 +798,9 @@ export class Runner {
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
       cli: this.localCliText(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
+      // passkey approvals are bound to this pairing's workstation, and written to the local audit log
+      workstationId: opts.config.workstationId,
+      audit: (e) => audit(pdir, this.log, { ...e, device: e.device ?? 'passkey' }),
     });
     // the app repositories of this root survive a restart: a registry entry only ever refuses a push
     appRepos.persist(this.paths.root);

@@ -1,9 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HeldItem } from '@aom/shared';
+import { approvalRequestCode, type HeldItem } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { Approvals } from '../src/policy/approvals.ts';
+import { Approvals, requestHashOf } from '../src/policy/approvals.ts';
 import { approve, deny, type PolicyCliDeps, pendingList } from '../src/policy/cli.ts';
 import { sha256Hex } from '../src/policy/deploy-pin.ts';
 import {
@@ -250,7 +250,7 @@ describe('Approvals.hold grouping', () => {
     expect(items.find((i) => i.kind === 'deploy.exec')?.id).toBe(d.id);
   });
 
-  it('a single item is published exactly as before (no group field)', () => {
+  it('a single item is published as before (no group field), with its request hash', () => {
     const a = env();
     const e = holdEnv(a, 'c1');
     const items = a.sent.at(-1)?.items ?? [];
@@ -262,6 +262,7 @@ describe('Approvals.hold grouping', () => {
       command: `guildwise-runner approve ${e.id}`,
       summary: 'prepare the environment',
       commandHash: H('c1'),
+      requestHash: e.version ?? heldVersion(e),
       createdAt: e.createdAt,
       expiresAt: e.expiresAt,
     });
@@ -403,12 +404,14 @@ describe('decideGroup', () => {
     });
   });
 
-  it('a passkey can never approve a group', async () => {
+  it('a passkey assertion for a group without a published challenge is refused and the group stays held', async () => {
     const a = env();
     const e = holdEnv(a, 'c1');
     holdRecipe(a);
     const r = await a.approvals.onPasskeyAssertion({ itemId: e.group?.id ?? '' } as never);
-    expect(r).toEqual({ ok: false, reason: 'a group is approved on this computer' });
+    expect(r.ok).toBe(false);
+    expect(a.executed).toEqual([]);
+    expect(a.held.list().every((x) => x.state === 'held')).toBe(true);
   });
 
   it('a refusal from the web refuses the whole group', async () => {
@@ -515,6 +518,28 @@ describe('approvals page and CLI', () => {
     const lines = readAudit(a.dir).filter((l) => l.action !== 'refused');
     expect(lines.map((l) => l.action)).toEqual(['group.approve', 'held.approve', 'held.approve']);
     expect(lines[1]?.after).toMatchObject({ group: g.id, groupHash: g.group.hash });
+  });
+
+  it('the page shows the same request code as the Desk: the group hash for a group, the version for a single item', () => {
+    const a = env();
+    const e = holdEnv(a, 'c1');
+    holdRecipe(a);
+    const d = holdDeploy(a);
+    const waiting = buildState(ctxOf(a)).waiting as Array<{
+      id: string;
+      version?: string;
+      requestCode?: string;
+      group?: { hash: string };
+    }>;
+    const g = waiting.find((w) => w.id === e.group?.id);
+    const single = waiting.find((w) => w.id === d.id);
+    expect(g?.requestCode).toBe(g?.group?.hash.slice(0, 12));
+    expect(g?.requestCode).toMatch(/^[0-9a-f]{12}$/);
+    expect(single?.requestCode).toBe(single?.version?.slice(0, 12));
+    // the request hash the Desk is sent is exactly what the code is cut from
+    const rec = a.held.get(d.id);
+    if (!rec) throw new Error('no record');
+    expect(single?.requestCode).toBe(approvalRequestCode(requestHashOf(rec)));
   });
 
   it('the page refuses a whole group with held.denyGroup', async () => {

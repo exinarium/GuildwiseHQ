@@ -246,6 +246,18 @@ describe('rendering [S2]', () => {
     expect(text).toContain('Let DevOps helpers install the tools your projects need');
   });
 
+  it('a held item shows its request code (the one the Desk passkey dialog shows), and none without one', () => {
+    const page = loadPage();
+    const state = structuredClone(stateFixture) as Record<string, any>;
+    state.waiting[0].requestCode = '0123456789ab';
+    const out = { tags: [] as string[], texts: [] as string[] };
+    for (const el of page.renderState(state)) walk(el, out);
+    expect(out.texts.join('\n')).toContain('Request code 0123456789ab');
+    const none = { tags: [] as string[], texts: [] as string[] };
+    for (const el of page.renderState(stateFixture)) walk(el, none);
+    expect(none.texts.join('\n')).not.toContain('Request code');
+  });
+
   it('the header names the instance and the server host', () => {
     const page = loadPage();
     expect(page.headerText({ instance: 'uat', serverHost: 'uat.example.com' })).toBe(

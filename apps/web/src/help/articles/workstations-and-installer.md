@@ -216,11 +216,13 @@ Each workstation runs a small private page, **Approvals on this computer**, at a
 
 ## Passkey approvals {#passkeys}
 
-The **Approvals** button on a workstation card opens the approvals page. **Waiting for your yes** lists held items. **Approve with passkey** appears for only two kinds: a redeploy at a new commit and a recipe change. Everything else shows the `guildwise-runner approve <id>` command. Grants, DevOps, install scripts and CEO turns always need the machine.
+The **Approvals** button on a workstation card opens the approvals page. **Waiting for your yes** lists held items. **Approve with passkey** appears only for routine items: a redeploy at a new commit, a recipe change, internet for test services, an environment check that only installs checksum-verified tools or script-free dependencies, and a group made only of these. It is on the Desk item of the hold too. Everything else shows the `guildwise-runner approve <id>` command. Grants, DevOps, install scripts, folder writes and CEO turns always need the machine.
 
 1. Under **Passkeys**, type a name and click **Add a passkey** (**Confirm it's you** is asked).
-2. On the machine run `guildwise-runner passkey trust`. The page names the start of the credential id.
+2. On the machine run `guildwise-runner passkey trust`. The page names the start of the credential id. The passkey is then trusted for that workstation only.
 3. To remove one, use the browser if it is not yet trusted. A trusted one stays until `guildwise-runner passkey remove` on the machine.
+
+Each passkey approval is bound to that workstation and that exact request. Before the passkey prompt, a dialog shows what runs (every step of a group) and a **Request code**; the workstation's own Approvals page shows the same code beside the item, so you can compare. The runner refuses, and keeps the item waiting, if the approval was made for another workstation, the request changed after it was shown, it was already used, it expired, or the passkey is not trusted on that workstation.
 
 **Deny** is also on the Desk item of a request and refuses it on the workstation (runner 1.10.2 or newer). Passkeys work only on the server's public https address. The server never approves anything: the runner verifies each passkey itself.
 

@@ -49,6 +49,11 @@ export const TrustedPasskeySchema = z.object({
   trustedAt: z.iso.datetime().optional(),
   /** Highest authenticator sign count seen; a lower one is refused (cloned authenticator). */
   signCount: z.number().int().nonnegative().default(0),
+  /**
+   * The workstation (pairing) the passkey was offered for; it approves only there. Absent (trusted under 1.10.x): any
+   * workstation of its pinned origin, until trusted again.
+   */
+  workstationId: z.string().min(1).max(100).optional(),
 });
 export type TrustedPasskey = z.infer<typeof TrustedPasskeySchema>;
 
