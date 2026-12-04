@@ -5,7 +5,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, type IpcRpcRequest } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildShiftSettings, gitDirsOf, sessionScopedSettings } from '../src/adapters/claude-policy.ts';
+import { buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -167,7 +167,11 @@ async function runAomAs(
   if (layout === 'scoped') {
     if (!sessionEnvDir) throw new Error('the credential has no session env dir');
     flagSettings = join(sessionEnvDir, 'settings.json');
-    writeFileSync(flagSettings, `${JSON.stringify(sessionScopedSettings(sessionEnvDir))}\n`, { mode: 0o600 });
+    writeFileSync(
+      flagSettings,
+      `${JSON.stringify({ sandbox: { filesystem: { allowRead: [sessionEnvDir] } } })}\n`,
+      { mode: 0o600 },
+    );
   }
   const api = await fakeApi(command);
   const env: Record<string, string> = {

@@ -29,7 +29,8 @@ type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 function merge(a: Json | undefined, b: Json | undefined): Json | undefined {
   if (b === undefined) return a;
   if (a === undefined) return b;
-  if (Array.isArray(a) && Array.isArray(b)) return [...new Set([...a, ...b].map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
+  if (Array.isArray(a) && Array.isArray(b))
+    return [...new Set([...a, ...b].map((x) => JSON.stringify(x)))].map((x) => JSON.parse(x));
   if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
     const out: { [k: string]: Json } = { ...a };
     for (const [k, v] of Object.entries(b)) out[k] = merge(a[k], v) as Json;
@@ -40,34 +41,46 @@ function merge(a: Json | undefined, b: Json | undefined): Json | undefined {
 
 const QUOTED = /'[^']*'/g;
 function normalise(v: Json, t: string): Json {
-  if (typeof v === 'string') return v.split(t).join('<T>').replace(QUOTED, (q) => (q.includes('<T>') ? q : "'<x>'"));
+  if (typeof v === 'string')
+    return v
+      .split(t)
+      .join('<T>')
+      .replace(QUOTED, (q) => (q.includes('<T>') ? q : "'<x>'"));
   if (Array.isArray(v)) {
     const items = v.map((x) => normalise(x, t));
     const kept = items.filter((x) => typeof x !== 'string' || x.includes('<T>') || !x.includes('/'));
     return kept.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   }
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, normalise(x, t)]));
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, normalise(x, t)]));
   return v;
 }
 
 /** The policy Claude Code would end up with: the shared user file merged with the `--settings` file, if any. */
-export function effectivePolicy(configDir: string, args: string[]): Json {
+export function effectivePolicy(configDir: string, flagCopy: string): Json {
   const shared = JSON.parse(readFileSync(join(configDir, 'settings.json'), 'utf8')) as Json;
-  const i = args.indexOf('--settings');
-  const flag = i >= 0 ? (JSON.parse(readFileSync(args[i + 1] as string, 'utf8')) as Json) : undefined;
+  const flag = existsSync(flagCopy) ? (JSON.parse(readFileSync(flagCopy, 'utf8')) as Json) : undefined;
   return merge(shared, flag) as Json;
 }
 
 async function record(name: string) {
   const t = tmp();
   const bin = join(t, 'fakeclaude');
-  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(t, 'args.txt')}"\necho '{"type":"system"}'\nexit 0\n`);
+  writeFileSync(
+    bin,
+    `#!/bin/sh\nprev=\nfor a in "$@"; do [ "$prev" = --settings ] && cp "$a" "${join(t, 'flag.json')}"; prev=$a; done\necho '{"type":"system"}'\nexit 0\n`,
+  );
   chmodSync(bin, 0o755);
   const paths = runnerPaths(join(t, 'data'));
   const devops = name.startsWith('devops');
-  const roleKey = name.includes('ceo') ? 'ceo' : (name.split('-').find((x) => ['builder', 'reviewer', 'tester'].includes(x)) ?? 'builder');
+  const roleKey = name.includes('ceo')
+    ? 'ceo'
+    : (name.split('-').find((x) => ['builder', 'reviewer', 'tester'].includes(x)) ?? 'builder');
   const sandbox = await ensureSandbox(paths, A, 'Ada');
-  const adapter = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }), paths);
+  const adapter = new ClaudeCodeAdapter(
+    ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }),
+    paths,
+  );
   const cwd = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-3');
   mkdirSync(cwd, { recursive: true });
   const readDir = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-4');
@@ -113,8 +126,7 @@ async function record(name: string) {
   } finally {
     delete process.env.AOM_CLAUDE_SMOKE;
   }
-  const args = readFileSync(join(t, 'args.txt'), 'utf8').split('\n');
-  return normalise(effectivePolicy(sandbox.configDir, args), t);
+  return normalise(effectivePolicy(sandbox.configDir, join(t, 'flag.json')), t);
 }
 
 const CASES = [

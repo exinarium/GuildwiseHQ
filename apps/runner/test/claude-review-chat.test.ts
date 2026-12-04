@@ -1,13 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { type ReviewerRun, reviewerPolicy } from '../src/review/reviewer-sandbox.ts';
+import { copyOwnSettingsSh, ownSettingsCopy } from './helpers.ts';
 
-// Starts the real adapter's chat start-up for a review run (the claude binary is a name that does not exist, so
-// nothing runs) and checks the files Claude Code is pointed at.
+// Starts the real adapter's chat start-up for a review run (the claude binary is a script that only copies the session's
+// own settings folder) and checks the files Claude Code is pointed at.
 describe('Claude Code chat for a review run', () => {
   it('writes an empty mcp.json and the reviewer settings, and no skills or agents', async () => {
     const root = mkdtempSync(join(tmpdir(), 'review-chat-'));
@@ -27,7 +36,11 @@ describe('Claude Code chat for a review run', () => {
         tmp: join(root, 't'),
       },
     } as unknown as ReviewerRun;
-    const a = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin: 'no-such-claude-binary' }));
+    const bin = join(root, 'fakeclaude');
+    const own = join(root, 'own');
+    writeFileSync(bin, `#!/bin/sh\n${copyOwnSettingsSh(own)}echo '{"type":"system"}'\nexit 0\n`);
+    chmodSync(bin, 0o755);
+    const a = new ClaudeCodeAdapter(ClaudeRuntimeConfigSchema.parse({ bin }));
     const input: any = {
       reviewRun: run,
       cwd: checkout,
@@ -39,11 +52,11 @@ describe('Claude Code chat for a review run', () => {
       chatId: 'c1',
       orgId: 'o1',
     };
-    const start = (a as any).startChatSession(input, input, false, (a as any).account('main'), undefined);
-    await Promise.resolve(start).catch(() => undefined);
+    const s = await (a as any).startChatSession(input, input, false, (a as any).account('main'), undefined);
+    for await (const _ of s.events());
     expect(existsSync(join(configDir, 'mcp.json'))).toBe(true);
     expect(JSON.parse(readFileSync(join(configDir, 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} });
-    const settings = JSON.parse(readFileSync(join(configDir, 'settings.json'), 'utf8'));
+    const settings = ownSettingsCopy(own);
     expect(settings).toEqual(
       JSON.parse(JSON.stringify(reviewerPolicy(run, (a as any).policy(input, checkout, true)).settings)),
     );
