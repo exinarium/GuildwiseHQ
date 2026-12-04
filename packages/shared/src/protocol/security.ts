@@ -287,6 +287,15 @@ export const ReleasePreparePayloadSchema = z.object({
   remoteUrlNormalized: z.string().max(500).optional(),
   /** The release commit to package. */
   commit: z.string().min(7).max(64),
+  /** The release tag and the commit it points at (`release_ships.tag_name` / `tag_sha`): the runner packages AT the tag. */
+  tag: z
+    .string()
+    .regex(/^(?!-)(?!.*\.\.)[A-Za-z0-9._\/-]{1,100}$/)
+    .optional(),
+  tagCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
+    .optional(),
   keyId: KeyId,
   /** The target's minisign public key line (`RW...`): embedded in the packaged runner. Never a secret key. */
   publicKey: z.string().regex(/^RW[A-Za-z0-9+/]{54}$/),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { StoredCompletionAction } from '../cards/types.ts';
 import { DeployKeyDtoSchema, ReachabilityDtoSchema } from '../delivery/connect.ts';
+import { DeployTargetSigningSchema } from '../security/index.ts';
 import {
   BaTaskKind,
   BaTaskStatus,
@@ -44,6 +45,8 @@ export const DeployTargetDtoSchema = z.object({
   keys: z.array(DeployKeyDtoSchema).optional(),
   /** `active` (absent from an older server), `standby` (the old server after a move) or `retired`. */
   role: z.enum(['active', 'standby', 'retired']).optional(),
+  /** The runner signing of this target (public data only). Absent from an older server. */
+  signing: DeployTargetSigningSchema.nullable().optional(),
   /** Only in the answer to a create with `reuseExisting`: an existing place was returned, none was made. */
   reused: z.boolean().optional(),
 });
