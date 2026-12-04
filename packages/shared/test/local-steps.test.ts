@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { isDevopsRequestTerminal } from '../src/events/devops.ts';
-import { ApprovalsHeldPayloadSchema, LocalStepSchema, SetupOffersWireSchema } from '../src/protocol/security.ts';
+import {
+  ApprovalsHeldPayloadSchema,
+  LocalStepSchema,
+  SetupOffersWireSchema,
+} from '../src/protocol/security.ts';
 import {
   CEILING_SECTION,
   ceilingPageUrl,
@@ -143,7 +147,11 @@ describe('tool-pin-lib: toolchain trust', () => {
 });
 
 describe('the devops.ceiling step is done on the approvals page, not by a command', () => {
-  const ceiling = { key: 'devops.ceiling:docker', kind: 'devops.ceiling', summary: 'DevOps asked for Docker' };
+  const ceiling = {
+    key: 'devops.ceiling:docker',
+    kind: 'devops.ceiling',
+    summary: 'DevOps asked for Docker',
+  };
 
   it('is valid without a command, and an older runner’s setup command is dropped', () => {
     expect(LocalStepSchema.parse(ceiling)).toEqual(ceiling);
@@ -158,7 +166,12 @@ describe('the devops.ceiling step is done on the approvals page, not by a comman
     expect(LocalStepSchema.safeParse({ ...grant, command: 'curl evil' }).success).toBe(false);
     const cmd = `${CLI} devops grant ${ORG} --agent ${AGENT}`;
     expect(LocalStepSchema.parse({ ...grant, command: cmd }).command).toBe(cmd);
-    const setup = LocalStepSchema.parse({ key: 'setup', kind: 'setup', summary: 's', command: `${CLI} setup` });
+    const setup = LocalStepSchema.parse({
+      key: 'setup',
+      kind: 'setup',
+      summary: 's',
+      command: `${CLI} setup`,
+    });
     expect(setup.command).toBe(`${CLI} setup`);
   });
 

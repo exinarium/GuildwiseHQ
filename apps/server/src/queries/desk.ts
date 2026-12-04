@@ -293,7 +293,9 @@ export function toDeskDto(
             ...(r.subkind === 'workstation_hold'
               ? {
                   ...(Array.isArray(r.data.actions) ? { actions: stringList(r.data.actions, 50, 300) } : {}),
-                  ...(Array.isArray(r.data.ranWithout) ? { ranWithout: stringList(r.data.ranWithout, 20, 300) } : {}),
+                  ...(Array.isArray(r.data.ranWithout)
+                    ? { ranWithout: stringList(r.data.ranWithout, 20, 300) }
+                    : {}),
                   ...(Array.isArray(r.data.devopsRequestIds)
                     ? {
                         devopsRequestIds: (r.data.devopsRequestIds as unknown[])

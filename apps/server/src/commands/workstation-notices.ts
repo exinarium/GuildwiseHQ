@@ -327,7 +327,10 @@ export const localStepText = (
 ): { title: string; body: string } => {
   const title = `Waiting on ${workstation}: ${step.summary}`.slice(0, 200);
   if (step.command)
-    return { title, body: `${sentence}\n\nOn ${workstation}, paste this into a terminal:\n\n${step.command}` };
+    return {
+      title,
+      body: `${sentence}\n\nOn ${workstation}, paste this into a terminal:\n\n${step.command}`,
+    };
   const url = ceilingPageUrl(windowPort);
   return {
     title,

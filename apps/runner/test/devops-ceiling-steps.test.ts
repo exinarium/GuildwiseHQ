@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
 import type { LocalStep } from '@aom/shared';
+import { describe, expect, it, vi } from 'vitest';
 import { Approvals, ceilingStepHint } from '../src/policy/approvals.ts';
 import { beyondCeiling, beyondCeilingItems } from '../src/policy/gate.ts';
 import { HeldStore } from '../src/policy/held.ts';
@@ -125,7 +125,10 @@ describe('the devops.ceiling step points at the approvals page, never at setup',
       summary: 'DevOps asked for the folder /opt/x, above the limit',
       match: ['folder', '/opt/x'],
     },
-    { key: 'devops.ceiling:recipe:p1', summary: 'the test services of GWP ask for internet, above the limit' },
+    {
+      key: 'devops.ceiling:recipe:p1',
+      summary: 'the test services of GWP ask for internet, above the limit',
+    },
   ];
 
   it('each step names Approvals > ceiling with the address, and carries and sends no command', () => {
@@ -152,11 +155,26 @@ describe('the devops.ceiling step points at the approvals page, never at setup',
     let port = 47613;
     const t = env(undefined, () => port);
     const approvals = t.approvals;
-    approvals.needStep({ key: 'devops.ceiling:folder:abc', kind: 'devops.ceiling', summary: 'x', match: ['folder', '/opt/x'] });
-    approvals.needStep({ key: 'devops.ceiling:folder:abc', kind: 'devops.ceiling', summary: 'x', match: ['folder', '/opt/x'] });
+    approvals.needStep({
+      key: 'devops.ceiling:folder:abc',
+      kind: 'devops.ceiling',
+      summary: 'x',
+      match: ['folder', '/opt/x'],
+    });
+    approvals.needStep({
+      key: 'devops.ceiling:folder:abc',
+      kind: 'devops.ceiling',
+      summary: 'x',
+      match: ['folder', '/opt/x'],
+    });
     expect(t.log.info).toHaveBeenCalledTimes(1);
     port = 47700;
-    approvals.needStep({ key: 'devops.ceiling:folder:abc', kind: 'devops.ceiling', summary: 'x', match: ['folder', '/opt/x'] });
+    approvals.needStep({
+      key: 'devops.ceiling:folder:abc',
+      kind: 'devops.ceiling',
+      summary: 'x',
+      match: ['folder', '/opt/x'],
+    });
     expect(t.log.info).toHaveBeenCalledTimes(2);
     expect(String(t.log.info.mock.calls[1]?.[0])).toContain('http://127.0.0.1:47700/#ceiling');
   });

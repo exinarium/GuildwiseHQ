@@ -187,7 +187,11 @@ describe('Approvals page (R22)', () => {
     approvals = held({
       windowPort: 47613,
       steps: [
-        { key: 'devops.ceiling:docker', kind: 'devops.ceiling', summary: 'DevOps asked for Docker, above the limit' },
+        {
+          key: 'devops.ceiling:docker',
+          kind: 'devops.ceiling',
+          summary: 'DevOps asked for Docker, above the limit',
+        },
       ],
     });
     renderPage();
