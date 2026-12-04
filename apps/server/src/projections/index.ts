@@ -344,6 +344,8 @@ export const PROJECTION_TABLES = [
   'interests',
   'taste_seeds',
   'delivery_recipes',
+  'ci_definitions',
+  'ci_secret_grants',
   'gate_presets',
   'gate_bindings',
   'deploy_runs',

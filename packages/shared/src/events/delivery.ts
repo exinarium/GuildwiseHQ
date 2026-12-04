@@ -263,4 +263,82 @@ export const deliveryEvents = [
     'DeploySecretSet',
     z.object({ projectId: Id, orgId: Id.optional(), workstationId: Id, name: z.string().max(64), by: Id }),
   ),
+  /** The workstation read `delivery/ci/<slug>.yml` of the project vault (a repository's CI checks): its sha256, the parsed definition and the lint. */
+  defineEvent(
+    'CiDefinitionObserved',
+    z.object({
+      definitionId: Id,
+      orgId: Id,
+      projectId: Id,
+      path: z.string().max(300),
+      repo: z.string().max(400),
+      present: z.boolean(),
+      sha256: z.string().length(64).nullable(),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      definition: z.unknown().nullable().default(null),
+      parseError: z.string().max(1000).optional(),
+      lint: z.array(z.unknown()).max(100).default([]),
+      workstationId: Id.optional(),
+    }),
+  ),
+  /** The Owner approved one exact sha256 of a CI checks file (null: approved its removal). */
+  defineEvent(
+    'CiDefinitionApproved',
+    z.object({
+      definitionId: Id,
+      orgId: Id,
+      projectId: Id,
+      path: z.string().max(300),
+      sha256: z.string().length(64).nullable(),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      by: Id,
+    }),
+  ),
+  defineEvent(
+    'CiDefinitionSaveRequested',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      repo: z.string().max(400),
+      sha256: z.string().length(64).nullable(),
+      commandId: Id,
+      by: Id,
+    }),
+  ),
+  defineEvent(
+    'CiDefinitionSaveResult',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      commandId: Id,
+      ok: z.boolean(),
+      error: z.string().max(500).nullable().default(null),
+      vaultCommit: z.string().max(64).nullable().default(null),
+    }),
+  ),
+  /** The Owner let a CI job have one named secret. Names only, never a value. */
+  defineEvent(
+    'CiSecretGranted',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      job: z.string().max(60),
+      secret: z.string().max(64),
+      by: Id,
+    }),
+  ),
+  defineEvent(
+    'CiSecretGrantRevoked',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      job: z.string().max(60),
+      secret: z.string().max(64),
+      by: Id,
+    }),
+  ),
 ];

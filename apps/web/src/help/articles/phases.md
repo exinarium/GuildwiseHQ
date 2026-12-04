@@ -93,6 +93,18 @@ The page also has a **Releases** switch, **On** or **Paused**. Pausing asks "Pau
 - **You approve one exact version** with **Approve** (only the Owner). If anything changes afterwards it needs a new approval and nothing deploys from it meanwhile.
 - **A model never runs a deploy command.** It can only ask Guildwise; Guildwise checks the approved version and the rules (a test site healthy on the same version, tests passed, a time window, a freeze), and your workstation runs the steps itself. Secrets are named in the setup, set on your workstation and never stored on the server or in the vault.
 
+## CI checks {#ci-checks}
+
+The **CI checks** block on the Environments page holds your repositories' own CI steps, so Guildwise can run them before a gated release. It has one section per repository of the project: a hosting repository and the core repository it carries as a submodule each get their own.
+
+- **A job** is a named list of **steps**, run in order. Each step has a name and a command. A job can have a working folder, a timeout and a **test Postgres** (the same test database the tester uses).
+- **Where it lives:** each repository's CI checks are one file in the project vault, `delivery/ci/<repository>.yml`. Nothing is written into your repositories, and the CI checks never change the delivery recipe.
+- **Approval:** a new or changed file waits for the Owner's approval of that exact version. Any change, even one step, needs the Owner again. Only the Owner approves, removes CI checks and grants secrets.
+- **Secrets:** a job only names the secrets it needs (for example `NPM_TOKEN`); a name stays "needs the Owner's grant" until the Owner grants it for that job. A file that holds a secret value is refused.
+- **Covered or not checked:** the block says which repositories are checked (they have approved CI checks). A repository without CI checks is simply not checked; that is not an error.
+
+Defining CI checks does not run them yet.
+
 ## Releases {#releases}
 
 **Releases** (sidebar, Organization) is where a ready version waits for you: **Waiting for you**, **What is live** (the version on every site, readable by everyone), **History** (with the rules that held and who released; you can filter it) and **Rules**. The Owner or an Admin presses **Release** (or **Release to N of M** when only some of the sites are ready) or **Not now** to leave it waiting; **Go back to an earlier version** (on the live card) puts an earlier release back at once, your data is not rolled back. **The standard rule** applies to every project; **Advanced: rule sets** lets you give a project its own. **Freeze all releases** stops every release until you press **Lift the freeze**. A project whose Releases switch is Paused shows a Releases paused badge.

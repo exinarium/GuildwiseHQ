@@ -13,6 +13,7 @@ import {
 } from '../api/queries/environments.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
+import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AddServerDialog } from '../components/environments/AddPlaceDialogs.tsx';
 import { blockingQuestions } from '../components/environments/AnswerFields.tsx';
@@ -521,6 +522,7 @@ function EnvironmentsBody({
       </Section>
 
       <RulesSection projectId={projectId} s={s} />
+      <CiChecksBlock projectId={projectId} />
       <HistorySection projectId={projectId} labelOf={labelOf} modeHistory={s.modeHistory ?? []} />
 
       <Disclosure

@@ -24,6 +24,7 @@ import {
   type SetupTargetDto,
   type SetupWorkstationDto,
   streamId,
+  withoutCiFiles,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -36,6 +37,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { ciGuardReason } from './ci-checks.ts';
 import { rowComputerRemoved } from './computer-removed.ts';
 import { connectBlockedReason, listKeyDtos } from './connect.ts';
 import { workingSetup } from './environments.ts';
@@ -566,6 +568,8 @@ export async function publishSetup(
     );
   const blocked =
     (await setupBlockedReason(ctx.pool, wsId)) ??
+    // an older runner would delete delivery/ci/ (the CI checks) with the recipe folder
+    (await ciGuardReason(ctx.pool, projectId, wsId)) ??
     (needsV2(c.setup) ? await v2BlockedReason(ctx.pool, wsId) : null) ??
     (needsDirect(c.setup) ? await directBlockedReason(ctx.pool, wsId) : null);
   if (blocked)
@@ -650,7 +654,8 @@ export async function applyWriteResult(
   const r = parsed?.success
     ? parsed.data
     : { ok: false as const, error: error ?? 'the computer could not write the files' };
-  if (r.ok) await observeRecipe(ctx, projectId, r.inspected, workstationId);
+  // an older runner counts delivery/ci/ into the recipe: drop it, so CI checks never change the recipe hash
+  if (r.ok) await observeRecipe(ctx, projectId, withoutCiFiles(r.inspected), workstationId);
   await ctx.store.append([
     {
       streamId: streamId.project(projectId),

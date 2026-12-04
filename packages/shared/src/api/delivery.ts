@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CiDefinition } from '../delivery/ci.ts';
 import { GateSchema } from '../delivery/gate.ts';
 import type { LintItem, Recipe } from '../delivery/recipe.ts';
 import { SECRET_NAME } from '../delivery/recipe.ts';
@@ -243,4 +244,67 @@ export interface DeliverySettingsResponse {
     secrets: string[];
   }>;
   secrets: DeliverySecretStatus[];
+}
+
+// ---------------------------------------------------------------------------------------------------- CI checks
+
+export const CiStatusSchema = z.enum(['none', 'awaiting_approval', 'approved', 'changed', 'removed']);
+export type CiStatus = z.infer<typeof CiStatusSchema>;
+
+export interface CiRepoChecksDto {
+  /** null: a file for a repository that is no longer attached. */
+  repoId: string | null;
+  repoName: string;
+  /** Relative to `delivery/`: `ci/acme__web.yml`. */
+  path: string;
+  status: CiStatus;
+  /** It has an approved definition that is what the vault holds now. */
+  covered: boolean;
+  observedSha256: string | null;
+  approvedSha256: string | null;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  /** What is in the vault now: the editor starts from it. */
+  definition: CiDefinition | null;
+  /** What the Owner approved (what later runs). */
+  approvedDefinition: CiDefinition | null;
+  parseError: string | null;
+  lint: Array<{ level: 'error' | 'warn'; code: string; message: string }>;
+  /** What changed since the approved version, in plain words. */
+  changes: string[];
+  /** Secret names the jobs ask for; a name is a request until the Owner grants it for that job. */
+  secrets: Array<{ job: string; name: string; granted: boolean }>;
+  pendingWrite: { commandId: string; since: string } | null;
+  lastWriteError: string | null;
+}
+
+export interface CiChecksDto {
+  /** One per attached repository (status `none` when it has no file), then files of repositories no longer attached. */
+  repos: CiRepoChecksDto[];
+  canEdit: boolean;
+  /** The org Owner: approve, remove and grant secrets. */
+  canApprove: boolean;
+  /** Why a save cannot go out now, in plain words. */
+  workstationProblem: string | null;
+}
+
+export const SaveCiDefinitionRequestSchema = z.object({
+  definition: z.unknown(),
+  baseSha256: z.string().length(64).nullable(),
+});
+export type SaveCiDefinitionRequest = z.infer<typeof SaveCiDefinitionRequestSchema>;
+
+export const ApproveCiDefinitionRequestSchema = z.object({ sha256: z.string().length(64).nullable() });
+export type ApproveCiDefinitionRequest = z.infer<typeof ApproveCiDefinitionRequestSchema>;
+
+export const SetCiSecretGrantRequestSchema = z.object({
+  job: z.string().min(1).max(60),
+  secret: z.string().regex(SECRET_NAME),
+  granted: z.boolean(),
+});
+export type SetCiSecretGrantRequest = z.infer<typeof SetCiSecretGrantRequestSchema>;
+
+export interface SaveCiDefinitionResponse {
+  commandId: string;
+  sha256: string | null;
 }

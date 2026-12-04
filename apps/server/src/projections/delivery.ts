@@ -521,4 +521,105 @@ export const deliveryProjectors: Record<string, Projector> = {
       [p.runId, e.createdAt],
     );
   },
+  // ---------------------------------------------------------------------------------------------- CI checks
+  CiDefinitionObserved: async (tx, e) => {
+    const p = ev<'CiDefinitionObserved'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_definitions (id, org_id, project_id, path, repo_name, present, observed_sha256, observed_commit, observed_at,
+              parsed, parse_error, lint, status, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12::jsonb,'none',$9)
+       ON CONFLICT (project_id, path) DO UPDATE SET repo_name=EXCLUDED.repo_name, present=EXCLUDED.present,
+              observed_sha256=EXCLUDED.observed_sha256, observed_commit=EXCLUDED.observed_commit,
+              observed_at=EXCLUDED.observed_at, parsed=EXCLUDED.parsed, parse_error=EXCLUDED.parse_error,
+              lint=EXCLUDED.lint, updated_at=EXCLUDED.updated_at`,
+      [
+        p.definitionId,
+        p.orgId,
+        p.projectId,
+        p.path,
+        p.repo,
+        p.present,
+        p.sha256,
+        p.vaultCommit,
+        e.createdAt,
+        j(p.definition),
+        p.parseError ?? null,
+        j(p.lint),
+      ],
+    );
+    await setCiStatus(tx, p.projectId, p.path);
+  },
+  CiDefinitionApproved: async (tx, e) => {
+    const p = ev<'CiDefinitionApproved'>(e).payload;
+    if (p.sha256 === null)
+      await exec(
+        tx,
+        `UPDATE ci_definitions SET approved_sha256=NULL, approved_commit=NULL, approved_parsed=NULL, approved_at=$3,
+                approved_by=$4, updated_at=$3 WHERE project_id=$1 AND path=$2`,
+        [p.projectId, p.path, e.createdAt, p.by],
+      );
+    else
+      await exec(
+        tx,
+        `UPDATE ci_definitions SET approved_sha256=$3, approved_commit=$4, approved_at=$5, approved_by=$6,
+                approved_parsed = CASE WHEN observed_sha256 = $3 THEN parsed ELSE approved_parsed END, updated_at=$5
+          WHERE project_id=$1 AND path=$2`,
+        [p.projectId, p.path, p.sha256, p.vaultCommit, e.createdAt, p.by],
+      );
+    await setCiStatus(tx, p.projectId, p.path);
+  },
+  CiDefinitionSaveRequested: async (tx, e) => {
+    const p = ev<'CiDefinitionSaveRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_definitions (id, org_id, project_id, path, repo_name, status, pending_command, pending_since, updated_at)
+       VALUES ($1,$2,$3,$4,$5,'none',$1,$6,$6)
+       ON CONFLICT (project_id, path) DO UPDATE SET pending_command=$1, pending_since=$6, last_write_error=NULL,
+              repo_name=EXCLUDED.repo_name, updated_at=$6`,
+      [p.commandId, p.orgId, p.projectId, p.path, p.repo, e.createdAt],
+    );
+  },
+  CiDefinitionSaveResult: async (tx, e) => {
+    const p = ev<'CiDefinitionSaveResult'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_definitions SET pending_command=NULL, pending_since=NULL, last_write_error=$4, updated_at=$5
+        WHERE project_id=$1 AND path=$2 AND (pending_command=$3 OR pending_command IS NULL)`,
+      [p.projectId, p.path, p.commandId, p.ok ? null : p.error, e.createdAt],
+    );
+  },
+  CiSecretGranted: async (tx, e) => {
+    const p = ev<'CiSecretGranted'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_secret_grants (project_id, path, job, secret, granted_by, granted_at) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT DO NOTHING`,
+      [p.projectId, p.path, p.job, p.secret, p.by, e.createdAt],
+    );
+  },
+  CiSecretGrantRevoked: async (tx, e) => {
+    const p = ev<'CiSecretGrantRevoked'>(e).payload;
+    await exec(tx, 'DELETE FROM ci_secret_grants WHERE project_id=$1 AND path=$2 AND job=$3 AND secret=$4', [
+      p.projectId,
+      p.path,
+      p.job,
+      p.secret,
+    ]);
+  },
 };
+
+/** The status is a function of (present, observed, approved): see the CI checks design. */
+async function setCiStatus(tx: Parameters<Projector>[0], projectId: string, path: string): Promise<void> {
+  await exec(
+    tx,
+    `UPDATE ci_definitions SET status = CASE
+        WHEN NOT present AND approved_sha256 IS NULL THEN 'none'
+        WHEN NOT present THEN 'removed'
+        WHEN approved_sha256 IS NULL THEN 'awaiting_approval'
+        WHEN approved_sha256 = observed_sha256 THEN 'approved'
+        ELSE 'changed' END
+      WHERE project_id=$1 AND path=$2`,
+    [projectId, path],
+  );
+}

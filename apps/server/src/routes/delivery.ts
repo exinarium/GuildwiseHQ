@@ -1,4 +1,5 @@
 import {
+  ApproveCiDefinitionRequestSchema,
   ApproveRecipeRequestSchema,
   ConnectRequestSchema,
   DeployCommitPreviewQuerySchema,
@@ -21,7 +22,9 @@ import {
   RetireRequestSchema,
   RevokeKeyRequestSchema,
   RollbackRequestSchema,
+  SaveCiDefinitionRequestSchema,
   SaveSetupDraftRequestSchema,
+  SetCiSecretGrantRequestSchema,
   SetDeliveryModeRequestSchema,
   SetDeploySecretRequestSchema,
   SetEnvironmentPlaceRequestSchema,
@@ -39,6 +42,14 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { removeGatePreset, setDeploySecret, setGateBinding, setGatePreset } from '../delivery/admin.ts';
+import {
+  approveCiDefinition,
+  ciChecksDto,
+  removeCiDefinition,
+  requestCiInspect,
+  saveCiDefinition,
+  setCiSecretGrant,
+} from '../delivery/ci-checks.ts';
 import { assertTargetComputerActive } from '../delivery/computer-removed.ts';
 import {
   connectBlockedReason,
@@ -149,6 +160,80 @@ export function deliveryRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await rejectRecipe(ctx, s.user, req.params.id, req.body.hash, req.body.reason);
         return deliverySettings(ctx, s.user, req.params.id);
+      },
+    );
+
+    // ------------------------------------------------------------------------------ CI checks per repository
+    const CiRepoParamsSchema = z.object({ id: z.uuid(), repoId: z.uuid() });
+
+    app.get('/api/projects/:id/ci-checks', { schema: { params: IdParamsSchema } }, async (req) => {
+      const s = await requireUser(ctx, req);
+      return ciChecksDto(ctx, s.user, req.params.id);
+    });
+
+    /** "Check for changes": asks a workstation to read `delivery/ci/` of the project vault again. */
+    app.post(
+      '/api/projects/:id/ci-checks/inspect',
+      { schema: { params: IdParamsSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const dto = await ciChecksDto(ctx, s.user, req.params.id);
+        if (!dto.canEdit) throw forbidden('only an editor of the CI checks asks for a new check');
+        reply.code(202);
+        return requestCiInspect(ctx, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/ci-checks/:repoId',
+      { schema: { params: CiRepoParamsSchema, body: SaveCiDefinitionRequestSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await saveCiDefinition(ctx, s.user, req.params.id, req.params.repoId, req.body);
+        reply.code(202);
+        return r;
+      },
+    );
+
+    app.delete(
+      '/api/projects/:id/ci-checks/:repoId',
+      {
+        schema: {
+          params: CiRepoParamsSchema,
+          querystring: z.object({ baseSha256: z.string().length(64).optional() }),
+        },
+      },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await removeCiDefinition(
+          ctx,
+          s.user,
+          req.params.id,
+          req.params.repoId,
+          req.query.baseSha256 ?? null,
+        );
+        reply.code(202);
+        return r;
+      },
+    );
+
+    app.post(
+      '/api/projects/:id/ci-checks/:repoId/approve',
+      { schema: { params: CiRepoParamsSchema, body: ApproveCiDefinitionRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await approveCiDefinition(ctx, s.user, req.params.id, req.params.repoId, req.body.sha256);
+        return ciChecksDto(ctx, s.user, req.params.id);
+      },
+    );
+
+    app.post(
+      '/api/projects/:id/ci-checks/:repoId/grants',
+      { schema: { params: CiRepoParamsSchema, body: SetCiSecretGrantRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await setCiSecretGrant(ctx, s.user, req.params.id, req.params.repoId, req.body);
+        return ciChecksDto(ctx, s.user, req.params.id);
       },
     );
 

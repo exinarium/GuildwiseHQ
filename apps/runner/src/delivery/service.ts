@@ -4,11 +4,20 @@ import { isAbsolute, join } from 'node:path';
 import {
   type BundleEntry,
   bundleHash,
+  CI_FILE_PATH,
+  type CiInspectPayload,
+  type CiInspectResult,
+  type CiWritePayload,
+  type CiWriteResult,
+  ciFileHash,
+  ciFilePath,
   DELIVERY_DIR,
   DeployProbeParamsSchema,
   findSecret,
   type IpcRpcResponse,
+  isCiPath,
   isSafeVaultPath,
+  parseCiDefinition,
   RECIPE_FILE,
   type RecipeInspectPayload,
   type RecipeInspectResult,
@@ -25,6 +34,8 @@ import {
   MAX_BUNDLE_FILES,
   readBundleAtCommit,
   readBundleFromDir,
+  readCiAtCommit,
+  readCiFromDir,
 } from './bundle.ts';
 import type { DeployKeys } from './deploy-keys.ts';
 import { runDeployProbe } from './probe.ts';
@@ -32,6 +43,19 @@ import { runDeployProbe } from './probe.ts';
 export interface DeliveryVaults {
   exclusive<T>(vaultId: string, fn: (dir: string) => Promise<T>): Promise<T>;
   saveDelivery(cmd: { vaultId: string; folder: string; files: DeliveryFile[]; message: string }): Promise<{
+    changed: boolean;
+    committed: boolean;
+    commit: string | null;
+    pushed: boolean;
+    paused: boolean;
+  }>;
+  saveCiFile(cmd: {
+    vaultId: string;
+    folder: string;
+    path: string;
+    content: string | null;
+    message: string;
+  }): Promise<{
     changed: boolean;
     committed: boolean;
     commit: string | null;
@@ -102,6 +126,8 @@ export class DeliveryService {
           return fail(`refusing the path ${f.path}: files go inside delivery/`);
         if (!isSafeVaultPath(`${p.vault.folder}/${DELIVERY_DIR}/${f.path}`))
           return fail(`refusing the path ${f.path}`);
+        if (isCiPath(f.path))
+          return fail(`refusing the path ${f.path}: CI checks are edited on the Environments page`);
         if (seen.has(f.path)) return fail(`${f.path} is listed twice`);
         seen.add(f.path);
         const secret = findSecret(f.content);
@@ -130,6 +156,7 @@ export class DeliveryService {
             : readBundleAtCommit(dir, p.vault.folder, (await headCommit(dir)) ?? 'HEAD'),
         );
         for (const k of p.keep) {
+          if (isCiPath(k)) return fail(`refusing to keep ${k}: CI checks are not part of the recipe`);
           if (seen.has(k)) continue;
           const found = current.files.find((f) => f.path === k);
           if (!found)
@@ -162,6 +189,70 @@ export class DeliveryService {
       this.log.warn(`recipe.write failed: ${err instanceof Error ? err.message : String(err)}`);
       return fail(
         `could not write the recipe into the vault: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** `ci.inspect`: the CI checks files `<folder>/delivery/ci/*.yml` with their sha256 and parsed definition. Never throws. */
+  async ciInspect(p: CiInspectPayload): Promise<CiInspectResult> {
+    try {
+      return await this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
+        if (p.vault.storage === 'local')
+          return readCiFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR));
+        const commit = p.commit ?? (await headCommit(dir));
+        if (!commit) return { ok: true, vaultCommit: null, files: [] };
+        return readCiAtCommit(dir, p.vault.folder, commit);
+      });
+    } catch (err) {
+      this.log.warn(`ci.inspect failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
+    }
+  }
+
+  /**
+   * `ci.write`: writes (or removes) exactly one CI checks file. Refuses another path, a literal secret, content that is not a
+   * valid CI definition for this repository, and content that does not hash to what the server sent. Never throws.
+   */
+  async ciWrite(p: CiWritePayload): Promise<CiWriteResult> {
+    const fail = (error: string): CiWriteResult => ({ ok: false, error: error.slice(0, 480) });
+    try {
+      if (!CI_FILE_PATH.test(p.path) || !isSafeVaultPath(`${p.vault.folder}/${DELIVERY_DIR}/${p.path}`))
+        return fail(`refusing the path ${p.path}: CI checks live in delivery/ci/<name>.yml`);
+      if (p.path !== ciFilePath(p.repo)) return fail(`${p.path} is not the CI checks file of ${p.repo}`);
+      if (p.content !== null) {
+        const secret = findSecret(p.content);
+        if (secret)
+          return fail(`${p.path} contains ${secret}: CI checks name their secrets and never hold them`);
+        const parsed = parseCiDefinition(p.content);
+        if (!parsed.ok) return fail(`${p.path} is not valid CI checks: ${parsed.error}`);
+        if (parsed.definition.repo !== p.repo)
+          return fail(`${p.path} says it is for ${parsed.definition.repo}, not ${p.repo}`);
+        if (ciFileHash(p.content) !== p.expectedSha256)
+          return fail('the CI checks do not match what was saved: save again');
+      } else if (p.expectedSha256 !== null) return fail('a removal carries no hash');
+      const saved = await this.deps.vaults.saveCiFile({
+        vaultId: p.vault.vaultId,
+        folder: p.vault.folder,
+        path: p.path,
+        content: p.content,
+        message: p.commitMessage,
+      });
+      const inspected = await this.ciInspect({
+        projectId: p.projectId,
+        vault: p.vault,
+        ...(saved.commit ? { commit: saved.commit } : {}),
+      });
+      return {
+        ok: true,
+        committed: saved.committed,
+        pushed: saved.pushed,
+        vaultCommit: saved.commit,
+        inspected,
+      };
+    } catch (err) {
+      this.log.warn(`ci.write failed: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(
+        `could not write the CI checks into the vault: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -231,6 +322,10 @@ export class DeliveryService {
         if (name === '.git' || problem) continue;
         const p = join(abs, name);
         const r = rel ? `${rel}/${name}` : name;
+        if (isCiPath(r)) {
+          problem = `${r}: CI checks are edited on the Environments page, not saved with the recipe`;
+          return;
+        }
         const st = lstatSync(p);
         if (st.isSymbolicLink()) {
           problem = `${r} is a symlink: a recipe holds plain files only`;
