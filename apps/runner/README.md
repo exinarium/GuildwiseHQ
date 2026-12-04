@@ -103,7 +103,7 @@ aom fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <k>] 
 change; a key is added by the owner (see "Pinned upstream files" in `docs/RUNNER.md`). OpenPGP checks need `gpg` and `gpgv` on the
 runner host (`guildwise-runner doctor` says when they are missing); minisign needs no binary. JSON shape of `--json`: `{ ok, status,
 exitCode, file: { name, url, size, sha256 }, verification: { mode, format, result, key, signatureUrl, checksumUrl }, out? }`; a failure
-has `ok: false`, `reason` and no `sha256`.
+has `ok: false`, `reason` and no `sha256`. A URL you give may not have a query string; redirect targets keep theirs (never shown in output).
 
 Exit codes: 0 recorded, 1 error or rejected report (the reason, including post-shift guard violations, is printed and the agent may fix it and report again), 2 not available. Exactly one terminal report is accepted per shift; a second one gets "already reported". Verbs for later milestones (`devops`, `publish`, `digest`, `finalize`, `answer`, `escalate`) print "not available in this version". Adding a verb is one line in the `VERBS` table in `src/aom/aom-cli.ts`.
 
