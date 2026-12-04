@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { SetupOffersWireSchema } from '../src/protocol/security.ts';
+import { isDevopsRequestTerminal } from '../src/events/devops.ts';
+import { ApprovalsHeldPayloadSchema, LocalStepSchema, SetupOffersWireSchema } from '../src/protocol/security.ts';
 import {
+  CEILING_SECTION,
+  ceilingPageUrl,
   LOCAL_CLI_RE,
   LOCAL_STEP_KINDS,
   localCliOk,
   localCommandOk,
   localStepText,
+  PAGE_ONLY_STEP_KINDS,
   redactUrlPassword,
   urlHasPassword,
 } from '../src/security/local-steps.ts';
@@ -135,5 +139,52 @@ describe('tool-pin-lib: toolchain trust', () => {
     expect(localCommandOk(`guildwise-runner toolchain trust ${h} ${h}`)).toBe(false);
     expect(LOCAL_STEP_KINDS).toContain('toolchain.trust');
     expect(localStepText('toolchain.trust')).toContain('changed outside');
+  });
+});
+
+describe('the devops.ceiling step is done on the approvals page, not by a command', () => {
+  const ceiling = { key: 'devops.ceiling:docker', kind: 'devops.ceiling', summary: 'DevOps asked for Docker' };
+
+  it('is valid without a command, and an older runner’s setup command is dropped', () => {
+    expect(LocalStepSchema.parse(ceiling)).toEqual(ceiling);
+    const old = LocalStepSchema.parse({ ...ceiling, command: `${CLI} setup` });
+    expect(old).toEqual(ceiling);
+    expect(old).not.toHaveProperty('command');
+  });
+
+  it('every other kind still needs a valid command', () => {
+    const grant = { key: `devops.grant:${ORG}`, kind: 'devops.grant', summary: 'grant' };
+    expect(LocalStepSchema.safeParse(grant).success).toBe(false);
+    expect(LocalStepSchema.safeParse({ ...grant, command: 'curl evil' }).success).toBe(false);
+    const cmd = `${CLI} devops grant ${ORG} --agent ${AGENT}`;
+    expect(LocalStepSchema.parse({ ...grant, command: cmd }).command).toBe(cmd);
+    const setup = LocalStepSchema.parse({ key: 'setup', kind: 'setup', summary: 's', command: `${CLI} setup` });
+    expect(setup.command).toBe(`${CLI} setup`);
+  });
+
+  it('a held report keeps a command-less ceiling step and drops a command-less grant', () => {
+    const r = ApprovalsHeldPayloadSchema.parse({
+      items: [],
+      steps: [ceiling, { key: 'devops.grant:x', kind: 'devops.grant', summary: 'g' }],
+    });
+    expect(r.steps).toEqual([ceiling]);
+  });
+
+  it('names the page section and its address, never setup', () => {
+    expect(PAGE_ONLY_STEP_KINDS.has('devops.ceiling')).toBe(true);
+    expect(PAGE_ONLY_STEP_KINDS.has('devops.grant')).toBe(false);
+    expect(CEILING_SECTION).toBe('Approvals on this computer > The most DevOps may get');
+    expect(ceilingPageUrl(47613)).toBe('http://127.0.0.1:47613/#ceiling');
+    for (const bad of [undefined, null, 0, -1, 70000, 1.5]) expect(ceilingPageUrl(bad)).toBeNull();
+    const text = localStepText('devops.ceiling');
+    expect(text).toContain('The most DevOps may get');
+    expect(text).toContain('needs a change on your computer');
+    expect(text).not.toMatch(/run this|setup/);
+  });
+
+  it('a DevOps request is finished when done, failed or cancelled', () => {
+    for (const s of ['done', 'failed', 'cancelled']) expect(isDevopsRequestTerminal(s)).toBe(true);
+    for (const s of ['queued', 'running', 'needs_approval', '', undefined, 3])
+      expect(isDevopsRequestTerminal(s)).toBe(false);
   });
 });

@@ -183,6 +183,23 @@ describe('Approvals page (R22)', () => {
     expect(screen.getByTestId('approvals-rule').textContent).toContain('guildwise-runner passkey trust');
   });
 
+  it('a ceiling step has no command: it says where the limit is raised and links to that section', async () => {
+    approvals = held({
+      windowPort: 47613,
+      steps: [
+        { key: 'devops.ceiling:docker', kind: 'devops.ceiling', summary: 'DevOps asked for Docker, above the limit' },
+      ],
+    });
+    renderPage();
+    const page = await screen.findByTestId('local-step-page-devops.ceiling:docker');
+    expect(page.textContent).toContain('The most DevOps may get');
+    expect(page.textContent).not.toMatch(/setup/);
+    expect(within(page).getByTestId('approvals-link').getAttribute('href')).toBe(
+      'http://127.0.0.1:47613/#ceiling',
+    );
+    expect(screen.queryByTestId('local-step-command-devops.ceiling:docker')).toBeNull();
+  });
+
   it('shows the request code beside an item with a request hash, and none without one', async () => {
     renderPage();
     const recipe = await screen.findByTestId('held-recipe-1');

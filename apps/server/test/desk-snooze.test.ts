@@ -103,6 +103,26 @@ describe('snoozed Desk items', () => {
     expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(mine.counts.open);
   });
 
+  it('the badge counts what the Desk counts open: no agent-routed item, no legacy CEO decision, no snoozed item', async () => {
+    const normal = await raise();
+    const routed = await raise({ routedTo: 'agent' });
+    const legacy = await raise(
+      { kind: 'alert', subkind: 'ceo_decision', title: 'CEO decision: use Stripe' },
+      'DeskItemCreated',
+    );
+    const snoozed = await raise();
+    await ok(snooze(snoozed, 2));
+    const rows = await q(`SELECT id, status, routed_to, subkind FROM desk_items WHERE id = ANY($1)`, [
+      [normal, routed, legacy, snoozed],
+    ]);
+    expect(rows.every((r: any) => r.status === 'open')).toBe(true);
+    expect(rows.find((r: any) => r.id === routed)?.routed_to).toBe('agent');
+    expect(rows.find((r: any) => r.id === legacy)?.subkind).toBe('ceo_decision');
+    const mine = await desk(w.owner);
+    expect(mine.counts.open).toBe(1);
+    expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(mine.counts.open);
+  });
+
   it('brings the item back when the snooze ends, and the reminder fires', async () => {
     const id = await raise();
     await ok(snooze(id, 2));
