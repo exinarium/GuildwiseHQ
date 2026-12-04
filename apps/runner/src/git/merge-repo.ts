@@ -9,7 +9,16 @@ import { type SshEnv, sshGitAuth } from '../forge/ssh.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
 import { isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { appPushEntry, casUpdateRef, type GitResult, git, originTip, revParse, setPushScope } from './git.ts';
+import {
+  appPushEntry,
+  casUpdateRef,
+  type GitOptions,
+  type GitResult,
+  git,
+  originTip,
+  revParse,
+  setPushScope,
+} from './git.ts';
 import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { sweepIntegrationLeftovers } from './integration.ts';
 import { cloneKey } from './pushable-tips.ts';
@@ -65,11 +74,7 @@ const FORBIDDEN_ENV = [
 ];
 
 /** git in the private repository: an explicit GIT_DIR (works with safe.bareRepository=explicit), runner hardening. */
-export function gitIn(
-  mr: MergeRepo,
-  args: string[],
-  opts: { env?: Record<string, string>; timeoutMs?: number } = {},
-): Promise<GitResult> {
+export function gitIn(mr: MergeRepo, args: string[], opts: GitOptions = {}): Promise<GitResult> {
   return git(mr.path, args, { ...opts, env: { ...opts.env, GIT_DIR: mr.path } });
 }
 

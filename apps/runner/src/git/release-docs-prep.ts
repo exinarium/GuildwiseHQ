@@ -14,7 +14,7 @@ import {
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan } from './gh.ts';
-import { git, hasRemote, revParse, ruleBTip } from './git.ts';
+import { git, hasRemote, revParse } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -36,6 +36,7 @@ import {
   type MergeRepo,
   mergeTrees,
   originTipIn,
+  originTipInOrWhy,
   pushFastForwardFrom,
   signingArgs,
   withMergeRepo,
@@ -189,7 +190,7 @@ async function runLocked(input: ReleaseDocsPrepInput, mr: MergeRepo): Promise<Re
   const pre = await prelude(input, mr);
   if ('result' in pre) return pre.result;
   const { tip, a } = pre;
-  if (p.step === 'analyse') return analyse(input, a, tip);
+  if (p.step === 'analyse') return analyse(input, mr, a, tip);
   if (p.step === 'commit')
     return p.phase === 'push' ? commitPush(input, mr, a) : commitPrepare(input, mr, tip);
   return contentStep(input, mr, tip);
@@ -214,32 +215,38 @@ export function areaOf(path: string, rules: ReleaseDocsPrepPayload['components']
 
 async function analyse(
   input: ReleaseDocsPrepInput,
+  mr: MergeRepo,
   a: { args: string[]; env: Record<string, string> },
   tip: string,
 ): Promise<ReleaseDocsPrepResult> {
   const { payload: p, repoPath } = input;
   const main = p.mainBranch;
-  if (main) await git(repoPath, [...a.args, 'fetch', '--', 'origin', main], { env: a.env });
-  await git(
-    repoPath,
-    [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
-    {
-      env: a.env,
-    },
-  );
-  // Kept refs of an earlier run (a failed one) are of no use to this one.
+  // D1: origin's main branch and tags come into the runner's private repository and every read below runs there; the
+  // shared clone's refs, tags and objects are never read for the summary (not even as a fallback)
+  const fetchedMain = main ? await fetchOrigin(mr, [main], a) : undefined;
+  // forced: the private repository's tags follow origin (a tag origin moved is moved here too)
+  const tags = await fetchOrigin(mr, ['+refs/tags/*:refs/tags/*'], a);
+  if (tags.exitCode !== 0)
+    return failed(`could not fetch the tags of origin: ${(tags.stderr || tags.stdout).trim().slice(0, 300)}`);
+  // Kept refs of an earlier run (a failed one) are of no use to this one (they live in the clone, see `keep`).
   const refs = (await git(repoPath, ['for-each-ref', '--format=%(refname)', `${KEPT}/`])).stdout
     .split('\n')
     .filter((r) => r && !r.startsWith(`${KEPT}/${p.runId}/`));
   for (const r of refs) await git(repoPath, ['update-ref', '-d', r]);
 
-  const mainSha = main ? ((await ruleBTip(repoPath, main, a)) ?? (await revParse(repoPath, main))) : null;
+  let mainSha: string | null = null;
+  if (main) {
+    // gate-fixes-2 Rule B: origin's tip from ls-remote; missing on origin: as if no main branch were set
+    const t = await originTipInOrWhy(mr, main, a, fetchedMain);
+    if ('error' in t) return failed(`cannot find where '${p.releaseBranch}' starts: ${t.error}`);
+    mainSha = 'sha' in t ? t.sha : null;
+  }
   // the range starts where the last release ended on this branch, also when main was not merged back
-  const last = await lastReleaseTagAt(repoPath, tip, mainSha);
+  const last = await lastReleaseTagAt(mr, tip, mainSha);
   let base: ReleaseDocsPrepSummary['base'];
   if (last) base = { kind: 'tag', tag: last.name, sha: last.from };
   else {
-    const mb = mainSha ? (await git(repoPath, ['merge-base', mainSha, tip])).stdout.trim() : '';
+    const mb = mainSha ? (await gitIn(mr, ['merge-base', mainSha, tip])).stdout.trim() : '';
     if (!mb)
       return failed(
         `cannot find where '${p.releaseBranch}' starts: set the main branch in the project settings`,
@@ -249,13 +256,13 @@ async function analyse(
   const range = `${base.sha}..${tip}`;
 
   const count = Number(
-    (await git(repoPath, ['rev-list', '--no-merges', '--count', range])).stdout.trim() || '0',
+    (await gitIn(mr, ['rev-list', '--no-merges', '--count', range])).stdout.trim() || '0',
   );
-  const log = await git(repoPath, ['log', '--no-merges', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', range]);
+  const log = await gitIn(mr, ['log', '--no-merges', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', range]);
   const commitRows = split(log.stdout);
   const merges = split(
     (
-      await git(repoPath, [
+      await gitIn(mr, [
         'log',
         '--merges',
         '--first-parent',
@@ -280,7 +287,7 @@ async function analyse(
   for (const r of commitRows)
     for (const k of cardKeys(`${r[3] ?? ''}\n${r[4] ?? ''}`, p.projectKey)) keys.add(k);
 
-  const diff = await git(repoPath, ['diff', '--name-status', '-z', '--no-renames', base.sha, tip]);
+  const diff = await gitIn(mr, ['diff', '--name-status', '-z', '--no-renames', base.sha, tip]);
   const byArea = new Map<
     string,
     { added: number; modified: number; deleted: number; paths: string[]; files: number }

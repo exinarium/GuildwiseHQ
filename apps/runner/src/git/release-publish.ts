@@ -178,8 +178,9 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
       carry,
     );
   const remoteSha = peeledTag(remoteTag.stdout, p.tag);
-  const localRaw = await git(repoPath, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}^{commit}`]);
-  const localSha = localRaw.exitCode === 0 ? localRaw.stdout.trim() : null;
+  // D1: the local tag is the one in the runner's private repository (made by an earlier attempt of this runner, or
+  // fetched from origin), never the shared clone's, whose tags sessions can write
+  const localSha = await revParseIn(mr, `refs/tags/${p.tag}`);
   const decision = decideTag({ tag: p.tag, target, remote: remoteSha, local: localSha });
   if (decision.action === 'refuse') return failed('tag', decision.message, carry);
 
@@ -219,8 +220,7 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     const sig = await signingArgs(repoPath);
     const tagSign =
       (await git(repoPath, ['config', '--local', '--get', 'tag.gpgsign'])).stdout.trim() === 'true';
-    // neither origin nor the clone has the tag (decideTag): a copy left in the private repository by an earlier
-    // attempt that stopped before the bring-back is stale
+    // neither origin nor the private repository has the tag (decideTag); deleting a ref that is not there is harmless
     await gitIn(mr, ['update-ref', '-d', `refs/tags/${p.tag}`]);
     const made = await gitIn(
       mr,
@@ -239,21 +239,13 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     if (made.exitCode !== 0)
       return failed('tag', `git tag failed: ${(made.stderr || made.stdout).trim()}`, carry);
     tagSha = (await gitIn(mr, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
+    // the clone gets a copy for the user (best effort: a tag of that name already in the clone is left alone, and the
+    // push below is from the private repository either way)
     const back = await bringBack(mr, tagSha);
-    const set =
-      back.exitCode === 0 ? await casCreateRef(repoPath, `refs/tags/${p.tag}`, tagSha, 'release tag') : null;
-    if (!set?.ok)
-      return failed(
-        'tag',
-        `the local tag ${p.tag} could not be created: ${set ? set.reason : (back.stderr || back.stdout).trim()}`,
-        carry,
-      );
+    if (back.exitCode === 0) await casCreateRef(repoPath, `refs/tags/${p.tag}`, tagSha, 'release tag');
   } else if (decision.action === 'push') {
-    // a tag the clone already has: read into the private repository by sha (a lightweight tag is a commit)
-    tagSha = (await git(repoPath, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
-    const kind = (await git(repoPath, ['cat-file', '-t', tagSha])).stdout.trim() === 'tag' ? 'tag' : 'commit';
-    const got = tagSha ? await ingest(mr, tagSha, { what: `the local tag ${p.tag}`, kind }) : null;
-    if (!got?.ok) tagSha = '';
+    // a tag the private repository already has (made by an earlier attempt): pushed by that sha
+    tagSha = (await gitIn(mr, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
   }
   if (decision.action === 'create' || decision.action === 'push') {
     // gate-fixes-2 B4: the tag object is read once and must point at the target; it is sent by that sha and recorded
