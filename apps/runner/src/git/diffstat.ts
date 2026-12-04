@@ -5,8 +5,9 @@ import {
   placeholderPathsBetween,
   SANDBOX_STUB_NAMES,
 } from '../adapters/sandbox-placeholders.ts';
-import { type GitResult, git, revParse } from './git.ts';
-import { cloneRootOf, gitIn, ingest, type MergeRepo, withMergeRepo } from './merge-repo.ts';
+import { type GitResult, git, gitOk, revParse } from './git.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, type MergeRepo, withMergeRepo } from './merge-repo.ts';
+import { DiffBaseError, type ReviewRefs, resolveReviewRefsIn } from './review-refs.ts';
 
 const TEST_GLOBS = ['**/*.test.*', '**/*.spec.*', '**/test/**', '**/tests/**', '**/__tests__/**'];
 
@@ -44,11 +45,9 @@ export async function ownChangedPaths(
 ): Promise<string[] | null> {
   const head = where.head ?? 'HEAD';
   const run = where.run ?? ((args: string[]) => git(worktree, args));
+  // GWP-67: `mainRef` comes from origin (ReviewRefs); absent means no main exclusion. The shared clone's
+  // `origin/HEAD` is never read: an agent session can point it at one of the card's own commits and hide them.
   let main = mainRef;
-  if (!main) {
-    const h = await git(worktree, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-    main = h.exitCode === 0 && h.stdout.trim() ? h.stdout.trim() : undefined;
-  }
   if (main && (await run(['rev-parse', '--verify', '--quiet', `${main}^{commit}`])).exitCode !== 0)
     main = undefined;
   const log = await run(['rev-list', '--parents', head, `^${base}`, ...(main ? [`^${main}`] : [])]);
@@ -114,13 +113,10 @@ export interface DiffInput {
   worktree: string;
   baseBranch: string;
   architecturalGlobs: string[];
-}
-
-/** The tip `origin/HEAD` of the clone names (the main branch for the card's own-paths scoping), as a sha; else undefined. */
-export async function originHeadSha(worktree: string): Promise<string | undefined> {
-  const h = await git(worktree, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  const name = h.exitCode === 0 ? h.stdout.trim() : '';
-  return (name ? await revParse(worktree, name) : null) ?? undefined;
+  /** The refs resolved once for this handoff (no network call then); absent: resolved here from origin. */
+  refs?: ReviewRefs;
+  /** The host's credentials for origin when the refs are resolved here; absent: git's own. */
+  auth?: { args: string[]; env: Record<string, string> };
 }
 
 /**
@@ -152,20 +148,22 @@ export const diffRunIn =
  */
 export async function computeDiffStats(input: DiffInput): Promise<DiffStats> {
   const wt = input.worktree;
-  const label = await baseRef(wt, input.baseBranch);
-  const baseSha = await revParse(wt, label);
-  if (!baseSha) throw new Error(`git diff base ${label} was not found`);
-  const headSha = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-  const mainSha = await originHeadSha(wt);
   const clone = await cloneRootOf(wt);
-  if (!clone) throw new Error(`${wt} is not in a git clone`);
+  if (!clone) throw new DiffBaseError(`${wt} is not in a git clone`);
+  const headSha = await gitOk(wt, ['rev-parse', 'HEAD']);
   const out = await withMergeRepo(clone, async (mr) => {
+    // GWP-67: the base and main come from origin (or a runner-recorded tip), never from the shared clone's refs
+    const refs = input.refs ?? (await resolveReviewRefsIn(mr, wt, input.baseBranch, input.auth));
+    const baseSha = refs.baseSha;
     const bad = await ingestForDiff(mr, [
       { sha: headSha, what: "the card's commit" },
-      { sha: baseSha, what: `the diff base ${label}` },
-      { sha: mainSha, what: 'the main branch' },
+      { sha: refs.baseFrom === 'recorded' ? baseSha : null, what: `the diff base ${refs.label}` },
     ]);
-    if (bad) throw new Error(`the diff could not be read into the runner's private repository: ${bad}`);
+    if (bad)
+      throw new DiffBaseError(`the diff could not be read into the runner's private repository: ${bad}`);
+    if (!(await hasCommitIn(mr, baseSha)))
+      throw new DiffBaseError(`the diff base ${refs.label} is not in the runner's private repository`);
+    const mainSha = refs.main && (await hasCommitIn(mr, refs.main.sha)) ? refs.main.sha : undefined;
     const run = diffRunIn(mr, headSha);
     const where: DiffWhere = { head: headSha, run };
     const hide = await cardPlaceholders(wt, baseSha, where);

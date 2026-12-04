@@ -219,6 +219,7 @@ import {
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
+import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
 import {
   makeScratchClone,
   promoteHandover,
@@ -3494,7 +3495,11 @@ export class ShiftSupervisor {
    * branch is rebased onto origin's tip without them (a WARN line and a card note); the stats, the diff and the checks
    * then measure that head. Returns a refusal for the handoff, or nothing.
    */
-  private async dropLocalOnlyAtHandoff(s: ActiveShift): Promise<string | undefined> {
+  private async dropLocalOnlyAtHandoff(
+    s: ActiveShift,
+    /** Origin's base tip already resolved for this handoff (`ReviewRefs`): no second ls-remote and fetch. */
+    known?: { originSha: string | null },
+  ): Promise<string | undefined> {
     const { msg } = s;
     const wt = s.worktree;
     if (!wt || !msg.worktree || (await mergeInProgress(wt.path))) return undefined;
@@ -3506,6 +3511,7 @@ export class ShiftSupervisor {
         boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
         msg.postAs ? this.shiftAuth(msg) : undefined,
         'build handoff',
+        known,
       );
       if (dropped.length) {
         const note = droppedNote(wt.baseBranch, dropped);
@@ -5349,35 +5355,53 @@ export class ShiftSupervisor {
           toSend = { ...toSend, data: prepared.data as unknown as Record<string, unknown> };
         }
         if (outcome.kind === 'success' && (outcome.data === 'diffStats' || outcome.data === 'buildHandoff')) {
+          const notMeasured = (err: unknown) =>
+            rejected(
+              `the review diff could not be measured: ${err instanceof Error ? err.message : String(err)}. Try the handoff again`,
+            );
+          // gate-fixes-2 S9 / GWP-67: the base and origin's default branch are read from origin once (ls-remote), with the
+          // repository's credentials, and shared by the local-only check, the stats and the card diff (fail closed)
+          let refs: ReviewRefs;
+          let auth: { args: string[]; env: Record<string, string> } | undefined;
+          try {
+            const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
+            const creds = this.deps.shiftCredentials?.(msg.postAs);
+            auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
+            refs = await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+          } catch (err) {
+            return notMeasured(err);
+          }
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
             // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
-            const dropped = await this.dropLocalOnlyAtHandoff(s);
+            const dropped = await this.dropLocalOnlyAtHandoff(s, {
+              originSha: refs.baseFrom === 'origin' ? refs.baseSha : null,
+            });
             if (typeof dropped === 'string') return rejected(dropped);
             // "Sign off commits (DCO)": the evidence is bound to the signed tip
             await this.sealSignOff(s);
           }
-          const stats = await computeDiffStats({
-            worktree: s.worktree.path,
-            baseBranch: s.worktree.baseBranch,
-            architecturalGlobs: msg.brief.project.architecturalGlobs,
-          });
+          let stats: Awaited<ReturnType<typeof computeDiffStats>>;
+          try {
+            stats = await computeDiffStats({
+              worktree: s.worktree.path,
+              baseBranch: s.worktree.baseBranch,
+              architecturalGlobs: msg.brief.project.architecturalGlobs,
+              refs,
+            });
+          } catch (err) {
+            return notMeasured(err);
+          }
           attach = { diffStats: stats, riskTier: riskTier(stats, msg.brief.card.cardType) };
           // lean team: the commit the evidence is bound to, the changed paths (the server computes the high-risk flag from
           // them) and the diff for the owner approval. Measured after the autocommit above, by the runner, never by the agent.
           if (outcome.data === 'buildHandoff') {
-            // gate-fixes-2 S9: the base is origin's tip from ls-remote, with the repository's credentials (fail closed)
             let cd: Awaited<ReturnType<typeof computeCardDiff>>;
             try {
-              const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
-              const creds = this.deps.shiftCredentials?.(msg.postAs);
-              const auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
-              cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch, auth);
+              cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch, auth, refs);
             } catch (err) {
-              return rejected(
-                `the review diff could not be measured: ${err instanceof Error ? err.message : String(err)}. Try the handoff again`,
-              );
+              return notMeasured(err);
             }
             attach = { ...attach, headSha: cd.headSha, changedPaths: cd.changedPaths, diff: cd.diff };
           }
