@@ -19,7 +19,7 @@ import type { Socket } from 'node:net';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
-import { startEgressProxy } from '../sandbox/egress-proxy.ts';
+import { hostAllowed, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { minisigKeyId, verifyMinisignFile } from '../update/minisign.ts';
 import { PgpTool } from './pgp-verify.ts';
 import {
@@ -187,6 +187,13 @@ interface Hop {
   budget: Budget;
   ca?: string | Buffer;
   idleMs: number;
+  /** The hosts a redirect target may name (the same list the egress proxy enforces). */
+  allowHosts?: readonly string[];
+}
+
+/** A URL as shown in messages: origin and path only. A signed query is a credential and is never shown. */
+function shown(u: URL): string {
+  return `${u.origin}${u.pathname}`;
 }
 
 function tunnel(h: Hop, host: string, port: number): Promise<Socket> {
@@ -243,7 +250,7 @@ async function getOnce(h: Hop, url: URL): Promise<http.IncomingMessage> {
       createConnection: () => secure,
       host: url.hostname,
       port,
-      path: url.pathname,
+      path: url.pathname + url.search,
       method: 'GET',
       headers: { 'accept-encoding': 'identity', 'user-agent': 'guildwise-runner', host: url.host },
     });
@@ -278,6 +285,11 @@ export async function proxiedDownload(
         throw new PinnedFetchError('refused', `${current.hostname} redirects to a non-https URL; refused`);
       if (next.username || next.password)
         throw new PinnedFetchError('refused', 'a redirect with user info is refused');
+      if (o.allowHosts && !hostAllowed(next.hostname, o.allowHosts))
+        throw new PinnedFetchError(
+          'refused',
+          `the host ${next.hostname} is not allowed by the runner's fetch rules`,
+        );
       current = next;
       continue;
     }
@@ -343,7 +355,7 @@ export async function proxiedDownload(
       sha256: h256.digest('hex'),
       sha512: h512.digest('hex'),
       blake2b512: hb.digest(),
-      finalUrl: current.href,
+      finalUrl: shown(current),
     };
   }
   throw new PinnedFetchError('download', `more than ${max} redirects`);
@@ -590,9 +602,10 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     const q = quarantine;
     mkdirSync(join(q, 'gnupg'), { mode: 0o700 });
     const socketPath = join(q, 'egress.sock');
+    const allowedFetchHosts = fetchAllowHosts(list);
     proxy = await (d.startProxy ?? startEgressProxy)({
       socketPath,
-      allowedHosts: fetchAllowHosts(list),
+      allowedHosts: allowedFetchHosts,
       allowedPorts: d.proxyHooks?.allowedPorts ?? [443],
       ...(d.proxyHooks?.resolve ? { resolve: d.proxyHooks.resolve } : {}),
       ...(d.proxyHooks?.allowPrivate ? { allowPrivate: true } : {}),
@@ -601,6 +614,7 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     const endpoint = (proxy as { endpoint?: { host: string; port: number } }).endpoint;
     const hop: Hop = {
       socketPath,
+      allowHosts: allowedFetchHosts,
       budget,
       ...(endpoint ? { endpoint } : {}),
       ...(d.ca ? { ca: d.ca } : {}),

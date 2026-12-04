@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- `aom fetch-pinned` keeps the query string on redirect hops, so a GitHub release asset (which redirects to a signed address) downloads and is checked against its pinned digest. A URL you give still may not have a query, every redirect target must still be on the allow-list, and no message shows a query.
+
 ## [1.10.2] - 2026-12-03
 
 ### Security

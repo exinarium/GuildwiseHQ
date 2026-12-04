@@ -1385,7 +1385,9 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
 - **Network**: for each call the runner starts its own egress proxy on a Unix socket in a private folder under its data dir
   (`fetch-quarantine/q-*`). Its allow-list holds only the hosts of the pinned list's prefixes and key URLs (plus the GitHub
   asset hosts for `github.com`), port 443 only, public addresses only. The shift's own sandbox allow-list is not touched.
-  Only `https://` URLs are accepted; redirects are followed only to `https://` and again through the proxy; at most 5.
+  Only `https://` URLs are accepted; redirects are followed only to `https://`, to a host on the allow-list, and again through
+  the proxy; at most 5. A URL you give may not have a query string, but a redirect target keeps its own (a GitHub release asset
+  redirects to a signed address). The query is a short-lived credential: messages, notes and logs show only the host and path.
 - **Limits** (`config.json`, `fetchPinned`): `maxBytes` (default 512 MiB), `timeoutSec` (default 300, all downloads of a call
   together), `enabled` (default true). `--max-size` and `--timeout` can only lower them. At most two calls run at once on a
   runner and one per shift.
