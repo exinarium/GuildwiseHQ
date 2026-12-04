@@ -60,7 +60,10 @@ export function runDockerLine(d: RunDockerAccess | null | undefined): string | n
 }
 
 /** Decides it: the project switch AND every local condition. Pure, so the combinations are unit-testable. */
-export function runDockerAccess(projectOn: boolean, localOff: readonly RunDockerOff[]): RunDockerAccess {
+export function runDockerAccess(
+  projectOn: boolean,
+  localOff: readonly RunDockerOff[],
+): { allowed: boolean; off: RunDockerOff[] } {
   const off: RunDockerOff[] = [
     ...(projectOn ? [] : (['project'] as const)),
     ...localOff.filter((k) => k !== 'project'),
