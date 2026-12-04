@@ -41,7 +41,7 @@ const countText = (plan: RunPlan) => {
 const EMPTY_PLAN: RunPlan = RunPlanSchema.parse({});
 
 /**
- * Project settings > Run and test: how to start this app, in plain words (docs/design/deploy-run-ux-design.md section 3.1).
+ * Environments > Your app: how to start this app, in plain words (docs/design/deploy-run-ux-design.md section 3.1).
  * Shows whether it is set up, lets the owner scan with DevOps or edit the steps through templates, test them, and review
  * what DevOps suggests. Everything edits the one project-wide run plan the runner replays on every computer.
  */

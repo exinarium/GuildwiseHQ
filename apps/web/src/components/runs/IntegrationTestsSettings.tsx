@@ -74,7 +74,7 @@ function fromRow(r: Row): IntegrationSuite {
 }
 
 /**
- * Project settings > Run and test > Integration tests (backlog #59): whether the tester runs integration and E2E tests
+ * Environments > Test copies > Tests that run on a test copy (backlog #59): whether the tester runs integration and E2E tests
  * against a running copy of the branch, which suites it runs, and what happens after a failure. Every project starts
  * with this off; the owner switches it on.
  */

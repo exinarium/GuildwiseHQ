@@ -277,7 +277,7 @@ export async function createCardIn(
   const parsed = parseCardFields(def.fieldSet, { ...emptyFields(def.fieldSet), ...req.fields });
   if (!parsed.success) throw badRequest('invalid_fields', 'card fields are invalid', parsed.error.issues);
   await assertVaultReportPath(tx, project.id, parsed.data);
-  // Integration tests (backlog #59): the card follows the project's Run & test setting unless it was told otherwise.
+  // Integration tests (backlog #59): the card follows the project's integration test setting (Environments > Test copies) unless it was told otherwise.
   if (workflowHasIntegrationGuard(def) && parsed.data.integrationTests === undefined)
     parsed.data.integrationTests = await integrationTestsDefault(tx, project.id);
 
