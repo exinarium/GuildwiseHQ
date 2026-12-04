@@ -7,6 +7,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 ### Fixed
 
 - `aom fetch-pinned` keeps the query string on redirect hops, so a GitHub release asset (which redirects to a signed address) downloads and is checked against its pinned digest. A URL you give still may not have a query, every redirect target must still be on the allow-list, and no message shows a query.
+- The Development environment check no longer reports Playwright Chromium as Not ready ("commit the repository lockfile") for an E2E repository without a lockfile on a platform where no browser download is pinned: the platform is decided before the version, so the item is skipped. On a pinned platform the lockfile is still required. `e2e/README.md` now says when `PLAYWRIGHT_BROWSERS_PATH` is set.
 
 ## [1.10.2] - 2026-12-03
 
