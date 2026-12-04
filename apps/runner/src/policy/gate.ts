@@ -18,10 +18,10 @@ import {
   beyondKind,
   depsAllowedFor,
   depsBeyond,
-  waitsOnToolBeyond,
   inCodeFolder,
   profileOf,
   SETUP_BEYOND,
+  waitsOnToolBeyond,
 } from './trust-profile.ts';
 
 /**
