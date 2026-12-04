@@ -13,11 +13,18 @@ import { dirname, join } from 'node:path';
 import {
   type BundleEntry,
   bundleHash,
+  CI_DIR,
+  CI_FILE_PATH,
+  CI_MAX_FILES,
+  type CiFileInfo,
+  type CiInspectResult,
   DELIVERY_DIR,
   findSecret,
   isSafeVaultPath,
   type LintItem,
   lintRecipe,
+  isCiPath,
+  parseCiDefinition,
   parseRecipe,
   parseSetupText,
   RECIPE_FILE,
@@ -94,6 +101,8 @@ export async function readBundleAtCommit(dir: string, folder: string, commit: st
     if (!m) continue;
     const [, mode, type, oid, full] = m as unknown as [string, string, string, string, string];
     const path = full.slice(prefix.length + 1);
+    // `delivery/ci/` holds the CI checks: approved per file on their own, never part of the recipe bundle.
+    if (isCiPath(path)) continue;
     if (type !== 'blob' || mode === '120000')
       throw new BundleError('unsafe', `${path} is a symlink or a submodule: recipes hold plain files only`);
     if (!isSafeVaultPath(`${prefix}/${path}`)) throw new BundleError('unsafe', `unsafe path ${path}`);
@@ -123,6 +132,7 @@ export function readBundleFromDir(root: string): Bundle {
   const walk = (abs: string, rel: string): void => {
     for (const name of readdirSync(abs).sort()) {
       if (name === '.git') continue;
+      if (!rel && name === CI_DIR) continue;
       const p = join(abs, name);
       const r = rel ? `${rel}/${name}` : name;
       const st = lstatSync(p);
@@ -142,6 +152,84 @@ export function readBundleFromDir(root: string): Bundle {
   };
   if (existsSync(root)) walk(root, '');
   return makeBundle(files);
+}
+
+// ---------------------------------------------------------------------------------------------------- CI checks
+
+const MAX_CI_BYTES = 1024 * 1024;
+
+function ciFileInfo(path: string, content: Buffer): CiFileInfo {
+  const text = content.toString('utf8');
+  const secret = isText(content) ? findSecret(text) : 'binary content';
+  const parsed = parseCiDefinition(text);
+  return {
+    path,
+    sha256: sha256(content),
+    definition: parsed.ok ? parsed.definition : null,
+    ...(parsed.ok ? {} : { parseError: parsed.error.slice(0, 1000) }),
+    secret,
+  };
+}
+
+/** The CI checks files `<folder>/delivery/ci/*.yml` at `commit` (flat, plain files only). */
+export async function readCiAtCommit(dir: string, folder: string, commit: string): Promise<CiInspectResult> {
+  if (!(await hasCommit(dir, commit)))
+    throw new BundleError('no_commit', `commit ${commit.slice(0, 10)} is not in the vault clone`);
+  const prefix = `${folder}/${DELIVERY_DIR}/${CI_DIR}`;
+  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-z', commit, '--', `${prefix}/`]), {
+    cwd: dir,
+    env: { ...GIT_HARDEN_ENV },
+    extendEnv: true,
+    reject: false,
+    stdin: 'ignore',
+  });
+  if (ls.exitCode !== 0)
+    throw new BundleError('unreadable', `git ls-tree failed: ${String(ls.stderr).slice(0, 200)}`);
+  const files: CiFileInfo[] = [];
+  let total = 0;
+  for (const rec of String(ls.stdout).split('\0').filter(Boolean)) {
+    const m = /^(\d{6}) (blob|commit|tree) ([0-9a-f]{40,64})\t(.+)$/s.exec(rec);
+    if (!m) continue;
+    const [, mode, type, oid, full] = m as unknown as [string, string, string, string, string];
+    const path = `${CI_DIR}/${full.slice(prefix.length + 1)}`;
+    if (type !== 'blob' || mode === '120000' || !CI_FILE_PATH.test(path)) continue;
+    const blob = await execa('git', hardenedGitArgs(['cat-file', 'blob', oid]), {
+      cwd: dir,
+      env: { ...GIT_HARDEN_ENV },
+      extendEnv: true,
+      encoding: 'buffer',
+      stripFinalNewline: false,
+      reject: false,
+      stdin: 'ignore',
+    });
+    if (blob.exitCode !== 0) throw new BundleError('unreadable', `could not read ${path}`);
+    const content = Buffer.from(blob.stdout as Uint8Array);
+    total += content.length;
+    if (files.length >= CI_MAX_FILES || total > MAX_CI_BYTES)
+      throw new BundleError('too_big', 'the CI checks folder is too big');
+    files.push(ciFileInfo(path, content));
+  }
+  return { ok: true, vaultCommit: commit, files };
+}
+
+/** The CI checks files of a local `delivery/` folder. Symlinks and sub-folders are ignored. */
+export function readCiFromDir(deliveryRoot: string): CiInspectResult {
+  const root = join(deliveryRoot, CI_DIR);
+  const files: CiFileInfo[] = [];
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return { ok: true, vaultCommit: null, files };
+  let total = 0;
+  for (const name of readdirSync(root).sort()) {
+    const path = `${CI_DIR}/${name}`;
+    if (!CI_FILE_PATH.test(path)) continue;
+    const st = lstatSync(join(root, name));
+    if (!st.isFile()) continue;
+    const content = readFileSync(join(root, name));
+    total += content.length;
+    if (files.length >= CI_MAX_FILES || total > MAX_CI_BYTES)
+      throw new BundleError('too_big', 'the CI checks folder is too big');
+    files.push(ciFileInfo(path, content));
+  }
+  return { ok: true, vaultCommit: null, files };
 }
 
 /** Writes a bundle into `dest` (created fresh) with its modes. */
