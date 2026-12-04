@@ -15,6 +15,7 @@ import {
   SETUP_GENERATOR,
   sha256Hex,
   streamId,
+  withoutCiFiles,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
@@ -29,6 +30,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { RELEASES_PAUSED_REASON, RELEASES_RESUMED_REASON, releasesPaused } from './mode.ts';
+import { requestCiInspect } from './ci-checks.ts';
 import { closeDeskNotice, raiseDeskNotice } from './notices.ts';
 
 /**
@@ -342,7 +344,8 @@ export async function applyInspectResult(
   if (!ok || typeof payload.projectId !== 'string') return;
   const parsed = RecipeInspectResultSchema.safeParse(result);
   if (!parsed.success) return;
-  await observeRecipe(ctx, payload.projectId, parsed.data, workstationId);
+  // an older runner counts delivery/ci/ into the recipe: drop it, so CI checks never change the recipe hash
+  await observeRecipe(ctx, payload.projectId, withoutCiFiles(parsed.data), workstationId);
 }
 
 async function ownerOrThrow(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<void> {
@@ -646,6 +649,9 @@ export async function onProjectVaultSynced(ctx: Ctx, vaultId: string): Promise<v
   // Only projects that have (or had) a recipe are inspected: the check is cheap but not free.
   const has = await one(ctx.pool, 'SELECT 1 FROM delivery_recipes WHERE project_id=$1', [v.project_id]);
   if (has) await requestRecipeInspect(ctx, v.project_id).catch(() => undefined);
+  // CI checks: a file added or changed by hand in the vault repository is noticed the same way.
+  const hasCi = has ?? (await one(ctx.pool, 'SELECT 1 FROM ci_definitions WHERE project_id=$1 LIMIT 1', [v.project_id]));
+  if (hasCi) await requestCiInspect(ctx, v.project_id).catch(() => undefined);
 }
 
 void badRequest;

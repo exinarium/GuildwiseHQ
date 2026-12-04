@@ -159,6 +159,7 @@ import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
+import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
 import { applyInspectResult, onProjectVaultSynced } from '../delivery/recipes.ts';
 import { deployRpc } from '../delivery/rpc.ts';
 import { applyDeployProgress, applyDeployResult } from '../delivery/runs.ts';
@@ -903,6 +904,22 @@ export class RunnerHandlers {
       // Terminal: the files were written (and are observed so the Owner can approve them) or refused with a reason.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyWriteResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.commandId,
+        msg.error,
+      );
+    } else if (cmd?.type === 'ci.inspect') {
+      // Terminal: what the workstation found in `delivery/ci/` is recorded per file.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyCiInspectResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'ci.write') {
+      // Terminal: the file was written (and is observed so the Owner can approve it) or refused with a reason.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyCiWriteResult(
         this.ctx,
         conn.workstationId,
         cmd.payload,
