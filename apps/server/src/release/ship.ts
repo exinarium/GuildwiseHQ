@@ -22,9 +22,9 @@ import { conflict, forbidden, notFound } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { closeRunningPrepForRelease, loadReleaseDocsPrepGate } from './docs-prep.ts';
 import { assertReleasePointers } from './pointer-gate.ts';
-import { reconcileReleaseItems } from './signing-desk.ts';
 import { enqueueReleasePublish, planReleasePublish } from './publish.ts';
 import { loadComponentRules } from './rules.ts';
+import { reconcileReleaseItems } from './signing-desk.ts';
 
 type ShipPayload = Omit<ReleaseShipPayload, 'commitAs'>;
 

@@ -67,6 +67,7 @@ export function EnvironmentCard({
   changesSinceApproval,
   onAdvanced,
   onAnswer,
+  openRelease,
 }: {
   projectId: string;
   s: SetupStateDto;
@@ -80,6 +81,8 @@ export function EnvironmentCard({
   onAdvanced: () => void;
   /** Open the questions DevOps asked. */
   onAnswer?: (() => void) | undefined;
+  /** Open the release sheet at this commit when the card appears (the link of the Desk item that asks for a signature). */
+  openRelease?: { commit: string } | undefined;
 }) {
   const place = places.find((p) => p.key.toLowerCase() === env.target.toLowerCase());
   const baseInfo = cardInfo({ s, env, draft, place, status });
@@ -104,7 +107,7 @@ export function EnvironmentCard({
   const deploy = useDeploy(projectId);
   const check = useCheckTarget(projectId);
   const probe = useProbe(projectId);
-  const [releasing, setReleasing] = useState(false);
+  const [releasing, setReleasing] = useState(!!openRelease);
   const [rollingBack, setRollingBack] = useState(false);
   const [approving, setApproving] = useState(false);
   const [reconnect, setReconnect] = useState(false);
@@ -568,6 +571,7 @@ export function EnvironmentCard({
           env={env.name}
           label={info.label}
           onClose={() => setReleasing(false)}
+          {...(openRelease ? { initialCommit: openRelease.commit } : {})}
         />
       )}
       {rollingBack && (

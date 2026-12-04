@@ -290,7 +290,7 @@ export const ReleasePreparePayloadSchema = z.object({
   /** The release tag and the commit it points at (`release_ships.tag_name` / `tag_sha`): the runner packages AT the tag. */
   tag: z
     .string()
-    .regex(/^(?!-)(?!.*\.\.)[A-Za-z0-9._\/-]{1,100}$/)
+    .regex(/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/)
     .optional(),
   tagCommit: z
     .string()

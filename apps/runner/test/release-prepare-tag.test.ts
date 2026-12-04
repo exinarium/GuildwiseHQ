@@ -24,7 +24,10 @@ function addRunnerSource(x: TestRepo, lie = '') {
   mkdirSync(join(x.clone, 'apps', 'runner', 'src'), { recursive: true });
   writeFileSync(join(x.clone, 'scripts', 'package-runner.sh'), STUB(lie));
   chmodSync(join(x.clone, 'scripts', 'package-runner.sh'), 0o755);
-  writeFileSync(join(x.clone, 'apps', 'runner', 'src', 'version.ts'), "export const RUNNER_VERSION = '1.2.3';\n");
+  writeFileSync(
+    join(x.clone, 'apps', 'runner', 'src', 'version.ts'),
+    "export const RUNNER_VERSION = '1.2.3';\n",
+  );
   sh(x.clone, 'git', ['add', '-A']);
   sh(x.clone, 'git', ['commit', '-m', 'runner source']);
   sh(x.clone, 'git', ['push', 'origin', 'main']);
@@ -98,9 +101,9 @@ describe('release.prepare at a tag', () => {
   it('refuses a tag that was moved after the release', async () => {
     const { x, d } = fixture();
     const moved = sh(d.clone, 'git', ['rev-parse', 'HEAD']);
-    await expect(
-      run(d, x, payload({ tag: 'v1.2.3', tagCommit: moved, commit: moved })),
-    ).rejects.toThrow(/the tag v1\.2\.3 points at [0-9a-f]{40}, not the released commit .*moved/);
+    await expect(run(d, x, payload({ tag: 'v1.2.3', tagCommit: moved, commit: moved }))).rejects.toThrow(
+      /the tag v1\.2\.3 points at [0-9a-f]{40}, not the released commit .*moved/,
+    );
   });
 
   it('fetches a tag this clone does not have yet', async () => {

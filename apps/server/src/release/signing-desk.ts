@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Recipe, RELEASE_SIGNATURE_SUBKIND, streamId } from '@aom/shared';
+import { RELEASE_SIGNATURE_SUBKIND, type Recipe, streamId } from '@aom/shared';
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -168,11 +168,10 @@ export async function reconcileSignatureItem(
   );
   if (want && !open) await createItem(ctx, tx, want);
   if (!want && open) {
-    const signed = await one(
-      tx,
-      'SELECT 1 FROM release_signatures WHERE release_id=$1 AND target_id=$2',
-      [releaseId, targetId],
-    );
+    const signed = await one(tx, 'SELECT 1 FROM release_signatures WHERE release_id=$1 AND target_id=$2', [
+      releaseId,
+      targetId,
+    ]);
     await resolveItem(ctx, tx, open, signed ? 'acknowledged' : 'dismissed', signed ? signedBy : undefined);
   }
   if (want) await closeOthersOfTarget(ctx, tx, targetId, releaseId);
@@ -198,7 +197,8 @@ export async function reconcileTargetItems(ctx: Ctx, tx: Tx, targetId: string): 
     `SELECT subject_key FROM desk_items WHERE subject_key LIKE $1 AND status='open'`,
     [`${RELEASE_SIGNATURE_SUBKIND}:${targetId}:%`],
   );
-  for (const o of open) await reconcileSignatureItem(ctx, tx, String(o.subject_key).split(':')[2] as string, targetId);
+  for (const o of open)
+    await reconcileSignatureItem(ctx, tx, String(o.subject_key).split(':')[2] as string, targetId);
 }
 
 /** Every open item of a release is checked again (the release failed or was dropped). */
@@ -209,5 +209,6 @@ export async function reconcileReleaseItems(ctx: Ctx, tx: Tx, releaseId: string)
     `SELECT subject_key FROM desk_items WHERE subject_key LIKE $1 AND status='open'`,
     [`${RELEASE_SIGNATURE_SUBKIND}:%:${releaseId}`],
   );
-  for (const o of open) await reconcileSignatureItem(ctx, tx, releaseId, String(o.subject_key).split(':')[1] as string);
+  for (const o of open)
+    await reconcileSignatureItem(ctx, tx, releaseId, String(o.subject_key).split(':')[1] as string);
 }

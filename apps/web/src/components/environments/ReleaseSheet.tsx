@@ -19,11 +19,14 @@ export function ReleaseSheet({
   env,
   label,
   onClose,
+  initialCommit,
 }: {
   projectId: string;
   env: string;
   label: string;
   onClose: () => void;
+  /** A commit to start with (the Desk item that asks for a signature opens the sheet at its release). */
+  initialCommit?: string;
 }) {
   const status = useEnvStatus(projectId);
   const release = useRelease();
@@ -55,7 +58,7 @@ export function ReleaseSheet({
   // (A) a run waits for release: its commit is fixed. (B) otherwise a deploy, where the owner may enter a commit.
   const releasePath = !!w && places.length > 0;
   const waitingCommit = w?.commit || null;
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(initialCommit ?? '');
   const entered = typed.replace(/\s+/g, '').toLowerCase() || null;
   const [settled, flush] = useDebounced(entered, 400);
   const settling = !releasePath && entered !== settled;

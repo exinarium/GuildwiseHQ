@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { StoredCompletionAction } from '../cards/types.ts';
 import { DeployKeyDtoSchema, ReachabilityDtoSchema } from '../delivery/connect.ts';
-import { DeployTargetSigningSchema } from '../security/index.ts';
 import {
   BaTaskKind,
   BaTaskStatus,
@@ -16,6 +15,7 @@ import {
   PhaseStatus,
 } from '../phases/index.ts';
 import { HttpUrlSchema } from '../safe.ts';
+import { DeployTargetSigningSchema } from '../security/index.ts';
 import { IsoTime } from './common.ts';
 import { SpendBriefSchema } from './costs.ts';
 

@@ -4,6 +4,7 @@ import {
   isPhaseDeskSubkind,
   localCommandOk,
   NEEDS_SPLIT_DESK_SUBKIND,
+  RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
@@ -619,6 +620,21 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
             data-testid="open-playbook-session"
           >
             Open the session and answer
+          </Link>
+        </p>
+      )}
+      {item.subkind === RELEASE_SIGNATURE_SUBKIND && item.data?.projectKey && (
+        <p className="mt-2 text-sm text-muted">
+          <Link
+            to={
+              item.data.env
+                ? `/p/${item.data.projectKey}/environments?${new URLSearchParams({ release: item.data.env, ...(item.data.commit ? { commit: item.data.commit } : {}) })}`
+                : `/p/${item.data.projectKey}/environments#places`
+            }
+            className="text-brand-text underline"
+            data-testid="open-release-sheet"
+          >
+            Open the release sheet
           </Link>
         </p>
       )}
