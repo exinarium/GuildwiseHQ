@@ -1435,6 +1435,14 @@ export class StorageService {
     return this.transfers.size;
   }
 
+  /**
+   * The queued steps of one transfer (its end and cleanup included); resolves at once for an id that is not in
+   * progress. For tests: await it right after `storage.write.end` to see the spool cleaned up without polling.
+   */
+  settled(transferId: string): Promise<void> {
+    return this.transfers.get(transferId)?.chain ?? Promise.resolve();
+  }
+
   close(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     for (const gs of [...this.grants.values()]) void this.cancelStaged(gs);
