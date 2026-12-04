@@ -100,6 +100,20 @@ describe('runner-manifest.mjs', () => {
     expect(m.sha256).toBe(createHash('sha256').update('runner bytes').digest('hex'));
     expect(run('node', [script('runner-manifest.mjs'), tgz, '1.10.1', '1.10.0']).status).not.toBe(0);
   });
+
+  it('stamps every run with the packaging time (epoch ms), later each time, with no extra argument', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aom-manifest-'));
+    const tgz = join(dir, 'aom-runner-1.10.0.tgz');
+    writeFileSync(tgz, 'runner bytes');
+    const before = Date.now();
+    const first = run('node', [script('runner-manifest.mjs'), tgz, '1.10.0', '1.10.0']);
+    await new Promise((r) => setTimeout(r, 15));
+    const second = run('node', [script('runner-manifest.mjs'), tgz, '1.10.0', '1.10.0']);
+    const a = RunnerReleaseManifestSchema.parse(JSON.parse(first.stdout)).buildStamp;
+    const b = RunnerReleaseManifestSchema.parse(JSON.parse(second.stdout)).buildStamp;
+    expect(a).toBeGreaterThanOrEqual(before);
+    expect(b).toBeGreaterThan(a as number);
+  });
 });
 
 describe.skipIf(!hasMinisign)('sign-runner-release.sh (key holder only; here with the test-only key)', () => {

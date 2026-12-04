@@ -1201,7 +1201,7 @@ export class RunnerHandlers {
       ctx.pool,
       // runner_update is cleared: a runner that can update itself reports it again right after `welcome`. The start-up
       // refusal is kept after the runner exits (it connects only to say why), and cleared by a hello without one.
-      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8 WHERE id=$1`,
+      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10 WHERE id=$1`,
       [
         conn.workstationId,
         JSON.stringify(msg.runtimes),
@@ -1211,6 +1211,9 @@ export class RunnerHandlers {
         now,
         msg.integrationsVersion ?? null,
         msg.startupRefused ?? null,
+        // a hello without a build clears it: another runner may now serve this workstation
+        msg.build?.sha8 ?? null,
+        msg.build?.stamp ?? null,
       ],
     );
     // The workstation sealing key (still named sudoKey): secrets are encrypted with it; the private half stays on the runner.

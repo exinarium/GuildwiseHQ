@@ -7,6 +7,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 ### Fixed
 
 - `aom fetch-pinned` keeps the query string on redirect hops, so a GitHub release asset (which redirects to a signed address) downloads and is checked against its pinned digest. A URL you give still may not have a query, every redirect target must still be on the allow-list, and no message shows a query.
+- A rebuild of the runner with the same version now reaches workstations. The signed release manifest carries a build stamp (the packaging time); a runner installs a signed build of its own version when its sha256 differs and its stamp is later, keeps the old build as `<version>~<sha8>` for rollback, and a build that failed to connect is not tried again while a newer one is. The runner reports its build in `hello` and the Workstations page shows `runner 1.10.2 (build a1b2c3d4)`. See docs/RUNNER.md, "Same-version rebuilds".
 
 ## [1.10.2] - 2026-12-03
 

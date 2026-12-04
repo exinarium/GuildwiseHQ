@@ -32,6 +32,8 @@ export interface HelloOptions {
   runnerVersion?: string;
   /** 1.10.0: the signed-release proof (installer-kept manifest and signature). */
   release?: { manifest: string; minisig: string };
+  /** 1.10.3: the build the runner reports (sha8 of its tgz, manifest stamp). */
+  build?: { sha8: string; stamp?: number };
   startupRefused?: string;
 }
 
@@ -172,6 +174,7 @@ export class FakeRunner {
       ...(o.maxRunEnvironments ? { maxRunEnvironments: o.maxRunEnvironments } : {}),
       ...(o.integrationsVersion ? { integrationsVersion: o.integrationsVersion } : {}),
       ...(o.release ? { release: o.release } : {}),
+      ...(o.build ? { build: o.build } : {}),
       ...(o.startupRefused ? { startupRefused: o.startupRefused } : {}),
       ...(o.local ? { local: o.local } : {}),
     });

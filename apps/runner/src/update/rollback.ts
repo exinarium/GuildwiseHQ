@@ -19,6 +19,8 @@ export interface ProbationInput {
   pending: PendingUpdate | null;
   /** The version this process is. */
   running: string;
+  /** sha256 of the build this process is, when known (a same-version rebuild shares the version with the build it replaced). */
+  runningSha?: string;
   /** Has any pairing of this runner completed the hello/welcome handshake since start. */
   connected: boolean;
   nowSec: number;
@@ -34,6 +36,7 @@ export interface ProbationInput {
 export function decideProbation(i: ProbationInput): ProbationDecision {
   if (!i.pending) return { action: 'none' };
   if (i.pending.to !== i.running) return { action: 'stale' };
+  if (i.pending.toSha && i.runningSha && i.pending.toSha !== i.runningSha) return { action: 'stale' };
   if (i.connected) return { action: 'confirm' };
   if (i.nowSec < i.pending.deadline)
     return { action: 'wait', reason: 'probation', untilSec: i.pending.deadline };

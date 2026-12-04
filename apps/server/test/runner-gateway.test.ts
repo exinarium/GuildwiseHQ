@@ -519,6 +519,27 @@ describe('claim lifecycle and recovery', () => {
     r.close();
   });
 
+  it('hello stores the runner build, and a hello without one clears it', async () => {
+    const wsRow = async () =>
+      (
+        await q('SELECT runner_build, runner_build_stamp FROM workstations WHERE id=$1', [w.workstationId])
+      )[0]!;
+    const r = await w.connectRunner({ hello: false });
+    r.hello({ build: { sha8: 'a1b2c3d4', stamp: 1_700_000_000_000 } });
+    await until(async () => (await wsRow()).runner_build === 'a1b2c3d4', 3000, 'build stored');
+    expect(Number((await wsRow()).runner_build_stamp)).toBe(1_700_000_000_000);
+    const list = await ok<any>(w.t.req('GET', '/api/workstations', { cookie: w.owner.cookie }));
+    const dto = list.workstations.find((x: any) => x.id === w.workstationId);
+    expect(dto.runnerBuild).toBe('a1b2c3d4');
+    expect(dto.runnerBuiltAt).toBe('2023-11-14T22:13:20.000Z');
+    r.close();
+    await r.waitClosed();
+    const r2 = await w.connectRunner({ hello: false });
+    r2.hello({});
+    await until(async () => (await wsRow()).runner_build === null, 3000, 'build cleared');
+    r2.close();
+  });
+
   it('on reconnect, a claimed shift missing from hello is released (runner_lost_shift)', async () => {
     await freshState();
     const r = await w.connectRunner();

@@ -15,6 +15,7 @@ const ws = (n: number, name: string) => ({
   platform: 'linux',
   hostname: `${name}.lan`,
   runnerVersion: '1.0.0',
+  ...(name === 'Desk' ? { runnerBuild: 'a1b2c3d4', runnerBuiltAt: '2026-12-03T10:00:00.000Z' } : {}),
   status: 'active',
   connected: true,
   lastSeenAt: '2026-10-06T10:00:00.000Z',
@@ -89,6 +90,14 @@ const wrap = () =>
   );
 
 describe('Workstations page', () => {
+  it('shows the runner build next to the version, and the version alone when there is none', async () => {
+    wrap();
+    const desk = await screen.findByTestId('workstation-Desk');
+    expect(desk).toHaveTextContent('runner 1.0.0 (build a1b2c3d4)');
+    expect(within(screen.getByTestId('workstation-Laptop')).queryByText(/build/)).toBeNull();
+    expect(screen.getByTestId('workstation-Laptop')).toHaveTextContent('runner 1.0.0');
+  });
+
   it('is collapsed by default, expands per row and remembers it per user', async () => {
     const user = userEvent.setup();
     const first = wrap();
