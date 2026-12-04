@@ -115,8 +115,8 @@ export async function sendPasswordResetAsAdmin(
   if (u.status !== 'active') throw conflict('user_deactivated', 'this account is deactivated');
   const { token, expiresAt, id } = await issue(ctx, u.id, admin.user.id, meta.ip ?? null);
   try {
-    await ctx.mailer.send(
-      passwordResetMail({
+    await ctx.mailer.send({
+      ...passwordResetMail({
         to: u.email,
         name: u.display_name,
         link: resetLink(ctx, token),
@@ -124,7 +124,8 @@ export async function sendPasswordResetAsAdmin(
         origin: ctx.config.publicOrigin,
         byTeam: true,
       }),
-    );
+      kind: 'account.password-reset',
+    });
   } catch (err) {
     ctx.log.error({ err }, 'failed to send password reset mail');
     await exec(ctx.pool, 'DELETE FROM password_resets WHERE id=$1', [id]);

@@ -92,6 +92,7 @@ async function sendNewOrgMail(
         origin: ctx.config.publicOrigin,
       }),
       ...(simulation ? { simulation: true } : {}),
+      kind: 'org.new-org-invitation',
     });
   } catch (err) {
     ctx.log.error({ err, to }, 'failed to send invitation mail');

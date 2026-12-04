@@ -250,9 +250,8 @@ async function mailNewWorkstation(
     userId,
   ]);
   if (!u) return;
-  await sendQuietly(
-    ctx,
-    newWorkstationMail({
+  await sendQuietly(ctx, {
+    ...newWorkstationMail({
       to: u.email,
       name: u.display_name,
       workstation: ws,
@@ -260,7 +259,8 @@ async function mailNewWorkstation(
       ip: ip ?? null,
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'security.new-workstation',
+  });
 }
 
 /**

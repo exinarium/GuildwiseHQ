@@ -339,9 +339,10 @@ export async function alertOnce(
   if (!claimed) return;
   for (const to of await superAdminEmails(ctx)) {
     try {
-      await ctx.mailer.send(
-        socialAlertMail({ to, network, reason, origin: ctx.config.publicOrigin, shorts }),
-      );
+      await ctx.mailer.send({
+        ...socialAlertMail({ to, network, reason, origin: ctx.config.publicOrigin, shorts }),
+        kind: 'blog.social-alert',
+      });
     } catch (err) {
       ctx.log.error({ err }, 'social alert mail failed');
     }

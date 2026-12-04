@@ -485,14 +485,15 @@ async function announceLocked(ctx: Ctx, post: Row, videoId: string): Promise<voi
   ]);
   for (const to of await superAdminEmails(ctx))
     try {
-      await ctx.mailer.send(
-        videoLockedMail({
+      await ctx.mailer.send({
+        ...videoLockedMail({
           to,
           title: (post.meta as VideoPostMeta).title,
           videoUrl: watchUrl(videoId),
           origin: ctx.config.publicOrigin,
         }),
-      );
+        kind: 'video.locked',
+      });
     } catch (err) {
       ctx.log.error({ err }, 'video locked mail failed');
     }
@@ -1246,7 +1247,10 @@ export async function alertVideoOnce(
   if (!claimed) return false;
   for (const to of await superAdminEmails(ctx))
     try {
-      await ctx.mailer.send(videoAlertMail({ to, heading, reason, origin: ctx.config.publicOrigin }));
+      await ctx.mailer.send({
+        ...videoAlertMail({ to, heading, reason, origin: ctx.config.publicOrigin }),
+        kind: 'video.alert',
+      });
     } catch (err) {
       ctx.log.error({ err }, 'video alert mail failed');
     }

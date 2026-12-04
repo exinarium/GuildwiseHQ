@@ -270,6 +270,7 @@ async function sendReportMail(
       fallback,
     }),
     orgId,
+    kind: 'ceo.report',
   });
 }
 

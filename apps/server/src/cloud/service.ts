@@ -643,6 +643,7 @@ export async function notifyProblem(ctx: Ctx, r: Row, kind: string, text: string
           origin: ctx.config.publicOrigin,
         }),
         orgId: r.org_id,
+        kind: 'cloud.workstation-problem',
       });
     } catch (err) {
       ctx.log.warn({ err: String((err as Error)?.message ?? err) }, 'cloud workstation mail failed');
