@@ -383,8 +383,10 @@ export const TOOL_FOLDER_CHANGED =
 /** The report of `ensureEnvironment`, plus what a `toolsOnly` run left for a local yes. */
 export type EnsureReport = EnvironmentReport & {
   deferred?: string[];
-  /** A12.4: deferred dependency items -> the repository name (only alongside `deferred`). */
+  /** A12.4: deferred dependency items of repositories NOT accepted at setup -> the repository name (only alongside `deferred`). */
   deferredDeps?: Record<string, string>;
+  /** A12.4: deferred dependency items of accepted repositories, held only by a deferred tool -> those tools. */
+  waitingOnTools?: Record<string, string[]>;
 };
 
 /** [D3] What a tools-only run says for a tool or step it may not run by itself. */
@@ -650,7 +652,9 @@ async function finishReport(
   const deferred: string[] = reports
     .filter((r) => r.status === 'needs_access' && r.detail === TOOLS_ONLY_DEFERRED)
     .map((r) => r.tool);
+  const deferredTools = [...deferred]; // only tools so far: no dependency item is pushed yet
   const deferredDeps: Record<string, string> = {};
+  const waitingOnTools: Record<string, string[]> = {};
   if (deps.toolsOnly) {
     if (deps.installDependencies !== false && !deps.onlyTools) {
       // A12.4: the repositories accepted at setup install here, but only when every tool is in place (a deferred tool
@@ -660,12 +664,14 @@ async function finishReport(
         reports.push(...(await installDependencies(allowed, tables, p.access, done, deps, log)));
       for (const run of runs) {
         if (allowed.includes(run)) continue;
+        const accepted = deps.depsAllowed?.(run.remote) === true; // held only because a tool is deferred
         for (const d of run.detections) {
           const stack = tables.stacks.find((x) => x.id === d.id);
           for (const step of stack?.deps?.(d, deps.platform) ?? []) {
             const item = runs.length > 1 ? `${step.name} (${run.name})` : step.name;
             deferred.push(item);
-            deferredDeps[item] = run.name;
+            if (accepted && deferredTools.length) waitingOnTools[item] = deferredTools;
+            else deferredDeps[item] = run.name;
           }
         }
       }
@@ -716,6 +722,7 @@ async function finishReport(
     ...(emptyRepos.length ? { emptyRepos } : {}),
     ...(deps.toolsOnly && deferred.length ? { deferred } : {}),
     ...(deps.toolsOnly && deferred.length && Object.keys(deferredDeps).length ? { deferredDeps } : {}),
+    ...(deps.toolsOnly && deferred.length && Object.keys(waitingOnTools).length ? { waitingOnTools } : {}),
   };
 }
 

@@ -18,6 +18,7 @@ import {
   beyondKind,
   depsAllowedFor,
   depsBeyond,
+  waitsOnToolBeyond,
   inCodeFolder,
   profileOf,
   SETUP_BEYOND,
@@ -414,6 +415,8 @@ export function heldEnvEnsure(
   left: string[],
   /** A12.4: the repository name of a deferred dependency step (absent or undefined: a tool or an unknown step). */
   depRepoOf?: (item: string) => string | undefined,
+  /** A12.4: the deferred tools an accepted repository's dependency step waits for (absent: it does not wait on a tool). */
+  waitsOn?: (item: string) => readonly string[] | undefined,
 ): GateDecision {
   const parsed = EnvEnsurePayloadSchema.safeParse(payload);
   if (!parsed.success) return { action: 'refuse', reason: 'malformed env.ensure payload' };
@@ -422,6 +425,8 @@ export function heldEnvEnsure(
     policy,
     held,
     left.map((x) => {
+      const tools = waitsOn?.(x);
+      if (tools?.length) return waitsOnToolBeyond(x, tools);
       const repo = policy.dependencyInstallRepos ? depRepoOf?.(x) : undefined;
       return repo
         ? depsBeyond(repo)
