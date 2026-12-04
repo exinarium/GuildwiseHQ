@@ -9,8 +9,8 @@ import {
   type CiInspectResult,
   type CiWritePayload,
   type CiWriteResult,
-  ciFilePath,
   ciFileHash,
+  ciFilePath,
   DELIVERY_DIR,
   DeployProbeParamsSchema,
   findSecret,
@@ -55,7 +55,13 @@ export interface DeliveryVaults {
     path: string;
     content: string | null;
     message: string;
-  }): Promise<{ changed: boolean; committed: boolean; commit: string | null; pushed: boolean; paused: boolean }>;
+  }): Promise<{
+    changed: boolean;
+    committed: boolean;
+    commit: string | null;
+    pushed: boolean;
+    paused: boolean;
+  }>;
 }
 
 /** `recipe.inspect` and `aom recipe save` (docs/design/ceo-front-door.md 9.4 and 10): the workstation reads and writes the vault. */
@@ -215,7 +221,8 @@ export class DeliveryService {
       if (p.path !== ciFilePath(p.repo)) return fail(`${p.path} is not the CI checks file of ${p.repo}`);
       if (p.content !== null) {
         const secret = findSecret(p.content);
-        if (secret) return fail(`${p.path} contains ${secret}: CI checks name their secrets and never hold them`);
+        if (secret)
+          return fail(`${p.path} contains ${secret}: CI checks name their secrets and never hold them`);
         const parsed = parseCiDefinition(p.content);
         if (!parsed.ok) return fail(`${p.path} is not valid CI checks: ${parsed.error}`);
         if (parsed.definition.repo !== p.repo)
@@ -235,10 +242,18 @@ export class DeliveryService {
         vault: p.vault,
         ...(saved.commit ? { commit: saved.commit } : {}),
       });
-      return { ok: true, committed: saved.committed, pushed: saved.pushed, vaultCommit: saved.commit, inspected };
+      return {
+        ok: true,
+        committed: saved.committed,
+        pushed: saved.pushed,
+        vaultCommit: saved.commit,
+        inspected,
+      };
     } catch (err) {
       this.log.warn(`ci.write failed: ${err instanceof Error ? err.message : String(err)}`);
-      return fail(`could not write the CI checks into the vault: ${err instanceof Error ? err.message : String(err)}`);
+      return fail(
+        `could not write the CI checks into the vault: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

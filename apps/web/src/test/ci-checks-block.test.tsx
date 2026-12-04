@@ -77,10 +77,11 @@ describe('CI checks block', () => {
   it('shows one section per repository with jobs, ordered steps, services and secrets', () => {
     render(<CiChecksView projectId="p1" data={dto()} />);
     const web = screen.getByTestId('ci-repo-acme__web');
-    expect(within(web).getAllByTestId('ci-step').map((s) => s.textContent)).toEqual([
-      'Install: pnpm install',
-      'Test: pnpm test',
-    ]);
+    expect(
+      within(web)
+        .getAllByTestId('ci-step')
+        .map((s) => s.textContent),
+    ).toEqual(['Install: pnpm install', 'Test: pnpm test']);
     expect(within(web).getByTestId('ci-service').textContent).toBe('Test Postgres 16');
     expect(within(web).getByTestId('ci-secret').textContent).toContain("needs the Owner's grant");
     expect(within(web).getByTestId('ci-status').textContent).toBe("Waiting for the Owner's approval");
@@ -108,7 +109,9 @@ describe('CI checks block', () => {
   });
 
   it('shows Approved for an approved definition and no Approve button', () => {
-    render(<CiChecksView projectId="p1" data={dto({ repos: [repo({ status: 'approved', covered: true })] })} />);
+    render(
+      <CiChecksView projectId="p1" data={dto({ repos: [repo({ status: 'approved', covered: true })] })} />,
+    );
     expect(screen.getByTestId('ci-status').textContent).toBe('Approved');
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });

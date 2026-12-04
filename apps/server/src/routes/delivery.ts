@@ -172,13 +172,17 @@ export function deliveryRoutes(ctx: Ctx) {
     });
 
     /** "Check for changes": asks a workstation to read `delivery/ci/` of the project vault again. */
-    app.post('/api/projects/:id/ci-checks/inspect', { schema: { params: IdParamsSchema } }, async (req, reply) => {
-      const s = await requireUser(ctx, req);
-      const dto = await ciChecksDto(ctx, s.user, req.params.id);
-      if (!dto.canEdit) throw forbidden('only an editor of the CI checks asks for a new check');
-      reply.code(202);
-      return requestCiInspect(ctx, req.params.id);
-    });
+    app.post(
+      '/api/projects/:id/ci-checks/inspect',
+      { schema: { params: IdParamsSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const dto = await ciChecksDto(ctx, s.user, req.params.id);
+        if (!dto.canEdit) throw forbidden('only an editor of the CI checks asks for a new check');
+        reply.code(202);
+        return requestCiInspect(ctx, req.params.id);
+      },
+    );
 
     app.put(
       '/api/projects/:id/ci-checks/:repoId',

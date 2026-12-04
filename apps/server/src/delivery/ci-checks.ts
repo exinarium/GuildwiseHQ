@@ -78,7 +78,9 @@ async function editorOrThrow(ctx: Ctx, user: AuthSession['user'], projectId: str
 async function ciOwnerOrThrow(ctx: Ctx, user: AuthSession['user'], projectId: string): Promise<Row> {
   const p = await loadVisibleProject(ctx.pool, user.id, projectId);
   if ((await orgRoleOf(ctx.pool, user.id, p.org_id)) !== 'owner')
-    throw forbidden('only the Owner of the organization approves CI checks, removes them or grants their secrets');
+    throw forbidden(
+      'only the Owner of the organization approves CI checks, removes them or grants their secrets',
+    );
   return p;
 }
 
@@ -99,14 +101,20 @@ export async function ciBlockedReason(db: Queryable, workstationId: string): Pro
 
 /** Does the project have a CI checks file in its vault? (Old runners would delete or hash it: see the guards.) */
 export async function projectHasCiFiles(db: Queryable, projectId: string): Promise<boolean> {
-  return !!(await one(db, 'SELECT 1 FROM ci_definitions WHERE project_id=$1 AND present LIMIT 1', [projectId]));
+  return !!(await one(db, 'SELECT 1 FROM ci_definitions WHERE project_id=$1 AND present LIMIT 1', [
+    projectId,
+  ]));
 }
 
 /**
  * A recipe write or a deploy goes to a runner that does not know `delivery/ci/` while the project has CI checks: it would
  * delete them (a recipe write) or count them into the recipe hash (a deploy). The reason to refuse, or null.
  */
-export async function ciGuardReason(db: Queryable, projectId: string, workstationId: string): Promise<string | null> {
+export async function ciGuardReason(
+  db: Queryable,
+  projectId: string,
+  workstationId: string,
+): Promise<string | null> {
   if (!(await projectHasCiFiles(db, projectId))) return null;
   const w = await one(
     db,
@@ -121,7 +129,10 @@ export async function ciGuardReason(db: Queryable, projectId: string, workstatio
 }
 
 /** Asks a workstation to read the CI checks files of the project vault (once: a pending request is not repeated). */
-export async function requestCiInspect(ctx: Ctx, projectId: string): Promise<{ queued: boolean; reason?: string }> {
+export async function requestCiInspect(
+  ctx: Ctx,
+  projectId: string,
+): Promise<{ queued: boolean; reason?: string }> {
   const vault = await projectVault(ctx.pool, projectId);
   if (!vault) return { queued: false, reason: NO_PROJECT_VAULT };
   const ws = await workstationForVault(ctx.pool, projectId, vault, vault.orgId);
@@ -151,7 +162,9 @@ export async function observeCi(
   workstationId?: string,
 ): Promise<void> {
   if (!result.ok) return;
-  const project = await one(ctx.pool, `SELECT id, org_id FROM projects WHERE id=$1 AND kind='project'`, [projectId]);
+  const project = await one(ctx.pool, `SELECT id, org_id FROM projects WHERE id=$1 AND kind='project'`, [
+    projectId,
+  ]);
   if (!project) return;
   const existing = await rows(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1', [projectId]);
   const byPath = new Map(existing.map((r) => [r.path as string, r]));
@@ -255,7 +268,9 @@ export async function applyCiWriteResult(
   const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
   const path = typeof payload.path === 'string' ? payload.path : null;
   if (!projectId || !path) return;
-  const project = await one(ctx.pool, `SELECT id, org_id FROM projects WHERE id=$1 AND kind='project'`, [projectId]);
+  const project = await one(ctx.pool, `SELECT id, org_id FROM projects WHERE id=$1 AND kind='project'`, [
+    projectId,
+  ]);
   if (!project) return;
   const parsed = ok ? CiWriteResultSchema.safeParse(result) : undefined;
   const r = parsed?.success
@@ -292,7 +307,10 @@ async function sendCiWrite(
   baseSha256: string | null,
 ): Promise<{ commandId: string; sha256: string | null }> {
   const path = ciFilePath(repo.name);
-  const row = await one(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [p.id, path]);
+  const row = await one(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [
+    p.id,
+    path,
+  ]);
   const current = row?.present ? (row.observed_sha256 ?? null) : null;
   if ((baseSha256 ?? null) !== current)
     throw conflict('ci_changed', 'the CI checks changed since you opened them: reload');
@@ -301,7 +319,8 @@ async function sendCiWrite(
   const ws = await workstationForVault(ctx.pool, p.id, vault, p.org_id);
   if (!ws) throw conflict('no_workstation', 'no computer of the project can read the project files');
   const blocked = await ciBlockedReason(ctx.pool, ws);
-  if (blocked) throw conflict(blocked.includes('update') ? 'runner_outdated' : 'workstation_offline', blocked);
+  if (blocked)
+    throw conflict(blocked.includes('update') ? 'runner_outdated' : 'workstation_offline', blocked);
   const sha256 = content === null ? null : ciFileHash(content);
   const payload: CiWritePayload = {
     projectId: p.id,
@@ -311,7 +330,9 @@ async function sendCiWrite(
     content,
     expectedSha256: sha256,
     commitMessage:
-      content === null ? `CI checks for ${repo.name} removed` : `CI checks for ${repo.name} (Environments page)`,
+      content === null
+        ? `CI checks for ${repo.name} removed`
+        : `CI checks for ${repo.name} (Environments page)`,
   };
   const commandId = await withAppendTx(ctx.pool, async (tx) => {
     // The newest save wins: an older write that was not picked up yet is cancelled; an hour-old one is never delivered.
@@ -334,7 +355,15 @@ async function sendCiWrite(
           streamId: streamId.project(p.id),
           event: {
             type: 'CiDefinitionSaveRequested',
-            payload: { projectId: p.id, orgId: p.org_id, path, repo: repo.name, sha256, commandId: id, by: user.id },
+            payload: {
+              projectId: p.id,
+              orgId: p.org_id,
+              path,
+              repo: repo.name,
+              sha256,
+              commandId: id,
+              by: user.id,
+            },
           },
           actor: userActor(user.id),
           scope: projectScope(p.org_id, p.id),
@@ -359,7 +388,9 @@ export async function saveCiDefinition(
   const p = await editorOrThrow(ctx, user, projectId);
   const repo = await repoOrThrow(ctx.pool, projectId, repoId);
   const input =
-    req.definition && typeof req.definition === 'object' ? { ...(req.definition as object), repo: repo.name } : null;
+    req.definition && typeof req.definition === 'object'
+      ? { ...(req.definition as object), repo: repo.name }
+      : null;
   const v = validateCiDefinition(input);
   if (!v.ok) throw unprocessable('ci_invalid', v.error);
   const text = serializeCiDefinition(v.definition);
@@ -407,12 +438,20 @@ export async function approveCiDefinition(
     const row = await ciRowFor(tx, projectId, repoId, true);
     if (sha256 === null) {
       if (row.status !== 'removed')
-        throw conflict('ci_changed', 'the CI checks changed since you looked at them: reload and review them again');
+        throw conflict(
+          'ci_changed',
+          'the CI checks changed since you looked at them: reload and review them again',
+        );
     } else {
       if (!row.present || row.observed_sha256 !== sha256)
-        throw conflict('ci_changed', 'the CI checks changed since you looked at them: reload and review them again');
+        throw conflict(
+          'ci_changed',
+          'the CI checks changed since you looked at them: reload and review them again',
+        );
       if (row.status === 'approved') return;
-      const errors = ((row.lint ?? []) as Array<{ level: string; message: string }>).filter((l) => l.level === 'error');
+      const errors = ((row.lint ?? []) as Array<{ level: string; message: string }>).filter(
+        (l) => l.level === 'error',
+      );
       if (errors.length || !row.parsed)
         throw unprocessable(
           'ci_lint_errors',
@@ -460,7 +499,10 @@ export async function setCiSecretGrant(
   const def = row.parsed as CiDefinition | null;
   const job = def?.jobs.find((j) => j.name === req.job);
   if (req.granted && !job?.secrets.includes(req.secret))
-    throw unprocessable('ci_secret_not_requested', `job "${req.job}" does not ask for the secret ${req.secret}`);
+    throw unprocessable(
+      'ci_secret_not_requested',
+      `job "${req.job}" does not ask for the secret ${req.secret}`,
+    );
   const has = await one(
     ctx.pool,
     'SELECT 1 FROM ci_secret_grants WHERE project_id=$1 AND path=$2 AND job=$3 AND secret=$4',
@@ -472,7 +514,14 @@ export async function setCiSecretGrant(
       streamId: streamId.project(projectId),
       event: {
         type: req.granted ? 'CiSecretGranted' : 'CiSecretGrantRevoked',
-        payload: { projectId, orgId: row.org_id, path: row.path, job: req.job, secret: req.secret, by: user.id },
+        payload: {
+          projectId,
+          orgId: row.org_id,
+          path: row.path,
+          job: req.job,
+          secret: req.secret,
+          by: user.id,
+        },
       },
       actor: userActor(user.id),
       scope: projectScope(row.org_id, projectId),
@@ -522,7 +571,11 @@ function toRepoDto(
 }
 
 /** The CI checks block of the Environments page: one entry per attached repository, then files of detached ones. */
-export async function ciChecksDto(ctx: Ctx, user: AuthSession['user'], projectId: string): Promise<CiChecksDto> {
+export async function ciChecksDto(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+): Promise<CiChecksDto> {
   const p = await loadVisibleProject(ctx.pool, user.id, projectId);
   const [repos, defs, grants] = await Promise.all([
     reposOf(ctx.pool, projectId),

@@ -97,12 +97,17 @@ function where(raw: unknown, path: readonly PropertyKey[]): string {
 }
 
 function unknownServiceKind(raw: unknown, path: readonly PropertyKey[]): string | null {
-  if (path[0] !== 'jobs' || path[2] !== 'services' || typeof path[1] !== 'number' || typeof path[3] !== 'number')
+  if (
+    path[0] !== 'jobs' ||
+    path[2] !== 'services' ||
+    typeof path[1] !== 'number' ||
+    typeof path[3] !== 'number'
+  )
     return null;
   const jobs = (raw as { jobs?: unknown[] } | null)?.jobs;
-  const svc = (Array.isArray(jobs) ? (jobs[path[1]] as { services?: unknown[] })?.services : undefined)?.[path[3]] as
-    | { kind?: unknown }
-    | undefined;
+  const svc = (Array.isArray(jobs) ? (jobs[path[1]] as { services?: unknown[] })?.services : undefined)?.[
+    path[3]
+  ] as { kind?: unknown } | undefined;
   if (svc && typeof svc === 'object' && svc.kind !== 'postgres')
     return `unknown service "${String(svc.kind ?? '')}": only a test Postgres (kind: postgres) is supported`;
   return null;
@@ -145,10 +150,14 @@ export function parseCiDefinition(text: string): CiParse {
   } catch (err) {
     return {
       ok: false,
-      error: `the CI checks are not valid YAML: ${err instanceof Error ? err.message : String(err)}`.slice(0, MAX_ERROR),
+      error: `the CI checks are not valid YAML: ${err instanceof Error ? err.message : String(err)}`.slice(
+        0,
+        MAX_ERROR,
+      ),
     };
   }
-  if (!raw || typeof raw !== 'object') return { ok: false, error: 'the CI checks file is empty or not a list of jobs' };
+  if (!raw || typeof raw !== 'object')
+    return { ok: false, error: 'the CI checks file is empty or not a list of jobs' };
   return validateCiDefinition(raw);
 }
 
@@ -227,7 +236,8 @@ export function ciDiff(approved: CiDefinition | null, observed: CiDefinition | n
   if (!approved) return ['New CI checks'];
   if (!observed) return ['The CI checks were removed'];
   const out: string[] = [];
-  if (approved.repo !== observed.repo) out.push(`Repository changed from ${approved.repo} to ${observed.repo}`);
+  if (approved.repo !== observed.repo)
+    out.push(`Repository changed from ${approved.repo} to ${observed.repo}`);
   const byName = (d: CiDefinition) => new Map(d.jobs.map((j) => [j.name.toLowerCase(), j]));
   const a = byName(approved);
   const o = byName(observed);
@@ -240,12 +250,15 @@ export function ciDiff(approved: CiDefinition | null, observed: CiDefinition | n
     if ((aj.workdir ?? '') !== (oj.workdir ?? ''))
       out.push(`Job ${n}: working folder changed to ${oj.workdir ?? 'the repository root'}`);
     if (aj.timeoutMin !== oj.timeoutMin)
-      out.push(`Job ${n}: timeout changed to ${oj.timeoutMin === undefined ? 'the default' : `${oj.timeoutMin} min`}`);
+      out.push(
+        `Job ${n}: timeout changed to ${oj.timeoutMin === undefined ? 'the default' : `${oj.timeoutMin} min`}`,
+      );
     const as = aj.services.map(svcText).join(', ');
     const os = oj.services.map(svcText).join(', ');
     if (as !== os) out.push(`Job ${n}: services changed to ${os || 'none'}`);
     for (const s of oj.secrets) if (!aj.secrets.includes(s)) out.push(`Job ${n}: asks for secret ${s}`);
-    for (const s of aj.secrets) if (!oj.secrets.includes(s)) out.push(`Job ${n}: no longer asks for secret ${s}`);
+    for (const s of aj.secrets)
+      if (!oj.secrets.includes(s)) out.push(`Job ${n}: no longer asks for secret ${s}`);
     const max = Math.max(aj.steps.length, oj.steps.length);
     if (aj.steps.map(stepKey).join('\n') === oj.steps.map(stepKey).join('\n')) continue;
     for (let i = 0; i < max; i++) {

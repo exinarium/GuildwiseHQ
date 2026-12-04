@@ -29,8 +29,8 @@ import { badRequest, conflict, forbidden, notFound, unprocessable } from '../err
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
-import { RELEASES_PAUSED_REASON, RELEASES_RESUMED_REASON, releasesPaused } from './mode.ts';
 import { requestCiInspect } from './ci-checks.ts';
+import { RELEASES_PAUSED_REASON, RELEASES_RESUMED_REASON, releasesPaused } from './mode.ts';
 import { closeDeskNotice, raiseDeskNotice } from './notices.ts';
 
 /**
@@ -650,7 +650,8 @@ export async function onProjectVaultSynced(ctx: Ctx, vaultId: string): Promise<v
   const has = await one(ctx.pool, 'SELECT 1 FROM delivery_recipes WHERE project_id=$1', [v.project_id]);
   if (has) await requestRecipeInspect(ctx, v.project_id).catch(() => undefined);
   // CI checks: a file added or changed by hand in the vault repository is noticed the same way.
-  const hasCi = has ?? (await one(ctx.pool, 'SELECT 1 FROM ci_definitions WHERE project_id=$1 LIMIT 1', [v.project_id]));
+  const hasCi =
+    has ?? (await one(ctx.pool, 'SELECT 1 FROM ci_definitions WHERE project_id=$1 LIMIT 1', [v.project_id]));
   if (hasCi) await requestCiInspect(ctx, v.project_id).catch(() => undefined);
 }
 

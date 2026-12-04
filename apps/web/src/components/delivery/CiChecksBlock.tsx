@@ -118,7 +118,8 @@ function CiRepoSection({
   const remove = useRemoveCiDefinition(projectId);
   const grant = useSetCiSecretGrant(projectId);
   const lintErrors = repo.lint.filter((l) => l.level === 'error');
-  const waiting = repo.status === 'awaiting_approval' || repo.status === 'changed' || repo.status === 'removed';
+  const waiting =
+    repo.status === 'awaiting_approval' || repo.status === 'changed' || repo.status === 'removed';
   const def = repo.definition;
   const error = (save.error ?? approve.error ?? remove.error ?? grant.error) as Error | null;
   return (
@@ -175,7 +176,9 @@ function CiRepoSection({
                   <div className="text-sm font-medium">
                     {j.name}
                     {j.workdir && <span className="ml-2 text-xs text-subtle">in {j.workdir}</span>}
-                    {j.timeoutMin && <span className="ml-2 text-xs text-subtle">at most {j.timeoutMin} min</span>}
+                    {j.timeoutMin && (
+                      <span className="ml-2 text-xs text-subtle">at most {j.timeoutMin} min</span>
+                    )}
                   </div>
                   <ol className="ml-4 list-decimal text-sm">
                     {j.steps.map((s, i) => (
@@ -265,7 +268,9 @@ function CiRepoSection({
                 size="sm"
                 variant="danger-ghost"
                 loading={remove.isPending}
-                onClick={() => remove.mutate({ repoId: repo.repoId as string, baseSha256: repo.observedSha256 })}
+                onClick={() =>
+                  remove.mutate({ repoId: repo.repoId as string, baseSha256: repo.observedSha256 })
+                }
               >
                 Remove CI checks
               </Button>
@@ -302,12 +307,17 @@ export function CiJobEditor({
 }) {
   const [def, setDef] = useState<CiDefinition>(initial);
   const [problem, setProblem] = useState<string | null>(null);
-  const setJob = (i: number, job: CiJob) => setDef({ ...def, jobs: def.jobs.map((j, k) => (k === i ? job : j)) });
+  const setJob = (i: number, job: CiJob) =>
+    setDef({ ...def, jobs: def.jobs.map((j, k) => (k === i ? job : j)) });
   return (
     <div className="mt-3 space-y-4" data-testid="ci-editor">
       {def.jobs.map((job, ji) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: jobs are edited in place, their names change while typing
-        <fieldset key={ji} className="space-y-2 rounded-control border border-line p-3" data-testid="ci-edit-job">
+        <fieldset
+          // biome-ignore lint/suspicious/noArrayIndexKey: jobs are edited in place, their names change while typing
+          key={ji}
+          className="space-y-2 rounded-control border border-line p-3"
+          data-testid="ci-edit-job"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-sm">
               Job name
@@ -474,7 +484,10 @@ export function CiJobEditor({
           </Button>
         </fieldset>
       ))}
-      <Button size="sm" onClick={() => setDef({ ...def, jobs: [...def.jobs, emptyJob(def.jobs.length + 1)] })}>
+      <Button
+        size="sm"
+        onClick={() => setDef({ ...def, jobs: [...def.jobs, emptyJob(def.jobs.length + 1)] })}
+      >
         Add job
       </Button>
       {problem && (

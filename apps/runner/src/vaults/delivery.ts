@@ -51,7 +51,9 @@ export async function saveDeliveryDir(
   for (const f of files) {
     if (!isSafeVaultPath(`${rel}/${f.path}`)) throw new VaultWriteError(`unsafe path: ${f.path}`);
     if (isCiPath(f.path))
-      throw new VaultWriteError(`${f.path}: CI checks are edited on the Environments page, not with the recipe`);
+      throw new VaultWriteError(
+        `${f.path}: CI checks are edited on the Environments page, not with the recipe`,
+      );
   }
   refuseSymlinks(dir, rel);
   const target = join(dir, ...rel.split('/'));
@@ -91,7 +93,8 @@ export async function saveCiFile(
   content: string | null,
   opts: { commit: boolean; message: string },
 ): Promise<DeliverySaveResult> {
-  if (!CI_FILE_PATH.test(path)) throw new VaultWriteError(`refusing the path ${path}: CI checks live in ci/<name>.yml`);
+  if (!CI_FILE_PATH.test(path))
+    throw new VaultWriteError(`refusing the path ${path}: CI checks live in ci/<name>.yml`);
   const rel = `${folder}/${DELIVERY_DIR}/${path}`;
   if (!isSafeVaultPath(rel)) throw new VaultWriteError(`unsafe vault path: ${rel}`);
   refuseSymlinks(dir, rel);

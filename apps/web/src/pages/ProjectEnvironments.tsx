@@ -13,12 +13,12 @@ import {
 } from '../api/queries/environments.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
+import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AddServerDialog } from '../components/environments/AddPlaceDialogs.tsx';
 import { blockingQuestions } from '../components/environments/AnswerFields.tsx';
 import { EnvironmentCard } from '../components/environments/EnvironmentCard.tsx';
 import { EnvironmentDialog } from '../components/environments/EnvironmentDialog.tsx';
-import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { HistorySection } from '../components/environments/HistorySection.tsx';
 import { ImprovedSteps } from '../components/environments/ImprovedSteps.tsx';
 import {

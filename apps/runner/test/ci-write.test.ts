@@ -97,13 +97,18 @@ describe('ci.write and ci.inspect', () => {
       const r = await svc.ciWrite(payload('git', { path }));
       expect(r.ok, path).toBe(false);
     }
-    const withSecret = serializeCiDefinition(definition('API_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 pnpm test'));
-    const s = await svc.ciWrite(payload('git', { content: withSecret, expectedSha256: ciFileHash(withSecret) }));
+    const withSecret = serializeCiDefinition(
+      definition('API_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 pnpm test'),
+    );
+    const s = await svc.ciWrite(
+      payload('git', { content: withSecret, expectedSha256: ciFileHash(withSecret) }),
+    );
     expect(s).toEqual({
       ok: false,
       error: 'ci/acme__web.yml contains a GitHub token: CI checks name their secrets and never hold them',
     });
-    const invalid = 'version: 1\nrepo: acme/web\njobs:\n  - name: test\n    steps:\n      - name: x\n        run: ""\n';
+    const invalid =
+      'version: 1\nrepo: acme/web\njobs:\n  - name: test\n    steps:\n      - name: x\n        run: ""\n';
     const i = await svc.ciWrite(payload('git', { content: invalid, expectedSha256: ciFileHash(invalid) }));
     expect(i.ok).toBe(false);
     expect(!i.ok && i.error).toContain('the command is empty');

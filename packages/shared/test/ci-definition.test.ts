@@ -171,7 +171,9 @@ describe('ciFilePath', () => {
 
 describe('withoutCiFiles', () => {
   const sha = (c: string) => c.repeat(64);
-  const inspect = (files: Array<{ path: string; mode: '755' | '644'; sha256: string }>): RecipeInspectResult => ({
+  const inspect = (
+    files: Array<{ path: string; mode: '755' | '644'; sha256: string }>,
+  ): RecipeInspectResult => ({
     ok: true,
     present: true,
     vaultCommit: 'abc1234',
