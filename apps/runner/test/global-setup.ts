@@ -2,15 +2,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ensureHomeTestRoot,
   killAndRemoveSync,
   killProcsUnder,
   ROOT_PREFIX,
+  RUN_PID_ENV,
+  removeHomeTempsOwnedBy,
   removeTree,
+  sweepStaleHomeTemps,
   sweepStaleRoots,
   useTmp,
 } from './tmp-root.ts';
 
-const VARS = ['TMPDIR', 'TMP', 'TEMP', 'AOM_AGENT_TMP_ROOT'] as const;
+const VARS = ['TMPDIR', 'TMP', 'TEMP', 'AOM_AGENT_TMP_ROOT', RUN_PID_ENV] as const;
 
 /*
  * Runs in vitest's main process before any test worker is forked: the workers inherit TMPDIR/AOM_AGENT_TMP_ROOT pointing
@@ -22,13 +26,25 @@ export default function setup(): () => Promise<void> {
   sweepStaleRoots(base);
   const root = mkdtempSync(join(base, ROOT_PREFIX));
   useTmp(root);
+  // folders in the home (~/.aom-test) of runs that were killed; then this run's own parent and owner pid
+  sweepStaleHomeTemps();
+  try {
+    ensureHomeTestRoot();
+  } catch (e) {
+    console.warn(`~/.aom-test is not usable: ${(e as Error).message}`);
+  }
+  process.env[RUN_PID_ENV] = String(process.pid);
   // vitest exits on SIGINT/SIGTERM with process.exit() and skips the teardown below; its test workers are still running
-  const onExit = () => killAndRemoveSync(root);
+  const onExit = () => {
+    killAndRemoveSync(root);
+    removeHomeTempsOwnedBy(process.pid);
+  };
   process.once('exit', onExit);
   return async () => {
     process.off('exit', onExit);
     await killProcsUnder(root);
     removeTree(root);
+    removeHomeTempsOwnedBy(process.pid);
     // vitest's main process keeps going after the teardown (watch mode, reporters)
     for (const k of VARS) {
       if (saved[k] === undefined) delete process.env[k];

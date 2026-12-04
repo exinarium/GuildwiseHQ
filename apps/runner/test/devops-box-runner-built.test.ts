@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -31,7 +31,7 @@ import {
 } from '../src/box/launch.ts';
 import { startEgressProxy } from '../src/sandbox/egress-proxy.ts';
 import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
-import { binHome } from './bin-home.ts';
+import { binHome, homeTemp } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { policyCtx } from './policy-fixtures.ts';
 
@@ -426,8 +426,7 @@ describe.skipIf(!bwrapOk || !CLAUDE)(
       servers.push(up);
       await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
       const upstream = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
-      const home = join(userInfo().homedir, '.aom-real-box-runner-test');
-      mkdirSync(home, { recursive: true });
+      const home = homeTemp('rbr-');
       const root = realpathSync(mkdtempSync(join(home, 'r-')));
       const agent = join(root, 'agents', 'a1');
       const requestDir = join(agent, 'devops', 'req-1');

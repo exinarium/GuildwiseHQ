@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   buildShiftSettings,
   isReadOnlyWorktreeRole,
@@ -11,6 +10,7 @@ import {
   shadowedWrites,
   splitOwnRepository,
 } from '../src/adapters/claude-policy.ts';
+import { homeTemp } from './bin-home.ts';
 import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 
 /**
@@ -18,8 +18,12 @@ import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
  * is also a read-only folder (organization folder scan). Claude Code binds denyWrite after allowWrite, so that clone must
  * not reach denyWrite, --add-dir or the Edit denies; other cards' admin dirs, hooks and config stay read-only.
  */
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-own-repo-')));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+let rootDir = '';
+/** The fixture root, made on first use (inside a hook or test), never at collection. */
+const R = (): string => {
+  rootDir ||= realpathSync(homeTemp('or-'));
+  return rootDir;
+};
 const env = {
   ...process.env,
   GIT_AUTHOR_NAME: 't',
@@ -35,14 +39,14 @@ const sh = (cwd: string, args: string[]) => {
 };
 
 function fixture() {
-  const repo = join(root, 'repo');
+  const repo = join(R(), 'repo');
   mkdirSync(repo, { recursive: true });
   sh(repo, ['init', '-b', 'main']);
   writeFileSync(join(repo, 'a.txt'), 'a\n');
   sh(repo, ['add', '-A']);
   sh(repo, ['commit', '-m', 'one']);
-  const x = join(root, 'X');
-  const y = join(root, 'Y');
+  const x = join(R(), 'X');
+  const y = join(R(), 'Y');
   sh(repo, ['worktree', 'add', '-b', 'fx', x]);
   sh(repo, ['worktree', 'add', '-b', 'fy', y]);
   return { repo, x, y, common: join(repo, '.git') };
@@ -56,7 +60,7 @@ const perms = (key: string) => {
 
 describe('own repository split off the read-only folders', () => {
   it('splits a folder that holds the cwd or the git dir, keeps the others', () => {
-    const other = join(root, 'elsewhere');
+    const other = join(R(), 'elsewhere');
     mkdirSync(other, { recursive: true });
     const r = splitOwnRepository([f.repo, other], f.x, [f.common]);
     expect(r.ownRepoDirs).toEqual([f.repo]);

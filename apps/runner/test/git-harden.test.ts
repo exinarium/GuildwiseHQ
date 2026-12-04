@@ -2,22 +2,21 @@ import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { execa } from 'execa';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildShiftSettings, ruleAbs } from '../src/adapters/claude-policy.ts';
 import { git } from '../src/git/git.ts';
 import { GIT_HARDEN_ARGS, gitPointerProblem, protectedGitPaths } from '../src/git/harden.ts';
 import { type HarnessSandboxInput, proxyEnv, wrapInHarnessSandbox } from '../src/sandbox/harness-sandbox.ts';
+import { homeTemp } from './bin-home.ts';
 import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 
 /**
@@ -26,8 +25,12 @@ import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
  * sandboxes make the pointers and the configuration read-only, the runner's git refuses a redirected worktree, and every git the
  * runner starts overrides fsmonitor and hooks on the command line.
  */
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-git-harden-')));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+let rootDir = '';
+/** The fixture root, made on first use (inside a hook or test), never at collection. */
+const R = (): string => {
+  rootDir ||= realpathSync(homeTemp('gh-'));
+  return rootDir;
+};
 const env = {
   ...process.env,
   GIT_AUTHOR_NAME: 't',
@@ -45,7 +48,7 @@ const sh = (cwd: string, args: string[]) => {
 
 /** A repository with one commit and a linked worktree `wt`. */
 function fixture(name: string) {
-  const dir = join(root, name);
+  const dir = join(R(), name);
   const repo = join(dir, 'repo');
   const wt = join(dir, 'wt');
   mkdirSync(repo, { recursive: true });

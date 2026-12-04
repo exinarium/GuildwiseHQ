@@ -1,11 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { sealLarge } from '@aom/shared';
 import { execa } from 'execa';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { probeHarnessSandbox, resetHarnessProbe } from '../src/adapters/harness-session.ts';
 import { OpencodeAdapter } from '../src/adapters/opencode.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
@@ -14,6 +12,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { homeTemp } from './bin-home.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 /**
@@ -23,10 +22,9 @@ import { sealOrg, sealWs } from './seal-helpers.ts';
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
 const BIN = process.env.AOM_OPENCODE_REAL_BIN;
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-opencode-real-')));
+let root = '';
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
   for (const s of servers) s.close();
 });
 
@@ -229,6 +227,9 @@ const bodies = (seen: Seen[]): string =>
     .join('\n');
 
 describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencode binary', () => {
+  beforeAll(() => {
+    root = realpathSync(homeTemp('oc-r-'));
+  });
   it('runs a builder through an OpenAI-compatible endpoint: the key is added by the proxy and never seen by the agent', async () => {
     resetHarnessProbe();
     const api = await fakeApi([{ text: 'unused' }]);

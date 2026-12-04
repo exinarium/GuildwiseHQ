@@ -1,5 +1,17 @@
-import { lstatSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
 
 /*
  * One temp root per test run (test/global-setup.ts) and one dir per test file inside it (test/setup-git.ts): every
@@ -171,4 +183,118 @@ export function sweepStaleRoots(base: string): void {
     killProcsUnderSync(dir);
     removeTree(dir);
   }
+}
+
+/*
+ * Home temp folders: a few suites need a folder outside every temp root (the bare-binary rule refuses a binary under
+ * `/tmp`, the system tmp, the agent tmp root and the runner data root). They all live under one parent, `~/.aom-test`
+ * (mode 0700), each with an owner pid file, so the next run can remove what a killed run left behind.
+ */
+
+export const HOME_TEST_DIR = '.aom-test';
+export const OWNER_FILE = '.owner-pid';
+/** Set by globalSetup to the pid of vitest's main process: the owner of this run's home folders. */
+export const RUN_PID_ENV = 'AOM_TEST_RUN_PID';
+const HOME_STALE_MS = 6 * 3600_000;
+
+/** `~/.aom-test` from the passwd entry (tests change HOME). */
+export const homeTestRoot = (): string => join(userInfo().homedir, HOME_TEST_DIR);
+
+/** Creates `root` (0700) or checks the existing one: a real directory (not a link), ours; the mode is forced to 0700. */
+export function ensureHomeTestRoot(root: string = homeTestRoot()): string {
+  try {
+    mkdirSync(root, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+  }
+  const st = lstatSync(root);
+  if (!st.isDirectory()) throw new Error(`${root} is not a plain directory`);
+  const me = uid();
+  if (me !== undefined && st.uid !== me) throw new Error(`${root} belongs to another user`);
+  if ((st.mode & 0o777) !== 0o700) chmodSync(root, 0o700);
+  return root;
+}
+
+export const runOwnerPid = (): number => Number(process.env[RUN_PID_ENV]) || process.pid;
+
+/** A fresh 0700 folder `<root>/<prefix>XXXXXX` with the owner pid file in it. */
+export function makeHomeTemp(prefix: string, root: string = homeTestRoot()): string {
+  const d = mkdtempSync(join(ensureHomeTestRoot(root), prefix));
+  chmodSync(d, 0o700);
+  writeFileSync(join(d, OWNER_FILE), `${runOwnerPid()}\n`, { mode: 0o600 });
+  return d;
+}
+
+/** Is `pid` a live process? EPERM (another user's process) counts as alive; a zombie does not. */
+export function ownerAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+  try {
+    return !/\)\s+Z\s/.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return true;
+  }
+}
+
+interface HomeChild {
+  dir: string;
+  mtimeMs: number;
+  owner: number | null;
+}
+
+/** The direct children of `root` we may delete: real directories (never a link or a file), ours, directly under `root`. */
+function homeChildren(root: string): HomeChild[] {
+  let realRoot: string;
+  let names: string[];
+  const me = uid();
+  try {
+    const rst = lstatSync(root);
+    if (!rst.isDirectory() || (me !== undefined && rst.uid !== me)) return [];
+    realRoot = realpathSync(root);
+    names = readdirSync(root);
+  } catch {
+    return [];
+  }
+  const found: HomeChild[] = [];
+  for (const name of names) {
+    const dir = join(root, name);
+    try {
+      const st = lstatSync(dir);
+      if (!st.isDirectory() || (me !== undefined && st.uid !== me)) continue;
+      if (dirname(realpathSync(dir)) !== realRoot) continue;
+      let owner: number | null = null;
+      try {
+        const file = join(dir, OWNER_FILE);
+        const fst = lstatSync(file);
+        if (fst.isFile()) {
+          const text = readFileSync(file, 'utf8');
+          if (/^\d+\s*$/.test(text)) owner = Number(text.trim());
+        }
+      } catch {
+        /* no owner file */
+      }
+      found.push({ dir, mtimeMs: st.mtimeMs, owner });
+    } catch {
+      /* gone meanwhile */
+    }
+  }
+  return found;
+}
+
+/** globalSetup: removes the children of `root` older than 6 h whose owner is missing, unreadable or dead. Never throws. */
+export function sweepStaleHomeTemps(root: string = homeTestRoot(), now: number = Date.now()): void {
+  for (const c of homeChildren(root)) {
+    if (now - c.mtimeMs < HOME_STALE_MS) continue;
+    if (c.owner !== null && ownerAlive(c.owner)) continue;
+    removeTree(c.dir);
+  }
+}
+
+/** Teardown and exit handler: removes the children of `root` whose owner pid is `pid` (this run's). Never throws. */
+export function removeHomeTempsOwnedBy(pid: number, root: string = homeTestRoot()): void {
+  for (const c of homeChildren(root)) if (c.owner === pid) removeTree(c.dir);
 }
