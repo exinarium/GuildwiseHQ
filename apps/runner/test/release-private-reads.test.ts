@@ -8,7 +8,7 @@ import { MemoryTokenStore } from '../src/forge/index.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
 import type { PrCreator, PrInput } from '../src/git/gh.ts';
 import { setGitAfterHook } from '../src/git/git.ts';
-import { fetchOrigin, gitIn, withMergeRepo } from '../src/git/merge-repo.ts';
+import { fetchOrigin, gitIn, setMergeRepoRoot, withMergeRepo } from '../src/git/merge-repo.ts';
 import { runReleaseDocsPrep } from '../src/git/release-docs-prep.ts';
 import { lastReleaseTagAt, releaseTagsAt } from '../src/git/release-facts.ts';
 import { openReleasePr } from '../src/git/release-pr.ts';
@@ -181,7 +181,14 @@ describe('docs-prep analyse reads the private merge repository, never the shared
       // right after the private repository fetched main, its origin goes away: the tag fetch that follows fails
       if (done || cwd === s.repo.clone || !args.includes('fetch') || !args.includes('main')) return;
       done = true;
-      execFileSync('git', ['--git-dir', cwd, 'remote', 'set-url', 'origin', join(s.repo.root, 'missing.git')]);
+      execFileSync('git', [
+        '--git-dir',
+        cwd,
+        'remote',
+        'set-url',
+        'origin',
+        join(s.repo.root, 'missing.git'),
+      ]);
     });
     const r = await analyse(s);
     expect(done).toBe(true);
@@ -285,6 +292,20 @@ describe('release PR: the ahead-count runs in the private merge repository', () 
     expect(pr.calls).toHaveLength(0);
   });
 
+  it('fails closed, without throwing, when the private repository cannot be opened', async () => {
+    const d = withDevelop();
+    const pr = new FakePr();
+    setMergeRepoRoot(null);
+    try {
+      const r = await openReleasePr({ payload: prPayload(d.repo), repoPath: d.repo.clone, pr });
+      expect(r).toMatchObject({ ok: false, base: 'main' });
+      expect(r.error).toContain('merge repository is not configured');
+    } finally {
+      setMergeRepoRoot(tmp('aom-merge-'));
+    }
+    expect(pr.calls).toHaveLength(0);
+  });
+
   it('fails closed when the main branch exists only in the clone', async () => {
     const d = withDevelop();
     sh(d.repo.clone, 'git', ['branch', 'release', d.main]);
@@ -346,7 +367,13 @@ function publishSetup() {
   const M = sh(dir, 'git', ['rev-parse', 'HEAD']);
   // the clone sees the merge (a user's fetch): a forged tag can point at it
   sh(repo.clone, 'git', ['fetch', 'origin', 'main']);
-  return { repo, R, M, oldMain: sh(repo.clone, 'git', ['rev-parse', `${M}^1`]), integrationDir: tmp('aom-int-') };
+  return {
+    repo,
+    R,
+    M,
+    oldMain: sh(repo.clone, 'git', ['rev-parse', `${M}^1`]),
+    integrationDir: tmp('aom-int-'),
+  };
 }
 
 const publish = (s: ReturnType<typeof publishSetup>) =>
@@ -373,7 +400,12 @@ const publish = (s: ReturnType<typeof publishSetup>) =>
   });
 
 const originTagger = (s: ReturnType<typeof publishSetup>) =>
-  sh(s.repo.origin, 'git', ['tag', '-l', '--format=%(taggername) %(taggeremail)|%(contents:subject)', 'v1.4.0']);
+  sh(s.repo.origin, 'git', [
+    'tag',
+    '-l',
+    '--format=%(taggername) %(taggeremail)|%(contents:subject)',
+    'v1.4.0',
+  ]);
 
 describe('publish: the local tag for decideTag comes from the private merge repository', () => {
   it('a forged annotated clone tag at the target never reaches origin; decideTag sees no local tag', async () => {

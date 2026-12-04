@@ -255,9 +255,7 @@ async function analyse(
   }
   const range = `${base.sha}..${tip}`;
 
-  const count = Number(
-    (await gitIn(mr, ['rev-list', '--no-merges', '--count', range])).stdout.trim() || '0',
-  );
+  const count = Number((await gitIn(mr, ['rev-list', '--no-merges', '--count', range])).stdout.trim() || '0');
   const log = await gitIn(mr, ['log', '--no-merges', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', range]);
   const commitRows = split(log.stdout);
   const merges = split(

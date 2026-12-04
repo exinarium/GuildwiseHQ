@@ -73,16 +73,9 @@ export async function releasePointOf(at: ReadTarget, tag: string, head: string):
   const c = await revParseAt(at, `refs/tags/${tag}`);
   if (!c) return null;
   if (await isAncestorAt(at, c, head)) return c;
-  for (const parent of await laterParents(at, c))
-    if (await isAncestorAt(at, parent, head)) return parent;
+  for (const parent of await laterParents(at, c)) if (await isAncestorAt(at, parent, head)) return parent;
   const rel = (
-    await gitAt(at, [
-      'log',
-      '-1',
-      '--format=%H',
-      `--grep=^chore(release): ${escapeRe(tag.slice(1))}$`,
-      head,
-    ])
+    await gitAt(at, ['log', '-1', '--format=%H', `--grep=^chore(release): ${escapeRe(tag.slice(1))}$`, head])
   ).stdout.trim();
   if (rel) return rel;
   const mb = await gitAt(at, ['merge-base', c, head]);

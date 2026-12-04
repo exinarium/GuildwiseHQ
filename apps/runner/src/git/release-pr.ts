@@ -86,52 +86,64 @@ export async function openReleasePr(input: ReleasePrInput): Promise<RepoOpenPrRe
   const stop = (error: string): Decided => ({ result: { ok: false, base, error } });
   // D1: the ahead-count runs in the runner's private repository, on origin's tips (ls-remote) fetched into it; the
   // shared clone's refs and objects are never read for it (only its local head, gated by Rule A, below)
-  const decided = await withMergeRepo(repoPath, async (mr): Promise<Decided> => {
-    // gate-fixes-2 Rule B: origin's tip of the head branch from ls-remote, never `refs/remotes/origin/<head>`
-    let remoteHead: string | null;
-    try {
-      remoteHead = await originTipStrictIn(mr, head, a);
-    } catch (err) {
-      return stop(`origin could not be asked about '${head}': ${errMsg(err).slice(0, 300)}`);
-    }
-    // the head is fetched only when origin has it (a missing one would fail the whole fetch)
-    const fetched = await fetchOrigin(mr, remoteHead ? [base, head] : [base], a);
-    const b = await originTipInOrWhy(mr, base, a, fetched);
-    if ('missing' in b) return stop(`the main branch '${base}' does not exist in this repository`);
-    if ('error' in b) return stop(b.error);
-    if (remoteHead && !(await hasCommitIn(mr, remoteHead)))
-      return stop(`origin's '${head}' could not be fetched into the runner's merge repository`);
-    const localHead = remoteHead ? null : await revParse(repoPath, `refs/heads/${head}`);
-    if (!remoteHead && !localHead)
-      return stop(
-        `the working branch '${head}' does not exist yet. It is created from '${base}' when the first card starts.`,
-      );
-    if (!remoteHead && localHead) {
-      // Rule A: only a tip the runner made or recorded (or the user's own idle commit) goes out, by sha
-      const decision = await ruleA(repoPath, head, localHead, null);
-      if (!decision.push)
+  const decide = (): Promise<Decided> =>
+    withMergeRepo(repoPath, async (mr): Promise<Decided> => {
+      // gate-fixes-2 Rule B: origin's tip of the head branch from ls-remote, never `refs/remotes/origin/<head>`
+      let remoteHead: string | null;
+      try {
+        remoteHead = await originTipStrictIn(mr, head, a);
+      } catch (err) {
+        return stop(`origin could not be asked about '${head}': ${errMsg(err).slice(0, 300)}`);
+      }
+      // the head is fetched only when origin has it (a missing one would fail the whole fetch)
+      const fetched = await fetchOrigin(mr, remoteHead ? [base, head] : [base], a);
+      const b = await originTipInOrWhy(mr, base, a, fetched);
+      if ('missing' in b) return stop(`the main branch '${base}' does not exist in this repository`);
+      if ('error' in b) return stop(b.error);
+      if (remoteHead && !(await hasCommitIn(mr, remoteHead)))
+        return stop(`origin's '${head}' could not be fetched into the runner's merge repository`);
+      const localHead = remoteHead ? null : await revParse(repoPath, `refs/heads/${head}`);
+      if (!remoteHead && !localHead)
         return stop(
-          `NOT PUSHED: ${'notPushed' in decision ? decision.notPushed : head}. If that commit is yours, push it yourself`,
+          `the working branch '${head}' does not exist yet. It is created from '${base}' when the first card starts.`,
         );
-      // the head goes out from the runner's private repository: it comes in by upload-pack (re-hashed) first
-      const got = await ingest(mr, localHead, { what: head });
-      const push = got.ok
-        ? await pushFrom(mr, localHead, `refs/heads/${head}`, { auth: async () => a })
-        : {
-            stdout: '',
-            stderr: `${head} could not be read into the runner's private repository: ${got.reason}`,
-            exitCode: 1,
-          };
-      if (push.exitCode !== 0)
-        return stop(`could not push '${head}' to origin: ${(push.stderr || push.stdout).trim().slice(0, 300)}`);
-    }
-    // a commit in the private repository: fetched from origin, or ingested by sha above
-    const headSha = (remoteHead ?? localHead) as string;
-    const r = await gitIn(mr, ['rev-list', '--count', `${b.sha}..${headSha}`]);
-    if (r.exitCode !== 0)
-      return stop(`could not compare '${head}' with '${base}': ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
-    return { ahead: r.stdout.trim() };
-  });
+      if (!remoteHead && localHead) {
+        // Rule A: only a tip the runner made or recorded (or the user's own idle commit) goes out, by sha
+        const decision = await ruleA(repoPath, head, localHead, null);
+        if (!decision.push)
+          return stop(
+            `NOT PUSHED: ${'notPushed' in decision ? decision.notPushed : head}. If that commit is yours, push it yourself`,
+          );
+        // the head goes out from the runner's private repository: it comes in by upload-pack (re-hashed) first
+        const got = await ingest(mr, localHead, { what: head });
+        const push = got.ok
+          ? await pushFrom(mr, localHead, `refs/heads/${head}`, { auth: async () => a })
+          : {
+              stdout: '',
+              stderr: `${head} could not be read into the runner's private repository: ${got.reason}`,
+              exitCode: 1,
+            };
+        if (push.exitCode !== 0)
+          return stop(
+            `could not push '${head}' to origin: ${(push.stderr || push.stdout).trim().slice(0, 300)}`,
+          );
+      }
+      // a commit in the private repository: fetched from origin, or ingested by sha above
+      const headSha = (remoteHead ?? localHead) as string;
+      const r = await gitIn(mr, ['rev-list', '--count', `${b.sha}..${headSha}`]);
+      if (r.exitCode !== 0)
+        return stop(
+          `could not compare '${head}' with '${base}': ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+        );
+      return { ahead: r.stdout.trim() };
+    });
+  let decided: Decided;
+  try {
+    decided = await decide();
+  } catch (err) {
+    // the private repository could not be opened (MergeRepoError): fail closed, never read the shared clone instead
+    return { ok: false, base, error: errMsg(err).slice(0, 300) };
+  }
   if ('result' in decided) return decided.result;
   const { ahead } = decided;
   if (ahead === '0')
