@@ -20,7 +20,7 @@ export const CHECK_OUTPUT_CAP = 2 * 1024 * 1024;
 const REFUSAL_MAX = 8000;
 const KILL_GRACE_MS = 2000;
 // (a bare ENOENT in a tool's output is a missing file, not a missing tool: only `spawn <cmd> ENOENT` counts)
-const MISSING_TOOL =
+export const MISSING_TOOL =
   /command not found|: not found|ERR_PNPM_NO_SCRIPT|Missing script:|is not recognized as an internal or external command|spawn \S+ ENOENT/i;
 
 export interface CheckLaunch {

@@ -15,6 +15,8 @@ export const PASSKEY_KINDS: readonly string[] = Object.freeze([
   'recipe.write',
   // quiet-approvals D9: internet for one exact test-services recipe; held only when the local ceiling allows container egress
   'test.recipe_egress',
+  // CI runs: one granted secret for one job of exactly one CI checks version (sha256)
+  'ci.secret_release',
 ]);
 
 export const passkeyMayApprove = (kind: string): boolean => PASSKEY_KINDS.includes(kind);

@@ -1,6 +1,7 @@
 import type { Recipe, Trigger } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
+import { sweepStaleCiRuns } from './ci-runs.ts';
 import { MERGE_DEBOUNCE_MS } from './debounce.ts';
 import { type EnvRepo, envRepo, requestDeployRun, sweepExpiredDeploys } from './runs.ts';
 import { requestSubmodulePin } from './submodule-pin.ts';
@@ -124,4 +125,5 @@ export async function deliveryPass(ctx: Ctx): Promise<void> {
     }
   }
   await sweepExpiredDeploys(ctx);
+  await sweepStaleCiRuns(ctx).catch((err) => ctx.log.warn({ err }, 'CI run sweep failed'));
 }

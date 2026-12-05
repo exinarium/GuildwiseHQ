@@ -289,6 +289,8 @@ export const PASSKEY_APPROVABLE_KINDS = [
   // quiet-approvals D9: internet for one exact test-services recipe (sha256 + image digests), only inside the local ceiling
   'test.recipe_egress',
   'env.ensure',
+  // CI runs: release one granted secret to one job of one exact CI checks version (sha256)
+  'ci.secret_release',
   'group',
 ] as const;
 /** How long a passkey challenge published by the runner stays valid. */

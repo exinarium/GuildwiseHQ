@@ -346,6 +346,7 @@ export const PROJECTION_TABLES = [
   'delivery_recipes',
   'ci_definitions',
   'ci_secret_grants',
+  'ci_runs',
   'gate_presets',
   'gate_bindings',
   'deploy_runs',
