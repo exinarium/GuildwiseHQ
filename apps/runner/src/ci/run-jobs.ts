@@ -95,7 +95,8 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /**
  * Runs a repository's CI jobs in declaration order. Each step is `bash -eo pipefail -c <run>` in the sandbox; the first
- * step that does not pass stops its job, and the next job still runs. Every byte of the log goes through `redactSecrets`.
+ * step that does not pass stops its job, and the next job still runs. A step gets the job's variables, then its own, and
+ * runs in its own folder when it has one, else the job's. Every byte of the log goes through `redactSecrets`.
  */
 export async function runCiJobs(i: CiJobsInput): Promise<CiJobResult[]> {
   const now = i.now ?? Date.now;
@@ -209,7 +210,9 @@ async function runJob(
         return finish();
       }
     }
-    const extraEnv = { ...i.env(job), ...(services?.env ?? {}), ...secrets.env };
+    // job variables, then step variables (the step wins); the test Postgres URL and granted secrets always win
+    const jobEnv = { ...i.env(job), ...(job.env ?? {}) };
+    const fixedEnv = { ...(services?.env ?? {}), ...secrets.env };
     const timeoutMs = (job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000;
     const deadline = now() + timeoutMs;
     const key = `ci-${i.runId.slice(0, 8)}-${ix}`;
@@ -234,6 +237,15 @@ async function runJob(
         fail('timed_out', `step ${s + 1} "${step.name}" did not start: the job's time limit was used up`);
         break;
       }
+      // a step folder is relative to the repository and replaces the job folder
+      const stepCwd = step.workdir ? resolve(i.checkout, step.workdir) : cwd;
+      if (step.workdir && (!isSafeRelativeDir(step.workdir) || !existsSync(stepCwd))) {
+        res.durationMs = 0;
+        fail('error', `could not run here: the working folder ${step.workdir} is not in the repository`);
+        log(`## could not run here: the working folder ${step.workdir} is not in the repository\n`);
+        break;
+      }
+      const extraEnv = { ...jobEnv, ...(step.env ?? {}), ...fixedEnv };
       let l: CheckLaunch;
       try {
         l = await i.launch(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], key, {
@@ -249,7 +261,7 @@ async function runJob(
       if (l.tmp) tmps.add(l.tmp);
       let c: Awaited<ReturnType<typeof capture>>;
       try {
-        c = await capture(l, cwd, Math.max(1, deadline - now()), i.signal, spawnImpl);
+        c = await capture(l, stepCwd, Math.max(1, deadline - now()), i.signal, spawnImpl);
       } finally {
         l.forwards?.close();
       }
