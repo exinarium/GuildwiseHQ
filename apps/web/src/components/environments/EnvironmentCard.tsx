@@ -34,6 +34,8 @@ import {
   withEnv,
 } from './answers.ts';
 import { ChooseComputerDialog } from './ChooseComputerDialog.tsx';
+import { runCiNowText, useRunCiNow } from '../../api/queries/ci-manual.ts';
+import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { CiHoldBanner } from './CiHoldBanner.tsx';
 import { EnvironmentDialog } from './EnvironmentDialog.tsx';
 import {
@@ -108,6 +110,7 @@ export function EnvironmentCard({
   const deploy = useDeploy(projectId);
   const check = useCheckTarget(projectId);
   const probe = useProbe(projectId);
+  const runCi = useRunCiNow(projectId);
   const [releasing, setReleasing] = useState(!!openRelease);
   // the address may arrive after the card mounted (a warm cache renders the cards first)
   const openCommit = openRelease ? openRelease.commit : null;
@@ -209,7 +212,17 @@ export function EnvironmentCard({
           )}
         </div>
 
-        <CiHoldBanner env={env.name} ci={status?.ci ?? null} />
+        <CiHoldBanner
+          env={env.name}
+          ci={status?.ci ?? null}
+          projectId={projectId}
+          ciManual={status?.ciManual ?? null}
+        />
+        {!status?.ci && lastManualCheckText(status?.ciManual) && (
+          <p className="text-sm text-muted" data-testid={`ci-manual-last-${env.name}`}>
+            {lastManualCheckText(status?.ciManual)}
+          </p>
+        )}
 
         <dl className="grid gap-x-4 gap-y-1 text-sm grid-cols-[5.5rem_1fr]">
           <dt className="text-subtle">Place</dt>
@@ -466,6 +479,15 @@ export function EnvironmentCard({
               <MenuItem onSelect={onChangePlace}>
                 {place?.kind === 'computer' ? 'Change computer' : 'Change server'}
               </MenuItem>
+              {status?.ciManual?.canRunCi &&
+                status.ci?.state !== 'failing' &&
+                !(status.ciManual.manualCheck && !status.ciManual.manualCheck.settled) && (
+                  <MenuItem
+                    onSelect={() => runCi.mutate(env.name, { onSuccess: (r) => toast.success(runCiNowText(r)) })}
+                  >
+                    Run CI now
+                  </MenuItem>
+                )}
               {info.role === 'live' && info.strip.approved && (
                 <MenuItem onSelect={() => setRollingBack(true)}>
                   <History aria-hidden="true" className="mr-1 inline size-4" />
@@ -509,7 +531,9 @@ export function EnvironmentCard({
             Try {missingElsewhere.map(labelOf).join(' and ')} first: one approval covers all environments.
           </p>
         )}
-        <ErrorBox error={dry.error ?? approve.error ?? deploy.error ?? check.error ?? probe.error} />
+        <ErrorBox
+          error={dry.error ?? approve.error ?? deploy.error ?? check.error ?? probe.error ?? runCi.error}
+        />
       </section>
 
       {approving && (

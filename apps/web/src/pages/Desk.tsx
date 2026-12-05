@@ -38,6 +38,7 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
+import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
 import { CI_BLOCKED_SUBKIND, CiBlockedBlock } from '../components/desk/CiBlockedBlock.tsx';
 import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
@@ -603,6 +604,9 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       )}
       {item.subkind === CI_BLOCKED_SUBKIND && item.data && (
         <CiBlockedBlock data={item.data as Record<string, unknown>} />
+      )}
+      {item.subkind === CI_BLOCKED_SUBKIND && item.data && item.status === 'open' && item.canAnswer && (
+        <CiBlockedActions data={item.data as Record<string, unknown>} />
       )}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
