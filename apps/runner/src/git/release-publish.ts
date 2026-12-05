@@ -52,7 +52,7 @@ import {
   signingArgs,
   withMergeRepo,
 } from './merge-repo.ts';
-import { recordTip } from './pushable-tips.ts';
+import { latestTip, recordTip } from './pushable-tips.ts';
 import { resolveReleaseBase } from './release-pr.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { signOffDecision } from './sign-off.ts';
@@ -178,9 +178,12 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
       carry,
     );
   const remoteSha = peeledTag(remoteTag.stdout, p.tag);
-  // D1: the local tag is the one in the runner's private repository (made by an earlier attempt of this runner, or
-  // fetched from origin), never the shared clone's, whose tags sessions can write
-  const localSha = await revParseIn(mr, `refs/tags/${p.tag}`);
+  // D1: the local tag is the one this runner made in its private repository and recorded before pushing it (an attempt
+  // whose push failed: Retry pushes it). An unrecorded tag there (an attempt that stopped before that, or a tag fetched
+  // from origin and gone since) is stale and made again. The shared clone's tags, which sessions can write, are never read.
+  const mine = (await gitIn(mr, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
+  const recorded = mine ? (await latestTip(repoPath, `refs/tags/${p.tag}`))?.sha : undefined;
+  const localSha = mine && recorded === mine ? await revParseIn(mr, `refs/tags/${p.tag}`) : null;
   const decision = decideTag({ tag: p.tag, target, remote: remoteSha, local: localSha });
   if (decision.action === 'refuse') return failed('tag', decision.message, carry);
 
@@ -220,7 +223,7 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     const sig = await signingArgs(repoPath);
     const tagSign =
       (await git(repoPath, ['config', '--local', '--get', 'tag.gpgsign'])).stdout.trim() === 'true';
-    // neither origin nor the private repository has the tag (decideTag); deleting a ref that is not there is harmless
+    // neither origin nor this runner has the tag (decideTag): a stale copy in the private repository goes first
     await gitIn(mr, ['update-ref', '-d', `refs/tags/${p.tag}`]);
     const made = await gitIn(
       mr,
@@ -244,8 +247,8 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     const back = await bringBack(mr, tagSha);
     if (back.exitCode === 0) await casCreateRef(repoPath, `refs/tags/${p.tag}`, tagSha, 'release tag');
   } else if (decision.action === 'push') {
-    // a tag the private repository already has (made by an earlier attempt): pushed by that sha
-    tagSha = (await gitIn(mr, ['rev-parse', '-q', '--verify', `refs/tags/${p.tag}`])).stdout.trim();
+    // the tag this runner made and recorded in an earlier attempt: pushed by that sha
+    tagSha = mine;
   }
   if (decision.action === 'create' || decision.action === 'push') {
     // gate-fixes-2 B4: the tag object is read once and must point at the target; it is sent by that sha and recorded

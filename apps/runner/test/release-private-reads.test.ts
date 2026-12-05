@@ -9,6 +9,7 @@ import type { ForgeEnv } from '../src/forge/types.ts';
 import type { PrCreator, PrInput } from '../src/git/gh.ts';
 import { setGitAfterHook } from '../src/git/git.ts';
 import { fetchOrigin, gitIn, setMergeRepoRoot, withMergeRepo } from '../src/git/merge-repo.ts';
+import { recordTip } from '../src/git/pushable-tips.ts';
 import { runReleaseDocsPrep } from '../src/git/release-docs-prep.ts';
 import { lastReleaseTagAt, releaseTagsAt } from '../src/git/release-facts.ts';
 import { openReleasePr } from '../src/git/release-pr.ts';
@@ -452,12 +453,37 @@ describe('publish: the local tag for decideTag comes from the private merge repo
     expect(sh(s.repo.clone, 'git', ['cat-file', '-t', 'refs/tags/v1.4.0'])).toBe('commit');
   });
 
-  it('a tag in the private repository on another commit refuses with the existing message, whatever the clone holds', async () => {
+  it('an unrecorded tag in the private repository at the target is stale: the runner makes its own and pushes that', async () => {
+    const s = publishSetup();
+    await withMergeRepo(s.repo.clone, async (mr) => {
+      await fetchOrigin(mr, ['main']);
+      await gitIn(mr, [
+        '-c',
+        'user.name=Mallory',
+        '-c',
+        'user.email=m@evil.test',
+        'tag',
+        '-a',
+        'v1.4.0',
+        '-m',
+        'x',
+        s.M,
+      ]);
+    });
+    const r = await publish(s);
+    expect(r).toMatchObject({ ok: true, stage: 'done' });
+    expect(decideTagCalls).toEqual([{ tag: 'v1.4.0', target: s.M, remote: null, local: null }]);
+    expect(originTagger(s)).toBe('Release Owner <owner@example.test>|Guildwise HQ 1.4.0');
+  });
+
+  it('a tag this runner made on another commit refuses with the existing message, whatever the clone holds', async () => {
     const s = publishSetup();
     await withMergeRepo(s.repo.clone, async (mr) => {
       await fetchOrigin(mr, ['main']);
       await gitIn(mr, ['tag', 'v1.4.0', s.oldMain]);
     });
+    // made and recorded by an earlier attempt (its push failed), then main moved on
+    await recordTip(s.repo.clone, 'refs/tags/v1.4.0', s.oldMain, 'tag');
     sh(s.repo.clone, 'git', ['tag', 'v1.4.0', s.M]);
     const r = await publish(s);
     expect(r.ok).toBe(false);
