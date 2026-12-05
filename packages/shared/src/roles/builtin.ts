@@ -434,7 +434,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'architect',
-    version: 6,
+    version: 7,
     name: 'Architect',
     purpose:
       'Investigates and designs cards before they are built: reads the code (any repository of the organization), compares, writes the design or investigation report and merges the main branch.',
@@ -465,7 +465,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
     purpose: 'Implements specified cards with unit tests in a git worktree.',
     department: 'delivery',
     instructions: BUILDER_INSTRUCTIONS,
-    version: 9,
+    version: 10,
     coreRules: BUILDER_CORE_RULES,
     seniorityLevels: ['junior', 'senior'],
     defaultModel: { runtime: 'claude-code', model: 'sonnet', effort: 'medium' },
@@ -481,7 +481,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'reviewer',
-    version: 11,
+    version: 12,
     name: 'Reviewer',
     purpose: 'Reviews builder output against the card and the repository conventions.',
     department: 'delivery',
@@ -506,7 +506,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'planner',
-    version: 3,
+    version: 4,
     name: 'Planner',
     purpose:
       'A short code-research pass after the spec: scans the docs and code areas a card touches, groups related cards, records their order and writes the Card Brief and a planning note for the architect.',
@@ -525,7 +525,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'pre_reviewer',
-    version: 4,
+    version: 5,
     name: 'Pre-reviewer',
     purpose:
       'Reads the builder diff for the basics (obvious bugs, rule and checklist violations, missing tests, smells) before the Opus review; sends findings straight back to the builder.',
@@ -544,7 +544,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'tester',
-    version: 15,
+    version: 16,
     name: 'Tester',
     purpose: 'Runs the test plan and owns end-to-end tests.',
     department: 'delivery',
