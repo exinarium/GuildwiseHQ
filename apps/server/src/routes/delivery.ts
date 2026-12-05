@@ -3,6 +3,7 @@ import {
   ApproveRecipeRequestSchema,
   CiImportRequestSchema,
   ConnectRequestSchema,
+  CreateCiFixCardRequestSchema,
   DeployCommitPreviewQuerySchema,
   DeployRequestSchema,
   HostKeyScanRequestSchema,
@@ -54,6 +55,7 @@ import {
   setCiSecretGrant,
 } from '../delivery/ci-checks.ts';
 import { importCiProposal } from '../delivery/ci-import.ts';
+import { createCiFixCard, runEnvCiNow } from '../delivery/ci-manual.ts';
 import { listCiRuns } from '../delivery/ci-runs.ts';
 import { assertTargetComputerActive } from '../delivery/computer-removed.ts';
 import {
@@ -409,6 +411,30 @@ export function deliveryRoutes(ctx: Ctx) {
       const s = await requireUser(ctx, req);
       return environmentsStatus(ctx, s.user, req.params.id);
     });
+
+    /** "Run CI now" for an environment: fresh CI runs on the commits the next deploy would use. */
+    app.post(
+      '/api/projects/:id/delivery/environments/:env/ci/run',
+      { schema: { params: EnvParams } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await runEnvCiNow(ctx, s.user, req.params.id, req.params.env);
+        reply.code(202);
+        return r;
+      },
+    );
+
+    /** "Create a card to fix CI": one card per failing streak; a second press returns the same card. */
+    app.post(
+      '/api/projects/:id/delivery/environments/:env/ci/fix-card',
+      { schema: { params: EnvParams, body: CreateCiFixCardRequestSchema.optional() } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await createCiFixCard(ctx, s.user, req.params.id, req.params.env, req.body?.split ?? 'one');
+        reply.code(r.created ? 201 : 200);
+        return r;
+      },
+    );
 
     app.get(
       '/api/projects/:id/environments/:env/releases',

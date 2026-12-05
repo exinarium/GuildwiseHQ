@@ -8,6 +8,7 @@ import {
   type EnvironmentStatusDto,
   type EnvironmentsStatusResponse,
   type Gate,
+  gateRequiresCi,
   type LiveRowDto,
   type MergePlacesRequest,
   type MergePlacesResult,
@@ -35,6 +36,7 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { ciHoldText } from './ci-gate.ts';
+import { ciManualByEnv, viewerCanRunCi } from './ci-manual.ts';
 import { rowComputerRemoved } from './computer-removed.ts';
 import { revokeKeyOnRemoval } from './connect.ts';
 import { evaluateEnvGate } from './gate.ts';
@@ -763,10 +765,14 @@ export async function environmentsStatus(
   projectId: string,
 ): Promise<EnvironmentsStatusResponse> {
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
-  return buildStatus(ctx, project);
+  return buildStatus(ctx, project, { canRunCi: await viewerCanRunCi(ctx.pool, user.id, project) });
 }
 
-export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsStatusResponse> {
+export async function buildStatus(
+  ctx: Ctx,
+  project: Row,
+  viewer: { canRunCi: boolean } = { canRunCi: false },
+): Promise<EnvironmentsStatusResponse> {
   const projectId = project.id as string;
   const now = ctx.clock.now();
   const recipe = await loadRecipeRow(ctx.pool, projectId);
@@ -821,6 +827,12 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     ...views.map((v) => v.name),
     ...draftEnvs.map((d) => d.name).filter((n) => !views.some((v) => v.name === n)),
   ];
+  const ciEnvs = names.filter((n) => {
+    const g = views.find((x) => x.name === n)?.gate as Gate | 'none' | string | undefined;
+    const gate = typeof g === 'string' && g !== 'none' ? presets.get(g) : g;
+    return !!gate && typeof gate === 'object' && gateRequiresCi(gate);
+  });
+  const ciManual = await ciManualByEnv(ctx.pool, projectId, ciEnvs, viewer.canRunCi);
   const out: EnvironmentStatusDto[] = [];
   for (const name of names) {
     const v = views.find((x) => x.name === name);
@@ -1004,6 +1016,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
             repos: ciRepos,
           }
         : null,
+      ciManual: ciManual.get(name) ?? null,
       savedState: !inSaved ? 'none' : changedInDraft ? 'draft' : 'saved',
       triedState: !inSaved ? 'none' : tried ? 'tried' : 'needs_try',
       approvalState: !inSaved ? 'none' : approvalBase,

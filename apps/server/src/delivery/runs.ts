@@ -1219,6 +1219,27 @@ export async function previewDeployCommit(
   projectId: string,
   q: DeployCommitPreviewQuery,
 ): Promise<DeployCommitPreview> {
+  const { env, repo, resolved: r } = await resolveEnvDeployTarget(ctx, projectId, q);
+  return {
+    env: env.name,
+    repo: repo?.name ?? null,
+    branch: r.branch,
+    sha: r.sha,
+    shortSha: r.shortSha,
+    subject: r.subject,
+    author: r.author,
+    committedAt: r.committedAt,
+    source: r.source,
+    sourceDetail: r.sourceDetail,
+  };
+}
+
+/**
+ * What a deploy of `env` would use right now: the project, the recipe environment, the first active target, the
+ * deploying workstation, the repository, the effective gates and the commit `resolveDeployCommit` gives. Creates nothing.
+ * Shared by the deploy preview and "Run CI now", so both check the commit the next deploy would build.
+ */
+export async function resolveEnvDeployTarget(ctx: Ctx, projectId: string, q: DeployCommitPreviewQuery) {
   const project = await one(
     ctx.pool,
     `SELECT id, org_id, key, working_branch FROM projects WHERE id=$1 AND kind='project'`,
@@ -1272,18 +1293,7 @@ export async function previewDeployCommit(
     workstationName: wsName,
   });
   if ('code' in r) throw new HttpError(r.status, r.code, r.message);
-  return {
-    env: env.name,
-    repo: repo?.name ?? null,
-    branch: r.branch,
-    sha: r.sha,
-    shortSha: r.shortSha,
-    subject: r.subject,
-    author: r.author,
-    committedAt: r.committedAt,
-    source: r.source,
-    sourceDetail: r.sourceDetail,
-  };
+  return { project, env, target, ws, repo, gates, live, resolved: r };
 }
 
 // ------------------------------------------------------------------------------------------------ the release queue

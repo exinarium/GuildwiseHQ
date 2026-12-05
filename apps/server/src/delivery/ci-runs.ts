@@ -303,6 +303,9 @@ export async function onCiRunFinished(ctx: Ctx, projectId: string): Promise<void
   // imported here: the CI gate builds on this module
   const { reconcileCiHolds } = await import('./ci-gate.ts');
   await reconcileCiHolds(ctx, projectId);
+  // after the gate: a manual check settles, and its failures go on the streak's fix cards
+  const { settleManualChecks } = await import('./ci-manual.ts');
+  await settleManualChecks(ctx, projectId);
 }
 
 async function finishRun(
