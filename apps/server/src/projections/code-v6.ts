@@ -1,4 +1,5 @@
 import type { EventOf, EventType } from '@aom/shared';
+import { appendE2eChange, e2eChangesOf, resolveE2eChange } from '../commands/e2e-changes.ts';
 import { exec, one } from '../db/sql.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { mutateCard } from './util.ts';
@@ -21,6 +22,28 @@ export const codeV6Projectors: Record<string, Projector> = {
     await exec(tx, 'UPDATE cards SET card_brief=$2, updated_at=$3 WHERE id=$1', [
       p.cardId,
       p.brief,
+      e.createdAt,
+    ]);
+  },
+
+  E2eChangeRequired: async (tx, e) => {
+    const p = ev<'E2eChangeRequired'>(e).payload;
+    const card = await one(tx, 'SELECT e2e_changes FROM cards WHERE id=$1', [p.cardId]);
+    if (!card) return;
+    await exec(tx, 'UPDATE cards SET e2e_changes=$2::jsonb, updated_at=$3 WHERE id=$1', [
+      p.cardId,
+      JSON.stringify(appendE2eChange(e2eChangesOf(card), p.entry)),
+      e.createdAt,
+    ]);
+  },
+
+  E2eChangeResolved: async (tx, e) => {
+    const p = ev<'E2eChangeResolved'>(e).payload;
+    const card = await one(tx, 'SELECT e2e_changes FROM cards WHERE id=$1', [p.cardId]);
+    if (!card) return;
+    await exec(tx, 'UPDATE cards SET e2e_changes=$2::jsonb, updated_at=$3 WHERE id=$1', [
+      p.cardId,
+      JSON.stringify(resolveE2eChange(e2eChangesOf(card), p)),
       e.createdAt,
     ]);
   },

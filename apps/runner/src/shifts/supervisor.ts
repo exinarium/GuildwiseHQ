@@ -26,6 +26,10 @@ import {
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
+  E2E_CHANGE_ROLES,
+  type E2eChangeClaim,
+  type E2eChangeEntry,
+  E2eChangeInputSchema,
   type GuardViolation,
   HANDOFF_PREP_BUDGET_MS,
   HANDOFF_WORK_BUDGET_MS,
@@ -38,6 +42,7 @@ import {
   identityLast,
   isDelegateServerRpc,
   isHandoffCheckRole,
+  openE2eChanges,
   isPublishRequest,
   isSafeGitRef,
   isTerminalReport,
@@ -341,6 +346,7 @@ import {
   type BranchSnapshot,
   type DirtySnapshot,
   discardOutOfScope,
+  builderE2eMatcher,
   discardTestArtifacts,
   fetchedRemoteTip,
   type GuardInput,
@@ -353,6 +359,7 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
+import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
@@ -3189,6 +3196,7 @@ export class ShiftSupervisor {
               )
             : ({ ok: false, error: 'only the DevOps engineer probes' } as IpcRpcResponse);
         if (req.method === 'card.attachments') return this.cardAttachments(s, req.params);
+        if (req.method === 'card.e2e_change') return this.e2eChangeRpc(s, req.params);
         if (req.method === 'transcript.fetch') return this.transcriptFetch(s, req.params);
         if (req.method === DEVOPS_INSTALL_RPC) return this.devopsInstall(s, req.params);
         if (req.method === 'devops.audit') {
@@ -3412,6 +3420,34 @@ export class ShiftSupervisor {
   }
 
   /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
+  /**
+   * `aom e2e-change`: the planner, the architect or a reviewer records a change to an existing E2E spec for the tester.
+   * The runner checks the role and each path (E2E test content that exists at the checkout's HEAD; a new spec is the
+   * tester's normal work), forwards only `paths` and `change` (never an agent-sent source) and lets the server record it.
+   */
+  private async e2eChangeRpc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const fail = (error: string): IpcRpcResponse => ({ ok: false, error });
+    if (!(E2E_CHANGE_ROLES as readonly string[]).includes(s.msg.agent.roleKey))
+      return fail('only the planner, the architect or a reviewer records an E2E change');
+    const parsed = E2eChangeInputSchema.safeParse({ paths: params.paths, change: params.change });
+    if (!parsed.success)
+      return fail(`aom e2e-change needs --path <spec> (1 to 10) and --change "<what to change>": ${parsed.error.message}`);
+    const globs = s.msg.brief.project.e2eGlobs;
+    const isE2e = builderE2eMatcher(globs);
+    const checkout = s.worktree?.path ?? s.readOnlyCheckout?.path;
+    if (!checkout) return fail('this shift has no checkout of the repository to check the spec paths against');
+    const paths = [...new Set(parsed.data.paths.map((p) => p.replace(/^\.\//, '')))];
+    for (const p of paths) {
+      if (p.startsWith('/') || p.split('/').includes('..') || !isE2e(p))
+        return fail(`${p} is not an E2E spec of this project (${globs.join(', ') || 'no E2E paths configured'})`);
+      if ((await git(checkout, ['cat-file', '-e', `HEAD:${p}`])).exitCode !== 0)
+        return fail(
+          `${p} does not exist: E2E change required covers existing specs only; a new spec is the tester's normal work`,
+        );
+    }
+    return this.deps.rpc(s.msg.shiftId, 'card.e2e_change', { paths, change: parsed.data.change });
+  }
+
   private async cardAttachments(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (!this.deps.http || !s.sandbox)
       return { ok: false, error: 'attachments are not available on this runner' };
@@ -4642,6 +4678,38 @@ export class ShiftSupervisor {
   }
 
   /**
+   * builder_edited_e2e as the only violation, for existing specs the card asks to change: the edit is left out of the
+   * branch and an "E2E change required" entry goes to the server in a runner-composed comment (the envelope's
+   * `e2eChanges`, which no agent can set). Returns what a second guard run found (empty: the handoff goes on), or null
+   * when nothing was routed and the original refusal stands.
+   */
+  private async routeRefusedE2e(s: ActiveShift, violations: GuardViolation[]): Promise<GuardViolation[] | null> {
+    const wt = s.worktree;
+    if (!wt || !s.startSha) return null;
+    const r = await routeRefusedE2eEdit({
+      guard: this.guardInput(s, wt.path, s.startSha),
+      brief: s.msg.brief,
+      violations,
+      env: s.env,
+      sendComment: (note, entries) =>
+        this.deps.transport.send('shift.report', {
+          shiftId: s.msg.shiftId,
+          reportId: uuidv7(),
+          report: { kind: 'comment', note: note.slice(0, 4000) },
+          e2eChanges: entries,
+        }),
+    });
+    if (!r.routed) {
+      this.log.info(`${s.msg.brief.card.ref}: builder_edited_e2e not routed to the tester (${r.reason})`);
+      return null;
+    }
+    this.log.info(
+      `${s.msg.brief.card.ref}: builder spec edit left out of the branch${r.restoreCommit ? ` (${r.restoreCommit.slice(0, 10)})` : ''} and recorded for the tester`,
+    );
+    return r.violations;
+  }
+
+  /**
    * A refused handoff's checks go to the server as a card comment carrying the results (stored, shown on the card, and
    * counted for the desk alert). Not sent again for the same refusal text in this shift. Fire and forget.
    */
@@ -5240,6 +5308,11 @@ export class ShiftSupervisor {
         );
       }
       toSend = { ...report, data: parsed.data as Record<string, unknown> };
+      // E2E change results are the runner's measurement (the tester check below), never what an agent sent.
+      if (outcome.data === 'testEvidence' && toSend.data && 'e2eChanges' in toSend.data) {
+        const { e2eChanges: _forged, ...clean } = toSend.data;
+        toSend = { ...toSend, data: clean };
+      }
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).
@@ -5330,7 +5403,17 @@ export class ShiftSupervisor {
           }
           if (drift.refused) return rejected(drift.refused);
         }
-        const violations = await runGuard(this.guardInput(s, s.worktree.path, s.startSha));
+        let violations = await runGuard(this.guardInput(s, s.worktree.path, s.startSha));
+        // A builder spec edit the card asks for is left out of the branch and recorded for the tester, not refused.
+        if (
+          violations.length > 0 &&
+          msg.agent.roleKey === 'builder' &&
+          outcome.kind === 'success' &&
+          outcome.data === 'buildHandoff'
+        ) {
+          const routed = await this.routeRefusedE2e(s, violations);
+          if (routed) violations = routed;
+        }
         if (violations.length > 0) {
           for (const v of violations) {
             if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
@@ -5342,6 +5425,27 @@ export class ShiftSupervisor {
             error: violations.map((v) => `${v.rule}: ${v.detail}`).join('; '),
             guardViolations: violations,
           };
+        }
+        // The tester accounts for every open "E2E change required" entry; the runner finds each made one's commit.
+        if (msg.agent.roleKey === 'tester' && outcome.data === 'testEvidence') {
+          const entries = (s.brief ?? msg.brief).e2eChanges as E2eChangeEntry[] | undefined;
+          const data = toSend.data as Record<string, unknown>;
+          const claims = (data.e2eChangeClaims ?? []) as E2eChangeClaim[];
+          const { e2eChangeClaims: _claims, e2eChanges: _sent, ...rest } = data;
+          if (openE2eChanges(entries).length > 0 || claims.length > 0) {
+            const ac = await this.leftoversCommit(s, 'report');
+            if (ac.refused) return rejected(refusedReport(ac.refused));
+            const checked = await checkTesterE2eChanges({
+              worktree: s.worktree.path,
+              startSha: s.startSha,
+              entries,
+              claims,
+            });
+            if (!checked.ok) return rejected(checked.error);
+            toSend = { ...toSend, data: { ...rest, e2eChanges: checked.results } };
+          } else {
+            toSend = { ...toSend, data: rest };
+          }
         }
         if (outcome.kind === 'success' && outcome.data === 'investigation') {
           // The report must be committed on the card branch (or copied into the vault) before the card moves on.

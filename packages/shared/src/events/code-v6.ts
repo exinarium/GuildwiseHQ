@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { E2eAreaMapSchema, OwnerApprovalPolicySchema } from '../cards/lean-v6.ts';
 import { defineEvent, Id, IsoDate, Stage } from './define.ts';
 
@@ -24,6 +25,20 @@ export const codeV6Events = [
   defineEvent(
     'CardBriefSet',
     z.object({ cardId: Id, brief: z.string().trim().min(1).max(4000), agentId: Id.optional() }),
+  ),
+  /** "E2E change required": a change to an existing E2E spec the tester makes in the Test stage. */
+  defineEvent('E2eChangeRequired', z.object({ cardId: Id, entry: E2eChangeEntrySchema })),
+  /** The tester's result for one "E2E change required" entry (made with its commit, or not made and why). */
+  defineEvent(
+    'E2eChangeResolved',
+    z.object({
+      cardId: Id,
+      entryId: Id,
+      made: z.boolean(),
+      commit: z.string().max(64).optional(),
+      why: z.string().max(1000).optional(),
+      agentId: Id.optional(),
+    }),
   ),
   /** The first builder of a group keeps the rest of the group (a hard dispatch clause) until `until`. */
   defineEvent(

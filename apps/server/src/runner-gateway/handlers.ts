@@ -38,6 +38,7 @@ import { addBacklogSuggestionRpc } from '../commands/backlog.ts';
 import { attachmentRpc } from '../commands/card-attachments.ts';
 import { cardDependRpc, cardFactsRpc } from '../commands/card-facts.ts';
 import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
+import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
 import { applyAccountEnsureResult, queueMissingAccountEnsures } from '../commands/claude-accounts.ts';
 import { cardMessage, SYSTEM_ACTOR, userScope } from '../commands/common.ts';
@@ -1978,6 +1979,7 @@ export class RunnerHandlers {
       if (msg.method === 'card.depend') return reply(...(await cardDependRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.group') return reply(...(await cardGroupRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.brief') return reply(...(await cardBriefRpc(ctx, shift, msg.params)));
+      if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));
       if (msg.method === 'question.status') return reply(true, await questionStatus(ctx, shift));
       if (msg.method === 'test.suite') return reply(...(await recordSuiteResult(ctx, shift, msg.params)));
       if (msg.method === 'env.suites') return reply(...(await suitesFor(ctx.pool, shift)));

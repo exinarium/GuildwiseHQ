@@ -46,6 +46,7 @@ import { briefAttachments } from '../commands/card-attachments.ts';
 import { workflowView } from '../commands/cards.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
+import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { projectWaivesMergeApproval } from '../commands/devops-routing.ts';
 import { scoutCandidates, seenUrls, tasteSeedFor } from '../commands/feeds.ts';
 import { graphScopeFor } from '../commands/graph.ts';
@@ -556,6 +557,9 @@ const REVIEW_SIDE = new Set(['pre_review', 'review', 'merge_review']);
  * for the review side and the tester, a merge review's resolution, the card's changed paths for the tester's area E2E and
  * the open cards of the project for the planner. Absent for a card that has none of it (the older workflows).
  */
+/** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
+const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
+
 async function leanBrief(
   ctx: Ctx,
   card: Row,
@@ -565,6 +569,10 @@ async function leanBrief(
 ): Promise<Partial<ShiftBrief>> {
   const out: Partial<ShiftBrief> = {};
   if (card.card_brief) out.cardBrief = card.card_brief;
+  if (E2E_CHANGE_STAGES.has(stageId)) {
+    const e2eChanges = e2eChangesOf(card);
+    if (e2eChanges.length > 0) out.e2eChanges = e2eChanges;
+  }
   if (card.group_id) {
     const others = await rows(
       ctx.pool,

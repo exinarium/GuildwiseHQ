@@ -39,6 +39,7 @@ import { currentNeedsSplitRecord, needsSplitTaken } from '../commands/needs-spli
 import { memberRefusal } from '../commands/phases.ts';
 import { cardQaDto } from '../commands/qa.ts';
 import { humanPurposeOf } from '../commands/qa-flow.ts';
+import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { leanCardDto, reviewRiskDto } from '../commands/review-risk.ts';
 import type { Ctx } from '../context.ts';
 import {
@@ -160,6 +161,7 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
     riskTier: c.risk_tier,
     riskTierOverridden: c.risk_tier_overridden,
     reviewRisk: reviewRiskDto(c),
+    e2eChanges: e2eChangesOf(c),
     ...(c.head_sha || c.group_id || c.card_brief ? { lean: leanCardDto(c) } : {}),
     docsNeeded: c.docs_needed,
     designNeeded: c.design_needed ?? false,

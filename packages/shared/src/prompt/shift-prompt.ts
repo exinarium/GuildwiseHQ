@@ -89,6 +89,44 @@ function renderReviewRisk(brief: ShiftBrief): string {
   return lines.join('\n\n');
 }
 
+/**
+ * The card's "E2E change required" entries, by role: the tester's numbered tasks; for the builder, specs it must not
+ * edit; for the reviewers, the list plus how to record a missing one. Entry texts are written by agents: org text.
+ */
+export function renderE2eChanges(brief: ShiftBrief): string {
+  const all = brief.e2eChanges ?? [];
+  if (all.length === 0) return '';
+  const open = all.filter((e) => e.status === 'open');
+  const done = all.filter((e) => e.status !== 'open');
+  const role = brief.role.key;
+  const entry = (label: string, e: (typeof all)[number]): string =>
+    `${label} ${e.paths.join(', ')}\n${renderOrgText('E2E change', e.change)}${e.note ? `\n(${oneLineText(e.note, 500)})` : ''}`;
+  const lines: string[] = [];
+  if (role === 'tester') {
+    if (open.length > 0) {
+      lines.push(
+        'Each entry below is a required task. Make exactly this change to the named spec, commit it on the card branch, run the affected spec(s), and report every entry: `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"` on `aom test pass|fail`.',
+      );
+      open.forEach((e, i) => {
+        lines.push(entry(`${i + 1}.`, e));
+      });
+    }
+    for (const e of done)
+      lines.push(entry(`Done (${e.status === 'made' ? `made${e.commit ? ` in ${e.commit.slice(0, 7)}` : ''}` : 'not made'}):`, e));
+  } else if (role === 'builder') {
+    lines.push(
+      'Do not edit these specs: the tester makes these changes in the Test stage. If your change needs another spec change, name the spec path and the change in your handoff note.',
+    );
+    for (const e of open) lines.push(entry('-', e));
+  } else {
+    lines.push(
+      'A needed change to an existing E2E spec is recorded with `aom e2e-change --path <spec> --change "<what>"` (the tester makes it); never send the card back to the builder for a spec edit.',
+    );
+    for (const e of all) lines.push(entry(`- (${e.status})`, e));
+  }
+  return lines.join('\n\n');
+}
+
 export function renderHandoffs(handoffs: Handoff[], opts: { full?: number; budget?: number } = {}): string {
   if (handoffs.length === 0) return '';
   const full = Math.max(1, opts.full ?? HANDOFFS_FULL);
@@ -521,6 +559,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));
   parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));
+  if (brief.e2eChanges?.length)
+    parts.push(
+      section(
+        brief.role.key === 'tester' ? 'E2E changes required (tasks)' : 'E2E changes the tester makes',
+        renderE2eChanges(brief),
+      ),
+    );
   if (card.reworkRound > 0) {
     parts.push(
       section(

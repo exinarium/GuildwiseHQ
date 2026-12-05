@@ -50,6 +50,7 @@ import {
   workflowHasDesignGate,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
+import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
@@ -263,6 +264,13 @@ export async function applyShiftReport(
     const events = msg.checks?.length
       ? await handoffRefusalEvents(tx, card, agent.id, ws.id, report.note, msg.checks, msg.headSha)
       : [cardMessage(card, { kind: 'agent', agentId: agent.id }, 'comment', report.note)];
+    // A refused builder spec edit the runner left out of the branch: "E2E change required" entries for the tester.
+    if (msg.e2eChanges?.length) {
+      const project = await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]);
+      events.push(
+        ...routedE2eChangeEvents(card, msg.e2eChanges, agent.id, (project?.e2e_globs as string[] | undefined) ?? []),
+      );
+    }
     await ctx.store.append(events, { tx });
     return { accepted: true };
   }
@@ -553,6 +561,7 @@ export async function applyShiftReport(
     case 'TestPassed':
     case 'TestFailed': {
       const ev = payloadData as TestEvidence;
+      if (agent.role_key === 'tester') followUps.push(...e2eResolvedEvents(card, ev, agent.id));
       if (isSuiteCard(card.card_type, card.origin)) {
         // P4: the regression loop redeploys and reruns on the tester's word, so a failure must say what the target runs.
         if (
