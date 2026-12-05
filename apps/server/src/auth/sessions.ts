@@ -134,9 +134,8 @@ export async function createSession(
     // No mail for the very first sign-in of an account (nothing to compare with), nor for demo sessions [rv 9].
     if (u && newDevice && seen.any && method !== 'demo' && signInNoticeFor(ctx, u.kind))
       afterCommit(tx, () =>
-        sendSecurityMail(
-          ctx,
-          newSignInMail({
+        sendSecurityMail(ctx, {
+          ...newSignInMail({
             to: u.email,
             name: u.display_name,
             when: now,
@@ -144,7 +143,8 @@ export async function createSession(
             device: describeFamily(family),
             origin: ctx.config.publicOrigin,
           }),
-        ),
+          kind: 'security.new-sign-in',
+        }),
       );
     return { absolute };
   });

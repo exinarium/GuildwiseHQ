@@ -210,6 +210,8 @@ export const RunnerReleaseManifestSchema = z.object({
       z.record(z.string().max(20), z.object({ url: z.url(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })),
     )
     .optional(),
+  /** The runner source the package was built from (`runner-manifest.mjs`); older manifests have none. */
+  source: z.object({ commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }).optional(),
 });
 export type RunnerReleaseManifest = z.infer<typeof RunnerReleaseManifestSchema>;
 
@@ -256,6 +258,11 @@ export const DeployTargetSigningSchema = z.object({
   publicKey: z.string().regex(/^RW[A-Za-z0-9+/]{54}$/),
   /** The file the deploy produces that must carry the signature, relative to the repository. */
   artefact: z.string().min(1).max(200).default('release/manifest.json'),
+  /**
+   * Ask the workstation that packaged the runner to sign it at once. A request only: that workstation's own key
+   * policy still decides whether it signs unattended. Optional (not defaulted) so old events and rows parse unchanged.
+   */
+  autoSign: z.boolean().optional(),
 });
 export type DeployTargetSigning = z.infer<typeof DeployTargetSigningSchema>;
 export const RELEASE_SIGNATURE_SOURCES = ['workstation', 'upload'] as const;
@@ -293,6 +300,15 @@ export { OFFICIAL_RUNNER_RELEASE_KEY_ID, OFFICIAL_RUNNER_RELEASE_PUBKEY } from '
 export const RELEASE_KEY_PLACEHOLDER = 'PLACEHOLDER';
 /** True while the official key is still the placeholder: `official` builds and signed-release checks must refuse. */
 export const isPlaceholderReleaseKey = (key: string): boolean => key.trim() === RELEASE_KEY_PLACEHOLDER;
+
+/** The public key line of a pasted `.pub` file (its last non-comment line), or the line itself. */
+export function publicKeyLine(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('untrusted comment:'));
+  return lines[lines.length - 1] ?? '';
+}
 
 /**
  * Parses a minisign public key line (`RW` + base64 of 42 bytes: `Ed`, the 8-byte key id, the 32-byte Ed25519 key).

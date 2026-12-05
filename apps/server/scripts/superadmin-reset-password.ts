@@ -51,12 +51,19 @@ const config = loadConfig();
 const pool = createPool(config.databaseUrl, 2);
 const clock = createClock();
 const store = new PgEventStore(pool, buildProjectors(), clock);
-const mailer = createMailer(config.smtpUrl, config.mailFrom);
 const log = {
   info: () => {},
   warn: (o: unknown, m?: string) => console.warn(m ?? '', o instanceof Error ? o.message : ''),
   error: (o: unknown, m?: string) => console.error(m ?? '', o instanceof Error ? o.message : ''),
 } as never;
+// The mailer logs only the mail kind, the recipient count and the SMTP reply (never addresses or bodies).
+const mailer = createMailer(config.smtpUrl, config.mailFrom, {
+  supportFrom: config.supportFrom,
+  log: {
+    warn: (o, m) => console.warn(m, JSON.stringify(o)),
+    error: (o, m) => console.error(m, JSON.stringify(o)),
+  },
+});
 try {
   await consoleResetSuperAdminPassword(
     { pool, store, clock, mailer, log, config: { publicOrigin: config.publicOrigin } },

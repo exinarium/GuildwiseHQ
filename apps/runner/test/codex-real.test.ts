@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { CodexAdapter } from '../src/adapters/codex.ts';
 import type { RuntimeEvent, ShiftStartInput } from '../src/adapters/types.ts';
+import { homeTemp } from './bin-home.ts';
 
 /**
  * Opt-in: runs the REAL `codex` binary (AOM_CODEX_REAL_BIN=/path/to/codex) against a fake Responses API on localhost, so the
@@ -14,10 +14,7 @@ import type { RuntimeEvent, ShiftStartInput } from '../src/adapters/types.ts';
  * does (codex-cli 0.163.0). It spends no tokens and needs no login. Skipped otherwise.
  */
 const BIN = process.env.AOM_CODEX_REAL_BIN;
-const root = mkdtempSync(join(userInfo().homedir, '.aom-codex-real-'));
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
-});
+let root = '';
 
 function fakeApi(script: string, bodies: string[]): { server: Server; port: Promise<number> } {
   let calls = 0;
@@ -79,6 +76,9 @@ const sh = (cwd: string, ...args: string[]): string =>
   }).trim();
 
 describe.skipIf(!BIN)('codex adapter against the real codex binary', () => {
+  beforeAll(() => {
+    root = homeTemp('cx-r-');
+  });
   it('confines the shell, filters its env, finds the granted skill, and parses the real events', async () => {
     const dir = join(root, 'a');
     const sandbox = {

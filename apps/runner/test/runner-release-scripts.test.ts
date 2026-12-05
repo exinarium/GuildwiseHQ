@@ -114,6 +114,20 @@ describe('runner-manifest.mjs', () => {
     expect(a).toBeGreaterThanOrEqual(before);
     expect(b).toBeGreaterThan(a as number);
   });
+
+  it('records source.commit only when AOM_RUNNER_SOURCE_COMMIT is a full commit id', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aom-manifest-'));
+    const tgz = join(dir, 'aom-runner-1.10.0.tgz');
+    writeFileSync(tgz, 'runner bytes');
+    const args = [script('runner-manifest.mjs'), tgz, '1.10.0', '1.10.0'];
+    const sha = 'c'.repeat(40);
+    const withSha = run('node', args, { env: { AOM_RUNNER_SOURCE_COMMIT: sha } });
+    expect(RunnerReleaseManifestSchema.parse(JSON.parse(withSha.stdout)).source).toEqual({ commit: sha });
+    for (const bad of ['', 'abc123', 'not-a-commit'])
+      expect(
+        JSON.parse(run('node', args, { env: { AOM_RUNNER_SOURCE_COMMIT: bad } }).stdout).source,
+      ).toBeUndefined();
+  });
 });
 
 describe.skipIf(!hasMinisign)('sign-runner-release.sh (key holder only; here with the test-only key)', () => {

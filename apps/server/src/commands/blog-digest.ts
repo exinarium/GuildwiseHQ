@@ -3,6 +3,7 @@ import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { digestMail } from '../mail/blog-mail.ts';
+import { mailErrorLogged } from '../mail/mailer.ts';
 import { blogSettings, listPublished } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
@@ -211,8 +212,8 @@ export async function blogDigestTick(ctx: Ctx): Promise<DigestResult> {
       continue;
     }
     try {
-      await ctx.mailer.send(
-        digestMail({
+      await ctx.mailer.send({
+        ...digestMail({
           to: claimed.email,
           name: u.display_name,
           digestId,
@@ -220,10 +221,11 @@ export async function blogDigestTick(ctx: Ctx): Promise<DigestResult> {
           origin: ctx.config.publicOrigin,
           unsubscribeUrl: unsubscribeUrl(ctx, await unsubscribeToken(ctx, claimed.user_id)),
         }),
-      );
+        kind: 'blog.digest',
+      });
       sent++;
     } catch (err) {
-      ctx.log.error({ err, userId: claimed.user_id }, 'digest mail failed');
+      if (!mailErrorLogged(err)) ctx.log.error({ err, userId: claimed.user_id }, 'digest mail failed');
       failedNow.push(claimed.user_id);
       await exec(
         ctx.pool,
@@ -272,8 +274,8 @@ export async function blogDigestTick(ctx: Ctx): Promise<DigestResult> {
 export async function digestTestMail(ctx: Ctx, to: string, userId: string): Promise<number> {
   const { posts } = await listPublished(ctx, { limit: MAX_POSTS });
   if (!posts.length) return 0;
-  await ctx.mailer.send(
-    digestMail({
+  await ctx.mailer.send({
+    ...digestMail({
       to,
       name: 'there',
       digestId: 'blog-digest-test',
@@ -281,6 +283,7 @@ export async function digestTestMail(ctx: Ctx, to: string, userId: string): Prom
       origin: ctx.config.publicOrigin,
       unsubscribeUrl: unsubscribeUrl(ctx, await unsubscribeToken(ctx, userId)),
     }),
-  );
+    kind: 'blog.digest-test',
+  });
   return posts.length;
 }

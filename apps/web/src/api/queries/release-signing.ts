@@ -1,6 +1,7 @@
-import type { ReleaseSigningState, ReleaseSigningStatus } from '@aom/shared';
+import type { DeployTargetSigning, ReleaseSigningState, ReleaseSigningStatus } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post } from '../client.ts';
+import { get, post, put } from '../client.ts';
+import { setupKey } from './deploy-setup.ts';
 
 /**
  * Release signing per deploy target (R30): where each target of an environment stands for the release of a commit, and
@@ -49,3 +50,25 @@ export const useUploadSignature = (projectId: string) =>
     projectId,
     'signature',
   );
+
+/**
+ * Sets (or, with `null`, removes) the runner signing key of a deploy target: project Owner only, and a stale session is asked
+ * to confirm it's you by `api()` before the request is sent once more. Only the public key travels.
+ */
+export function useSetTargetSigning(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      targetId,
+      signing,
+    }: {
+      targetId: string;
+      signing: { publicKey: string; required: boolean; autoSign: boolean } | null;
+    }) => put<DeployTargetSigning | null>(`/deploy-targets/${targetId}/signing`, { signing }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: setupKey(projectId) });
+      void qc.invalidateQueries({ queryKey: ['deploy-targets', projectId] });
+      void qc.invalidateQueries({ queryKey: ['release-signing', projectId] });
+    },
+  });
+}

@@ -74,6 +74,7 @@ export async function sendInThread(
       replyTo: replyAddressFor(addr.address, thread.token),
       orgId,
       ...headers,
+      kind: 'mail.reply',
     });
   } catch {
     // Nothing went out: do not keep a sent message in the conversation.

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { issueShiftCredential } from '../src/session/shift-credential.ts';
+import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { cleanupTmp } from './helpers.ts';
 
 cleanupTmp();
@@ -151,13 +152,18 @@ async function fakeAgentApi(first: string, second: string): Promise<{ url: strin
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen };
 }
 
-const HOME_BASE = join(userInfo().homedir, '.aom-real-subagent-test');
-afterAll(() => rmSync(HOME_BASE, { recursive: true, force: true }));
+let homeBaseDir = '';
+/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+const homeBase = (): string => {
+  homeBaseDir ||= homeTemp('rsa-');
+  return homeBaseDir;
+};
+afterAll(() => removeHomeTemp(homeBaseDir));
 
 describe.skipIf(!enabled)('real Claude Code with native subagents (fake API, skipped without claude)', () => {
   it('runs the granted subagent after the runner allowed it, refuses another type, and its usage is read from the transcript', async () => {
-    mkdirSync(HOME_BASE, { recursive: true });
-    const root = realpathSync(mkdtempSync(join(HOME_BASE, 'r-')));
+    mkdirSync(homeBase(), { recursive: true });
+    const root = realpathSync(mkdtempSync(join(homeBase(), 'r-')));
     const paths = runnerPaths(root);
     const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
     const sandbox = await ensureSandbox(paths, A, 'Ada');
@@ -267,8 +273,8 @@ describe.skipIf(!enabled)('real Claude Code with native subagents (fake API, ski
   }, 120_000);
 
   it('R3c: refuses the tool calls of a subagent that ran past the grant’s time limit for one call, and lets the parent go on', async () => {
-    mkdirSync(HOME_BASE, { recursive: true });
-    const root = realpathSync(mkdtempSync(join(HOME_BASE, 'l-')));
+    mkdirSync(homeBase(), { recursive: true });
+    const root = realpathSync(mkdtempSync(join(homeBase(), 'l-')));
     const paths = runnerPaths(root);
     const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
     const sandbox = await ensureSandbox(paths, A, 'Ada');

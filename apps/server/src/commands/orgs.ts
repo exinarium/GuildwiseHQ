@@ -613,10 +613,8 @@ async function mailResetNotice(
   what: 'password' | 'two_factor',
   meta: ResetMeta,
 ): Promise<void> {
-  await sendMemberMail(
-    ctx,
-    a,
-    memberResetNoticeMail({
+  await sendMemberMail(ctx, a, {
+    ...memberResetNoticeMail({
       to: target.email,
       name: target.display_name,
       orgName: a.org.name,
@@ -626,7 +624,8 @@ async function mailResetNotice(
       ip: meta.ip ?? null,
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'org.member-reset-notice',
+  });
 }
 
 /**
@@ -777,10 +776,8 @@ export async function sendMemberPasswordReset(
         'a reset link was sent to this person 3 times in the last hour',
       );
     const link = await issueResetLink(ctx, userId, a.session.user.id, meta.ip ?? null, tx);
-    const sent = await sendMemberMail(
-      ctx,
-      a,
-      passwordResetMail({
+    const sent = await sendMemberMail(ctx, a, {
+      ...passwordResetMail({
         to: target.email,
         name: target.display_name,
         link: resetLink(ctx, link.token),
@@ -788,7 +785,8 @@ export async function sendMemberPasswordReset(
         origin: ctx.config.publicOrigin,
         byOrg: a.org.name,
       }),
-    );
+      kind: 'org.member-password-reset',
+    });
     // throwing rolls the transaction back: no new link, and the earlier unused links stay valid
     if (!sent) throw new HttpError(502, 'mail_failed', 'the email could not be sent; try again in a moment');
     return link;
@@ -861,6 +859,7 @@ async function sendOrgInvitationMail(
         origin: ctx.config.publicOrigin,
       }),
       orgId,
+      kind: 'org.invitation',
     });
   } catch (err) {
     // The invitation exists; resend once mail is healthy.

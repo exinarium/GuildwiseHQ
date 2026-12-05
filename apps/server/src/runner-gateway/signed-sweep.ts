@@ -267,14 +267,15 @@ export async function mailRunnerReinstallNotices(ctx: Ctx): Promise<number> {
   let mailed = 0;
   for (const o of owners) {
     try {
-      await ctx.mailer.send(
-        runnerReinstallMail({
+      await ctx.mailer.send({
+        ...runnerReinstallMail({
           to: o.email,
           displayName: o.display_name,
           workstations: o.names,
           origin: ctx.config.publicOrigin,
         }),
-      );
+        kind: 'runner.reinstall',
+      });
     } catch (err) {
       ctx.log.warn({ err, userId: o.user_id }, 'runner reinstall mail not sent; retried later');
       continue;

@@ -1,4 +1,4 @@
-import { streamId } from '@aom/shared';
+import { isDevopsRequestTerminal, streamId } from '@aom/shared';
 import { orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
@@ -9,13 +9,12 @@ import { one, rows } from '../db/sql.ts';
  * explicit supersede of the same kind and the same subject; never on a timer, a state change elsewhere or another kind.
  * - rule 1: its `data.about` item is no longer open AND a user resolved it (`answered_by` set);
  * - rule 2: a `needs_you` notice (never `urgent`, never `task_done`) about a DevOps request (`data.request`) that was not
- *   finished when it was raised (stored `data.state`) and is finished now;
+ *   finished when it was raised (stored `data.state`) and is finished now (done, failed or cancelled);
  * - rule 3 (a re-raise of the same full `once.key` with a new state) is done where the notice is raised (`notifyOwner`);
  * - rule 4 (the system's own offline / start-failed episode ended) is done where `ceoPass` ends the episode.
  * Every lookup is scoped to the organization: a missing or other-org target leaves the notice open.
  */
 
-const TERMINAL = new Set(['done', 'failed']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type NoticeData = { kind?: unknown; about?: unknown; request?: unknown; state?: unknown };
@@ -95,14 +94,14 @@ export async function closeSupersededNotices(ctx: Ctx, orgId: string): Promise<n
       typeof d.request === 'string' &&
       UUID.test(d.request) &&
       typeof d.state === 'string' &&
-      !TERMINAL.has(d.state)
+      !isDevopsRequestTerminal(d.state)
     ) {
       const req = await one<{ status: string }>(
         ctx.pool,
         `SELECT status FROM devops_requests WHERE id=$1 AND org_id=$2`,
         [d.request, orgId],
       );
-      if (req && TERMINAL.has(req.status)) {
+      if (req && isDevopsRequestTerminal(req.status)) {
         if (await closeNoticeItem(ctx, orgId, n.id, `the DevOps request it was about is ${req.status}`))
           closed++;
       }

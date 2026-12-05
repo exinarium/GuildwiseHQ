@@ -96,9 +96,8 @@ async function tellOthers(
       ? `asked to remove their two-factor login. It is removed ${fmt(effectiveAt)} unless they cancel it or sign in with a code first.`
       : 'no longer has two-factor login: they recovered their account by email after the 24-hour wait.';
   for (const o of owners)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: o.email,
         subject: `${user.display_name} ${stage === 'confirmed' ? 'is recovering their two-factor login' : 'recovered their two-factor login'}`,
         heading: stage === 'confirmed' ? 'Two-factor recovery started' : 'Two-factor login removed',
@@ -109,7 +108,8 @@ async function tellOthers(
         ],
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.2fa-recovery.owner-notice',
+    });
   if (ownsOrg)
     await notifySuperAdmins(ctx, {
       subject: `Two-factor recovery ${stage === 'confirmed' ? 'confirmed' : 'completed'} for an organization Owner`,
@@ -206,9 +206,8 @@ export async function startTwoFactorRecovery(
     };
   });
   if (out.send)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: user.email,
         subject: 'Confirm removing your two-factor login',
         heading: 'Lost your authenticator?',
@@ -221,7 +220,8 @@ export async function startTwoFactorRecovery(
         note: `This link expires ${fmt(new Date(now.getTime() + RECOVERY_LINK_TTL_MS))}. If you did not ask for it, change your password: whoever asked knows it.`,
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.2fa-recovery.confirm',
+    });
   return out.status;
 }
 
@@ -247,9 +247,8 @@ export async function confirmTwoFactorRecovery(ctx: Ctx, token: string): Promise
   });
   const user = await one(ctx.pool, 'SELECT id, email, display_name FROM users WHERE id=$1', [r.user_id]);
   if (user) {
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: user.email,
         subject: 'Your two-factor login will be removed in 24 hours',
         heading: 'Two-factor recovery confirmed',
@@ -261,7 +260,8 @@ export async function confirmTwoFactorRecovery(ctx: Ctx, token: string): Promise
         cta: { label: 'Review or cancel', url: linkOf(ctx, token) },
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.2fa-recovery.scheduled',
+    });
     await tellOthers(
       ctx,
       user as { id: string; email: string; display_name: string },
@@ -358,9 +358,8 @@ export async function twoFactorRecoveryTick(ctx: Ctx): Promise<string[]> {
     ctx.services.browser.closeUser(userId);
     const user = await one(ctx.pool, 'SELECT id, email, display_name FROM users WHERE id=$1', [userId]);
     if (!user) continue;
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: user.email,
         subject: 'Your two-factor login was removed',
         heading: 'Two-factor login removed',
@@ -372,7 +371,8 @@ export async function twoFactorRecoveryTick(ctx: Ctx): Promise<string[]> {
         cta: { label: 'Sign in', url: `${ctx.config.publicOrigin}/login` },
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.2fa-recovery.removed',
+    });
     await tellOthers(ctx, user as { id: string; email: string; display_name: string }, 'done', now);
   }
   return done;
@@ -412,9 +412,8 @@ async function mailOwnerResetCancelled(
   const org = await one(ctx.pool, 'SELECT name FROM organizations WHERE id=$1', [o.orgId]);
   const orgName = org?.name ?? 'the organization';
   if (member)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: member.email,
         subject: 'Your two-factor login stays on',
         heading: 'Two-factor reset cancelled',
@@ -426,16 +425,16 @@ async function mailOwnerResetCancelled(
         cta: { label: 'Sign in', url: `${ctx.config.publicOrigin}/login` },
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.2fa-reset.refused-member',
+    });
   if (!o.requestedBy) return;
   const owner = await one(ctx.pool, `SELECT email, display_name FROM users WHERE id=$1 AND status='active'`, [
     o.requestedBy,
   ]);
   if (!owner) return;
   const name = member?.display_name ?? 'The member';
-  await sendQuietly(
-    ctx,
-    securityNoticeMail({
+  await sendQuietly(ctx, {
+    ...securityNoticeMail({
       to: owner.email,
       subject: 'A two-factor reset was not done',
       heading: 'Two-factor reset not done',
@@ -446,7 +445,8 @@ async function mailOwnerResetCancelled(
       ],
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'security.2fa-reset.refused-owner',
+  });
 }
 
 /**
@@ -488,9 +488,8 @@ export async function mailOwnerTwoFactorReset(
 ): Promise<void> {
   const u = await one(ctx.pool, 'SELECT email, display_name FROM users WHERE id=$1', [userId]);
   if (!u) return;
-  await sendQuietly(
-    ctx,
-    securityNoticeMail({
+  await sendQuietly(ctx, {
+    ...securityNoticeMail({
       to: u.email,
       subject: 'Your two-factor login will be reset in 24 hours',
       heading: 'Two-factor reset requested',
@@ -502,5 +501,6 @@ export async function mailOwnerTwoFactorReset(
       cta: { label: 'Review or cancel', url: linkOf(ctx, r.token) },
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'security.2fa-reset.scheduled',
+  });
 }

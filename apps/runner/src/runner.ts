@@ -1168,7 +1168,7 @@ export class Runner {
           key: `devops.ceiling:${requestId}`,
           kind: 'devops.ceiling',
           summary: `DevOps needs to write in ${folder}, above the limit set on this computer`,
-          verb: 'setup',
+          match: ['folder', folder],
           shiftId,
         }),
       toolchainWrite: () => this.toolchainWrite(),
@@ -3569,7 +3569,6 @@ export class Runner {
             b.kind === 'docker'
               ? 'DevOps asked for Docker, above the limit set on this computer'
               : `DevOps asked for the folder ${b.path}, above the limit set on this computer`,
-          verb: 'setup',
           match: b.kind === 'docker' ? ['docker'] : ['folder', b.path],
           shiftId: msg.shiftId,
         });
@@ -4191,7 +4190,6 @@ export class Runner {
           key: `devops.ceiling:recipe:${projectId}`,
           kind: 'devops.ceiling',
           summary: `the test services of ${projectKey} ask for internet, above the limit set on this computer`,
-          verb: 'setup',
         });
         note =
           ' The recipe asked for internet: that needs a change on this computer; the services run without it.';
@@ -4771,6 +4769,7 @@ export class Runner {
       repoPath: repo.localPath,
       workRoot: join(this.paths.root, RELEASE_PREP_DIR),
       git: (cwd, args) => git(cwd, args, { timeoutMs: 300_000 }),
+      findRepo: (n) => this.findRepo(n),
       ...(this.opts.prepareExec ? { exec: this.opts.prepareExec } : {}),
     });
     this.artefacts.record({

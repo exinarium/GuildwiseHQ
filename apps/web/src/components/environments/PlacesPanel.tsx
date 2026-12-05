@@ -22,6 +22,7 @@ import {
 } from '../ui.tsx';
 import { ChooseComputerDialog } from './ChooseComputerDialog.tsx';
 import { type PlaceVm, placesOf } from './model.ts';
+import { TargetSigningDialog } from './TargetSigningDialog.tsx';
 
 /**
  * Places (docs/design/environments-ux.md section 3): the computers and servers this project uses, each listed once, with who
@@ -51,6 +52,7 @@ export function PlacesPanel({
   const [merging, setMerging] = useState<PlaceVm | null>(null);
   const [reconnect, setReconnect] = useState<PlaceVm | null>(null);
   const [choosing, setChoosing] = useState<PlaceVm | null>(null);
+  const [signingFor, setSigningFor] = useState<PlaceVm | null>(null);
   const [alsoKey, setAlsoKey] = useState(false);
   const [cleanup, setCleanup] = useState<{ id: string; name: string } | null>(null);
 
@@ -93,6 +95,11 @@ export function PlacesPanel({
                 {p.usedByDraft.length > 0 ? ` · in your unfinished changes: ${p.usedByDraft.join(', ')}` : ''}
                 {p.key !== p.name && p.kind === 'computer' ? ` · called ${p.key}` : ''}
               </p>
+              {target?.signing?.required && (
+                <p className="text-sm text-muted" data-testid={`place-signing-line-${p.key}`}>
+                  Runner: signed releases only, key {target.signing.keyId.slice(0, 8)}…
+                </p>
+              )}
               {p.duplicateOf && (
                 <Callout tone="warning" data-testid={`place-duplicate-${p.key}`}>
                   <span>
@@ -159,6 +166,16 @@ export function PlacesPanel({
                       Choose a computer
                     </Button>
                   )}
+                  {target && !p.computerRemoved && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setSigningFor(p)}
+                      data-testid={`place-signing-${p.key}`}
+                    >
+                      Runner signing
+                    </Button>
+                  )}
                   <span className="ml-auto" />
                   <Menu label={`More for ${p.name}`}>
                     <MenuItem danger onSelect={() => setRemoving(p)}>
@@ -207,6 +224,16 @@ export function PlacesPanel({
             Add a computer
           </a>
         </div>
+      )}
+
+      {signingFor && (
+        <TargetSigningDialog
+          projectId={projectId}
+          targetId={signingFor.id}
+          name={signingFor.name}
+          current={s.targets.find((t) => t.id === signingFor.id)?.signing}
+          onClose={() => setSigningFor(null)}
+        />
       )}
 
       {removing && (

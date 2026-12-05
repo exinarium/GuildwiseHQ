@@ -1805,6 +1805,7 @@ export class RunnerHandlers {
       { id: conn.workstationId, userId: conn.userId },
       withCards,
       localStepText,
+      conn.local && !conn.local.windowError ? conn.local.windowPort : undefined,
     );
     await this.resendCancelled(conn);
   }

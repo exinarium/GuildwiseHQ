@@ -15,6 +15,7 @@ import {
   PhaseStatus,
 } from '../phases/index.ts';
 import { HttpUrlSchema } from '../safe.ts';
+import { DeployTargetSigningSchema } from '../security/index.ts';
 import { IsoTime } from './common.ts';
 import { SpendBriefSchema } from './costs.ts';
 
@@ -44,6 +45,8 @@ export const DeployTargetDtoSchema = z.object({
   keys: z.array(DeployKeyDtoSchema).optional(),
   /** `active` (absent from an older server), `standby` (the old server after a move) or `retired`. */
   role: z.enum(['active', 'standby', 'retired']).optional(),
+  /** The runner signing of this target (public data only). Absent from an older server. */
+  signing: DeployTargetSigningSchema.nullable().optional(),
   /** Only in the answer to a create with `reuseExisting`: an existing place was returned, none was made. */
   reused: z.boolean().optional(),
 });

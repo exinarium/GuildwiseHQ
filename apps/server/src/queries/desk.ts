@@ -11,6 +11,7 @@ import {
   localCommandOk,
   type OrgRole,
   type ProjectRole,
+  RELEASE_SIGNATURE_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
 } from '@aom/shared';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
@@ -66,6 +67,25 @@ export const DESK_VISIBLE = `((d.project_id IN (SELECT project_id FROM project_m
  */
 export const snoozedForUserSql = (nowParam: string) =>
   `EXISTS (SELECT 1 FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1 AND s.until > ${nowParam}::timestamptz)`;
+
+/** An open item on the person `$1`'s Desk list: routed to the manager and not snoozed by them (alias `d`). */
+export const deskOpenListedSql = (nowParam: string) =>
+  `(d.status = 'open' AND d.routed_to = 'manager' AND NOT ${snoozedForUserSql(nowParam)})`;
+
+/**
+ * An open listed item that counts as open (`counts.open` of the Desk, and the app badge): a legacy CEO decision item is
+ * for review, not a decision waiting on the person.
+ */
+export const deskOpenCountedSql = (nowParam: string) =>
+  `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}')`;
+
+/** The strings of a stored list, at most `max` of them, each cut to `len` characters. */
+function stringList(v: unknown[], max: number, len: number): string[] {
+  return v
+    .filter((x): x is string => typeof x === 'string')
+    .map((s) => s.slice(0, len))
+    .slice(0, max);
+}
 
 /**
  * May `userId` answer this item? (docs/ARCHITECTURE.md section 17.2) `orgRole` is the user's role in the item's
@@ -193,9 +213,21 @@ export function toDeskDto(
       r.data.askId ||
       r.subkind === 'playbook_input_needed' ||
       isDesignGateData(r.data) ||
+      r.subkind === RELEASE_SIGNATURE_SUBKIND ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
+            // A release waiting for its signature: what the Desk needs to open the release sheet
+            ...(r.subkind === RELEASE_SIGNATURE_SUBKIND
+              ? {
+                  ...Object.fromEntries(
+                    ['releaseId', 'targetId', 'version', 'targetName', 'env', 'commit']
+                      .filter((k) => typeof r.data[k] === 'string')
+                      .map((k) => [k, r.data[k]]),
+                  ),
+                  projectKey: r.project_key,
+                }
+              : {}),
             // Journey items: the wait (or gate) the desk buttons act on, and the instance "Open the journey" links to.
             ...(JOURNEY_DESK_SUBKINDS.has(r.subkind)
               ? Object.fromEntries(
@@ -256,12 +288,21 @@ export function toDeskDto(
                     : {}),
                 }
               : {}),
-            // the DevOps requests waiting in a grouped workstation hold (the item offers Cancel for each)
-            ...(r.subkind === 'workstation_hold' && Array.isArray(r.data.devopsRequestIds)
+            // a grouped workstation hold: every step its one yes runs, the steps that ran without one, and the DevOps
+            // requests waiting in it (the item offers Cancel for each)
+            ...(r.subkind === 'workstation_hold'
               ? {
-                  devopsRequestIds: (r.data.devopsRequestIds as unknown[])
-                    .filter((x): x is string => typeof x === 'string')
-                    .slice(0, 50),
+                  ...(Array.isArray(r.data.actions) ? { actions: stringList(r.data.actions, 50, 300) } : {}),
+                  ...(Array.isArray(r.data.ranWithout)
+                    ? { ranWithout: stringList(r.data.ranWithout, 20, 300) }
+                    : {}),
+                  ...(Array.isArray(r.data.devopsRequestIds)
+                    ? {
+                        devopsRequestIds: (r.data.devopsRequestIds as unknown[])
+                          .filter((x): x is string => typeof x === 'string')
+                          .slice(0, 50),
+                      }
+                    : {}),
                 }
               : {}),
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'
@@ -463,7 +504,7 @@ export async function listDesk(
       : await rows(
           db,
           // Next to the open items: what the CEO decided on a question or stop-loss (resolved, the decision on the item) until the owner reviews it.
-          `${SELECT} WHERE ${scope} AND ((d.status = 'open' AND d.routed_to = 'manager' AND NOT ${snoozedForUserSql('$4')})
+          `${SELECT} WHERE ${scope} AND (${deskOpenListedSql('$4')}
               OR (d.status <> 'open' AND d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}' AND ${UNREVIEWED_CEO_DECISION_SQL}))
             ORDER BY d.pinned DESC, d.blocking DESC, cardinality(d.affected_card_ids) DESC, d.created_at ASC, d.id`,
           openParams,
@@ -504,7 +545,8 @@ export async function listDesk(
           )[0]?.n ?? 0,
         );
   const openItems = items.filter((i) => i.status === 'open');
-  // CEO decisions are for review, not decisions waiting on the user: they are not part of the open count.
+  // CEO decisions are for review, not decisions waiting on the user: they are not part of the open count
+  // (the open count is deskOpenCountedSql, which the app badge uses too).
   const decisions = items.filter((i) => i.ceoDecision && !i.ceoDecision.reviewed).length;
   const legacyDecisions = openItems.filter((i) => i.subkind === CEO_DECISION_SUBKIND).length;
   return {

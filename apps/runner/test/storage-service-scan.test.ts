@@ -27,6 +27,20 @@ function setup(
   mkdirSync(stored);
   const quarantineDir = quarantineInside ? join(stored, 'q') : join(root, 'quarantine');
   const frames: Frame[] = [];
+  // Waiters for a frame the service sends: resolved from the `send` dep, so the tests wait on the event, not a clock.
+  let waiters: Array<{ pred: (f: Frame) => boolean; done: (f: Frame) => void }> = [];
+  const next = (pred: (f: Frame) => boolean) =>
+    new Promise<Frame>((done) => {
+      const hit = frames.find(pred);
+      if (hit) done(hit);
+      else waiters.push({ pred, done });
+    });
+  const push = (f: Frame) => {
+    frames.push(f);
+    const hits = waiters.filter((w) => w.pred(f));
+    waiters = waiters.filter((w) => !w.pred(f));
+    for (const w of hits) w.done(f);
+  };
   const logs = { info: [] as string[], warn: [] as string[], error: [] as string[] };
   const calls = { scan: 0, ping: 0 };
   const scanner: ClamdClient = {
@@ -53,7 +67,7 @@ function setup(
       } as never,
       seen: { claim: () => true },
       workstationId: 'ws',
-      send: (type, payload) => frames.push({ type, payload }),
+      send: (type, payload) => push({ type, payload }),
       vaults: { exclusive: async () => undefined as never, isLocal: () => true },
       forbiddenRoots: [join(root, 'secrets')],
       sleep: async () => undefined,
@@ -65,7 +79,7 @@ function setup(
       journalFile: join(root, 'state', 'journal.json'),
       ...over,
     });
-  return { svc: make(), make, root, stored, quarantineDir, frames, logs, calls };
+  return { svc: make(), make, root, stored, quarantineDir, frames, next, logs, calls };
 }
 type T = ReturnType<typeof setup>;
 
@@ -81,13 +95,24 @@ const connect = async (t: T, kind = 'local') => {
 };
 
 let n = 0;
+/**
+ * Sends one file through the write protocol and returns its `storage.write.result`.
+ *
+ * No fixed sleep or poll: the result is sent before the spool file is deleted, so a test that checks the spool as
+ * soon as the result shows up races the cleanup. Instead, like the relay, the helper waits for the first credit
+ * ("open accepted") or an early result before it sends the chunk, and then awaits the transfer's queued steps
+ * (end and cleanup) through the `settled()` test seam, so the spool checks see the finished state.
+ */
 const send = async (
   t: T,
   body: Buffer,
   o: { scan?: boolean; submission?: boolean; name?: string; sid?: string } = {},
 ) => {
   const id = `5c9d1d0e-1b6e-4c0f-9a53-${String(++n).padStart(12, '0')}`;
-  const before = t.frames.filter((f) => f.type === 'storage.write.result').length;
+  const resultOf = () =>
+    t.frames.find((f) => f.type === 'storage.write.result' && f.payload.transferId === id)?.payload as
+      | Record<string, any>
+      | undefined;
   t.svc.onMessage({
     type: 'storage.write.open',
     transferId: id,
@@ -104,7 +129,11 @@ const send = async (
       : { submission: { orgId: ORG, formId: FORM, submissionId: o.sid ?? SID } }),
     ...(o.scan === false ? {} : { scan: { field: 'f_file', fileName: 'report.pdf' } }),
   } as never);
-  await new Promise((r) => setTimeout(r, 30));
+  const opened = await t.next(
+    (f) =>
+      f.payload.transferId === id && (f.type === 'storage.write.credit' || f.type === 'storage.write.result'),
+  );
+  if (opened.type === 'storage.write.result') return opened.payload;
   t.svc.onMessage({
     type: 'storage.write.chunk',
     transferId: id,
@@ -118,9 +147,11 @@ const send = async (
     size: body.length,
     sha256: createHash('sha256').update(body).digest('hex'),
   } as never);
-  for (let i = 0; i < 200 && t.frames.filter((f) => f.type === 'storage.write.result').length === before; i++)
-    await new Promise((r) => setTimeout(r, 10));
-  return t.frames.filter((f) => f.type === 'storage.write.result').at(-1)?.payload as Record<string, any>;
+  // Taken synchronously: once the queued end has cleaned up, the transfer is gone from the service.
+  await t.svc.settled(id);
+  const r = resultOf();
+  expect(r, 'a result for this transfer').toBeDefined();
+  return r as Record<string, any>;
 };
 const filesIn = (dir: string): string[] =>
   !existsSync(dir)

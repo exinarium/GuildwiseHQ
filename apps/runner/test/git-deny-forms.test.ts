@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BRANCH_MOVING_DENIED,
   buildChatSettings,
@@ -23,6 +22,7 @@ import {
 import { codexFilesystem, codexRules } from '../src/adapters/codex.ts';
 import { deniedShellPrefixes } from '../src/adapters/denied-shell.ts';
 import { gitWriteScope, materializeLooseRefs, refFence } from '../src/git/harden.ts';
+import { homeTemp } from './bin-home.ts';
 import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 
 /**
@@ -202,8 +202,6 @@ describe('F1b: the wildcard git deny forms', () => {
 });
 
 describe('F1b: read-only HEAD files (the OS fence)', () => {
-  const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-head-fence-')));
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 't',
@@ -211,16 +209,23 @@ describe('F1b: read-only HEAD files (the OS fence)', () => {
     GIT_COMMITTER_NAME: 't',
     GIT_COMMITTER_EMAIL: 't@example.test',
   };
-  const repo = join(root, 'repo');
-  mkdirSync(repo);
-  spawnSync('git', ['init', '-q', '-b', 'main', repo], { env });
-  writeFileSync(join(repo, 'a'), 'a\n');
-  spawnSync('git', ['-C', repo, 'add', '-A'], { env });
-  spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'a'], { env });
-  const card = join(root, 'card');
-  spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'card', card], { env });
-  const common = join(repo, '.git');
-  const admin = join(common, 'worktrees', 'card');
+  let repo = '';
+  let card = '';
+  let common = '';
+  let admin = '';
+  beforeAll(() => {
+    const root = realpathSync(homeTemp('hf-'));
+    repo = join(root, 'repo');
+    mkdirSync(repo);
+    spawnSync('git', ['init', '-q', '-b', 'main', repo], { env });
+    writeFileSync(join(repo, 'a'), 'a\n');
+    spawnSync('git', ['-C', repo, 'add', '-A'], { env });
+    spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'a'], { env });
+    card = join(root, 'card');
+    spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'card', card], { env });
+    common = join(repo, '.git');
+    admin = join(common, 'worktrees', 'card');
+  });
 
   it('the main HEAD for every role; the card HEAD for every role but the builder; a plain clone: none', () => {
     expect(headFence(card, true)).toEqual([join(common, 'HEAD')]);
@@ -289,8 +294,6 @@ describe('F4: shadowedWrites', () => {
 });
 
 describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for every writer', () => {
-  const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-ref-fence-')));
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 't',
@@ -299,20 +302,27 @@ describe('gate-fixes-2 S7/B1: the ref fence and the narrow git write scope for e
     GIT_COMMITTER_EMAIL: 't@example.test',
   };
   const g = (cwd: string, ...a: string[]) => spawnSync('git', ['-C', cwd, ...a], { env, encoding: 'utf8' });
-  const repo = join(root, 'repo');
-  mkdirSync(repo);
-  spawnSync('git', ['init', '-q', '-b', 'main', repo], { env });
-  writeFileSync(join(repo, 'a'), 'a\n');
-  g(repo, 'add', '-A');
-  g(repo, 'commit', '-q', '-m', 'a');
-  g(repo, 'tag', 'v1');
-  g(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  g(repo, 'branch', 'aom/toy-2-other');
-  g(repo, 'pack-refs', '--all');
-  const card = join(root, 'card');
-  g(repo, 'worktree', 'add', '-q', '-b', 'aom/toy-1-x', card);
-  const common = join(repo, '.git');
-  const admin = join(common, 'worktrees', 'card');
+  let repo = '';
+  let card = '';
+  let common = '';
+  let admin = '';
+  beforeAll(() => {
+    const root = realpathSync(homeTemp('rf-'));
+    repo = join(root, 'repo');
+    mkdirSync(repo);
+    spawnSync('git', ['init', '-q', '-b', 'main', repo], { env });
+    writeFileSync(join(repo, 'a'), 'a\n');
+    g(repo, 'add', '-A');
+    g(repo, 'commit', '-q', '-m', 'a');
+    g(repo, 'tag', 'v1');
+    g(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    g(repo, 'branch', 'aom/toy-2-other');
+    g(repo, 'pack-refs', '--all');
+    card = join(root, 'card');
+    g(repo, 'worktree', 'add', '-q', '-b', 'aom/toy-1-x', card);
+    common = join(repo, '.git');
+    admin = join(common, 'worktrees', 'card');
+  });
 
   it('loose files for packed-only branches and an empty refs/replace exist before a writer starts', () => {
     const tips = Object.fromEntries(

@@ -54,6 +54,7 @@ import {
   workstationForVault,
 } from './recipes.ts';
 import { requestDeployRun } from './runs.ts';
+import { targetSigning } from './signing-gate.ts';
 
 /**
  * The guided deploy setup, server side (docs/design/deploy-run-ux-design.md sections 4 and 7). The server never writes the
@@ -128,6 +129,7 @@ export async function getSetupState(
         : null,
       keys: keys.filter((k) => k.targetId === t.id),
       role: (t.role ?? 'active') as 'active' | 'standby' | 'retired',
+      signing: targetSigning(t),
     };
   });
   const stations = await rows(

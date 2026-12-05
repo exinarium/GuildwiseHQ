@@ -412,14 +412,14 @@ async function secondFactorFailed(
   });
   if (!u || !(await claimSecurityNotice(ctx, userId, 'second_factor_failed', SECOND_FACTOR_NOTICE_MS)))
     return;
-  await sendSecurityMail(
-    ctx,
-    secondFactorFailedMail({
+  await sendSecurityMail(ctx, {
+    ...secondFactorFailedMail({
       to: u.email,
       name: u.display_name,
       when: ctx.clock.now(),
       ip: meta.ip ?? null,
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'security.second-factor-failed',
+  });
 }
