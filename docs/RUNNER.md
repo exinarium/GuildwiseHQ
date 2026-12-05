@@ -2510,8 +2510,8 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
   runs never take shift slots. Use 1 on a small machine.
 - A test Postgres needs Docker (`ceiling.docker`) and `testServicesBridgeImage`. The image is `ciPostgresImages["16"]`
   when set (`postgres@sha256:…`), else the official `postgres:<version>` pulled through the runner's daemon and used by its
-  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job; leftovers
-  of a crash are removed at start.
+  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job. Containers
+  left by a runner crash are not removed automatically yet.
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
