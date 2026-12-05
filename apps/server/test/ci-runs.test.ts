@@ -119,7 +119,14 @@ const job = (name: string, status: CiJobResult['status']): CiJobResult => ({
   durationMs: 1200,
   summary: status === 'passed' ? 'passed' : 'step 1 "Unit tests" failed (exit 1)',
   failingStep: status === 'failed' ? { index: 0, name: 'Unit tests', command: 'pnpm test' } : null,
-  steps: [{ name: 'Unit tests', status: status === 'passed' ? 'passed' : 'failed', exitCode: status === 'passed' ? 0 : 1, durationMs: 1200 }],
+  steps: [
+    {
+      name: 'Unit tests',
+      status: status === 'passed' ? 'passed' : 'failed',
+      exitCode: status === 'passed' ? 0 : 1,
+      durationMs: 1200,
+    },
+  ],
   logTail: ['FAIL src/a.test.ts'],
   logPath: '/logs/ci/x/0-test.log',
   services: [],
@@ -282,7 +289,9 @@ describe('CI runs', () => {
     expect(n).toBeGreaterThan(0);
     const left = await q(`SELECT status, error FROM ci_runs WHERE status='running'`);
     expect(left).toHaveLength(0);
-    const errs = await q(`SELECT error FROM ci_runs WHERE error LIKE '%in time' OR error LIKE '%never picked it up'`);
+    const errs = await q(
+      `SELECT error FROM ci_runs WHERE error LIKE '%in time' OR error LIKE '%never picked it up'`,
+    );
     expect(errs.length).toBeGreaterThan(0);
   });
 });

@@ -18,8 +18,8 @@ import {
   useSetCiSecretGrant,
 } from '../../api/queries/ci-checks.ts';
 import { Section } from '../environments/Section.tsx';
-import { CiRunResult } from './CiRunResult.tsx';
 import { Button, Callout, inputCls } from '../ui.tsx';
+import { CiRunResult } from './CiRunResult.tsx';
 
 /**
  * CI checks per repository on the Environments page: one section per repository, each a list of jobs with ordered steps,

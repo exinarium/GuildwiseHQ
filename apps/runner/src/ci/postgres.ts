@@ -62,7 +62,8 @@ export async function resolvePostgresImage(
 ): Promise<string> {
   const configured = images?.[version];
   if (configured) {
-    if (!DIGEST_IMAGE.test(configured)) throw new Error(`ciPostgresImages.${version} is not pinned by a digest`);
+    if (!DIGEST_IMAGE.test(configured))
+      throw new Error(`ciPostgresImages.${version} is not pinned by a digest`);
     return configured;
   }
   const pull = await api('POST', `/images/create?fromImage=postgres&tag=${encodeURIComponent(version)}`);
@@ -70,7 +71,10 @@ export async function resolvePostgresImage(
   const info = await api('GET', `/images/${encodeURIComponent(`postgres:${version}`)}/json`);
   const digests = (info.json as { RepoDigests?: unknown } | null)?.RepoDigests;
   const digest = Array.isArray(digests)
-    ? (digests as unknown[]).find((d): d is string => typeof d === 'string' && /^(docker\.io\/)?(library\/)?postgres@sha256:[0-9a-f]{64}$/.test(d))
+    ? (digests as unknown[]).find(
+        (d): d is string =>
+          typeof d === 'string' && /^(docker\.io\/)?(library\/)?postgres@sha256:[0-9a-f]{64}$/.test(d),
+      )
     : undefined;
   if (!digest) throw new Error(`postgres:${version} has no registry digest on this computer`);
   return `postgres@${digest.split('@')[1]}`;
@@ -139,9 +143,18 @@ export async function ciPostgresUp(d: CiPostgresDeps, job: CiJob, ix: number): P
     const startedAt = Date.now();
     for (;;) {
       // -h 127.0.0.1: the image's init server listens on the Unix socket only, so this passes on the final server
-      const code = await dockerExec(api, container, ['pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', pg.database]);
+      const code = await dockerExec(api, container, [
+        'pg_isready',
+        '-h',
+        '127.0.0.1',
+        '-U',
+        'postgres',
+        '-d',
+        pg.database,
+      ]);
       if (code === 0) break;
-      if (Date.now() - startedAt >= limit) throw new Error(`the test Postgres was not ready within ${Math.round(limit / 1000)} s`);
+      if (Date.now() - startedAt >= limit)
+        throw new Error(`the test Postgres was not ready within ${Math.round(limit / 1000)} s`);
       await sleep(1000);
     }
   } catch (err) {
@@ -169,13 +182,19 @@ export async function sweepCiServices(api: Api, instance: string, label: string)
   const filters = encodeURIComponent(JSON.stringify({ label: [`${label}=${instance}`] }));
   let removed = 0;
   const cs = await api('GET', `/containers/json?all=true&filters=${filters}`);
-  for (const c of (Array.isArray(cs.json) ? cs.json : []) as Array<{ Id: string; Labels?: Record<string, string> }>) {
+  for (const c of (Array.isArray(cs.json) ? cs.json : []) as Array<{
+    Id: string;
+    Labels?: Record<string, string>;
+  }>) {
     if (!c.Labels?.['guildwise.project']?.startsWith('ci')) continue;
     await api('DELETE', `/containers/${c.Id}?force=true`).catch(() => undefined);
     removed++;
   }
   const ns = await api('GET', `/networks?filters=${filters}`);
-  for (const n of (Array.isArray(ns.json) ? ns.json : []) as Array<{ Id: string; Labels?: Record<string, string> }>) {
+  for (const n of (Array.isArray(ns.json) ? ns.json : []) as Array<{
+    Id: string;
+    Labels?: Record<string, string>;
+  }>) {
     if (!n.Labels?.['guildwise.project']?.startsWith('ci')) continue;
     await api('DELETE', `/networks/${n.Id}`).catch(() => undefined);
   }

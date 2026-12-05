@@ -1,6 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { CI_POSTGRES_VERSIONS, ClaudeAccountKeySchema, ProviderAccountKeySchema, RelayKindSchema } from '@aom/shared';
+import {
+  CI_POSTGRES_VERSIONS,
+  ClaudeAccountKeySchema,
+  ProviderAccountKeySchema,
+  RelayKindSchema,
+} from '@aom/shared';
 import { z } from 'zod';
 
 /** An additional Claude account of this workstation (docs/design/claude-accounts.md section 2.1). */
@@ -278,10 +283,7 @@ export const RunnerConfigSchema = z.object({
     .optional(),
   /** CI runs: the test Postgres image per version, pinned by digest (absent: the official tag, resolved to its digest). */
   ciPostgresImages: z
-    .partialRecord(
-      z.enum(CI_POSTGRES_VERSIONS),
-      z.string().regex(/^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$/),
-    )
+    .partialRecord(z.enum(CI_POSTGRES_VERSIONS), z.string().regex(/^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$/))
     .optional(),
   /** CI runs at once on this computer (they never take shift slots). */
   maxConcurrentCiRuns: z.number().int().min(1).max(8).default(2),

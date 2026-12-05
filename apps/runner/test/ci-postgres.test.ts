@@ -75,7 +75,9 @@ describe('ciPostgresUp', () => {
   it('refuses without Docker or without the bridge image', async () => {
     await expect(ciPostgresUp(deps({ socket: null }).d, job, 0)).rejects.toThrow(/needs Docker/);
     await expect(ciPostgresUp(deps({ dockerAllowed: false }).d, job, 0)).rejects.toThrow(/needs Docker/);
-    await expect(ciPostgresUp(deps({ bridgeImage: null }).d, job, 0)).rejects.toThrow(/testServicesBridgeImage/);
+    await expect(ciPostgresUp(deps({ bridgeImage: null }).d, job, 0)).rejects.toThrow(
+      /testServicesBridgeImage/,
+    );
   });
 
   it('a failed readiness check tears the services down and throws', async () => {

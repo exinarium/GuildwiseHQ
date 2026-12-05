@@ -134,7 +134,9 @@ describe('CiRunResult', () => {
   });
 
   it('a repository without CI checks and no run shows nothing', () => {
-    const { container } = render(<CiRunResult projectId="p" repo={repo({ status: 'none', lastRun: null })} />);
+    const { container } = render(
+      <CiRunResult projectId="p" repo={repo({ status: 'none', lastRun: null })} />,
+    );
     expect(container.textContent).toBe('');
   });
 

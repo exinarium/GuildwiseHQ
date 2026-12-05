@@ -1,8 +1,8 @@
 import type { Recipe, Trigger } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
-import { MERGE_DEBOUNCE_MS } from './debounce.ts';
 import { sweepStaleCiRuns } from './ci-runs.ts';
+import { MERGE_DEBOUNCE_MS } from './debounce.ts';
 import { type EnvRepo, envRepo, requestDeployRun, sweepExpiredDeploys } from './runs.ts';
 import { requestSubmodulePin } from './submodule-pin.ts';
 

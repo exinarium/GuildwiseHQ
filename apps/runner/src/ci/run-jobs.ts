@@ -165,7 +165,10 @@ async function runJob(
   };
   const finish = (): CiJobResult => {
     result.durationMs = Math.max(0, Math.round(now() - started));
-    result.logTail = ciLogTail(logText, result.status === 'passed' ? CI_PASSED_TAIL_LINES : CI_LOG_TAIL_LINES);
+    result.logTail = ciLogTail(
+      logText,
+      result.status === 'passed' ? CI_PASSED_TAIL_LINES : CI_LOG_TAIL_LINES,
+    );
     result.summary = redactSecrets(result.summary).slice(0, 500);
     return result;
   };

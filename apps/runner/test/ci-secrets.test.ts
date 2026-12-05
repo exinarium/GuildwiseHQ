@@ -4,7 +4,12 @@ import { type CiSecretsDeps, ciJobSecrets } from '../src/ci/secrets.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 
 const SHA = 'a'.repeat(64);
-const job: CiJob = { name: 'test', services: [], secrets: ['NPM_TOKEN'], steps: [{ name: 'a', run: 'true' }] };
+const job: CiJob = {
+  name: 'test',
+  services: [],
+  secrets: ['NPM_TOKEN'],
+  steps: [{ name: 'a', run: 'true' }],
+};
 
 function deps(over: Partial<CiSecretsDeps> = {}): CiSecretsDeps & { hold: ReturnType<typeof vi.fn> } {
   const hold = vi.fn();

@@ -2497,6 +2497,25 @@ credentials, and every worktree, integration and vault path is resolved with `re
 runner's `worktrees/`, `integration/` or `vaults/` directory; a path outside (a `..`, an absolute path, a symlink) is
 refused and never deleted. `file://` and local-path remotes exist for tests only (`AOM_ALLOW_LOCAL_REMOTES=1`).
 
+### CI runs
+
+A `ci.run` command runs one repository's approved CI checks (`delivery/ci/<repo>.yml` of the project vault) on one exact
+commit. The runner re-reads the file at the approved vault commit and refuses when its sha256 is not the approved one,
+checks the commit out detached under `<data dir>/ci/<runId>/checkout` (submodules at their pins) and runs each step as
+`bash --noprofile --norc -eo pipefail -c <run>` through the handoff checks' launch with `requireSandbox`: Linux and
+bubblewrap only, no network namespace beyond the job's test Postgres, the offline package-manager environment. There is
+no host fallback: without bubblewrap the run answers `error` and nothing runs. Only a Linux runner announces `ci-run:1`.
+
+- `maxConcurrentCiRuns` (config.json, default 2, at most `maxConcurrentShifts`): CI runs at once; more wait in order. CI
+  runs never take shift slots. Use 1 on a small machine.
+- A test Postgres needs Docker (`ceiling.docker`) and `testServicesBridgeImage`. The image is `ciPostgresImages["16"]`
+  when set (`postgres@sha256:…`), else the official `postgres:<version>` pulled through the runner's daemon and used by its
+  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job; leftovers
+  of a crash are removed at start.
+- Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
+- Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
+  this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
+
 ### Local test services
 
 A local test service is a loopback service (name, host, port) that a project's Owner declares in Project settings >

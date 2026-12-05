@@ -65,7 +65,11 @@ describe('runCiJobs', () => {
       ['lint', 'passed'],
       ['test', 'passed'],
     ]);
-    expect(i.launches.map((l) => l[0])).toEqual([`ci-${RUN.slice(0, 8)}-0`, `ci-${RUN.slice(0, 8)}-1`, `ci-${RUN.slice(0, 8)}-1`]);
+    expect(i.launches.map((l) => l[0])).toEqual([
+      `ci-${RUN.slice(0, 8)}-0`,
+      `ci-${RUN.slice(0, 8)}-1`,
+      `ci-${RUN.slice(0, 8)}-1`,
+    ]);
     expect(i.launches[0]?.slice(1, 7)).toEqual(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c']);
     expect(r[1]?.steps.map((s) => s.status)).toEqual(['passed', 'passed']);
     expect(r[1]?.logTail).toContain('testing');
@@ -106,7 +110,11 @@ describe('runCiJobs', () => {
         launch: async (argv, _k, o) => {
           // the job's whole minute is used up by the time the step launches: capture gets ~0 ms
           t += 60_000 - 50;
-          return { cmd: argv[0] as string, args: argv.slice(1), env: { PATH: process.env.PATH ?? '', ...o.extraEnv } };
+          return {
+            cmd: argv[0] as string,
+            args: argv.slice(1),
+            env: { PATH: process.env.PATH ?? '', ...o.extraEnv },
+          };
         },
       });
       const r = await runCiJobs(i);
@@ -154,11 +162,15 @@ describe('runCiJobs', () => {
     secretsToClean.push(value);
     const i = input(
       [
-        job('a', [['Print', 'echo "token=$MY_TOKEN"; echo "raw $MY_TOKEN"; exit 1']], { secrets: ['MY_TOKEN'] }),
+        job('a', [['Print', 'echo "token=$MY_TOKEN"; echo "raw $MY_TOKEN"; exit 1']], {
+          secrets: ['MY_TOKEN'],
+        }),
         job('b', [['Print', 'echo "b sees [${MY_TOKEN:-nothing}]"']]),
       ],
       {
-        secretsFor: (j): { env: Record<string, string>; report: Array<{ name: string; supplied: boolean }> } =>
+        secretsFor: (
+          j,
+        ): { env: Record<string, string>; report: Array<{ name: string; supplied: boolean }> } =>
           j.name === 'a'
             ? { env: { MY_TOKEN: value }, report: [{ name: 'MY_TOKEN', supplied: true }] }
             : { env: {}, report: [] },
@@ -219,7 +231,11 @@ describe('runCiJobs', () => {
 
   it('a service that cannot start makes the job error and no step runs', async () => {
     const i = input(
-      [job('db', [['A', 'echo a']], { services: [{ kind: 'postgres', version: '16', database: 'test', urlEnv: 'DATABASE_URL' }] })],
+      [
+        job('db', [['A', 'echo a']], {
+          services: [{ kind: 'postgres', version: '16', database: 'test', urlEnv: 'DATABASE_URL' }],
+        }),
+      ],
       {
         services: {
           up: async () => {
@@ -237,7 +253,9 @@ describe('runCiJobs', () => {
   it('an abort makes the jobs after it skipped', async () => {
     const ac = new AbortController();
     ac.abort();
-    const r = await runCiJobs(input([job('a', [['A', 'echo a']]), job('b', [['B', 'echo b']])], { signal: ac.signal }));
+    const r = await runCiJobs(
+      input([job('a', [['A', 'echo a']]), job('b', [['B', 'echo b']])], { signal: ac.signal }),
+    );
     expect(r.map((j) => j.status)).toEqual(['skipped', 'skipped']);
   });
 });

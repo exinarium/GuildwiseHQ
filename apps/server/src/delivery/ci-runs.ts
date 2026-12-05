@@ -10,8 +10,8 @@ import {
   ciFilePath,
   streamId,
 } from '@aom/shared';
-import { vaultAudience } from '../commands/vaults.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
+import { vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -102,7 +102,8 @@ function definitionState(
   if (!row || (row.status === 'none' && !row.approved_sha256)) return { state: 'not_checked' };
   if (row.status === 'awaiting_approval' || row.status === 'changed' || row.status === 'removed')
     return { state: 'not_approved', status: row.status };
-  if (row.status !== 'approved' || !row.approved_sha256 || !row.approved_parsed) return { state: 'not_checked' };
+  if (row.status !== 'approved' || !row.approved_sha256 || !row.approved_parsed)
+    return { state: 'not_checked' };
   return {
     state: 'approved',
     sha256: row.approved_sha256,
@@ -136,7 +137,11 @@ export async function latestCiResult(
 }
 
 /** The workstation that runs CI for the project: the local vault's computer, else a capable one of the vault's audience. */
-export async function ciRunWorkstation(db: Queryable, projectId: string, orgId: string): Promise<string | null> {
+export async function ciRunWorkstation(
+  db: Queryable,
+  projectId: string,
+  orgId: string,
+): Promise<string | null> {
   const vault = await projectVault(db, projectId);
   if (!vault) return null;
   if (vault.storage === 'local') {
@@ -329,10 +334,11 @@ async function finishRun(
   ]);
   const after = await one(ctx.pool, `${RUN_SELECT} WHERE r.id=$1`, [run.id]);
   if (after) {
-    const def = await one(ctx.pool, 'SELECT approved_sha256 FROM ci_definitions WHERE project_id=$1 AND path=$2', [
-      run.project_id,
-      run.path,
-    ]);
+    const def = await one(
+      ctx.pool,
+      'SELECT approved_sha256 FROM ci_definitions WHERE project_id=$1 AND path=$2',
+      [run.project_id, run.path],
+    );
     await onCiRunFinished(ctx, ciRunDto(after, def?.approved_sha256 ?? null)).catch((err) =>
       ctx.log.warn({ err }, 'CI run finished hook failed'),
     );

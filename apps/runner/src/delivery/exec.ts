@@ -17,13 +17,7 @@ import { stripDeployEnv } from '../policy/deploy-pin.ts';
 import { probeHttp, probeTcp } from '../runs/health.ts';
 import { signalGroup } from '../runs/proc.ts';
 import { redactSecrets, registerSecret } from '../secrets/redact.ts';
-import {
-  type Bundle,
-  BundleError,
-  exportBundle,
-  readBundleAtCommit,
-  readBundleFromDir,
-} from './bundle.ts';
+import { type Bundle, BundleError, exportBundle, readBundleAtCommit, readBundleFromDir } from './bundle.ts';
 import { detachedCheckout } from './checkout.ts';
 import type { DeployKeys } from './deploy-keys.ts';
 

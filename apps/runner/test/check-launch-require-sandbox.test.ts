@@ -18,7 +18,10 @@ const mgr = (o: { mode?: 'off' | 'best_effort'; bwrap?: boolean } = {}) =>
     ...(o.mode
       ? {
           sandboxMode: () =>
-            ({ mode: o.mode, allowUnsandboxed: true }) as unknown as { mode: 'off'; allowUnsandboxed: boolean },
+            ({ mode: o.mode, allowUnsandboxed: true }) as unknown as {
+              mode: 'off';
+              allowUnsandboxed: boolean;
+            },
         }
       : {}),
     launcher: new ServiceLauncher({ platform: 'darwin', probeNetns: async () => false }),

@@ -7,13 +7,13 @@ import {
   CiInspectResultSchema,
   type CiRepoChecksDto,
   type CiWritePayload,
-  type RunCiRequest,
   CiWriteResultSchema,
   ciDiff,
   ciFileHash,
   ciFilePath,
   findSecret,
   lintCiDefinition,
+  type RunCiRequest,
   type SaveCiDefinitionRequest,
   serializeCiDefinition,
   streamId,
@@ -692,7 +692,10 @@ export async function runCiNow(
             : a.kind === 'outdated'
               ? `Guildwise on ${name} needs an update`
               : `${name} did not answer in time`;
-      throw conflict('ci_head_unknown', `the head of ${branch ?? 'the working branch'} could not be read: ${message}`);
+      throw conflict(
+        'ci_head_unknown',
+        `the head of ${branch ?? 'the working branch'} could not be read: ${message}`,
+      );
     }
     commit = a.sha;
   }

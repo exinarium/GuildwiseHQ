@@ -96,10 +96,11 @@ export async function ciJobSecrets(d: CiSecretsDeps, job: CiJob): Promise<CiJobS
     if (d.approvals.get(release) !== d.sha256) {
       d.hold({
         kind: CI_SECRET_RELEASE_KIND,
-        summary: `give ${secret} to CI job "${job.name}" of ${d.repoName} (exactly this CI checks version)`.slice(
-          0,
-          300,
-        ),
+        summary:
+          `give ${secret} to CI job "${job.name}" of ${d.repoName} (exactly this CI checks version)`.slice(
+            0,
+            300,
+          ),
         detail: `CI checks ${d.path} of ${d.repoName}\n  sha256 ${d.sha256}\n  job ${job.name}\n  secret ${secret}\n\nApproving gives this stored secret to this one job of exactly this CI checks version, masked in its logs. Any change to the CI checks asks again.`,
         commandHash: d.sha256,
         replay: { type: 'ci.secret', body: release },

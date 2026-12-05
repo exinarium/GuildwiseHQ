@@ -206,7 +206,9 @@ export class CiExecutor {
           : `no clone of ${p.repo.name} on this computer`;
       return this.runError(p, why, took());
     }
-    writeFileSync(join(work, 'started.json'), JSON.stringify({ at: new Date().toISOString() }), { mode: 0o600 });
+    writeFileSync(join(work, 'started.json'), JSON.stringify({ at: new Date().toISOString() }), {
+      mode: 0o600,
+    });
     this.pruneLogs();
     let jobs: CiJobResult[];
     try {

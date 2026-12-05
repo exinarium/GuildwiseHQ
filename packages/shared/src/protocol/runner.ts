@@ -40,6 +40,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
+import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -48,7 +49,6 @@ import {
   HostKeyScanPayloadSchema,
 } from '../delivery/connect.ts';
 import { DeployMovePayloadSchema } from '../delivery/move.ts';
-import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import { DeployProbePayloadSchema } from '../delivery/probe.ts';
 import {
   CiInspectPayloadSchema,

@@ -25,13 +25,13 @@ import {
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
   CI_CHECKS_CAPABILITY,
+  CI_RUN_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
-  CI_RUN_CAPABILITY,
   DEPLOY_COMMIT_PROBE_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
@@ -184,15 +184,15 @@ import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
+import { CiExecutor } from './ci/executor.ts';
+import { ciPostgresUp } from './ci/postgres.ts';
+import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
 import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
 import { DeployConnector } from './delivery/connect.ts';
 import { DeployKeys } from './delivery/deploy-keys.ts';
-import { CiExecutor } from './ci/executor.ts';
-import { ciPostgresUp } from './ci/postgres.ts';
-import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
 import { DeployExecutor } from './delivery/exec.ts';
 import { DeployMover } from './delivery/move.ts';
 import { DeployPreparer } from './delivery/prepare.ts';
@@ -4775,7 +4775,9 @@ export class Runner {
     if (r.replay.type === 'ci.secret') {
       const b = r.replay.body as CiSecretRelease;
       new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
-      this.log.info(`${b.secret} released to CI job "${b.job}" of ${b.path} (exactly this CI checks version)`);
+      this.log.info(
+        `${b.secret} released to CI job "${b.job}" of ${b.path} (exactly this CI checks version)`,
+      );
       return;
     }
     if (r.replay.type === 'shift.start') {

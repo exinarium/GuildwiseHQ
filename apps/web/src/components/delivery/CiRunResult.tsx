@@ -127,8 +127,8 @@ function JobResult({ job, computer }: { job: CiJobResult; computer: string | nul
       </div>
       {job.failingStep ? (
         <p className="mt-1 text-xs" data-testid="ci-failing-step">
-          {job.status === 'timed_out' ? 'Timed out at' : job.status === 'error' ? 'Stopped at' : 'Failed at'} step{' '}
-          {job.failingStep.index + 1} "{job.failingStep.name}": <code>{job.failingStep.command}</code>
+          {job.status === 'timed_out' ? 'Timed out at' : job.status === 'error' ? 'Stopped at' : 'Failed at'}{' '}
+          step {job.failingStep.index + 1} "{job.failingStep.name}": <code>{job.failingStep.command}</code>
         </p>
       ) : (
         job.status !== 'passed' && <p className="mt-1 text-xs">{job.summary}</p>
