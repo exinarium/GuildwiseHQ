@@ -13,6 +13,8 @@ export const DELIVERY_CAPABILITY = 'delivery:1';
 
 /** Announced by a runner that answers `repo.commit.probe` (the tip of a working branch, or "is this commit in the clone"). */
 export const DEPLOY_COMMIT_PROBE_CAPABILITY = 'deploy-commit-probe:1';
+/** The commit probe also answers the submodule commits a commit pins. */
+export const DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY = 'deploy-commit-probe:2';
 
 export const DeployVaultRefSchema = z.object({
   vaultId: z.string().min(1).max(64),

@@ -2707,6 +2707,8 @@ export const RepoCommitProbeSchema = msg('repo.commit.probe', {
     .string()
     .regex(/^[0-9a-f]{7,64}$/)
     .optional(),
+  /** Also answer the submodule commits this commit pins (`deploy-commit-probe:2`). */
+  submodules: z.boolean().optional(),
   deadlineMs: z.number().int().positive(),
 });
 export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
@@ -2720,6 +2722,17 @@ export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
   subject: z.string().max(300).optional(),
   author: z.string().max(200).optional(),
   committedAt: z.string().max(40).optional(),
+  /** With `submodules`: the gitlinks of the commit joined with its `.gitmodules` (the commit each submodule pins). */
+  submodules: z
+    .array(
+      z.object({
+        path: z.string().max(500),
+        remoteUrlNormalized: z.string().max(500),
+        commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+      }),
+    )
+    .max(50)
+    .optional(),
   error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'not_found', 'ambiguous', 'timeout']).optional(),
   message: z.string().max(500).optional(),
 });

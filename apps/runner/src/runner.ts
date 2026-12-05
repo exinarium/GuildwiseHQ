@@ -33,6 +33,7 @@ import {
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
   DEPLOY_COMMIT_PROBE_CAPABILITY,
+  DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
@@ -2615,6 +2616,8 @@ export class Runner {
         ...(platform() === 'linux' ? [CI_RUN_CAPABILITY] : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
+        // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
+        DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
         DEPLOY_SETUP_CAPABILITY,
         // Finds stacks from container labels and home folders, reports where it looked, new update methods, key forget on remove
