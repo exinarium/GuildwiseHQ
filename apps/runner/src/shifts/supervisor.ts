@@ -1764,7 +1764,9 @@ export class ShiftSupervisor {
       // The previous committing shift of this card may still be ending (its sign-off and Rule D record run after its
       // report was accepted): wait for it before the worktree is prepared and the start sha is read.
       const barrierKey = `${msg.brief.project.id}:${msg.brief.card.ref}`;
-      const waited = await this.cardBarrier.waitOthers(barrierKey, msg.shiftId,
+      const waited = await this.cardBarrier.waitOthers(
+        barrierKey,
+        msg.shiftId,
         this.deps.cardBarrierWaitMs ?? SIGN_OFF_WAIT_MS,
       );
       if (waited === 'timeout') {
@@ -2627,7 +2629,9 @@ export class ShiftSupervisor {
     if (msg.worktree && s.worktree && !msg.agent.permissions.mayCommit && s.startSha) {
       // never undo the runner's own recorded moves of the branch (a sign-off, a conflict merge): roll back to that tip
       const wt = s.worktree;
-      const tip = (await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])).stdout.trim();
+      const tip = (
+        await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])
+      ).stdout.trim();
       const accepted =
         !!tip &&
         tip !== s.startSha &&

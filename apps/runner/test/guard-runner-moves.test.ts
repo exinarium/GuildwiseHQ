@@ -115,7 +115,14 @@ describe('a read-only shift is not blamed for the runner moves it recorded', () 
     const signed = head(t.wt);
     expect(signed).not.toBe(t.startSha);
     expect(store.entries()).toMatchObject([
-      { branch: BRANCH, cardRef: CARD, from: t.startSha, to: signed, kind: 'sign-off', why: 'sign off commits' },
+      {
+        branch: BRANCH,
+        cardRef: CARD,
+        from: t.startSha,
+        to: signed,
+        kind: 'sign-off',
+        why: 'sign off commits',
+      },
     ]);
     expect(store.entries()[0]?.repo).toBe(await ledgerRepoKey(t.wt));
 
@@ -151,7 +158,9 @@ describe('a read-only shift is not blamed for the runner moves it recorded', () 
     const t = await card();
     const merge = baseMergeOf(t);
     await conflictFastForward(t.wt, merge);
-    expect((await sealBranch(t.wt, { branch: BRANCH, base: 'main', id: ID, cardRef: CARD })).rewritten).toBe(3);
+    expect((await sealBranch(t.wt, { branch: BRANCH, base: 'main', id: ID, cardRef: CARD })).rewritten).toBe(
+      3,
+    );
     const signed = head(t.wt);
     expect(await runGuard(t.input())).toEqual([]);
     const a = t.accepted[0]!;
@@ -181,9 +190,11 @@ describe('everything else still fails exactly as today', () => {
     expect(await rules(t.input())).toEqual([TODAY(t.startSha)]);
     expect(t.accepted).toEqual([]);
     // a pre-reviewer gets its own code, as today
-    expect((await runGuard(t.input({ roleKey: 'pre_reviewer', permissions: preReviewer.permissions }))).map((v) => v.rule)).toEqual([
-      'readonly_role_modified_code',
-    ]);
+    expect(
+      (await runGuard(t.input({ roleKey: 'pre_reviewer', permissions: preReviewer.permissions }))).map(
+        (v) => v.rule,
+      ),
+    ).toEqual(['readonly_role_modified_code']);
   });
 
   it('an untagged sign-off (no card ref) is not recorded and not accepted', async () => {
@@ -221,8 +232,12 @@ describe('everything else still fails exactly as today', () => {
     const tree = sh(t.wt, 'git', ['rev-parse', 'HEAD^{tree}']);
     const extra = sh(t.wt, 'git', ['commit-tree', tree, '-p', t.startSha, '-m', 'Empty']);
     expect(
-      (await casUpdateRef(t.wt, `refs/heads/${BRANCH}`, extra, t.startSha, 'sign off commits', { cardRef: CARD, kind: 'sign-off' }))
-        .exitCode,
+      (
+        await casUpdateRef(t.wt, `refs/heads/${BRANCH}`, extra, t.startSha, 'sign off commits', {
+          cardRef: CARD,
+          kind: 'sign-off',
+        })
+      ).exitCode,
     ).toBe(0);
     expect(store.entries()).toHaveLength(1);
     expect(await rules(t.input())).toEqual([TODAY(t.startSha)]);

@@ -131,7 +131,10 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
   if (m.kind === 'sign-off') {
     // a 1:1 rewrite: the same tree and the same number of commits since the base
     if (!o.baseBranch) return false;
-    const [a, b] = [await out(o.worktree, ['rev-parse', `${m.from}^{tree}`]), await out(o.worktree, ['rev-parse', `${m.to}^{tree}`])];
+    const [a, b] = [
+      await out(o.worktree, ['rev-parse', `${m.from}^{tree}`]),
+      await out(o.worktree, ['rev-parse', `${m.to}^{tree}`]),
+    ];
     if (!a || !b || a !== b) return false;
     const base = await baseTarget(o.worktree, o.baseBranch).catch(() => null);
     if (!base) return false;
@@ -144,7 +147,9 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
     // a merge commit that builds on the old tip
     const parents = await out(o.worktree, ['rev-list', '--parents', '-n', '1', m.to]);
     if (!parents || parents.split(/\s+/).length < 3) return false;
-    return (await git(o.worktree, ['merge-base', '--is-ancestor', m.from, m.to]).catch(() => null))?.exitCode === 0;
+    return (
+      (await git(o.worktree, ['merge-base', '--is-ancestor', m.from, m.to]).catch(() => null))?.exitCode === 0
+    );
   }
   return false;
 }
@@ -155,7 +160,14 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
  */
 export async function runnerChain(o: RunnerChainInput, head: string): Promise<RunnerMove[] | null> {
   const store = current;
-  if (!store || !o.cardRef || !o.branchName || head === o.startSha || !SHA.test(head) || !SHA.test(o.startSha))
+  if (
+    !store ||
+    !o.cardRef ||
+    !o.branchName ||
+    head === o.startSha ||
+    !SHA.test(head) ||
+    !SHA.test(o.startSha)
+  )
     return null;
   let candidates: RunnerMove[];
   try {
