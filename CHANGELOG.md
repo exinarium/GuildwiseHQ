@@ -6,6 +6,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- DevOps dependency installs no longer refuse a pnpm lockfile that contains a package whose name ends in `-file`, `-patch` or `/github` (such as `get-caller-file`), and accept workspaces whose packages live in a git submodule: relative `link:` entries are resolved against their importer and must stay inside the worktree, symlinks followed. A refusal now names the entry and the rule it broke.
 - `aom fetch-pinned` keeps the query string on redirect hops, so a GitHub release asset (which redirects to a signed address) downloads and is checked against its pinned digest. A URL you give still may not have a query, every redirect target must still be on the allow-list, and no message shows a query.
 - The Development environment check no longer reports Playwright Chromium as Not ready ("commit the repository lockfile") for an E2E repository without a lockfile on a platform where no browser download is pinned: the platform is decided before the version, so the item is skipped. On a pinned platform the lockfile is still required. `e2e/README.md` now says when `PLAYWRIGHT_BROWSERS_PATH` is set.
 
