@@ -30,6 +30,9 @@ export interface ShippedRelease {
   tag: string;
   repoId: string;
   commit: string;
+  /** The release tag and the commit it points at, once the release is tagged. */
+  tagName?: string | null;
+  tagSha?: string | null;
 }
 
 /**
@@ -46,7 +49,7 @@ export async function releaseForCommit(
   if (!(opts.exact ? /^[0-9a-f]{40}([0-9a-f]{24})?$/ : /^[0-9a-f]{7,64}$/).test(c)) return null;
   const r = await one(
     db,
-    `SELECT id, version, tag, repo_id, commit_sha, merge_sha, tag_sha FROM release_ships
+    `SELECT id, version, tag, repo_id, commit_sha, merge_sha, tag_sha, tag_name FROM release_ships
       WHERE project_id = $1 AND status IN ('committed','tagged','published')
         AND (commit_sha LIKE $2 || '%' OR merge_sha LIKE $2 || '%' OR tag_sha LIKE $2 || '%')
       ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -56,7 +59,15 @@ export async function releaseForCommit(
   const hit = [r.commit_sha, r.merge_sha, r.tag_sha].find(
     (x: string | null) => typeof x === 'string' && x.startsWith(c),
   ) as string;
-  return { id: r.id, version: r.version, tag: r.tag, repoId: r.repo_id, commit: hit };
+  return {
+    id: r.id,
+    version: r.version,
+    tag: r.tag,
+    repoId: r.repo_id,
+    commit: hit,
+    tagName: r.tag_sha ? (r.tag_name ?? r.tag) : null,
+    tagSha: r.tag_sha ?? null,
+  };
 }
 
 /** The newest artefact packaged for a release and target. */

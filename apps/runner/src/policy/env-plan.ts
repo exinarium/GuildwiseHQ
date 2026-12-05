@@ -62,7 +62,6 @@ export function envPlanHold(
     if (!opts.standard) actions.push(a);
     else if (a.kind === 'deps.install' && a.fields.repo && opts.depsAllowed?.(a.fields.repo) === true) {
       ranWithout.push(`${a.label} (${STANDARD_DEPS_ACCEPTED})`);
-      continue;
     } else if (a.kind === 'deps.install')
       actions.push({ ...a, label: `${a.label}, ${STANDARD_DEPS}`.slice(0, 300) });
     else if (a.kind === 'tool.install' && !a.fields.checksum)

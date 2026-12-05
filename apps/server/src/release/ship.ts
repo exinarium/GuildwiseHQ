@@ -24,6 +24,7 @@ import { closeRunningPrepForRelease, loadReleaseDocsPrepGate } from './docs-prep
 import { assertReleasePointers } from './pointer-gate.ts';
 import { enqueueReleasePublish, planReleasePublish } from './publish.ts';
 import { loadComponentRules } from './rules.ts';
+import { reconcileReleaseItems } from './signing-desk.ts';
 
 type ShipPayload = Omit<ReleaseShipPayload, 'commitAs'>;
 
@@ -525,4 +526,5 @@ export async function appendReleaseFailure(
     ],
     { tx },
   );
+  await reconcileReleaseItems(ctx, tx, ship.id);
 }

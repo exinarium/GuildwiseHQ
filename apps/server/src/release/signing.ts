@@ -27,7 +27,7 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import { projectScope, runnerActor, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { type Tx, withAppendTx } from '../db/tx.ts';
+import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { loadRecipeRow, projectVault } from '../delivery/recipes.ts';
 import { deployWorkstation } from '../delivery/runs.ts';
 import {
@@ -41,6 +41,7 @@ import {
 import { conflict, forbidden, HttpError, notFound, unprocessable } from '../errors.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
 import { minisigKeyId, publicKeyLine, verifyMinisign } from './minisign.ts';
+import { reconcileSignatureItem, reconcileTargetItems } from './signing-desk.ts';
 
 /**
  * Release signing per deploy target (R30), server side. The server never signs and never sees a secret key: it asks the
@@ -117,6 +118,7 @@ export async function setTargetSigning(
         keyId: pk.keyId,
         publicKey: line,
         artefact: req.signing.artefact ?? 'release/manifest.json',
+        ...(req.signing.autoSign === true ? { autoSign: true } : {}),
       };
     }
     const before = targetSigning(t);
@@ -139,6 +141,8 @@ export async function setTargetSigning(
       ],
       { tx },
     );
+    // a new key, signing removed or not required: the items that waited for the old key close
+    await reconcileTargetItems(ctx, tx, targetId);
     return signing;
   });
 }
@@ -328,7 +332,9 @@ export async function prepareReleaseArtefact(
     version: release.version,
     repoId: release.repoId,
     ...(repo?.remote_url_normalized ? { remoteUrlNormalized: repo.remote_url_normalized } : {}),
-    commit: release.commit,
+    // a tagged release is packaged AT its tag (also by an older runner that ignores `tag`)
+    commit: release.tagSha ?? release.commit,
+    ...(release.tagSha && release.tagName ? { tag: release.tagName, tagCommit: release.tagSha } : {}),
     keyId: s.keyId,
     publicKey: s.publicKey,
     artefact: targetArtefactPath(s.artefact, t.name),
@@ -366,7 +372,7 @@ export async function applyArtefactPrepared(
   );
   if (!cmd) return 'no release.prepare was sent to this workstation for that release and target';
   if (!waiting(cmd)) return `that release.prepare is ${cmd.status} already`;
-  const t = await one(tx, 'SELECT org_id, project_id, signing FROM deploy_targets WHERE id=$1', [
+  const t = await one(tx, 'SELECT id, name, org_id, project_id, signing FROM deploy_targets WHERE id=$1', [
     msg.targetId,
   ]);
   const s = targetSigning(t);
@@ -411,6 +417,22 @@ export async function applyArtefactPrepared(
   // The report is the prepare's answer: the command is done (its later `command.result` is then a no-op).
   if (cmd.status === 'pending' || cmd.status === 'sent')
     await completeCommand(tx, cmd.id, true, undefined, ctx.clock.now());
+  // `autoSign`: ask this workstation (it holds the file) to sign at once; its own key policy still decides
+  if (s?.autoSign === true) {
+    const a = await currentArtefact(tx, msg.releaseId, msg.targetId);
+    const release = await one(tx, 'SELECT repo_id FROM release_ships WHERE id=$1', [msg.releaseId]);
+    const project = await one(tx, 'SELECT name, key FROM projects WHERE id=$1', [t.project_id]);
+    if (
+      a &&
+      release &&
+      project &&
+      !(await signatureFor(tx, msg.releaseId, msg.targetId, s.keyId, a.artefact_sha256))
+    ) {
+      await queueSign(ctx, tx, t, s, a, release.repo_id, project, workstationId);
+      afterCommit(tx, () => ctx.services.gateway.deliverPending(workstationId));
+    }
+  }
+  await reconcileSignatureItem(ctx, tx, msg.releaseId, msg.targetId);
   return null;
 }
 
@@ -431,6 +453,37 @@ export async function applyReleasePrepareResult(
 }
 
 // ---------------------------------------------------------------- route 1: the workstation holding the key
+
+/** Queues `release.sign` for the packaged artefact `a` of target `t` on the workstation that holds the file. */
+async function queueSign(
+  ctx: Ctx,
+  db: Queryable,
+  t: Row,
+  s: DeployTargetSigning,
+  a: Row,
+  repoId: string,
+  project: Row,
+  workstationId: string,
+): Promise<string> {
+  const payload: ReleaseSignPayload = {
+    releaseId: a.release_id,
+    targetId: t.id,
+    targetName: t.name,
+    projectName: String(project.name ?? project.key).slice(0, 120),
+    version: a.version,
+    keyId: s.keyId,
+    artefact: targetArtefactPath(s.artefact, t.name),
+    repoId,
+    artefactSha256: a.artefact_sha256,
+  };
+  return enqueueRunnerCommand(
+    db,
+    workstationId,
+    'release.sign',
+    payload,
+    new Date(ctx.clock.now().getTime() + SIGN_TTL_MS),
+  );
+}
 
 /** Queues `release.sign` on the workstation that packaged the artefact (the file to sign is there); held for a local yes. */
 export async function requestWorkstationSignature(
@@ -465,24 +518,7 @@ export async function requestWorkstationSignature(
   ]);
   if (!ws)
     throw conflict('no_workstation', 'the workstation that packaged the runner is gone: package it again');
-  const payload: ReleaseSignPayload = {
-    releaseId: req.releaseId,
-    targetId: t.id,
-    targetName: t.name,
-    projectName: String(project.name ?? project.key).slice(0, 120),
-    version: a.version,
-    keyId: s.keyId,
-    artefact: targetArtefactPath(s.artefact, t.name),
-    repoId: release.repo_id,
-    artefactSha256: a.artefact_sha256,
-  };
-  const commandId = await enqueueRunnerCommand(
-    ctx.pool,
-    ws.id,
-    'release.sign',
-    payload,
-    new Date(ctx.clock.now().getTime() + SIGN_TTL_MS),
-  );
+  const commandId = await queueSign(ctx, ctx.pool, t, s, a, release.repo_id, project, ws.id);
   void Promise.resolve(ctx.services.gateway.deliverPending(ws.id)).catch(() => undefined);
   return { commandId, state: 'signing' };
 }
@@ -520,6 +556,7 @@ async function appendSigned(
   minisig: string,
   source: 'workstation' | 'upload',
   actor: ReturnType<typeof userActor> | ReturnType<typeof runnerActor>,
+  signedBy?: string,
 ): Promise<void> {
   await ctx.store.append(
     [
@@ -542,6 +579,8 @@ async function appendSigned(
     ],
     { tx },
   );
+  // the signature is stored: the Desk item that asked for it closes
+  await reconcileSignatureItem(ctx, tx, a.release_id, t.id, signedBy);
 }
 
 /** `command.result` of `release.sign`: the signature is verified like an upload, or the command fails with the reason. */
@@ -555,10 +594,16 @@ export async function applyReleaseSignResult(
   error: string | undefined,
 ): Promise<void> {
   const now = ctx.clock.now();
-  if (!ok) return failCommandFinal(ctx.pool, commandId, error || 'not signed on the workstation', now);
+  // a failed sign leaves the release waiting for a signature: with `autoSign` that is when the Owner is asked
+  const failed = async (why: string) => {
+    await failCommandFinal(ctx.pool, commandId, why, now);
+    await withAppendTx(ctx.pool, (tx) =>
+      reconcileSignatureItem(ctx, tx, payload.releaseId, payload.targetId),
+    );
+  };
+  if (!ok) return failed(error || 'not signed on the workstation');
   const r = ReleaseSignResultSchema.safeParse(result);
-  if (!r.success)
-    return failCommandFinal(ctx.pool, commandId, 'the workstation answered without a signature', now);
+  if (!r.success) return failed('the workstation answered without a signature');
   const fail = await withAppendTx(ctx.pool, async (tx) => {
     const t = await one(tx, 'SELECT * FROM deploy_targets WHERE id=$1 AND removed_at IS NULL', [
       payload.targetId,
@@ -577,7 +622,7 @@ export async function applyReleaseSignResult(
   });
   if (fail) {
     ctx.log.warn({ commandId, workstationId }, `release.sign result refused: ${fail}`);
-    return failCommandFinal(ctx.pool, commandId, fail, now);
+    return failed(fail);
   }
   await completeCommand(ctx.pool, commandId, true, undefined, now);
 }
@@ -629,7 +674,7 @@ export async function uploadReleaseSignature(
     const v = checkSignature(s, a, req.minisig);
     if (!v.ok) throw new HttpError(422, v.code, v.message);
     if (!(await signatureFor(tx, req.releaseId, t.id, s.keyId, a.artefact_sha256)))
-      await appendSigned(ctx, tx, t, a, s, req.minisig, 'upload', userActor(user.id));
+      await appendSigned(ctx, tx, t, a, s, req.minisig, 'upload', userActor(user.id), user.id);
     return {
       state: await stateOf(
         tx,

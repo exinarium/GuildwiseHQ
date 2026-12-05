@@ -113,7 +113,7 @@ The setup lives in the project vault. A git vault is backed up with its reposito
 
 ## Signing the runner per environment {#runner-signing}
 
-A deploy target can require a **signed runner**. Each environment has its own key: for example a test key for the test site and your offline key for the live site. The secret key never reaches the server or an agent. The project Owner turns the requirement on with the deploy target's signing setting (`PUT /api/deploy-targets/:id/signing`, with **Confirm it's you**); there is no form for it in the deploy-target editor yet.
+A deploy target can require a **signed runner**. Each environment has its own key: for example a test key for the test site and your offline key for the live site. The secret key never reaches the server or an agent. The project Owner turns the requirement on under Places on the Environments page: press **Runner signing** on the server, paste the `.pub` file (never the secret key), and choose **Only deploy a signed runner**. Saving asks **Confirm it's you**. When a release is packaged and waits for your signature, a Desk item "Sign release <version> for <place> on your Mac" opens the release sheet; it closes by itself once a valid signature is stored.
 
 For such a place the release sheet shows **Runner: waiting for signature**, or **Runner: signed by** the key id once done, and **Release** stays off with "Waiting for a signed runner for" that place. A place with no requirement shows **Runner: not required**. Choose a route:
 

@@ -161,6 +161,14 @@ export const DeskItemDtoSchema = z.object({
       linkExpiresAt: z.string().optional(),
       journeyName: z.string().optional(),
       linkId: z.string().optional(),
+      /** `release_signature` items: the release and target waiting for a signature, and where the release sheet opens. */
+      releaseId: z.string().optional(),
+      targetId: z.string().optional(),
+      version: z.string().optional(),
+      targetName: z.string().optional(),
+      env: z.string().optional(),
+      commit: z.string().optional(),
+      projectKey: z.string().optional(),
       /** code v7 design gate (`approval_step` at the gate): the existing design report the owner approves. */
       design: z
         .object({ reportPath: z.string().nullable(), commit: z.string().nullable(), summary: z.string() })

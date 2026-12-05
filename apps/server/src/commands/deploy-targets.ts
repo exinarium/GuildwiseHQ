@@ -13,7 +13,9 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { duplicateOfPlace, placeBlockFor } from '../delivery/environments.ts';
+import { targetSigning } from '../delivery/signing-gate.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
+import { reconcileTargetItems } from '../release/signing-desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { projectScope, userActor } from './common.ts';
 
@@ -35,6 +37,7 @@ export function toTargetDto(t: Row): DeployTargetDto {
     testHosts: t.test_hosts ?? [],
     secretNames: t.secret_names ?? [],
     role: t.role ?? 'active',
+    signing: targetSigning(t),
   };
 }
 
@@ -359,5 +362,7 @@ export async function removeDeployTarget(
       ],
       { tx },
     );
+    // the Desk items that asked for a signature for this target close with it
+    await reconcileTargetItems(ctx, tx, targetId);
   });
 }

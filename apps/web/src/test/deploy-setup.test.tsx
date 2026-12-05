@@ -35,7 +35,7 @@ const calls: Array<{ method: string; url: string; body?: any }> = [];
 let routes: Record<string, (init: RequestInit) => Response> = {};
 beforeEach(() => {
   calls.length = 0;
-  routes = {};
+  routes = { [`GET /api/projects/${PROJECT}/ci-checks`]: () => json({ repos: [] }) };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -316,12 +316,11 @@ describe('model', () => {
 
 // ------------------------------------------------------------------------------------------------ helpers of the page tests
 
-const mountPage = () => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const mountPage = (qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }), search = '') => {
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/p/P5/environments']}>
+        <MemoryRouter initialEntries={[`/p/P5/environments${search}`]}>
           <Routes>
             <Route path="/p/:projectKey/environments" element={<ProjectEnvironments />} />
           </Routes>
@@ -691,6 +690,18 @@ describe('the server status and places', () => {
     const ro = await screen.findByTestId('env-card-production');
     expect(within(ro).getByTestId('env-release-production')).toBeDisabled();
     expect(within(ro).getByTestId('env-readonly-production')).toHaveTextContent('Only the project owner');
+  });
+
+  it('the Desk link opens the release sheet on the commit, also when the setup state is already cached', async () => {
+    serveProject();
+    serve(savedState({ deliveryMode: 'recipe' }, { dryRunMissing: [], recipeStatus: 'approved' }));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mountPage(qc);
+    await screen.findByTestId('env-card-production');
+    cleanup();
+    mountPage(qc, '?release=production&commit=abc1234');
+    await screen.findByTestId('env-card-production');
+    expect(await screen.findByTestId('release-sheet')).toBeInTheDocument();
   });
 
   it('an Admin (not the project owner) gets a working Release button on the live card; a member does not', async () => {

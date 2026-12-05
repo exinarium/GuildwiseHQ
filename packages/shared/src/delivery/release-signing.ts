@@ -75,6 +75,8 @@ export const SetDeployTargetSigningRequestSchema = z.object({
         .max(200)
         .regex(/^(?!\/)(?!.*\.\.)[A-Za-z0-9._/-]+$/)
         .optional(),
+      /** Ask the packaging workstation to sign at once (its own key policy still decides). */
+      autoSign: z.boolean().optional(),
     })
     .nullable(),
 });
@@ -133,3 +135,6 @@ export function targetArtefactPath(artefact: string, targetName: string): string
   const i = artefact.lastIndexOf('/');
   return i < 0 ? `${slug}/${artefact}` : `${artefact.slice(0, i)}/${slug}/${artefact.slice(i + 1)}`;
 }
+
+/** Desk subkind of the item that asks the Owner to sign a packaged release (release_signature:<target>:<release>). */
+export const RELEASE_SIGNATURE_SUBKIND = 'release_signature';
