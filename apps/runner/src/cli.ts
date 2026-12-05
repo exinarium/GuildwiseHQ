@@ -113,7 +113,7 @@ import {
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { writeOffers } from './setup/offers.ts';
-import { chromiumPdfRenderer, type PdfStatus } from './storage/pdf.ts';
+import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
 import { clamdClient } from './storage/scan.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
@@ -900,15 +900,6 @@ function runnerAlive(statusFile: string): boolean {
     return false;
   }
 }
-/** What the PDF renderer's status means in words (doctor and `pdf-renderer status`). */
-export function pdfStatusText(st: PdfStatus): string {
-  if (st.ready)
-    return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
-  if (st.reason === 'missing')
-    return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
-  return `${st.detail}: PDF copies of form answers stay off`;
-}
-
 /**
  * Reports the PDF renderer, or installs its browser through the checksum-verified installer into the shared cache
  * (the same one tester shifts use). Never runs `playwright install`.

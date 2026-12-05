@@ -37,6 +37,15 @@ export interface PdfRenderer {
   close(): Promise<void>;
 }
 
+/** What the PDF renderer's status means in words (doctor and `pdf-renderer status`). */
+export function pdfStatusText(st: PdfStatus): string {
+  if (st.ready)
+    return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
+  if (st.reason === 'missing')
+    return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
+  return `${st.detail}: PDF copies of form answers stay off`;
+}
+
 export interface ChromiumPdfOptions {
   /** The Guildwise tool folder: the browser is <root>/playwright-browsers/chromium_headless_shell-<rev>. */
   toolchainsRoot?: string;

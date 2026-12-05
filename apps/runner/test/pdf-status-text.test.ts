@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pdfStatusText } from '../src/cli.ts';
+import { pdfStatusText } from '../src/storage/pdf.ts';
 
 describe('what doctor and `pdf-renderer status` say about the PDF renderer', () => {
   it('ready names the shared verified copy', () => {
