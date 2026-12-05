@@ -208,7 +208,7 @@ const base = (exec: Executor, dir: string) => ({
   tmpRoot: tmp(),
 });
 
-describe.skipIf(!bwrapOk)('a link that leaves the worktree through a symbolic link', () => {
+describe('a link that leaves the worktree through a symbolic link', () => {
   const outside = realpathSync(tmp());
   const files = {
     'package.json': P,
@@ -232,7 +232,7 @@ describe.skipIf(!bwrapOk)('a link that leaves the worktree through a symbolic li
     return { r, ran };
   };
 
-  it('is refused by the real box, naming the entry', async () => {
+  it.skipIf(!bwrapOk)('is refused by the real box, naming the entry', async () => {
     const { r, ran } = await run();
     expect(r).toMatchObject({
       ok: false,
@@ -243,15 +243,15 @@ describe.skipIf(!bwrapOk)('a link that leaves the worktree through a symbolic li
     expect(ran).toBe(false);
   });
 
-  it('is refused through the injectable hook too', async () => {
+  it.skipIf(!bwrapOk)('is refused through the injectable hook too', async () => {
     const { r, ran } = await run(async (_d, raws) => new Set(raws));
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('through a symbolic link') });
     expect(ran).toBe(false);
   });
 
-  it('a symlink that stays inside the worktree passes the box check', async () => {
+  it.skipIf(!bwrapOk)('a relative symlink that stays inside the worktree passes the box check', async () => {
     const dir = ws({ ...files, 'real/package.json': P });
-    symlinkSync(join(dir, 'real'), join(dir, 'shared'));
+    symlinkSync('real', join(dir, 'shared'));
     const r = await runDependencyChange(
       base(
         stagingReal(async () => ok0),

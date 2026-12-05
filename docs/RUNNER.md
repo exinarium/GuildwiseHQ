@@ -2655,6 +2655,9 @@ dependencies), `aom devops install <tool> add <pkg>[@range]... [--dev]` or `... 
   `link escapes the worktree` (or `(through a symbolic link)`), `absolute link`, `file: spec`, `patch: spec`, `git URL`,
   `non-registry URL`, `not a registry package`, or a URL rule (`a URL goes to a host that is not an allowed registry`).
   Lockfiles checked as text name the line. A spec value is never echoed.
+- **Symbolic links are judged as seen inside the check box.** The worktree is mounted at `/w` there, so a symbolic link
+  inside the worktree must be relative to count as inside it; an absolute symbolic link (a host path) is outside `/w`
+  and the link is refused as `link escapes the worktree (through a symbolic link)`.
 - **No proxy or TLS settings from the project.** `.npmrc` `proxy`, `https-proxy`, `http-proxy`, `noproxy`, `strict-ssl`,
   `ca`, `cafile`, `cert`, `key` (and the like), `.yarnrc` `proxy`/`https-proxy`/`strict-ssl`/`ca`/`cafile`, `.yarnrc.yml`
   `httpProxy`, `httpsProxy`, `enableStrictSsl`, `caFilePath`, `httpsCaFilePath`, `httpsCertFilePath`, `httpsKeyFilePath`,
