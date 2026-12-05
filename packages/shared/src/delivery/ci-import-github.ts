@@ -3,9 +3,10 @@ import {
   CI_ENV_NAME,
   CI_MAX_ENV,
   type CI_POSTGRES_VERSIONS,
-  CI_RESERVED_ENV,
   type CiJob,
   type CiStep,
+  isCiReservedEnv,
+  isCiReservedUrlEnv,
 } from './ci.ts';
 import type {
   CiImportDraft,
@@ -350,6 +351,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
 
     // Job env: workflow env, then the job's own (the job wins). Literal values only.
     const env: Record<string, string> = {};
+    const reservedEnv: string[] = [];
     const jobEnvRaw = { ...wfEnv, ...(isObj(job.env) ? job.env : {}) };
     for (const [k, v] of Object.entries(jobEnvRaw)) {
       const lit = literal(v);
@@ -361,9 +363,13 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         jobItem('needs_decision', r.kind, `variable ${k} ${refDetail(r)}: it is left out`);
       } else if (findSecret(value))
         jobItem('needs_decision', 'secret_value', `variable ${k} looks like a secret: it is left out`);
-      else if (!CI_ENV_NAME.test(k) || CI_RESERVED_ENV.has(k) || value.length > ENV_VALUE_MAX)
+      else if (!CI_ENV_NAME.test(k) || value.length > ENV_VALUE_MAX)
         jobItem('needs_decision', 'expression', `variable ${k} cannot be set in CI checks: it is left out`);
-      else env[k] = value;
+      else {
+        // a name the runner manages stays here only until the test Postgres had its chance to take it as its URL
+        env[k] = value;
+        if (isCiReservedEnv(k)) reservedEnv.push(k);
+      }
     }
     const pg = services[0];
     if (pg) {
@@ -374,7 +380,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
       ];
       const urlRe = new RegExp(`^postgres(?:ql)?://[^@\\s]*@(?:${hosts.join('|')})(?:[:/?]|$)`);
       const urlVars = Object.keys(env).filter((k) => urlRe.test(env[k] ?? ''));
-      const urlVar = urlVars.find((k) => SECRET_NAME.test(k));
+      const urlVar = urlVars.find((k) => SECRET_NAME.test(k) && !isCiReservedUrlEnv(k));
       // A URL variable the test Postgres cannot fill (its name is not UPPER_SNAKE_CASE, or a second one): it points at
       // GitHub's service, so it is left out and listed.
       for (const k of urlVars.filter((k) => k !== urlVar)) {
@@ -397,6 +403,14 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
           'the test Postgres URL is given in DATABASE_URL: check the variable your tests read',
         );
       }
+    }
+    for (const k of reservedEnv.filter((k) => k in env)) {
+      delete env[k];
+      jobItem(
+        'needs_decision',
+        'reserved_env',
+        `variable ${k} is managed by the runner and cannot be set in CI checks: it is left out`,
+      );
     }
     const envKeys = Object.keys(env);
     for (const k of envKeys.slice(CI_MAX_ENV)) {
@@ -512,12 +526,13 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
             kind: 'secret_value',
             detail: `variable ${k} looks like a secret`,
           });
-        else if (
-          !CI_ENV_NAME.test(k) ||
-          CI_RESERVED_ENV.has(k) ||
-          value.length > ENV_VALUE_MAX ||
-          pg?.urlEnv === k
-        )
+        else if (isCiReservedEnv(k))
+          blocks.push({
+            decision: 'needs_decision',
+            kind: 'reserved_env',
+            detail: `variable ${k} is managed by the runner and cannot be set in CI checks`,
+          });
+        else if (!CI_ENV_NAME.test(k) || value.length > ENV_VALUE_MAX || pg?.urlEnv === k)
           blocks.push({
             decision: 'needs_decision',
             kind: 'expression',

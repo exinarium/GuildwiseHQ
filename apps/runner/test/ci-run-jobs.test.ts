@@ -179,6 +179,41 @@ describe('runCiJobs', () => {
     expect(r[0]?.logTail).toContain('[job|none]');
   });
 
+  it('never passes a variable the runner manages (LD_PRELOAD, BASH_ENV, GIT_*) to the sandbox launch', async () => {
+    const seen: Array<Record<string, string>> = [];
+    const i = input(
+      [
+        {
+          name: 'v',
+          services: [],
+          secrets: [],
+          env: { LD_PRELOAD: './x.so', KEEP_JOB: 'j' },
+          steps: [
+            {
+              name: 'Own',
+              env: { LD_LIBRARY_PATH: '.', BASH_ENV: './evil.sh', GIT_DIR: '/x', KEEP_STEP: 's' },
+              run: 'echo ok',
+            },
+          ],
+        },
+      ],
+      {
+        launch: async (argv, _k, o) => {
+          seen.push(o.extraEnv);
+          // never hand the refused names to a real process in the test either
+          return { cmd: argv[0] as string, args: argv.slice(1), env: { PATH: process.env.PATH ?? '' } };
+        },
+      },
+    );
+    const r = await runCiJobs(i);
+    expect(r[0]?.status).toBe('passed');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ KEEP_JOB: 'j', KEEP_STEP: 's', CI: 'true' });
+    for (const k of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'BASH_ENV', 'GIT_DIR'])
+      expect(seen[0]).not.toHaveProperty(k);
+    expect(r[0]?.logTail.join('\n')).toContain('left out: LD_PRELOAD (managed by the runner)');
+  });
+
   it('runs a step in its own folder (relative to the repository), else in the job folder', async () => {
     const i = input([]);
     mkdirSync(join(i.checkout, 'app', 'web'), { recursive: true });

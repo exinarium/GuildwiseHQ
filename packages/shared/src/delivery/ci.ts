@@ -27,15 +27,27 @@ const RepoRelPath = z
   );
 
 export const CI_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-/** Variables the sandbox sets itself: a job or step cannot set them. */
-export const CI_RESERVED_ENV: ReadonlySet<string> = new Set([
-  'PATH',
-  'HOME',
-  'PWD',
-  'SHELL',
-  'USER',
-  'TMPDIR',
-]);
+/**
+ * Variables a job or step cannot set: the sandbox's own (PATH, HOME, …), and every name that changes how a process starts
+ * (the loader's LD_*, the shell's BASH_ENV/ENV/IFS, interpreter start-up hooks) or the runner's and git's own settings.
+ * CI variables reach the environment of the process that starts the sandbox, so a loader variable such as LD_PRELOAD
+ * would run repository code on the host. The same names a toolchain may not set.
+ */
+const CI_RESERVED_ENV_RE =
+  /^(PATH|HOME|PWD|USERPROFILE|TMP|TMPDIR|TEMP|SHELL|USER|LOGNAME|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PERL5LIB|RUBYLIB|LD_.*|DYLD_.*|AOM_.*|CLAUDE.*|ANTHROPIC.*|GIT_.*|NPM_CONFIG_.*|npm_config_.*|NUGET_.*|DOTNET_CLI_HOME)$/;
+
+/** True when a job or step may not set this variable (see `CI_RESERVED_ENV_RE`). */
+export function isCiReservedEnv(name: string): boolean {
+  return CI_RESERVED_ENV_RE.test(name);
+}
+
+/**
+ * True when the test Postgres URL may not go in this variable. The runner creates that value itself (never repository
+ * text), so only the names that change how a process starts matter; an AOM_* name (such as AOM_TEST_DB_URL) is allowed.
+ */
+export function isCiReservedUrlEnv(name: string): boolean {
+  return isCiReservedEnv(name) && !name.startsWith('AOM_');
+}
 export const CI_MAX_ENV = 40;
 
 const CiEnvSchema = z
@@ -158,11 +170,25 @@ export function validateCiDefinition(input: unknown): CiParse {
     seen.add(key);
     const dupSecret = job.secrets.find((s, i) => job.secrets.indexOf(s) !== i);
     if (dupSecret) return { ok: false, error: `job "${job.name}" asks for the secret ${dupSecret} twice` };
+    // secrets and the test Postgres URL are variables of the step's process too
+    const reservedSecret = job.secrets.find(isCiReservedEnv);
+    if (reservedSecret)
+      return {
+        ok: false,
+        error: `job "${job.name}": the secret ${reservedSecret} has a name the runner manages: rename it`,
+      };
+    const reservedUrl = job.services.find((s) => isCiReservedUrlEnv(s.urlEnv));
+    if (reservedUrl)
+      return {
+        ok: false,
+        error: `job "${job.name}": the test Postgres URL cannot go in ${reservedUrl.urlEnv}, a variable the runner manages`,
+      };
     if (job.services.filter((s) => s.kind === 'postgres').length > 1)
       return { ok: false, error: `job "${job.name}" has two test Postgres services: one is enough` };
     const envProblem = (env: Record<string, string> | undefined, at: string): string | null => {
       for (const name of Object.keys(env ?? {})) {
-        if (CI_RESERVED_ENV.has(name)) return `${at}: the variable ${name} is set by the sandbox itself`;
+        if (isCiReservedEnv(name))
+          return `${at}: the variable ${name} is managed by the runner and cannot be set in CI checks`;
         if (job.secrets.includes(name))
           return `${at}: the variable ${name} has the name of a secret the job asks for`;
         if (job.services.some((s) => s.urlEnv === name))

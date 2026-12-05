@@ -58,17 +58,22 @@ describe('GitHub Actions import: real workflows', () => {
     expect(r.items.some((i) => i.kind === 'service_setting' && i.detail.includes('AOM_TEST_DB_URL'))).toBe(
       true,
     );
-    // The runner job: the sudo step is listed, the literal step env is kept.
+    // The runner job: the sudo step is listed, and so is the step whose variable has a name the runner manages (AOM_*).
     const runner = job(r, 'Runner tests');
-    expect(runner.steps.map((s) => s.name)).toEqual(['Install dependencies', 'Runner tests']);
-    expect(runner.steps[1]?.env).toEqual({ AOM_SKIP_DOTNET_SANDBOX: '1' });
+    expect(runner.steps.map((s) => s.name)).toEqual(['Install dependencies']);
+    expect(r.items.find((i) => i.kind === 'reserved_env')).toMatchObject({
+      job: 'runner',
+      step: 'Runner tests',
+      countsStep: true,
+      decision: 'needs_decision',
+    });
     const sudo = r.items.find((i) => i.kind === 'sudo');
     expect(sudo).toMatchObject({ job: 'runner', step: 'Install the sandbox tools', countsStep: true });
     // Checkout and setup actions are skipped, not decisions.
     const uses = r.items.filter((i) => i.kind === 'uses');
     expect(uses.length).toBe(16);
     expect(uses.every((i) => i.decision === 'skipped' && i.countsStep)).toBe(true);
-    expect(r.totals).toEqual({ workflowSteps: 29, importedSteps: 12, listedSteps: 17 });
+    expect(r.totals).toEqual({ workflowSteps: 29, importedSteps: 11, listedSteps: 18 });
   });
 
   it('codeql: no job proposed, the matrix entry and actions listed', () => {
@@ -441,6 +446,70 @@ jobs:
     );
     expect(r.files[0]?.triggers).toEqual(['schedule', 'workflow_dispatch']);
     expect(r.items.find((i) => i.kind === 'trigger')?.detail).toContain('schedule, workflow_dispatch');
+  });
+
+  it('a variable the runner manages (LD_PRELOAD, BASH_ENV) is listed, never proposed', () => {
+    const r = run(
+      wf(`on: push
+env:
+  LD_LIBRARY_PATH: ./lib
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      LD_PRELOAD: ./x.so
+      NODE_ENV: test
+    steps:
+      - name: Build
+        run: make
+      - name: Test
+        env:
+          BASH_ENV: ./evil.sh
+        run: make test
+`),
+    );
+    const t = job(r, 'test');
+    expect(t.env).toEqual({ NODE_ENV: 'test' });
+    expect(t.steps.map((s) => s.name)).toEqual(['Build']);
+    const reserved = r.items.filter((i) => i.kind === 'reserved_env');
+    expect(reserved.map((i) => [i.step, i.countsStep, i.detail.split(' ')[1]])).toEqual([
+      [null, false, 'LD_LIBRARY_PATH'],
+      [null, false, 'LD_PRELOAD'],
+      ['Test', true, 'BASH_ENV'],
+    ]);
+    expect(reserved.every((i) => i.decision === 'needs_decision')).toBe(true);
+    expect(r.totals).toEqual({ workflowSteps: 2, importedSteps: 1, listedSteps: 1 });
+  });
+
+  it('a Postgres URL in an AOM_* variable becomes the test Postgres URL, a loader name does not', () => {
+    const r = run(
+      wf(`on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+    env:
+      AOM_TEST_DB_URL: postgres://u:p@localhost:5432/test
+    steps:
+      - run: pnpm test
+  b:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+    env:
+      LD_PRELOAD: postgres://u:p@localhost:5432/test
+    steps:
+      - run: pnpm test
+`),
+    );
+    expect(job(r, 'a').services[0]?.urlEnv).toBe('AOM_TEST_DB_URL');
+    const b = job(r, 'b');
+    expect(b.services[0]?.urlEnv).toBe('DATABASE_URL');
+    expect(b.env).toBeUndefined();
+    expect(r.items.some((i) => i.job === 'b' && i.detail.includes('LD_PRELOAD'))).toBe(true);
   });
 
   it('a secret-looking value is never imported nor shown', () => {

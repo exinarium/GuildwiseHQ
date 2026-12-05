@@ -32,6 +32,7 @@ export type CiImportKind =
   | 'expression'
   | 'github_file'
   | 'github_env'
+  | 'reserved_env'
   | 'service'
   | 'service_setting'
   | 'if'

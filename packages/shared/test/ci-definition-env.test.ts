@@ -52,7 +52,7 @@ describe('CI checks: variables and step folders', () => {
       });
     expect(v({ env: { PATH: '/x' } })).toMatchObject({
       ok: false,
-      error: expect.stringContaining('set by the sandbox'),
+      error: expect.stringContaining('managed by the runner'),
     });
     expect(v({ secrets: ['NPM_TOKEN'], env: { NPM_TOKEN: 'x' } })).toMatchObject({ ok: false });
     expect(
@@ -63,6 +63,66 @@ describe('CI checks: variables and step folders', () => {
     });
     expect(v({ env: { '1BAD': 'x' } }).ok).toBe(false);
     expect(v({ steps: [{ name: 's', workdir: '../up', run: 'x' }] }).ok).toBe(false);
+  });
+
+  it('refuses the names that change how a process starts, in job and step variables', () => {
+    const v = (job: Record<string, unknown>) =>
+      validateCiDefinition({
+        version: 1,
+        repo: 'r',
+        jobs: [{ name: 'j', steps: [{ name: 's', run: 'x' }], ...job }],
+      });
+    for (const name of [
+      'LD_PRELOAD',
+      'LD_LIBRARY_PATH',
+      'LD_AUDIT',
+      'DYLD_INSERT_LIBRARIES',
+      'BASH_ENV',
+      'ENV',
+      'IFS',
+      'NODE_OPTIONS',
+      'NODE_PATH',
+      'PYTHONPATH',
+      'PERL5LIB',
+      'RUBYLIB',
+      'GIT_DIR',
+      'AOM_TOKEN',
+      'CLAUDE_CONFIG_DIR',
+      'ANTHROPIC_API_KEY',
+      'npm_config_registry',
+    ]) {
+      expect(v({ env: { [name]: './x.so' } })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(`job "j": the variable ${name} is managed by the runner`),
+      });
+      expect(v({ steps: [{ name: 's', env: { [name]: './x.so' }, run: 'x' }] })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(`step 1 ("s"): the variable ${name} is managed by the runner`),
+      });
+    }
+    // ordinary names, and names that only start like a reserved one, stay allowed
+    expect(
+      v({ env: { NODE_ENV: 'test', GITHUB_ACTIONS: 'true', LDFLAGS: '-s', ENVIRONMENT: 'ci' } }).ok,
+    ).toBe(true);
+  });
+
+  it('refuses a secret or a test Postgres URL variable with a name the runner manages', () => {
+    const v = (job: Record<string, unknown>) =>
+      validateCiDefinition({
+        version: 1,
+        repo: 'r',
+        jobs: [{ name: 'j', steps: [{ name: 's', run: 'x' }], ...job }],
+      });
+    expect(v({ secrets: ['LD_PRELOAD'] })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('the secret LD_PRELOAD'),
+    });
+    expect(v({ services: [{ kind: 'postgres', urlEnv: 'LD_PRELOAD' }] })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('LD_PRELOAD'),
+    });
+    // the runner makes the URL itself: an AOM_* name for it is fine
+    expect(v({ services: [{ kind: 'postgres', urlEnv: 'AOM_TEST_DB_URL' }] }).ok).toBe(true);
   });
 
   it('ciDiff names variables and folders, never values', () => {

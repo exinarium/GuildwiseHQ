@@ -10,6 +10,7 @@ import {
   type CiJob,
   type CiJobResult,
   type CiStepResult,
+  isCiReservedEnv,
   isSafeRelativeDir,
 } from '@aom/shared';
 import { stripAnsi } from '../checks/attribute.ts';
@@ -19,6 +20,24 @@ import { redactSecrets } from '../secrets/redact.ts';
 /** An install that needed the network the sandbox does not have: the workstation lacks a package, the code is not at fault. */
 export const OFFLINE_INSTALL =
   /ERR_PNPM_NO_OFFLINE_META|ERR_PNPM_NO_OFFLINE_TARBALL|ENOTCACHED|EAI_AGAIN|getaddrinfo/;
+
+/**
+ * A job's or step's own variables without the names the runner manages (LD_*, BASH_ENV, GIT_*, …). These variables
+ * reach the process that starts the sandbox, so a loader variable must never pass, even from a definition that skipped
+ * validation. `dropped` names what was left out.
+ */
+export function ciOwnEnv(env: Record<string, string> | undefined): {
+  env: Record<string, string>;
+  dropped: string[];
+} {
+  const out: Record<string, string> = {};
+  const dropped: string[] = [];
+  for (const [k, v] of Object.entries(env ?? {})) {
+    if (isCiReservedEnv(k)) dropped.push(k);
+    else out[k] = v;
+  }
+  return { env: out, dropped };
+}
 
 export interface CiServiceForward {
   name: string;
@@ -211,7 +230,10 @@ async function runJob(
       }
     }
     // job variables, then step variables (the step wins); the test Postgres URL and granted secrets always win
-    const jobEnv = { ...i.env(job), ...(job.env ?? {}) };
+    const ownJobEnv = ciOwnEnv(job.env);
+    if (ownJobEnv.dropped.length)
+      log(`## left out: ${ownJobEnv.dropped.join(', ')} (managed by the runner)\n`);
+    const jobEnv = { ...i.env(job), ...ownJobEnv.env };
     const fixedEnv = { ...(services?.env ?? {}), ...secrets.env };
     const timeoutMs = (job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000;
     const deadline = now() + timeoutMs;
@@ -245,7 +267,10 @@ async function runJob(
         log(`## could not run here: the working folder ${step.workdir} is not in the repository\n`);
         break;
       }
-      const extraEnv = { ...jobEnv, ...(step.env ?? {}), ...fixedEnv };
+      const ownStepEnv = ciOwnEnv(step.env);
+      if (ownStepEnv.dropped.length)
+        log(`## left out: ${ownStepEnv.dropped.join(', ')} (managed by the runner)\n`);
+      const extraEnv = { ...jobEnv, ...ownStepEnv.env, ...fixedEnv };
       let l: CheckLaunch;
       try {
         l = await i.launch(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], key, {
