@@ -111,9 +111,9 @@ import {
   instanceOfUser,
   instanceStartupPaths,
 } from './setup/admin-command.ts';
-import { registerSetupCommand } from './setup/command.ts';
+import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import { writeOffers } from './setup/offers.ts';
-import { chromiumPdfRenderer } from './storage/pdf.ts';
+import { chromiumPdfRenderer, type PdfStatus } from './storage/pdf.ts';
 import { clamdClient } from './storage/scan.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
@@ -703,14 +703,12 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
     line(up, 'clamd', up ? `clamd reachable at ${addr}` : `clamd not reachable at ${addr}`);
   }
   {
-    const st = await chromiumPdfRenderer({ browsersPath: join(paths.root, 'browsers') }).status();
-    line(
-      st.ready ? true : 'warn',
-      'PDF renderer',
-      st.ready
-        ? 'ready (Chrome Headless Shell)'
-        : 'missing — run guildwise-runner pdf-renderer install (PDF copies of form answers stay off until then)',
-    );
+    const r = chromiumPdfRenderer();
+    const st = await r.status();
+    await r.close();
+    line(st.ready ? true : 'warn', 'PDF renderer', pdfStatusText(st));
+    const old = join(paths.root, 'browsers');
+    if (existsSync(old)) line(true, 'PDF renderer', `${old} is no longer used and can be removed`);
   }
   {
     const conn = connectionLine(paths.status);
@@ -902,22 +900,54 @@ function runnerAlive(statusFile: string): boolean {
     return false;
   }
 }
-/** Installs or reports the PDF renderer (Chrome Headless Shell) in the data dir browsers folder. */
-/** Replaces the runner token. The runner must be stopped: a second connection would supersede the running one. */
+/** What the PDF renderer's status means in words (doctor and `pdf-renderer status`). */
+export function pdfStatusText(st: PdfStatus): string {
+  if (st.ready)
+    return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
+  if (st.reason === 'missing')
+    return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
+  return `${st.detail}: PDF copies of form answers stay off`;
+}
+
+/**
+ * Reports the PDF renderer, or installs its browser through the checksum-verified installer into the shared cache
+ * (the same one tester shifts use). Never runs `playwright install`.
+ */
 async function pdfRendererCmd(action: string, opts: { dataDir?: string; pairing?: string }): Promise<void> {
-  const r = chromiumPdfRenderer({ browsersPath: join(pairingPaths(opts).root, 'browsers') });
+  const r = chromiumPdfRenderer();
   try {
     if (action === 'status') {
       const st = await r.status();
-      console.log(
-        st.ready
-          ? 'PDF renderer: ready'
-          : 'PDF renderer: missing — run `guildwise-runner pdf-renderer install`',
-      );
+      console.log(`PDF renderer: ${pdfStatusText(st)}`);
       if (!st.ready) process.exitCode = 1;
     } else if (action === 'install') {
-      await r.install({ log: (l) => console.log(l) });
-      console.log('PDF renderer: installed');
+      const st = await r.status();
+      if (st.ready) {
+        console.log('PDF renderer: already installed');
+        return;
+      }
+      if (st.reason === 'unpinned') {
+        console.log(`PDF renderer: ${st.detail}; nothing was downloaded`);
+        process.exitCode = 1;
+        return;
+      }
+      const sel = selectPairings(opts);
+      if (sel.entries.some((e) => runnerAlive(runnerPaths(entryDir(sel.root, e)).status))) {
+        console.log(
+          'PDF renderer: the runner is running: it installs the verified browser itself (restart it, or use Check again)',
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const res = await keepingToolPin(
+        policyDir(),
+        () => installE2eBrowserNow((l) => console.log(l)),
+        undefined,
+        (l) => console.log(l),
+      );
+      if (res.libs) console.log(`${res.libs.detail}${res.libs.fix ? ` ${res.libs.fix}` : ''}`);
+      console.log(res.ok ? `PDF renderer: installed (${res.detail})` : `PDF renderer: ${res.detail}`);
+      if (!res.ok) process.exitCode = 1;
     } else {
       throw new Error('Use `pdf-renderer install` or `pdf-renderer status`.');
     }
@@ -1911,7 +1941,7 @@ export function buildProgram(): Command {
   program
     .command('pdf-renderer <action>')
     .description(
-      'install or check the browser that makes PDF copies of form answers (action: install | status)',
+      'install or check the checksum-verified browser that makes PDF copies of form answers, shared with E2E tests (action: install | status)',
     )
     .option(...pairingOpt)
     .option(...dataDirOpt)

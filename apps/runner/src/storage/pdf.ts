@@ -1,37 +1,55 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import {
+  chromiumPlatformPinned,
+  type RunnerChromiumStatus,
+  runnerChromiumStatus,
+} from '../toolchain/playwright.ts';
+import type { Platform } from '../toolchain/types.ts';
+import { toolchainsRoot } from '../toolchain/user-install.ts';
 
 /** Why a PDF copy could not be made. The code is all that is ever logged or returned: never the HTML. */
 export type PdfFailure = 'pdf_unavailable' | 'pdf_failed' | 'pdf_timeout';
 
+/** Why the renderer cannot start (local detail only; the wire carries the code). */
+export type PdfUnavailableReason = 'unpinned' | 'missing' | 'untrusted' | 'launch';
+
 export class PdfError extends Error {
-  constructor(readonly code: PdfFailure) {
-    super(code);
+  constructor(
+    readonly code: PdfFailure,
+    /** A fixed string the runner writes itself: never HTML or answer text. */
+    readonly detail?: string,
+    readonly reason?: PdfUnavailableReason,
+  ) {
+    super(detail ? `${code}: ${detail}` : code);
     this.name = 'PdfError';
   }
 }
 
+export type PdfStatus =
+  | { ready: true; version?: string; executablePath: string; browsersPath: string; browserVersion?: string }
+  | { ready: false; reason: 'unpinned' | 'missing' | 'untrusted'; detail: string; browsersPath?: string };
+
 export interface PdfRenderer {
   /** HTML in, PDF bytes out. Throws PdfError. Never logs or returns the HTML in an error. */
   render(html: string, signal: AbortSignal): Promise<Buffer>;
-  status(): Promise<{ ready: boolean; version?: string }>;
-  /** Downloads the headless browser as the runner user; its system libraries are the installer's baseline (no root here). */
-  install(opts: { log: (line: string) => void; signal?: AbortSignal }): Promise<void>;
+  /** Where the verified shared browser is. The renderer never downloads one. */
+  status(): Promise<PdfStatus>;
   close(): Promise<void>;
 }
 
 export interface ChromiumPdfOptions {
-  /** `<data dir>/browsers`: the runner's own copy of the browser, apart from any developer toolchain. */
-  browsersPath: string;
+  /** The Guildwise tool folder: the browser is <root>/playwright-browsers/chromium_headless_shell-<rev>. */
+  toolchainsRoot?: string;
+  /** Why the shared copy must not be launched now (the tool folder changed), or null. Default: always usable. */
+  untrusted?: () => string | null;
+  /** Test seam: where the runner's pinned build is (default runnerChromiumStatus). */
+  locate?: () => RunnerChromiumStatus;
+  /** Test seam: a browser binary at this path instead of the located one. */
+  executablePath?: string;
   /** The browser is closed after this long without a render (default 10 minutes). */
   idleMs?: number;
   /** Renders in parallel (default 2). */
   maxConcurrent?: number;
-  /** Test seam: a browser binary at this path instead of the one playwright-core resolves. */
-  executablePath?: string;
-  /** Test seam: the cli script `install` runs instead of playwright-core's cli.js. */
-  cli?: string;
 }
 
 // Only the parts of playwright-core the renderer touches.
@@ -88,43 +106,8 @@ async function loadPlaywright(browsersPath: string): Promise<PwModule> {
   }
 }
 
-/** Path of playwright-core's cli.js, for the install command. */
-export function playwrightCli(): string | undefined {
-  try {
-    const req = createRequire(import.meta.url);
-    return join(dirname(req.resolve('playwright-core/package.json')), 'cli.js');
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Is the browser the renderer launches installed under `browsersPath`? `install --only-shell chromium` fetches Chrome
- * Headless Shell only (`chromium_headless_shell-<rev>`), which a headless launch uses; `chromium.executablePath()` names the
- * FULL Chromium (`chromium-<rev>`), which is never installed here, so checking that path said "missing" forever (doctor
- * said missing while the runner reinstalled the shell on every start, and no PDF copy was ever made). Playwright writes
- * INSTALLATION_COMPLETE into a browser's folder when its download finished.
- */
-export function headlessShellInstalled(browsersPath: string, browsersJson?: string): boolean {
-  let file = browsersJson;
-  try {
-    file ??= join(
-      dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')),
-      'browsers.json',
-    );
-    const list = (
-      JSON.parse(readFileSync(file, 'utf8')) as { browsers?: Array<{ name?: string; revision?: string }> }
-    ).browsers;
-    const rev = list?.find((b) => b.name === 'chromium-headless-shell')?.revision;
-    if (!rev || !/^[0-9]+$/.test(rev)) return false;
-    return existsSync(join(browsersPath, `chromium_headless_shell-${rev}`, 'INSTALLATION_COMPLETE'));
-  } catch {
-    return false;
-  }
-}
-
 /** Chrome Headless Shell through playwright-core: prints the received HTML with scripts and network off. */
-export function chromiumPdfRenderer(o: ChromiumPdfOptions): PdfRenderer {
+export function chromiumPdfRenderer(o: ChromiumPdfOptions = {}): PdfRenderer {
   const idleMs = o.idleMs ?? 10 * 60_000;
   const maxConcurrent = o.maxConcurrent ?? 2;
   let browser: PwBrowser | undefined;
@@ -167,26 +150,61 @@ export function chromiumPdfRenderer(o: ChromiumPdfOptions): PdfRenderer {
     idle.unref?.();
   };
 
+  /** The one place that decides where the browser is: the verified shared copy, or why there is none. */
+  function resolveBrowser(): PdfStatus {
+    const root = o.toolchainsRoot ?? toolchainsRoot();
+    if (o.executablePath)
+      return existsSync(o.executablePath)
+        ? { ready: true, executablePath: o.executablePath, browsersPath: root }
+        : { ready: false, reason: 'missing', detail: 'the browser binary is missing' };
+    const s = (o.locate ?? (() => runnerChromiumStatus({ root })))();
+    if (!s.supported) {
+      return {
+        ready: false,
+        reason: 'unpinned',
+        detail: chromiumPlatformPinned(process.platform as Platform, process.arch)
+          ? `no verified Chromium for this runner: ${s.reason}`
+          : `no verified Chromium for this platform (${process.platform}-${process.arch})`,
+      };
+    }
+    if (!s.installed || !existsSync(s.executablePath))
+      return {
+        ready: false,
+        reason: 'missing',
+        detail: `the verified Chromium ${s.browserVersion} (revision ${s.revision}) is not in ${s.browsersPath} yet`,
+        browsersPath: s.browsersPath,
+      };
+    const bad = o.untrusted?.();
+    if (bad) return { ready: false, reason: 'untrusted', detail: bad, browsersPath: s.browsersPath };
+    return {
+      ready: true,
+      executablePath: s.executablePath,
+      browsersPath: s.browsersPath,
+      browserVersion: s.browserVersion,
+    };
+  }
+
   async function launch(): Promise<PwBrowser> {
     if (browser?.isConnected()) return browser;
     launching ??= (async () => {
       let pw: PwModule;
       try {
-        pw = await loadPlaywright(o.browsersPath);
-        if (o.executablePath ? !existsSync(o.executablePath) : !headlessShellInstalled(o.browsersPath))
-          throw new Error('missing');
+        const st = resolveBrowser();
+        if (!st.ready) throw new PdfError('pdf_unavailable', st.detail, st.reason);
+        pw = await loadPlaywright(st.browsersPath);
         const b = await pw.chromium.launch({
           headless: true,
           args: LAUNCH_ARGS,
-          ...(o.executablePath ? { executablePath: o.executablePath } : {}),
+          executablePath: st.executablePath,
         });
         b.on('disconnected', () => {
           if (browser === b) browser = undefined;
         });
         browser = b;
         return b;
-      } catch {
-        throw new PdfError('pdf_unavailable');
+      } catch (err) {
+        if (err instanceof PdfError) throw err;
+        throw new PdfError('pdf_unavailable', 'the browser did not start', 'launch');
       } finally {
         launching = undefined;
       }
@@ -263,32 +281,11 @@ export function chromiumPdfRenderer(o: ChromiumPdfOptions): PdfRenderer {
 
     async status() {
       try {
-        if (o.executablePath ? !existsSync(o.executablePath) : !headlessShellInstalled(o.browsersPath))
-          return { ready: false };
-        return { ready: true, ...(browser ? { version: browser.version() } : {}) };
+        const st = resolveBrowser();
+        return st.ready && browser ? { ...st, version: browser.version() } : st;
       } catch {
-        return { ready: false };
+        return { ready: false, reason: 'missing', detail: 'the browser state could not be read' };
       }
-    },
-
-    async install({ log, signal }) {
-      const cli = o.cli ?? playwrightCli();
-      if (!cli) throw new PdfError('pdf_unavailable');
-      const { execa } = await import('execa');
-      const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: o.browsersPath };
-      const run = async (args: string[]) => {
-        if (signal?.aborted) throw new PdfError('pdf_failed');
-        const r = await execa(process.execPath, [cli, ...args], {
-          env,
-          reject: false,
-          all: true,
-          ...(signal ? { cancelSignal: signal } : {}),
-          forceKillAfterDelay: 2000,
-        });
-        if (r.all) for (const l of String(r.all).split('\n')) if (l.trim()) log(l);
-        if (signal?.aborted || r.exitCode !== 0) throw new PdfError('pdf_failed');
-      };
-      await run(['install', '--only-shell', 'chromium']);
     },
 
     close,

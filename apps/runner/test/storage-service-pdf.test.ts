@@ -25,8 +25,7 @@ type Frame = { type: string; payload: Record<string, any> };
 
 const fakePdf = (render: PdfRenderer['render']): PdfRenderer => ({
   render,
-  status: async () => ({ ready: true }),
-  install: async () => undefined,
+  status: async () => ({ ready: true, executablePath: '/x/chrome-headless-shell', browsersPath: '/x' }),
   close: async () => undefined,
 });
 const okPdf = () => fakePdf(async (html) => Buffer.from(`%PDF-1.4 fake of ${html.length}`));
