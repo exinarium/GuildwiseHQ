@@ -1,6 +1,7 @@
 import {
   ApproveCiDefinitionRequestSchema,
   ApproveRecipeRequestSchema,
+  CiImportRequestSchema,
   ConnectRequestSchema,
   DeployCommitPreviewQuerySchema,
   DeployRequestSchema,
@@ -52,6 +53,7 @@ import {
   saveCiDefinition,
   setCiSecretGrant,
 } from '../delivery/ci-checks.ts';
+import { importCiProposal } from '../delivery/ci-import.ts';
 import { listCiRuns } from '../delivery/ci-runs.ts';
 import { assertTargetComputerActive } from '../delivery/computer-removed.ts';
 import {
@@ -225,6 +227,16 @@ export function deliveryRoutes(ctx: Ctx) {
         const r = await saveCiDefinition(ctx, s.user, req.params.id, req.params.repoId, req.body);
         reply.code(202);
         return r;
+      },
+    );
+
+    /** A proposal from the repository's own CI (GitHub Actions). It writes nothing: the reviewed result is saved with PUT. */
+    app.post(
+      '/api/projects/:id/ci-checks/:repoId/import',
+      { schema: { params: CiRepoParamsSchema, body: CiImportRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return importCiProposal(ctx, s.user, req.params.id, req.params.repoId, req.body.source);
       },
     );
 

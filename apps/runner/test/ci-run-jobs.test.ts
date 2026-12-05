@@ -156,6 +156,105 @@ describe('runCiJobs', () => {
     expect(r[0]?.summary).toContain('nope');
   });
 
+  it('gives a step the job variables, then its own (the step wins), and the base variables stay', async () => {
+    const i = input([
+      {
+        name: 'v',
+        services: [],
+        secrets: [],
+        env: { MODE: 'job', ONLY_JOB: 'j' },
+        steps: [
+          {
+            name: 'Own',
+            env: { MODE: 'step', ONLY_STEP: 's' },
+            run: 'echo "[$MODE|$ONLY_JOB|$ONLY_STEP|$CI]"',
+          },
+          { name: 'Plain', run: 'echo "[$MODE|${ONLY_STEP:-none}]"' },
+        ],
+      },
+    ]);
+    const r = await runCiJobs(i);
+    expect(r[0]?.status).toBe('passed');
+    expect(r[0]?.logTail).toContain('[step|j|s|true]');
+    expect(r[0]?.logTail).toContain('[job|none]');
+  });
+
+  it('never passes a variable the runner manages (LD_PRELOAD, BASH_ENV, GIT_*) to the sandbox launch', async () => {
+    const seen: Array<Record<string, string>> = [];
+    const i = input(
+      [
+        {
+          name: 'v',
+          services: [],
+          secrets: [],
+          env: { LD_PRELOAD: './x.so', KEEP_JOB: 'j' },
+          steps: [
+            {
+              name: 'Own',
+              env: { LD_LIBRARY_PATH: '.', BASH_ENV: './evil.sh', GIT_DIR: '/x', KEEP_STEP: 's' },
+              run: 'echo ok',
+            },
+          ],
+        },
+      ],
+      {
+        launch: async (argv, _k, o) => {
+          seen.push(o.extraEnv);
+          // never hand the refused names to a real process in the test either
+          return { cmd: argv[0] as string, args: argv.slice(1), env: { PATH: process.env.PATH ?? '' } };
+        },
+      },
+    );
+    const r = await runCiJobs(i);
+    expect(r[0]?.status).toBe('passed');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ KEEP_JOB: 'j', KEEP_STEP: 's', CI: 'true' });
+    for (const k of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'BASH_ENV', 'GIT_DIR'])
+      expect(seen[0]).not.toHaveProperty(k);
+    expect(r[0]?.logTail.join('\n')).toContain('left out: LD_PRELOAD (managed by the runner)');
+  });
+
+  it('runs a step in its own folder (relative to the repository), else in the job folder', async () => {
+    const i = input([]);
+    mkdirSync(join(i.checkout, 'app', 'web'), { recursive: true });
+    mkdirSync(join(i.checkout, 'tools'));
+    i.definition.jobs.push({
+      name: 'w',
+      services: [],
+      secrets: [],
+      workdir: 'app',
+      steps: [
+        { name: 'Job folder', run: 'echo "in=$(basename "$PWD")"' },
+        { name: 'Step folder', workdir: 'tools', run: 'echo "in=$(basename "$PWD")"' },
+        { name: 'Nested', workdir: 'app/web', run: 'echo "in=$(basename "$PWD")"' },
+      ],
+    });
+    const r = await runCiJobs(i);
+    expect(r[0]?.status).toBe('passed');
+    expect(r[0]?.logTail.filter((l) => l.startsWith('in='))).toEqual(['in=app', 'in=tools', 'in=web']);
+  });
+
+  it('a step folder that does not exist fails that step with an error and runs nothing after it', async () => {
+    const r = await runCiJobs(
+      input([
+        {
+          name: 's',
+          services: [],
+          secrets: [],
+          steps: [
+            { name: 'A', run: 'echo a' },
+            { name: 'B', workdir: 'missing', run: 'echo b' },
+            { name: 'C', run: 'echo c' },
+          ],
+        },
+      ]),
+    );
+    expect(r[0]?.status).toBe('error');
+    expect(r[0]?.summary).toContain('missing');
+    expect(r[0]?.failingStep?.index).toBe(1);
+    expect(r[0]?.steps.map((s) => s.status)).toEqual(['passed', 'error', 'not_run']);
+  });
+
   it('masks a registered secret in the log file and the tail, and gives it only to its own job', async () => {
     const value = 'sup3r-s3cret-value-123';
     registerSecret(value);

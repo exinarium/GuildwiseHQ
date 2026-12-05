@@ -152,6 +152,12 @@ export const WORKER = { email: 'worker@e2e.test', name: 'E2E Worker', password: 
 /** Phases spec: own user, own runner (mock), project PHS on the toy repo, a BA, a builder, a reviewer and a tester. */
 /** Run-steps spec: an owner who sets up how to start the project and scans it with the mock DevOps engineer. */
 export const STEPPER = { email: 'stepper@e2e.test', name: 'E2E Stepper', password: 'stepper-password-12345' };
+/** CI import spec: an owner who imports CI checks from the GitHub Actions workflows of two repositories of their own. */
+export const CIIMPORTER = {
+  email: 'ciimporter@e2e.test',
+  name: 'E2E CiImporter',
+  password: 'ciimporter-password-12345',
+};
 /** Deploy-setup spec (v1b): an owner who adopts a throwaway Docker Compose stack through the guided wizard. */
 export const DEPLOYER = {
   email: 'deployer@e2e.test',

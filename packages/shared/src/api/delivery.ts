@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import type { CiDefinition } from '../delivery/ci.ts';
+import {
+  CI_IMPORT_SOURCES,
+  type CiImportFileSummary,
+  type CiImportItem,
+  type CiImportSource,
+  type CiImportTotals,
+} from '../delivery/ci-import.ts';
 import { type CiJobResult, FULL_SHA } from '../delivery/ci-run.ts';
 import { GateSchema } from '../delivery/gate.ts';
 import type { LintItem, Recipe } from '../delivery/recipe.ts';
@@ -331,10 +338,42 @@ export interface CiChecksDto {
   workstationProblem: string | null;
 }
 
+export const CiImportedFromSchema = z.object({
+  source: z.enum(CI_IMPORT_SOURCES),
+  commit: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type CiImportedFrom = z.infer<typeof CiImportedFromSchema>;
+
 export const SaveCiDefinitionRequestSchema = z.object({
   definition: z.unknown(),
   baseSha256: z.string().length(64).nullable(),
+  /** The save of a reviewed import: only the commit message says where it came from. */
+  importedFrom: CiImportedFromSchema.optional(),
 });
+
+export const CiImportRequestSchema = z.object({ source: z.enum(CI_IMPORT_SOURCES) });
+export type CiImportRequest = z.infer<typeof CiImportRequestSchema>;
+
+/** A proposal from a repository's own CI. Nothing is stored: saving it goes through the normal save. */
+export interface CiImportProposalDto {
+  source: CiImportSource;
+  sourceLabel: string;
+  repoId: string;
+  repoName: string;
+  branch: string;
+  commit: { sha: string; shortSha: string };
+  /** unreadable: files were found, none could be read as workflows. */
+  status: 'proposal' | 'no_workflows' | 'unreadable';
+  message: string | null;
+  definition: CiDefinition | null;
+  items: CiImportItem[];
+  files: CiImportFileSummary[];
+  skippedFiles: Array<{ path: string; reason: string }>;
+  totals: CiImportTotals;
+  /** What the vault holds now: the import replaces it only after the Owner confirms. */
+  existing: { sha256: string; definition: CiDefinition | null; status: CiStatus } | null;
+  changes: string[];
+}
 export type SaveCiDefinitionRequest = z.infer<typeof SaveCiDefinitionRequestSchema>;
 
 export const ApproveCiDefinitionRequestSchema = z.object({ sha256: z.string().length(64).nullable() });

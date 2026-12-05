@@ -190,6 +190,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: "Your repositories' CI steps, one list of jobs per repository, kept in the project vault. Any change waits for the Owner's approval; a repository without CI checks is not checked.",
       },
       {
+        name: 'Import from GitHub Actions',
+        text: "Proposes a repository's CI checks from its .github/workflows files at the head of the working branch. Anything that cannot be mapped is listed as skipped or needing your decision; nothing is saved until you save, and then it waits for the Owner's approval.",
+      },
+      {
         name: 'Run CI now',
         text: "Runs a repository's approved CI checks on the newest commit of its working branch, in the sandbox of one of your computers. A commit that already has a result for the same CI checks is not run again unless you choose Run again.",
       },

@@ -2,6 +2,7 @@ import {
   CI_POSTGRES_VERSIONS,
   type CiChecksDto,
   type CiDefinition,
+  type CiImportProposalDto,
   type CiJob,
   type CiRepoChecksDto,
   ciSlug,
@@ -12,6 +13,7 @@ import { useState } from 'react';
 import {
   useApproveCiDefinition,
   useCiChecks,
+  useImportCi,
   useInspectCi,
   useRemoveCiDefinition,
   useSaveCiDefinition,
@@ -19,6 +21,7 @@ import {
 } from '../../api/queries/ci-checks.ts';
 import { Section } from '../environments/Section.tsx';
 import { Button, Callout, inputCls } from '../ui.tsx';
+import { CiImportReview } from './CiImportReview.tsx';
 import { CiRunResult } from './CiRunResult.tsx';
 
 /**
@@ -114,7 +117,9 @@ function CiRepoSection({
   canApprove: boolean;
 }) {
   const [editing, setEditing] = useState<CiDefinition | null>(null);
+  const [importing, setImporting] = useState<CiImportProposalDto | null>(null);
   const save = useSaveCiDefinition(projectId);
+  const importCi = useImportCi(projectId);
   const approve = useApproveCiDefinition(projectId);
   const remove = useRemoveCiDefinition(projectId);
   const grant = useSetCiSecretGrant(projectId);
@@ -122,7 +127,11 @@ function CiRepoSection({
   const waiting =
     repo.status === 'awaiting_approval' || repo.status === 'changed' || repo.status === 'removed';
   const def = repo.definition;
-  const error = (save.error ?? approve.error ?? remove.error ?? grant.error) as Error | null;
+  const error = (save.error ??
+    approve.error ??
+    remove.error ??
+    grant.error ??
+    importCi.error) as Error | null;
   return (
     <section
       className="rounded-card border border-line bg-surface p-4"
@@ -157,7 +166,24 @@ function CiRepoSection({
           {error.message}
         </Callout>
       )}
-      {editing && repo.repoId ? (
+      {importing && repo.repoId ? (
+        <CiImportReview
+          proposal={importing}
+          saving={save.isPending}
+          onCancel={() => setImporting(null)}
+          onSave={(definition) =>
+            save.mutate(
+              {
+                repoId: repo.repoId as string,
+                definition,
+                baseSha256: importing.existing?.sha256 ?? null,
+                importedFrom: { source: importing.source, commit: importing.commit.sha },
+              },
+              { onSuccess: () => setImporting(null) },
+            )
+          }
+        />
+      ) : editing && repo.repoId ? (
         <CiJobEditor
           initial={editing}
           saving={save.isPending}
@@ -187,9 +213,20 @@ function CiRepoSection({
                       // biome-ignore lint/suspicious/noArrayIndexKey: steps are ordered and may repeat names
                       <li key={i} data-testid="ci-step">
                         {s.name}: <code className="font-mono text-xs">{s.run}</code>
+                        {s.workdir && <span className="ml-2 text-xs text-subtle">in {s.workdir}</span>}
+                        {s.env && (
+                          <span className="ml-2 text-xs text-subtle">
+                            with {Object.keys(s.env).join(', ')}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ol>
+                  {j.env && (
+                    <div className="text-xs text-muted" data-testid="ci-env">
+                      Variables: {Object.keys(j.env).join(', ')}
+                    </div>
+                  )}
                   {j.services.map((s) => (
                     <div key={s.kind} className="text-xs text-muted" data-testid="ci-service">
                       Test Postgres {s.version}
@@ -265,6 +302,21 @@ function CiRepoSection({
                 {def ? 'Edit' : 'Add CI checks'}
               </Button>
             )}
+            {canEdit && repo.repoId && (
+              <Button
+                size="sm"
+                data-testid="ci-import"
+                loading={importCi.isPending}
+                onClick={() =>
+                  importCi.mutate(
+                    { repoId: repo.repoId as string, source: 'github-actions' },
+                    { onSuccess: (p) => setImporting(p) },
+                  )
+                }
+              >
+                Import from GitHub Actions
+              </Button>
+            )}
             {canApprove && def && repo.repoId && (
               <Button
                 size="sm"
@@ -288,6 +340,64 @@ function CiRepoSection({
   );
 }
 
+/** `NAME=value` lines into variables (blank lines ignored); undefined when there are none. */
+export function parseEnvLines(text: string): Record<string, string> | undefined {
+  const env: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const eq = line.indexOf('=');
+    const name = (eq < 0 ? line : line.slice(0, eq)).trim();
+    if (name) env[name] = eq < 0 ? '' : line.slice(eq + 1);
+  }
+  return Object.keys(env).length ? env : undefined;
+}
+
+export const envLines = (env: Record<string, string> | undefined): string =>
+  Object.entries(env ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+
+const sameEnv = (a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean => {
+  const ka = Object.keys(a ?? {});
+  const kb = Object.keys(b ?? {});
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b ?? {}, k) && a?.[k] === b?.[k]);
+};
+
+/**
+ * Variables edited as text, so a half-typed line is kept while typing. When the variables underneath change
+ * from outside (a job or step was removed or moved, so this row now shows another one), the text follows them.
+ */
+function EnvField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: Record<string, string> | undefined;
+  onChange: (env: Record<string, string> | undefined) => void;
+}) {
+  const [typed, setText] = useState(() => envLines(value));
+  const inSync = sameEnv(parseEnvLines(typed), value);
+  const text = inSync ? typed : envLines(value);
+  if (!inSync) setText(text);
+  return (
+    <label className="block text-sm">
+      <span className="sr-only">{label}</span>
+      <textarea
+        className={`${inputCls} font-mono`}
+        aria-label={label}
+        placeholder={label}
+        rows={Math.max(1, Math.min(6, text.split('\n').length))}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parseEnvLines(e.target.value));
+        }}
+      />
+    </label>
+  );
+}
+
 function move<T>(list: T[], i: number, by: -1 | 1): T[] {
   const j = i + by;
   if (j < 0 || j >= list.length) return list;
@@ -300,11 +410,14 @@ function move<T>(list: T[], i: number, by: -1 | 1): T[] {
 export function CiJobEditor({
   initial,
   saving,
+  saveDisabled,
   onSave,
   onCancel,
 }: {
   initial: CiDefinition;
   saving?: boolean;
+  /** The save stays disabled (an import over existing checks needs the Replace confirmation first). */
+  saveDisabled?: boolean;
   onSave: (d: CiDefinition) => void;
   onCancel: () => void;
 }) {
@@ -418,6 +531,14 @@ export function CiJobEditor({
               }
             />
           </label>
+          <EnvField
+            label="Variables (NAME=value, one per line)"
+            value={job.env}
+            onChange={(env) => {
+              const { env: _e, ...rest } = job;
+              setJob(ji, env ? { ...rest, env } : rest);
+            }}
+          />
           {job.secrets.some((s) => !SECRET_NAME.test(s)) && (
             <p className="text-xs text-danger">A secret name is UPPER_SNAKE_CASE, for example NPM_TOKEN.</p>
           )}
@@ -447,6 +568,26 @@ export function CiJobEditor({
                       steps: job.steps.map((x, k) => (k === si ? { ...x, run: e.target.value } : x)),
                     })
                   }
+                />
+                <input
+                  className={inputCls}
+                  aria-label={`Step ${si + 1} folder`}
+                  placeholder="Folder (optional)"
+                  value={s.workdir ?? ''}
+                  onChange={(e) => {
+                    const { workdir: _w, ...rest } = s;
+                    const step = e.target.value ? { ...rest, workdir: e.target.value } : rest;
+                    setJob(ji, { ...job, steps: job.steps.map((x, k) => (k === si ? step : x)) });
+                  }}
+                />
+                <EnvField
+                  label={`Step ${si + 1} variables`}
+                  value={s.env}
+                  onChange={(env) => {
+                    const { env: _e, ...rest } = s;
+                    const step = env ? { ...rest, env } : rest;
+                    setJob(ji, { ...job, steps: job.steps.map((x, k) => (k === si ? step : x)) });
+                  }}
                 />
                 <Button
                   size="sm"
@@ -502,6 +643,8 @@ export function CiJobEditor({
         <Button
           variant="primary"
           loading={saving}
+          disabled={saveDisabled}
+          data-testid="ci-editor-save"
           onClick={() => {
             const v = validateCiDefinition(def);
             if (!v.ok) {

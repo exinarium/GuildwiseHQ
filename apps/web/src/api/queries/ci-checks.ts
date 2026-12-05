@@ -1,4 +1,12 @@
-import type { CiChecksDto, CiDefinition, RunCiAnswerDto, SaveCiDefinitionResponse } from '@aom/shared';
+import type {
+  CiChecksDto,
+  CiDefinition,
+  CiImportedFrom,
+  CiImportProposalDto,
+  CiImportSource,
+  RunCiAnswerDto,
+  SaveCiDefinitionResponse,
+} from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { del, get, post, put } from '../client.ts';
 
@@ -30,12 +38,27 @@ function useCiMutation<V, R>(projectId: string, fn: (v: V) => Promise<R>) {
 }
 
 export const useSaveCiDefinition = (projectId: string) =>
-  useCiMutation(projectId, (v: { repoId: string; definition: CiDefinition; baseSha256: string | null }) =>
-    put<SaveCiDefinitionResponse>(`/projects/${projectId}/ci-checks/${v.repoId}`, {
-      definition: v.definition,
-      baseSha256: v.baseSha256,
-    }),
+  useCiMutation(
+    projectId,
+    (v: {
+      repoId: string;
+      definition: CiDefinition;
+      baseSha256: string | null;
+      importedFrom?: CiImportedFrom;
+    }) =>
+      put<SaveCiDefinitionResponse>(`/projects/${projectId}/ci-checks/${v.repoId}`, {
+        definition: v.definition,
+        baseSha256: v.baseSha256,
+        ...(v.importedFrom ? { importedFrom: v.importedFrom } : {}),
+      }),
   );
+
+/** A proposal from the repository's own CI. Nothing is stored, so the CI checks are not reloaded. */
+export const useImportCi = (projectId: string) =>
+  useMutation({
+    mutationFn: (v: { repoId: string; source: CiImportSource }) =>
+      post<CiImportProposalDto>(`/projects/${projectId}/ci-checks/${v.repoId}/import`, { source: v.source }),
+  });
 
 export const useRemoveCiDefinition = (projectId: string) =>
   useCiMutation(projectId, (v: { repoId: string; baseSha256: string | null }) =>

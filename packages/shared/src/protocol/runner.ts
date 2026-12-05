@@ -2737,6 +2737,62 @@ export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
   message: z.string().max(500).optional(),
 });
 
+// ---------------------------------------------------------------- CI source read (import of CI checks)
+const CiRelPath = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((p) => !p.startsWith('/') && !p.includes('\0') && !p.split('/').includes('..'), {
+    message: 'a path inside the repository',
+  });
+/**
+ * Server to runner: read a repository's CI configuration files at the tip of origin/<branch>, read-only (fetch, ls-tree and
+ * cat-file; never a checkout). Live and in memory: an import is a proposal and must not enqueue or store anything.
+ */
+export const RepoCiReadSchema = msg('repo.ci.read', {
+  requestId: z.uuid(),
+  remoteUrlNormalized: z.string().max(500),
+  branch: z.string().max(250),
+  dirs: z
+    .array(
+      z.object({
+        path: CiRelPath,
+        extensions: z
+          .array(z.string().regex(/^\.[a-z0-9]{1,10}$/))
+          .min(1)
+          .max(5),
+      }),
+    )
+    .max(5),
+  files: z.array(CiRelPath).max(10),
+  deadlineMs: z.number().int().positive(),
+});
+export const CI_READ_MAX_FILE_BYTES = 262_144;
+export const CI_READ_MAX_FILES = 40;
+export const CI_READ_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+export const RepoCiReadResultSchema = msg('repo.ci.read.result', {
+  requestId: z.uuid(),
+  ok: z.boolean(),
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  files: z
+    .array(z.object({ path: z.string().max(300), text: z.string().max(CI_READ_MAX_FILE_BYTES) }))
+    .max(CI_READ_MAX_FILES)
+    .optional(),
+  skipped: z
+    .array(
+      z.object({ path: z.string().max(300), reason: z.enum(['symlink', 'too_large', 'binary', 'limit']) }),
+    )
+    .max(100)
+    .optional(),
+  error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'timeout']).optional(),
+  message: z.string().max(500).optional(),
+});
+export type RepoCiRead = z.infer<typeof RepoCiReadSchema>;
+export type RepoCiReadResult = z.infer<typeof RepoCiReadResultSchema>;
+
 // ---------------------------------------------------------------- storage connections
 // The write relay: the server streams a public upload to the runner in credit-windowed chunks and keeps nothing.
 // None of the write frames is acked (a transfer has one deadline); `storage.report` and `storage.auth` are.
@@ -2954,6 +3010,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   RelayServeSchema,
   RelayResponseSchema,
   RepoCommitProbeResultSchema,
+  RepoCiReadResultSchema,
   StorageReportSchema,
   StorageAuthSchema,
   StorageWriteCreditSchema,
@@ -2987,6 +3044,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RelayServeResultSchema,
   RelayRequestSchema,
   RepoCommitProbeSchema,
+  RepoCiReadSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

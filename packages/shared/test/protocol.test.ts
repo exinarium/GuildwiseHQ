@@ -371,6 +371,14 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     author: 'Dev',
     committedAt: '2026-11-14T10:00:00.000Z',
   },
+  'repo.ci.read.result': {
+    ...env('repo.ci.read.result'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    ok: true,
+    sha: 'a'.repeat(40),
+    files: [{ path: '.github/workflows/ci.yml', text: 'on: push\n' }],
+    skipped: [{ path: '.github/workflows/link.yml', reason: 'symlink' }],
+  },
   ack: { ...env('ack'), ackOf: U.d },
 };
 
@@ -495,6 +503,15 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
     branch: 'main',
     sha: 'abc1234',
     deadlineMs: 24000,
+  },
+  'repo.ci.read': {
+    ...env('repo.ci.read'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    remoteUrlNormalized: 'github.com/acme/toy',
+    branch: 'main',
+    dirs: [{ path: '.github/workflows', extensions: ['.yml', '.yaml'] }],
+    files: [],
+    deadlineMs: 29000,
   },
   command: {
     ...env('command'),
