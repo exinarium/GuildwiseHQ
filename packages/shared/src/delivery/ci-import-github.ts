@@ -539,7 +539,8 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         if (n && (n in stepEnv || n in env || pg?.urlEnv === n)) return `\${${n}}`;
         return all;
       });
-      if (!run.trim()) blocks.push({ decision: 'skipped', kind: 'invalid_step', detail: 'the command is empty' });
+      if (!run.trim())
+        blocks.push({ decision: 'skipped', kind: 'invalid_step', detail: 'the command is empty' });
       for (const r of references(run))
         blocks.push({ decision: 'needs_decision', kind: r.kind, detail: refDetail(r) });
       const file = run.match(GITHUB_FILES);

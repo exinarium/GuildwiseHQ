@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
 import { CI_READ_MAX_FILES } from '@aom/shared';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { readCiSources } from '../src/git/ci-sources.ts';
 import { cleanupTmp } from './helpers.ts';
 

@@ -131,7 +131,8 @@ describe('CiImportReview', () => {
       <CiImportReview
         proposal={proposal({
           status: 'no_workflows',
-          message: 'No readable GitHub Actions workflows found in .github/workflows of acme/web on main (aaaaaaa).',
+          message:
+            'No readable GitHub Actions workflows found in .github/workflows of acme/web on main (aaaaaaa).',
           definition: null,
           items: [],
           files: [],

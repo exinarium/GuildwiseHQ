@@ -246,7 +246,9 @@ jobs:
     expect(r.definition).not.toBeNull();
     expect(job(r, 'a').services[0]?.urlEnv).toBe('DATABASE_URL');
     expect(job(r, 'a').env).toBeUndefined();
-    expect(r.items.some((i) => i.job === 'a' && i.kind === 'service' && i.detail.includes('db_url'))).toBe(true);
+    expect(r.items.some((i) => i.job === 'a' && i.kind === 'service' && i.detail.includes('db_url'))).toBe(
+      true,
+    );
     expect(job(r, 'b').services[0]?.urlEnv).toBe('TEST_DB_URL');
     expect(job(r, 'b').env).toBeUndefined();
     expect(r.items.some((i) => i.job === 'b' && i.detail.includes('app_db'))).toBe(true);
