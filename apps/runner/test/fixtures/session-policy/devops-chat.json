@@ -92,9 +92,7 @@
       "SendMessage"
     ],
     "defaultMode": "dontAsk",
-    "additionalDirectories": [
-      "<T>/data/agents/019e3f6a-7b1c-7a2d-8c3e-0123456789a1/scratch"
-    ]
+    "additionalDirectories": ["<T>/data/agents/019e3f6a-7b1c-7a2d-8c3e-0123456789a1/scratch"]
   },
   "includeCoAuthoredBy": false,
   "attribution": {

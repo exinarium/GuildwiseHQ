@@ -71,7 +71,8 @@ export async function routeRefusedE2eEdit(input: E2eRouteInput): Promise<E2eRout
 
   const restored = await restoreOwnPaths(guard, refused);
   if (!restored) return { routed: false, reason: 'HEAD left the shift history' };
-  if (restored.kept.length > 0) return { routed: false, reason: `not the shift's own change: ${restored.kept.join(', ')}` };
+  if (restored.kept.length > 0)
+    return { routed: false, reason: `not the shift's own change: ${restored.kept.join(', ')}` };
 
   // Recorded once the restore is sure: the server deduplicates, so a later refusal of the same handoff is harmless.
   const note = routedNote(refused, decision);
@@ -147,7 +148,13 @@ export async function checkTesterE2eChanges(
       results.push({ entryId: entry.id, made: false, why: why.slice(0, 1000) });
       continue;
     }
-    const log = await git(input.worktree, ['log', '--format=%H', `${input.startSha}..HEAD`, '--', ...entry.paths]);
+    const log = await git(input.worktree, [
+      'log',
+      '--format=%H',
+      `${input.startSha}..HEAD`,
+      '--',
+      ...entry.paths,
+    ]);
     const commit = log.exitCode === 0 ? log.stdout.trim().split('\n')[0]?.trim() : '';
     if (!commit)
       return {

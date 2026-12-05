@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { E2E_CHANGES_PER_CARD_MAX, E2eChangeEntrySchema, RoutedE2eChangeSchema } from '../cards/e2e-changes.ts';
 import { ProviderAccountPromotePayloadSchema } from '../accounts/provider-accounts.ts';
 import {
   AppAdoptPayloadSchema,
@@ -24,6 +23,11 @@ import {
   ProjectCapabilitiesReportSchema,
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
+import {
+  E2E_CHANGES_PER_CARD_MAX,
+  E2eChangeEntrySchema,
+  RoutedE2eChangeSchema,
+} from '../cards/e2e-changes.ts';
 import {
   CHANGED_PATHS_MAX,
   CHECK_EVIDENCE_MAX,

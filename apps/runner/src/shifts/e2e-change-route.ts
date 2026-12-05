@@ -36,7 +36,11 @@ export function namesPath(text: string, needle: string): boolean {
     const after = text[m.index + needle.length] ?? '';
     // A path char before means a longer path; `/` before means a different directory with the same tail.
     if (before && !BEFORE_OK.test(before)) continue;
-    if (after && PATH_CHAR.test(after) && !(after === '.' && !PATH_CHAR.test(text[m.index + needle.length + 1] ?? '')))
+    if (
+      after &&
+      PATH_CHAR.test(after) &&
+      !(after === '.' && !PATH_CHAR.test(text[m.index + needle.length + 1] ?? ''))
+    )
       continue;
     return true;
   }
@@ -124,7 +128,10 @@ export function decideE2eRoute(refused: readonly string[], src: RouteSources): R
 }
 
 /** The thread note of the runner's routing comment. */
-export function routedNote(refused: readonly string[], decision: Extract<RouteDecision, { route: true }>): string {
+export function routedNote(
+  refused: readonly string[],
+  decision: Extract<RouteDecision, { route: true }>,
+): string {
   const parts = [
     `The builder's change to ${refused.join(', ')} was refused (builder_edited_e2e: builders never change E2E specs) and left out of the branch.`,
   ];

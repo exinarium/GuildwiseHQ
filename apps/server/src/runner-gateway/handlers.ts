@@ -38,7 +38,6 @@ import { addBacklogSuggestionRpc } from '../commands/backlog.ts';
 import { attachmentRpc } from '../commands/card-attachments.ts';
 import { cardDependRpc, cardFactsRpc } from '../commands/card-facts.ts';
 import { cardBriefRpc, cardGroupRpc } from '../commands/card-group.ts';
-import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { syncClaudeAccountNotices } from '../commands/claude-account-notices.ts';
 import { applyAccountEnsureResult, queueMissingAccountEnsures } from '../commands/claude-accounts.ts';
 import { cardMessage, SYSTEM_ACTOR, userScope } from '../commands/common.ts';
@@ -52,6 +51,7 @@ import {
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
+import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';

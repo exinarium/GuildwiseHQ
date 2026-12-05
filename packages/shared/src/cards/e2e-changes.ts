@@ -27,7 +27,9 @@ export const E2eChangeInputSchema = z.object({
 export type E2eChangeInput = z.infer<typeof E2eChangeInputSchema>;
 
 /** A runner-recorded entry (a refused builder handoff): the input plus where its description came from. */
-export const RoutedE2eChangeSchema = E2eChangeInputSchema.extend({ note: z.string().max(E2E_CHANGE_NOTE_MAX) });
+export const RoutedE2eChangeSchema = E2eChangeInputSchema.extend({
+  note: z.string().max(E2E_CHANGE_NOTE_MAX),
+});
 export type RoutedE2eChange = z.infer<typeof RoutedE2eChangeSchema>;
 
 export const E2eChangeStatus = z.enum(['open', 'made', 'not_made']);

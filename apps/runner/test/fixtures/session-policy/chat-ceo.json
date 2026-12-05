@@ -203,9 +203,7 @@
         "<T>/data/vaults.json",
         "<T>/data/worktrees/P4-98eeafb0/P4-4"
       ],
-      "denyRead": [
-        "<T>/data"
-      ],
+      "denyRead": ["<T>/data"],
       "allowRead": [
         "<T>/data/bin",
         "<T>/data/session-env/x-1.aaaa1111",
@@ -213,16 +211,9 @@
         "<T>/data/worktrees/P4-98eeafb0/P4-4"
       ]
     },
-    "excludedCommands": [
-      "<T>/data/bin/aom *",
-      "<T>/data/bin/aom",
-      "aom *",
-      "aom"
-    ],
+    "excludedCommands": ["<T>/data/bin/aom *", "<T>/data/bin/aom", "aom *", "aom"],
     "network": {
-      "allowedDomains": [
-        "127.0.0.1:45319"
-      ],
+      "allowedDomains": ["127.0.0.1:45319"],
       "strictAllowlist": true,
       "allowUnixSockets": [],
       "allowLocalBinding": true

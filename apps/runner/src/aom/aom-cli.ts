@@ -483,7 +483,8 @@ export function e2eChangeClaims(p: Parsed): { e2eChangeClaims?: E2eChangeClaim[]
   const claims: E2eChangeClaim[] = [];
   for (const raw of many(p, 'e2e-change-made')) {
     const n = Number(raw.trim());
-    if (!Number.isInteger(n) || n < 1) throw new UsageError(`--e2e-change-made takes an entry number, not "${raw}"`);
+    if (!Number.isInteger(n) || n < 1)
+      throw new UsageError(`--e2e-change-made takes an entry number, not "${raw}"`);
     claims.push({ n, made: true });
   }
   for (const raw of many(p, 'e2e-change-not-made')) {
@@ -1937,7 +1938,9 @@ const VERBS: Record<string, Verb> = {
       .filter(Boolean);
     const change = (textFlag(ctx, p, 'change', false) ?? '').trim();
     if (paths.length === 0 || !change)
-      throw new UsageError('usage: aom e2e-change --path <existing spec> [--path <spec>]... --change "<what to change>"');
+      throw new UsageError(
+        'usage: aom e2e-change --path <existing spec> [--path <spec>]... --change "<what to change>"',
+      );
     const r = (await rpc(ctx, 'card.e2e_change', { paths, change })) as { message?: string } | undefined;
     ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
     return 0;

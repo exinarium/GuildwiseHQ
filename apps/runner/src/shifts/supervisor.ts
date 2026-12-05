@@ -42,7 +42,6 @@ import {
   identityLast,
   isDelegateServerRpc,
   isHandoffCheckRole,
-  openE2eChanges,
   isPublishRequest,
   isSafeGitRef,
   isTerminalReport,
@@ -51,6 +50,7 @@ import {
   normalizeRemoteUrl,
   normalizeUrl,
   type OrgGraphScope,
+  openE2eChanges,
   outcomeDataSchema,
   type PostAsPlan,
   PREP_OUTCOME,
@@ -342,11 +342,12 @@ import {
   uncommittedFiles,
   unreportedWorkNote,
 } from './autocommit.ts';
+import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
+  builderE2eMatcher,
   type DirtySnapshot,
   discardOutOfScope,
-  builderE2eMatcher,
   discardTestArtifacts,
   fetchedRemoteTip,
   type GuardInput,
@@ -359,7 +360,6 @@ import {
   uncommittedOutOfScope,
   workRefGuardInput,
 } from './guard.ts';
-import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
@@ -3431,15 +3431,20 @@ export class ShiftSupervisor {
       return fail('only the planner, the architect or a reviewer records an E2E change');
     const parsed = E2eChangeInputSchema.safeParse({ paths: params.paths, change: params.change });
     if (!parsed.success)
-      return fail(`aom e2e-change needs --path <spec> (1 to 10) and --change "<what to change>": ${parsed.error.message}`);
+      return fail(
+        `aom e2e-change needs --path <spec> (1 to 10) and --change "<what to change>": ${parsed.error.message}`,
+      );
     const globs = s.msg.brief.project.e2eGlobs;
     const isE2e = builderE2eMatcher(globs);
     const checkout = s.worktree?.path ?? s.readOnlyCheckout?.path;
-    if (!checkout) return fail('this shift has no checkout of the repository to check the spec paths against');
+    if (!checkout)
+      return fail('this shift has no checkout of the repository to check the spec paths against');
     const paths = [...new Set(parsed.data.paths.map((p) => p.replace(/^\.\//, '')))];
     for (const p of paths) {
       if (p.startsWith('/') || p.split('/').includes('..') || !isE2e(p))
-        return fail(`${p} is not an E2E spec of this project (${globs.join(', ') || 'no E2E paths configured'})`);
+        return fail(
+          `${p} is not an E2E spec of this project (${globs.join(', ') || 'no E2E paths configured'})`,
+        );
       if ((await git(checkout, ['cat-file', '-e', `HEAD:${p}`])).exitCode !== 0)
         return fail(
           `${p} does not exist: E2E change required covers existing specs only; a new spec is the tester's normal work`,
@@ -4683,7 +4688,10 @@ export class ShiftSupervisor {
    * `e2eChanges`, which no agent can set). Returns what a second guard run found (empty: the handoff goes on), or null
    * when nothing was routed and the original refusal stands.
    */
-  private async routeRefusedE2e(s: ActiveShift, violations: GuardViolation[]): Promise<GuardViolation[] | null> {
+  private async routeRefusedE2e(
+    s: ActiveShift,
+    violations: GuardViolation[],
+  ): Promise<GuardViolation[] | null> {
     const wt = s.worktree;
     if (!wt || !s.startSha) return null;
     const r = await routeRefusedE2eEdit({

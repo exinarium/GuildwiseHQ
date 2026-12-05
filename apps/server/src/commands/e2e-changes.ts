@@ -114,7 +114,9 @@ export async function cardE2eChangeRpc(
   const input = { paths: [...new Set(parsed.data.paths)], change: parsed.data.change };
   let result: RpcResult = [false, undefined, 'card not found'];
   await withAppendTx(ctx.pool, async (tx) => {
-    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [shift.card_id])) as Row | undefined;
+    const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [shift.card_id])) as
+      | Row
+      | undefined;
     if (!card) return;
     const project = await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]);
     const problem = pathProblem(input.paths, (project?.e2e_globs as string[] | undefined) ?? []);
@@ -125,7 +127,11 @@ export async function cardE2eChangeRpc(
     const list = e2eChangesOf(card);
     const open = openE2eChanges(list);
     if (open.length >= E2E_CHANGES_PER_CARD_MAX) {
-      result = [false, undefined, `${card.ref} already has ${open.length} open E2E changes (the most a card holds)`];
+      result = [
+        false,
+        undefined,
+        `${card.ref} already has ${open.length} open E2E changes (the most a card holds)`,
+      ];
       return;
     }
     const entry = newEntry(input, agent.role_key as E2eChangeSource, agent.id);

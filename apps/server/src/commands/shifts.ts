@@ -50,7 +50,6 @@ import {
   workflowHasDesignGate,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
-import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
@@ -82,6 +81,7 @@ import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { applyDevopsReport, endDevopsShift } from './devops.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark } from './devops-park.ts';
+import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
 import { handoffRefusalEvents, runnerHasChecksPolicy } from './handoff-checks.ts';
@@ -268,7 +268,12 @@ export async function applyShiftReport(
     if (msg.e2eChanges?.length) {
       const project = await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]);
       events.push(
-        ...routedE2eChangeEvents(card, msg.e2eChanges, agent.id, (project?.e2e_globs as string[] | undefined) ?? []),
+        ...routedE2eChangeEvents(
+          card,
+          msg.e2eChanges,
+          agent.id,
+          (project?.e2e_globs as string[] | undefined) ?? [],
+        ),
       );
     }
     await ctx.store.append(events, { tx });

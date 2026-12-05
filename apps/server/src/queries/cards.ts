@@ -35,11 +35,11 @@ import { canSendCardToBa } from '../commands/ba-intake.ts';
 import { attachmentsOf } from '../commands/card-attachments.ts';
 import { effectiveCompletion } from '../commands/completion.ts';
 import { cardDesignGateRefusal } from '../commands/design-gate.ts';
+import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { currentNeedsSplitRecord, needsSplitTaken } from '../commands/needs-split.ts';
 import { memberRefusal } from '../commands/phases.ts';
 import { cardQaDto } from '../commands/qa.ts';
 import { humanPurposeOf } from '../commands/qa-flow.ts';
-import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { leanCardDto, reviewRiskDto } from '../commands/review-risk.ts';
 import type { Ctx } from '../context.ts';
 import {

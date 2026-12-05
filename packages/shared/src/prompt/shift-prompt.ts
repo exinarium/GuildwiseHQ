@@ -112,7 +112,12 @@ export function renderE2eChanges(brief: ShiftBrief): string {
       });
     }
     for (const e of done)
-      lines.push(entry(`Done (${e.status === 'made' ? `made${e.commit ? ` in ${e.commit.slice(0, 7)}` : ''}` : 'not made'}):`, e));
+      lines.push(
+        entry(
+          `Done (${e.status === 'made' ? `made${e.commit ? ` in ${e.commit.slice(0, 7)}` : ''}` : 'not made'}):`,
+          e,
+        ),
+      );
   } else if (role === 'builder') {
     lines.push(
       'Do not edit these specs: the tester makes these changes in the Test stage. If your change needs another spec change, name the spec path and the change in your handoff note.',
