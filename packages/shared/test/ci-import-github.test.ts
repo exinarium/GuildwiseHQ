@@ -183,6 +183,75 @@ jobs:
     expect(r.items.filter((i) => i.countsStep && i.kind === 'expression').length).toBe(2);
   });
 
+  it('a Windows folder or an empty command lists that one step and keeps the rest of the proposal', () => {
+    const r = run(
+      wf(`on: push
+jobs:
+  a:
+    steps:
+      - run: dir
+        working-directory: C:\\work
+      - run: ls
+        working-directory: 'src\\app'
+      - run: ""
+      - name: Blank
+        run: "   "
+      - run: ok
+  b:
+    defaults:
+      run:
+        working-directory: D:/x
+    steps:
+      - run: ok
+`),
+    );
+    expect(r.definition).not.toBeNull();
+    expect(job(r, 'a').steps.map((s) => s.run)).toEqual(['ok']);
+    expect(r.items.filter((i) => i.countsStep && i.kind === 'expression').map((i) => i.stepIndex)).toEqual([
+      0, 1,
+    ]);
+    expect(
+      r.items.filter((i) => i.countsStep && i.kind === 'invalid_step').map((i) => [i.stepIndex, i.decision]),
+    ).toEqual([
+      [2, 'skipped'],
+      [3, 'skipped'],
+    ]);
+    expect(job(r, 'b').workdir).toBeUndefined();
+    expect(r.items.some((i) => i.job === 'b' && i.kind === 'expression' && !i.countsStep)).toBe(true);
+  });
+
+  it('a Postgres URL in a variable the test Postgres cannot fill is left out and listed', () => {
+    const r = run(
+      wf(`on: push
+jobs:
+  a:
+    services:
+      db:
+        image: postgres:16
+    env:
+      db_url: postgres://u:p@localhost:5432/app
+    steps:
+      - run: pnpm test
+  b:
+    services:
+      db:
+        image: postgres:16
+    env:
+      app_db: postgresql://u:p@127.0.0.1/app
+      TEST_DB_URL: postgres://u:p@db:5432/app
+    steps:
+      - run: pnpm test
+`),
+    );
+    expect(r.definition).not.toBeNull();
+    expect(job(r, 'a').services[0]?.urlEnv).toBe('DATABASE_URL');
+    expect(job(r, 'a').env).toBeUndefined();
+    expect(r.items.some((i) => i.job === 'a' && i.kind === 'service' && i.detail.includes('db_url'))).toBe(true);
+    expect(job(r, 'b').services[0]?.urlEnv).toBe('TEST_DB_URL');
+    expect(job(r, 'b').env).toBeUndefined();
+    expect(r.items.some((i) => i.job === 'b' && i.detail.includes('app_db'))).toBe(true);
+  });
+
   it('matrix with include and exclude: the first combination is proposed, every other one listed', () => {
     const r = run(
       wf(`on: push

@@ -16,7 +16,7 @@ import type {
   CiImportKind,
   CiSourceFile,
 } from './ci-import.ts';
-import { findSecret } from './recipe.ts';
+import { findSecret, SECRET_NAME } from './recipe.ts';
 
 /**
  * GitHub Actions: `.github/workflows/*.yml` into CI checks. Each workflow job becomes a job, each `run:` step a step. What
@@ -137,7 +137,15 @@ function normWorkdir(raw: string): { ok: true; path: string | undefined } | { ok
   let p = raw.trim().replace(/\/+$/, '');
   while (p.startsWith('./')) p = p.slice(2);
   if (p === '' || p === '.') return { ok: true, path: undefined };
-  if (p.startsWith('/') || p.split('/').includes('..') || p.length > 200) return { ok: false };
+  if (
+    p.startsWith('/') ||
+    p.split('/').includes('..') ||
+    p.length > 200 ||
+    /^[A-Za-z]:/.test(p) ||
+    p.includes('\\') ||
+    p.includes('\0')
+  )
+    return { ok: false };
   return { ok: true, path: p };
 }
 
@@ -365,7 +373,18 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         ...svcIds.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
       ];
       const urlRe = new RegExp(`^postgres(?:ql)?://[^@\\s]*@(?:${hosts.join('|')})(?:[:/?]|$)`);
-      const urlVar = Object.keys(env).find((k) => urlRe.test(env[k] ?? ''));
+      const urlVars = Object.keys(env).filter((k) => urlRe.test(env[k] ?? ''));
+      const urlVar = urlVars.find((k) => SECRET_NAME.test(k));
+      // A URL variable the test Postgres cannot fill (its name is not UPPER_SNAKE_CASE, or a second one): it points at
+      // GitHub's service, so it is left out and listed.
+      for (const k of urlVars.filter((k) => k !== urlVar)) {
+        delete env[k];
+        jobItem(
+          'needs_decision',
+          'service',
+          `variable ${k} holds a Postgres URL the test Postgres cannot give (its URL goes to one UPPER_SNAKE_CASE variable): it is left out`,
+        );
+      }
       if (urlVar) {
         pg.urlEnv = urlVar;
         delete env[urlVar];
@@ -520,6 +539,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         if (n && (n in stepEnv || n in env || pg?.urlEnv === n)) return `\${${n}}`;
         return all;
       });
+      if (!run.trim()) blocks.push({ decision: 'skipped', kind: 'invalid_step', detail: 'the command is empty' });
       for (const r of references(run))
         blocks.push({ decision: 'needs_decision', kind: r.kind, detail: refDetail(r) });
       const file = run.match(GITHUB_FILES);

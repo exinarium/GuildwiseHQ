@@ -130,6 +130,24 @@ describe('importing from GitHub Actions', () => {
     spy.mockRestore();
   });
 
+  it('workflow files that could not be read are named, not reported as no workflows at all', async () => {
+    const spy = answer({
+      kind: 'files',
+      sha: SHA,
+      files: [],
+      skipped: [{ path: '.github/workflows/huge.yml', reason: 'too_large' }],
+    });
+    const r = await doImport();
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('no_workflows');
+    expect(r.body.message).toContain('No readable GitHub Actions workflows found');
+    expect(r.body.message).toContain('1 file was not read');
+    expect(r.body.skippedFiles).toEqual([
+      { path: '.github/workflows/huge.yml', reason: expect.stringContaining('256') },
+    ]);
+    spy.mockRestore();
+  });
+
   it('offline, timeout and a failed read are 409 with a plain message', async () => {
     for (const [a, code] of [
       [{ kind: 'offline' }, 'workstation_offline'],

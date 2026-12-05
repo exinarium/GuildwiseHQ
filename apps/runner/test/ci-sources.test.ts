@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { CI_READ_MAX_FILES } from '@aom/shared';
 import { readCiSources } from '../src/git/ci-sources.ts';
 import { cleanupTmp } from './helpers.ts';
 
@@ -76,6 +77,12 @@ beforeAll(() => {
   sh(seed, 'commit', '-m', 'workflows');
   sh(seed, 'push', 'origin', 'main');
   tip = sh(seed, 'rev-parse', 'HEAD');
+  // a branch with more workflow files than one read takes
+  sh(seed, 'checkout', '-q', '-b', 'many');
+  for (let i = 0; i < 42; i++) writeFileSync(join(wf, `w${String(i).padStart(2, '0')}.yml`), 'on: push\n');
+  sh(seed, 'add', '.');
+  sh(seed, 'commit', '-m', 'many workflows');
+  sh(seed, 'push', 'origin', 'many');
   // the working tree of the clone has a different, uncommitted file: it is never read
   mkdirSync(join(clone, '.github', 'workflows'), { recursive: true });
   writeFileSync(join(clone, '.github', 'workflows', 'local.yml'), 'on: push\n');
@@ -99,6 +106,16 @@ describe('readCiSources', () => {
     expect(JSON.stringify(r)).not.toContain('deep.yml');
     expect(JSON.stringify(r)).not.toContain('notes.txt');
     expect(JSON.stringify(r)).not.toContain('local.yml');
+  });
+
+  it('stops at the file limit and lists the rest as limit', async () => {
+    const r = await ask({ branch: 'many' });
+    expect(r.ok).toBe(true);
+    expect(r.files).toHaveLength(CI_READ_MAX_FILES);
+    const limited = r.skipped?.filter((s) => s.reason === 'limit') ?? [];
+    expect(limited.length).toBeGreaterThan(0);
+    // every readable file is either read or listed, never dropped
+    expect((r.files?.length ?? 0) + limited.length).toBe(42 + 2);
   });
 
   it('a missing folder is an empty list, not an error', async () => {
