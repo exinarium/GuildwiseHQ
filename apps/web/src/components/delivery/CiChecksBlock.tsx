@@ -18,6 +18,7 @@ import {
   useSetCiSecretGrant,
 } from '../../api/queries/ci-checks.ts';
 import { Section } from '../environments/Section.tsx';
+import { CiRunResult } from './CiRunResult.tsx';
 import { Button, Callout, inputCls } from '../ui.tsx';
 
 /**
@@ -281,6 +282,7 @@ function CiRepoSection({
           )}
         </>
       )}
+      {!editing && <CiRunResult projectId={projectId} repo={repo} />}
     </section>
   );
 }
