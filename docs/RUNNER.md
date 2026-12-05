@@ -2642,13 +2642,34 @@ dependencies), `aom devops install <tool> add <pkg>[@range]... [--dev]` or `... 
 - **Registry packages only.** Names on the command line must be registry names with an optional range. In the copy,
   every dependency, `overrides`, `resolutions` and `packageExtensions` entry (`package.json`, its `pnpm` block,
   `pnpm-workspace.yaml` overrides/catalog/catalogs/packageExtensions, `.yarnrc.yml` packageExtensions) must be a registry
-  version (a range or tag, `npm:<name>@<range>`, `workspace:`, `catalog:`); git, `github:`, `owner/repo`, `file:`, `link:`,
-  `patch:`, URLs and tarballs refuse the install, and so do patched dependencies. Lockfiles with git, `file:`, `patch:` or
-  absolute `link:` entries refuse it. Every URL in a lockfile or registry setting is parsed as Node parses it: it must be
+  version (a range or tag, `npm:<name>@<range>`, `workspace:`, `catalog:`) or, in a dependency field of a `package.json`, a
+  relative `link:` (below); git, `github:`, `owner/repo`, `file:`, absolute `link:`, `patch:`, URLs and tarballs refuse the
+  install, and so do patched dependencies. `pnpm-lock.yaml` is read entry by entry (every YAML document of it: importers,
+  packages, snapshots, catalogs): each importer's specifier and version, each package's resolution (an integrity, optionally
+  a tarball on an allowed registry) and each snapshot dependency follow the same rules, so a package whose name ends in
+  `-file` or `-patch` is not mistaken for a `file:` or `patch:` spec. The other lockfiles are checked as text for git,
+  `file:`, `patch:` and absolute `link:` specs. Every URL in a lockfile or registry setting is parsed as Node parses it: it must be
   https, without user or password or backslash, and its host must be `registry.npmjs.org` or `registry.yarnpkg.com`
   (others only if listed in policy.json `installRegistries`; a listed host may also be a private or LAN address, which the
   egress proxy then reaches on 443, and only then). A binary `bun.lockb` refuses the install (use the text
   `bun.lock`).
+- **Workspaces with packages in a submodule.** A pnpm workspace may list packages inside a git submodule of the same
+  worktree (for example `core/packages/*`). The submodule's manifests are staged like those of any folder, and the
+  submodule needs no allowance of its own: it is part of the hosting repository. A relative `link:` is resolved against
+  the importer (or the `package.json` folder) that declares it; in the staging box, with every symlink followed, it
+  passes when the final target is the worktree root or inside it (a submodule of the worktree counts as inside), and it
+  refuses the install when it leaves the worktree. A `link:` in `overrides` is still refused. A nested
+  `pnpm-workspace.yaml` or `pnpm-lock.yaml` (the submodule's own) is checked with the same rules from its own folder; it
+  is not a second root, and a clean one never refuses an install.
+- **Refusal format.** `DevOps did not run it: only registry packages are installed this way.` followed by at most ten
+  lines such as `- pnpm-lock.yaml importer server dependencies "<name>": <rule>` or
+  `- <dir>/package.json dependencies: an entry is not a registry package ("<name>": <rule>)`, the rule being one of
+  `link escapes the worktree` (or `(through a symbolic link)`), `absolute link`, `file: spec`, `patch: spec`, `git URL`,
+  `non-registry URL`, `not a registry package`, or a URL rule (`a URL goes to a host that is not an allowed registry`).
+  Lockfiles checked as text name the line. A spec value is never echoed.
+- **Symbolic links are judged as seen inside the check box.** The worktree is mounted at `/w` there, so a symbolic link
+  inside the worktree must be relative to count as inside it; an absolute symbolic link (a host path) is outside `/w`
+  and the link is refused as `link escapes the worktree (through a symbolic link)`.
 - **No proxy or TLS settings from the project.** `.npmrc` `proxy`, `https-proxy`, `http-proxy`, `noproxy`, `strict-ssl`,
   `ca`, `cafile`, `cert`, `key` (and the like), `.yarnrc` `proxy`/`https-proxy`/`strict-ssl`/`ca`/`cafile`, `.yarnrc.yml`
   `httpProxy`, `httpsProxy`, `enableStrictSsl`, `caFilePath`, `httpsCaFilePath`, `httpsCertFilePath`, `httpsKeyFilePath`,
