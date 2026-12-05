@@ -31,6 +31,7 @@ import {
   CommandPayloadSchemas,
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
+  CI_RUN_CAPABILITY,
   DEPLOY_COMMIT_PROBE_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
@@ -189,6 +190,9 @@ import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
 import { DeployConnector } from './delivery/connect.ts';
 import { DeployKeys } from './delivery/deploy-keys.ts';
+import { CiExecutor } from './ci/executor.ts';
+import { ciPostgresUp } from './ci/postgres.ts';
+import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
 import { DeployExecutor } from './delivery/exec.ts';
 import { DeployMover } from './delivery/move.ts';
 import { DeployPreparer } from './delivery/prepare.ts';
@@ -609,6 +613,7 @@ export class Runner {
   readonly providers: ProviderStore;
   readonly delivery: DeliveryService;
   readonly deployExec: DeployExecutor;
+  readonly ciExec: CiExecutor;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
   readonly deployKeys: DeployKeys;
   readonly deployConnector: DeployConnector;
@@ -1403,6 +1408,7 @@ export class Runner {
       log: this.log,
       ...(opts.deployTiming ? { timing: opts.deployTiming } : {}),
     });
+    this.ciExec = this.createCiExecutor();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
       exec: this.exec,
@@ -1785,7 +1791,12 @@ export class Runner {
 
   /** True when no agent job and no chat is running: the moment it is safe to restart into a new version. */
   isIdle(): boolean {
-    return this.supervisor.size === 0 && this.chat.size === 0 && this.deployExec.inFlight() === 0;
+    return (
+      this.supervisor.size === 0 &&
+      this.chat.size === 0 &&
+      this.deployExec.inFlight() === 0 &&
+      this.ciExec.inFlight() === 0
+    );
   }
 
   /** Tells the server how this runner's self-update stands (best effort: dropped while offline, resent on welcome). */
@@ -2600,6 +2611,8 @@ export class Runner {
         DELIVERY_CAPABILITY,
         // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
         CI_CHECKS_CAPABILITY,
+        // Runs a repository's approved CI checks on a commit (`ci.run`): Linux only, bubblewrap is the only CI sandbox
+        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY] : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
@@ -4210,6 +4223,63 @@ export class Runner {
     return null;
   }
 
+  /** `ci.run`: the CI executor with the sandbox launch, the job secrets (grant + local yes) and a test Postgres per job. */
+  private createCiExecutor(): CiExecutor {
+    const instance = () => createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16);
+    const cfg = this.opts.config;
+    const ciExec = new CiExecutor({
+      root: this.paths.root,
+      logsDir: this.paths.logs,
+      vaults: this.vaults,
+      findRepo: (n) => this.findRepo(n),
+      launcher: this.docsPrepLauncher,
+      checkLaunch: (o) => this.runs.checkLaunch(o),
+      secretsFor: (p, job) =>
+        ciJobSecrets(
+          {
+            projectId: p.projectId,
+            repoName: p.repo.name,
+            path: p.path,
+            sha256: p.sha256,
+            computer: hostname(),
+            grants: p.grants,
+            approvals: new CiSecretApprovals(this.opts.policyDir ?? policyDir()),
+            valuesFor: (names) => this.deploySecrets.valuesFor(p.projectId, names).values,
+            hold: (h) =>
+              this.approvals.hold({
+                decision: {
+                  action: 'hold',
+                  kind: h.kind,
+                  summary: h.summary,
+                  detail: h.detail,
+                  commandHash: h.commandHash,
+                },
+                replay: h.replay,
+              }),
+          },
+          job,
+        ),
+      servicesUp: (p, job, ix) => {
+        const policy = this.authority.policy();
+        return ciPostgresUp(
+          {
+            runId: p.runId,
+            instance: instance(),
+            socket: daemonSocket(policy, process.getuid?.() ?? null),
+            dockerAllowed: policy.ceiling.docker,
+            bridgeImage: cfg.testServicesBridgeImage,
+            ...(cfg.ciPostgresImages ? { images: cfg.ciPostgresImages } : {}),
+          },
+          job,
+          ix,
+        );
+      },
+      maxConcurrent: Math.min(cfg.maxConcurrentCiRuns ?? 2, Math.max(1, cfg.maxConcurrentShifts ?? 4)),
+      log: this.log,
+    });
+    return ciExec;
+  }
+
   /**
    * quiet-approvals S6/D9: test services from a recipe, on the runner's own Docker (never from a box). No internet unless
    * the local ceiling allows it AND this exact recipe (sha256 + image digests) was approved by a Desk click (the passkey
@@ -4702,6 +4772,12 @@ export class Runner {
       this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
       return;
     }
+    if (r.replay.type === 'ci.secret') {
+      const b = r.replay.body as CiSecretRelease;
+      new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
+      this.log.info(`${b.secret} released to CI job "${b.job}" of ${b.path} (exactly this CI checks version)`);
+      return;
+    }
     if (r.replay.type === 'shift.start') {
       const msg = r.replay.body as Extract<ServerToRunner, { type: 'shift.start' }>;
       // quiet-approvals [B4]: an approved tidy-up is still the fixed routine, never an AI session
@@ -5074,6 +5150,9 @@ export class Runner {
       } else if (command === 'ci.write') {
         // One CI checks file into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.ciWrite(CommandPayloadSchemas['ci.write'].parse(payload)));
+      } else if (command === 'ci.run') {
+        // A CI run in the sandbox; whatever happens is an answer (outcome), never an exception.
+        done(true, await this.ciExec.run(CommandPayloadSchemas['ci.run'].parse(payload)));
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(

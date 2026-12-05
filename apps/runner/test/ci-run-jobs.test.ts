@@ -158,7 +158,7 @@ describe('runCiJobs', () => {
         job('b', [['Print', 'echo "b sees [${MY_TOKEN:-nothing}]"']]),
       ],
       {
-        secretsFor: (j) =>
+        secretsFor: (j): { env: Record<string, string>; report: Array<{ name: string; supplied: boolean }> } =>
           j.name === 'a'
             ? { env: { MY_TOKEN: value }, report: [{ name: 'MY_TOKEN', supplied: true }] }
             : { env: {}, report: [] },
