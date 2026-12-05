@@ -235,10 +235,11 @@ import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
 import { type CompletionInput, executeCompletion } from './git/completion.ts';
+import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -771,6 +772,9 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
+    setBranchMoves(BranchMoves.forRoot(this.paths.root));
+    setBranchMoveRecorder(recordBranchMove);
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??

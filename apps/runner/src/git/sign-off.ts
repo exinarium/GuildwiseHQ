@@ -172,7 +172,8 @@ async function inProgress(worktree: string): Promise<boolean> {
  */
 export async function sealBranch(
   worktree: string,
-  o: { branch: string; base: string; id: SignOffIdentity },
+  /** `cardRef`: the card whose branch this is; the move is then recorded so the guard can accept it. */
+  o: { branch: string; base: string; id: SignOffIdentity; cardRef?: string },
 ): Promise<{ rewritten: number; skipped?: 'in_progress' | 'cas' }> {
   if (await inProgress(worktree)) return { rewritten: 0, skipped: 'in_progress' };
   const ref = `refs/heads/${o.branch}`;
@@ -183,7 +184,14 @@ export async function sealBranch(
   if (SHA.test(base)) exclude.push(`refs/heads/${o.base}`);
   const r = await signOffRange(worktree, { tip: old, exclude, id: o.id });
   if (r.tip === old) return { rewritten: 0 };
-  const moved = await casUpdateRef(worktree, ref, r.tip, old, 'sign off commits');
+  const moved = await casUpdateRef(
+    worktree,
+    ref,
+    r.tip,
+    old,
+    'sign off commits',
+    o.cardRef ? { cardRef: o.cardRef, kind: 'sign-off' } : undefined,
+  );
   if (moved.exitCode !== 0) return { rewritten: 0, skipped: 'cas' };
   return { rewritten: r.rewritten };
 }
