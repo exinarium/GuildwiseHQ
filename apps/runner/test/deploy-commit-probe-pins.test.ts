@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { probeCommit } from '../src/delivery/commit-probe.ts';
+import { probeCommit, readPins } from '../src/delivery/commit-probe.ts';
 import { cleanupTmp } from './helpers.ts';
 
 cleanupTmp();
@@ -84,5 +84,9 @@ describe('repo.commit.probe with submodules', () => {
     const r = await ask(withPin, false);
     expect(r.ok).toBe(true);
     expect(r.submodules).toBeUndefined();
+  });
+
+  it('a tree that cannot be read is no answer, never an empty list', async () => {
+    expect(await readPins(host, 'e'.repeat(40))).toBeNull();
   });
 });

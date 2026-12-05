@@ -14,6 +14,7 @@ import {
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
+import { sameJson } from './canonical-json.ts';
 import { latestCiResult, requestCiRuns } from './ci-runs.ts';
 import { closeDeskNotice, upsertDeskNotice } from './notices.ts';
 
@@ -213,7 +214,8 @@ export function ciHoldText(state: 'pending' | 'failing', repos: CiHoldRepo[]): s
   return `Waiting for CI checks: ${waiting.map((r) => `${r.repoName} (${why(r)})`).join(', ') || 'the repositories in this version'}.`;
 }
 
-const sameSnapshot = (a: unknown, b: CiHoldSnapshot) => JSON.stringify(a ?? null) === JSON.stringify(b);
+/** A snapshot read back from jsonb has its keys re-ordered, so compare by content, never by JSON text. */
+const sameSnapshot = (a: unknown, b: CiHoldSnapshot) => sameJson(a, b);
 
 /**
  * After a run was held: asks for the CI runs it waits on (every request in parallel on the runner, within its own

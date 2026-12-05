@@ -202,6 +202,35 @@ describe('a deploy held by the CI gate', () => {
     expect(items[0].title).toContain(SHA_B.slice(0, 7));
   });
 
+  it('a re-check of a failing hold with nothing changed appends no event (jsonb key order is not a change)', async () => {
+    const [held] = await q(`SELECT id FROM deploy_runs WHERE project_id=$1 AND status='waiting_ci'`, [
+      d.w.projectId,
+    ]);
+    const [item] = (await deskItems()).filter((i) => i.status === 'open');
+    const counts = async () => ({
+      waiting: (
+        await q(
+          `SELECT count(*)::int AS n FROM events WHERE type='DeployRunCiWaiting' AND payload->>'runId'=$1`,
+          [(held as any).id],
+        )
+      )[0]!.n,
+      updated: (
+        await q(
+          `SELECT count(*)::int AS n FROM events WHERE type='DeskItemUpdated' AND payload->>'deskItemId'=$1`,
+          [item.id],
+        )
+      )[0]!.n,
+    });
+    const before = await counts();
+    expect(before.waiting).toBeGreaterThan(0);
+    resetCiHoldSweep();
+    await sweepCiHolds(ctx());
+    resetCiHoldSweep();
+    await sweepCiHolds(ctx());
+    expect(await counts()).toEqual(before);
+    expect((await runOf((held as any).id)).status).toBe('waiting_ci');
+  });
+
   it('a commit that passes deploys by itself (the same commit) and the item closes with "CI passes again"', async () => {
     const res = await deploy(SHA_C);
     const id = res.runs[0]!.runId;

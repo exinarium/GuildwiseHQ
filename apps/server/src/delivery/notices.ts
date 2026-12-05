@@ -3,6 +3,7 @@ import { streamId } from '@aom/shared';
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
+import { sameJson } from './canonical-json.ts';
 
 /**
  * Desk notices of the delivery flow (alerts: the action itself is a button on the Delivery page, never a relayed answer):
@@ -74,9 +75,7 @@ export async function upsertDeskNotice(
   }
   const title = n.title.slice(0, 280);
   const same =
-    open.title === title &&
-    open.body === n.body &&
-    (n.data === undefined || JSON.stringify(open.data ?? null) === JSON.stringify(n.data));
+    open.title === title && open.body === n.body && (n.data === undefined || sameJson(open.data, n.data));
   if (same) return 'unchanged';
   await ctx.store.append([
     {

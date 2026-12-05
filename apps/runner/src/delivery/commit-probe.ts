@@ -92,6 +92,10 @@ export async function probeCommit(
   const [sha, shortSha, subject, author, committedAt] = log.stdout.trim().split('\0');
   if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return fail('not_found', `commit ${rev} could not be read`);
   const submodules = msg.submodules ? await readPins(repo.localPath, sha) : undefined;
+  // a tree that cannot be read is a failed probe, never "no submodules": an empty answer is cached and would leave the
+  // pinned repositories unchecked
+  if (submodules === null)
+    return fail('not_found', `the submodules pinned by commit ${sha} could not be read`);
   return {
     requestId: msg.requestId,
     ok: true,
@@ -109,14 +113,14 @@ export async function probeCommit(
 /**
  * The submodule commits `rev` pins: its gitlinks (mode 160000) joined on path with its own `.gitmodules`. Read from the
  * commit only (no checkout), and the submodules themselves are never fetched. A gitlink without a `.gitmodules` entry is
- * left out (its repository cannot be named).
+ * left out (its repository cannot be named). Null when the tree of `rev` cannot be read.
  */
 export async function readPins(
   localPath: string,
   rev: string,
-): Promise<Array<{ path: string; remoteUrlNormalized: string; commit: string }>> {
+): Promise<Array<{ path: string; remoteUrlNormalized: string; commit: string }> | null> {
   const tree = await git(localPath, ['ls-tree', '-r', '-z', rev]);
-  if (tree.exitCode !== 0) return [];
+  if (tree.exitCode !== 0) return null;
   const links = new Map<string, string>();
   for (const entry of tree.stdout.split('\0')) {
     const m = /^160000 commit ([0-9a-f]{40,64})\t(.+)$/.exec(entry);
