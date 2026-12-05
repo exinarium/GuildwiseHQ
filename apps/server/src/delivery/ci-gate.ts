@@ -1,9 +1,11 @@
 import {
+  CI_PASSES_AGAIN,
   type CiGateFacts,
   type CiGateRepo,
   type CiHoldRepo,
   type CiJobResult,
   type CiVerdict,
+  ciPassesAgainNote,
   ciRepoFailing,
   ciSlug,
   type Gate,
@@ -14,8 +16,10 @@ import {
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
+import { HttpError } from '../errors.ts';
 import { sameJson } from './canonical-json.ts';
-import { latestCiResult, requestCiRuns } from './ci-runs.ts';
+import { type CiRunAnswer, latestCiResult, requestCiRuns } from './ci-runs.ts';
+import { closeCiStreak, ensureCiStreak, openDeskItemId } from './ci-streak.ts';
 import { closeDeskNotice, upsertDeskNotice } from './notices.ts';
 
 /**
@@ -161,7 +165,7 @@ export function ciRequestsFor(
 
 export const CI_BLOCKED_SUBKIND = 'ci_blocked';
 export const ciBlockedKey = (projectId: string, env: string): string => `ci_blocked:${projectId}:${env}`;
-export const CI_PASSES_AGAIN = 'CI passes again';
+export { CI_PASSES_AGAIN };
 export const CI_HOLD_GONE = 'No deploy waits for CI any more';
 
 export interface CiHoldSnapshot {
@@ -459,6 +463,12 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
       data: n.data,
       pinned: true,
     });
+    await ensureCiStreak(ctx, {
+      orgId: hold.org_id,
+      projectId,
+      env,
+      deskItemId: await openDeskItemId(ctx.pool, key),
+    });
     return;
   }
   // the newest run of the environment says why nothing waits any more: a run that goes ahead (a released hold, or a
@@ -469,10 +479,22 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
       ORDER BY created_at DESC, updated_at DESC LIMIT 1`,
     [projectId, env],
   );
-  await closeDeskNotice(ctx, key, undefined, last?.status === 'cancelled' ? CI_HOLD_GONE : CI_PASSES_AGAIN);
+  if (last?.status === 'cancelled') {
+    await closeCiStreak(ctx, { projectId, env, reason: 'hold_gone' });
+    await closeDeskNotice(ctx, key, undefined, CI_HOLD_GONE);
+    return;
+  }
+  const envLabel = (await envLabelOf(ctx.pool, projectId, env)) ?? env;
+  const refs = await closeCiStreak(ctx, {
+    projectId,
+    env,
+    reason: 'passed',
+    passText: `CI passes again (${envLabel}). This card can be closed when its own work is done.`,
+  });
+  await closeDeskNotice(ctx, key, undefined, ciPassesAgainNote(refs));
 }
 
-async function envLabelOf(db: Queryable, projectId: string, env: string): Promise<string | null> {
+export async function envLabelOf(db: Queryable, projectId: string, env: string): Promise<string | null> {
   const r = await one(
     db,
     `SELECT COALESCE(approved_parsed, parsed) AS recipe FROM delivery_recipes WHERE project_id=$1`,
@@ -491,6 +513,75 @@ async function openCiBlockedEnvs(db: Queryable, projectId: string): Promise<stri
     [projectId, prefix],
   ).catch(() => []);
   return items.map((i) => String(i.subject_key).slice(prefix.length)).filter((env) => env.length > 0);
+}
+
+// ------------------------------------------------------------------------------------------------ CI for an environment
+
+export interface EnvCiTarget {
+  repoId: string;
+  repoName: string;
+  commit: string;
+  answer: CiRunAnswer;
+}
+
+/**
+ * Asks for the CI of every covered repository going into the next deploy of an environment: the held deploy's commit
+ * when one waits on CI (that is the commit a pass releases), else the commit the deploy preview resolves. The same pins,
+ * facts, runner request and settle path as the automatic gate; `force` asks for fresh runs (a running one is joined).
+ */
+export async function requestEnvCi(
+  ctx: Ctx,
+  p: { projectId: string; env: string; trigger: 'manual' | 'auto'; force: boolean; by: string | null },
+): Promise<{ commit: string; heldDeploy: boolean; facts: CiGateFacts; targets: EnvCiTarget[] }> {
+  const { resolveEnvDeployTarget } = await import('./runs.ts');
+  const resolved = await resolveEnvDeployTarget(ctx, p.projectId, { env: p.env });
+  if (!gatesRequireCi(resolved.gates))
+    throw new HttpError(409, 'ci_not_required', `${p.env} does not wait for CI checks`);
+  const held = await one(
+    ctx.pool,
+    `SELECT commit, workstation_id FROM deploy_runs
+      WHERE project_id=$1 AND env=$2 AND status='waiting_ci' AND NOT trial ORDER BY created_at DESC LIMIT 1`,
+    [p.projectId, p.env],
+  );
+  const commit: string = held?.commit ?? resolved.resolved.sha;
+  const workstationId: string = held?.workstation_id ?? resolved.ws.id;
+  const repo = resolved.repo;
+  if (!repo)
+    throw new HttpError(409, 'commit_unresolved', 'the repository this environment deploys is not known');
+  const set = await ensureCiCommitSet(ctx, { projectId: p.projectId, repo, commit, workstationId });
+  const facts = await collectCiFacts(ctx.pool, {
+    projectId: p.projectId,
+    repo,
+    commit,
+    notReadReason: set.ok ? undefined : set.reason,
+  });
+  if (!facts.known) throw new HttpError(409, 'commit_unresolved', facts.reason ?? 'the version is not known');
+  const wanted: Array<{ repoId: string; repoName: string; commit: string }> = [];
+  for (const r of facts.repos) {
+    if (!r.covered || r.awaitingApproval || !r.repoId || !FULL_SHA.test(r.commit)) continue;
+    if (!wanted.some((w) => w.repoId === r.repoId && w.commit === r.commit))
+      wanted.push({ repoId: r.repoId, repoName: r.repoName, commit: r.commit });
+  }
+  if (!wanted.length)
+    throw new HttpError(409, 'ci_not_covered', 'No repository in this deploy has approved CI checks');
+  const answers = await requestCiRuns(
+    ctx,
+    wanted.map((w) => ({
+      projectId: p.projectId,
+      repoId: w.repoId,
+      commit: w.commit,
+      trigger: p.trigger,
+      force: p.force,
+      by: p.by,
+    })),
+  );
+  await reconcileCiHolds(ctx, p.projectId);
+  return {
+    commit,
+    heldDeploy: !!held,
+    facts,
+    targets: wanted.map((w, i) => ({ ...w, answer: answers[i] as CiRunAnswer })),
+  };
 }
 
 const reconcileChains = new Map<string, Promise<void>>();

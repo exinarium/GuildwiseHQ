@@ -595,6 +595,61 @@ export const deliveryProjectors: Record<string, Projector> = {
       [p.runId, p.outcome, p.error, j(p.jobs), e.createdAt, p.durationMs],
     );
   },
+  CiManualCheckRequested: async (tx, e) => {
+    const p = ev<'CiManualCheckRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_manual_checks (check_id, project_id, env, commit, targets, requested_by, requested_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT DO NOTHING`,
+      [p.checkId, p.projectId, p.env, p.commit, j(p.targets), p.by, e.createdAt],
+    );
+  },
+  CiManualCheckSettled: async (tx, e) => {
+    const p = ev<'CiManualCheckSettled'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_manual_checks SET settled_at=$2, verdict=$3 WHERE check_id=$1 AND settled_at IS NULL`,
+      [p.checkId, e.createdAt, p.verdict],
+    );
+  },
+  CiStreakOpened: async (tx, e) => {
+    const p = ev<'CiStreakOpened'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_streaks (streak_id, project_id, env, desk_item_id, opened_at) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT DO NOTHING`,
+      [p.streakId, p.projectId, p.env, p.deskItemId, e.createdAt],
+    );
+    for (const c of p.carriedFixCards)
+      await exec(
+        tx,
+        `INSERT INTO ci_fix_cards (streak_id, project_id, env, card_id, repo_id, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,NULL,$6) ON CONFLICT DO NOTHING`,
+        [p.streakId, p.projectId, p.env, c.cardId, c.repoId, e.createdAt],
+      );
+  },
+  CiStreakDeskItemChanged: async (tx, e) => {
+    const p = ev<'CiStreakDeskItemChanged'>(e).payload;
+    await exec(tx, `UPDATE ci_streaks SET desk_item_id=$2 WHERE streak_id=$1`, [p.streakId, p.deskItemId]);
+  },
+  CiStreakClosed: async (tx, e) => {
+    const p = ev<'CiStreakClosed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_streaks SET closed_at=$2, close_reason=$3 WHERE streak_id=$1 AND closed_at IS NULL`,
+      [p.streakId, e.createdAt, p.reason],
+    );
+  },
+  CiFixCardsCreated: async (tx, e) => {
+    const p = ev<'CiFixCardsCreated'>(e).payload;
+    for (const c of p.cards)
+      await exec(
+        tx,
+        `INSERT INTO ci_fix_cards (streak_id, project_id, env, card_id, repo_id, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [p.streakId, p.projectId, p.env, c.cardId, c.repoId, p.by, e.createdAt],
+      );
+  },
   CiDefinitionApproved: async (tx, e) => {
     const p = ev<'CiDefinitionApproved'>(e).payload;
     if (p.sha256 === null)

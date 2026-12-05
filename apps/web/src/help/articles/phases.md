@@ -125,6 +125,18 @@ An environment can wait for the CI checks before it updates: tick **Wait for CI 
 - **Always closed when unsure.** An environment that waits for CI does not update while no repository has approved CI checks (the recipe lint warns about this), nor while the submodule commits of the version cannot be read. The Releases page and release readiness read the same CI results, for the exact commit on the test site.
 - An environment without the CI rule updates exactly as before and starts no CI runs.
 
+### Run CI now and the fix card {#ci-manual}
+
+Let the cards finish, run CI once by hand, and turn what fails into one card.
+
+- **Run CI now** is on the card of an environment that waits for CI (in the **...** menu, or in the **Blocked: CI failing** banner) and on the open "is blocked" Desk item. Only the project owner and its managers (and the organization's Owner and Admins) see it.
+- **Which commits.** It checks the commits the next deploy of that environment would use: the waiting update's commit when one is blocked (the commit that deploys once CI passes), otherwise the commit the next update would build (normally the newest commit of the working branch), plus every submodule repository on the commit it pins. It is the same check as the automatic one, with fresh runs: a result that already exists for that commit is run again, and a run still going is joined, not started twice. A second press while it runs does nothing new.
+- **What it updates.** The result updates the card, the gate and the Desk item exactly like an automatic run: when every repository passes, the blocked update deploys by itself. With no blocked update, the result counts for the next update, and the card says "Last manual check: passed" or "failed".
+- **Cards keep going.** A CI block only holds the update of that environment. Cards keep finishing and merging into the working branch as normal.
+- **Create a card to fix CI** shows while an update is blocked by CI. It drafts **one** card in the project with the failing repositories and commits, each failing job and its failing step, the end of the logs (secrets masked), links to the full results and the acceptance criterion "CI passes for <repositories> on the working branch". With several failing repositories you choose one card for all (recommended) or one card per repository. The card is a normal draft: nothing starts until you specify it.
+- **Only one card per failing streak.** Afterwards the card and the Desk item show **Open fix card** instead; pressing again never makes a second card. Acknowledging the Desk item does not lose the link. Each later **Run CI now** that still fails adds the latest failures to the fix card as a comment (automatic checks do not, to keep the card quiet).
+- **CI passes again.** When CI passes, the Desk item closes with "CI passes again" and names the fix card, and the fix card gets a comment. It is not closed for you: close it when its own work is done.
+
 ### Importing from GitHub Actions {#ci-import}
 
 Each repository section has **Import from GitHub Actions**. It proposes CI checks from the repository's own workflows, so you start from what GitHub already runs.

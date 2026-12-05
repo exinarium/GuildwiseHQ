@@ -412,4 +412,70 @@ export const deliveryEvents = [
       workstationId: Id.nullable().default(null),
     }),
   ),
+  /** Run CI now for an environment: the runs it asked for (fresh runs, or running ones it joined). */
+  defineEvent(
+    'CiManualCheckRequested',
+    z.object({
+      checkId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      commit: z.string().max(64),
+      targets: z
+        .array(z.object({ repoId: Id, commit: z.string().max(64), ciRunId: Id }))
+        .max(50)
+        .default([]),
+      by: Id,
+    }),
+  ),
+  /** Every run of a manual check finished (or none could start). */
+  defineEvent(
+    'CiManualCheckSettled',
+    z.object({
+      checkId: Id,
+      orgId: Id,
+      projectId: Id,
+      verdict: z.enum(['passed', 'failed', 'error']),
+    }),
+  ),
+  /** A failing streak of an environment began (the first failing CI hold since CI last passed). */
+  defineEvent(
+    'CiStreakOpened',
+    z.object({
+      streakId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      deskItemId: Id.nullable().default(null),
+      /** Live fix cards of a streak that ended because its held deploy was dropped, carried to this one. */
+      carriedFixCards: z
+        .array(z.object({ cardId: Id, repoId: Id.nullable() }))
+        .max(50)
+        .default([]),
+    }),
+  ),
+  /** The streak's Desk item was raised again (an acknowledged item while CI still fails). */
+  defineEvent(
+    'CiStreakDeskItemChanged',
+    z.object({ streakId: Id, orgId: Id, projectId: Id, deskItemId: Id }),
+  ),
+  defineEvent(
+    'CiStreakClosed',
+    z.object({ streakId: Id, orgId: Id, projectId: Id, reason: z.enum(['passed', 'hold_gone']) }),
+  ),
+  /** The fix card(s) of a failing streak. */
+  defineEvent(
+    'CiFixCardsCreated',
+    z.object({
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      streakId: Id,
+      cards: z
+        .array(z.object({ cardId: Id, ref: z.string().max(40), repoId: Id.nullable() }))
+        .min(1)
+        .max(50),
+      by: Id,
+    }),
+  ),
 ];

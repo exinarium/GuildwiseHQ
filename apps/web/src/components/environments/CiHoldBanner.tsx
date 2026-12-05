@@ -1,5 +1,6 @@
 import { ciSlug } from '@aom/shared';
 import type { EnvStatusDto } from '../../api/queries/environments.ts';
+import { CiManualActions } from '../delivery/CiManualActions.tsx';
 import { Callout } from '../ui.tsx';
 
 const STATE_WORDS: Record<string, string> = {
@@ -17,7 +18,17 @@ const STATE_WORDS: Record<string, string> = {
  * A deploy of this environment held by the CI gate: "Blocked: CI failing" naming the failing repositories, or "Waiting for
  * CI checks". Each repository links to its section of the CI checks block on this page.
  */
-export function CiHoldBanner({ env, ci }: { env: string; ci: EnvStatusDto['ci'] }) {
+export function CiHoldBanner({
+  env,
+  ci,
+  projectId,
+  ciManual,
+}: {
+  env: string;
+  ci: EnvStatusDto['ci'];
+  projectId?: string | undefined;
+  ciManual?: EnvStatusDto['ciManual'];
+}) {
   if (!ci) return null;
   const failing = ci.state === 'failing';
   const shown = ci.repos.filter((r) =>
@@ -46,6 +57,14 @@ export function CiHoldBanner({ env, ci }: { env: string; ci: EnvStatusDto['ci'] 
           ? 'It deploys this same version by itself once CI passes.'
           : 'It deploys by itself once CI passes for every repository.'}
       </p>
+      {failing && projectId && (
+        <CiManualActions
+          projectId={projectId}
+          env={env}
+          ciManual={ciManual}
+          failingRepos={shown.map((r) => r.repoName)}
+        />
+      )}
     </Callout>
   );
 }

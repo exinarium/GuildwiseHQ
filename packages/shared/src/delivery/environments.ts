@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IsoTime } from '../api/common.ts';
 import { CiHoldRepoSchema } from '../events/delivery.ts';
+import { EnvCiManualDtoSchema } from './ci-manual.ts';
 import { EnvNameSchema } from './gate.ts';
 import { ConnectionStateSchema } from './probe.ts';
 
@@ -186,6 +187,8 @@ export const EnvironmentStatusDtoSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Run CI now and the fix card (null: the environment's gate does not require CI). */
+  ciManual: EnvCiManualDtoSchema.nullable().optional(),
   /** Saved > Tried > Approved, for the three-dot strip. */
   savedState: z.enum(['none', 'draft', 'saved']),
   triedState: z.enum(['none', 'needs_try', 'tried']),

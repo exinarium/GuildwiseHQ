@@ -1,6 +1,7 @@
 import {
   CEO_DECISION_SUBKIND,
   canAnswerCardDeskItem,
+  canRunCiManually,
   type DeskItemDto,
   type DeskListResponse,
   type DigestItemDto,
@@ -16,6 +17,7 @@ import {
 } from '@aom/shared';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
+import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { userAvatarOf } from '../dto.ts';
 import { releaseViewFor } from '../release/approve.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';
@@ -107,6 +109,8 @@ export function canAnswerItem(
   // An approval step: the person asked, the project owner, organization Owners and Admins.
   if (r.subkind === 'approval_step')
     return r.addressee_user_id === userId || isProjectOwner(role) || isOrgManager({ orgRole });
+  // "UAT is blocked: CI fails": the project's owner and managers, organization Owners and Admins (Run CI now, fix card).
+  if (r.subkind === CI_BLOCKED_SUBKIND) return canRunCiManually(role, orgRole);
   if (r.card_id) {
     return canAnswerCardDeskItem({
       userId,

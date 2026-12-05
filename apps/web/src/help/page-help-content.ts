@@ -206,6 +206,14 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'An environment that waits for CI checks updates only once CI passed for every repository in the version, each on its exact commit. While CI fails it is blocked, the Owner has one Desk item, and it updates by itself once CI passes again.',
       },
       {
+        name: 'Run CI now (environment)',
+        text: 'On an environment that waits for CI: fresh CI runs on the commits its next deploy would use, for every repository in the version. The result updates the card, the gate and the Desk item like an automatic run. Project owner and managers only.',
+      },
+      {
+        name: 'Create a card to fix CI / Open fix card',
+        text: 'While CI blocks an update: drafts one card with the failing repositories, jobs, steps, masked log excerpts and links (one per repository if you choose). Only one per failing streak; afterwards it opens that card, and later manual runs add their failures to it.',
+      },
+      {
         name: 'Releases switch',
         text: 'On or Paused. Pausing stops automatic updates after a merge, the Release and Update now buttons, and the deploy follow-ups that use these environments.',
       },

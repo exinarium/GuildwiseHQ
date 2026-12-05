@@ -3,6 +3,7 @@ export * from './changes.ts';
 export * from './ci.ts';
 export * from './ci-import.ts';
 export * from './ci-import-github.ts';
+export * from './ci-manual.ts';
 export * from './ci-run.ts';
 export * from './connect.ts';
 export * from './environments.ts';
