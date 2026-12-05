@@ -14,9 +14,7 @@ export function RulesSection({ projectId, s }: { projectId: string; s: SetupStat
     const e = envs.find((x) => x.name === name);
     return e ? displayLabel(e, roleOf(e)).toLowerCase() : name;
   };
-  const withRules = envs
-    .map((e) => ({ e, rules: rulesOf(e, labelOf) }))
-    .filter((x) => x.rules.length > 0 && roleOf(x.e) !== 'test');
+  const withRules = envs.map((e) => ({ e, rules: rulesOf(e, labelOf) })).filter((x) => x.rules.length > 0);
   return (
     <Section
       id="rules"

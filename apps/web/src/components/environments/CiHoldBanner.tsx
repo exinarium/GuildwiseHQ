@@ -37,6 +37,7 @@ export function CiHoldBanner({ env, ci }: { env: string; ci: EnvStatusDto['ci'] 
               {r.repoName}
             </a>{' '}
             <span className="tnum text-muted">{r.commit.slice(0, 7)}</span>: {STATE_WORDS[r.state] ?? r.state}
+            {r.reason && (r.state === 'error' || r.state === 'refused') ? ` (${r.reason})` : ''}
           </li>
         ))}
       </ul>

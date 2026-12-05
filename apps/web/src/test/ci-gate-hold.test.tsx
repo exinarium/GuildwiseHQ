@@ -14,6 +14,8 @@ const repo = (repoName: string, commit: string, state: string, role: 'deploy' | 
   commit,
   role,
   state: state as never,
+  ciRunId: null,
+  reason: state === 'error' ? 'the workstation was offline' : null,
 });
 
 describe('environment card: a deploy held by the CI gate', () => {
@@ -25,12 +27,19 @@ describe('environment card: a deploy held by the CI gate', () => {
           runId: RUN,
           state: 'failing',
           commit: HOST,
-          repos: [repo('cloud', HOST, 'passed', 'deploy'), repo('core', CORE, 'failed', 'submodule')],
+          repos: [
+            repo('cloud', HOST, 'passed', 'deploy'),
+            repo('core', CORE, 'failed', 'submodule'),
+            repo('lib', CORE, 'error', 'submodule'),
+          ],
         }}
       />,
     );
     const banner = screen.getByTestId('env-ci-uat');
-    expect(banner.textContent).toContain('Blocked: CI failing in core');
+    expect(banner.textContent).toContain('Blocked: CI failing in core, lib');
+    expect(screen.getByTestId('env-ci-repo-uat-lib').textContent).toContain(
+      'could not run (the workstation was offline)',
+    );
     expect(banner.textContent).not.toContain('failing in cloud');
     expect(screen.getByTestId('env-ci-repo-uat-core').textContent).toContain('bbbbbbb: failed');
     expect(screen.getByTestId('env-ci-repo-uat-cloud').textContent).toContain('passed');
