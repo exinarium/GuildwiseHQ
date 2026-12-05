@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RELEASE_MANIFEST_MAX_BYTES, RELEASE_MINISIG_MAX_BYTES, type SignedReleaseProof } from '@aom/shared';
+import { readInstalledBuild } from './build.ts';
 import { detectLayout } from './layout.ts';
 
 /**
@@ -19,14 +20,23 @@ function readSmall(file: string, max: number): string | null {
   }
 }
 
-/** The proof from the first folder that holds a manifest for `version` and its signature. */
-export function readReleaseProof(dirs: readonly string[], version: string): SignedReleaseProof | null {
+/**
+ * The proof from the first folder that holds a manifest for `version` and its signature. With `sha256` the manifest must
+ * also name that build (a rebuilt version has a newer manifest in the root than the build a rollback runs).
+ */
+export function readReleaseProof(
+  dirs: readonly string[],
+  version: string,
+  sha256?: string,
+): SignedReleaseProof | null {
   for (const dir of dirs) {
     const manifest = readSmall(join(dir, 'manifest.json'), RELEASE_MANIFEST_MAX_BYTES);
     const minisig = readSmall(join(dir, 'manifest.json.minisig'), RELEASE_MINISIG_MAX_BYTES);
     if (!manifest || !minisig) continue;
     try {
-      if ((JSON.parse(manifest) as { version?: unknown }).version !== version) continue;
+      const m = JSON.parse(manifest) as { version?: unknown; sha256?: unknown };
+      if (m.version !== version) continue;
+      if (sha256 && m.sha256 !== sha256) continue;
     } catch {
       continue;
     }
@@ -46,5 +56,7 @@ export function proofDirs(entryFile: string | undefined = process.argv[1]): stri
 }
 
 export function currentReleaseProof(version: string, entryFile?: string): SignedReleaseProof | null {
-  return readReleaseProof(proofDirs(entryFile), version);
+  const layout = detectLayout(entryFile ?? process.argv[1]);
+  const build = layout ? readInstalledBuild(layout, version) : null;
+  return readReleaseProof(proofDirs(entryFile), version, build?.sha256);
 }

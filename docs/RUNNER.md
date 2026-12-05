@@ -239,7 +239,7 @@ launchctl list | grep aom.runner      # check status
 
 A runner installed by the guided installer updates itself. The updater lives in `apps/runner/src/update/` and is owned by the `start` process (one per machine, however many pairings it holds).
 
-**The cycle.** A random 1 to 10 minutes after start, then every 24 hours (plus or minus 10%), the runner reads `GET /api/runner/release` of the first pairing's server: `{ version, sha256, size, url, autoUpdatePaused }`. The archive is one portable `.tgz` for every platform and architecture, so there is no per-platform URL. Versions are compared with semver rules (`0.1.10` is newer than `0.1.9`; a pre-release is older than its release). When the server's version is newer:
+**The cycle.** A random 1 to 10 minutes after start, then every 24 hours (plus or minus 10%), the runner reads `GET /api/runner/release` of the first pairing's server: `{ version, sha256, size, url, autoUpdatePaused }`. The archive is one portable `.tgz` for every platform and architecture, so there is no per-platform URL. Versions are compared with semver rules (`0.1.10` is newer than `0.1.9`; a pre-release is older than its release). When the server's version is newer, **or it is the same version as a newer signed build of it** (see "Same-version rebuilds" below):
 
 1. **Download and verify.** The archive is streamed to `<root>/.update-<version>/`, its sha256 is compared with the server's value, and only then unpacked. A mismatch (or a bad archive) discards everything, reports `failed` and leaves the running version untouched. The unpacked folder gets its final name `<root>/<version>/` only when complete.
 2. **Wait for idle.** The runner is idle when no shift and no chat is running on any pairing. It polls every 30 seconds. After `maxIdleWait` (6 hours) of never being idle it updates anyway (running shifts are resumed after the restart like after any restart). The download happens before the wait, so the wait ends in an instant switch.
@@ -251,12 +251,13 @@ A runner installed by the guided installer updates itself. The updater lives in 
 ~/.local/share/guildwise/runner/          (the "root")
   0.1.1/aom-runner/                       one unpacked release each (dist/, node_modules/, aom-runner launcher)
   0.1.0/aom-runner/
+  0.1.1~a1b2c3d4/aom-runner/              (only after a same-version rebuild) the build that 0.1.1/ held before, kept for rollback
   current  -> 0.1.1/aom-runner            what the service starts
-  previous -> 0.1.0/aom-runner            what a rollback goes back to
+  previous -> 0.1.0/aom-runner            what a rollback goes back to (0.1.1~a1b2c3d4/aom-runner after a rebuild)
   service-mode                            systemd | launchd | background (written by the installer)
   start-runner.sh                         the background fallback (no service manager)
-  update-pending                          key=value (from, to, deadline) while a new version is on probation
-  update-failed                           key=value (version, at, reason) after a rollback
+  update-pending                          key=value (from, to, deadline, fromSha, toSha, toStamp) while a new build is on probation
+  update-failed                           key=value (version, at, reason, sha, stamp) after a rollback
 ```
 
 The `current` switch is atomic: a new symlink is created next to it and renamed over it. After the new version has connected, every version except `current` and `previous` is deleted. The installer (`switch_current` in `common.sh`) keeps the same invariants, clears the two marker files (an explicit install may try a rolled-back version again) and records the service mode.
@@ -268,23 +269,34 @@ The `current` switch is atomic: a new symlink is created next to it and renamed 
 - *The new version runs but does not connect.* When the deadline passes, the in-process watchdog first checks that the server answers HTTP at all; if it does, `current` is switched back to `previous`, `update-failed` is written and the runner restarts. If the server is down it keeps waiting (an outage is not the update's fault).
 - *The new version cannot even start (crash loop).* The `guildwise-runner` launcher script of the new version checks, on `guildwise-runner start`, whether it is the version named in `update-pending` and the deadline has passed; if so it switches `current` back, writes `update-failed` and runs the previous version instead.
 
-After a rollback the failed version is not tried again on this machine (`update-failed`); a newer release is. The Workstations page then shows "Update rolled back".
+After a rollback the failed build is not tried again on this machine (`update-failed` names its version and sha256); a newer release is, and so is a newer build of the same version. An `update-failed` written by an older launcher has no sha256 and blocks the whole version, as before. The Workstations page then shows "Update rolled back".
+
+**Same-version rebuilds (1.10.3).** The version only moves when `RUNNER_VERSION` is raised, but every packaging run builds a new tarball: a UAT auto-deploy rebuilds the runner at the same version. So `scripts/runner-manifest.mjs` puts a `buildStamp` (the packaging time, UTC epoch milliseconds, taken by the script itself; it needs no argument) into the manifest, and the signature covers it. The runner treats an offer of **the same version** as an update only when all of these hold:
+
+- the manifest verifies against the release key, exactly as for any update (an unsigned origin never gets a rebuild);
+- the bundle sha256 differs from the installed build's;
+- the offer has a `buildStamp` that is strictly later than the installed build's stamp. A missing, equal or older stamp, or an installed build whose stamp is unknown, is never installed; a lower version is never installed whatever its stamp; a pin (safe mode) does not take rebuilds.
+
+The installed build is known locally: `<version>/.sha256` beside the package, and the stamp from the `manifest.json` that names that version and sha256 (kept in `<version>/` by a self-update, in the root by the installer). Nothing is hashed at each check. An older runner ignores the unknown `buildStamp` field and keeps the strictly-newer-version rule.
+
+The running build lives in `<version>/`, so a rebuild is never unpacked there. It is completed beside it as `.update-next-<version>-<sha8>/`. Only at the switch, once the runner is idle and quiet and right before the restart, the running folder is renamed to `<version>~<sha8 of the old build>/`, the staged folder is renamed to `<version>/`, `previous` points at the kept folder and `current` is relinked. Between those two renames `current` does not resolve; if the machine loses power exactly then, both folders are complete and re-running the installer starts it again. The kept folder is what `update-pending.from` names and what a rollback returns to; after the new build connects, pruning keeps `current`, `previous` and that folder and deletes the rest. After a rollback into a `<version>~<sha8>` folder the runner is still managed, and a later rebuild leaves the failed build in `<version>~<sha8>` until the next prune.
 
 **Kill switch.** A super admin can pause automatic updates under Platform, Runners (`GET/PUT /api/platform/runner-updates`; stored in `platform_settings` as `runners.auto_update_paused`). While paused, `/api/runner/release` returns `autoUpdatePaused: true`; runners that see it do not download, and one that already downloaded and is waiting for idle checks again right before the switch and drops the update. The tarball itself stays downloadable, so the installer still works. `AOM_RUNNER_AUTO_UPDATE=0` switches updating off on one machine.
 
 **Not managed.** The runner does not update itself when it is not running from `<root>/<version>/aom-runner` with `<root>/current` pointing at it (a source checkout, a hand-copied folder), when it was not started by a service manager (nothing would restart it) or under `--mock`. It then reports `unmanaged`.
 
-**Reporting.** The runner sends `runner.update` `{ state, latestVersion, lastCheckedAt, detail }` after each `welcome` and whenever the state changes; the server stores it on the workstation (`runner_update`) and the Workstations page shows it next to the runner version. States: `up_to_date`, `pending`, `updating`, `failed`, `rolled_back`, `paused`, `unmanaged`.
+**Reporting.** The runner sends its build in `hello` (`build: { sha8, stamp? }`, the first 8 hex of the tarball's sha256 and the manifest's `buildStamp`; absent for a runner outside the installer layout or older than 1.10.3). The server keeps it on the workstation and the Workstations page shows `runner 1.10.2 (build a1b2c3d4)`; a runner that sends no build shows the version only. The runner sends `runner.update` `{ state, latestVersion, lastCheckedAt, detail }` after each `welcome` and whenever the state changes; the server stores it on the workstation (`runner_update`) and the Workstations page shows it next to the runner version. States: `up_to_date`, `pending`, `updating`, `failed`, `rolled_back`, `paused`, `unmanaged`.
 
 **Check for updates now.** The Workstations page has a **Check for updates** button next to the runner version. It sends the `runner.update.check` command (capability `update-check:1`, runner 0.1.34+) through any pairing; the `start` process calls `Updater.checkNow()`, which runs the same check as the timer and so the same pipeline (download, verify, wait for idle, switch). It only skips the timer: it never restarts a busy runner, the pause switch and `AOM_RUNNER_AUTO_UPDATE=0` still apply, and a check or download already in progress is joined, not repeated. The command's result is `{ outcome, version, detail }` with `outcome` one of `up_to_date`, `update_found` (downloaded or downloading, installs when idle), `paused`, `disabled` (switched off or not an installer-managed install) or `failed`; the runner logs one INFO line (`update check on request: ...`). The server accepts one request a minute per workstation, only while the runner is connected, and stores the answer on the workstation (`runner_update_check`).
 
-**Releasing.** The version is `RUNNER_VERSION` in `apps/runner/src/version.ts`, and nothing is "newer" until it is raised: the Ship release item raises it in the release commit when files under `apps/runner/` changed since the last tag (`release.ship`); otherwise bump it by hand. Then run `pnpm package:runner`, publish `release/aom-runner-<version>.tgz` to the server's release directory (`AOM_RUNNER_RELEASE_DIR`). Runners pick it up within a day. Pause updates first if you are unsure about a release.
+**Releasing.** The version is `RUNNER_VERSION` in `apps/runner/src/version.ts`, and nothing is "newer" until it is raised: the Ship release item raises it in the release commit when files under `apps/runner/` changed since the last tag (`release.ship`); otherwise bump it by hand. Then run `pnpm package:runner`, publish `release/aom-runner-<version>.tgz` to the server's release directory (`AOM_RUNNER_RELEASE_DIR`). Runners pick it up within a day. Packaging the same version again also reaches them: every build gets a new `buildStamp` and (the tarball is not reproducible) a new sha256, so a UAT deploy that rebuilds the runner restarts each UAT runner once, no version bump needed. Pause updates first if you are unsure about a release.
 
 ### Signed updates (1.10.0)
 
 The runner that ships with Guildwise 1.10.0 no longer trusts the server for what it installs. It checks a signature itself.
 
 - **Paths.** `GET /api/runner/releases/manifest.json`, `/api/runner/releases/manifest.json.minisig` and `/api/runner/releases/aom-runner-<version>.tgz`, served in both modes. The manifest holds the sha256 of the package; the `.minisig` is a minisign signature over `manifest.json`.
+- **Build stamp.** `buildStamp` (optional, 1.10.3) is part of the signed manifest bytes; the key and the verification are unchanged. An older runner ignores it.
 - **Check.** The runner verifies the signature with the public key embedded in the runner package, then the sha256 of the package, before it installs anything. A failed check means no update.
 - **Floor.** A runner never installs, or rolls back to, a version below its floor. A `?version=` pin below the floor is answered `409 runner_pin_below_floor`, and Platform, Runners refuses to store such a pin.
 - **The floor does not follow the releases.** Runner and product share one version space, but a release does not raise the floor: it is 1.10.0, and a release (Ship release, the runner component bump) only rewrites `RUNNER_VERSION` in `apps/runner/src/version.ts`. So not every release forces a runner upgrade, and the release before stays a rollback target.
@@ -2632,13 +2644,34 @@ dependencies), `aom devops install <tool> add <pkg>[@range]... [--dev]` or `... 
 - **Registry packages only.** Names on the command line must be registry names with an optional range. In the copy,
   every dependency, `overrides`, `resolutions` and `packageExtensions` entry (`package.json`, its `pnpm` block,
   `pnpm-workspace.yaml` overrides/catalog/catalogs/packageExtensions, `.yarnrc.yml` packageExtensions) must be a registry
-  version (a range or tag, `npm:<name>@<range>`, `workspace:`, `catalog:`); git, `github:`, `owner/repo`, `file:`, `link:`,
-  `patch:`, URLs and tarballs refuse the install, and so do patched dependencies. Lockfiles with git, `file:`, `patch:` or
-  absolute `link:` entries refuse it. Every URL in a lockfile or registry setting is parsed as Node parses it: it must be
+  version (a range or tag, `npm:<name>@<range>`, `workspace:`, `catalog:`) or, in a dependency field of a `package.json`, a
+  relative `link:` (below); git, `github:`, `owner/repo`, `file:`, absolute `link:`, `patch:`, URLs and tarballs refuse the
+  install, and so do patched dependencies. `pnpm-lock.yaml` is read entry by entry (every YAML document of it: importers,
+  packages, snapshots, catalogs): each importer's specifier and version, each package's resolution (an integrity, optionally
+  a tarball on an allowed registry) and each snapshot dependency follow the same rules, so a package whose name ends in
+  `-file` or `-patch` is not mistaken for a `file:` or `patch:` spec. The other lockfiles are checked as text for git,
+  `file:`, `patch:` and absolute `link:` specs. Every URL in a lockfile or registry setting is parsed as Node parses it: it must be
   https, without user or password or backslash, and its host must be `registry.npmjs.org` or `registry.yarnpkg.com`
   (others only if listed in policy.json `installRegistries`; a listed host may also be a private or LAN address, which the
   egress proxy then reaches on 443, and only then). A binary `bun.lockb` refuses the install (use the text
   `bun.lock`).
+- **Workspaces with packages in a submodule.** A pnpm workspace may list packages inside a git submodule of the same
+  worktree (for example `core/packages/*`). The submodule's manifests are staged like those of any folder, and the
+  submodule needs no allowance of its own: it is part of the hosting repository. A relative `link:` is resolved against
+  the importer (or the `package.json` folder) that declares it; in the staging box, with every symlink followed, it
+  passes when the final target is the worktree root or inside it (a submodule of the worktree counts as inside), and it
+  refuses the install when it leaves the worktree. A `link:` in `overrides` is still refused. A nested
+  `pnpm-workspace.yaml` or `pnpm-lock.yaml` (the submodule's own) is checked with the same rules from its own folder; it
+  is not a second root, and a clean one never refuses an install.
+- **Refusal format.** `DevOps did not run it: only registry packages are installed this way.` followed by at most ten
+  lines such as `- pnpm-lock.yaml importer server dependencies "<name>": <rule>` or
+  `- <dir>/package.json dependencies: an entry is not a registry package ("<name>": <rule>)`, the rule being one of
+  `link escapes the worktree` (or `(through a symbolic link)`), `absolute link`, `file: spec`, `patch: spec`, `git URL`,
+  `non-registry URL`, `not a registry package`, or a URL rule (`a URL goes to a host that is not an allowed registry`).
+  Lockfiles checked as text name the line. A spec value is never echoed.
+- **Symbolic links are judged as seen inside the check box.** The worktree is mounted at `/w` there, so a symbolic link
+  inside the worktree must be relative to count as inside it; an absolute symbolic link (a host path) is outside `/w`
+  and the link is refused as `link escapes the worktree (through a symbolic link)`.
 - **No proxy or TLS settings from the project.** `.npmrc` `proxy`, `https-proxy`, `http-proxy`, `noproxy`, `strict-ssl`,
   `ca`, `cafile`, `cert`, `key` (and the like), `.yarnrc` `proxy`/`https-proxy`/`strict-ssl`/`ca`/`cafile`, `.yarnrc.yml`
   `httpProxy`, `httpsProxy`, `enableStrictSsl`, `caFilePath`, `httpsCaFilePath`, `httpsCertFilePath`, `httpsKeyFilePath`,

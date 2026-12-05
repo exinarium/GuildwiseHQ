@@ -67,7 +67,16 @@ describe('reopening a done or cancelled card', () => {
 
     const OPERATIONAL: Record<string, string[]> = {
       users: ['last_login_at'],
-      workstations: ['connected', 'last_seen_at', 'runtimes', 'hostname', 'platform', 'runner_version'],
+      workstations: [
+        'connected',
+        'last_seen_at',
+        'runtimes',
+        'hostname',
+        'platform',
+        'runner_version',
+        'runner_build',
+        'runner_build_stamp',
+      ],
       cards: ['lease_expires_at'],
       shifts: ['progress_tail', 'accepted_at'],
       card_transitions: ['id'],

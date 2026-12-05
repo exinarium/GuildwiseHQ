@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the workstation runner as a self-contained tarball plus its UNSIGNED release manifest (core DESIGN R18-U, R30):
 #   <out>/aom-runner-<version>.tgz
-#   <out>/manifest.json   {version, file, sha256, minRunner, floor, allowDowngrade: false, nodeRuntime, dockerRootless}
+#   <out>/manifest.json   {version, file, sha256, buildStamp, minRunner, floor, allowDowngrade: false, nodeRuntime, dockerRootless}
 # Contents of the tgz: aom-runner/{aom-runner, aom-runner.cmd, guildwise-runner.cmd, dist/ (with dist/grammars), node_modules/,
 # package.json, README.md, THIRD_PARTY_NOTICES}
 #
@@ -138,7 +138,12 @@ if [ "$1" = start ]; then
     if [ -n "$to" ] && [ -n "$from" ] && [ -n "$deadline" ] && [ "$(basename "$(dirname "$HERE")")" = "$to" ] \
        && [ "$now" -gt "$deadline" ] && [ -f "$ROOT/$from/aom-runner/dist/aom-runner.mjs" ] && ver_ge "$from" "$FLOOR"; then
       ln -sfn "$ROOT/$from/aom-runner" "$ROOT/current"
+      # a same-version rebuild is told apart by its build: keep the failed build's sha256 and stamp
+      tosha="$(sed -n 's/^toSha=//p' "$PENDING" | head -n1)"
+      tostamp="$(sed -n 's/^toStamp=//p' "$PENDING" | head -n1)"
       printf 'version=%s\nat=%s\nreason=%s\n' "$to" "$now" "did not start or connect in time" >"$ROOT/update-failed"
+      [ -z "$tosha" ] || printf 'sha=%s\n' "$tosha" >>"$ROOT/update-failed"
+      [ -z "$tostamp" ] || printf 'stamp=%s\n' "$tostamp" >>"$ROOT/update-failed"
       rm -f "$PENDING"
       exec "$ROOT/$from/aom-runner/aom-runner" "$@"
     fi

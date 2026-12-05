@@ -801,6 +801,8 @@ export async function workstationDtos(
     platform: w.platform,
     hostname: w.hostname,
     runnerVersion: w.runner_version,
+    runnerBuild: w.runner_build ?? null,
+    runnerBuiltAt: w.runner_build_stamp ? new Date(Number(w.runner_build_stamp)).toISOString() : null,
     runnerUpdate: w.runner_update ?? null,
     updateCheck: updateCheckDto(
       w.runner_update_check,

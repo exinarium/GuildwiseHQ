@@ -349,8 +349,16 @@ export function WorkstationCard({
             />
             <span className="min-w-0">
               <span className="block text-lg font-semibold text-fg">{w.name}</span>
-              <span className="block text-sm break-words text-muted">
-                {[w.platform, w.hostname, w.runnerVersion && `runner ${w.runnerVersion}`]
+              <span
+                className="block text-sm break-words text-muted"
+                title={w.runnerBuiltAt ? `Runner build packaged ${w.runnerBuiltAt}` : undefined}
+              >
+                {[
+                  w.platform,
+                  w.hostname,
+                  w.runnerVersion &&
+                    `runner ${w.runnerVersion}${w.runnerBuild ? ` (build ${w.runnerBuild})` : ''}`,
+                ]
                   .filter(Boolean)
                   .join(' · ')}
                 {w.ownerEmail && ` · ${w.ownerEmail}`}

@@ -18,10 +18,12 @@ import { basename, dirname, join } from 'node:path';
  *
  *   <root>/                       ~/.local/share/guildwise/runner
  *     <version>/aom-runner/       one unpacked release (the tarball's top folder), with `.sha256` beside it
+ *     <version>~<sha8>/aom-runner/  an older build of the same version, kept for rollback after a same-version rebuild
  *     current  -> <version>/aom-runner     what the service starts
  *     previous -> <version>/aom-runner     what to go back to (rollback)
- *     update-pending              key=value: from, to, deadline (epoch seconds) while a new version is on probation
- *     update-failed               key=value: version, at, reason of the last update that was rolled back
+ *     update-pending              key=value: from (a folder name), to, deadline (epoch seconds), fromSha, toSha, toStamp
+ *                                 while a new build is on probation
+ *     update-failed               key=value: version, at, reason, sha, stamp of the last update that was rolled back
  *     service-mode                systemd | launchd | background (written by the installer; guessed when missing)
  *     start-runner.sh             the background fallback (no service manager)
  *
@@ -102,28 +104,56 @@ export interface PendingUpdate {
   to: string;
   /** Epoch seconds: if the new version has not connected by then it is rolled back. */
   deadline: number;
+  /** sha256 of the build being left / entered (absent in markers written before 1.10.3). */
+  fromSha?: string;
+  toSha?: string;
+  /** The entered build's manifest `buildStamp` (epoch ms), when it had one. */
+  toStamp?: number;
 }
+
+const SHA = /^[0-9a-f]{64}$/;
+const posInt = (v: string | undefined): number | undefined =>
+  v && /^\d+$/.test(v) && Number(v) > 0 ? Number(v) : undefined;
 
 export function readPending(layout: InstallLayout): PendingUpdate | null {
   const kv = readKeyValues(layout.pendingFile);
   if (!kv?.from || !kv.to || !/^\d+$/.test(kv.deadline ?? '')) return null;
-  return { from: kv.from, to: kv.to, deadline: Number(kv.deadline) };
+  const out: PendingUpdate = { from: kv.from, to: kv.to, deadline: Number(kv.deadline) };
+  if (kv.fromSha && SHA.test(kv.fromSha)) out.fromSha = kv.fromSha;
+  if (kv.toSha && SHA.test(kv.toSha)) out.toSha = kv.toSha;
+  const stamp = posInt(kv.toStamp);
+  if (stamp) out.toStamp = stamp;
+  return out;
 }
 
 export function writePending(layout: InstallLayout, p: PendingUpdate): void {
-  writeKeyValues(layout.pendingFile, { from: p.from, to: p.to, deadline: p.deadline });
+  writeKeyValues(layout.pendingFile, {
+    from: p.from,
+    to: p.to,
+    deadline: p.deadline,
+    ...(p.fromSha ? { fromSha: p.fromSha } : {}),
+    ...(p.toSha ? { toSha: p.toSha } : {}),
+    ...(p.toStamp ? { toStamp: p.toStamp } : {}),
+  });
 }
 
 export interface FailedUpdate {
   version: string;
   at: number;
   reason: string;
+  /** The build that failed (absent in a record written before 1.10.3: then the whole version counts as failed). */
+  sha?: string;
+  stamp?: number;
 }
 
 export function readFailed(layout: InstallLayout): FailedUpdate | null {
   const kv = readKeyValues(layout.failedFile);
   if (!kv?.version) return null;
-  return { version: kv.version, at: Number(kv.at) || 0, reason: kv.reason ?? '' };
+  const out: FailedUpdate = { version: kv.version, at: Number(kv.at) || 0, reason: kv.reason ?? '' };
+  if (kv.sha && SHA.test(kv.sha)) out.sha = kv.sha;
+  const stamp = posInt(kv.stamp);
+  if (stamp) out.stamp = stamp;
+  return out;
 }
 
 export function writeFailed(layout: InstallLayout, f: FailedUpdate): void {
@@ -131,6 +161,8 @@ export function writeFailed(layout: InstallLayout, f: FailedUpdate): void {
     version: f.version,
     at: f.at,
     reason: f.reason.replace(/\s+/g, ' ').slice(0, 200),
+    ...(f.sha ? { sha: f.sha } : {}),
+    ...(f.stamp ? { stamp: f.stamp } : {}),
   });
 }
 
