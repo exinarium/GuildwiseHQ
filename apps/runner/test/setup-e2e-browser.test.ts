@@ -280,8 +280,10 @@ describe('installE2eBrowserNow (the install behind item 11)', () => {
     supported: true as const,
     version: '1.65.0',
     revision: '1254',
+    browserVersion: '158.0.8127.18',
     installed: true,
     browsersPath: '/tc/playwright-browsers',
+    executablePath: '/tc/playwright-browsers/chromium_headless_shell-1254/x/chrome-headless-shell',
   });
 
   it('installs the runner own version (no version passed), then checks the libraries once', async () => {

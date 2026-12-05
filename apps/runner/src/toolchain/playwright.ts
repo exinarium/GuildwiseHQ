@@ -242,7 +242,16 @@ export const chromiumInstalled = (browsersPath: string, revision: string): boole
 
 export type RunnerChromiumStatus =
   | { supported: false; reason: string }
-  | { supported: true; version: string; revision: string; installed: boolean; browsersPath: string };
+  | {
+      supported: true;
+      version: string;
+      revision: string;
+      browserVersion: string;
+      installed: boolean;
+      browsersPath: string;
+      /** Absolute path of the headless shell executable in the shared cache. */
+      executablePath: string;
+    };
 
 /**
  * The runner's own Playwright Chromium on this machine (setup's offer): is a checksum-pinned build known for this
@@ -260,8 +269,10 @@ export function runnerChromiumStatus(
     supported: true,
     version,
     revision: b.revision,
+    browserVersion: b.browserVersion,
     installed: chromiumInstalled(browsersPath, b.revision),
     browsersPath,
+    executablePath: join(browsersPath, b.folder, b.exe),
   };
 }
 

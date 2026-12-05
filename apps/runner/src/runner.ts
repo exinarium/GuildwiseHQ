@@ -379,7 +379,7 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
-import { playwrightBrowsersPath } from './toolchain/playwright.ts';
+import { PLAYWRIGHT_TOOL_ID, playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -536,10 +536,14 @@ export interface RunnerOptions {
    * `role.smoke`. Default on, off with the mock runtime and under tests.
    */
   roleSmoke?: boolean;
-  /** Fetch the PDF renderer's browser in the background at start when it is missing. Default on, off under tests. */
+  /** Install the verified shared browser in the background at start when it is missing. Default on, off under tests. */
   pdfRepair?: boolean;
-  /** Test seam: the PDF renderer (default: chromiumPdfRenderer under <data dir>/browsers). */
+  /** Test seam: the PDF renderer (default: chromiumPdfRenderer on the shared verified browser). */
   pdfRenderer?: PdfRenderer;
+  /** Test seam: replaces the start-up repair's ensure call (default: env.ensure of the Playwright Chromium tool). */
+  pdfBrowserEnsure?: () => Promise<{ status: string; detail?: string } | undefined>;
+  /** Test seam: parts of the user-space installer (download, home, accountHome) for tests. */
+  userInstallDeps?: Partial<import('./toolchain/user-install.ts').UserInstallDeps>;
   /** Test hook: the roles the smoke test goes through and the `aom` command it runs. */
   roleSmokeRoles?: NonNullable<import('./health/role-smoke.ts').RoleSmokeDeps['roles']>;
   roleSmokeAom?: string[];
@@ -988,7 +992,16 @@ export class Runner {
       send: (type, payload) => void this.client.send(type as 'integrations.report', payload as never),
     });
     const quarantineDir = opts.config.uploadScan.quarantineDir;
-    this.pdf = opts.pdfRenderer ?? chromiumPdfRenderer({ browsersPath: join(this.paths.root, 'browsers') });
+    const tcRoot = opts.toolchainsRoot ?? toolchainsRoot();
+    this.pdf =
+      opts.pdfRenderer ??
+      chromiumPdfRenderer({
+        toolchainsRoot: tcRoot,
+        untrusted: () =>
+          this.sharedBrowsersUsable(tcRoot)
+            ? null
+            : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+      });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
       spoolDir: join(this.paths.root, 'tmp', 'storage'),
@@ -1141,7 +1154,7 @@ export class Runner {
       browsersPath: () => {
         const root = opts.toolchainsRoot ?? toolchainsRoot();
         const p = playwrightBrowsersPath(root);
-        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+        return existsSync(p) && this.sharedBrowsersUsable(root) ? p : undefined;
       },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
@@ -1870,7 +1883,8 @@ export class Runner {
     await writeShims(this.paths.bin);
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
-    this.repairPdfRenderer();
+    // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
+    if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
     await sweepThenScan({
@@ -2006,9 +2020,13 @@ export class Runner {
     ]);
     await this.chat.cancelAll('runner stopped');
     await this.client.stop();
-    // an installer left running would keep writing into <data dir>/browsers
+    // A verified install cannot be cancelled midway (it stages, then renames), so wait only the grace for it.
     this.pdfRepairRun?.abort.abort();
-    await this.pdfRepairRun?.done;
+    if (this.pdfRepairRun)
+      await Promise.race([
+        this.pdfRepairRun.done,
+        new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
+      ]);
     await this.pdf.close();
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
@@ -2038,16 +2056,56 @@ export class Runner {
     }
   }
 
-  /** The PDF browser of a new runner version is fetched in the background; until then copies report 'unavailable'. */
+  /** May the shared browser cache be used: the tool folder is one the runner trusts (the same rule runs use). */
+  private sharedBrowsersUsable(root: string): boolean {
+    return this.toolchains.resolve().readDirs.includes(root);
+  }
+
+  /** The tool folder's pinned Playwright Chromium, through env.ensure: the ensure lock, the recipe box and the tool folder pin. */
+  private async ensurePinnedTool(toolId: string) {
+    const none = '00000000-0000-4000-8000-000000000000';
+    const report = await this.ensureEnv(
+      EnvEnsurePayloadSchema.parse({
+        requestId: uuidv7(),
+        projectId: none,
+        repos: [
+          {
+            repoId: none,
+            name: 'no-repository',
+            remoteUrlNormalized: 'none.invalid/no-repository',
+            projectPath: '',
+          },
+        ],
+        access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+      }),
+      { toolsOnly: true, onlyTools: [toolId], extraTools: [toolId] },
+    );
+    return report.tools.find((t) => t.stack !== 'repository');
+  }
+
+  /** The verified PDF browser is installed in the background when missing; until then copies report 'unavailable'. */
   private repairPdfRenderer(): void {
-    // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
-    if (!(this.opts.pdfRepair ?? !process.env.VITEST)) return;
     const abort = new AbortController();
     const done = (async () => {
-      if ((await this.pdf.status()).ready || abort.signal.aborted) return;
-      this.log.info('pdf renderer: browser missing, installing in the background');
-      await this.pdf.install({ log: () => undefined, signal: abort.signal });
-      this.log.info('pdf renderer: browser installed');
+      const st = await this.pdf.status();
+      if (st.ready || abort.signal.aborted) return;
+      if (st.reason === 'unpinned') {
+        this.log.info(`pdf renderer: ${st.detail}; PDF copies of form answers stay off`);
+        return;
+      }
+      if (st.reason === 'untrusted') {
+        this.log.warn(`pdf renderer: ${st.detail}`);
+        return;
+      }
+      this.log.info('pdf renderer: browser missing, installing the verified copy in the background');
+      const t = await (this.opts.pdfBrowserEnsure ?? (() => this.ensurePinnedTool(PLAYWRIGHT_TOOL_ID)))();
+      if (abort.signal.aborted) return;
+      if (t && (t.status === 'ok' || t.status === 'installed'))
+        this.log.info(`pdf renderer: browser ${t.status} (shared copy)`);
+      else
+        this.log.warn(
+          `pdf renderer: background install failed: ${t?.detail ?? 'no report'} (run \`guildwise-runner pdf-renderer install\` or Check again)`,
+        );
     })().catch(() => {
       if (!abort.signal.aborted)
         this.log.warn(
@@ -2905,6 +2963,7 @@ export class Runner {
     }
     const accHome = accountHome();
     const userInstaller = createUserInstaller({
+      ...this.opts.userInstallDeps,
       exec: installerExecutor(
         this.exec,
         before.map((r) => join(r, 'bin')),

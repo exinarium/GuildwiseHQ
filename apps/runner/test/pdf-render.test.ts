@@ -1,12 +1,27 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { chromiumPdfRenderer, PdfError } from '../src/storage/pdf.ts';
 
 // Real Chrome Headless Shell. Skipped where the browser is not installed.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright');
-const renderer = chromiumPdfRenderer({ browsersPath: browsers, idleMs: 60_000 });
+const rev = (
+  JSON.parse(
+    readFileSync(
+      join(dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'browsers.json'),
+      'utf8',
+    ),
+  ) as { browsers: Array<{ name: string; revision: string }> }
+).browsers.find((b) => b.name === 'chromium-headless-shell')?.revision;
+const exe = join(
+  browsers,
+  `chromium_headless_shell-${rev}`,
+  'chrome-headless-shell-linux64',
+  'chrome-headless-shell',
+);
+const renderer = chromiumPdfRenderer({ executablePath: exe, idleMs: 60_000 });
 const ready = (await renderer.status()).ready;
 afterAll(() => renderer.close());
 
@@ -133,7 +148,7 @@ describe('PDF renderer without a browser', () => {
   it('reports not ready and renders as pdf_unavailable', async () => {
     const dir = join(homedir(), '.gw-no-browser-here');
     expect(existsSync(dir)).toBe(false);
-    const r = chromiumPdfRenderer({ browsersPath: dir, executablePath: join(dir, 'chrome') });
+    const r = chromiumPdfRenderer({ executablePath: join(dir, 'chrome') });
     expect((await r.status()).ready).toBe(false);
     await expect(r.render('<p>x</p>', AbortSignal.timeout(5000))).rejects.toBeInstanceOf(PdfError);
     await expect(r.render('<p>x</p>', AbortSignal.timeout(5000))).rejects.toMatchObject({
@@ -147,7 +162,7 @@ describe('browsers path variable', () => {
     const saved = process.env.PLAYWRIGHT_BROWSERS_PATH;
     try {
       delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-      const r = chromiumPdfRenderer({ browsersPath: browsers, idleMs: 60_000 });
+      const r = chromiumPdfRenderer({ executablePath: exe, idleMs: 60_000 });
       await r.status();
       expect(process.env.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined();
       if (ready) {
@@ -156,7 +171,7 @@ describe('browsers path variable', () => {
       }
       await r.close();
       process.env.PLAYWRIGHT_BROWSERS_PATH = '/some/other/path';
-      const r2 = chromiumPdfRenderer({ browsersPath: browsers, idleMs: 60_000 });
+      const r2 = chromiumPdfRenderer({ executablePath: exe, idleMs: 60_000 });
       await r2.status();
       expect(process.env.PLAYWRIGHT_BROWSERS_PATH).toBe('/some/other/path');
       await r2.close();
