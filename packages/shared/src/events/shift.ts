@@ -16,7 +16,14 @@ export const ShiftEndOutcome = z.enum([
 ]);
 export type ShiftEndOutcome = z.infer<typeof ShiftEndOutcome>;
 
-export const GuardViolation = z.object({ rule: z.string(), detail: z.string() });
+/** At most this many paths on a guard violation (`paths`, the full list behind `detail`'s first ten). */
+export const GUARD_VIOLATION_PATHS_MAX = 200;
+export const GuardViolation = z.object({
+  rule: z.string(),
+  detail: z.string(),
+  /** builder_edited_e2e: every refused path (additive; older readers ignore it). */
+  paths: z.array(z.string().max(500)).max(GUARD_VIOLATION_PATHS_MAX).optional(),
+});
 export type GuardViolation = z.infer<typeof GuardViolation>;
 
 export const shiftEvents = [

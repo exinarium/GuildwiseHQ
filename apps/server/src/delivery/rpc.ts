@@ -9,6 +9,7 @@ import { ceoCallContext } from '../ceo/gateway.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { gateAction } from '../governance/gates.ts';
+import { ciGuardReason } from './ci-checks.ts';
 import { applyProbeResult } from './probes.ts';
 import { loadRecipeRow, NO_PROJECT_VAULT, observeRecipe, projectVault } from './recipes.ts';
 import { requestDeployRun } from './runs.ts';
@@ -228,7 +229,12 @@ export async function deployRpc(
       return [false, undefined, `this request is for ${c.projectKey}`];
     const vault = await projectVault(ctx.pool, project.id);
     if (!vault) return [false, undefined, NO_PROJECT_VAULT];
-    if (p.data.phase === 'begin')
+    if (p.data.phase === 'begin') {
+      // An older runner replaces the whole delivery/ folder and would delete the CI checks in delivery/ci/.
+      const ciOutdated = shift.workstation_id
+        ? await ciGuardReason(ctx.pool, project.id, shift.workstation_id)
+        : null;
+      if (ciOutdated) return [false, undefined, ciOutdated];
       return [
         true,
         {
@@ -236,6 +242,7 @@ export async function deployRpc(
           vault: { vaultId: vault.vaultId, storage: vault.storage, folder: vault.folder },
         },
       ];
+    }
     const r = await observeRecipe(ctx, project.id, p.data.inspected, shift.workstation_id ?? null);
     const row = await loadRecipeRow(ctx.pool, project.id);
     return [

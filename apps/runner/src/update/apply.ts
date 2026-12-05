@@ -4,18 +4,22 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { type RunnerReleaseResponse, RunnerReleaseResponseSchema } from '@aom/shared';
 import type { Policy } from '../policy/schema.ts';
-import { MIN_TRUSTED_RUNNER } from './floor.ts';
+import { asideFolder, folderVersion, liveFolder, sha8 } from './build.ts';
+import { atOrAboveFloor, MIN_TRUSTED_RUNNER } from './floor.ts';
 import { type InstallLayout, installedVersions } from './layout.ts';
 import { type FetchedRelease, verifyUpdate } from './verify.ts';
 
@@ -79,6 +83,8 @@ export interface VerifiedRelease extends RunnerReleaseResponse {
   proof: { manifestText: string; minisig: string | null };
   signed: boolean;
   keyId: string | null;
+  /** The manifest's `buildStamp` (epoch ms), null when it has none. */
+  stamp: number | null;
 }
 
 async function getText(
@@ -162,6 +168,7 @@ export async function fetchVerifiedRelease(
     proof: { manifestText: fetched.manifestText, minisig: fetched.minisig },
     signed: verdict.signed,
     keyId: verdict.keyId,
+    stamp: verdict.manifest.buildStamp ?? null,
   };
 }
 
@@ -219,9 +226,15 @@ export async function stageRelease(
   },
   f: Fetcher = fetch,
   deps: StageDeps = {},
+  opts: { rebuild?: boolean } = {},
 ): Promise<string> {
-  const finalDir = layout.versionDir(release.version);
+  // A rebuild of the version that is running is never unpacked into `<version>/` (the running process lives there): it is
+  // completed beside it as `.update-next-<version>-<sha8>` and swapped in at switch time (`swapRebuild`).
+  const finalDir = opts.rebuild
+    ? join(layout.root, `.update-next-${release.version}-${sha8(release.sha256)}`)
+    : layout.versionDir(release.version);
   const pkg = join(finalDir, 'aom-runner');
+  if (opts.rebuild) removeSupersededStaging(layout, release.version, basename(finalDir));
   if (existsSync(join(pkg, 'dist')) && readText(join(finalDir, '.sha256')) === release.sha256) return pkg;
 
   const work = join(layout.root, `.update-${release.version}`);
@@ -252,6 +265,16 @@ export async function stageRelease(
   }
 }
 
+function removeSupersededStaging(layout: InstallLayout, version: string, keepName: string): void {
+  try {
+    for (const n of readdirSync(layout.root))
+      if (n.startsWith(`.update-next-${version}-`) && n !== keepName)
+        rmSync(join(layout.root, n), { recursive: true, force: true });
+  } catch {
+    // nothing to clean
+  }
+}
+
 /** Replaces the symlink `link` so it points at `target`, atomically (a new link next to it, renamed over it). */
 export function replaceLink(link: string, target: string): void {
   const tmp = `${link}.new-${process.pid}`;
@@ -278,13 +301,115 @@ export function switchBack(layout: InstallLayout, oldPackageDir: string): void {
  * once the new version has connected, never earlier.
  */
 export function pruneVersions(layout: InstallLayout, keep: string[]): string[] {
+  const protectedNames = new Set(keep);
+  // belt and braces: never remove the folder `current` resolves to, nor the one `previous` resolves to while it is at or
+  // above the floor (a copy below the floor is not a rollback target and goes)
+  for (const [link, mustBeAboveFloor] of [
+    [layout.current, false],
+    [layout.previous, true],
+  ] as const) {
+    try {
+      const name = basename(dirname(realpathSync(link)));
+      const v = folderVersion(name);
+      if (v && (!mustBeAboveFloor || atOrAboveFloor(v))) protectedNames.add(name);
+    } catch {
+      // a missing or dangling link protects nothing
+    }
+  }
   const removed: string[] = [];
   for (const v of installedVersions(layout)) {
-    if (keep.includes(v)) continue;
+    if (protectedNames.has(v)) continue;
     rmSync(layout.versionDir(v), { recursive: true, force: true });
     removed.push(v);
   }
   return removed;
+}
+
+export interface RebuildPlan {
+  /** `<root>/<version>`: where the new build ends up. */
+  target: string;
+  /** The completed new build (`.update-next-<version>-<sha8>`). */
+  staged: string;
+  /** Where the build now at `target` is kept (`<version>~<sha8>`); null when `target` is not to be kept. */
+  aside: string | null;
+  /** What `previous` will point at, and its folder name (the pending marker's `from`). */
+  previousPkg: string;
+  previousFolder: string;
+}
+
+/**
+ * Plans the swap of a same-version rebuild. Running from `<version>/`: that build moves to `<version>~<sha8>` and
+ * `previous` points there. Running from `<version>~<sha8>` (after a rollback): `previous` stays on the running build, and
+ * the failed build still in `<version>/` is moved aside so a later prune removes it.
+ */
+export function planRebuildSwap(layout: InstallLayout, version: string, staged: string): RebuildPlan {
+  const target = layout.versionDir(version);
+  const live = liveFolder(layout);
+  if (folderVersion(live) !== version)
+    throw new Error(`the running folder ${live} is not a build of ${version}`);
+  const oldSha = readText(join(target, '.sha256'))?.trim().toLowerCase();
+  const aside =
+    existsSync(target) && oldSha && /^[0-9a-f]{64}$/.test(oldSha) ? asideFolder(version, oldSha) : null;
+  if (live === version) {
+    if (!aside) throw new Error(`cannot keep the running build of ${version}: it has no .sha256`);
+    return {
+      target,
+      staged,
+      aside: layout.versionDir(aside),
+      previousPkg: join(layout.versionDir(aside), 'aom-runner'),
+      previousFolder: aside,
+    };
+  }
+  return {
+    target,
+    staged,
+    aside: aside ? layout.versionDir(aside) : null,
+    previousPkg: layout.packageDir,
+    previousFolder: live,
+  };
+}
+
+/**
+ * Swaps the staged rebuild into `<version>/` and points `previous` at the build that was running and `current` at the new
+ * one. The only moment `current` does not resolve is between the two renames (no I/O in between). A failure undoes what was
+ * moved and throws. Returns the new package folder.
+ */
+export function swapRebuild(layout: InstallLayout, plan: RebuildPlan): string {
+  const newPkg = join(plan.target, 'aom-runner');
+  let oldPrevious: string | null = null;
+  try {
+    oldPrevious = readlinkSync(layout.previous);
+  } catch {
+    // no previous yet
+  }
+  const live = dirname(layout.packageDir);
+  let moved = false;
+  let installed = false;
+  try {
+    if (plan.aside && existsSync(plan.target)) {
+      // an older kept copy of the same name (the same build) is replaced; never the running folder
+      if (existsSync(plan.aside) && plan.aside !== live) rmSync(plan.aside, { recursive: true, force: true });
+      renameSync(plan.target, plan.aside);
+      moved = true;
+    } else if (existsSync(plan.target) && plan.target !== live) {
+      rmSync(plan.target, { recursive: true, force: true });
+    }
+    renameSync(plan.staged, plan.target);
+    installed = true;
+    replaceLink(layout.previous, plan.previousPkg);
+    replaceLink(layout.current, newPkg);
+    return newPkg;
+  } catch (err) {
+    try {
+      if (installed) renameSync(plan.target, plan.staged);
+      if (moved && plan.aside) renameSync(plan.aside, plan.target);
+      if (oldPrevious) replaceLink(layout.previous, oldPrevious);
+      replaceLink(layout.current, layout.packageDir);
+    } catch {
+      // best effort: the installer can put it right
+    }
+    throw err;
+  }
 }
 
 export type ServiceMode = 'systemd' | 'launchd' | 'background';

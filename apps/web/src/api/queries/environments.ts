@@ -64,6 +64,10 @@ export interface EnvStatusDto {
   openQuestions?: number;
   runtime?: 'docker' | 'direct';
   rules?: string[];
+  /** A deploy held by the CI gate: waiting for CI, or blocked because CI fails (with the repositories). */
+  ci?: EnvironmentStatusDto['ci'];
+  /** Run CI now and the fix card (null: the environment does not wait for CI). */
+  ciManual?: EnvironmentStatusDto['ciManual'];
 }
 
 export const statusKey = (projectId: string) => ['env-status', projectId] as const;
@@ -122,6 +126,8 @@ export function adaptStatus(
     openQuestions: d.openQuestions,
     runtime: d.runtime,
     rules: d.rules,
+    ci: d.ci ?? null,
+    ciManual: d.ciManual ?? null,
   };
 }
 
@@ -129,7 +135,9 @@ export function useEnvStatus(projectId: string | undefined) {
   return useQuery({
     enabled: !!projectId,
     queryKey: statusKey(projectId ?? ''),
-    refetchInterval: 15_000,
+    // a manual CI check is running: follow it closely
+    refetchInterval: (q) =>
+      q.state.data?.some((e) => e.ciManual?.manualCheck && !e.ciManual.manualCheck.settled) ? 5_000 : 15_000,
     retry: false,
     queryFn: async (): Promise<EnvStatusDto[]> => {
       const queue = await get<{ items: ReleaseQueueItem[] }>('/delivery/queue').catch(() => ({ items: [] }));

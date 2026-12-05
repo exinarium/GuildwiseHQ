@@ -640,6 +640,9 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
       expect(m.calls).not.toContain('pnpm install');
       expect(r.deferred).toContain('pnpm install');
       expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBe(true);
+      // an accepted repository is held only by the deferred tool: it is not "added after Standard"
+      expect(r.deferredDeps).toBeUndefined();
+      expect(r.waitingOnTools?.['pnpm install']?.some((t) => /pnpm/i.test(t))).toBe(true);
     });
 
     it('without depsAllowed the report is the same as before', async () => {

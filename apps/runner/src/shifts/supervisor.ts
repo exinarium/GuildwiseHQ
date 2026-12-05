@@ -26,6 +26,10 @@ import {
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
+  E2E_CHANGE_ROLES,
+  type E2eChangeClaim,
+  type E2eChangeEntry,
+  E2eChangeInputSchema,
   type GuardViolation,
   HANDOFF_PREP_BUDGET_MS,
   HANDOFF_WORK_BUDGET_MS,
@@ -46,6 +50,7 @@ import {
   normalizeRemoteUrl,
   normalizeUrl,
   type OrgGraphScope,
+  openE2eChanges,
   outcomeDataSchema,
   type PostAsPlan,
   PREP_OUTCOME,
@@ -193,6 +198,7 @@ import {
   type GitReply,
 } from '../git/architect-git.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
+import { type RunnerMove, runnerChain, runnerMoveNote } from '../git/branch-moves.ts';
 import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
@@ -219,6 +225,7 @@ import {
   removePrepTaskWorktree,
 } from '../git/release-prep-task.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
+import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
 import {
   makeScratchClone,
   promoteHandover,
@@ -336,8 +343,11 @@ import {
   uncommittedFiles,
   unreportedWorkNote,
 } from './autocommit.ts';
+import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
+import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
+  builderE2eMatcher,
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
@@ -411,6 +421,8 @@ export interface SupervisorDeps {
    * this workstation that is off explains it, to show that on Approvals on this computer.
    */
   onDevopsApproval?: (msg: ShiftStartMsg, data: Record<string, unknown>, mode?: DevopsMode) => void;
+  /** How long a new shift of a card waits for the previous committing shift of it to end (default SIGN_OFF_WAIT_MS). */
+  cardBarrierWaitMs?: number;
   /**
    * quiet-approvals R1: a box shift asked to leave the box (`aom devops-outside`). Its session has ended; the runner holds
    * the same shift start as one `devops.task` (no `shift.ended` is sent: the server keeps the claim).
@@ -759,6 +771,10 @@ interface ActiveShift {
   releaseTmp?: () => void;
   /** Releases this shift's claim on its worktree (the sandbox stubs stay while another shift uses it). */
   releaseWorktree?: () => void;
+  /** Releases this shift's hold on its card (see `CardBarrier`): the next shift of the card may start. */
+  releaseCardBarrier?: () => void;
+  /** The runner moves of the branch the guard accepted and the card thread was told of (`<from>><to>`). */
+  runnerMovesNoted?: Set<string>;
   /** gate-fixes-2 D2: ends this shift's writer count on its clone (after the agent process is dead). */
   releaseWriter?: () => Promise<void>;
   /** The server accepted a terminal report of this shift (as opposed to `reportState`, which a lost claim also sets). */
@@ -857,6 +873,8 @@ export function cardScopedVaults(
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
+  /** A new shift of a card waits until the previous committing shift of the card has signed off and recorded its tip. */
+  private readonly cardBarrier = new CardBarrier();
   private readonly log: Logger;
   /** The card branches this runner created or pushed (T1). */
   private readonly ledger: BranchLedger;
@@ -1088,6 +1106,7 @@ export class ShiftSupervisor {
       shift.forwards?.close();
       shift.checkAbort?.abort();
       shift.releaseWorktree?.();
+      shift.releaseCardBarrier?.();
       this.active.delete(msg.shiftId);
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
@@ -1749,6 +1768,21 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'internal', sshRefusal);
         return;
       }
+      // The previous committing shift of this card may still be ending (its sign-off and Rule D record run after its
+      // report was accepted): wait for it before the worktree is prepared and the start sha is read.
+      const barrierKey = `${msg.brief.project.id}:${msg.brief.card.ref}`;
+      const waited = await this.cardBarrier.waitOthers(
+        barrierKey,
+        msg.shiftId,
+        this.deps.cardBarrierWaitMs ?? SIGN_OFF_WAIT_MS,
+      );
+      if (waited === 'timeout') {
+        const text = `the previous shift of ${msg.brief.card.ref} was still ending; started anyway`;
+        this.log.warn(`shift ${msg.shiftId}: ${text}`);
+        this.addProgress(s, 'status', text);
+      }
+      if (msg.agent.permissions.mayCommit)
+        s.releaseCardBarrier = this.cardBarrier.hold(barrierKey, msg.shiftId);
       // Merge the latest main first: into the working branch before the card branch is cut from it (never for a resumed shift).
       const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
       let sync: SyncMainOutcome | undefined;
@@ -2600,10 +2634,28 @@ export class ShiftSupervisor {
 
     // A role that may not commit (reviewer, scout, ...) leaves nothing behind, whatever it did to the worktree.
     if (msg.worktree && s.worktree && !msg.agent.permissions.mayCommit && s.startSha) {
+      // never undo the runner's own recorded moves of the branch (a sign-off, a conflict merge): roll back to that tip
+      const wt = s.worktree;
+      const tip = (
+        await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])
+      ).stdout.trim();
+      const accepted =
+        !!tip &&
+        tip !== s.startSha &&
+        !!(await runnerChain(
+          {
+            worktree: wt.path,
+            branchName: wt.branchName,
+            cardRef: msg.brief.card.ref,
+            baseBranch: wt.baseBranch,
+            startSha: s.startSha,
+          },
+          tip,
+        ).catch(() => null));
       const undone = await resetReadOnlyWorktree({
-        worktree: s.worktree.path,
-        branchName: s.worktree.branchName,
-        startSha: s.startSha,
+        worktree: wt.path,
+        branchName: wt.branchName,
+        startSha: accepted ? tip : s.startSha,
       });
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
@@ -2627,6 +2679,8 @@ export class ShiftSupervisor {
         );
       }
     }
+    // the branch is signed and recorded: the next shift of the card may start
+    s.releaseCardBarrier?.();
 
     // GWP-34: a re-check of a held request sends no `shift.ended`: the server keeps the held shift as it is
     if (s.recheckOnly) {
@@ -3188,6 +3242,7 @@ export class ShiftSupervisor {
               )
             : ({ ok: false, error: 'only the DevOps engineer probes' } as IpcRpcResponse);
         if (req.method === 'card.attachments') return this.cardAttachments(s, req.params);
+        if (req.method === 'card.e2e_change') return this.e2eChangeRpc(s, req.params);
         if (req.method === 'transcript.fetch') return this.transcriptFetch(s, req.params);
         if (req.method === DEVOPS_INSTALL_RPC) return this.devopsInstall(s, req.params);
         if (req.method === 'devops.audit') {
@@ -3411,6 +3466,39 @@ export class ShiftSupervisor {
   }
 
   /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
+  /**
+   * `aom e2e-change`: the planner, the architect or a reviewer records a change to an existing E2E spec for the tester.
+   * The runner checks the role and each path (E2E test content that exists at the checkout's HEAD; a new spec is the
+   * tester's normal work), forwards only `paths` and `change` (never an agent-sent source) and lets the server record it.
+   */
+  private async e2eChangeRpc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const fail = (error: string): IpcRpcResponse => ({ ok: false, error });
+    if (!(E2E_CHANGE_ROLES as readonly string[]).includes(s.msg.agent.roleKey))
+      return fail('only the planner, the architect or a reviewer records an E2E change');
+    const parsed = E2eChangeInputSchema.safeParse({ paths: params.paths, change: params.change });
+    if (!parsed.success)
+      return fail(
+        `aom e2e-change needs --path <spec> (1 to 10) and --change "<what to change>": ${parsed.error.message}`,
+      );
+    const globs = s.msg.brief.project.e2eGlobs;
+    const isE2e = builderE2eMatcher(globs);
+    const checkout = s.worktree?.path ?? s.readOnlyCheckout?.path;
+    if (!checkout)
+      return fail('this shift has no checkout of the repository to check the spec paths against');
+    const paths = [...new Set(parsed.data.paths.map((p) => p.replace(/^\.\//, '')))];
+    for (const p of paths) {
+      if (p.startsWith('/') || p.split('/').includes('..') || !isE2e(p))
+        return fail(
+          `${p} is not an E2E spec of this project (${globs.join(', ') || 'no E2E paths configured'})`,
+        );
+      if ((await git(checkout, ['cat-file', '-e', `HEAD:${p}`])).exitCode !== 0)
+        return fail(
+          `${p} does not exist: E2E change required covers existing specs only; a new spec is the tester's normal work`,
+        );
+    }
+    return this.deps.rpc(s.msg.shiftId, 'card.e2e_change', { paths, change: parsed.data.change });
+  }
+
   private async cardAttachments(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (!this.deps.http || !s.sandbox)
       return { ok: false, error: 'attachments are not available on this runner' };
@@ -3459,6 +3547,21 @@ export class ShiftSupervisor {
     return r;
   }
 
+  /** The guard accepted the runner's own moves of the card branch: one line on the card thread, once per move. */
+  private async noteRunnerMove(
+    s: ActiveShift,
+    m: { from: string; to: string; links: RunnerMove[] },
+  ): Promise<void> {
+    const key = `${m.from}>${m.to}`;
+    s.runnerMovesNoted ??= new Set();
+    if (s.runnerMovesNoted.has(key)) return;
+    s.runnerMovesNoted.add(key);
+    const line = runnerMoveNote(m.from, m.to, m.links);
+    this.log.info(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${line}`);
+    this.addProgress(s, 'status', line);
+    await this.submit(s, { kind: 'comment', note: line });
+  }
+
   /** "Sign off commits (DCO)" is in effect for the repository this shift commits in. */
   private signOffOn(s: ActiveShift): boolean {
     return (
@@ -3479,7 +3582,12 @@ export class ShiftSupervisor {
     const id = identityOfEnv(s.env);
     if (!id) return;
     try {
-      const r = await sealBranch(wt.path, { branch: wt.branchName, base: wt.baseBranch, id });
+      const r = await sealBranch(wt.path, {
+        branch: wt.branchName,
+        base: wt.baseBranch,
+        id,
+        cardRef: s.msg.brief.card.ref,
+      });
       if (r.rewritten > 0)
         this.log.info(`${s.msg.brief.card.ref}: signed off ${r.rewritten} commit(s) on ${wt.branchName}`);
     } catch (err) {
@@ -3494,7 +3602,11 @@ export class ShiftSupervisor {
    * branch is rebased onto origin's tip without them (a WARN line and a card note); the stats, the diff and the checks
    * then measure that head. Returns a refusal for the handoff, or nothing.
    */
-  private async dropLocalOnlyAtHandoff(s: ActiveShift): Promise<string | undefined> {
+  private async dropLocalOnlyAtHandoff(
+    s: ActiveShift,
+    /** Origin's base tip already resolved for this handoff (`ReviewRefs`): no second ls-remote and fetch. */
+    known?: { originSha: string | null },
+  ): Promise<string | undefined> {
     const { msg } = s;
     const wt = s.worktree;
     if (!wt || !msg.worktree || (await mergeInProgress(wt.path))) return undefined;
@@ -3506,6 +3618,7 @@ export class ShiftSupervisor {
         boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
         msg.postAs ? this.shiftAuth(msg) : undefined,
         'build handoff',
+        known,
       );
       if (dropped.length) {
         const note = droppedNote(wt.baseBranch, dropped);
@@ -4636,6 +4749,41 @@ export class ShiftSupervisor {
   }
 
   /**
+   * builder_edited_e2e as the only violation, for existing specs the card asks to change: the edit is left out of the
+   * branch and an "E2E change required" entry goes to the server in a runner-composed comment (the envelope's
+   * `e2eChanges`, which no agent can set). Returns what a second guard run found (empty: the handoff goes on), or null
+   * when nothing was routed and the original refusal stands.
+   */
+  private async routeRefusedE2e(
+    s: ActiveShift,
+    violations: GuardViolation[],
+  ): Promise<GuardViolation[] | null> {
+    const wt = s.worktree;
+    if (!wt || !s.startSha) return null;
+    const r = await routeRefusedE2eEdit({
+      guard: this.guardInput(s, wt.path, s.startSha),
+      brief: s.msg.brief,
+      violations,
+      env: s.env,
+      sendComment: (note, entries) =>
+        this.deps.transport.send('shift.report', {
+          shiftId: s.msg.shiftId,
+          reportId: uuidv7(),
+          report: { kind: 'comment', note: note.slice(0, 4000) },
+          e2eChanges: entries,
+        }),
+    });
+    if (!r.routed) {
+      this.log.info(`${s.msg.brief.card.ref}: builder_edited_e2e not routed to the tester (${r.reason})`);
+      return null;
+    }
+    this.log.info(
+      `${s.msg.brief.card.ref}: builder spec edit left out of the branch${r.restoreCommit ? ` (${r.restoreCommit.slice(0, 10)})` : ''} and recorded for the tester`,
+    );
+    return r.violations;
+  }
+
+  /**
    * A refused handoff's checks go to the server as a card comment carrying the results (stored, shown on the card, and
    * counted for the desk alert). Not sent again for the same refusal text in this shift. Fire and forget.
    */
@@ -5234,6 +5382,11 @@ export class ShiftSupervisor {
         );
       }
       toSend = { ...report, data: parsed.data as Record<string, unknown> };
+      // E2E change results are the runner's measurement (the tester check below), never what an agent sent.
+      if (outcome.data === 'testEvidence' && toSend.data && 'e2eChanges' in toSend.data) {
+        const { e2eChanges: _forged, ...clean } = toSend.data;
+        toSend = { ...toSend, data: clean };
+      }
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).
@@ -5324,7 +5477,25 @@ export class ShiftSupervisor {
           }
           if (drift.refused) return rejected(drift.refused);
         }
-        const violations = await runGuard(this.guardInput(s, s.worktree.path, s.startSha));
+        let accepted: { from: string; to: string; links: RunnerMove[] } | undefined;
+        let violations = await runGuard({
+          ...this.guardInput(s, s.worktree.path, s.startSha),
+          onRunnerMoveAccepted: (m) => {
+            accepted = m;
+          },
+        });
+        // (before the violations: the note is true either way)
+        if (accepted) await this.noteRunnerMove(s, accepted);
+        // A builder spec edit the card asks for is left out of the branch and recorded for the tester, not refused.
+        if (
+          violations.length > 0 &&
+          msg.agent.roleKey === 'builder' &&
+          outcome.kind === 'success' &&
+          outcome.data === 'buildHandoff'
+        ) {
+          const routed = await this.routeRefusedE2e(s, violations);
+          if (routed) violations = routed;
+        }
         if (violations.length > 0) {
           for (const v of violations) {
             if (!s.guardViolations.some((x) => x.rule === v.rule && x.detail === v.detail))
@@ -5336,6 +5507,27 @@ export class ShiftSupervisor {
             error: violations.map((v) => `${v.rule}: ${v.detail}`).join('; '),
             guardViolations: violations,
           };
+        }
+        // The tester accounts for every open "E2E change required" entry; the runner finds each made one's commit.
+        if (msg.agent.roleKey === 'tester' && outcome.data === 'testEvidence') {
+          const entries = (s.brief ?? msg.brief).e2eChanges as E2eChangeEntry[] | undefined;
+          const data = toSend.data as Record<string, unknown>;
+          const claims = (data.e2eChangeClaims ?? []) as E2eChangeClaim[];
+          const { e2eChangeClaims: _claims, e2eChanges: _sent, ...rest } = data;
+          if (openE2eChanges(entries).length > 0 || claims.length > 0) {
+            const ac = await this.leftoversCommit(s, 'report');
+            if (ac.refused) return rejected(refusedReport(ac.refused));
+            const checked = await checkTesterE2eChanges({
+              worktree: s.worktree.path,
+              startSha: s.startSha,
+              entries,
+              claims,
+            });
+            if (!checked.ok) return rejected(checked.error);
+            toSend = { ...toSend, data: { ...rest, e2eChanges: checked.results } };
+          } else {
+            toSend = { ...toSend, data: rest };
+          }
         }
         if (outcome.kind === 'success' && outcome.data === 'investigation') {
           // The report must be committed on the card branch (or copied into the vault) before the card moves on.
@@ -5349,35 +5541,53 @@ export class ShiftSupervisor {
           toSend = { ...toSend, data: prepared.data as unknown as Record<string, unknown> };
         }
         if (outcome.kind === 'success' && (outcome.data === 'diffStats' || outcome.data === 'buildHandoff')) {
+          const notMeasured = (err: unknown) =>
+            rejected(
+              `the review diff could not be measured: ${err instanceof Error ? err.message : String(err)}. Try the handoff again`,
+            );
+          // gate-fixes-2 S9 / GWP-67: the base and origin's default branch are read from origin once (ls-remote), with the
+          // repository's credentials, and shared by the local-only check, the stats and the card diff (fail closed)
+          let refs: ReviewRefs;
+          let auth: { args: string[]; env: Record<string, string> } | undefined;
+          try {
+            const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
+            const creds = this.deps.shiftCredentials?.(msg.postAs);
+            auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
+            refs = await reviewRefs(s.worktree.path, s.worktree.baseBranch, auth);
+          } catch (err) {
+            return notMeasured(err);
+          }
           if (msg.agent.permissions.mayCommit) {
             const ac = await this.leftoversCommit(s, 'report');
             if (ac.refused) return rejected(refusedReport(ac.refused));
             // gate-fixes-4 B1: commits only on the clone's local base branch are left out before anything is measured
-            const dropped = await this.dropLocalOnlyAtHandoff(s);
+            const dropped = await this.dropLocalOnlyAtHandoff(s, {
+              originSha: refs.baseFrom === 'origin' ? refs.baseSha : null,
+            });
             if (typeof dropped === 'string') return rejected(dropped);
             // "Sign off commits (DCO)": the evidence is bound to the signed tip
             await this.sealSignOff(s);
           }
-          const stats = await computeDiffStats({
-            worktree: s.worktree.path,
-            baseBranch: s.worktree.baseBranch,
-            architecturalGlobs: msg.brief.project.architecturalGlobs,
-          });
+          let stats: Awaited<ReturnType<typeof computeDiffStats>>;
+          try {
+            stats = await computeDiffStats({
+              worktree: s.worktree.path,
+              baseBranch: s.worktree.baseBranch,
+              architecturalGlobs: msg.brief.project.architecturalGlobs,
+              refs,
+            });
+          } catch (err) {
+            return notMeasured(err);
+          }
           attach = { diffStats: stats, riskTier: riskTier(stats, msg.brief.card.cardType) };
           // lean team: the commit the evidence is bound to, the changed paths (the server computes the high-risk flag from
           // them) and the diff for the owner approval. Measured after the autocommit above, by the runner, never by the agent.
           if (outcome.data === 'buildHandoff') {
-            // gate-fixes-2 S9: the base is origin's tip from ls-remote, with the repository's credentials (fail closed)
             let cd: Awaited<ReturnType<typeof computeCardDiff>>;
             try {
-              const url = (await git(s.worktree.path, ['remote', 'get-url', 'origin'])).stdout.trim();
-              const creds = this.deps.shiftCredentials?.(msg.postAs);
-              const auth = url && creds?.appFor?.(url) ? await creds.auth(url) : undefined;
-              cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch, auth);
+              cd = await computeCardDiff(s.worktree.path, s.worktree.baseBranch, auth, refs);
             } catch (err) {
-              return rejected(
-                `the review diff could not be measured: ${err instanceof Error ? err.message : String(err)}. Try the handoff again`,
-              );
+              return notMeasured(err);
             }
             attach = { ...attach, headSha: cd.headSha, changedPaths: cd.changedPaths, diff: cd.diff };
           }

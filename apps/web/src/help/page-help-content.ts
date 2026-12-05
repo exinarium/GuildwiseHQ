@@ -186,6 +186,34 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'The computers and servers this project can use. Add one once and choose it for any environment. A place an environment still uses cannot be removed until that environment changes its server or computer.',
       },
       {
+        name: 'CI checks',
+        text: "Your repositories' CI steps, one list of jobs per repository, kept in the project vault. Any change waits for the Owner's approval; a repository without CI checks is not checked.",
+      },
+      {
+        name: 'Import from GitHub Actions',
+        text: "Proposes a repository's CI checks from its .github/workflows files at the head of the working branch. Anything that cannot be mapped is listed as skipped or needing your decision; nothing is saved until you save, and then it waits for the Owner's approval.",
+      },
+      {
+        name: 'Run CI now',
+        text: "Runs a repository's approved CI checks on the newest commit of its working branch, in the sandbox of one of your computers. A commit that already has a result for the same CI checks is not run again unless you choose Run again.",
+      },
+      {
+        name: 'CI results',
+        text: 'The last CI run per repository: each job passed or failed, how long it took, the step that failed and the end of its log. Secrets are masked.',
+      },
+      {
+        name: 'Blocked: CI failing',
+        text: 'An environment that waits for CI checks updates only once CI passed for every repository in the version, each on its exact commit. While CI fails it is blocked, the Owner has one Desk item, and it updates by itself once CI passes again.',
+      },
+      {
+        name: 'Run CI now (environment)',
+        text: 'On an environment that waits for CI: fresh CI runs on the commits its next deploy would use, for every repository in the version. The result updates the card, the gate and the Desk item like an automatic run. Project owner and managers only.',
+      },
+      {
+        name: 'Create a card to fix CI / Open fix card',
+        text: 'While CI blocks an update: drafts one card with the failing repositories, jobs, steps, masked log excerpts and links (one per repository if you choose). Only one per failing streak; afterwards it opens that card, and later manual runs add their failures to it.',
+      },
+      {
         name: 'Releases switch',
         text: 'On or Paused. Pausing stops automatic updates after a merge, the Release and Update now buttons, and the deploy follow-ups that use these environments.',
       },

@@ -2,7 +2,7 @@ import { isSafeGitRef } from '@aom/shared';
 import { statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
 import { type ConflictRecords, conflictRefSnapshot } from '../git/conflict-record.ts';
-import { casUpdateRef, git, moveBranchAt } from '../git/git.ts';
+import { casUpdateRef, git, type MoveTag, moveBranchAt } from '../git/git.ts';
 import { gitIn, ingest, isAncestorIn, mergeTrees, withMergeRepo } from '../git/merge-repo.ts';
 import { knowClone, latestTip, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { hasRunnerPrefix, tidyUpRefusal } from './tidy-up-rules.ts';
@@ -187,7 +187,8 @@ export async function applyConflictResolution(o: {
   if ('keep' in checked) return keep(checked.keep);
   const paths = checked.paths;
 
-  // the move
+  // the move (a card branch's move is recorded, so a read-only shift of the card is not blamed for it)
+  const tag: MoveTag | undefined = t.kind === 'card' ? { cardRef: t.ref, kind: 'conflict-merge' } : undefined;
   const wts = await worktrees(t.repoPath);
   const at = wts.find((w) => w.branch === t.branch);
   if (at) {
@@ -201,6 +202,7 @@ export async function applyConflictResolution(o: {
       'conflict resolution fast-forward',
       () => git(at.path, ['merge', '--ff-only', tip]),
       ['merge', '--abort'],
+      tag,
     );
     if (!ff.ok) return keep(`the fast-forward failed: ${ff.reason}`);
     if (ff.sha !== tip) return keep('the fast-forward did not end at the checked resolution');
@@ -211,6 +213,7 @@ export async function applyConflictResolution(o: {
       tip,
       head,
       'conflict resolution fast-forward',
+      tag,
     );
     if (u.exitCode !== 0) return keep('it moved meanwhile');
   }

@@ -23,7 +23,7 @@ import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { one, rows } from '../db/sql.ts';
-import { queueMergeTrigger } from '../delivery/triggers.ts';
+import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
 import { enqueueRunnerCommand } from './commands-queue.ts';
@@ -99,6 +99,7 @@ export class RunnerGateway {
       const live = conn as RunnerConn | null;
       if (live && this.relayAnswer(live, data.toString())) return;
       if (live && this.probeAnswer(live, data.toString())) return;
+      if (live && this.ciReadAnswer(live, data.toString())) return;
       if (live && this.storageAnswer(live, data.toString())) return;
       chain = chain.then(async () => {
         const c = conn as RunnerConn | null;
@@ -149,6 +150,7 @@ export class RunnerGateway {
       const gone = conn as RunnerConn | null;
       if (gone) void ctx.services.webhookRelay.disconnected(gone);
       if (gone) ctx.services.commitProbe.onDisconnect(gone.workstationId);
+      if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
       chain = chain.then(async () => {
@@ -201,6 +203,32 @@ export class RunnerGateway {
       return true;
     }
     if (parsed.data.type === 'relay.response') this.ctx.services.webhookRelay.onResponse(conn, parsed.data);
+    return true;
+  }
+
+  /**
+   * The fast path of `repo.ci.read.result`: an import waits for it. It carries workflow file text: an invalid frame logs
+   * issue paths only, never the content.
+   */
+  private ciReadAnswer(conn: RunnerConn, text: string): boolean {
+    if (!text.slice(0, 160).includes('"repo.ci.read.result"')) return false;
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return false;
+    }
+    if ((json as { type?: unknown } | null)?.type !== 'repo.ci.read.result') return false;
+    const parsed = RunnerToServerSchema.safeParse(json);
+    if (!parsed.success) {
+      this.ctx.log.warn(
+        { type: 'repo.ci.read.result', paths: parsed.error.issues.slice(0, 3).map((i) => i.path.join('.')) },
+        'invalid runner message',
+      );
+      return true;
+    }
+    if (parsed.data.type === 'repo.ci.read.result')
+      this.ctx.services.ciSourceRead.onResult(conn, parsed.data);
     return true;
   }
 
@@ -428,6 +456,10 @@ export class RunnerGateway {
           // Delivery recipes: an `after_merge` environment deploys once the burst of merges settles.
           await queueMergeTrigger(ctx, p.cardId, p.resultRef.mergeCommit).catch((err) =>
             ctx.log.warn({ err }, 'could not queue the deploy trigger'),
+          );
+          // A deploy on request held by the CI gate: the new tip is checked once the burst settles.
+          await queueCiRecheck(ctx, p.cardId).catch((err) =>
+            ctx.log.warn({ err }, 'could not queue the CI re-check'),
           );
         }
         return;

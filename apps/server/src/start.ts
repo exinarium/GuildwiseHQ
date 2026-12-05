@@ -1,4 +1,5 @@
 import { createApp } from './app.ts';
+import { describeAppVersion } from './app-version.ts';
 import { describeSecuritySettings, legacyTwoFactorAtBoot } from './auth/security-settings.ts';
 import { registerBuiltins } from './catalogue/boot.ts';
 import { ensureBusinessWorkflowsAtBoot } from './catalogue/business-workflows.ts';
@@ -75,6 +76,7 @@ export async function startServer(extensions: ServerExtension[] = []): Promise<v
   for (const w of await platformTeamWarnings(app.ctx)) app.log.warn(w);
   // Video workers on other machines compare their version with this one (here and not in createApp: the video worker
   // also calls createApp and must not overwrite the server's version with its own).
+  app.log.info(describeAppVersion());
   await publishServerVersion(app.ctx);
   const reg = await registerBuiltins(
     app.ctx,

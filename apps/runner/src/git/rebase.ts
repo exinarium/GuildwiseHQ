@@ -507,6 +507,11 @@ export async function dropLocalOnlyCommits(
   postAs?: BoundPostAs | null,
   auth?: RemoteAuth,
   why = 'build handoff',
+  /**
+   * GWP-67: origin's tip of the base already read (ls-remote) and fetched into the private repository for this handoff
+   * (`ReviewRefs`); null: origin has no such branch. Skips this function's own private fetch and ls-remote.
+   */
+  known?: { originSha: string | null },
 ): Promise<LocalOnlyCommit[]> {
   if (!isSafeGitRef(baseBranch) || !(await hasRemote(worktree))) return [];
   const a = await originAuth(worktree, auth);
@@ -515,8 +520,12 @@ export async function dropLocalOnlyCommits(
   if (!clone) return [];
   // the check reads the private repository; the rebase below takes the same (re-entrant) lock
   return withMergeRepo(clone, async (mr) => {
-    if (a) await fetchOrigin(mr, [baseBranch], a);
-    const sha = await originTipStrictIn(mr, baseBranch, a ?? undefined).catch(() => null);
+    let sha: string | null;
+    if (known) sha = known.originSha;
+    else {
+      if (a) await fetchOrigin(mr, [baseBranch], a);
+      sha = await originTipStrictIn(mr, baseBranch, a ?? undefined).catch(() => null);
+    }
     if (!sha || !(await hasCommitIn(mr, sha))) return [];
     const head = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
     await ingestOrThrow(mr, head, 'the card branch', `origin/${baseBranch}`);

@@ -44,6 +44,7 @@ import { PLAYWRIGHT_CHROMIUM } from '../src/toolchain/pins.ts';
 import {
   chromiumBuildFor,
   chromiumPackages,
+  chromiumRequestFor,
   detectPlaywright,
   pinnedPlaywrightVersion,
   playwrightBrowsersEnv,
@@ -288,6 +289,65 @@ describe('the Chromium build of a Playwright version', () => {
   });
 });
 
+/** Runs `fn` with linux-x64 unpinned (the tests run on linux x64), then restores the table. */
+async function withLinuxX64Unpinned<T>(fn: () => Promise<T> | T): Promise<T> {
+  const files = PLAYWRIGHT_CHROMIUM.builds['1254']?.files as Record<string, unknown>;
+  const saved = files['linux-x64'];
+  delete files['linux-x64'];
+  try {
+    return await fn();
+  } finally {
+    files['linux-x64'] = saved;
+  }
+}
+
+describe('what a Chromium request means (platform, then version, then build)', () => {
+  const ctx = { platform: 'linux' as Platform, arch: 'x64', root: '/r', fetchText: async () => '' };
+
+  it('an unpinned platform is skipped, with or without a lockfile pin', async () => {
+    await withLinuxX64Unpinned(() => {
+      for (const p of [{ playwrightPin: 'none' as const }, { playwrightVersion: '1.65.0' }, {}])
+        expect(chromiumRequestFor(p, 'linux', 'x64')).toMatchObject({ kind: 'skip' });
+    });
+  });
+
+  it('a pinned platform with a lockfile version builds', () => {
+    expect(chromiumRequestFor({ playwrightVersion: '1.65.0' }, 'linux', 'x64')).toMatchObject({
+      kind: 'build',
+      version: '1.65.0',
+    });
+  });
+
+  it('a pinned platform with an E2E suite and no lockfile pin fails (the lockfile stays required)', () => {
+    expect(chromiumRequestFor({ playwrightPin: 'none' }, 'linux', 'x64')).toMatchObject({
+      kind: 'fail',
+      message: expect.stringContaining('no pinned Playwright version'),
+    });
+  });
+
+  it('an unknown version fails', () => {
+    expect(chromiumRequestFor({ playwrightVersion: '1.99.0' }, 'linux', 'x64')).toMatchObject({
+      kind: 'fail',
+      message: expect.stringContaining('update the runner'),
+    });
+  });
+
+  it('windows is skipped', () => {
+    expect(chromiumRequestFor({ playwrightVersion: '1.65.0' }, 'win32', 'x64')).toMatchObject({
+      kind: 'skip',
+    });
+  });
+
+  it('the resolver returns null on an unpinned platform and still throws on a pinned one', async () => {
+    await withLinuxX64Unpinned(async () => {
+      expect(await playwrightChromiumUserInstall({ ...ctx, params: { playwrightPin: 'none' } })).toBeNull();
+    });
+    await expect(
+      playwrightChromiumUserInstall({ ...ctx, params: { playwrightPin: 'none' } }),
+    ).rejects.toThrow(/no pinned Playwright version/);
+  });
+});
+
 describe('the system libraries message', () => {
   const apt = [{ id: 'apt' as const, cmd: 'apt-get', needsRoot: true, path: 'apt-get' }];
 
@@ -471,11 +531,24 @@ describe('env.ensure with an E2E suite', () => {
   });
 
   it('an E2E suite without a lockfile pin fails clearly (never latest)', async () => {
-    const { deps, payload } = setup({ 'e2e/playwright.config.ts': '' });
+    const { installer, deps, payload } = setup({ 'e2e/playwright.config.ts': '' });
     const r = await ensureEnvironment(payload, deps);
     expect(r.tools.find((t) => t.tool === 'Playwright Chromium')?.detail).toContain(
       'no pinned Playwright version',
     );
+    expect(r.state).toBe('failed');
+    expect(installer.calls).toBe(0);
+  });
+
+  it('an E2E suite without a lockfile on an unpinned platform is skipped and the environment is ready', async () => {
+    await withLinuxX64Unpinned(async () => {
+      const { m, installer, deps, payload } = setup({ 'e2e/playwright.config.ts': '' });
+      const r = await ensureEnvironment(payload, deps);
+      expect(r.tools.find((t) => t.tool === 'Playwright Chromium')).toMatchObject({ status: 'skipped' });
+      expect(r.state).toBe('ready');
+      expect(installer.calls).toBe(0);
+      expect(m.calls.some((c) => c.startsWith('/usr/bin/test'))).toBe(false);
+    });
   });
 });
 

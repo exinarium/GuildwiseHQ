@@ -1,6 +1,7 @@
 ### Testing and finalization
 The test stage, how finished work lands (working branch or pull request), the main and working branch, expert mode, the full suite and regression runs.
 - Test stage: When a card reaches Test, a tester runs the E2E tests from the test plan. If tests pass:
+- Changes to existing E2E specs: Builders never change E2E specs; the tester owns them.
 - Reviewer risk: The reviewer tries to break each change and rates its risk low, medium or high, with a short analysis (what else could break, failure scenarios, what was and was not verified). You see it on the card.…
 - Finalization: At the Finalize stage, your BA ships the work the way the project says. Every project repository has two branches, named in the project's repository settings:
 - Simple mode and expert mode: You do not need to know git to use Guildwise HQ. By default (simple mode) cards and the desk speak in results: *"Goes into the working branch after review and test"*, *"Your change is live on the working branch"*, *"Waiting for you to merge the pull request"*.…

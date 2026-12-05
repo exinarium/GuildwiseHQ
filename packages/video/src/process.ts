@@ -27,7 +27,7 @@ export interface RunProcessOptions {
 const DEFAULT_TAIL = 64 * 1024;
 
 /** Keeps the last `max` bytes of what it is given. */
-function tail(max: number) {
+export function tail(max: number) {
   let buf = Buffer.alloc(0);
   return {
     push(chunk: Buffer) {

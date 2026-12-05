@@ -24,6 +24,11 @@ import {
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
 import {
+  E2E_CHANGES_PER_CARD_MAX,
+  E2eChangeEntrySchema,
+  RoutedE2eChangeSchema,
+} from '../cards/e2e-changes.ts';
+import {
   CHANGED_PATHS_MAX,
   CHECK_EVIDENCE_MAX,
   CheckEvidenceSchema,
@@ -40,6 +45,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
+import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -50,6 +56,8 @@ import {
 import { DeployMovePayloadSchema } from '../delivery/move.ts';
 import { DeployProbePayloadSchema } from '../delivery/probe.ts';
 import {
+  CiInspectPayloadSchema,
+  CiWritePayloadSchema,
   DeployExecPayloadSchema,
   DeploySecretSetPayloadSchema,
   RecipeInspectPayloadSchema,
@@ -616,6 +624,8 @@ export const ShiftBriefSchema = z.object({
    * cards of the group (one builder works them in order, in one resumed session).
    */
   cardBrief: z.string().optional(),
+  /** "E2E change required" entries of the card, oldest first (the open ones are the tester's numbered tasks). */
+  e2eChanges: z.array(E2eChangeEntrySchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
   group: z
     .object({
       id: z.string(),
@@ -1540,6 +1550,9 @@ export const RunnerCommandNameSchema = z.enum([
   'deploy.secret.set',
   'deploy.probe',
   'recipe.write',
+  'ci.inspect',
+  'ci.write',
+  'ci.run',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1703,6 +1716,10 @@ export const CommandPayloadSchemas = {
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
   'deploy.probe': DeployProbePayloadSchema,
   'recipe.write': RecipeWritePayloadSchema,
+  /** CI checks per repository (`delivery/ci/<slug>.yml`): read them, write one file. */
+  'ci.inspect': CiInspectPayloadSchema,
+  'ci.write': CiWritePayloadSchema,
+  'ci.run': CiRunPayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -1803,6 +1820,17 @@ export const MAX_HELLO_CAPABILITIES = 200;
 
 export const HelloSchema = msg('hello', {
   runnerVersion: z.string(),
+  /**
+   * 1.10.3: the build this runner runs (first 8 hex of its tgz sha256, and the manifest's buildStamp when known). Absent:
+   * an older runner, or one outside the installer layout. A malformed value is dropped, not fatal.
+   */
+  build: z
+    .object({
+      sha8: z.string().regex(/^[0-9a-f]{8}$/),
+      stamp: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .optional()
+    .catch(undefined),
   protocol: z.literal(PROTOCOL_VERSION),
   platform: z.string(),
   hostname: z.string(),
@@ -2204,6 +2232,11 @@ export const ShiftReportMsgSchema = msg('shift.report', {
   checks: z.array(CheckEvidenceSchema).max(CHECK_EVIDENCE_MAX).optional(),
   /** The judging the runner applied to `checks` (`CHECKS_POLICY`); absent: an older runner (only `failed` refuses). */
   checksPolicy: z.number().int().min(1).max(100).optional(),
+  /**
+   * A runner-composed comment only: "E2E change required" entries for builder spec edits the guard refused and the
+   * runner left out of the branch (honoured on `comment` reports only; an agent controls `report`, never this field).
+   */
+  e2eChanges: z.array(RoutedE2eChangeSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
 });
 export const ShiftEndedSchema = msg('shift.ended', {
   shiftId: z.uuid(),
@@ -2674,6 +2707,8 @@ export const RepoCommitProbeSchema = msg('repo.commit.probe', {
     .string()
     .regex(/^[0-9a-f]{7,64}$/)
     .optional(),
+  /** Also answer the submodule commits this commit pins (`deploy-commit-probe:2`). */
+  submodules: z.boolean().optional(),
   deadlineMs: z.number().int().positive(),
 });
 export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
@@ -2687,9 +2722,76 @@ export const RepoCommitProbeResultSchema = msg('repo.commit.probe.result', {
   subject: z.string().max(300).optional(),
   author: z.string().max(200).optional(),
   committedAt: z.string().max(40).optional(),
+  /** With `submodules`: the gitlinks of the commit joined with its `.gitmodules` (the commit each submodule pins). */
+  submodules: z
+    .array(
+      z.object({
+        path: z.string().max(500),
+        remoteUrlNormalized: z.string().max(500),
+        commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+      }),
+    )
+    .max(50)
+    .optional(),
   error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'not_found', 'ambiguous', 'timeout']).optional(),
   message: z.string().max(500).optional(),
 });
+
+// ---------------------------------------------------------------- CI source read (import of CI checks)
+const CiRelPath = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((p) => !p.startsWith('/') && !p.includes('\0') && !p.split('/').includes('..'), {
+    message: 'a path inside the repository',
+  });
+/**
+ * Server to runner: read a repository's CI configuration files at the tip of origin/<branch>, read-only (fetch, ls-tree and
+ * cat-file; never a checkout). Live and in memory: an import is a proposal and must not enqueue or store anything.
+ */
+export const RepoCiReadSchema = msg('repo.ci.read', {
+  requestId: z.uuid(),
+  remoteUrlNormalized: z.string().max(500),
+  branch: z.string().max(250),
+  dirs: z
+    .array(
+      z.object({
+        path: CiRelPath,
+        extensions: z
+          .array(z.string().regex(/^\.[a-z0-9]{1,10}$/))
+          .min(1)
+          .max(5),
+      }),
+    )
+    .max(5),
+  files: z.array(CiRelPath).max(10),
+  deadlineMs: z.number().int().positive(),
+});
+export const CI_READ_MAX_FILE_BYTES = 262_144;
+export const CI_READ_MAX_FILES = 40;
+export const CI_READ_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+export const RepoCiReadResultSchema = msg('repo.ci.read.result', {
+  requestId: z.uuid(),
+  ok: z.boolean(),
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  files: z
+    .array(z.object({ path: z.string().max(300), text: z.string().max(CI_READ_MAX_FILE_BYTES) }))
+    .max(CI_READ_MAX_FILES)
+    .optional(),
+  skipped: z
+    .array(
+      z.object({ path: z.string().max(300), reason: z.enum(['symlink', 'too_large', 'binary', 'limit']) }),
+    )
+    .max(100)
+    .optional(),
+  error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'timeout']).optional(),
+  message: z.string().max(500).optional(),
+});
+export type RepoCiRead = z.infer<typeof RepoCiReadSchema>;
+export type RepoCiReadResult = z.infer<typeof RepoCiReadResultSchema>;
 
 // ---------------------------------------------------------------- storage connections
 // The write relay: the server streams a public upload to the runner in credit-windowed chunks and keeps nothing.
@@ -2908,6 +3010,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   RelayServeSchema,
   RelayResponseSchema,
   RepoCommitProbeResultSchema,
+  RepoCiReadResultSchema,
   StorageReportSchema,
   StorageAuthSchema,
   StorageWriteCreditSchema,
@@ -2941,6 +3044,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RelayServeResultSchema,
   RelayRequestSchema,
   RepoCommitProbeSchema,
+  RepoCiReadSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

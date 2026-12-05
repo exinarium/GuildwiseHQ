@@ -10,6 +10,7 @@ import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { DelegateRunner } from '../src/delegate/delegate.ts';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
 import { cleanupTmp } from './helpers.ts';
 
@@ -29,9 +30,14 @@ const bwrapOk =
   spawnSync('bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', 'true'], { encoding: 'utf8' }).status === 0;
 const enabled = CLAUDE !== undefined && bwrapOk;
 
-const HOME_BASE = join(userInfo().homedir, '.aom-real-delegate-test');
+let homeBaseDir = '';
+/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+const homeBase = (): string => {
+  homeBaseDir ||= homeTemp('rd-');
+  return homeBaseDir;
+};
 afterAll(() => {
-  rmSync(HOME_BASE, { recursive: true, force: true });
+  removeHomeTemp(homeBaseDir);
   for (const s of fakeServers) s.close();
 });
 
@@ -50,8 +56,8 @@ describe.skipIf(!enabled)(
   'a working delegate with real Claude Code and its sandbox (skipped without claude + bwrap)',
   () => {
     it('writes in the worktree of its parent, not outside it, and cannot when the parent may only read', async () => {
-      mkdirSync(HOME_BASE, { recursive: true });
-      const root = realpathSync(mkdtempSync(join(HOME_BASE, 'r-')));
+      mkdirSync(homeBase(), { recursive: true });
+      const root = realpathSync(mkdtempSync(join(homeBase(), 'r-')));
       const paths = runnerPaths(root);
       mkdirSync(paths.root, { recursive: true });
       // a linked worktree of a repository, as the runner makes for a card (its `.git` is a file)

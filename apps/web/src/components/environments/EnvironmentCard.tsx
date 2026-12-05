@@ -14,11 +14,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { runCiNowText, useRunCiNow } from '../../api/queries/ci-manual.ts';
 import { useApproveRecipe, useDeploy } from '../../api/queries/delivery.ts';
 import { useCheckTarget } from '../../api/queries/deploy-connect.ts';
 import { openMove, useMoves } from '../../api/queries/deploy-move.ts';
 import { useProbe, useSaveSetupDraft, useSetupDryRun } from '../../api/queries/deploy-setup.ts';
 import { type EnvStatusDto, statusKey } from '../../api/queries/environments.ts';
+import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { ConnectServer } from '../delivery/connect/ConnectServer.tsx';
 import { needsReconnect, ReachabilityChip } from '../delivery/connect/ReachabilityChip.tsx';
 import { MoveWizard } from '../delivery/move/MoveWizard.tsx';
@@ -34,6 +36,7 @@ import {
   withEnv,
 } from './answers.ts';
 import { ChooseComputerDialog } from './ChooseComputerDialog.tsx';
+import { CiHoldBanner } from './CiHoldBanner.tsx';
 import { EnvironmentDialog } from './EnvironmentDialog.tsx';
 import {
   agoText,
@@ -67,6 +70,7 @@ export function EnvironmentCard({
   changesSinceApproval,
   onAdvanced,
   onAnswer,
+  openRelease,
 }: {
   projectId: string;
   s: SetupStateDto;
@@ -80,6 +84,8 @@ export function EnvironmentCard({
   onAdvanced: () => void;
   /** Open the questions DevOps asked. */
   onAnswer?: (() => void) | undefined;
+  /** Open the release sheet at this commit when the card appears (the link of the Desk item that asks for a signature). */
+  openRelease?: { commit: string } | undefined;
 }) {
   const place = places.find((p) => p.key.toLowerCase() === env.target.toLowerCase());
   const baseInfo = cardInfo({ s, env, draft, place, status });
@@ -104,7 +110,13 @@ export function EnvironmentCard({
   const deploy = useDeploy(projectId);
   const check = useCheckTarget(projectId);
   const probe = useProbe(projectId);
-  const [releasing, setReleasing] = useState(false);
+  const runCi = useRunCiNow(projectId);
+  const [releasing, setReleasing] = useState(!!openRelease);
+  // the address may arrive after the card mounted (a warm cache renders the cards first)
+  const openCommit = openRelease ? openRelease.commit : null;
+  useEffect(() => {
+    if (openCommit !== null) setReleasing(true);
+  }, [openCommit]);
   const [rollingBack, setRollingBack] = useState(false);
   const [approving, setApproving] = useState(false);
   const [reconnect, setReconnect] = useState(false);
@@ -199,6 +211,18 @@ export function EnvironmentCard({
             <span className="tnum ml-auto text-sm text-muted">v{status.version.replace(/^v/, '')}</span>
           )}
         </div>
+
+        <CiHoldBanner
+          env={env.name}
+          ci={status?.ci ?? null}
+          projectId={projectId}
+          ciManual={status?.ciManual ?? null}
+        />
+        {!status?.ci && lastManualCheckText(status?.ciManual) && (
+          <p className="text-sm text-muted" data-testid={`ci-manual-last-${env.name}`}>
+            {lastManualCheckText(status?.ciManual)}
+          </p>
+        )}
 
         <dl className="grid gap-x-4 gap-y-1 text-sm grid-cols-[5.5rem_1fr]">
           <dt className="text-subtle">Place</dt>
@@ -455,6 +479,17 @@ export function EnvironmentCard({
               <MenuItem onSelect={onChangePlace}>
                 {place?.kind === 'computer' ? 'Change computer' : 'Change server'}
               </MenuItem>
+              {status?.ciManual?.canRunCi &&
+                status.ci?.state !== 'failing' &&
+                !(status.ciManual.manualCheck && !status.ciManual.manualCheck.settled) && (
+                  <MenuItem
+                    onSelect={() =>
+                      runCi.mutate(env.name, { onSuccess: (r) => toast.success(runCiNowText(r)) })
+                    }
+                  >
+                    Run CI now
+                  </MenuItem>
+                )}
               {info.role === 'live' && info.strip.approved && (
                 <MenuItem onSelect={() => setRollingBack(true)}>
                   <History aria-hidden="true" className="mr-1 inline size-4" />
@@ -498,7 +533,9 @@ export function EnvironmentCard({
             Try {missingElsewhere.map(labelOf).join(' and ')} first: one approval covers all environments.
           </p>
         )}
-        <ErrorBox error={dry.error ?? approve.error ?? deploy.error ?? check.error ?? probe.error} />
+        <ErrorBox
+          error={dry.error ?? approve.error ?? deploy.error ?? check.error ?? probe.error ?? runCi.error}
+        />
       </section>
 
       {approving && (
@@ -568,6 +605,7 @@ export function EnvironmentCard({
           env={env.name}
           label={info.label}
           onClose={() => setReleasing(false)}
+          {...(openRelease ? { initialCommit: openRelease.commit } : {})}
         />
       )}
       {rollingBack && (

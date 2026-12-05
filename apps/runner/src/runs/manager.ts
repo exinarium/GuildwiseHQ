@@ -158,6 +158,10 @@ export interface RunCaller {
   declared: RunDeclaredService[];
 }
 
+/** `checkLaunch({ requireSandbox: true })` when the step would run outside the sandbox. */
+export const CI_SANDBOX_REQUIRED =
+  'CI checks run only in the sandbox, and the sandbox (bubblewrap) is not available on this workstation';
+
 const DOCKER_CMDS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
 /** The user-bus variables `systemd-run --user` needs and a sandboxed service must not inherit. */
 const SCOPE_ONLY_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
@@ -1288,6 +1292,8 @@ export class RunManager {
     services?: ReadonlyArray<{ name: string; host: string; port: number }>;
     /** `AOM_TEST_RUN_ID` of a handoff unit run: the suite keeps its test data apart under this id. */
     runId?: string;
+    /** A CI step: refuse instead of running outside the sandbox (default false: the handoff checks keep their fallback). */
+    requireSandbox?: boolean;
   }): Promise<{
     cmd: string;
     args: string[];
@@ -1301,6 +1307,7 @@ export class RunManager {
     if (isDockerCommand(o.argv)) throw new Error('checks never run Docker');
     let argv = offlineArgv(o.argv);
     const kind = await this.sandboxKind(argv, false);
+    if (o.requireSandbox && kind !== 'sandboxed') throw new Error(CI_SANDBOX_REQUIRED);
     const tmp = `${agentTmpRoot()}/aom-check-${slug(o.key).slice(0, 16)}`;
     mkdirSync(join(tmp, 'home'), { recursive: true, mode: 0o700 });
     let cmd = argv[0] as string;

@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -11,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:net';
-import { homedir, userInfo } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { ENVIRONMENT_HELP_SECTION } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -34,6 +33,7 @@ import {
   sweepInstallCaches,
 } from '../src/devops/dependency-install.ts';
 import { type ExecOptions, type Executor, realExecutor } from '../src/toolchain/exec.ts';
+import { homeTemp } from './bin-home.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -762,7 +762,7 @@ describe.skipIf(!bwrapOk)('the real install box (bubblewrap, own network namespa
     writeFileSync(join(dir, 'package.json'), '{"name":"r"}');
     writeFileSync(join(runnerRoot, 'token'), 'RUNNER-SECRET');
     // a home outside /tmp (the box has its own /tmp), like a real one
-    const realHome = mkdtempSync(join(userInfo().homedir, '.aom-install-home-'));
+    const realHome = homeTemp('ih-');
     writeFileSync(join(realHome, 'notes.txt'), 'HOME-SECRET');
     const outside = tmp();
     const cacheRoot = join(runnerRoot, 'cache');

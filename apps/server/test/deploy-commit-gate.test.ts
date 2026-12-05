@@ -131,7 +131,9 @@ describe('commit-less test runs and the gate', () => {
       now: ctx().clock.now(),
     });
     expect(v.satisfied).toBe(false);
-    expect(v.missing[0]).toContain('CI results are not collected');
+    // no repository given: the repositories in the version are not known, so it fails closed
+    expect(v.missing[0]).toContain('CI checks passed for every repository in this version');
+    expect(v.ci?.state).toBe('unavailable');
   });
 
   it('requiresOnly leaves out the release window and the freeze, but still checks the requirements', async () => {

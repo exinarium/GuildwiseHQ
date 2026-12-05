@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunLogs } from '../components/runs/RunLogs.tsx';
 import { RunPanel, untilText } from '../components/runs/RunPanel.tsx';
-import { RunSettings } from '../components/runs/RunSettings.tsx';
+import { RunSettingsTechnical } from '../components/runs/RunSettingsTechnical.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
 import { LiveSocket } from '../ws/socket.ts';
@@ -647,7 +647,7 @@ describe('run and test settings', () => {
     routes['PUT /api/projects/' + PROJECT + '/run-settings'] = (init) =>
       json({ ...settings(), runInstructions: JSON.parse(String(init.body)).runInstructions });
     const user = userEvent.setup();
-    wrap(<RunSettings projectId={PROJECT} canEdit />);
+    wrap(<RunSettingsTechnical projectId={PROJECT} canEdit />);
     const instr = await screen.findByTestId('run-instructions');
     expect(instr).toHaveValue('Start the API first.');
     expect(screen.getByTestId('run-instructions-api')).toHaveValue('dotnet 8');
@@ -707,7 +707,7 @@ describe('run and test settings', () => {
           ],
         }),
       );
-    wrap(<RunSettings projectId={PROJECT} canEdit />);
+    wrap(<RunSettingsTechnical projectId={PROJECT} canEdit />);
     expect(await screen.findByTestId('run-plan-stale')).toHaveTextContent(
       'next start goes through the DevOps engineer',
     );
@@ -717,7 +717,7 @@ describe('run and test settings', () => {
   it('refuses a malformed port or a dependency cycle before sending anything', async () => {
     routes['GET /api/projects/' + PROJECT + '/run-settings'] = () => json(settings());
     const user = userEvent.setup();
-    wrap(<RunSettings projectId={PROJECT} canEdit />);
+    wrap(<RunSettingsTechnical projectId={PROJECT} canEdit />);
     await screen.findByTestId('run-instructions');
     const ports = screen.getAllByLabelText('Ports')[1] as HTMLElement;
     await user.clear(ports);
@@ -729,7 +729,7 @@ describe('run and test settings', () => {
 
   it('is read-only for someone who is not the project owner', async () => {
     routes['GET /api/projects/' + PROJECT + '/run-settings'] = () => json(settings());
-    wrap(<RunSettings projectId={PROJECT} canEdit={false} />);
+    wrap(<RunSettingsTechnical projectId={PROJECT} canEdit={false} />);
     expect(await screen.findByTestId('run-instructions')).toBeDisabled();
     expect(screen.queryByTestId('run-settings-save')).toBeNull();
     expect(screen.getByText(/Only the project owner changes these/)).toBeInTheDocument();

@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import type { CiDefinition } from '../delivery/ci.ts';
+import {
+  CI_IMPORT_SOURCES,
+  type CiImportFileSummary,
+  type CiImportItem,
+  type CiImportSource,
+  type CiImportTotals,
+} from '../delivery/ci-import.ts';
+import { type CiJobResult, FULL_SHA } from '../delivery/ci-run.ts';
 import { GateSchema } from '../delivery/gate.ts';
 import type { LintItem, Recipe } from '../delivery/recipe.ts';
 import { SECRET_NAME } from '../delivery/recipe.ts';
@@ -88,6 +97,7 @@ export const DeployRunDtoSchema = z.object({
   status: z.enum([
     'requested',
     'waiting_release',
+    'waiting_ci',
     'queued',
     'running',
     'succeeded',
@@ -185,7 +195,7 @@ export type DeployRequest = z.infer<typeof DeployRequestSchema>;
 export const DeployRunOutcomeSchema = z.object({
   runId: z.uuid(),
   target: z.string(),
-  status: z.enum(['queued', 'waiting_release', 'refused']),
+  status: z.enum(['queued', 'waiting_release', 'waiting_ci', 'refused']),
   waitingFor: z.enum(['owner', 'ceo']).optional(),
   refusal: z.string().optional(),
   detail: z.string().optional(),
@@ -243,4 +253,140 @@ export interface DeliverySettingsResponse {
     secrets: string[];
   }>;
   secrets: DeliverySecretStatus[];
+}
+
+// ---------------------------------------------------------------------------------------------------- CI checks
+
+export const CiStatusSchema = z.enum(['none', 'awaiting_approval', 'approved', 'changed', 'removed']);
+export type CiStatus = z.infer<typeof CiStatusSchema>;
+
+export interface CiRepoChecksDto {
+  /** null: a file for a repository that is no longer attached. */
+  repoId: string | null;
+  repoName: string;
+  /** Relative to `delivery/`: `ci/acme__web.yml`. */
+  path: string;
+  status: CiStatus;
+  /** It has an approved definition that is what the vault holds now. */
+  covered: boolean;
+  observedSha256: string | null;
+  approvedSha256: string | null;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  /** What is in the vault now: the editor starts from it. */
+  definition: CiDefinition | null;
+  /** What the Owner approved (what later runs). */
+  approvedDefinition: CiDefinition | null;
+  parseError: string | null;
+  lint: Array<{ level: 'error' | 'warn'; code: string; message: string }>;
+  /** What changed since the approved version, in plain words. */
+  changes: string[];
+  /** Secret names the jobs ask for; a name is a request until the Owner grants it for that job. */
+  secrets: Array<{ job: string; name: string; granted: boolean }>;
+  pendingWrite: { commandId: string; since: string } | null;
+  lastWriteError: string | null;
+  /** The newest CI run of this repository (any commit); absent from older servers. */
+  lastRun?: CiRunDto | null;
+  /** The user may start a CI run of this repository (an approved definition and the right role). */
+  canRun?: boolean;
+}
+
+/** One CI run of a repository's approved CI checks on one exact commit. */
+export interface CiRunDto {
+  id: string;
+  repoId: string | null;
+  repoName: string;
+  path: string;
+  commit: string;
+  shortCommit: string;
+  definitionSha256: string;
+  /** The run used the CI checks version approved now. */
+  current: boolean;
+  trigger: 'manual' | 'auto';
+  status: 'running' | 'passed' | 'failed' | 'error';
+  /** Run level: no sandbox, hash mismatch, commit unavailable, no answer in time. */
+  error: string | null;
+  jobs: CiJobResult[];
+  /** Where the full logs are: "Full log on <computer>: <path>". */
+  workstationName: string | null;
+  requestedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+export const RunCiRequestSchema = z.object({
+  /** A full sha (absent: the head of the repository's working branch). */
+  commit: z.string().regex(FULL_SHA).optional(),
+  /** Run even when this commit already has a result for these CI checks. */
+  force: z.boolean().optional(),
+});
+export type RunCiRequest = z.infer<typeof RunCiRequestSchema>;
+
+/** The answer of 'Run CI now'. */
+export interface RunCiAnswerDto {
+  kind: 'reused' | 'started' | 'in_flight';
+  run: CiRunDto;
+}
+
+export interface CiChecksDto {
+  /** One per attached repository (status `none` when it has no file), then files of repositories no longer attached. */
+  repos: CiRepoChecksDto[];
+  canEdit: boolean;
+  /** The org Owner: approve, remove and grant secrets. */
+  canApprove: boolean;
+  /** Why a save cannot go out now, in plain words. */
+  workstationProblem: string | null;
+}
+
+export const CiImportedFromSchema = z.object({
+  source: z.enum(CI_IMPORT_SOURCES),
+  commit: z.string().regex(/^[0-9a-f]{7,64}$/),
+});
+export type CiImportedFrom = z.infer<typeof CiImportedFromSchema>;
+
+export const SaveCiDefinitionRequestSchema = z.object({
+  definition: z.unknown(),
+  baseSha256: z.string().length(64).nullable(),
+  /** The save of a reviewed import: only the commit message says where it came from. */
+  importedFrom: CiImportedFromSchema.optional(),
+});
+
+export const CiImportRequestSchema = z.object({ source: z.enum(CI_IMPORT_SOURCES) });
+export type CiImportRequest = z.infer<typeof CiImportRequestSchema>;
+
+/** A proposal from a repository's own CI. Nothing is stored: saving it goes through the normal save. */
+export interface CiImportProposalDto {
+  source: CiImportSource;
+  sourceLabel: string;
+  repoId: string;
+  repoName: string;
+  branch: string;
+  commit: { sha: string; shortSha: string };
+  /** unreadable: files were found, none could be read as workflows. */
+  status: 'proposal' | 'no_workflows' | 'unreadable';
+  message: string | null;
+  definition: CiDefinition | null;
+  items: CiImportItem[];
+  files: CiImportFileSummary[];
+  skippedFiles: Array<{ path: string; reason: string }>;
+  totals: CiImportTotals;
+  /** What the vault holds now: the import replaces it only after the Owner confirms. */
+  existing: { sha256: string; definition: CiDefinition | null; status: CiStatus } | null;
+  changes: string[];
+}
+export type SaveCiDefinitionRequest = z.infer<typeof SaveCiDefinitionRequestSchema>;
+
+export const ApproveCiDefinitionRequestSchema = z.object({ sha256: z.string().length(64).nullable() });
+export type ApproveCiDefinitionRequest = z.infer<typeof ApproveCiDefinitionRequestSchema>;
+
+export const SetCiSecretGrantRequestSchema = z.object({
+  job: z.string().min(1).max(60),
+  secret: z.string().regex(SECRET_NAME),
+  granted: z.boolean(),
+});
+export type SetCiSecretGrantRequest = z.infer<typeof SetCiSecretGrantRequestSchema>;
+
+export interface SaveCiDefinitionResponse {
+  commandId: string;
+  sha256: string | null;
 }

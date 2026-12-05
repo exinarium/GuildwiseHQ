@@ -1,4 +1,5 @@
 import {
+  type CiHoldRepo,
   DeliverySetupSchema,
   describeGate,
   type EarlierReleaseDto,
@@ -7,6 +8,7 @@ import {
   type EnvironmentStatusDto,
   type EnvironmentsStatusResponse,
   type Gate,
+  gateRequiresCi,
   type LiveRowDto,
   type MergePlacesRequest,
   type MergePlacesResult,
@@ -33,12 +35,14 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
+import { ciHoldText } from './ci-gate.ts';
+import { ciManualByEnv, viewerCanRunCi } from './ci-manual.ts';
 import { rowComputerRemoved } from './computer-removed.ts';
 import { revokeKeyOnRemoval } from './connect.ts';
 import { evaluateEnvGate } from './gate.ts';
 import { releasesPaused } from './mode.ts';
 import { guidedEnvsWithoutDryRun, loadRecipeRow } from './recipes.ts';
-import { type RequestDeployResult, requestDeployRun } from './runs.ts';
+import { envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
 import { projectOwnerOrThrow } from './setup.ts';
 
 /**
@@ -561,7 +565,7 @@ export async function removeEnvironment(
   }
   const queued = await one(
     ctx.pool,
-    `SELECT count(*)::int AS n FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status IN ('waiting_release','queued','requested')`,
+    `SELECT count(*)::int AS n FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status IN ('waiting_release','waiting_ci','queued','requested')`,
     [projectId, envName],
   );
   if ((queued?.n ?? 0) > 0)
@@ -761,10 +765,14 @@ export async function environmentsStatus(
   projectId: string,
 ): Promise<EnvironmentsStatusResponse> {
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
-  return buildStatus(ctx, project);
+  return buildStatus(ctx, project, { canRunCi: await viewerCanRunCi(ctx.pool, user.id, project) });
 }
 
-export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsStatusResponse> {
+export async function buildStatus(
+  ctx: Ctx,
+  project: Row,
+  viewer: { canRunCi: boolean } = { canRunCi: false },
+): Promise<EnvironmentsStatusResponse> {
   const projectId = project.id as string;
   const now = ctx.clock.now();
   const recipe = await loadRecipeRow(ctx.pool, projectId);
@@ -792,7 +800,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
   const runs = await rows(
     ctx.pool,
     `SELECT id, env, target_name, status, commit, deployed_commit, trigger, trial, dry_run, health, summary, waiting_for,
-            released_by, finished_at, created_at, started_at, result
+            released_by, finished_at, created_at, started_at, result, ci, ci_state
        FROM deploy_runs WHERE project_id=$1 AND created_at > $2 ORDER BY created_at DESC LIMIT 400`,
     [projectId, new Date(now.getTime() - 120 * 86_400_000)],
   );
@@ -819,6 +827,12 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     ...views.map((v) => v.name),
     ...draftEnvs.map((d) => d.name).filter((n) => !views.some((v) => v.name === n)),
   ];
+  const ciEnvs = names.filter((n) => {
+    const g = views.find((x) => x.name === n)?.gate as Gate | 'none' | string | undefined;
+    const gate = typeof g === 'string' && g !== 'none' ? presets.get(g) : g;
+    return !!gate && typeof gate === 'object' && gateRequiresCi(gate);
+  });
+  const ciManual = await ciManualByEnv(ctx.pool, projectId, ciEnvs, viewer.canRunCi);
   const out: EnvironmentStatusDto[] = [];
   for (const name of names) {
     const v = views.find((x) => x.name === name);
@@ -830,11 +844,13 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     const last =
       envRuns.find(
         (r) =>
-          !['requested', 'waiting_release'].includes(r.status) &&
+          !['requested', 'waiting_release', 'waiting_ci'].includes(r.status) &&
           r.status !== 'cancelled' &&
           r.status !== 'refused',
       ) ?? envRuns[0];
     const waiting = envRuns.find((r) => r.status === 'waiting_release');
+    const ciHold = envRuns.find((r) => r.status === 'waiting_ci');
+    const ciRepos = ((ciHold?.ci as { repos?: CiHoldRepo[] } | null)?.repos ?? []) as CiHoldRepo[];
     const updating = envRuns.some((r) => r.status === 'queued' || r.status === 'running');
     const conn = t
       ? conns
@@ -860,7 +876,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     let blockedBy: string[] = [];
     if (waiting && v) {
       const rec = (recipe?.approved_parsed ?? recipe?.parsed) as {
-        environments?: Array<{ name: string; gate: any }>;
+        environments?: Array<{ name: string; gate: any; repo?: string | null }>;
       } | null;
       const renv = rec?.environments?.find((e) => e.name === name);
       if (renv) {
@@ -871,6 +887,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
           production: !!t?.production,
           commit: waiting.commit ?? null,
           now,
+          repo: await envRepo(ctx.pool, projectId, renv.repo),
         });
         blockedBy = verdict.satisfied ? [] : verdict.missing;
       }
@@ -907,6 +924,9 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     } else if (openQ > 0) {
       state = 'needs_answer';
       text = `DevOps asks ${openQ} question${openQ === 1 ? '' : 's'} about this.`;
+    } else if (ciHold) {
+      state = 'blocked';
+      text = ciHoldText(ciHold.ci_state === 'failing' ? 'failing' : 'pending', ciRepos);
     } else if (failed) {
       state = 'failed';
       const rolled = /rolled back|went back/i.test(
@@ -988,6 +1008,15 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
         ? { runId: waiting.id, commit: waiting.commit ?? null, waitingFor: waiting.waiting_for ?? 'owner' }
         : null,
       blockedBy,
+      ci: ciHold
+        ? {
+            runId: ciHold.id,
+            state: ciHold.ci_state === 'failing' ? 'failing' : 'pending',
+            commit: ciHold.commit ?? null,
+            repos: ciRepos,
+          }
+        : null,
+      ciManual: ciManual.get(name) ?? null,
       savedState: !inSaved ? 'none' : changedInDraft ? 'draft' : 'saved',
       triedState: !inSaved ? 'none' : tried ? 'tried' : 'needs_try',
       approvalState: !inSaved ? 'none' : approvalBase,

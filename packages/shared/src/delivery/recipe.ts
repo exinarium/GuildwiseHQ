@@ -234,6 +234,11 @@ export interface LintInput {
   targets?: Array<{ name: string; production: boolean }> | undefined;
   presets?: string[] | undefined;
   repos?: string[] | undefined;
+  /**
+   * The repositories with approved CI checks. Undefined: not known to the caller (the runner), and no CI item is emitted;
+   * the server recomputes it with `ciGateLint`.
+   */
+  ciCoveredRepos?: string[] | undefined;
 }
 
 /** The recipe lint (section 9.4): problems the Owner should see before approving, and errors that stop an approval. */
@@ -319,14 +324,7 @@ export function lintRecipe(i: LintInput): LintItem[] {
       });
     const inline = typeof e.gate === 'object' ? e.gate : null;
     for (const r of inline?.requires ?? [])
-      if ('checksPassed' in r && r.checksPassed === 'ci')
-        out.push({
-          level: 'warn',
-          code: 'ci_unsatisfiable',
-          env: e.name,
-          message: `${e.name}: the gate needs ci checks, but CI results are not collected yet: this environment cannot be released while it holds`,
-        });
-      else if ('envHealthy' in r && !envNames.has(r.envHealthy))
+      if ('envHealthy' in r && !envNames.has(r.envHealthy))
         out.push({
           level: 'error',
           code: 'unknown_env_in_gate',
@@ -339,6 +337,28 @@ export function lintRecipe(i: LintInput): LintItem[] {
         code: 'unknown_repo',
         env: e.name,
         message: `${e.name}: the repository ${e.repo} is not attached to this project`,
+      });
+  }
+  if (i.recipe && i.ciCoveredRepos) out.push(...ciGateLint(i.recipe, i.ciCoveredRepos));
+  return out;
+}
+
+/**
+ * The CI gate lint: an environment whose inline gate waits for CI checks while no repository of the project has approved
+ * CI checks can never be released. Recomputed by the server whenever it shows the lint, because CI approvals change after
+ * the recipe was linted.
+ */
+export function ciGateLint(recipe: Recipe, ciCoveredRepos: readonly string[]): LintItem[] {
+  if (ciCoveredRepos.length > 0) return [];
+  const out: LintItem[] = [];
+  for (const e of recipe.environments) {
+    const inline = typeof e.gate === 'object' ? e.gate : null;
+    if (inline?.requires.some((r) => 'checksPassed' in r && r.checksPassed === 'ci'))
+      out.push({
+        level: 'warn',
+        code: 'ci_unsatisfiable',
+        env: e.name,
+        message: `${e.name}: the gate waits for CI checks, but no repository of this project has approved CI checks: it cannot be released until one has`,
       });
   }
   return out;

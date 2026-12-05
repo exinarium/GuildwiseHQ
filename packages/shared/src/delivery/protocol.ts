@@ -13,6 +13,8 @@ export const DELIVERY_CAPABILITY = 'delivery:1';
 
 /** Announced by a runner that answers `repo.commit.probe` (the tip of a working branch, or "is this commit in the clone"). */
 export const DEPLOY_COMMIT_PROBE_CAPABILITY = 'deploy-commit-probe:1';
+/** The commit probe also answers the submodule commits a commit pins. */
+export const DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY = 'deploy-commit-probe:2';
 
 export const DeployVaultRefSchema = z.object({
   vaultId: z.string().min(1).max(64),
@@ -95,6 +97,70 @@ export const RecipeWriteResultSchema = z.union([
   z.object({ ok: z.literal(false), error: z.string().max(500) }),
 ]);
 export type RecipeWriteResult = z.infer<typeof RecipeWriteResultSchema>;
+
+// ------------------------------------------------------------------------------ CI checks (delivery/ci/<slug>.yml)
+
+/** Announced by a runner that keeps `delivery/ci/` out of the recipe bundle and answers `ci.inspect` / `ci.write`. */
+export const CI_CHECKS_CAPABILITY = 'ci-checks:1';
+
+/** Announced by a runner that answers `repo.ci.read` (reading CI configuration files for an import of CI checks). */
+export const CI_IMPORT_CAPABILITY = 'ci-import:1';
+
+export const CiInspectPayloadSchema = z.object({
+  projectId: z.uuid(),
+  vault: DeployVaultRefSchema,
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
+});
+export type CiInspectPayload = z.infer<typeof CiInspectPayloadSchema>;
+
+export const CiFileInfoSchema = z.object({
+  /** Relative to `delivery/`: `ci/acme__web.yml`. */
+  path: z.string().max(300),
+  sha256: z.string().length(64),
+  /** Parsed and normalized; null when unreadable. */
+  definition: z.unknown().nullable(),
+  parseError: z.string().max(1000).optional(),
+  secret: z.string().max(80).nullable().optional(),
+});
+export type CiFileInfo = z.infer<typeof CiFileInfoSchema>;
+
+export const CiInspectResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    vaultCommit: z.string().nullable(),
+    files: z.array(CiFileInfoSchema).max(50),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().max(500) }),
+]);
+export type CiInspectResult = z.infer<typeof CiInspectResultSchema>;
+
+export const CiWritePayloadSchema = z.object({
+  projectId: z.uuid(),
+  vault: DeployVaultRefSchema,
+  /** Must be `ciFilePath(repo)`: the runner checks it. */
+  path: z.string().min(1).max(200),
+  repo: z.string().min(1).max(400),
+  /** null: remove the file. */
+  content: z.string().max(64_000).nullable(),
+  expectedSha256: z.string().length(64).nullable(),
+  commitMessage: z.string().min(1).max(200),
+});
+export type CiWritePayload = z.infer<typeof CiWritePayloadSchema>;
+
+export const CiWriteResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    committed: z.boolean(),
+    pushed: z.boolean(),
+    vaultCommit: z.string().nullable(),
+    inspected: CiInspectResultSchema,
+  }),
+  z.object({ ok: z.literal(false), error: z.string().max(500) }),
+]);
+export type CiWriteResult = z.infer<typeof CiWriteResultSchema>;
 
 /** `aom deploy probe` (DevOps in a scan): the same fixed probe, answered on the workstation. */
 export const DeployProbeParamsSchema = z.object({

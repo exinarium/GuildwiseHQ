@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,23 +11,15 @@ import {
   type RecipeEnv,
   type RecipeTemplateVar,
 } from '@aom/shared';
-import { git } from '../git/git.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { stripDeployEnv } from '../policy/deploy-pin.ts';
 import { probeHttp, probeTcp } from '../runs/health.ts';
 import { signalGroup } from '../runs/proc.ts';
 import { redactSecrets, registerSecret } from '../secrets/redact.ts';
-import {
-  type Bundle,
-  BundleError,
-  exportBundle,
-  hasCommit,
-  readBundleAtCommit,
-  readBundleFromDir,
-} from './bundle.ts';
+import { type Bundle, BundleError, exportBundle, readBundleAtCommit, readBundleFromDir } from './bundle.ts';
+import { detachedCheckout } from './checkout.ts';
 import type { DeployKeys } from './deploy-keys.ts';
-import { fillDeploySubmodules } from './submodules.ts';
 
 /**
  * Runs an approved deploy (docs/design/ceo-front-door.md 9.5). Everything here is deterministic code: no model, no prompt.
@@ -247,36 +239,18 @@ export class DeployExecutor {
     { path: string; commit: string; cleanup: () => Promise<void> } | { refused: string; summary?: string }
   > {
     if (!p.repo) return { refused: 'no_checkout' };
-    const repo = await this.deps.findRepo(p.repo.remoteUrlNormalized);
-    if (!repo) return { refused: 'no_checkout' };
-    let commit = p.commit;
-    if (!commit || !(await hasCommit(repo.localPath, commit))) {
-      const branch = p.repo.workingBranch;
-      await git(repo.localPath, branch ? ['fetch', 'origin', branch] : ['fetch', 'origin'], {
-        timeoutMs: 120_000,
-      });
-      if (!commit && branch) {
-        const r = await git(repo.localPath, ['rev-parse', `origin/${branch}`]);
-        commit = r.exitCode === 0 ? r.stdout.trim() : null;
-      }
-      if (!commit || !(await hasCommit(repo.localPath, commit))) return { refused: 'commit_unavailable' };
-    }
-    rmSync(dest, { recursive: true, force: true });
-    const add = await git(repo.localPath, ['worktree', 'add', '--detach', dest, commit]);
-    if (add.exitCode !== 0) return { refused: 'no_checkout' };
-    const cleanup = async () => {
-      // git refuses `worktree remove` for a worktree with submodules: delete the folder and prune its entry instead
-      const rm = await git(repo.localPath, ['worktree', 'remove', '--force', dest]);
-      rmSync(dest, { recursive: true, force: true });
-      if (rm.exitCode !== 0) await git(repo.localPath, ['worktree', 'prune']);
-    };
-    // A repository that holds another as a submodule (the cloud holds the core) builds only with it filled in.
-    const sub = await fillDeploySubmodules(dest, repo.localPath, (n) => this.deps.findRepo(n));
-    if (sub) {
-      await cleanup();
-      return { refused: 'no_checkout', summary: `refused: no_checkout (${sub})`.slice(0, 300) };
-    }
-    return { path: dest, commit, cleanup };
+    const c = await detachedCheckout({
+      findRepo: (n) => this.deps.findRepo(n),
+      remoteUrlNormalized: p.repo.remoteUrlNormalized,
+      branch: p.repo.workingBranch,
+      commit: p.commit,
+      dest,
+    });
+    if ('refused' in c)
+      return c.submodule
+        ? { refused: c.refused, summary: `refused: ${c.refused} (${c.submodule})`.slice(0, 300) }
+        : { refused: c.refused };
+    return c;
   }
 
   private async execute(p: DeployExecPayload): Promise<DeployExecResult> {

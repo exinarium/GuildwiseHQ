@@ -430,7 +430,7 @@ export const deliveryProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE deploy_runs SET status='queued', waiting_for=NULL, gate=$2::jsonb, evidence=$3::jsonb, released_by=$4::jsonb, updated_at=$5
-        WHERE id=$1 AND status IN ('requested','waiting_release')`,
+        WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci')`,
       [p.runId, j(p.gate), j(p.evidence), j(p.releasedBy), e.createdAt],
     );
   },
@@ -438,8 +438,16 @@ export const deliveryProjectors: Record<string, Projector> = {
     const p = ev<'DeployRunQueued'>(e).payload;
     await exec(
       tx,
-      `UPDATE deploy_runs SET status='waiting_release', waiting_for=$2, updated_at=$3 WHERE id=$1 AND status IN ('requested','waiting_release')`,
+      `UPDATE deploy_runs SET status='waiting_release', waiting_for=$2, updated_at=$3 WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci')`,
       [p.runId, p.waitingFor, e.createdAt],
+    );
+  },
+  DeployRunCiWaiting: async (tx, e) => {
+    const p = ev<'DeployRunCiWaiting'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE deploy_runs SET status='waiting_ci', ci=$2::jsonb, ci_state=$3, updated_at=$4 WHERE id=$1 AND status IN ('requested','waiting_ci')`,
+      [p.runId, j({ state: p.state, repos: p.repos }), p.state, e.createdAt],
     );
   },
   DeployRunStarted: async (tx, e) => {
@@ -457,7 +465,7 @@ export const deliveryProjectors: Record<string, Projector> = {
       `UPDATE deploy_runs SET status=$2, health=$3::jsonb, smoke=$4::jsonb, url=$5, deployed_commit=$6, summary=$7, log_tail=$8,
               refusal = CASE WHEN $2 = 'refused' THEN COALESCE(refusal, $7) ELSE refusal END, finished_at=$9, updated_at=$9,
               result=$10::jsonb
-        WHERE id=$1 AND status IN ('queued','running','requested','waiting_release')`,
+        WHERE id=$1 AND status IN ('queued','running','requested','waiting_release','waiting_ci')`,
       [
         p.runId,
         p.outcome,
@@ -509,7 +517,7 @@ export const deliveryProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE deploy_runs SET status='refused', refusal=$2, refusal_detail=$3, missing=$4::jsonb, finished_at=$5, updated_at=$5
-        WHERE id=$1 AND status IN ('requested','waiting_release','queued')`,
+        WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci','queued')`,
       [p.runId, p.reason, p.detail, j(p.missing), e.createdAt],
     );
   },
@@ -517,8 +525,201 @@ export const deliveryProjectors: Record<string, Projector> = {
     const p = ev<'DeployRunCancelled'>(e).payload;
     await exec(
       tx,
-      `UPDATE deploy_runs SET status='cancelled', finished_at=$2, updated_at=$2 WHERE id=$1 AND status IN ('requested','waiting_release','queued')`,
+      `UPDATE deploy_runs SET status='cancelled', finished_at=$2, updated_at=$2 WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci','queued')`,
       [p.runId, e.createdAt],
     );
   },
+  // ---------------------------------------------------------------------------------------------- CI checks
+  CiDefinitionObserved: async (tx, e) => {
+    const p = ev<'CiDefinitionObserved'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_definitions (id, org_id, project_id, path, repo_name, present, observed_sha256, observed_commit, observed_at,
+              parsed, parse_error, lint, status, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12::jsonb,'none',$9)
+       ON CONFLICT (project_id, path) DO UPDATE SET repo_name=EXCLUDED.repo_name, present=EXCLUDED.present,
+              observed_sha256=EXCLUDED.observed_sha256, observed_commit=EXCLUDED.observed_commit,
+              observed_at=EXCLUDED.observed_at, parsed=EXCLUDED.parsed, parse_error=EXCLUDED.parse_error,
+              lint=EXCLUDED.lint, updated_at=EXCLUDED.updated_at`,
+      [
+        p.definitionId,
+        p.orgId,
+        p.projectId,
+        p.path,
+        p.repo,
+        p.present,
+        p.sha256,
+        p.vaultCommit,
+        e.createdAt,
+        j(p.definition),
+        p.parseError ?? null,
+        j(p.lint),
+      ],
+    );
+    await setCiStatus(tx, p.projectId, p.path);
+  },
+  CiRunRequested: async (tx, e) => {
+    const p = ev<'CiRunRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_runs (id, org_id, project_id, repo_id, repo_name, path, commit, definition_sha256, vault_commit,
+              trigger, status, workstation_id, command_id, requested_by, requested_at, deadline_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.runId,
+        p.orgId,
+        p.projectId,
+        p.repoId,
+        p.repoName,
+        p.path,
+        p.commit,
+        p.sha256,
+        p.vaultCommit,
+        p.trigger,
+        p.workstationId,
+        p.commandId,
+        p.by,
+        e.createdAt,
+        p.deadlineAt,
+      ],
+    );
+  },
+  CiRunFinished: async (tx, e) => {
+    const p = ev<'CiRunFinished'>(e).payload;
+    // the first answer wins: a late or second answer for a finished run is ignored
+    await exec(
+      tx,
+      `UPDATE ci_runs SET status=$2, error=$3, jobs=$4::jsonb, finished_at=$5, duration_ms=$6
+        WHERE id=$1 AND status='running'`,
+      [p.runId, p.outcome, p.error, j(p.jobs), e.createdAt, p.durationMs],
+    );
+  },
+  CiManualCheckRequested: async (tx, e) => {
+    const p = ev<'CiManualCheckRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_manual_checks (check_id, project_id, env, commit, targets, requested_by, requested_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT DO NOTHING`,
+      [p.checkId, p.projectId, p.env, p.commit, j(p.targets), p.by, e.createdAt],
+    );
+  },
+  CiManualCheckSettled: async (tx, e) => {
+    const p = ev<'CiManualCheckSettled'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_manual_checks SET settled_at=$2, verdict=$3 WHERE check_id=$1 AND settled_at IS NULL`,
+      [p.checkId, e.createdAt, p.verdict],
+    );
+  },
+  CiStreakOpened: async (tx, e) => {
+    const p = ev<'CiStreakOpened'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_streaks (streak_id, project_id, env, desk_item_id, opened_at) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT DO NOTHING`,
+      [p.streakId, p.projectId, p.env, p.deskItemId, e.createdAt],
+    );
+    for (const c of p.carriedFixCards)
+      await exec(
+        tx,
+        `INSERT INTO ci_fix_cards (streak_id, project_id, env, card_id, repo_id, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,NULL,$6) ON CONFLICT DO NOTHING`,
+        [p.streakId, p.projectId, p.env, c.cardId, c.repoId, e.createdAt],
+      );
+  },
+  CiStreakDeskItemChanged: async (tx, e) => {
+    const p = ev<'CiStreakDeskItemChanged'>(e).payload;
+    await exec(tx, `UPDATE ci_streaks SET desk_item_id=$2 WHERE streak_id=$1`, [p.streakId, p.deskItemId]);
+  },
+  CiStreakClosed: async (tx, e) => {
+    const p = ev<'CiStreakClosed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_streaks SET closed_at=$2, close_reason=$3 WHERE streak_id=$1 AND closed_at IS NULL`,
+      [p.streakId, e.createdAt, p.reason],
+    );
+  },
+  CiFixCardsCreated: async (tx, e) => {
+    const p = ev<'CiFixCardsCreated'>(e).payload;
+    for (const c of p.cards)
+      await exec(
+        tx,
+        `INSERT INTO ci_fix_cards (streak_id, project_id, env, card_id, repo_id, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [p.streakId, p.projectId, p.env, c.cardId, c.repoId, p.by, e.createdAt],
+      );
+  },
+  CiDefinitionApproved: async (tx, e) => {
+    const p = ev<'CiDefinitionApproved'>(e).payload;
+    if (p.sha256 === null)
+      await exec(
+        tx,
+        `UPDATE ci_definitions SET approved_sha256=NULL, approved_commit=NULL, approved_parsed=NULL, approved_at=$3,
+                approved_by=$4, updated_at=$3 WHERE project_id=$1 AND path=$2`,
+        [p.projectId, p.path, e.createdAt, p.by],
+      );
+    else
+      await exec(
+        tx,
+        `UPDATE ci_definitions SET approved_sha256=$3, approved_commit=$4, approved_at=$5, approved_by=$6,
+                approved_parsed = CASE WHEN observed_sha256 = $3 THEN parsed ELSE approved_parsed END, updated_at=$5
+          WHERE project_id=$1 AND path=$2`,
+        [p.projectId, p.path, p.sha256, p.vaultCommit, e.createdAt, p.by],
+      );
+    await setCiStatus(tx, p.projectId, p.path);
+  },
+  CiDefinitionSaveRequested: async (tx, e) => {
+    const p = ev<'CiDefinitionSaveRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_definitions (id, org_id, project_id, path, repo_name, status, pending_command, pending_since, updated_at)
+       VALUES ($1,$2,$3,$4,$5,'none',$1,$6,$6)
+       ON CONFLICT (project_id, path) DO UPDATE SET pending_command=$1, pending_since=$6, last_write_error=NULL,
+              repo_name=EXCLUDED.repo_name, updated_at=$6`,
+      [p.commandId, p.orgId, p.projectId, p.path, p.repo, e.createdAt],
+    );
+  },
+  CiDefinitionSaveResult: async (tx, e) => {
+    const p = ev<'CiDefinitionSaveResult'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ci_definitions SET pending_command=NULL, pending_since=NULL, last_write_error=$4, updated_at=$5
+        WHERE project_id=$1 AND path=$2 AND (pending_command=$3 OR pending_command IS NULL)`,
+      [p.projectId, p.path, p.commandId, p.ok ? null : p.error, e.createdAt],
+    );
+  },
+  CiSecretGranted: async (tx, e) => {
+    const p = ev<'CiSecretGranted'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_secret_grants (project_id, path, job, secret, granted_by, granted_at) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT DO NOTHING`,
+      [p.projectId, p.path, p.job, p.secret, p.by, e.createdAt],
+    );
+  },
+  CiSecretGrantRevoked: async (tx, e) => {
+    const p = ev<'CiSecretGrantRevoked'>(e).payload;
+    await exec(tx, 'DELETE FROM ci_secret_grants WHERE project_id=$1 AND path=$2 AND job=$3 AND secret=$4', [
+      p.projectId,
+      p.path,
+      p.job,
+      p.secret,
+    ]);
+  },
 };
+
+/** The status is a function of (present, observed, approved): see the CI checks design. */
+async function setCiStatus(tx: Parameters<Projector>[0], projectId: string, path: string): Promise<void> {
+  await exec(
+    tx,
+    `UPDATE ci_definitions SET status = CASE
+        WHEN NOT present AND approved_sha256 IS NULL THEN 'none'
+        WHEN NOT present THEN 'removed'
+        WHEN approved_sha256 IS NULL THEN 'awaiting_approval'
+        WHEN approved_sha256 = observed_sha256 THEN 'approved'
+        ELSE 'changed' END
+      WHERE project_id=$1 AND path=$2`,
+    [projectId, path],
+  );
+}

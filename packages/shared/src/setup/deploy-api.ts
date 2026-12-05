@@ -9,6 +9,7 @@ import {
   ProbeScopeSchema,
 } from '../delivery/probe.ts';
 import { DeliverySetupSchema } from '../delivery/setup.ts';
+import { DeployTargetSigningSchema } from '../security/index.ts';
 import { ProposalDtoSchema, ScanStateDtoSchema } from './api.ts';
 
 /**
@@ -56,6 +57,8 @@ export const SetupTargetDtoSchema = z.object({
   keys: z.array(DeployKeyDtoSchema).optional(),
   /** `active`, `standby` (the old server after a move) or `retired`. Absent from an older server. */
   role: z.enum(['active', 'standby', 'retired']).optional(),
+  /** The runner signing of this target (public data only). Absent from an older server. */
+  signing: DeployTargetSigningSchema.nullable().optional(),
 });
 export type SetupTargetDto = z.infer<typeof SetupTargetDtoSchema>;
 

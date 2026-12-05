@@ -54,10 +54,16 @@ const manifest = {
   version,
   file,
   sha256,
+  // packaging time (epoch ms): a later stamp of the same version is a rebuild the runners install; covered by the signature
+  buildStamp: Date.now(),
   minRunner: floor,
   floor,
   allowDowngrade: false,
   nodeRuntime,
   ...(dockerRootless ? { dockerRootless } : {}),
+  // the runner source the package was built from; nothing outside git
+  ...(/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(process.env.AOM_RUNNER_SOURCE_COMMIT ?? '')
+    ? { source: { commit: process.env.AOM_RUNNER_SOURCE_COMMIT } }
+    : {}),
 };
 process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);

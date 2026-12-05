@@ -25,6 +25,11 @@ describe('describeGate: the rules in sentences', () => {
       'Releases are frozen: nothing goes out until the freeze is lifted',
     ]);
   });
+  it('says the CI rule covers every repository in the version', () => {
+    expect(describeGate({ requires: [{ checksPassed: 'ci', sameCommit: true }] })).toEqual([
+      'CI checks passed for every repository in this version',
+    ]);
+  });
   it('no rules, a named rule set, and odd windows', () => {
     expect(describeGate('none')).toEqual([]);
     expect(describeGate({ requires: [] })).toEqual([]);

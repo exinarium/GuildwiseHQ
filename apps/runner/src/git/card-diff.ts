@@ -1,33 +1,25 @@
 import { CHANGED_PATHS_MAX, capDiff, type DiffUpload } from '@aom/shared';
 import {
-  baseRef,
   cardPlaceholders,
   type DiffWhere,
   diffRunIn,
   ingestForDiff,
-  originHeadSha,
   ownChangedPaths,
   scoped,
 } from './diffstat.ts';
-import { gitOk, hasRemote, revParse } from './git.ts';
-import { baseMissingOnOrigin, trustedLocalBase } from './local-only.ts';
-import {
-  cloneRootOf,
-  fetchOrigin,
-  hasCommitIn,
-  originTipStrictIn,
-  revParseIn,
-  withMergeRepo,
-} from './merge-repo.ts';
+import { gitOk } from './git.ts';
+import { cloneRootOf, hasCommitIn, revParseIn, withMergeRepo } from './merge-repo.ts';
+import { DiffBaseError, type ReviewRefs, resolveReviewRefsIn } from './review-refs.ts';
 
-/** gate-fixes-2 S9 (R3-S3): the review diff base could not be read from origin; the handoff is refused (fail closed). */
-export class DiffBaseError extends Error {}
+export { DiffBaseError } from './review-refs.ts';
 
 export interface CardDiff {
   headSha: string;
   /** Paths of the card diff (`<base>...HEAD`), for the server's high-risk flag and the area E2E mapping. */
   changedPaths: string[];
   diff: DiffUpload;
+  /** The refs the diff was measured against (the stats use the same ones); not sent to the server. */
+  refs?: ReviewRefs;
 }
 
 /**
@@ -35,59 +27,39 @@ export interface CardDiff {
  * the paths the card changes and the unified diff `<base>...HEAD`, capped at 2 MB with a note (`capDiff`). Taken after the
  * shift's autocommit, so what is measured is what the reviewers read.
  *
- * D1: the diff is read in the runner's private repository. Origin's base comes from origin, the card's commit from the
- * shared clone through upload-pack (every object hashed on arrival), so the reviewers see the content that would be
- * merged and a forged object in the shared store cannot hide a change. A git failure is an error, never an empty diff.
+ * D1: the diff is read in the runner's private repository. Origin's base and default branch come from origin
+ * (`ReviewRefs`), the card's commit from the shared clone through upload-pack (every object hashed on arrival), so the
+ * reviewers see the content that would be merged and a forged object or ref in the shared clone cannot hide a change. A
+ * git failure is an error, never an empty diff.
  */
 export async function computeCardDiff(
   worktree: string,
   baseBranch: string,
   /** The host's credentials for origin (the project's app when it posts as one); absent: git's own. */
   auth?: { args: string[]; env: Record<string, string> },
+  /** The refs resolved once for this handoff (shared with the stats; no network call then). Absent: resolved here. */
+  given?: ReviewRefs,
 ): Promise<CardDiff> {
-  const label = await baseRef(worktree, baseBranch);
   const clone = await cloneRootOf(worktree);
   if (!clone) throw new DiffBaseError(`${worktree} is not in a git clone`);
   return withMergeRepo(clone, async (mr) => {
-    // gate-fixes-2 S9: with a remote the base is origin's tip read with ls-remote (a sha), so a `refs/remotes/origin/<base>`
-    // an agent session forged cannot change what the reviewers read; it fails closed (R3-S3)
-    let base: string;
-    let fromShared: string | null = null;
-    if (await hasRemote(worktree)) {
-      let sha: string | null;
-      try {
-        sha = await originTipStrictIn(mr, baseBranch, auth);
-      } catch (err) {
-        throw new DiffBaseError(`origin could not be asked for ${baseBranch}: ${String(err).slice(0, 300)}`);
-      }
-      if (sha) {
-        // always fetched: what is in the private repository came from origin, hashed on arrival
-        await fetchOrigin(mr, [baseBranch], auth);
-        if (!(await hasCommitIn(mr, sha)))
-          throw new DiffBaseError(`origin's ${baseBranch} (${sha.slice(0, 10)}) could not be fetched`);
-        base = sha;
-      } else {
-        // gate-fixes-4 Rework 1: origin has no such branch; the local one only when its tip is trusted (fail closed)
-        const local = await trustedLocalBase(worktree, baseBranch);
-        if (!local) throw new DiffBaseError(baseMissingOnOrigin(baseBranch));
-        base = fromShared = local;
-      }
-    } else {
-      const local = await revParse(worktree, label);
-      if (!local) throw new DiffBaseError(`the diff base ${label} was not found`);
-      base = fromShared = local;
-    }
+    // gate-fixes-2 S9 / GWP-67: the base and main are origin's tips read with ls-remote (shas), so a ref an agent session
+    // forged in the shared clone cannot change what the reviewers read; it fails closed (R3-S3)
+    const refs = given ?? (await resolveReviewRefsIn(mr, worktree, baseBranch, auth));
+    const base = refs.baseSha;
+    const label = refs.label;
     const headSha = await gitOk(worktree, ['rev-parse', 'HEAD']);
-    const mainSha = await originHeadSha(worktree);
     const bad = await ingestForDiff(mr, [
       { sha: headSha, what: `the card's commit ${headSha.slice(0, 10)}` },
-      { sha: mainSha, what: 'the main branch' },
-      { sha: fromShared, what: `the diff base ${label}` },
+      { sha: refs.baseFrom === 'recorded' ? base : null, what: `the diff base ${label}` },
     ]);
     if (bad)
       throw new DiffBaseError(
         `the card's commit ${headSha.slice(0, 10)} could not be read into the runner's private repository: ${bad}`,
       );
+    if (!(await hasCommitIn(mr, base)))
+      throw new DiffBaseError(`the diff base ${label} is not in the runner's private repository`);
+    const mainSha = refs.main && (await hasCommitIn(mr, refs.main.sha)) ? refs.main.sha : undefined;
     const run = diffRunIn(mr, headSha);
     const where: DiffWhere = { head: headSha, run };
     // A branch that merged `main` (or the working branch) in: only what the card itself changed, not what the merge brought.
@@ -124,6 +96,7 @@ export async function computeCardDiff(
         base: label,
         ...(baseSha ? { baseSha } : {}),
       },
+      refs,
     };
   });
 }

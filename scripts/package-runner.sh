@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the workstation runner as a self-contained tarball plus its UNSIGNED release manifest (core DESIGN R18-U, R30):
 #   <out>/aom-runner-<version>.tgz
-#   <out>/manifest.json   {version, file, sha256, minRunner, floor, allowDowngrade: false, nodeRuntime, dockerRootless}
+#   <out>/manifest.json   {version, file, sha256, buildStamp, minRunner, floor, allowDowngrade: false, nodeRuntime, dockerRootless}
 # Contents of the tgz: aom-runner/{aom-runner, aom-runner.cmd, guildwise-runner.cmd, dist/ (with dist/grammars), node_modules/,
 # package.json, README.md, THIRD_PARTY_NOTICES}
 #
@@ -24,6 +24,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
+# the commit of the source being packaged (recorded in the manifest as source.commit); empty outside git
+SOURCE_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
 VERSION="$(sed -n "s/.*RUNNER_VERSION = '\(.*\)'.*/\1/p" apps/runner/src/version.ts)"
 FLOOR="$(sed -n "s/.*MIN_TRUSTED_RUNNER = '\(.*\)'.*/\1/p" apps/runner/src/update/floor.ts)"
 [ -n "$VERSION" ] && [ -n "$FLOOR" ] || { echo "package-runner: cannot read RUNNER_VERSION or MIN_TRUSTED_RUNNER" >&2; exit 1; }
@@ -136,7 +138,12 @@ if [ "$1" = start ]; then
     if [ -n "$to" ] && [ -n "$from" ] && [ -n "$deadline" ] && [ "$(basename "$(dirname "$HERE")")" = "$to" ] \
        && [ "$now" -gt "$deadline" ] && [ -f "$ROOT/$from/aom-runner/dist/aom-runner.mjs" ] && ver_ge "$from" "$FLOOR"; then
       ln -sfn "$ROOT/$from/aom-runner" "$ROOT/current"
+      # a same-version rebuild is told apart by its build: keep the failed build's sha256 and stamp
+      tosha="$(sed -n 's/^toSha=//p' "$PENDING" | head -n1)"
+      tostamp="$(sed -n 's/^toStamp=//p' "$PENDING" | head -n1)"
       printf 'version=%s\nat=%s\nreason=%s\n' "$to" "$now" "did not start or connect in time" >"$ROOT/update-failed"
+      [ -z "$tosha" ] || printf 'sha=%s\n' "$tosha" >>"$ROOT/update-failed"
+      [ -z "$tostamp" ] || printf 'stamp=%s\n' "$tostamp" >>"$ROOT/update-failed"
       rm -f "$PENDING"
       exec "$ROOT/$from/aom-runner/aom-runner" "$@"
     fi
@@ -167,6 +174,6 @@ rm -f "$OUT/manifest.json.minisig" "$OUT/manifest-$VERSION.json.minisig"
 # The pinned rootless Docker binaries (deps-without-sudo §3), next to nodeRuntime in the signed manifest.
 DOCKER_ROOTLESS="${AOM_RUNNER_DOCKER_ROOTLESS:-$ROOT/scripts/docker-rootless.json}"
 [ -f "$DOCKER_ROOTLESS" ] || DOCKER_ROOTLESS=""
-node "$ROOT/scripts/runner-manifest.mjs" "$OUT/aom-runner-$VERSION.tgz" "$VERSION" "$FLOOR" "$NODE_RUNTIME" ${DOCKER_ROOTLESS:+"$DOCKER_ROOTLESS"} >"$OUT/manifest.json"
+AOM_RUNNER_SOURCE_COMMIT="$SOURCE_COMMIT" node "$ROOT/scripts/runner-manifest.mjs" "$OUT/aom-runner-$VERSION.tgz" "$VERSION" "$FLOOR" "$NODE_RUNTIME" ${DOCKER_ROOTLESS:+"$DOCKER_ROOTLESS"} >"$OUT/manifest.json"
 cp "$OUT/manifest.json" "$OUT/manifest-$VERSION.json"
 echo "wrote $OUT/aom-runner-$VERSION.tgz and $OUT/manifest.json (unsigned: sign it with scripts/sign-runner-release.sh on the key holder's machine)"

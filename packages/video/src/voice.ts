@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { assetPath } from './assets.ts';
-import { runProcess } from './process.ts';
+import { ProcessError, runProcess, tail } from './process.ts';
 
 /**
  * Offline text to speech for the help videos: Kokoro-82M (kokoro-onnx, CPU) with the `af_heart` voice, no account and
@@ -130,19 +130,112 @@ function checkVoice(): void {
     );
 }
 
-const kokoroArgs = (part: string): string[] => [
-  KOKORO_SAY,
-  '--out',
-  part,
-  '--voice',
-  VOICE,
-  '--speed',
-  SPEED,
-  '--model',
-  KOKORO_MODEL,
-  '--voices',
-  KOKORO_VOICES,
-];
+/** How long `stop()` waits for Kokoro to leave after its stdin closed, before it is killed. */
+const KOKORO_STOP_GRACE_MS = 3000;
+
+/**
+ * One Kokoro process (`kokoro-say.py --serve`) that loads the model once and speaks many passages: one JSON request per
+ * line on stdin, one JSON reply per line on stdout. A passage it cannot speak fails with the same `ProcessError` as a
+ * one-shot run did (`python exited 1`); a process that dies fails the pending passage and every later one.
+ */
+class KokoroSession {
+  private readonly child: ChildProcess;
+  private readonly err = tail(64 * 1024);
+  private buf = '';
+  private next = 0;
+  private pending?: { id: number; resolve: () => void; reject: (e: Error) => void };
+  /** Set once the child failed to start or closed. */
+  private dead?: Error;
+  private readonly closed: Promise<void>;
+  private isClosed = false;
+
+  constructor() {
+    this.child = spawn(
+      KOKORO_PYTHON,
+      [
+        KOKORO_SAY,
+        '--serve',
+        '--voice',
+        VOICE,
+        '--speed',
+        SPEED,
+        '--model',
+        KOKORO_MODEL,
+        '--voices',
+        KOKORO_VOICES,
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    this.child.stderr?.on('data', (c: Buffer) => {
+      this.err.push(c);
+      process.stderr.write(c);
+    });
+    this.child.stdout?.setEncoding('utf8');
+    this.child.stdout?.on('data', (s: string) => this.onData(s));
+    // EPIPE when the child is gone: 'close' reports the failure
+    this.child.stdin?.on('error', () => {});
+    this.child.on('error', (e) => this.fail(e));
+    this.closed = new Promise((resolve) => {
+      this.child.on('close', (code, signal) => {
+        this.isClosed = true;
+        this.fail(new ProcessError(KOKORO_PYTHON, code, signal, this.err.text()));
+        resolve();
+      });
+    });
+  }
+
+  /** Speaks `text` into `out`. */
+  speak(out: string, text: string): Promise<void> {
+    if (this.dead) return Promise.reject(this.dead);
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      this.pending = { id, resolve, reject };
+      this.child.stdin?.write(`${JSON.stringify({ id, out, text })}\n`);
+    });
+  }
+
+  private onData(s: string): void {
+    this.buf += s;
+    let nl = this.buf.indexOf('\n');
+    while (nl >= 0) {
+      const line = this.buf.slice(0, nl).trim();
+      this.buf = this.buf.slice(nl + 1);
+      nl = this.buf.indexOf('\n');
+      if (!line) continue;
+      let r: { id?: unknown; ok?: unknown; error?: unknown };
+      try {
+        r = JSON.parse(line);
+      } catch {
+        continue; // not a reply
+      }
+      const p = this.pending;
+      if (!p || r.id !== p.id) continue;
+      this.pending = undefined;
+      if (r.ok === true) p.resolve();
+      else p.reject(new ProcessError(KOKORO_PYTHON, 1, null, typeof r.error === 'string' ? r.error : ''));
+    }
+  }
+
+  private fail(e: Error): void {
+    this.dead ??= e;
+    const p = this.pending;
+    this.pending = undefined;
+    p?.reject(e);
+  }
+
+  /** Closes stdin (Kokoro exits at its end), kills it after a grace period; resolves once it has gone. Never rejects. */
+  async stop(): Promise<void> {
+    if (this.isClosed) return;
+    // a child that never started (ENOENT) emits 'close' too, after 'error'
+    this.child.stdin?.end();
+    const t = setTimeout(() => this.child.kill('SIGKILL'), KOKORO_STOP_GRACE_MS);
+    try {
+      await this.closed;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+}
 
 /**
  * `speak` without blocking the event loop (the worker keeps sending its heartbeat while the voice runs). Same cache, same
@@ -156,27 +249,34 @@ export async function speakAsync(
   const dir = join(VIDEO_HOME, 'audio');
   mkdirSync(dir, { recursive: true });
   const spoken: Spoken[] = [];
-  for (const [i, c] of cues.entries()) {
-    onCue?.(i, cues.length);
-    const speech = c.speech ?? c.text;
-    const key = cacheKey(speech);
-    const file = join(dir, `${key}.wav`);
-    if (!existsSync(file)) {
-      const part = join(dir, `${key}.${process.pid}.part.wav`);
-      if (ENGINE === 'piper') {
-        const txt = join(dir, `${key}.${process.pid}.txt`);
-        writeFileSync(txt, speech);
-        await runProcess(
-          PIPER,
-          ['-m', PIPER_MODEL, '-i', txt, '-f', part, '--length-scale', SPEED, '--sentence-silence', '0.3'],
-          { stderr: 'ignore' },
-        );
-      } else {
-        await runProcess(KOKORO_PYTHON, kokoroArgs(part), { input: speech, stderr: 'inherit' });
+  // one Kokoro process for every uncached cue of this call, started only when the first one needs it
+  let kokoro: KokoroSession | undefined;
+  try {
+    for (const [i, c] of cues.entries()) {
+      onCue?.(i, cues.length);
+      const speech = c.speech ?? c.text;
+      const key = cacheKey(speech);
+      const file = join(dir, `${key}.wav`);
+      if (!existsSync(file)) {
+        const part = join(dir, `${key}.${process.pid}.part.wav`);
+        if (ENGINE === 'piper') {
+          const txt = join(dir, `${key}.${process.pid}.txt`);
+          writeFileSync(txt, speech);
+          await runProcess(
+            PIPER,
+            ['-m', PIPER_MODEL, '-i', txt, '-f', part, '--length-scale', SPEED, '--sentence-silence', '0.3'],
+            { stderr: 'ignore' },
+          );
+        } else {
+          kokoro ??= new KokoroSession();
+          await kokoro.speak(part, speech);
+        }
+        renameSync(part, file);
       }
-      renameSync(part, file);
+      spoken.push({ id: c.id, file, duration: wavSeconds(file) });
     }
-    spoken.push({ id: c.id, file, duration: wavSeconds(file) });
+  } finally {
+    await kokoro?.stop();
   }
   return spoken;
 }

@@ -3,7 +3,7 @@ import type { PushPayload } from '@aom/shared';
 import webpush from 'web-push';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
-import { DESK_VISIBLE, snoozedForUserSql } from '../queries/desk.ts';
+import { DESK_VISIBLE, deskOpenCountedSql } from '../queries/desk.ts';
 
 /** A subscription answered with an error this many times in a row is dropped (the push service never said "gone"). */
 export const MAX_CONSECUTIVE_FAILURES = 15;
@@ -70,11 +70,14 @@ export async function subscriptionsOf(ctx: Ctx, userId: string): Promise<SubRow[
   );
 }
 
-/** Open desk items the person sees: the number on the app icon. */
+/**
+ * Open desk items the person sees: the number on the app icon. The same filter as the Desk's open count (routed to the
+ * manager, not snoozed, no legacy CEO decision), across every organization of the person.
+ */
 export async function badgeCountFor(ctx: Ctx, userId: string): Promise<number> {
   const r = await one<{ n: string }>(
     ctx.pool,
-    `SELECT count(*) AS n FROM desk_items d WHERE d.status='open' AND ${DESK_VISIBLE} AND NOT ${snoozedForUserSql('$2')}`,
+    `SELECT count(*) AS n FROM desk_items d WHERE ${DESK_VISIBLE} AND ${deskOpenCountedSql('$2')}`,
     [userId, ctx.clock.now()],
   );
   return Number(r?.n ?? 0);

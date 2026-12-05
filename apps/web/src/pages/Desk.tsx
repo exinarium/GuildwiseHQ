@@ -4,6 +4,7 @@ import {
   isPhaseDeskSubkind,
   localCommandOk,
   NEEDS_SPLIT_DESK_SUBKIND,
+  RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
@@ -37,6 +38,8 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
+import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
+import { CI_BLOCKED_SUBKIND, CiBlockedBlock } from '../components/desk/CiBlockedBlock.tsx';
 import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
@@ -591,7 +594,19 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       )}
       <h2 className="mt-3 text-lg font-semibold whitespace-pre-wrap text-fg">{item.title}</h2>
       {item.body && item.kind !== 'rating' && !localStepBlock(item) && (
-        <p className="mt-1.5 text-base whitespace-pre-wrap text-muted">{item.body}</p>
+        <p className="mt-1.5 text-base whitespace-pre-wrap text-muted">
+          {/* a CI block shows its repositories below: only the first paragraph of the text here */}
+          {item.subkind === CI_BLOCKED_SUBKIND &&
+          Array.isArray((item.data as Record<string, unknown> | undefined)?.repos)
+            ? item.body.split('\n\n')[0]
+            : item.body}
+        </p>
+      )}
+      {item.subkind === CI_BLOCKED_SUBKIND && item.data && (
+        <CiBlockedBlock data={item.data as Record<string, unknown>} />
+      )}
+      {item.subkind === CI_BLOCKED_SUBKIND && item.data && item.status === 'open' && item.canAnswer && (
+        <CiBlockedActions data={item.data as Record<string, unknown>} />
       )}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
@@ -619,6 +634,21 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
             data-testid="open-playbook-session"
           >
             Open the session and answer
+          </Link>
+        </p>
+      )}
+      {item.subkind === RELEASE_SIGNATURE_SUBKIND && item.data?.projectKey && (
+        <p className="mt-2 text-sm text-muted">
+          <Link
+            to={
+              item.data.env
+                ? `/p/${item.data.projectKey}/environments?${new URLSearchParams({ release: item.data.env, ...(item.data.commit ? { commit: item.data.commit } : {}) })}`
+                : `/p/${item.data.projectKey}/environments#places`
+            }
+            className="text-brand-text underline"
+            data-testid="open-release-sheet"
+          >
+            Open the release sheet
           </Link>
         </p>
       )}

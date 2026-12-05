@@ -11,6 +11,7 @@ import {
 import { Monitor, Plus, Server, Sparkles, TestTube2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useCiChecks } from '../../api/queries/ci-checks.ts';
 import {
   usePreviewSetup,
   usePublishSetup,
@@ -138,6 +139,16 @@ export function EnvironmentDialog({
       : emptyAnswers(initialRole ?? (taken.length === 0 ? 'test' : 'live'), undefined, taken),
   );
   const set = (patch: Partial<Answers>) => setAnswers((a) => ({ ...a, ...patch }));
+  // a new test site waits for CI by default once a repository has approved CI checks
+  const ciRepos = useCiChecks(projectId).data?.repos ?? [];
+  const anyCi = ciRepos.some((r) => r.status !== 'none' || r.covered);
+  const ciCovered = ciRepos.some((r) => r.covered);
+  const [ciDefaulted, setCiDefaulted] = useState(!!editing);
+  useEffect(() => {
+    if (ciDefaulted || !ciCovered) return;
+    setCiDefaulted(true);
+    setAnswers((a) => (a.role === 'test' ? { ...a, requireCi: true } : a));
+  }, [ciDefaulted, ciCovered]);
   const setNative = (patch: Partial<NativeAnswers>) =>
     setAnswers((a) => ({ ...a, native: { ...a.native, ...patch } }));
   const [placeId, setPlaceId] = useState<string>(editTarget?.id ?? initialPlaceId ?? '');
@@ -774,6 +785,25 @@ export function EnvironmentDialog({
                       Nothing changes until you decide.
                     </Choice>
                   </>
+                )}
+                {(anyCi || answers.requireCi) && (
+                  <label className="flex min-h-11 items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-1 size-4"
+                      checked={answers.requireCi}
+                      onChange={(e) => set({ requireCi: e.target.checked })}
+                      data-testid="when-ci"
+                    />
+                    <span>
+                      <strong>Wait for CI checks to pass before this updates</strong>
+                      <span className="block text-muted">
+                        {ciCovered
+                          ? 'Guildwise runs the CI checks of every repository in the version, on its exact commit, and updates once they pass.'
+                          : 'No repository has approved CI checks yet: this waits until one has.'}
+                      </span>
+                    </span>
+                  </label>
                 )}
                 <p className="text-xs text-subtle">{whenText(answers.trigger)}.</p>
               </fieldset>

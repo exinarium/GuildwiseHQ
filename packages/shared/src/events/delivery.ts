@@ -12,6 +12,27 @@ const CommitSource = z.enum(['explicit', 'release', 'promoted', 'working-branch'
  */
 export const DeliveryMode = z.enum(['instructions', 'recipe']);
 
+/** One repository of a run held by the CI gate, as the environment card and the Desk item show it. */
+export const CiHoldRepoSchema = z.object({
+  repoId: Id.nullable(),
+  repoName: z.string().max(200),
+  commit: z.string().max(64),
+  role: z.enum(['deploy', 'submodule']),
+  state: z.enum([
+    'running',
+    'passed',
+    'failed',
+    'error',
+    'not_run',
+    'not_checked',
+    'awaiting_approval',
+    'refused',
+  ]),
+  ciRunId: Id.nullable(),
+  reason: z.string().max(500).nullable(),
+});
+export type CiHoldRepo = z.infer<typeof CiHoldRepoSchema>;
+
 export const GateVerdictPayload = z.object({
   gate: z.unknown(),
   evidence: z.array(GateEvidenceSchema).max(50),
@@ -189,6 +210,21 @@ export const deliveryEvents = [
       waitingFor: z.enum(['owner', 'ceo']),
     }),
   ),
+  /**
+   * Every other requirement holds, but CI has not passed yet for every covered repository going into the run: the run
+   * waits (`pending`) or is blocked (`failing`) until it does. Appended again only when the snapshot changes.
+   */
+  defineEvent(
+    'DeployRunCiWaiting',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(40),
+      state: z.enum(['pending', 'failing']),
+      repos: z.array(CiHoldRepoSchema).max(50),
+    }),
+  ),
   defineEvent(
     'DeployRunStarted',
     z.object({
@@ -262,5 +298,184 @@ export const deliveryEvents = [
   defineEvent(
     'DeploySecretSet',
     z.object({ projectId: Id, orgId: Id.optional(), workstationId: Id, name: z.string().max(64), by: Id }),
+  ),
+  /** The workstation read `delivery/ci/<slug>.yml` of the project vault (a repository's CI checks): its sha256, the parsed definition and the lint. */
+  defineEvent(
+    'CiDefinitionObserved',
+    z.object({
+      definitionId: Id,
+      orgId: Id,
+      projectId: Id,
+      path: z.string().max(300),
+      repo: z.string().max(400),
+      present: z.boolean(),
+      sha256: z.string().length(64).nullable(),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      definition: z.unknown().nullable().default(null),
+      parseError: z.string().max(1000).optional(),
+      lint: z.array(z.unknown()).max(100).default([]),
+      workstationId: Id.optional(),
+    }),
+  ),
+  /** The Owner approved one exact sha256 of a CI checks file (null: approved its removal). */
+  defineEvent(
+    'CiDefinitionApproved',
+    z.object({
+      definitionId: Id,
+      orgId: Id,
+      projectId: Id,
+      path: z.string().max(300),
+      sha256: z.string().length(64).nullable(),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      by: Id,
+    }),
+  ),
+  defineEvent(
+    'CiDefinitionSaveRequested',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      repo: z.string().max(400),
+      sha256: z.string().length(64).nullable(),
+      commandId: Id,
+      by: Id,
+      importedFrom: z.object({ source: z.string().max(40), commit: z.string().max(64) }).optional(),
+    }),
+  ),
+  defineEvent(
+    'CiDefinitionSaveResult',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      commandId: Id,
+      ok: z.boolean(),
+      error: z.string().max(500).nullable().default(null),
+      vaultCommit: z.string().max(64).nullable().default(null),
+    }),
+  ),
+  /** The Owner let a CI job have one named secret. Names only, never a value. */
+  defineEvent(
+    'CiSecretGranted',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      job: z.string().max(60),
+      secret: z.string().max(64),
+      by: Id,
+    }),
+  ),
+  defineEvent(
+    'CiSecretGrantRevoked',
+    z.object({
+      projectId: Id,
+      orgId: Id,
+      path: z.string().max(300),
+      job: z.string().max(60),
+      secret: z.string().max(64),
+      by: Id,
+    }),
+  ),
+  /** A CI run of one repository's approved CI checks on one exact commit was sent to a workstation. */
+  defineEvent(
+    'CiRunRequested',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id.nullable(),
+      repoName: z.string().max(400),
+      path: z.string().max(300),
+      commit: z.string().max(64),
+      sha256: z.string().length(64),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      trigger: z.enum(['manual', 'auto']),
+      workstationId: Id,
+      commandId: Id,
+      by: Id.nullable().default(null),
+      deadlineAt: z.string(),
+    }),
+  ),
+  /** The answer of a CI run (or the server's own `error` when no answer came in time). Log tails are masked by the runner. */
+  defineEvent(
+    'CiRunFinished',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      outcome: z.enum(['passed', 'failed', 'error']),
+      error: z.string().max(500).nullable().default(null),
+      jobs: z.array(z.unknown()).max(20).default([]),
+      durationMs: z.number().int().nonnegative().nullable().default(null),
+      workstationId: Id.nullable().default(null),
+    }),
+  ),
+  /** Run CI now for an environment: the runs it asked for (fresh runs, or running ones it joined). */
+  defineEvent(
+    'CiManualCheckRequested',
+    z.object({
+      checkId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      commit: z.string().max(64),
+      targets: z
+        .array(z.object({ repoId: Id, commit: z.string().max(64), ciRunId: Id }))
+        .max(50)
+        .default([]),
+      by: Id,
+    }),
+  ),
+  /** Every run of a manual check finished (or none could start). */
+  defineEvent(
+    'CiManualCheckSettled',
+    z.object({
+      checkId: Id,
+      orgId: Id,
+      projectId: Id,
+      verdict: z.enum(['passed', 'failed', 'error']),
+    }),
+  ),
+  /** A failing streak of an environment began (the first failing CI hold since CI last passed). */
+  defineEvent(
+    'CiStreakOpened',
+    z.object({
+      streakId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      deskItemId: Id.nullable().default(null),
+      /** Live fix cards of a streak that ended because its held deploy was dropped, carried to this one. */
+      carriedFixCards: z
+        .array(z.object({ cardId: Id, repoId: Id.nullable() }))
+        .max(50)
+        .default([]),
+    }),
+  ),
+  /** The streak's Desk item was raised again (an acknowledged item while CI still fails). */
+  defineEvent(
+    'CiStreakDeskItemChanged',
+    z.object({ streakId: Id, orgId: Id, projectId: Id, deskItemId: Id }),
+  ),
+  defineEvent(
+    'CiStreakClosed',
+    z.object({ streakId: Id, orgId: Id, projectId: Id, reason: z.enum(['passed', 'hold_gone']) }),
+  ),
+  /** The fix card(s) of a failing streak. */
+  defineEvent(
+    'CiFixCardsCreated',
+    z.object({
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(64),
+      streakId: Id,
+      cards: z
+        .array(z.object({ cardId: Id, ref: z.string().max(40), repoId: Id.nullable() }))
+        .min(1)
+        .max(50),
+      by: Id,
+    }),
   ),
 ];

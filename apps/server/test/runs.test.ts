@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { branchName, DEFAULT_RUN_TTL_HOURS } from '@aom/shared';
+import { branchName, DEFAULT_RUN_TTL_HOURS, runDockerLine } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { expireRuns } from '../src/commands/runs.ts';
 import { PROJECTION_TABLES } from '../src/projections/index.ts';
@@ -257,6 +257,18 @@ describe('what the runner reports', () => {
     // a late report cannot revive it
     await status(env.id, 'healthy', { services });
     expect((await envRow(env.id)).state).toBe('stopped');
+  });
+
+  it('stores a docker switch-off reason it does not know as sent', async () => {
+    const { environment: env } = await start();
+    const docker = { allowed: false, off: ['project', 'rootless_only'] };
+    await status(env.id, 'starting', { docker });
+    expect((await envRow(env.id)).docker).toEqual(docker);
+    const got = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(got.docker.off).toEqual(['project', 'rootless_only']);
+    const line = runDockerLine(got.docker);
+    expect(line).toContain('rootless_only');
+    expect(line).toContain('Branch code may use Docker');
   });
 
   it('ignores reports for unknown environments and for environments of another workstation', async () => {

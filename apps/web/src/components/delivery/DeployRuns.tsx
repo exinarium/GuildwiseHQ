@@ -7,6 +7,7 @@ import { Badge, Panel, Select } from '../ui.tsx';
 const TONE: Record<DeployRunDto['status'], 'neutral' | 'green' | 'red' | 'amber' | 'blue'> = {
   requested: 'neutral',
   waiting_release: 'amber',
+  waiting_ci: 'amber',
   queued: 'blue',
   running: 'blue',
   succeeded: 'green',
@@ -17,6 +18,7 @@ const TONE: Record<DeployRunDto['status'], 'neutral' | 'green' | 'red' | 'amber'
 const LABEL: Record<DeployRunDto['status'], string> = {
   requested: 'requested',
   waiting_release: 'waiting for a release',
+  waiting_ci: 'waiting for CI checks',
   queued: 'about to start',
   running: 'running',
   succeeded: 'released',

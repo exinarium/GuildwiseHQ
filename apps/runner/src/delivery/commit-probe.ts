@@ -1,6 +1,7 @@
 import type { ServerToRunnerOf } from '@aom/shared';
 import { maskText } from '@aom/shared';
 import { git } from '../git/git.ts';
+import { readSubmodules } from '../git/submodule-pin.ts';
 
 /**
  * `repo.commit.probe`: read one commit of a deploy repository from the clone on this workstation, for the server, which
@@ -20,6 +21,7 @@ export interface CommitProbeResult {
   subject?: string;
   author?: string;
   committedAt?: string;
+  submodules?: Array<{ path: string; remoteUrlNormalized: string; commit: string }>;
   error?: 'no_clone' | 'no_branch' | 'fetch_failed' | 'not_found' | 'ambiguous' | 'timeout';
   message?: string;
 }
@@ -89,9 +91,15 @@ export async function probeCommit(
   if (log.exitCode !== 0) return fail('not_found', `commit ${rev} could not be read`);
   const [sha, shortSha, subject, author, committedAt] = log.stdout.trim().split('\0');
   if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return fail('not_found', `commit ${rev} could not be read`);
+  const submodules = msg.submodules ? await readPins(repo.localPath, sha) : undefined;
+  // a tree that cannot be read is a failed probe, never "no submodules": an empty answer is cached and would leave the
+  // pinned repositories unchecked
+  if (submodules === null)
+    return fail('not_found', `the submodules pinned by commit ${sha} could not be read`);
   return {
     requestId: msg.requestId,
     ok: true,
+    ...(submodules ? { submodules } : {}),
     sha,
     shortSha: (shortSha ?? sha.slice(0, 7)).slice(0, 64),
     subject: maskText(subject ?? '').slice(0, 300),
@@ -100,4 +108,34 @@ export async function probeCommit(
       ? { committedAt: new Date(committedAt).toISOString() }
       : {}),
   };
+}
+
+/**
+ * The submodule commits `rev` pins: its gitlinks (mode 160000) joined on path with its own `.gitmodules`. Read from the
+ * commit only (no checkout), and the submodules themselves are never fetched. A gitlink without a `.gitmodules` entry is
+ * left out (its repository cannot be named). Null when the tree of `rev` cannot be read.
+ */
+export async function readPins(
+  localPath: string,
+  rev: string,
+): Promise<Array<{ path: string; remoteUrlNormalized: string; commit: string }> | null> {
+  const tree = await git(localPath, ['ls-tree', '-r', '-z', rev]);
+  if (tree.exitCode !== 0) return null;
+  const links = new Map<string, string>();
+  for (const entry of tree.stdout.split('\0')) {
+    const m = /^160000 commit ([0-9a-f]{40,64})\t(.+)$/.exec(entry);
+    if (m?.[1] && m[2]) links.set(m[2], m[1]);
+  }
+  if (links.size === 0) return [];
+  const origin = await git(localPath, ['remote', 'get-url', 'origin']);
+  const declared = await readSubmodules(localPath, origin.exitCode === 0 ? origin.stdout.trim() : '', {
+    at: rev,
+  });
+  const out: Array<{ path: string; remoteUrlNormalized: string; commit: string }> = [];
+  for (const d of declared) {
+    const commit = links.get(d.path);
+    if (commit)
+      out.push({ path: d.path.slice(0, 500), remoteUrlNormalized: d.normalized.slice(0, 500), commit });
+  }
+  return out.slice(0, 50);
 }

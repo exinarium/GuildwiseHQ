@@ -24,6 +24,9 @@ import {
   CHAT_ACTIVITY_FEATURE,
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
+  CI_CHECKS_CAPABILITY,
+  CI_IMPORT_CAPABILITY,
+  CI_RUN_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -31,6 +34,7 @@ import {
   DELEGATE_GRANTS_FEATURE,
   DELIVERY_CAPABILITY,
   DEPLOY_COMMIT_PROBE_CAPABILITY,
+  DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
@@ -131,6 +135,7 @@ import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
 import { recoverClaudeMainSwap, swapClaudeMain } from './adapters/claude-main-swap.ts';
+import { sweepSessionSettings } from './adapters/claude-session-settings.ts';
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
@@ -181,6 +186,9 @@ import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
+import { CiExecutor } from './ci/executor.ts';
+import { ciPostgresUp } from './ci/postgres.ts';
+import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
 import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
@@ -232,11 +240,13 @@ import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
+import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
+import { readCiSources } from './git/ci-sources.ts';
 import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -376,7 +386,7 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
-import { playwrightBrowsersPath } from './toolchain/playwright.ts';
+import { PLAYWRIGHT_TOOL_ID, playwrightBrowsersPath } from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -507,6 +517,8 @@ export interface RunnerOptions {
   policyDir?: string;
   /** The signed-release proof this process sends at every hello (R18-U, R27); null or absent: none (unsigned build). */
   releaseProof?: () => SignedReleaseProof | null;
+  /** The build (sha256 of its tgz and manifest stamp) this process runs, sent in `hello`; null or absent: unknown. */
+  installedBuild?: () => { sha256: string; stamp: number | null } | null;
   /**
    * The start-up check refused (R21): connect only to report it in `hello`, run nothing, and end with exit 78. The host
    * sets it before starting the runner.
@@ -531,10 +543,14 @@ export interface RunnerOptions {
    * `role.smoke`. Default on, off with the mock runtime and under tests.
    */
   roleSmoke?: boolean;
-  /** Fetch the PDF renderer's browser in the background at start when it is missing. Default on, off under tests. */
+  /** Install the verified shared browser in the background at start when it is missing. Default on, off under tests. */
   pdfRepair?: boolean;
-  /** Test seam: the PDF renderer (default: chromiumPdfRenderer under <data dir>/browsers). */
+  /** Test seam: the PDF renderer (default: chromiumPdfRenderer on the shared verified browser). */
   pdfRenderer?: PdfRenderer;
+  /** Test seam: replaces the start-up repair's ensure call (default: env.ensure of the Playwright Chromium tool). */
+  pdfBrowserEnsure?: () => Promise<{ status: string; detail?: string } | undefined>;
+  /** Test seam: parts of the user-space installer (download, home, accountHome) for tests. */
+  userInstallDeps?: Partial<import('./toolchain/user-install.ts').UserInstallDeps>;
   /** Test hook: the roles the smoke test goes through and the `aom` command it runs. */
   roleSmokeRoles?: NonNullable<import('./health/role-smoke.ts').RoleSmokeDeps['roles']>;
   roleSmokeAom?: string[];
@@ -600,6 +616,7 @@ export class Runner {
   readonly providers: ProviderStore;
   readonly delivery: DeliveryService;
   readonly deployExec: DeployExecutor;
+  readonly ciExec: CiExecutor;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
   readonly deployKeys: DeployKeys;
   readonly deployConnector: DeployConnector;
@@ -769,6 +786,9 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
+    setBranchMoves(BranchMoves.forRoot(this.paths.root));
+    setBranchMoveRecorder(recordBranchMove);
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -980,7 +1000,16 @@ export class Runner {
       send: (type, payload) => void this.client.send(type as 'integrations.report', payload as never),
     });
     const quarantineDir = opts.config.uploadScan.quarantineDir;
-    this.pdf = opts.pdfRenderer ?? chromiumPdfRenderer({ browsersPath: join(this.paths.root, 'browsers') });
+    const tcRoot = opts.toolchainsRoot ?? toolchainsRoot();
+    this.pdf =
+      opts.pdfRenderer ??
+      chromiumPdfRenderer({
+        toolchainsRoot: tcRoot,
+        untrusted: () =>
+          this.sharedBrowsersUsable(tcRoot)
+            ? null
+            : 'the Guildwise tool folder changed outside Guildwise: run the trust step on the Desk',
+      });
     this.storage = new StorageService({
       secretsDir: this.paths.secrets,
       spoolDir: join(this.paths.root, 'tmp', 'storage'),
@@ -1133,7 +1162,7 @@ export class Runner {
       browsersPath: () => {
         const root = opts.toolchainsRoot ?? toolchainsRoot();
         const p = playwrightBrowsersPath(root);
-        return existsSync(p) && this.toolchains.resolve().readDirs.includes(root) ? p : undefined;
+        return existsSync(p) && this.sharedBrowsersUsable(root) ? p : undefined;
       },
       repoRoots: () => this.freshConfig().repoRoots,
       gitAuth: (url, forge) => gitAuthFor(this.forgeEnv, url, forge),
@@ -1165,7 +1194,7 @@ export class Runner {
           key: `devops.ceiling:${requestId}`,
           kind: 'devops.ceiling',
           summary: `DevOps needs to write in ${folder}, above the limit set on this computer`,
-          verb: 'setup',
+          match: ['folder', folder],
           shiftId,
         }),
       toolchainWrite: () => this.toolchainWrite(),
@@ -1382,6 +1411,7 @@ export class Runner {
       log: this.log,
       ...(opts.deployTiming ? { timing: opts.deployTiming } : {}),
     });
+    this.ciExec = this.createCiExecutor();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
       exec: this.exec,
@@ -1764,7 +1794,12 @@ export class Runner {
 
   /** True when no agent job and no chat is running: the moment it is safe to restart into a new version. */
   isIdle(): boolean {
-    return this.supervisor.size === 0 && this.chat.size === 0 && this.deployExec.inFlight() === 0;
+    return (
+      this.supervisor.size === 0 &&
+      this.chat.size === 0 &&
+      this.deployExec.inFlight() === 0 &&
+      this.ciExec.inFlight() === 0
+    );
   }
 
   /** Tells the server how this runner's self-update stands (best effort: dropped while offline, resent on welcome). */
@@ -1862,7 +1897,8 @@ export class Runner {
     await writeShims(this.paths.bin);
     await this.ipc.start();
     await this.ipc.startSocket().catch((err) => this.log.warn(`IPC socket unavailable: ${String(err)}`));
-    this.repairPdfRenderer();
+    // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
+    if (this.opts.pdfRepair ?? !process.env.VITEST) this.repairPdfRenderer();
     // GWP-41: sessions of an earlier process are gone first, then the sandbox leftovers of every clone, then the scan
     // (an empty .git/commondir would make the scan drop the clone)
     await sweepThenScan({
@@ -1920,6 +1956,7 @@ export class Runner {
       .catch((err) => this.log.warn(`install cache sweep failed: ${String(err)}`));
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
+    this.sweepSessionSettingsDirs('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
     await this.runs
@@ -1997,16 +2034,31 @@ export class Runner {
     ]);
     await this.chat.cancelAll('runner stopped');
     await this.client.stop();
-    // an installer left running would keep writing into <data dir>/browsers
+    // A verified install cannot be cancelled midway (it stages, then renames), so wait only the grace for it.
     this.pdfRepairRun?.abort.abort();
-    await this.pdfRepairRun?.done;
+    if (this.pdfRepairRun)
+      await Promise.race([
+        this.pdfRepairRun.done,
+        new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
+      ]);
     await this.pdf.close();
     await this.ipc.stop();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
     // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
+    this.sweepSessionSettingsDirs('stop');
     this.writeStatus(false);
+  }
+
+  /** Per-session Claude settings of a crashed runner (GWP-49); sessions of this process are skipped. */
+  private sweepSessionSettingsDirs(when: 'start' | 'stop'): void {
+    try {
+      const n = sweepSessionSettings(this.paths.agents);
+      if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
+    } catch (err) {
+      this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
   }
 
   private sweepSessionEnv(when: 'start' | 'stop'): void {
@@ -2018,16 +2070,56 @@ export class Runner {
     }
   }
 
-  /** The PDF browser of a new runner version is fetched in the background; until then copies report 'unavailable'. */
+  /** May the shared browser cache be used: the tool folder is one the runner trusts (the same rule runs use). */
+  private sharedBrowsersUsable(root: string): boolean {
+    return this.toolchains.resolve().readDirs.includes(root);
+  }
+
+  /** The tool folder's pinned Playwright Chromium, through env.ensure: the ensure lock, the recipe box and the tool folder pin. */
+  private async ensurePinnedTool(toolId: string) {
+    const none = '00000000-0000-4000-8000-000000000000';
+    const report = await this.ensureEnv(
+      EnvEnsurePayloadSchema.parse({
+        requestId: uuidv7(),
+        projectId: none,
+        repos: [
+          {
+            repoId: none,
+            name: 'no-repository',
+            remoteUrlNormalized: 'none.invalid/no-repository',
+            projectPath: '',
+          },
+        ],
+        access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+      }),
+      { toolsOnly: true, onlyTools: [toolId], extraTools: [toolId] },
+    );
+    return report.tools.find((t) => t.stack !== 'repository');
+  }
+
+  /** The verified PDF browser is installed in the background when missing; until then copies report 'unavailable'. */
   private repairPdfRenderer(): void {
-    // Not gated on the mock runtime: e2e and demo runners fetch the browser as before.
-    if (!(this.opts.pdfRepair ?? !process.env.VITEST)) return;
     const abort = new AbortController();
     const done = (async () => {
-      if ((await this.pdf.status()).ready || abort.signal.aborted) return;
-      this.log.info('pdf renderer: browser missing, installing in the background');
-      await this.pdf.install({ log: () => undefined, signal: abort.signal });
-      this.log.info('pdf renderer: browser installed');
+      const st = await this.pdf.status();
+      if (st.ready || abort.signal.aborted) return;
+      if (st.reason === 'unpinned') {
+        this.log.info(`pdf renderer: ${st.detail}; PDF copies of form answers stay off`);
+        return;
+      }
+      if (st.reason === 'untrusted') {
+        this.log.warn(`pdf renderer: ${st.detail}`);
+        return;
+      }
+      this.log.info('pdf renderer: browser missing, installing the verified copy in the background');
+      const t = await (this.opts.pdfBrowserEnsure ?? (() => this.ensurePinnedTool(PLAYWRIGHT_TOOL_ID)))();
+      if (abort.signal.aborted) return;
+      if (t && (t.status === 'ok' || t.status === 'installed'))
+        this.log.info(`pdf renderer: browser ${t.status} (shared copy)`);
+      else
+        this.log.warn(
+          `pdf renderer: background install failed: ${t?.detail ?? 'no report'} (run \`guildwise-runner pdf-renderer install\` or Check again)`,
+        );
     })().catch(() => {
       if (!abort.signal.aborted)
         this.log.warn(
@@ -2423,6 +2515,15 @@ export class Runner {
 
   private async buildHello(): Promise<Record<string, unknown>> {
     const proof = this.opts.releaseProof?.() ?? null;
+    const built = this.opts.installedBuild?.() ?? null;
+    const build = built
+      ? {
+          build: {
+            sha8: built.sha256.slice(0, 8).toLowerCase(),
+            ...(built.stamp ? { stamp: built.stamp } : {}),
+          },
+        }
+      : {};
     if (this.refusedReason)
       // R21: a refused runner connects only to say why; it reports nothing else and runs nothing
       return {
@@ -2437,10 +2538,12 @@ export class Runner {
         outboxPending: 0,
         startupRefused: this.refusedReason.slice(0, 300),
         ...(proof ? { release: proof } : {}),
+        ...build,
       };
     await this.scan();
     return {
       ...(proof ? { release: proof } : {}),
+      ...build,
       // always sent (true or false): the server then knows grants are held locally (W7 `localAuthority`)
       setupPending: setupPending(this.authority.policy()),
       // easy-runner-setup: how this runner's copy-paste commands start, and its approvals page (or why it did not start)
@@ -2509,8 +2612,16 @@ export class Runner {
         RUNNER_PIN_CAPABILITY,
         RUNNER_UPDATE_CHECK_CAPABILITY,
         DELIVERY_CAPABILITY,
+        // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
+        CI_CHECKS_CAPABILITY,
+        // Reads CI configuration files at the tip of a working branch, read-only, for an import of CI checks
+        CI_IMPORT_CAPABILITY,
+        // Runs a repository's approved CI checks on a commit (`ci.run`): Linux only, bubblewrap is the only CI sandbox
+        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY] : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
+        // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
+        DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
         DEPLOY_SETUP_CAPABILITY,
         // Finds stacks from container labels and home folders, reports where it looked, new update methods, key forget on remove
@@ -2872,6 +2983,7 @@ export class Runner {
     }
     const accHome = accountHome();
     const userInstaller = createUserInstaller({
+      ...this.opts.userInstallDeps,
       exec: installerExecutor(
         this.exec,
         before.map((r) => join(r, 'bin')),
@@ -3218,6 +3330,11 @@ export class Runner {
           .then((r) => this.client.send('repo.commit.probe.result', { ...r }))
           .catch(() => this.log.warn(`commit probe ${msg.requestId} could not be answered`));
         break;
+      case 'repo.ci.read':
+        void readCiSources({ findRepo: (n) => this.findRepo(n) }, msg)
+          .then((r) => this.client.send('repo.ci.read.result', { ...r }))
+          .catch(() => this.log.warn(`CI source read ${msg.requestId} could not be answered`));
+        break;
       case 'relay.serve.result':
         for (const r of msg.refused)
           this.log.warn(`relay integration ${r.integrationId} refused by the server: ${r.reason}`);
@@ -3387,7 +3504,7 @@ export class Runner {
       return;
     }
     try {
-      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+      const { deferredDeps, waitingOnTools, ...report } = await this.ensureEnv(p, {
         toolsOnly: true,
         ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
       });
@@ -3406,6 +3523,7 @@ export class Runner {
               payload,
               report.deferred ?? [],
               (item) => deferredDeps?.[item],
+              (item) => waitingOnTools?.[item],
             );
       if (held.action !== 'hold') {
         this.readiness.ensureEnd(p.projectId, names, report);
@@ -3553,7 +3671,6 @@ export class Runner {
             b.kind === 'docker'
               ? 'DevOps asked for Docker, above the limit set on this computer'
               : `DevOps asked for the folder ${b.path}, above the limit set on this computer`,
-          verb: 'setup',
           match: b.kind === 'docker' ? ['docker'] : ['folder', b.path],
           shiftId: msg.shiftId,
         });
@@ -4118,6 +4235,63 @@ export class Runner {
     return null;
   }
 
+  /** `ci.run`: the CI executor with the sandbox launch, the job secrets (grant + local yes) and a test Postgres per job. */
+  private createCiExecutor(): CiExecutor {
+    const instance = () => createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16);
+    const cfg = this.opts.config;
+    const ciExec = new CiExecutor({
+      root: this.paths.root,
+      logsDir: this.paths.logs,
+      vaults: this.vaults,
+      findRepo: (n) => this.findRepo(n),
+      launcher: this.docsPrepLauncher,
+      checkLaunch: (o) => this.runs.checkLaunch(o),
+      secretsFor: (p, job) =>
+        ciJobSecrets(
+          {
+            projectId: p.projectId,
+            repoName: p.repo.name,
+            path: p.path,
+            sha256: p.sha256,
+            computer: hostname(),
+            grants: p.grants,
+            approvals: new CiSecretApprovals(this.opts.policyDir ?? policyDir()),
+            valuesFor: (names) => this.deploySecrets.valuesFor(p.projectId, names).values,
+            hold: (h) =>
+              this.approvals.hold({
+                decision: {
+                  action: 'hold',
+                  kind: h.kind,
+                  summary: h.summary,
+                  detail: h.detail,
+                  commandHash: h.commandHash,
+                },
+                replay: h.replay,
+              }),
+          },
+          job,
+        ),
+      servicesUp: (p, job, ix) => {
+        const policy = this.authority.policy();
+        return ciPostgresUp(
+          {
+            runId: p.runId,
+            instance: instance(),
+            socket: daemonSocket(policy, process.getuid?.() ?? null),
+            dockerAllowed: policy.ceiling.docker,
+            bridgeImage: cfg.testServicesBridgeImage,
+            ...(cfg.ciPostgresImages ? { images: cfg.ciPostgresImages } : {}),
+          },
+          job,
+          ix,
+        );
+      },
+      maxConcurrent: Math.min(cfg.maxConcurrentCiRuns ?? 2, Math.max(1, cfg.maxConcurrentShifts ?? 4)),
+      log: this.log,
+    });
+    return ciExec;
+  }
+
   /**
    * quiet-approvals S6/D9: test services from a recipe, on the runner's own Docker (never from a box). No internet unless
    * the local ceiling allows it AND this exact recipe (sha256 + image digests) was approved by a Desk click (the passkey
@@ -4175,7 +4349,6 @@ export class Runner {
           key: `devops.ceiling:recipe:${projectId}`,
           kind: 'devops.ceiling',
           summary: `the test services of ${projectKey} ask for internet, above the limit set on this computer`,
-          verb: 'setup',
         });
         note =
           ' The recipe asked for internet: that needs a change on this computer; the services run without it.';
@@ -4611,6 +4784,14 @@ export class Runner {
       this.log.info(`internet approved for exactly this test-services recipe of ${b.projectId}`);
       return;
     }
+    if (r.replay.type === 'ci.secret') {
+      const b = r.replay.body as CiSecretRelease;
+      new CiSecretApprovals(this.opts.policyDir ?? policyDir()).approve(b);
+      this.log.info(
+        `${b.secret} released to CI job "${b.job}" of ${b.path} (exactly this CI checks version)`,
+      );
+      return;
+    }
     if (r.replay.type === 'shift.start') {
       const msg = r.replay.body as Extract<ServerToRunner, { type: 'shift.start' }>;
       // quiet-approvals [B4]: an approved tidy-up is still the fixed routine, never an AI session
@@ -4755,6 +4936,7 @@ export class Runner {
       repoPath: repo.localPath,
       workRoot: join(this.paths.root, RELEASE_PREP_DIR),
       git: (cwd, args) => git(cwd, args, { timeoutMs: 300_000 }),
+      findRepo: (n) => this.findRepo(n),
       ...(this.opts.prepareExec ? { exec: this.opts.prepareExec } : {}),
     });
     this.artefacts.record({
@@ -4976,6 +5158,15 @@ export class Runner {
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));
+      } else if (command === 'ci.inspect') {
+        // The CI checks files of the project vault; a failure is an answer (ok:true, result.ok:false).
+        done(true, await this.delivery.ciInspect(CommandPayloadSchemas['ci.inspect'].parse(payload)));
+      } else if (command === 'ci.write') {
+        // One CI checks file into the project vault; a refusal is an answer (ok:true, result.ok:false).
+        done(true, await this.delivery.ciWrite(CommandPayloadSchemas['ci.write'].parse(payload)));
+      } else if (command === 'ci.run') {
+        // A CI run in the sandbox; whatever happens is an answer (outcome), never an exception.
+        done(true, await this.ciExec.run(CommandPayloadSchemas['ci.run'].parse(payload)));
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(

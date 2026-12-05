@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, sealLarge } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
@@ -12,6 +12,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { homeTemp } from './bin-home.ts';
 import { cleanupTmp } from './helpers.ts';
 
 cleanupTmp();
@@ -32,10 +33,9 @@ const bwrapOk =
 // biome-ignore lint/suspicious/noExplicitAny: the fake gateway reads whatever JSON Claude Code sends
 type J = any;
 
-const root = mkdtempSync(join(userInfo().homedir, '.aom-claude-backend-real-'));
+let root = '';
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
   for (const s of servers) s.close();
 });
 
@@ -129,6 +129,9 @@ function gateway(command: string) {
 }
 
 describe.skipIf(!CLAUDE || !bwrapOk)('Claude Code on a gateway backend, real binary', () => {
+  beforeAll(() => {
+    root = homeTemp('cb-r-');
+  });
   it('sends the gateway token and model, and keeps the token out of the Bash tool', async () => {
     const builder = BUILTIN_ROLES.find((r) => r.key === 'builder');
     if (!builder) throw new Error('role');

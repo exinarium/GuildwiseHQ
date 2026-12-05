@@ -160,9 +160,8 @@ export async function requestPlatformTransfer(
     ],
   ];
   if (owner && owner.status === 'active')
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: owner.email,
         subject: `Approve or veto: ownership of ${dto.orgName} to ${dto.toUser.displayName}`,
         heading: 'A transfer of your organization is waiting for you',
@@ -175,12 +174,12 @@ export async function requestPlatformTransfer(
         cta: { label: 'Approve or veto', url: consentLink(ctx, id) },
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'platform.transfer.approval-needed',
+    });
   // A deactivated Owner cannot approve or veto, but the real Owner still hears of it at the old address.
   else if (owner)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: owner.email,
         subject: `Ownership transfer requested for ${dto.orgName}`,
         heading: 'A transfer of your organization was requested',
@@ -191,11 +190,11 @@ export async function requestPlatformTransfer(
         facts,
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'platform.transfer.requested-owner',
+    });
   for (const a of admins)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: a.email,
         subject: `Ownership transfer requested for ${dto.orgName}`,
         heading: 'An ownership transfer was requested',
@@ -206,7 +205,8 @@ export async function requestPlatformTransfer(
         facts,
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'platform.transfer.requested-admin',
+    });
   return dto;
 }
 
@@ -261,9 +261,8 @@ async function mailOutcome(ctx: Ctx, t: Row, decision: 'approved' | 'vetoed' | '
       : `The ownership of ${dto.orgName} moved to ${dto.toUser.displayName}${decision === 'automatic' ? ' after the 7-day notice' : " with the Owner's approval"}.`;
   const to = [...(owner ? [owner] : []), ...admins];
   for (const p of to)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to: p.email,
         subject:
           decision === 'vetoed'
@@ -273,7 +272,8 @@ async function mailOutcome(ctx: Ctx, t: Row, decision: 'approved' | 'vetoed' | '
         paragraphs: [`Hello ${p.display_name},`, text],
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'platform.transfer.decided',
+    });
 }
 
 /** The Owner approves (step-up checked by the route) or vetoes a pending transfer. */

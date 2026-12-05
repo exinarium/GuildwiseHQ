@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
+import { isSafeGitRef, normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
@@ -9,7 +9,17 @@ import { type SshEnv, sshGitAuth } from '../forge/ssh.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
 import { isProtectedBranchRejection, withPushReport } from './gh.ts';
-import { appPushEntry, casUpdateRef, type GitResult, git, originTip, revParse, setPushScope } from './git.ts';
+import {
+  appPushEntry,
+  casUpdateRef,
+  GitError,
+  type GitOptions,
+  type GitResult,
+  git,
+  originTip,
+  revParse,
+  setPushScope,
+} from './git.ts';
 import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { sweepIntegrationLeftovers } from './integration.ts';
 import { cloneKey } from './pushable-tips.ts';
@@ -65,11 +75,7 @@ const FORBIDDEN_ENV = [
 ];
 
 /** git in the private repository: an explicit GIT_DIR (works with safe.bareRepository=explicit), runner hardening. */
-export function gitIn(
-  mr: MergeRepo,
-  args: string[],
-  opts: { env?: Record<string, string>; timeoutMs?: number } = {},
-): Promise<GitResult> {
+export function gitIn(mr: MergeRepo, args: string[], opts: GitOptions = {}): Promise<GitResult> {
   return git(mr.path, args, { ...opts, env: { ...opts.env, GIT_DIR: mr.path } });
 }
 
@@ -218,6 +224,34 @@ export async function originTipInOrWhy(
 export async function originTipIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
   const t = await originTipInOrWhy(mr, branch, auth);
   return 'sha' in t ? t.sha : null;
+}
+
+/**
+ * One `ls-remote --symref origin HEAD refs/heads/<branch>` from the private repository: origin's tip of `branch` (null:
+ * origin has no such branch) and origin's default branch with its tip (null: origin names none). Read-only; nothing is
+ * fetched. Throws `GitError` when origin cannot be asked. Never reads a ref of the shared clone.
+ */
+export async function originBaseAndHeadIn(
+  mr: MergeRepo,
+  branch: string,
+  auth?: Auth,
+): Promise<{ tip: string | null; head: { branch: string; sha: string } | null }> {
+  const args = [...(auth?.args ?? []), 'ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${branch}`];
+  const r = await gitIn(mr, args, { env: auth?.env ?? {}, timeoutMs: 120_000 });
+  if (r.exitCode !== 0) throw new GitError(args, r);
+  const lines = r.stdout.split('\n').map((l) => l.trim());
+  const tip =
+    lines
+      .find((l) => l.endsWith(`\trefs/heads/${branch}`))
+      ?.split('\t')[0]
+      ?.trim() ?? null;
+  if (tip !== null && !SHA.test(tip)) throw new GitError(args, { ...r, stderr: 'ls-remote gave no sha' });
+  const name = /^ref:\s+refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout)?.[1];
+  const headSha = lines.find((l) => /^[0-9a-f]{40,64}\tHEAD$/.test(l))?.split('\t')[0];
+  return {
+    tip,
+    head: name && headSha && isSafeGitRef(name) ? { branch: name, sha: headSha } : null,
+  };
 }
 
 /**

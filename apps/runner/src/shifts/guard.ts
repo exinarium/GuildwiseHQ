@@ -6,6 +6,7 @@ import {
   type AgentPermissions,
   CARD_BRANCH_PREFIXES,
   e2eTestPathMatcher,
+  GUARD_VIOLATION_PATHS_MAX,
   type GuardViolation,
   guardsInternalRef,
   isRunnerOwnedBranch,
@@ -19,6 +20,7 @@ import {
   statusLinesWithoutStubs,
   withoutSandboxStubs,
 } from '../adapters/sandbox-placeholders.ts';
+import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
 import { currentBranch, git } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
 import { baseTarget } from '../git/rebase.ts';
@@ -104,6 +106,11 @@ export interface GuardInput {
   /** The card's ref (`GWP-85`) and the project key (`GWP`): name a branch's card. Absent: no name-based attribution. */
   cardRef?: string;
   projectKey?: string;
+  /**
+   * A role that may not commit: called when HEAD moved since `startSha` only through the runner's own recorded moves of
+   * this card's branch (a sign-off, a conflict merge), which the guard then accepts.
+   */
+  onRunnerMoveAccepted?: (m: { from: string; to: string; links: RunnerMove[] }) => void;
   /** Main, the project working branch and the base branch: strict unless checked out in a sibling worktree. */
   protectedBranches?: string[];
   /** The branch part of this card's client ticket (`ABC-1`, `web-12`): its ticket-named branches are the card's own. */
@@ -593,10 +600,23 @@ export async function discardOutOfScope(input: GuardInput): Promise<DiscardResul
   const bad = outOfScope(input, await changedPaths(input.worktree, input.startSha, opts));
   if (bad.length === 0) return result;
   const ex = await mergeExemptions(input.worktree, input.startSha, opts);
+  const done = await restorePaths(input, bad, ex);
+  result.discarded = done.restored;
+  result.kept = done.kept;
+  return result;
+}
+
+/** The per-path restore of `discardOutOfScope`: only the shift's own changes, each to its pre-shift content. */
+async function restorePaths(
+  input: GuardInput,
+  paths: readonly string[],
+  ex: MergeExemptions,
+): Promise<{ restored: string[]; kept: string[] }> {
+  const out = { restored: [] as string[], kept: [] as string[] };
   const own = new Set([...(await dirtyPaths(input.worktree)), ...(await ownCommitPaths(input))]);
-  for (const p of bad) {
+  for (const p of paths) {
     if (!own.has(p)) {
-      result.kept.push(p);
+      out.kept.push(p);
       continue;
     }
     const from = ex.restoreFrom.get(p) ?? input.startSha;
@@ -607,9 +627,39 @@ export async function discardOutOfScope(input: GuardInput): Promise<DiscardResul
       await git(input.worktree, ['rm', '-rf', '--cached', '--ignore-unmatch', '--', p]);
       await git(input.worktree, ['clean', '-fdq', '--', p]);
     }
-    result.discarded.push(p);
+    out.restored.push(p);
   }
-  return result;
+  return out;
+}
+
+/** True when HEAD left the shift's history (a reset, rebase or rewrite): the same predicate as `discardOutOfScope`. */
+async function headLeftShiftHistory(input: GuardInput): Promise<boolean> {
+  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+  return (
+    head !== input.startSha &&
+    (await git(input.worktree, ['merge-base', '--is-ancestor', input.startSha, 'HEAD'])).exitCode !== 0
+  );
+}
+
+/**
+ * Restores the shift's own changes to `paths` to their content before the shift (the `restoreFrom` of a main or
+ * base-branch merge, else `startSha`), staged in the index. Paths this shift did not change are returned in `kept`.
+ * Null when HEAD left the shift's history, so nothing was touched.
+ */
+export async function restoreOwnPaths(
+  input: GuardInput,
+  paths: readonly string[],
+): Promise<{ restored: string[]; kept: string[] } | null> {
+  if (await headLeftShiftHistory(input)) return null;
+  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
+  return restorePaths(input, paths, ex);
+}
+
+/** True when `path` existed before the shift (at the `restoreFrom` of a main or base-branch merge, else `startSha`). */
+export async function existedAtStart(input: GuardInput, path: string): Promise<boolean> {
+  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
+  const from = ex.restoreFrom.get(path) ?? input.startSha;
+  return (await git(input.worktree, ['cat-file', '-e', `${from}:${path}`])).exitCode === 0;
 }
 
 /** Post-shift guard (docs/ARCHITECTURE.md section 13.7). Returns the violations; empty means the report may go ahead. */
@@ -630,7 +680,17 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
     ];
   }
   const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  const all = await changedPaths(input.worktree, input.startSha, exemptOpts(input));
+  // A role that may not commit is not blamed for the runner's own recorded moves of the card branch (a sign-off, a
+  // conflict merge): it is judged from the accepted tip. Without a valid chain it is judged from startSha as before.
+  let since = input.startSha;
+  if (!input.permissions.mayCommit && head !== input.startSha) {
+    const links = await runnerChain(input, head).catch(() => null);
+    if (links) {
+      since = head;
+      input.onRunnerMoveAccepted?.({ from: input.startSha, to: head, links });
+    }
+  }
+  const all = await changedPaths(input.worktree, since, exemptOpts(input));
   // A read-only role is judged on its own shift only: paths already dirty at the start and unchanged are not its doing
   // (BLOCKERS.md section 3). A role that commits is judged on every path, since its leftovers commit would commit them.
   const untouched = input.permissions.mayCommit
@@ -638,7 +698,7 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
     : await untouchedSinceStart(input.worktree, input.dirtyAtStart, all);
   const changed = all.filter((p) => !untouched.has(p));
 
-  if (!input.permissions.mayCommit && (head !== input.startSha || changed.length > 0)) {
+  if (!input.permissions.mayCommit && (head !== since || changed.length > 0)) {
     violations.push({
       rule: input.roleKey === 'reviewer' ? 'reviewer_modified_code' : 'readonly_role_modified_code',
       detail: `This role must not change code but the worktree changed: ${changed.slice(0, 10).join(', ') || 'HEAD moved'}`,
@@ -684,6 +744,7 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
       violations.push({
         rule: 'builder_edited_e2e',
         detail: `Builders must not write or change end-to-end tests (${input.e2eGlobs.join(', ')}); changed: ${touched.slice(0, 10).join(', ')}`,
+        paths: touched.slice(0, GUARD_VIOLATION_PATHS_MAX),
       });
     }
   }

@@ -165,6 +165,7 @@ export async function notifyOwner(
             text: input.text,
           }),
           orgId,
+          kind: 'ceo.notify',
         });
         emailed = true;
         await exec(

@@ -27,26 +27,34 @@ export const SHA = 'a'.repeat(64);
  * A fetch that answers the 1.10.0 release paths (`/api/runner/releases/manifest.json` and its `.minisig`, signed with the
  * test fixture key) and the legacy `GET /api/runner/release` with whatever `release()` returns right now.
  */
-export function releaseFetch(release: () => { version: string; paused?: boolean } | 'down'): typeof fetch {
+export function releaseFetch(
+  release: () =>
+    | { version: string; paused?: boolean; sha256?: string; stamp?: number; badSignature?: boolean }
+    | 'down',
+): typeof fetch {
   return (async (input: string | URL | Request) => {
     const r = release();
     if (r === 'down') throw new Error('connect ECONNREFUSED');
     const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
       .pathname;
-    const manifest = manifestText(r.version, SHA);
+    const sha = r.sha256 ?? SHA;
+    const manifest = manifestText(r.version, sha, r.stamp ? { buildStamp: r.stamp } : {});
     if (path === '/api/runner/releases/manifest.json')
       return new Response(manifest, {
         status: 200,
         headers: { 'x-runner-updates-paused': r.paused ? 'true' : 'false' },
       });
     if (path === '/api/runner/releases/manifest.json.minisig')
-      return new Response(minisignSign(manifest, 'test.key', `guildwise-runner ${r.version}`), {
-        status: 200,
-      });
+      return new Response(
+        minisignSign(manifest, r.badSignature ? 'other.key' : 'test.key', `guildwise-runner ${r.version}`),
+        {
+          status: 200,
+        },
+      );
     return new Response(
       JSON.stringify({
         version: r.version,
-        sha256: SHA,
+        sha256: sha,
         size: 10,
         url: `http://server.test/api/runner/release/aom-runner-${r.version}.tgz`,
         autoUpdatePaused: r.paused ?? false,
@@ -62,4 +70,24 @@ export async function until(cond: () => boolean, ms = 3000): Promise<void> {
     if (Date.now() > end) throw new Error('timed out waiting for the condition');
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+
+/**
+ * A build in `<root>/<folder>/aom-runner` with its `.sha256` and the manifest the self-update keeps beside it (with a
+ * `buildStamp` when `stamp` is given). Folder `1.2.3~a1b2c3d4` is a kept older build of 1.2.3.
+ */
+export function addBuild(
+  root: string,
+  folder: string,
+  version: string,
+  sha256: string,
+  stamp?: number,
+): string {
+  const pkg = addVersion(root, folder);
+  writeFileSync(join(root, folder, '.sha256'), sha256);
+  writeFileSync(
+    join(root, folder, 'manifest.json'),
+    JSON.stringify({ version, sha256, ...(stamp ? { buildStamp: stamp } : {}) }),
+  );
+  return pkg;
 }

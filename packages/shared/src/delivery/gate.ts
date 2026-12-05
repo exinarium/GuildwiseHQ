@@ -63,8 +63,131 @@ export interface GateEvidence {
   detail: string;
 }
 
+/** The status of a CI run (`ci_runs.status`). */
+export type CiResultState = 'running' | 'passed' | 'failed' | 'error';
+
+/** One repository going into a deploy, with its CI result on its exact commit. */
+export interface CiGateRepo {
+  repoId: string | null;
+  repoName: string;
+  /** Full sha. */
+  commit: string;
+  role: 'deploy' | 'submodule';
+  /** The repository has CI checks (approved, or a change waiting for approval). False: not checked. */
+  covered: boolean;
+  /** A change to the CI checks waits for the Owner's approval: nothing can run until it is approved. */
+  awaitingApproval?: boolean | undefined;
+  /** The approved definition hash the result must match. */
+  definitionSha: string | null;
+  /** The newest CI run for (repo, commit, definitionSha); null: none yet. */
+  result: { runId: string; state: CiResultState; finishedAt: Date | null } | null;
+  /** A request that could not start a run (no CI workstation): the plain message. */
+  refused?: string | undefined;
+}
+
+export interface CiGateFacts {
+  /** False: the repositories going into the deploy are not known (pins not read). */
+  known: boolean;
+  reason?: string | undefined;
+  repos: CiGateRepo[];
+}
+
+export interface CiVerdict {
+  state: 'passed' | 'pending' | 'failing' | 'unavailable';
+  failing: CiGateRepo[];
+  pending: CiGateRepo[];
+  passed: CiGateRepo[];
+  notChecked: CiGateRepo[];
+  /** The lines this added to `missing` (so callers can tell a block by CI alone). */
+  missing: string[];
+}
+
+export const CI_GATE_LABEL = 'CI checks passed for every repository in this version';
+
+const FULL_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+const short = (sha: string): string => sha.slice(0, 10);
+
+/** Whether a repository's CI result counts as failing (a real failure, a run that could not run, or a refusal). */
+export const ciRepoFailing = (r: CiGateRepo): boolean =>
+  !!r.refused || r.result?.state === 'failed' || r.result?.state === 'error';
+
+/** Evaluates only the `ci` requirement over CI facts. Exact full shas only: never a prefix. */
+export function evaluateCi(ci: CiGateFacts | undefined): CiVerdict & { evidence: GateEvidence[] } {
+  const out: CiVerdict & { evidence: GateEvidence[] } = {
+    state: 'unavailable',
+    failing: [],
+    pending: [],
+    passed: [],
+    notChecked: [],
+    missing: [],
+    evidence: [],
+  };
+  if (!ci || !ci.known) {
+    out.missing.push(
+      `${CI_GATE_LABEL} (${ci?.reason ?? 'the repositories in this version are not read yet'})`,
+    );
+    return out;
+  }
+  for (const r of ci.repos) {
+    if (!r.covered) {
+      out.notChecked.push(r);
+      continue;
+    }
+    if (!FULL_COMMIT.test(r.commit)) {
+      out.pending.push(r);
+      out.missing.push(
+        `CI has not passed yet in ${r.repoName} on ${short(r.commit)} (the full commit is not known)`,
+      );
+    } else if (r.refused) {
+      out.failing.push(r);
+      out.missing.push(`CI could not run in ${r.repoName} on ${short(r.commit)}: ${r.refused}`);
+    } else if (r.awaitingApproval) {
+      out.pending.push(r);
+      out.missing.push(
+        `CI has not passed yet in ${r.repoName} on ${short(r.commit)} (the CI checks wait for the Owner's approval)`,
+      );
+    } else if (!r.result) {
+      out.pending.push(r);
+      out.missing.push(`CI has not passed yet in ${r.repoName} on ${short(r.commit)} (not run yet)`);
+    } else if (r.result.state === 'running') {
+      out.pending.push(r);
+      out.missing.push(`CI has not passed yet in ${r.repoName} on ${short(r.commit)} (running)`);
+    } else if (r.result.state === 'failed') {
+      out.failing.push(r);
+      out.missing.push(`CI fails in ${r.repoName} on ${short(r.commit)}`);
+    } else if (r.result.state === 'error') {
+      out.failing.push(r);
+      out.missing.push(`CI could not run in ${r.repoName} on ${short(r.commit)}`);
+    } else {
+      out.passed.push(r);
+    }
+  }
+  if (out.passed.length + out.failing.length + out.pending.length === 0) {
+    out.missing.push(`${CI_GATE_LABEL} (no repository has approved CI checks)`);
+    return out;
+  }
+  out.state = out.failing.length > 0 ? 'failing' : out.pending.length > 0 ? 'pending' : 'passed';
+  if (out.state === 'passed') {
+    for (const r of out.passed)
+      out.evidence.push({
+        requirement: CI_GATE_LABEL,
+        ref: r.result?.runId ?? null,
+        detail: `${r.repoName} passed on ${short(r.commit)}`,
+      });
+    for (const r of out.notChecked)
+      out.evidence.push({
+        requirement: CI_GATE_LABEL,
+        ref: null,
+        detail: `${r.repoName} on ${short(r.commit)}: not checked (no CI checks)`,
+      });
+  }
+  return out;
+}
+
 export interface GateFacts {
   now: Date;
+  /** CI results per repository going into the deploy; absent: not collected (a `ci` requirement then fails closed). */
+  ci?: CiGateFacts | undefined;
   /** The organization's IANA time zone, when it has one. */
   timezone?: string | null | undefined;
   /** The commit being released (null: not known yet; every `sameCommit` requirement then fails). */
@@ -86,6 +209,8 @@ export interface GateVerdict {
   satisfied: boolean;
   missing: string[];
   evidence: GateEvidence[];
+  /** Set when the gate requires `ci`. */
+  ci?: CiVerdict | undefined;
 }
 
 const sameCommit = (a: string | null | undefined, b: string | null | undefined): boolean =>
@@ -138,7 +263,9 @@ export const describeRequire = (r: GateRequire): string =>
   'envHealthy' in r
     ? `${r.envHealthy} healthy on this commit${r.forMinutes ? ` for ${r.forMinutes} minutes` : ''}`
     : 'checksPassed' in r
-      ? `${r.checksPassed} checks passed for this commit`
+      ? r.checksPassed === 'ci'
+        ? CI_GATE_LABEL
+        : `${r.checksPassed} checks passed for this commit`
       : 'the commit is the merge of a done phase';
 
 /**
@@ -148,6 +275,7 @@ export const describeRequire = (r: GateRequire): string =>
 export function evaluateGate(gate: Gate, facts: GateFacts): GateVerdict {
   const missing: string[] = [];
   const evidence: GateEvidence[] = [];
+  let ciVerdict: CiVerdict | undefined;
   if (gate.freeze) missing.push('releases are frozen');
   if (gate.window && !inWindow(gate.window, facts.now, facts.timezone))
     missing.push(`outside the release window (${gate.window.days} ${gate.window.hours})`);
@@ -165,10 +293,18 @@ export function evaluateGate(gate: Gate, facts: GateFacts): GateVerdict {
         });
       else if (runs.length > 0) missing.push(`${label}: not long enough yet`);
       else missing.push(label);
+    } else if ('checksPassed' in r && r.checksPassed === 'ci') {
+      // Per repository going into the deploy, on its exact commit and the approved CI checks (see evaluateCi).
+      if (ciVerdict) continue;
+      const v = evaluateCi(facts.ci);
+      const { evidence: ciEvidence, ...rest } = v;
+      ciVerdict = rest;
+      missing.push(...v.missing);
+      evidence.push(...ciEvidence);
     } else if ('checksPassed' in r) {
       const c = facts.checks[r.checksPassed];
       // A test run that names no commit counts only for the latest merge (the server passes `commit: null` for those): it
-      // never vouches for an older or arbitrary commit. `ci` has no facts yet (nothing collects CI results): it fails closed.
+      // never vouches for an older or arbitrary commit.
       if (
         c &&
         (c.commit === null
@@ -176,17 +312,16 @@ export function evaluateGate(gate: Gate, facts: GateFacts): GateVerdict {
           : sameCommit(c.commit, facts.commit))
       )
         evidence.push({ requirement: label, ref: c.id, detail: `passed at ${c.passedAt.toISOString()}` });
-      else
-        missing.push(
-          r.checksPassed === 'ci' && !c
-            ? `${label} (CI results are not collected yet, so this cannot hold)`
-            : label,
-        );
+      else missing.push(label);
     } else {
       const p = facts.phaseDoneCommits.find((x) => sameCommit(x.commit, facts.commit));
       if (p) evidence.push({ requirement: label, ref: p.id, detail: `phase merge ${p.commit.slice(0, 10)}` });
       else missing.push(label);
     }
   }
-  return { satisfied: missing.length === 0, missing, evidence };
+  return { satisfied: missing.length === 0, missing, evidence, ...(ciVerdict ? { ci: ciVerdict } : {}) };
 }
+
+/** Whether a gate requires `ci`. */
+export const gateRequiresCi = (gate: Gate): boolean =>
+  gate.requires.some((r) => 'checksPassed' in r && r.checksPassed === 'ci');

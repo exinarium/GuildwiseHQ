@@ -144,6 +144,39 @@ describe('the Desk item of a hold', () => {
   });
 });
 
+describe('a grouped hold on the Desk', () => {
+  it('GET /api/desk lists every step its one yes runs and what ran without one; a plain hold has neither', async () => {
+    const actions = ['install Chromium', 'run DevOps outside the box'];
+    const ranWithout = ['clone the repository'];
+    await syncWorkstationHolds(ctx(), ws(), [
+      item('grp0000001', {
+        kind: 'group',
+        summary: 'Set up the project',
+        group: {
+          members: [
+            { id: 'm1', kind: 'devops.task', summary: 'install Chromium' },
+            { id: 'm2', kind: 'devops.task', summary: 'run DevOps outside the box' },
+          ],
+          actions,
+          ranWithout,
+          shiftIds: [],
+        },
+      }),
+      item('hold000002'),
+    ]);
+    const desk = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
+    const holds = desk.items.filter((i: any) => i.subkind === 'workstation_hold');
+    expect(holds).toHaveLength(2);
+    const grouped = holds.find((i: any) => i.data?.key?.endsWith(':grp0000001'));
+    expect(grouped.data.actions).toEqual(actions);
+    expect(grouped.data.ranWithout).toEqual(ranWithout);
+    const plain = holds.find((i: any) => i.data?.key?.endsWith(':hold000002'));
+    expect(plain.data).toMatchObject({ workstationId: w.workstationId, key: expect.any(String) });
+    expect(plain.data).not.toHaveProperty('actions');
+    expect(plain.data).not.toHaveProperty('ranWithout');
+  });
+});
+
 describe('counts and the card line', () => {
   it('counts holds for the owner (nav) and per workstation, and not for anyone else', async () => {
     await syncWorkstationHolds(ctx(), ws(), [item('hold000007'), item('hold000008')]);

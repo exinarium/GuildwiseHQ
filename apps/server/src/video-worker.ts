@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { createApp } from './app.ts';
+import { describeAppVersion } from './app-version.ts';
 import { loadConfig, parseEncodeThreads } from './config.ts';
 import { clipCatalogForPrompt, loadClipCatalog } from './video/clips.ts';
 import { startPushServer } from './video/push.ts';
@@ -19,6 +20,7 @@ async function runLoop(intervalSeconds: number): Promise<void> {
     stopPush = await startPushServer(ctx);
     console.log(`video push endpoint listening on :${ctx.config.videoWorkerPort}`);
   }
+  console.log(describeAppVersion());
   console.log(`video worker started (role ${role}, videos in ${ctx.config.videoDir})`);
   while (!stopping) {
     let busy = false;
@@ -47,8 +49,8 @@ async function runLoop(intervalSeconds: number): Promise<void> {
  * It shares the database, config and AOM_SECRET_KEY with the app and writes to AOM_VIDEO_DIR.
  * `--remote` is the remote render worker of a GPU machine (video/remote-worker.ts, core DESIGN R16): no database, no
  * server key, only the render job API with its own token. The retired tunnel mode (`AOM_VIDEO_PUSH_URL`) is refused.
- * Every heartbeat and every artifact push carries the worker's application version (the newest release in its bundled
- * CHANGELOG). A worker older than the server (the version the app records at boot) claims no render, logs why, and keeps
+ * Every heartbeat and every artifact push carries the worker's application version (the build's APP_VERSION, else the
+ * newest release in its bundled CHANGELOG; logged once at start). A worker older than the server (the version the app records at boot) claims no render, logs why, and keeps
  * beating so the status shows it as outdated; it renders again by itself once it is updated.
  */
 async function main(): Promise<void> {
@@ -65,7 +67,10 @@ async function main(): Promise<void> {
     },
   });
   refuseRetiredPushMode();
-  if (values.remote) return runRemoteWorker();
+  if (values.remote) {
+    console.log(describeAppVersion());
+    return runRemoteWorker();
+  }
   if (values['list-clips']) {
     console.log(JSON.stringify(clipCatalogForPrompt(loadClipCatalog()), null, 2));
     return;

@@ -46,6 +46,7 @@ const baseDescribe = describe.skipIf(!hasOpenssl);
 
 type Route = { status?: number; body?: Buffer | string; headers?: Record<string, string>; hang?: boolean };
 const routes = new Map<string, Route>();
+const seen: { host: string; url: string }[] = [];
 let server: Server;
 let port = 0;
 let ca = '';
@@ -90,7 +91,10 @@ function pki(dir: string): { ca: string; key: string; cert: string } {
     '-subj',
     '/CN=files.test',
   ]);
-  writeFileSync(join(dir, 'ext.cnf'), 'subjectAltName=DNS:files.test,DNS:evil.test,DNS:keys.test\n');
+  writeFileSync(
+    join(dir, 'ext.cnf'),
+    'subjectAltName=DNS:files.test,DNS:evil.test,DNS:keys.test,DNS:github.com,DNS:objects.githubusercontent.com\n',
+  );
   run([
     'x509',
     '-req',
@@ -168,6 +172,7 @@ beforeAll(async () => {
   const p = pki(work);
   ca = readFileSync(p.ca, 'utf8');
   server = createServer({ key: readFileSync(p.key), cert: readFileSync(p.cert) }, (req, res) => {
+    seen.push({ host: String(req.headers.host ?? ''), url: req.url ?? '' });
     const r = routes.get(req.url ?? '');
     if (!r) {
       res.statusCode = 404;
@@ -596,6 +601,112 @@ baseDescribe('what is refused or stopped', () => {
     expect(
       failed(await run({ url: `${base()}/mini/file.txt`, sig: `${base()}/mini/file.txt.txt` })),
     ).toMatchObject({ exitCode: 5 });
+  });
+});
+
+baseDescribe('redirects keep their query', () => {
+  const file = fix('file.txt');
+  const hash = sha256(file);
+  const gh = () => `https://github.com:${port}/o/r/releases/download/v1`;
+  const cdn = () => `https://objects.githubusercontent.com:${port}`;
+  const list = () => listOf(keyEntries(), { checksumSources: [{ name: 'gh', prefixes: [`${gh()}/`] }] });
+  const sums = (h: string) => `${h}  asset.bin\n`;
+  const SIGNED = '/blob/asset.bin?X-Amz-Signature=SECRET123&X-Amz-Expires=300';
+  beforeAll(() => {
+    route('/o/r/releases/download/v1/SHA256SUMS', sums(hash));
+    route('/o/r/releases/download/v1/SHA256SUMS.bad', sums('3'.repeat(64)));
+    route('/o/r/releases/download/v1/asset.bin', '', {
+      status: 302,
+      headers: { location: `${cdn()}${SIGNED}` },
+    });
+    route(SIGNED, file);
+    route('/o/r/releases/download/v1/rel.bin', '', {
+      status: 302,
+      headers: { location: '/rel/data.bin?sig=SECRET456' },
+    });
+    route('/rel/data.bin?sig=SECRET456', file);
+    route('/o/r/releases/download/v1/query-less.bin', '', {
+      status: 302,
+      headers: { location: `${cdn()}/blob/query-less.bin` },
+    });
+    route('/blob/query-less.bin', file);
+    route('/o/r/releases/download/v1/foreign.bin', '', {
+      status: 302,
+      headers: { location: `https://evil.test:${port}/steal.bin?sig=SECRET789` },
+    });
+    route('/steal.bin?sig=SECRET789', file);
+    route('/o/r/releases/download/v1/wrong.bin', '', {
+      status: 302,
+      headers: { location: `${cdn()}${SIGNED}` },
+    });
+  });
+
+  it('sends the signed query to the redirect target and verifies the digest', async () => {
+    seen.length = 0;
+    const b = await run(
+      { url: `${gh()}/asset.bin`, checksums: `${gh()}/SHA256SUMS`, name: 'asset.bin' },
+      { list: list() },
+    );
+    expect(b).toMatchObject({ ok: true, file: { sha256: hash } });
+    expect(seen).toContainEqual({ host: `objects.githubusercontent.com:${port}`, url: SIGNED });
+    expect(JSON.stringify(b)).not.toMatch(/SECRET|\?/);
+  });
+
+  it('resolves a relative Location with a query against the previous URL', async () => {
+    seen.length = 0;
+    const b = await run(
+      { url: `${gh()}/rel.bin`, checksums: `${gh()}/SHA256SUMS`, name: 'asset.bin' },
+      { list: list() },
+    );
+    expect(b).toMatchObject({ ok: true, file: { sha256: hash } });
+    expect(seen).toContainEqual({ host: `github.com:${port}`, url: '/rel/data.bin?sig=SECRET456' });
+  });
+
+  it('still refuses an initial URL, or a checksum URL, that has a query', async () => {
+    for (const r of [
+      { url: `${gh()}/asset.bin?x=1`, checksums: `${gh()}/SHA256SUMS` },
+      { url: `${gh()}/asset.bin`, checksums: `${gh()}/SHA256SUMS?x=1` },
+    ]) {
+      seen.length = 0;
+      expect(failed(await run(r, { list: list() }))).toMatchObject({ status: 'refused', exitCode: 5 });
+      expect(seen).toHaveLength(0);
+    }
+  });
+
+  it('refuses a redirect to a host outside the allow-list without contacting it', async () => {
+    seen.length = 0;
+    const b = failed(
+      await run(
+        { url: `${gh()}/foreign.bin`, checksums: `${gh()}/SHA256SUMS`, name: 'asset.bin' },
+        { list: list() },
+      ),
+    );
+    expect(b).toMatchObject({ status: 'refused', exitCode: 5 });
+    expect(b.reason).toMatch(/evil\.test is not allowed/);
+    expect(seen.some((s) => s.host.startsWith('evil.test'))).toBe(false);
+    expect(JSON.stringify(b)).not.toMatch(/SECRET|\?/);
+  });
+
+  it('a wrong digest after a query redirect fails and leaves no file', async () => {
+    const out = join(outDir, `wrong-${++n}.bin`);
+    const b = failed(
+      await run(
+        { url: `${gh()}/wrong.bin`, checksums: `${gh()}/SHA256SUMS.bad`, name: 'asset.bin', out },
+        { list: list() },
+      ),
+    );
+    expect(b).toMatchObject({ status: 'verification_failed', exitCode: 3 });
+    expect(existsSync(out)).toBe(false);
+    expect(readdirSync(quarantineRoot)).toEqual([]);
+    expect(JSON.stringify(b)).not.toMatch(/SECRET|\?/);
+  });
+
+  it('a redirect without a query still works', async () => {
+    const b = await run(
+      { url: `${gh()}/query-less.bin`, checksums: `${gh()}/SHA256SUMS`, name: 'asset.bin' },
+      { list: list() },
+    );
+    expect(b).toMatchObject({ ok: true });
   });
 });
 

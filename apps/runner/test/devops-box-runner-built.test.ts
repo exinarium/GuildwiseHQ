@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -31,7 +31,7 @@ import {
 } from '../src/box/launch.ts';
 import { startEgressProxy } from '../src/sandbox/egress-proxy.ts';
 import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
-import { binHome } from './bin-home.ts';
+import { binHome, homeTemp } from './bin-home.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 import { policyCtx } from './policy-fixtures.ts';
 
@@ -426,8 +426,7 @@ describe.skipIf(!bwrapOk || !CLAUDE)(
       servers.push(up);
       await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
       const upstream = `http://127.0.0.1:${(up.address() as { port: number }).port}`;
-      const home = join(userInfo().homedir, '.aom-real-box-runner-test');
-      mkdirSync(home, { recursive: true });
+      const home = homeTemp('rbr-');
       const root = realpathSync(mkdtempSync(join(home, 'r-')));
       const agent = join(root, 'agents', 'a1');
       const requestDir = join(agent, 'devops', 'req-1');
@@ -1202,6 +1201,7 @@ describe.skipIf(!bwrapOk)(
       writeFileSync(
         bin,
         `#!/bin/sh
+cp "$CLAUDE_CONFIG_DIR/settings.json" "$PWD/settings-copy.json" 2>/dev/null
 { for a in "$@"; do echo "ARG=$a"; done
   echo "ADD_DIRS_CLAUDE_MD=\${CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD-unset}"
   ls ${toolchain} >/dev/null 2>&1 && echo TOOLCHAIN-LISTED
@@ -1271,7 +1271,10 @@ exit 0
         else process.env.AOM_RUNNER_POLICY_DIR = savedPolicy;
       }
       const configDir = boxConfigDir(sb.root, level, requestId);
-      const settings = JSON.parse(readFileSync(join(configDir, 'settings.json'), 'utf8')) as {
+      // the box's settings and launch file are per request: gone once the session has ended
+      expect(existsSync(join(configDir, 'settings.json'))).toBe(false);
+      expect(existsSync(`${configDir}.launch`)).toBe(false);
+      const settings = JSON.parse(readFileSync(join(cwd, 'settings-copy.json'), 'utf8')) as {
         permissions: { additionalDirectories: string[]; allow: string[]; deny: string[] };
       };
       return {

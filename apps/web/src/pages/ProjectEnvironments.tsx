@@ -13,6 +13,7 @@ import {
 } from '../api/queries/environments.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
+import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AddServerDialog } from '../components/environments/AddPlaceDialogs.tsx';
 import { blockingQuestions } from '../components/environments/AnswerFields.tsx';
@@ -118,6 +119,18 @@ function EnvironmentsBody({
       setParams(next, { replace: true });
     }
   }, [params, s?.proposal, setParams]);
+  // `?release=<env>&commit=<sha>`: the desk item that asks for a signature opens that environment's release sheet. Kept in
+  // state so the sheet stays open after the address is cleaned.
+  const [openRelease, setOpenRelease] = useState<{ env: string; commit: string } | null>(null);
+  useEffect(() => {
+    const env = params.get('release');
+    if (!env) return;
+    setOpenRelease({ env, commit: params.get('commit') ?? '' });
+    const next = new URLSearchParams(params);
+    next.delete('release');
+    next.delete('commit');
+    setParams(next, { replace: true });
+  }, [params, setParams]);
   // the address may end in an anchor (#places, #start-steps)
   useEffect(() => {
     if (!s) return;
@@ -488,6 +501,7 @@ function EnvironmentsBody({
               changesSinceApproval={recipe?.changes ?? []}
               onAdvanced={() => setAdvanced(true)}
               onAnswer={() => setReviewing(true)}
+              openRelease={openRelease?.env === env.name ? { commit: openRelease.commit } : undefined}
             />
           ))}
         </ul>
@@ -521,6 +535,7 @@ function EnvironmentsBody({
       </Section>
 
       <RulesSection projectId={projectId} s={s} />
+      <CiChecksBlock projectId={projectId} />
       <HistorySection projectId={projectId} labelOf={labelOf} modeHistory={s.modeHistory ?? []} />
 
       <Disclosure

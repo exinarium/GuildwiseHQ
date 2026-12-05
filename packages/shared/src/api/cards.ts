@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
+import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
   CardOrigin,
@@ -83,6 +84,8 @@ export const CardDtoSchema = z.object({
   riskTierOverridden: z.boolean(),
   /** The reviewer's risk call (null before any approval, or after a new review round starts). */
   reviewRisk: ReviewRiskDtoSchema.nullable().optional(),
+  /** "E2E change required" entries (absent or empty: none). */
+  e2eChanges: z.array(E2eChangeEntrySchema).optional(),
   /** lean team: group, Card Brief, the commit the branch is at, build evidence, the high-risk flag and the owner approval decision. */
   lean: LeanCardDtoSchema.optional(),
   docsNeeded: z.boolean(),

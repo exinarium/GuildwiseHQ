@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  E2eChangeEntrySchema,
+  E2eChangeInputSchema,
+  GuardViolation,
+  openE2eChanges,
+  parseE2eChangeNotMade,
+  renderShiftPrompt,
+  ShiftReportMsgSchema,
+  TestEvidence,
+} from '../src/index.ts';
+import { buildBrief } from './fixtures.ts';
+
+const SPEC = 'e2e/combined/specs/d-quiet.spec.ts';
+const entry = (over: Record<string, unknown> = {}) =>
+  E2eChangeEntrySchema.parse({
+    id: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+    paths: [SPEC],
+    change: 'Delete `allowDocker: true` and reword the comment above it',
+    source: 'reviewer',
+    at: '2026-12-05T00:00:00.000Z',
+    ...over,
+  });
+
+describe('E2E change schemas', () => {
+  it('an entry defaults to open; input needs 1 to 10 paths and a change', () => {
+    expect(entry().status).toBe('open');
+    expect(E2eChangeInputSchema.safeParse({ paths: [], change: 'x' }).success).toBe(false);
+    expect(E2eChangeInputSchema.safeParse({ paths: [SPEC], change: ' ' }).success).toBe(false);
+    expect(E2eChangeInputSchema.safeParse({ paths: Array(11).fill(SPEC), change: 'x' }).success).toBe(false);
+  });
+
+  it('GuardViolation carries optional paths; TestEvidence carries claims and results; the report envelope entries', () => {
+    expect(GuardViolation.parse({ rule: 'r', detail: 'd' })).toEqual({ rule: 'r', detail: 'd' });
+    expect(GuardViolation.parse({ rule: 'r', detail: 'd', paths: [SPEC] }).paths).toEqual([SPEC]);
+    const ev = TestEvidence.parse({
+      summary: 's',
+      e2eChangeClaims: [{ n: 1, made: true }],
+      e2eChanges: [{ entryId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1', made: true, commit: 'abc1234' }],
+    });
+    expect(ev.e2eChanges?.[0]?.commit).toBe('abc1234');
+    const msg = ShiftReportMsgSchema.parse({
+      v: 1,
+      id: 'm1',
+      ts: '2026-12-05T00:00:00.000Z',
+      type: 'shift.report',
+      shiftId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+      reportId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a2',
+      report: { kind: 'comment', note: 'n' },
+      e2eChanges: [{ paths: [SPEC], change: 'c', note: 'from a refused builder handoff' }],
+    });
+    expect(msg.e2eChanges?.[0]?.note).toBe('from a refused builder handoff');
+  });
+
+  it('parses --e2e-change-not-made values', () => {
+    expect(parseE2eChangeNotMade('2: the spec is gone')).toEqual({ n: 2, why: 'the spec is gone' });
+    expect(parseE2eChangeNotMade('2')).toBeNull();
+    expect(parseE2eChangeNotMade('two: x')).toBeNull();
+    expect(parseE2eChangeNotMade('0: x')).toBeNull();
+  });
+
+  it('open entries keep their order', () => {
+    const a = entry({ id: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1', status: 'made' });
+    const b = entry({ id: '019e3f6a-7b1c-7a2d-8c3e-0123456789a2' });
+    expect(openE2eChanges([a, b])).toEqual([b]);
+    expect(openE2eChanges(undefined)).toEqual([]);
+  });
+});
+
+describe('E2E changes in the shift prompt', () => {
+  const withRole = (key: string) => {
+    const b = buildBrief();
+    return {
+      ...b,
+      role: { ...b.role, key },
+      e2eChanges: [
+        entry(),
+        entry({ id: '019e3f6a-7b1c-7a2d-8c3e-0123456789a3', status: 'made', commit: 'abcdef1234' }),
+      ],
+    };
+  };
+
+  it('the tester gets numbered tasks with the report flags, entry texts as org text', () => {
+    const p = renderShiftPrompt(withRole('tester'));
+    expect(p).toContain('E2E changes required (tasks)');
+    expect(p).toContain(`1. ${SPEC}`);
+    expect(p).toContain('--e2e-change-made <n>');
+    expect(p).toContain('--e2e-change-not-made "<n>: <why>"');
+    expect(p).toContain('Done (made in abcdef1)');
+    expect(p).toMatch(/ORG TEXT \(E2E change\)[\s\S]*allowDocker/);
+  });
+
+  it('the builder is told not to edit the specs', () => {
+    const p = renderShiftPrompt(withRole('builder'));
+    expect(p).toContain('E2E changes the tester makes');
+    expect(p).toContain('Do not edit these specs');
+  });
+
+  it('a reviewer is told how to record a missing one', () => {
+    expect(renderShiftPrompt(withRole('reviewer'))).toContain('aom e2e-change --path <spec>');
+  });
+
+  it('no entries: no section', () => {
+    expect(renderShiftPrompt(buildBrief())).not.toContain('E2E change');
+  });
+});

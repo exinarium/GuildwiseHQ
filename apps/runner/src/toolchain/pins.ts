@@ -75,10 +75,10 @@ export const YTDLP = {
  * (`<platform>-<arch>`). A platform with no file entry is reported as "not managed" and nothing is downloaded for it.
  * Every entry must carry a verified 64-hex sha256; never add one with a placeholder digest.
  *
- * No platform is pinned yet: the digests for 158.0.8127.18 have not been fetched. To pin one, add an entry such as
- * `'linux-x64': { path: 'linux64/chrome-headless-shell-linux64.zip', dir: 'chrome-headless-shell-linux64', sha256 }`
- * (`linux-arm64` -> `linux-arm64/chrome-headless-shell-linux-arm64.zip`, `darwin-x64` -> `mac-x64/...-mac-x64.zip`,
- * `darwin-arm64` -> `mac-arm64/...-mac-arm64.zip`, each with the matching `dir`).
+ * Pinned 2026-12-05 for 158.0.8127.18 (revision 1254): linux-x64, linux-arm64, darwin-x64 and darwin-arm64. Both hosts
+ * were read and agreed for every platform; the owner approved the four digests on GWP-69. A platform with no entry
+ * (for example win32-x64) is not managed. To pin another platform or revision, repeat the two-host check and add an entry
+ * with the matching `path` and `dir`.
  */
 export const PLAYWRIGHT_CHROMIUM: {
   versions: Record<string, string>;
@@ -94,7 +94,28 @@ export const PLAYWRIGHT_CHROMIUM: {
   builds: {
     '1254': {
       browserVersion: '158.0.8127.18',
-      files: {},
+      files: {
+        'linux-x64': {
+          path: 'linux64/chrome-headless-shell-linux64.zip',
+          dir: 'chrome-headless-shell-linux64',
+          sha256: '18352d22cb0cdf520cbff2ad8c41391f0e02a72886cb53b0fde4bdfc4bd075d6',
+        },
+        'linux-arm64': {
+          path: 'linux-arm64/chrome-headless-shell-linux-arm64.zip',
+          dir: 'chrome-headless-shell-linux-arm64',
+          sha256: 'b136462898353d94c7fab50f9cdaa6d8f0d4c190153916936aa0a03353a26bf2',
+        },
+        'darwin-x64': {
+          path: 'mac-x64/chrome-headless-shell-mac-x64.zip',
+          dir: 'chrome-headless-shell-mac-x64',
+          sha256: '81d6496c4e9b7c6a9f8d9cb18beef47d7da8eb235d1d5089f7385d19c1e378be',
+        },
+        'darwin-arm64': {
+          path: 'mac-arm64/chrome-headless-shell-mac-arm64.zip',
+          dir: 'chrome-headless-shell-mac-arm64',
+          sha256: 'f34261d2aad94fb71b336597acabf20166ee5a2f14926c731f33d04c5da6cd3f',
+        },
+      },
     },
   },
 };

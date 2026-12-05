@@ -19,14 +19,7 @@ export function minisigKeyId(minisig: string): string | null {
   return p ? p.keyId : null;
 }
 
-/** The public key line of a pasted `.pub` file (its last non-comment line), or the line itself. */
-export function publicKeyLine(text: string): string {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('untrusted comment:'));
-  return lines[lines.length - 1] ?? '';
-}
+export { publicKeyLine } from '@aom/shared';
 
 function parseMinisig(text: string): {
   alg: string;

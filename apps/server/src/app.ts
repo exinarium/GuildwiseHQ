@@ -46,6 +46,7 @@ import type { Ctx } from './context.ts';
 import { createCostStampInterceptor } from './costs/stamp.ts';
 import { createPool } from './db/pool.ts';
 import { one, rows } from './db/sql.ts';
+import { CiSourceReadHub } from './delivery/ci-import.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
@@ -57,7 +58,7 @@ import { ConcurrencyError } from './eventstore/types.ts';
 import { createExtensionHost, type ServerExtension } from './extension.ts';
 import { registerHrHook } from './hr/hr.ts';
 import { journeyHookRoutes } from './journeys/hooks/route.ts';
-import { createMailer, type Mailer } from './mail/mailer.ts';
+import { createMailer, type Mailer, type MailTransport } from './mail/mailer.ts';
 import { withSimulationPrefix } from './mail/simulation.ts';
 import { registerMediaProxy } from './media-proxy.ts';
 import { createOrgStatusInterceptor } from './orgs/guard.ts';
@@ -177,6 +178,8 @@ export interface BuildOptions {
   /** Runs once the app is built and before the background services start (boot steps such as the signed-runner sweep). */
   beforeBackground?: (ctx: Ctx) => Promise<void>;
   mailer?: Mailer;
+  /** The SMTP transport of the real mailer (tests capture the built message); ignored when `mailer` is set. */
+  mailTransport?: MailTransport;
   /** The Anthropic client of the landing-page assistant (tests pass a fake; default: the real SDK when a key is set). */
   assistantClient?: AnthropicLike | null;
   /** Facebook and LinkedIn; tests pass a fake, nothing else reaches those networks. */
@@ -408,7 +411,15 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   const pool = createPool(config.databaseUrl);
   const store = new PgEventStore(pool, buildProjectors(), clock);
   const notifier = new Notifier(config.databaseUrl, store, (err) => app.log.error({ err }, 'notifier error'));
-  const mailer = withSimulationPrefix(opts.mailer ?? createMailer(config.smtpUrl, config.mailFrom), pool);
+  const mailer = withSimulationPrefix(
+    opts.mailer ??
+      createMailer(config.smtpUrl, config.mailFrom, {
+        supportFrom: config.supportFrom,
+        log: app.log,
+        ...(opts.mailTransport ? { transport: opts.mailTransport } : {}),
+      }),
+    pool,
+  );
   const ctx: Ctx = {
     config,
     clock,
@@ -676,6 +687,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   ctx.services.webhookRelay = new RelayHub(ctx);
   ctx.services.webhookRelay.start();
   ctx.services.commitProbe = new CommitProbeHub(ctx);
+  ctx.services.ciSourceRead = new CiSourceReadHub(ctx);
   ctx.services.formsOffline = createFormsOfflineService(ctx);
   ctx.services.storage = new StorageRelay({
     config: ctx.config.storage,

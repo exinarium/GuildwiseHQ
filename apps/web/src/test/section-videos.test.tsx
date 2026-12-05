@@ -351,6 +351,8 @@ describe('a video in a tour card', () => {
     render(<TourVideo slug="desk" onShown={shown} />);
     expect(await screen.findByTestId('tour-video')).toBeInTheDocument();
     expect(screen.getByTestId('desk-player')).toBeInTheDocument();
-    expect(shown).toHaveBeenLastCalledWith(true);
+    // TourVideo tells the card from an effect, which React runs in a later task than the commit that findBy saw
+    // (the update comes from the fetch chain, outside act): wait for the effect instead of assuming it already ran.
+    await waitFor(() => expect(shown).toHaveBeenLastCalledWith(true));
   });
 });
