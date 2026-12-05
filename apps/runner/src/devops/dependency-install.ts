@@ -265,7 +265,6 @@ export function classifySpec(
   if (isRegistrySpec(v)) return { kind: 'registry' };
   if (/^link:/i.test(v)) {
     const p = v.slice(5);
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL, CR and LF are refused in a path
     if (p === '' || /^([/~]|[A-Za-z]:)/.test(p) || /[\\\0\r\n]/.test(p))
       return { kind: 'refused', rule: 'absolute link' };
     return { kind: 'link', path: p };
@@ -300,7 +299,7 @@ const npmName = (n: string): string | null =>
 
 /** A lockfile `version:` value: a version, a peer-suffixed version or an alias target; else judged as a spec. */
 const lockVersion = (v: string): ReturnType<typeof classifySpec> => {
-  const bare = v.replace(/(\([^()]*\))+$/, '');
+  const bare = v.split('(')[0] as string; // peer suffixes nest: 7.2.0(a@1(b@2))
   if (/^[\w.+-]+$/.test(bare) || /^(@[\w.-]+\/)?[\w.-]+@[\w.+-]+$/.test(bare)) return { kind: 'registry' };
   return classifySpec(v);
 };

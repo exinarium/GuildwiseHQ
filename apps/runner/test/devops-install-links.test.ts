@@ -137,6 +137,14 @@ describe('relative links', () => {
 });
 
 describe('lockfile contents', () => {
+  it('nested peer suffixes on importer and snapshot versions are versions, not specs', () => {
+    const v = '7.2.0(@babel/core@7.2.0(supports-color@5.5.0))(react@18.3.1)';
+    const pnpm = `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      babel-x:\n        specifier: ^7.2.0\n        version: ${v}\n      get-caller-file:\n        specifier: ^2.0.5\n        version: 2.0.5\npackages:\n  babel-x@7.2.0:\n    resolution: {integrity: sha512-x}\nsnapshots:\n  babel-x@${v}:\n    dependencies:\n      fast-json-patch: 3.1.1\n      '@actions/github': 6.0.0\n      '@babel/core': ${v}\n      alias: '@scope/real@1.0.0(x@1(y@2))'\n`;
+    expect(scanWorkspace(ws({ 'package.json': P, 'pnpm-lock.yaml': pnpm }))).toEqual([]);
+    const bad = pnpm.replace("'@scope/real@1.0.0(x@1(y@2))'", "'github:o/r(x@1)'");
+    expect(scanWorkspace(ws({ 'package.json': P, 'pnpm-lock.yaml': bad })).join()).toContain('git URL');
+  });
+
   it('package names ending in file, patch or github are not specs', () => {
     const pnpm = `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      yargs:\n        specifier: ^17.0.0\n        version: 17.7.2\npackages:\n  get-caller-file@2.0.5:\n    resolution: {integrity: sha512-x}\n  fast-json-patch@3.1.1:\n    resolution: {integrity: sha512-y}\nsnapshots:\n  yargs@17.7.2:\n    dependencies:\n      get-caller-file: 2.0.5\n      fast-json-patch: 3.1.1\n      '@actions/github': 6.0.0\n      '@types/x': 1.0.0(peer@1.0.0)\n`;
     expect(scanWorkspace(ws({ 'package.json': P, 'pnpm-lock.yaml': pnpm }))).toEqual([]);
