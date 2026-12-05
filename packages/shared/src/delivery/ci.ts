@@ -26,8 +26,22 @@ const RepoRelPath = z
     { message: 'a folder inside the repository (no leading slash, no ..)' },
   );
 
+export const CI_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** Variables the sandbox sets itself: a job or step cannot set them. */
+export const CI_RESERVED_ENV: ReadonlySet<string> = new Set(['PATH', 'HOME', 'PWD', 'SHELL', 'USER', 'TMPDIR']);
+export const CI_MAX_ENV = 40;
+
+const CiEnvSchema = z
+  .record(
+    z.string().regex(CI_ENV_NAME, 'a variable name is letters, digits and _'),
+    z.string().max(2000, 'a variable value is at most 2000 characters'),
+  )
+  .refine((e) => Object.keys(e).length <= CI_MAX_ENV, `at most ${CI_MAX_ENV} variables`);
+
 const CiStepSchema = z.strictObject({
   name: z.string().trim().min(1, 'a step needs a name').max(80, 'a step name is at most 80 characters'),
+  workdir: RepoRelPath.optional(),
+  env: CiEnvSchema.optional(),
   run: z
     .string()
     .max(4000, 'the command is longer than 4000 characters')
@@ -54,6 +68,7 @@ const CiJobSchema = z.strictObject({
     .max(60, 'a job name is at most 60 characters')
     .regex(/^[A-Za-z0-9][A-Za-z0-9 ._()-]*$/, 'a job name is letters, digits, spaces and . _ ( ) -'),
   workdir: RepoRelPath.optional(),
+  env: CiEnvSchema.optional(),
   timeoutMin: z.number().int().min(1).max(360).optional(),
   services: z.array(CiServiceSchema).max(3).default([]),
   secrets: z.array(z.string().regex(SECRET_NAME, 'a secret name is UPPER_SNAKE_CASE')).max(20).default([]),
@@ -138,6 +153,21 @@ export function validateCiDefinition(input: unknown): CiParse {
     if (dupSecret) return { ok: false, error: `job "${job.name}" asks for the secret ${dupSecret} twice` };
     if (job.services.filter((s) => s.kind === 'postgres').length > 1)
       return { ok: false, error: `job "${job.name}" has two test Postgres services: one is enough` };
+    const envProblem = (env: Record<string, string> | undefined, at: string): string | null => {
+      for (const name of Object.keys(env ?? {})) {
+        if (CI_RESERVED_ENV.has(name)) return `${at}: the variable ${name} is set by the sandbox itself`;
+        if (job.secrets.includes(name)) return `${at}: the variable ${name} has the name of a secret the job asks for`;
+        if (job.services.some((s) => s.urlEnv === name))
+          return `${at}: the variable ${name} is given by the test Postgres`;
+      }
+      return null;
+    };
+    const jobEnv = envProblem(job.env, `job "${job.name}"`);
+    if (jobEnv) return { ok: false, error: jobEnv };
+    for (const [i, step] of job.steps.entries()) {
+      const stepEnv = envProblem(step.env, `job "${job.name}", step ${i + 1} ("${step.name}")`);
+      if (stepEnv) return { ok: false, error: stepEnv };
+    }
   }
   return { ok: true, definition: def };
 }
@@ -161,6 +191,15 @@ export function parseCiDefinition(text: string): CiParse {
   return validateCiDefinition(raw);
 }
 
+/** Variables with sorted keys, or undefined when there are none (so a file without variables keeps its bytes). */
+function envOut(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  const keys = Object.keys(env ?? {}).sort();
+  if (!keys.length || !env) return undefined;
+  const out: Record<string, string> = {};
+  for (const k of keys) out[k] = env[k] as string;
+  return out;
+}
+
 /** Fixed key order and defaults written out: the same definition always gives the same bytes (and the same hash). */
 export function serializeCiDefinition(def: CiDefinition): string {
   const doc = {
@@ -169,6 +208,7 @@ export function serializeCiDefinition(def: CiDefinition): string {
     jobs: def.jobs.map((j) => ({
       name: j.name,
       ...(j.workdir ? { workdir: j.workdir } : {}),
+      ...(envOut(j.env) ? { env: envOut(j.env) } : {}),
       ...(j.timeoutMin !== undefined ? { timeoutMin: j.timeoutMin } : {}),
       ...(j.services.length
         ? {
@@ -181,7 +221,12 @@ export function serializeCiDefinition(def: CiDefinition): string {
           }
         : {}),
       ...(j.secrets.length ? { secrets: [...j.secrets] } : {}),
-      steps: j.steps.map((s) => ({ name: s.name, run: s.run })),
+      steps: j.steps.map((s) => ({
+        name: s.name,
+        ...(s.workdir ? { workdir: s.workdir } : {}),
+        ...(envOut(s.env) ? { env: envOut(s.env) } : {}),
+        run: s.run,
+      })),
     })),
   };
   return `# CI checks for ${def.repo}. Edit them on the Environments page; any change needs the Owner's approval.\n${stringifyYaml(doc, { lineWidth: 0 })}`;
@@ -227,7 +272,25 @@ export function withoutCiFiles(inspect: RecipeInspectResult): RecipeInspectResul
   return { ...inspect, files, lint, hash };
 }
 
-const stepKey = (s: CiStep) => `${s.name}\0${s.run}`;
+const envKey = (env: Record<string, string> | undefined) =>
+  Object.keys(env ?? {})
+    .sort()
+    .map((k) => `${k}=${env?.[k]}`)
+    .join('\0');
+const stepKey = (s: CiStep) => `${s.name}\0${s.workdir ?? ''}\0${envKey(s.env)}\0${s.run}`;
+
+/** Names only: a value is never put in a change line. */
+function envChanges(n: string, a: Record<string, string> | undefined, o: Record<string, string> | undefined): string[] {
+  const out: string[] = [];
+  const av = a ?? {};
+  const ov = o ?? {};
+  for (const k of Object.keys(ov).sort()) {
+    if (!(k in av)) out.push(`Job ${n}: variable ${k} set`);
+    else if (av[k] !== ov[k]) out.push(`Job ${n}: variable ${k} changed`);
+  }
+  for (const k of Object.keys(av).sort()) if (!(k in ov)) out.push(`Job ${n}: variable ${k} removed`);
+  return out;
+}
 const svcText = (s: CiService) => `test Postgres ${s.version}`;
 
 /** Plain-words changes between the approved and the observed definition, for the approval view. */
@@ -253,6 +316,7 @@ export function ciDiff(approved: CiDefinition | null, observed: CiDefinition | n
       out.push(
         `Job ${n}: timeout changed to ${oj.timeoutMin === undefined ? 'the default' : `${oj.timeoutMin} min`}`,
       );
+    out.push(...envChanges(n, aj.env, oj.env));
     const as = aj.services.map(svcText).join(', ');
     const os = oj.services.map(svcText).join(', ');
     if (as !== os) out.push(`Job ${n}: services changed to ${os || 'none'}`);
@@ -268,6 +332,9 @@ export function ciDiff(approved: CiDefinition | null, observed: CiDefinition | n
       else if (as1 && !os1) out.push(`Job ${n}: step ${i + 1} (${as1.name}) removed`);
       else if (as1 && os1) {
         if (as1.name !== os1.name) out.push(`Job ${n}: step ${i + 1} renamed to ${os1.name}`);
+        if ((as1.workdir ?? '') !== (os1.workdir ?? ''))
+          out.push(`Job ${n}: step ${i + 1} folder changed to ${os1.workdir ?? 'the job folder'}`);
+        if (envKey(as1.env) !== envKey(os1.env)) out.push(`Job ${n}: step ${i + 1} variables changed`);
         if (as1.run !== os1.run) out.push(`Job ${n}: step ${i + 1} command changed`);
       }
     }

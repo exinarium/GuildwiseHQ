@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { type CiDefinition, ciDiff, parseCiDefinition, serializeCiDefinition, validateCiDefinition } from '../src/delivery/index.ts';
+
+const def = (job: Record<string, unknown>): CiDefinition => {
+  const r = validateCiDefinition({ version: 1, repo: 'acme/web', jobs: [{ name: 'test', steps: [{ name: 's', run: 'x' }], ...job }] });
+  if (!r.ok) throw new Error(r.error);
+  return r.definition;
+};
+
+describe('CI checks: variables and step folders', () => {
+  it('a definition without the new fields keeps its exact bytes', () => {
+    const text = serializeCiDefinition(def({ workdir: 'web' }));
+    expect(text).toBe(
+      "# CI checks for acme/web. Edit them on the Environments page; any change needs the Owner's approval.\nversion: 1\nrepo: acme/web\njobs:\n  - name: test\n    workdir: web\n    steps:\n      - name: s\n        run: x\n",
+    );
+  });
+
+  it('round-trips env and workdir with sorted keys, and leaves empty env out', () => {
+    const d = def({
+      env: { ZED: '1', ALPHA: 'a' },
+      steps: [
+        { name: 'one', workdir: 'api', env: { B: '2', A: '1' }, run: 'make' },
+        { name: 'two', env: {}, run: 'ls' },
+      ],
+    });
+    const text = serializeCiDefinition(d);
+    expect(text).toContain('    env:\n      ALPHA: a\n      ZED: "1"\n');
+    expect(text).toContain('      - name: one\n        workdir: api\n        env:\n          A: "1"\n          B: "2"\n        run: make\n');
+    expect(text).toContain('      - name: two\n        run: ls\n');
+    const back = parseCiDefinition(text);
+    expect(back.ok && serializeCiDefinition(back.definition)).toBe(text);
+  });
+
+  it('refuses reserved names, secret names and the Postgres URL variable', () => {
+    const v = (job: Record<string, unknown>) =>
+      validateCiDefinition({ version: 1, repo: 'r', jobs: [{ name: 'j', steps: [{ name: 's', run: 'x' }], ...job }] });
+    expect(v({ env: { PATH: '/x' } })).toMatchObject({ ok: false, error: expect.stringContaining('set by the sandbox') });
+    expect(v({ secrets: ['NPM_TOKEN'], env: { NPM_TOKEN: 'x' } })).toMatchObject({ ok: false });
+    expect(v({ services: [{ kind: 'postgres' }], steps: [{ name: 's', env: { DATABASE_URL: 'x' }, run: 'x' }] })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('step 1'),
+    });
+    expect(v({ env: { '1BAD': 'x' } }).ok).toBe(false);
+    expect(v({ steps: [{ name: 's', workdir: '../up', run: 'x' }] }).ok).toBe(false);
+  });
+
+  it('ciDiff names variables and folders, never values', () => {
+    const a = def({ env: { A: 'secret-ish', B: 'b' }, steps: [{ name: 's', run: 'x' }] });
+    const b = def({ env: { A: 'other', C: 'c' }, steps: [{ name: 's', workdir: 'web', env: { X: '1' }, run: 'x' }] });
+    const changes = ciDiff(a, b);
+    expect(changes).toEqual([
+      'Job test: variable A changed',
+      'Job test: variable C set',
+      'Job test: variable B removed',
+      'Job test: step 1 folder changed to web',
+      'Job test: step 1 variables changed',
+    ]);
+    expect(changes.join(' ')).not.toContain('other');
+  });
+});
