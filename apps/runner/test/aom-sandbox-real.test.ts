@@ -12,6 +12,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { issueShiftCredential, sessionEnvDirOf } from '../src/session/shift-credential.ts';
 import { startApprovalsWindow } from '../src/window/server.ts';
+import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
 import { cleanupTmp } from './helpers.ts';
 import { policyCtx } from './policy-fixtures.ts';
@@ -34,15 +35,22 @@ const bwrapOk =
   spawnSync('bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', 'true'], { encoding: 'utf8' }).status === 0;
 const enabled = CLAUDE !== undefined && bwrapOk;
 
-const HOME_BASE = join(userInfo().homedir, '.aom-real-aom-sandbox-test');
+let homeBaseDir = '';
+/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+const homeBase = (): string => {
+  homeBaseDir ||= homeTemp('ras-');
+  return homeBaseDir;
+};
 const ipc = new IpcServer();
 
 /** `dist/aom.mjs` as the release builds it (tsup.config.ts): from source, `tsx` itself needs a Unix socket. */
-const BUNDLE_DIR = join(HOME_BASE, 'dist');
-const AOM_BUNDLE = join(BUNDLE_DIR, 'aom.mjs');
+let BUNDLE_DIR = '';
+let AOM_BUNDLE = '';
 
 beforeAll(async () => {
   if (!enabled) return;
+  BUNDLE_DIR = join(homeBase(), 'dist');
+  AOM_BUNDLE = join(BUNDLE_DIR, 'aom.mjs');
   const req = createRequire(createRequire(import.meta.url).resolve('tsup'));
   // tsup's own esbuild (not a direct dependency of the runner)
   const esbuild = req('esbuild') as { build(o: Record<string, unknown>): Promise<unknown> };
@@ -65,7 +73,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  rmSync(HOME_BASE, { recursive: true, force: true });
+  removeHomeTemp(homeBaseDir);
   for (const s of fakeServers) s.close();
   await ipc.stop();
 });
@@ -84,8 +92,8 @@ async function runAomAs(
   command: string,
   layout: EnvDirLayout = 'scoped',
 ): Promise<{ output: string; stderr: string; calls: IpcRpcRequest[] }> {
-  mkdirSync(HOME_BASE, { recursive: true });
-  const root = realpathSync(mkdtempSync(join(HOME_BASE, 'r-')));
+  mkdirSync(homeBase(), { recursive: true });
+  const root = realpathSync(mkdtempSync(join(homeBase(), 'r-')));
   const paths = runnerPaths(root);
   // the shim writeShims makes for a bundled runner
   mkdirSync(paths.bin, { recursive: true });

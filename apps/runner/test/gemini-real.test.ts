@@ -3,19 +3,16 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { sealLarge } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GeminiAdapter } from '../src/adapters/gemini.ts';
 import { probeHarnessSandbox, resetHarnessProbe } from '../src/adapters/harness-session.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
@@ -24,6 +21,7 @@ import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
+import { homeTemp } from './bin-home.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 /**
@@ -34,10 +32,9 @@ import { sealOrg, sealWs } from './seal-helpers.ts';
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
 const BIN = process.env.AOM_GEMINI_REAL_BIN;
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-gemini-real-')));
+let root = '';
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
   for (const s of servers) s.close();
 });
 
@@ -206,6 +203,9 @@ async function setup(
 const toolOut = (ev: RuntimeEvent[]) => ev.filter((e) => e.kind === 'toolresult');
 
 describe.skipIf(!BIN || !bwrapOk)('the Gemini CLI adapter against the real gemini binary', () => {
+  beforeAll(() => {
+    root = realpathSync(homeTemp('gem-r-'));
+  });
   it('runs a builder in the sandbox with the key injected by the proxy, and parses the real events', async () => {
     resetHarnessProbe();
     const probe = `echo HOME=$HOME; env | grep -c -E 'AIza|GEMINI_API_KEY' | sed 's/^/KEYENV=/'; cat ${'${OUTSIDE}'} 2>&1 | head -1; ls /home 2>&1 | head -2; echo hi > built.txt && echo WROTE; curl -sS -m 3 --noproxy '*' http://127.0.0.1:1/ 2>&1 | head -1; aom report ok`;
