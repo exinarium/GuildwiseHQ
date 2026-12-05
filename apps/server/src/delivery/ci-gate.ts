@@ -5,6 +5,7 @@ import {
   type CiHoldRepo,
   type CiJobResult,
   type CiVerdict,
+  ciPassesAgainNote,
   ciRepoFailing,
   ciSlug,
   type Gate,
@@ -17,6 +18,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { sameJson } from './canonical-json.ts';
 import { latestCiResult, requestCiRuns } from './ci-runs.ts';
+import { closeCiStreak, ensureCiStreak, openDeskItemId } from './ci-streak.ts';
 import { closeDeskNotice, upsertDeskNotice } from './notices.ts';
 
 /**
@@ -460,6 +462,12 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
       data: n.data,
       pinned: true,
     });
+    await ensureCiStreak(ctx, {
+      orgId: hold.org_id,
+      projectId,
+      env,
+      deskItemId: await openDeskItemId(ctx.pool, key),
+    });
     return;
   }
   // the newest run of the environment says why nothing waits any more: a run that goes ahead (a released hold, or a
@@ -470,7 +478,19 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
       ORDER BY created_at DESC, updated_at DESC LIMIT 1`,
     [projectId, env],
   );
-  await closeDeskNotice(ctx, key, undefined, last?.status === 'cancelled' ? CI_HOLD_GONE : CI_PASSES_AGAIN);
+  if (last?.status === 'cancelled') {
+    await closeCiStreak(ctx, { projectId, env, reason: 'hold_gone' });
+    await closeDeskNotice(ctx, key, undefined, CI_HOLD_GONE);
+    return;
+  }
+  const envLabel = (await envLabelOf(ctx.pool, projectId, env)) ?? env;
+  const refs = await closeCiStreak(ctx, {
+    projectId,
+    env,
+    reason: 'passed',
+    passText: `CI passes again (${envLabel}). This card can be closed when its own work is done.`,
+  });
+  await closeDeskNotice(ctx, key, undefined, ciPassesAgainNote(refs));
 }
 
 async function envLabelOf(db: Queryable, projectId: string, env: string): Promise<string | null> {
