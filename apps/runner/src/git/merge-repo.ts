@@ -12,8 +12,8 @@ import { isProtectedBranchRejection, withPushReport } from './gh.ts';
 import {
   appPushEntry,
   casUpdateRef,
-  type GitOptions,
   GitError,
+  type GitOptions,
   type GitResult,
   git,
   originTip,
