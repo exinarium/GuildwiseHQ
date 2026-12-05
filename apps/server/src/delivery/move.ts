@@ -254,7 +254,7 @@ export async function startMove(
   if (!built.ok) throw unprocessable('cannot_move', built.blockers.join(' '));
   const running = await one(
     ctx.pool,
-    `SELECT 1 AS x FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status IN ('requested','waiting_release','queued','running')`,
+    `SELECT 1 AS x FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status IN ('requested','waiting_release','waiting_ci','queued','running')`,
     [projectId, env.name],
   );
   if (running)

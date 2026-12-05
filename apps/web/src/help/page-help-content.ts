@@ -202,6 +202,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'The last CI run per repository: each job passed or failed, how long it took, the step that failed and the end of its log. Secrets are masked.',
       },
       {
+        name: 'Blocked: CI failing',
+        text: 'An environment that waits for CI checks updates only once CI passed for every repository in the version, each on its exact commit. While CI fails it is blocked, the Owner has one Desk item, and it updates by itself once CI passes again.',
+      },
+      {
         name: 'Releases switch',
         text: 'On or Paused. Pausing stops automatic updates after a merge, the Release and Update now buttons, and the deploy follow-ups that use these environments.',
       },

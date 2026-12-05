@@ -31,6 +31,18 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { workstationServesOrg } from '../simulation/fit.ts';
 import { ciGuardReason } from './ci-checks.ts';
+import {
+  afterCiHold,
+  type CiEnvRepo,
+  carryRefused,
+  ciHoldText,
+  ciSnapshot,
+  ciWaitingEvent,
+  ensureCiCommitSet,
+  FULL_SHA,
+  gatesRequireCi,
+  refreshCiBlockNotice,
+} from './ci-gate.ts';
 import type { ProbeAnswer } from './commit-probe.ts';
 import { targetComputerRemoved } from './computer-removed.ts';
 import { environmentRoles } from './environments.ts';
@@ -99,6 +111,11 @@ export interface RequestDeployInput {
    */
   commitSource?: DeployRunCommitSource | undefined;
   commitSourceDetail?: string | undefined;
+  /**
+   * Server-internal: the re-check of a run held by the CI gate (`reconcileCiHolds`). A CI run that ended in an error is
+   * then not asked for again (only a new request retries it), so an offline workstation never starts a run per pass.
+   */
+  ciRecheck?: boolean | undefined;
   /** The commit a preview showed. When the default now resolves to another commit the request is refused (409 `commit_moved`). */
   expectCommit?: string | undefined;
 }
@@ -107,7 +124,7 @@ export interface DeployRunOutcome {
   runId: string;
   target: string;
   /** What became of it: running soon (`queued`: the command is on its way), waiting for a releaser, or refused. */
-  status: 'queued' | 'waiting_release' | 'refused';
+  status: 'queued' | 'waiting_release' | 'waiting_ci' | 'refused';
   waitingFor?: 'owner' | 'ceo';
   refusal?: string;
   detail?: string;
@@ -706,6 +723,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   let wakeCeo: { runId: string; target: string } | null = null;
   let notice: { runId: string; target: string } | null = null;
   const events: AppendInput[] = [];
+  const ciHolds: Array<Parameters<typeof afterCiHold>[1]> = [];
+  let ciSettled = false;
   let dryRuns = false;
   for (const t of chosen) {
     const runId = randomUUID();
@@ -873,8 +892,40 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       sourceDetail = r.sourceDetail;
       resolvedBranch = r.branch;
     }
-    if (!trial && !input.rollback) finalVerdict = await evaluateEnvGate(ctx.pool, { ...gateInput, commit });
-    if (finalVerdict && !finalVerdict.satisfied) {
+    // The CI gate: the repositories going into this version (the deploy commit and the submodule commits it pins) are
+    // read once per commit; environments without `ci` in their gate do none of this.
+    let ciNotReadReason: string | undefined;
+    const needsCi = !trial && !input.rollback && gatesRequireCi(gates);
+    if (needsCi && commit && repoRow) {
+      if (!FULL_SHA.test(commit)) {
+        const r = await resolveHere(commit);
+        if (!r) continue;
+        commit = r.sha;
+      }
+      const set = await ensureCiCommitSet(ctx, {
+        projectId: project.id,
+        repo: repoRow as CiEnvRepo,
+        commit,
+        workstationId: ws.id,
+      });
+      if (!set.ok) ciNotReadReason = set.reason;
+    }
+    if (!trial && !input.rollback)
+      finalVerdict = await evaluateEnvGate(ctx.pool, {
+        ...gateInput,
+        commit,
+        ...(needsCi ? { repo: (repoRow as CiEnvRepo | null) ?? null, ciNotReadReason } : {}),
+      });
+    // Only CI is missing (still running, or failing): the run waits for it instead of being refused.
+    const ciWait =
+      finalVerdict &&
+      !finalVerdict.satisfied &&
+      finalVerdict.ci &&
+      (finalVerdict.ci.state === 'pending' || finalVerdict.ci.state === 'failing') &&
+      (finalVerdict.missingOther ?? []).length === 0
+        ? finalVerdict.ci
+        : null;
+    if (finalVerdict && !finalVerdict.satisfied && !ciWait) {
       refuse(
         'gate_unsatisfied',
         `the gate for ${env.name} does not hold yet: ${finalVerdict.missing.join('; ')}`,
@@ -886,7 +937,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
 
     // R30: a target that takes only a signed runner deploys a shipped release whose runner carries a signature by its key.
     let signing: DeployExecPayload['signing'];
-    if (!runDry) {
+    if (!runDry && !ciWait) {
       const g = await signingGate(ctx.pool, project.id, t, commit);
       if (g.required && 'refusal' in g) {
         refuse(RUNNER_SIGNATURE_REQUIRED, g.refusal, [`a signed runner for ${targetName}`], commit);
@@ -899,8 +950,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     // another waiting one is replaced by this newer request; a running one is never touched.
     const open = await one(
       ctx.pool,
-      `SELECT id, status, hash, commit FROM deploy_runs WHERE project_id=$1 AND env=$2 AND target_name=$3
-          AND status IN ('requested','waiting_release','queued','running') AND NOT trial`,
+      `SELECT id, status, hash, commit, ci FROM deploy_runs WHERE project_id=$1 AND env=$2 AND target_name=$3
+          AND status IN ('requested','waiting_release','waiting_ci','queued','running') AND NOT trial`,
       [project.id, env.name, targetName],
     );
     if (!trial && open && (open.status === 'running' || open.status === 'queued')) {
@@ -910,8 +961,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     const decision = trial
       ? ({ release: true, by: actorOnly(input.requester) } as const)
       : releaseDecision(env, input.requester, production);
+    // A held run (release queue or CI) with the same recipe and commit is the one to go on with: the commit that
+    // passed CI is the commit that deploys.
     const reuse =
-      !trial && open?.status === 'waiting_release' && open.hash === hash && (open.commit ?? null) === commit;
+      !trial &&
+      (open?.status === 'waiting_ci' || (open?.status === 'waiting_release' && !ciWait)) &&
+      open.hash === hash &&
+      (open.commit ?? null) === commit;
     if (!trial && open && !reuse)
       events.push({
         streamId: streamId.project(project.id),
@@ -922,6 +978,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         actor: SYSTEM_ACTOR,
         scope: projectScope(project.org_id, project.id),
       });
+    // a CI hold that is replaced or released here without a new hold: its Desk item is settled after the append
+    if (!trial && open?.status === 'waiting_ci' && !ciWait) ciSettled = true;
     const id = reuse ? (open?.id as string) : runId;
     if (!reuse)
       events.push({
@@ -954,6 +1012,37 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         actor: actorEvent(input.requester),
         scope: projectScope(project.org_id, project.id),
       });
+    if (ciWait) {
+      // a refused request (no CI workstation) leaves no result: a re-check of the same hold keeps it refused
+      const snapshot = reuse ? carryRefused(ciSnapshot(ciWait), open?.ci) : ciSnapshot(ciWait);
+      const h = {
+        orgId: project.org_id as string,
+        projectId: project.id as string,
+        env: env.name,
+        runId: id,
+      };
+      // an unchanged re-check of the same held run appends nothing
+      const ev = ciWaitingEvent(h, snapshot, reuse ? open?.ci : null);
+      if (ev) events.push(ev);
+      ciHolds.push({
+        ...h,
+        facts: {
+          known: true,
+          repos: [...ciWait.failing, ...ciWait.pending, ...ciWait.passed, ...ciWait.notChecked],
+        },
+        snapshot,
+        // an error result is asked again only by a new request, never by a re-check of the same hold
+        retryErrors: !input.ciRecheck && !reuse,
+      });
+      outcomes.push({
+        runId: id,
+        target: targetName,
+        status: 'waiting_ci',
+        detail: ciHoldText(snapshot.state, snapshot.repos),
+        missing: ciWait.missing,
+      });
+      continue;
+    }
     if (decision.release) {
       events.push({
         streamId: streamId.project(project.id),
@@ -1050,6 +1139,14 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     });
   for (const ws of new Set(commands.map((c) => c.ws)))
     void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
+  for (const h of ciHolds)
+    await afterCiHold(ctx, h).catch((err) =>
+      ctx.log.warn({ err, runId: h.runId }, 'CI hold follow-up failed'),
+    );
+  if (ciSettled && ciHolds.length === 0)
+    await refreshCiBlockNotice(ctx, project.id, env.name).catch((err) =>
+      ctx.log.warn({ err, env: env.name }, 'closing the CI blocked notice failed'),
+    );
   const waiting = outcomes.filter((o) => o.status === 'waiting_release');
   if (waiting.length > 0) {
     const first = waiting[0] as DeployRunOutcome;
@@ -1103,6 +1200,11 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       `${env.name} on ${waiting.map((q) => q.target).join(', ')} is ready and waits in the release queue for ${who} to press Release.`,
     );
   }
+  const ciWaiting = outcomes.filter((o) => o.status === 'waiting_ci');
+  if (ciWaiting.length)
+    parts.push(
+      `${env.name} on ${ciWaiting.map((q) => q.target).join(', ')} waits for CI checks before it is deployed: ${ciWaiting[0]?.detail ?? ''}`,
+    );
   for (const r of refused)
     parts.push(`${r.target ? `${r.target}: ` : ''}refused (${r.refusal}): ${r.detail}`);
   return { runs: outcomes, message: parts.join(' ') };
@@ -1270,7 +1372,7 @@ export async function cancelRun(
   await managerOf(ctx, user, orgId);
   const run = await one(ctx.pool, 'SELECT * FROM deploy_runs WHERE id=$1 AND org_id=$2', [runId, orgId]);
   if (!run) throw notFound('release not found');
-  if (run.status !== 'waiting_release') return;
+  if (run.status !== 'waiting_release' && run.status !== 'waiting_ci') return;
   await ctx.store.append([
     {
       streamId: streamId.project(run.project_id),
@@ -1282,6 +1384,10 @@ export async function cancelRun(
       scope: projectScope(orgId, run.project_id),
     },
   ]);
+  if (run.status === 'waiting_ci') {
+    await refreshCiBlockNotice(ctx, run.project_id, run.env);
+    return;
+  }
   const left = await one(
     ctx.pool,
     `SELECT 1 FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status='waiting_release'`,

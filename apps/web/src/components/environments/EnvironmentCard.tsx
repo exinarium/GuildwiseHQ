@@ -34,6 +34,7 @@ import {
   withEnv,
 } from './answers.ts';
 import { ChooseComputerDialog } from './ChooseComputerDialog.tsx';
+import { CiHoldBanner } from './CiHoldBanner.tsx';
 import { EnvironmentDialog } from './EnvironmentDialog.tsx';
 import {
   agoText,
@@ -207,6 +208,8 @@ export function EnvironmentCard({
             <span className="tnum ml-auto text-sm text-muted">v{status.version.replace(/^v/, '')}</span>
           )}
         </div>
+
+        <CiHoldBanner env={env.name} ci={status?.ci ?? null} />
 
         <dl className="grid gap-x-4 gap-y-1 text-sm grid-cols-[5.5rem_1fr]">
           <dt className="text-subtle">Place</dt>

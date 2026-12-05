@@ -430,7 +430,7 @@ export const deliveryProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE deploy_runs SET status='queued', waiting_for=NULL, gate=$2::jsonb, evidence=$3::jsonb, released_by=$4::jsonb, updated_at=$5
-        WHERE id=$1 AND status IN ('requested','waiting_release')`,
+        WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci')`,
       [p.runId, j(p.gate), j(p.evidence), j(p.releasedBy), e.createdAt],
     );
   },
@@ -438,8 +438,16 @@ export const deliveryProjectors: Record<string, Projector> = {
     const p = ev<'DeployRunQueued'>(e).payload;
     await exec(
       tx,
-      `UPDATE deploy_runs SET status='waiting_release', waiting_for=$2, updated_at=$3 WHERE id=$1 AND status IN ('requested','waiting_release')`,
+      `UPDATE deploy_runs SET status='waiting_release', waiting_for=$2, updated_at=$3 WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci')`,
       [p.runId, p.waitingFor, e.createdAt],
+    );
+  },
+  DeployRunCiWaiting: async (tx, e) => {
+    const p = ev<'DeployRunCiWaiting'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE deploy_runs SET status='waiting_ci', ci=$2::jsonb, ci_state=$3, updated_at=$4 WHERE id=$1 AND status IN ('requested','waiting_ci')`,
+      [p.runId, j({ state: p.state, repos: p.repos }), p.state, e.createdAt],
     );
   },
   DeployRunStarted: async (tx, e) => {
@@ -457,7 +465,7 @@ export const deliveryProjectors: Record<string, Projector> = {
       `UPDATE deploy_runs SET status=$2, health=$3::jsonb, smoke=$4::jsonb, url=$5, deployed_commit=$6, summary=$7, log_tail=$8,
               refusal = CASE WHEN $2 = 'refused' THEN COALESCE(refusal, $7) ELSE refusal END, finished_at=$9, updated_at=$9,
               result=$10::jsonb
-        WHERE id=$1 AND status IN ('queued','running','requested','waiting_release')`,
+        WHERE id=$1 AND status IN ('queued','running','requested','waiting_release','waiting_ci')`,
       [
         p.runId,
         p.outcome,
@@ -509,7 +517,7 @@ export const deliveryProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE deploy_runs SET status='refused', refusal=$2, refusal_detail=$3, missing=$4::jsonb, finished_at=$5, updated_at=$5
-        WHERE id=$1 AND status IN ('requested','waiting_release','queued')`,
+        WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci','queued')`,
       [p.runId, p.reason, p.detail, j(p.missing), e.createdAt],
     );
   },
@@ -517,7 +525,7 @@ export const deliveryProjectors: Record<string, Projector> = {
     const p = ev<'DeployRunCancelled'>(e).payload;
     await exec(
       tx,
-      `UPDATE deploy_runs SET status='cancelled', finished_at=$2, updated_at=$2 WHERE id=$1 AND status IN ('requested','waiting_release','queued')`,
+      `UPDATE deploy_runs SET status='cancelled', finished_at=$2, updated_at=$2 WHERE id=$1 AND status IN ('requested','waiting_release','waiting_ci','queued')`,
       [p.runId, e.createdAt],
     );
   },

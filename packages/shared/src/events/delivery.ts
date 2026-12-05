@@ -12,6 +12,27 @@ const CommitSource = z.enum(['explicit', 'release', 'promoted', 'working-branch'
  */
 export const DeliveryMode = z.enum(['instructions', 'recipe']);
 
+/** One repository of a run held by the CI gate, as the environment card and the Desk item show it. */
+export const CiHoldRepoSchema = z.object({
+  repoId: Id.nullable(),
+  repoName: z.string().max(200),
+  commit: z.string().max(64),
+  role: z.enum(['deploy', 'submodule']),
+  state: z.enum([
+    'running',
+    'passed',
+    'failed',
+    'error',
+    'not_run',
+    'not_checked',
+    'awaiting_approval',
+    'refused',
+  ]),
+  ciRunId: Id.nullable(),
+  reason: z.string().max(500).nullable(),
+});
+export type CiHoldRepo = z.infer<typeof CiHoldRepoSchema>;
+
 export const GateVerdictPayload = z.object({
   gate: z.unknown(),
   evidence: z.array(GateEvidenceSchema).max(50),
@@ -187,6 +208,21 @@ export const deliveryEvents = [
       projectId: Id,
       env: z.string().max(40),
       waitingFor: z.enum(['owner', 'ceo']),
+    }),
+  ),
+  /**
+   * Every other requirement holds, but CI has not passed yet for every covered repository going into the run: the run
+   * waits (`pending`) or is blocked (`failing`) until it does. Appended again only when the snapshot changes.
+   */
+  defineEvent(
+    'DeployRunCiWaiting',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      env: z.string().max(40),
+      state: z.enum(['pending', 'failing']),
+      repos: z.array(CiHoldRepoSchema).max(50),
     }),
   ),
   defineEvent(

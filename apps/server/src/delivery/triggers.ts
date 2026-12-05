@@ -1,6 +1,7 @@
 import type { Recipe, Trigger } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
+import { reconcileCiHolds } from './ci-gate.ts';
 import { sweepStaleCiRuns } from './ci-runs.ts';
 import { MERGE_DEBOUNCE_MS } from './debounce.ts';
 import { type EnvRepo, envRepo, requestDeployRun, sweepExpiredDeploys } from './runs.ts';
@@ -44,6 +45,98 @@ export async function queueMergeTrigger(ctx: Ctx, cardId: string, mergeCommit: s
 }
 
 /**
+ * `CardFinalized` with a merge commit: an environment that is deployed on request (no `after_merge`) and holds the tip of
+ * a working branch for the CI gate re-checks the new tip once the burst of merges settles (`ci_recheck`). An
+ * `after_merge` environment needs nothing here: its own merge trigger asks again. Never throws.
+ */
+export async function queueCiRecheck(ctx: Ctx, cardId: string): Promise<boolean> {
+  const card = await one(ctx.pool, `SELECT project_id FROM cards WHERE id=$1`, [cardId]);
+  if (!card) return false;
+  const held = await rows(
+    ctx.pool,
+    `SELECT DISTINCT env FROM deploy_runs
+      WHERE project_id=$1 AND status='waiting_ci' AND NOT trial AND commit_source='working-branch'`,
+    [card.project_id],
+  );
+  if (!held.length) return false;
+  const rec = await one(ctx.pool, `SELECT approved_parsed FROM delivery_recipes WHERE project_id=$1`, [
+    card.project_id,
+  ]);
+  const recipe = (rec?.approved_parsed ?? null) as Recipe | null;
+  const onRequest = held.filter(
+    (h) => !recipe?.environments.some((e) => e.name === h.env && e.triggers.includes('after_merge')),
+  );
+  if (!onRequest.length) return false;
+  const now = ctx.clock.now();
+  await exec(
+    ctx.pool,
+    `INSERT INTO deploy_trigger_queue (project_id, trigger, commit, due_at, created_at)
+     VALUES ($1,'ci_recheck',NULL,$2,$3)
+     ON CONFLICT (project_id, trigger) DO UPDATE SET due_at=EXCLUDED.due_at`,
+    [card.project_id, new Date(now.getTime() + MERGE_DEBOUNCE_MS), now],
+  );
+  return true;
+}
+
+/** A held run on a working-branch tip asks again with no commit, so the new tip is resolved (and checked). */
+async function runCiRecheck(ctx: Ctx, projectId: string): Promise<void> {
+  const rec = await one(ctx.pool, `SELECT approved_parsed FROM delivery_recipes WHERE project_id=$1`, [
+    projectId,
+  ]);
+  const recipe = (rec?.approved_parsed ?? null) as Recipe | null;
+  const held = await rows(
+    ctx.pool,
+    `SELECT env, target_name FROM deploy_runs
+      WHERE project_id=$1 AND status='waiting_ci' AND NOT trial AND commit_source='working-branch'
+      ORDER BY created_at`,
+    [projectId],
+  );
+  for (const h of held) {
+    if (recipe?.environments.some((e) => e.name === h.env && e.triggers.includes('after_merge'))) continue;
+    await requestDeployRun(ctx, {
+      projectId,
+      env: h.env,
+      targets: [h.target_name],
+      commit: null,
+      trigger: 'request',
+      requester: { kind: 'trigger', id: null, name: 'ci_recheck', provenance: 'trigger' },
+    }).catch((err) => ctx.log.warn({ err, projectId }, 'CI re-check of a held deploy failed'));
+  }
+  await reconcileCiHolds(ctx, projectId);
+}
+
+/** The safety pass over held runs: at most once a minute per project (covers missed events and runs never created). */
+export const CI_HOLD_SWEEP_MS = 60_000;
+const lastHoldSweep = new Map<string, number>();
+
+/** Tests: forget when each project was last swept. */
+export function resetCiHoldSweep(): void {
+  lastHoldSweep.clear();
+}
+
+export async function sweepCiHolds(ctx: Ctx): Promise<void> {
+  const now = ctx.clock.now().getTime();
+  const projects = await rows(
+    ctx.pool,
+    // a project with an open "blocked" Desk item but no hold left is visited too, so the item is closed
+    `SELECT project_id FROM deploy_runs WHERE status='waiting_ci' AND NOT trial
+      UNION
+     SELECT project_id FROM desk_items WHERE status='open' AND project_id IS NOT NULL
+        AND starts_with(subject_key, 'ci_blocked:')`,
+    [],
+  );
+  const live = new Set<string>();
+  for (const p of projects) {
+    live.add(p.project_id);
+    const last = lastHoldSweep.get(p.project_id);
+    if (last !== undefined && now - last < CI_HOLD_SWEEP_MS) continue;
+    lastHoldSweep.set(p.project_id, now);
+    await reconcileCiHolds(ctx, p.project_id);
+  }
+  for (const id of lastHoldSweep.keys()) if (!live.has(id)) lastHoldSweep.delete(id);
+}
+
+/**
  * Due triggers become deploy requests, and deploys nobody collected expire. Called from every dispatch pass.
  *
  * For each environment that lists the trigger: the repository it deploys (D) is compared with the repositories that merged
@@ -60,6 +153,10 @@ export async function deliveryPass(ctx: Ctx): Promise<void> {
     [now],
   );
   for (const d of due) {
+    if (d.trigger === 'ci_recheck') {
+      await runCiRecheck(ctx, d.project_id);
+      continue;
+    }
     const rec = await one(ctx.pool, `SELECT approved_parsed FROM delivery_recipes WHERE project_id=$1`, [
       d.project_id,
     ]);
@@ -126,4 +223,5 @@ export async function deliveryPass(ctx: Ctx): Promise<void> {
   }
   await sweepExpiredDeploys(ctx);
   await sweepStaleCiRuns(ctx).catch((err) => ctx.log.warn({ err }, 'CI run sweep failed'));
+  await sweepCiHolds(ctx).catch((err) => ctx.log.warn({ err }, 'CI hold sweep failed'));
 }

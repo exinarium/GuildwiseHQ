@@ -298,8 +298,12 @@ export async function requestCiRuns(ctx: Ctx, rs: CiRunRequest[]): Promise<CiRun
   return out;
 }
 
-/** Called after every finished run (passed, failed or error). The CI gate fills this in; nothing happens here today. */
-export async function onCiRunFinished(_ctx: Ctx, _run: CiRunDto): Promise<void> {}
+/** Called after every finished run (passed, failed or error): re-checks the deploys of the project held by the CI gate. */
+export async function onCiRunFinished(ctx: Ctx, projectId: string): Promise<void> {
+  // imported here: the CI gate builds on this module
+  const { reconcileCiHolds } = await import('./ci-gate.ts');
+  await reconcileCiHolds(ctx, projectId);
+}
 
 async function finishRun(
   ctx: Ctx,
@@ -332,17 +336,9 @@ async function finishRun(
       scope: projectScope(run.org_id, run.project_id),
     },
   ]);
-  const after = await one(ctx.pool, `${RUN_SELECT} WHERE r.id=$1`, [run.id]);
-  if (after) {
-    const def = await one(
-      ctx.pool,
-      'SELECT approved_sha256 FROM ci_definitions WHERE project_id=$1 AND path=$2',
-      [run.project_id, run.path],
-    );
-    await onCiRunFinished(ctx, ciRunDto(after, def?.approved_sha256 ?? null)).catch((err) =>
-      ctx.log.warn({ err }, 'CI run finished hook failed'),
-    );
-  }
+  await onCiRunFinished(ctx, run.project_id).catch((err) =>
+    ctx.log.warn({ err }, 'CI run finished hook failed'),
+  );
 }
 
 /** The workstation's answer to `ci.run` (ok:false: the runner could not take the command at all). */

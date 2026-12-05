@@ -31,6 +31,8 @@ async function releaseHead(db: Queryable, projectId: string, repoId: string): Pr
 
 type EnvInput = ReadinessRepoInput['envs'][number];
 
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
 /** The latest deploys of one environment: what runs there now, whether an update is on its way or the last failed. */
 async function envDeploys(
   db: Queryable,
@@ -60,7 +62,7 @@ async function envDeploys(
     ) {
       lastFailed = true;
       finishedSeen = true;
-    } else if (r.status !== 'waiting_release') finishedSeen = true;
+    } else if (r.status !== 'waiting_release' && r.status !== 'waiting_ci') finishedSeen = true;
   }
   return { current, updating, lastFailed };
 }
@@ -76,23 +78,34 @@ export async function loadReleaseReadiness(
   const repos = await docsPrepRepos(db, projectId);
   const envs = await environmentRoles(db, projectId);
   const repoOf = new Map<string, string | null>();
-  for (const e of envs) repoOf.set(e.name, (await envRepo(db, projectId, e.recipeEnv?.repo))?.id ?? null);
+  const repoRowOf = new Map<string, Awaited<ReturnType<typeof envRepo>>>();
+  for (const e of envs) {
+    const row = await envRepo(db, projectId, e.recipeEnv?.repo);
+    repoOf.set(e.name, row?.id ?? null);
+    repoRowOf.set(e.name, row);
+  }
   const input: ReadinessRepoInput[] = [];
   for (const r of repos) {
     const head = await releaseHead(db, projectId, r.id);
     const tests: EnvInput[] = [];
+    // the full commit deployed on a test site at the head: CI results are kept per exact commit
+    let headFull: string | null = head && FULL_SHA.test(head) ? head : null;
     for (const e of envs.filter((x) => x.role === 'test' && repoOf.get(x.name) === r.id)) {
       const d = await envDeploys(db, projectId, e.name);
       let gate: EnvInput['gate'] = null;
+      const deployed = d.current?.commit ?? null;
+      if (!headFull && deployed && FULL_SHA.test(deployed) && sameCommit(deployed, head)) headFull = deployed;
       if (head && d.current && sameCommit(d.current.commit, head) && e.recipeEnv)
         gate = await evaluateEnvGate(db, {
           orgId: project.org_id,
           projectId,
           env: e.recipeEnv as never,
           production: e.production,
-          commit: head,
+          commit: deployed && FULL_SHA.test(deployed) ? deployed : head,
           now,
           repoId: r.id,
+          // the repository deployed there, so a `ci` requirement reads its results on this commit
+          repo: repoRowOf.get(e.name) ?? null,
         });
       else if (head && d.current && sameCommit(d.current.commit, head))
         gate = { satisfied: true, missing: [] };
@@ -115,9 +128,10 @@ export async function loadReleaseReadiness(
               projectId,
               env: e.recipeEnv as never,
               production: e.production,
-              commit: head,
+              commit: headFull ?? head,
               now,
               repoId: r.id,
+              repo: repoRowOf.get(e.name) ?? null,
               requiresOnly: true,
             })
           : testReady && head

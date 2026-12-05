@@ -405,6 +405,8 @@ export interface Answers {
   production: boolean;
   trigger: 'after_merge' | 'on_request';
   requireTestFirst: boolean;
+  /** Wait for the CI checks to pass on the exact commit before this environment updates (the gate's `checksPassed: 'ci'`). */
+  requireCi: boolean;
   testEnv: string | null;
   targetName: string;
   secrets: string[];
@@ -438,6 +440,7 @@ export const emptyAnswers = (role: Purpose, label?: string, taken: string[] = []
     production: role === 'live',
     trigger: role === 'live' ? 'on_request' : 'after_merge',
     requireTestFirst: true,
+    requireCi: false,
     testEnv: null,
     targetName: '',
     secrets: [],
@@ -515,7 +518,10 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
           },
           test,
         );
-  const live = env.gate !== 'none' || a.role === 'live';
+  const live =
+    (typeof env.gate === 'object'
+      ? env.gate.requires.some((r) => !isCiRequirement(r))
+      : env.gate !== 'none') || a.role === 'live';
   const migrate = a.migrateCmd.trim() ? parseCommandLine(a.migrateCmd.trim()) : [];
   if (migrate.length > 0) {
     // the database updates run with the new version, before the app is restarted (and after the backup)
@@ -526,13 +532,30 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
       argv: migrate,
     });
   }
+  // turning the safety nets off is a developer's decision (advanced view); the wizard keeps the gate the template made
+  const base: SetupEnv['gate'] = live && !a.requireTestFirst ? 'none' : env.gate;
   return {
     ...env,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
     trigger: [a.trigger],
-    // turning the safety nets off is a developer's decision (advanced view); the wizard keeps the gate the template made
-    gate: live && !a.requireTestFirst ? 'none' : env.gate,
+    gate: withCiRequirement(base, a.requireCi),
   };
+}
+
+const isCiRequirement = (r: object): boolean =>
+  'checksPassed' in r && (r as { checksPassed?: string }).checksPassed === 'ci';
+
+/** True when the gate waits for the CI checks. */
+export const gateRequiresCi = (gate: SetupEnv['gate']): boolean =>
+  typeof gate === 'object' && gate.requires.some(isCiRequirement);
+
+/** The gate with the CI requirement added or taken out; every other requirement stays. A named preset is left as it is. */
+export function withCiRequirement(gate: SetupEnv['gate'], requireCi: boolean): SetupEnv['gate'] {
+  if (typeof gate === 'string' && gate !== 'none') return gate;
+  const requires = typeof gate === 'object' ? gate.requires.filter((r) => !isCiRequirement(r)) : [];
+  if (requireCi) requires.push({ checksPassed: 'ci', sameCommit: true } as (typeof requires)[number]);
+  if (requires.length === 0) return 'none';
+  return { ...(typeof gate === 'object' ? gate : {}), requires } as SetupEnv['gate'];
 }
 
 /** The environment of an app that runs directly on the machine: the shared builder fills the steps (prepare, switch) and the rules. */
@@ -586,7 +609,7 @@ function buildNativeEnv(a: Answers): SetupEnv {
     },
     a.role === 'live' ? a.testEnv : null,
   );
-  return { ...env, trigger: [a.trigger], role: a.role };
+  return { ...env, trigger: [a.trigger], role: a.role, gate: withCiRequirement(env.gate, a.requireCi) };
 }
 
 /** The direct block of an environment, when it runs directly on the machine. */
@@ -657,7 +680,9 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
     backupDir: db?.kind === 'db_backup' ? db.dir : '',
     production: target.production,
     trigger: env.trigger[0] === 'after_merge' ? 'after_merge' : 'on_request',
-    requireTestFirst: typeof gate === 'object' && gate.requires.length > 0,
+    // a gate that only waits for CI is not "the test site first": it must not make a test site look live
+    requireTestFirst: typeof gate === 'object' && gate.requires.some((r) => !isCiRequirement(r)),
+    requireCi: gateRequiresCi(gate),
     testEnv,
     targetName: env.target,
     secrets: env.secrets,
@@ -673,7 +698,8 @@ export function withEnv(setup: DeliverySetup | null, env: SetupEnv): { environme
   const others = (setup?.environments ?? []).filter((e) => e.name !== env.name);
   const all = [...others, env];
   // an environment with a rule about another one comes after it (a gate may name an earlier environment)
-  const gated = (e: SetupEnv) => Number(typeof e.gate === 'object' && e.gate.requires.length > 0);
+  const gated = (e: SetupEnv) =>
+    Number(typeof e.gate === 'object' && e.gate.requires.some((r) => 'envHealthy' in r));
   all.sort((a, b) => gated(a) - gated(b));
   return { environments: all };
 }

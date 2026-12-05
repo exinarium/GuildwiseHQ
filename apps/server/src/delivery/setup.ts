@@ -14,6 +14,7 @@ import {
   type PublishSetupRequest,
   parseRecipe,
   planChanges,
+  type Recipe,
   type RecipeWritePayload,
   RecipeWriteResultSchema,
   type SaveSetupDraftRequest,
@@ -37,6 +38,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
+import { canonicalJson } from './canonical-json.ts';
 import { ciGuardReason } from './ci-checks.ts';
 import { rowComputerRemoved } from './computer-removed.ts';
 import { connectBlockedReason, listKeyDtos } from './connect.ts';
@@ -51,6 +53,7 @@ import {
   observeRecipe,
   projectVault,
   serverLint,
+  withCiGateLint,
   workstationForVault,
 } from './recipes.ts';
 import { requestDeployRun } from './runs.ts';
@@ -215,7 +218,14 @@ export async function getSetupState(
       recipeStatus: recipe?.status ?? null,
       observedHash: recipe?.observed_hash ?? null,
       approvedHash: recipe?.approved_hash ?? null,
-      lint: asLint((recipe?.lint ?? []) as LintItem[]),
+      lint: asLint(
+        await withCiGateLint(
+          ctx.pool,
+          projectId,
+          (recipe?.parsed ?? null) as Recipe | null,
+          (recipe?.lint ?? []) as LintItem[],
+        ),
+      ),
       dryRunOk,
       dryRunMissing,
       custom: !!recipe?.present && !parsedSetup.success,
@@ -478,18 +488,6 @@ async function currentGeneratedHash(recipe: Record<string, any> | undefined): Pr
 }
 
 // -------------------------------------------------------------------------------------------------------- publish
-
-/** JSON with sorted keys, so two equal values compare equal whatever the order their keys were built in. */
-function canonicalJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
-  if (v && typeof v === 'object')
-    return `{${Object.entries(v as Record<string, unknown>)
-      .filter(([, x]) => x !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, x]) => `${JSON.stringify(k)}:${canonicalJson(x)}`)
-      .join(',')}}`;
-  return JSON.stringify(v) ?? 'null';
-}
 
 /**
  * `onlyEnv` when it can be trusted: it names an environment of the submitted setup and every other environment is identical

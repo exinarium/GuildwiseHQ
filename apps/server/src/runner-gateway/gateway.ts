@@ -23,7 +23,7 @@ import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { one, rows } from '../db/sql.ts';
-import { queueMergeTrigger } from '../delivery/triggers.ts';
+import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
 import { enqueueRunnerCommand } from './commands-queue.ts';
@@ -456,6 +456,10 @@ export class RunnerGateway {
           // Delivery recipes: an `after_merge` environment deploys once the burst of merges settles.
           await queueMergeTrigger(ctx, p.cardId, p.resultRef.mergeCommit).catch((err) =>
             ctx.log.warn({ err }, 'could not queue the deploy trigger'),
+          );
+          // A deploy on request held by the CI gate: the new tip is checked once the burst settles.
+          await queueCiRecheck(ctx, p.cardId).catch((err) =>
+            ctx.log.warn({ err }, 'could not queue the CI re-check'),
           );
         }
         return;

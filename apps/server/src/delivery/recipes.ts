@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  ciGateLint,
   compileSetup,
   DELIVERY_DIR,
   type DeliveryRecipeDto,
@@ -135,6 +136,32 @@ export async function requestRecipeInspect(
   return { queued: true };
 }
 
+/** Names of the repositories with approved CI checks (a change waiting for approval still counts: it was approved once). */
+export async function ciCoveredRepos(db: Queryable, projectId: string): Promise<string[]> {
+  return (
+    await rows(
+      db,
+      `SELECT repo_name FROM ci_definitions WHERE project_id=$1 AND approved_sha256 IS NOT NULL ORDER BY repo_name`,
+      [projectId],
+    )
+  ).map((r) => r.repo_name as string);
+}
+
+/**
+ * The CI gate lint is recomputed whenever the lint is shown: CI checks are approved after the recipe was linted, and an
+ * older workstation may still report its own `ci_unsatisfiable`. Every stored or reported one is replaced.
+ */
+export async function withCiGateLint(
+  db: Queryable,
+  projectId: string,
+  recipe: Recipe | null,
+  lint: readonly LintItem[],
+): Promise<LintItem[]> {
+  const rest = lint.filter((l) => l.code !== 'ci_unsatisfiable');
+  if (!recipe) return rest;
+  return [...rest, ...ciGateLint(recipe, await ciCoveredRepos(db, projectId))];
+}
+
 /** The checks only the server can make: targets, presets and repositories of this project. */
 export async function serverLint(
   db: Queryable,
@@ -166,12 +193,13 @@ export async function serverLint(
   });
   // The workstation's own findings and ours overlap on secrets and scripts: keep each message once.
   const seen = new Set<string>();
-  return [...runnerLint, ...ours].filter((l) => {
+  const merged = [...runnerLint, ...ours].filter((l) => {
     const k = `${l.code}|${l.env ?? ''}|${l.path ?? ''}|${l.message}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
+  return withCiGateLint(db, projectId, recipe, merged);
 }
 
 /**
@@ -387,7 +415,7 @@ export async function approveRecipe(
     const kept = new Set(((row.parsed as Recipe | null)?.environments ?? []).map((e) => e.name));
     const stale = await rows(
       tx,
-      `SELECT id FROM deploy_runs WHERE project_id=$1 AND status IN ('waiting_release','requested') AND NOT trial AND NOT (env = ANY($2::text[]))`,
+      `SELECT id FROM deploy_runs WHERE project_id=$1 AND status IN ('waiting_release','waiting_ci','requested') AND NOT trial AND NOT (env = ANY($2::text[]))`,
       [projectId, [...kept]],
     );
     await ctx.store.append(

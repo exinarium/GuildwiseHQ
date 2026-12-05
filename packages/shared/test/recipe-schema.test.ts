@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   bundleHash,
+  ciGateLint,
   DeployExecPayloadSchema,
   expandTemplate,
   findSecret,
@@ -179,19 +180,27 @@ describe('the recipe lint (docs section 9.4)', () => {
     expect(mk(', releasedBy: ceo')).toEqual([]);
   });
 
-  it('warns that a ci gate cannot be satisfied yet (nothing collects CI results)', () => {
+  it('warns about a ci gate only when no repository has approved CI checks', () => {
     const r = parseRecipe(
       'version: 1\nenvironments:\n  - { name: p, target: prod, script: scripts/p.sh, gate: { requires: [{ checksPassed: ci }] } }\n',
     );
     if (!r.ok) throw new Error(r.error);
-    const l = lintRecipe({
+    const base = {
       recipe: r.recipe,
-      files: [{ path: 'scripts/p.sh', mode: '755' }],
+      files: [{ path: 'scripts/p.sh', mode: '755' as const }],
       targets: [{ name: 'prod', production: true }],
       presets: [],
-    });
+    };
+    const l = lintRecipe({ ...base, ciCoveredRepos: [] });
     expect(l).toEqual([expect.objectContaining({ level: 'warn', code: 'ci_unsatisfiable', env: 'p' })]);
+    expect(l[0]?.message).toContain('no repository of this project has approved CI checks');
     expect(lintHasErrors(l)).toBe(false);
+    // covered: nothing to warn about
+    expect(lintRecipe({ ...base, ciCoveredRepos: ['core'] })).toEqual([]);
+    // not known to the caller (the runner): no CI item at all
+    expect(lintRecipe(base)).toEqual([]);
+    expect(ciGateLint(r.recipe, [])).toHaveLength(1);
+    expect(ciGateLint(r.recipe, ['core'])).toEqual([]);
   });
 
   it('finds secrets in content without returning them', () => {

@@ -1,4 +1,9 @@
-import { DEPLOY_COMMIT_PROBE_CAPABILITY, type RunnerToServerOf, uuidv7 } from '@aom/shared';
+import {
+  DEPLOY_COMMIT_PROBE_CAPABILITY,
+  DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
+  type RunnerToServerOf,
+  uuidv7,
+} from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import type { RunnerConn } from '../runner-gateway/registry.ts';
@@ -22,6 +27,8 @@ export type ProbeAnswer =
       subject: string | null;
       author: string | null;
       committedAt: string | null;
+      /** Asked with `submodules`: the commit each submodule pins. */
+      submodules?: Array<{ path: string; remoteUrlNormalized: string; commit: string }>;
     }
   | { kind: 'failed'; error: ProbeFailure; message: string }
   | { kind: 'offline' }
@@ -33,6 +40,8 @@ export interface ProbeRequest {
   branch: string | null;
   /** Absent: the tip of origin/<branch>. */
   sha?: string | undefined;
+  /** Also read the submodule commits it pins (needs `deploy-commit-probe:2`). */
+  submodules?: boolean | undefined;
 }
 
 interface Pending {
@@ -61,9 +70,17 @@ export class CommitProbeHub {
       [workstationId],
     );
     if (caps && !caps.capabilities.includes(DEPLOY_COMMIT_PROBE_CAPABILITY)) return { kind: 'outdated' };
+    if (req.submodules && !caps?.capabilities.includes(DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY))
+      return { kind: 'outdated' };
     const conn = ctx.services.runners.get(workstationId);
     if (!conn) return { kind: 'offline' };
-    const key = [workstationId, req.remoteUrlNormalized, req.branch ?? '', req.sha ?? ''].join('\u0000');
+    const key = [
+      workstationId,
+      req.remoteUrlNormalized,
+      req.branch ?? '',
+      req.sha ?? '',
+      req.submodules ? 's' : '',
+    ].join('\u0000');
     const sharedId = this.byKey.get(key);
     const shared = sharedId ? this.pending.get(sharedId) : undefined;
     if (shared)
@@ -91,6 +108,7 @@ export class CommitProbeHub {
           remoteUrlNormalized: req.remoteUrlNormalized,
           branch: req.branch,
           ...(req.sha ? { sha: req.sha } : {}),
+          ...(req.submodules ? { submodules: true } : {}),
           deadlineMs: Math.max(1, timeoutMs - 1000),
         },
         ctx.clock.now(),
@@ -118,6 +136,7 @@ export class CommitProbeHub {
             subject: msg.subject ?? null,
             author: msg.author ?? null,
             committedAt: msg.committedAt ?? null,
+            ...(msg.submodules ? { submodules: msg.submodules } : {}),
           }
         : {
             kind: 'failed',
