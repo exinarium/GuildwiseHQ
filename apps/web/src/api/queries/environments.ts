@@ -64,6 +64,8 @@ export interface EnvStatusDto {
   openQuestions?: number;
   runtime?: 'docker' | 'direct';
   rules?: string[];
+  /** A deploy held by the CI gate: waiting for CI, or blocked because CI fails (with the repositories). */
+  ci?: EnvironmentStatusDto['ci'];
 }
 
 export const statusKey = (projectId: string) => ['env-status', projectId] as const;
@@ -122,6 +124,7 @@ export function adaptStatus(
     openQuestions: d.openQuestions,
     runtime: d.runtime,
     rules: d.rules,
+    ci: d.ci ?? null,
   };
 }
 

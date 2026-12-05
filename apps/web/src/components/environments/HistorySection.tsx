@@ -13,6 +13,7 @@ const RESULT: Record<string, { text: string; tone: 'green' | 'red' | 'amber' | '
   queued: { text: 'Waiting', tone: 'blue' },
   requested: { text: 'Asked', tone: 'neutral' },
   waiting_release: { text: 'Waiting for a release', tone: 'amber' },
+  waiting_ci: { text: 'Waiting for CI checks', tone: 'amber' },
   cancelled: { text: 'Cancelled', tone: 'neutral' },
 };
 

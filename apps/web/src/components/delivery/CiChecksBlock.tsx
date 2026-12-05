@@ -126,6 +126,7 @@ function CiRepoSection({
   return (
     <section
       className="rounded-card border border-line bg-surface p-4"
+      id={`ci-${ciSlug(repo.repoName)}`}
       data-testid={`ci-repo-${ciSlug(repo.repoName)}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
