@@ -99,7 +99,9 @@ describe('the approved chrome-headless-shell 158.0.8127.18 pins (build 1254)', (
     );
     expect(r).toMatchObject({ ok: false });
     expect(r?.detail).toContain('checksum mismatch: refused');
-    expect(downloads).toEqual([`https://cdn.playwright.dev/builds/cft/158.0.8127.18/${APPROVED['linux-x64'].path}`]);
+    expect(downloads).toEqual([
+      `https://cdn.playwright.dev/builds/cft/158.0.8127.18/${APPROVED['linux-x64'].path}`,
+    ]);
     expect(existsSync(join(root, 'playwright-browsers'))).toBe(false);
     if (existsSync(stageDir(root))) expect(readdirSync(stageDir(root))).toEqual([]);
   });
