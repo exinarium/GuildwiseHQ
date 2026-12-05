@@ -45,6 +45,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
+import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -1551,6 +1552,7 @@ export const RunnerCommandNameSchema = z.enum([
   'recipe.write',
   'ci.inspect',
   'ci.write',
+  'ci.run',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1717,6 +1719,7 @@ export const CommandPayloadSchemas = {
   /** CI checks per repository (`delivery/ci/<slug>.yml`): read them, write one file. */
   'ci.inspect': CiInspectPayloadSchema,
   'ci.write': CiWritePayloadSchema,
+  'ci.run': CiRunPayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -1817,6 +1820,17 @@ export const MAX_HELLO_CAPABILITIES = 200;
 
 export const HelloSchema = msg('hello', {
   runnerVersion: z.string(),
+  /**
+   * 1.10.3: the build this runner runs (first 8 hex of its tgz sha256, and the manifest's buildStamp when known). Absent:
+   * an older runner, or one outside the installer layout. A malformed value is dropped, not fatal.
+   */
+  build: z
+    .object({
+      sha8: z.string().regex(/^[0-9a-f]{8}$/),
+      stamp: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .optional()
+    .catch(undefined),
   protocol: z.literal(PROTOCOL_VERSION),
   platform: z.string(),
   hostname: z.string(),

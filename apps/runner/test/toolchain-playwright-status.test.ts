@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-// one pinned platform, so the status can be supported (the shipped table pins none yet)
+// one pinned platform, so the status can be supported (a fixed fake digest, independent of the shipped table)
 vi.mock('../src/toolchain/pins.ts', async (orig) => {
   const real = await orig<typeof import('../src/toolchain/pins.ts')>();
   const files = {
@@ -33,8 +33,15 @@ describe("runnerChromiumStatus (the runner's own browser, for setup's offer)", (
       supported: true,
       version: '1.65.0',
       revision: '1254',
+      browserVersion: '158.0.8127.18',
       installed: false,
       browsersPath: playwrightBrowsersPath(root),
+      executablePath: join(
+        playwrightBrowsersPath(root),
+        'chromium_headless_shell-1254',
+        'chrome-headless-shell-linux64',
+        'chrome-headless-shell',
+      ),
     });
     const dir = join(playwrightBrowsersPath(root), 'chromium_headless_shell-1254');
     mkdirSync(dir, { recursive: true });

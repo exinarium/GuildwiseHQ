@@ -103,7 +103,14 @@ The **CI checks** block on the Environments page holds your repositories' own CI
 - **Secrets:** a job only names the secrets it needs (for example `NPM_TOKEN`); a name stays "needs the Owner's grant" until the Owner grants it for that job. A file that holds a secret value is refused.
 - **Covered or not checked:** the block says which repositories are checked (they have approved CI checks). A repository without CI checks is simply not checked; that is not an error.
 
-Defining CI checks does not run them yet.
+**Running CI checks.** **Run CI now** runs a repository's approved CI checks on the newest commit of its working branch, on one of your computers (Linux with bubblewrap):
+
+- **The sandbox only.** Every step runs in the same sandbox as the handoff checks, never on your computer itself, with no network except the job's own test Postgres. Without the sandbox, nothing runs and the result says so.
+- **In order.** Jobs run in the order they are listed, and the steps of a job one after the other (like GitHub's `bash -eo pipefail`). A failing step stops its job; the other jobs still run, so the result is complete.
+- **A throwaway Postgres.** A job with a test Postgres gets its own, removed afterwards; `DATABASE_URL` (or the variable you named) points at it.
+- **Secrets.** A job gets a secret only when the Owner granted it for that job **and** said yes on the computer for exactly this version of the CI checks. Secrets are masked in every log. Masking is best effort: a step that prints a secret changed (reversed, encoded) is not caught.
+- **Results.** Each job shows passed or failed, how long it took, the step that failed and the end of its log; the full log stays on the computer. A result is kept per commit and CI checks version: the same commit is not run again unless you choose **Run again**, and a changed version runs anew. "Could not run" means the computer could not run it (a missing tool or package, no Docker for the Postgres), not that the code is broken.
+- `$GITHUB_ENV`, `$GITHUB_OUTPUT` and `uses:` actions do not exist here.
 
 ## Releases {#releases}
 

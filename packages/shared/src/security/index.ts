@@ -189,6 +189,11 @@ export const RunnerReleaseManifestSchema = z.object({
   version: z.string().min(1).max(40),
   file: z.string().min(1).max(200),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /**
+   * When this build was packaged (Unix epoch ms, UTC), set by scripts/runner-manifest.mjs. A later stamp of the same
+   * version is a rebuild the runner installs (docs/RUNNER.md "Updates"). Absent on manifests before 1.10.3.
+   */
+  buildStamp: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   /** Oldest runner that may update to this release. */
   minRunner: z.string().min(1).max(40),
   /** `MIN_TRUSTED_RUNNER` of this release: nothing below it is ever installed, pinned or rolled back to. */
@@ -284,6 +289,8 @@ export const PASSKEY_APPROVABLE_KINDS = [
   // quiet-approvals D9: internet for one exact test-services recipe (sha256 + image digests), only inside the local ceiling
   'test.recipe_egress',
   'env.ensure',
+  // CI runs: release one granted secret to one job of one exact CI checks version (sha256)
+  'ci.secret_release',
   'group',
 ] as const;
 /** How long a passkey challenge published by the runner stays valid. */

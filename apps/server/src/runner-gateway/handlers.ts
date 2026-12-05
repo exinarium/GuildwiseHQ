@@ -158,6 +158,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
+import { applyCiRunResult } from '../delivery/ci-runs.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
@@ -929,6 +930,17 @@ export class RunnerHandlers {
         msg.commandId,
         msg.error,
       );
+    } else if (cmd?.type === 'ci.run') {
+      // Terminal: the run's per-job result (or why it could not run) is recorded; an error is never reused.
+      await applyCiRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
     } else if (cmd?.type === 'deploy.probe') {
       // Terminal: a probe is read-only and cheap, the wizard asks again with "Check again".
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
@@ -1202,7 +1214,7 @@ export class RunnerHandlers {
       ctx.pool,
       // runner_update is cleared: a runner that can update itself reports it again right after `welcome`. The start-up
       // refusal is kept after the runner exits (it connects only to say why), and cleared by a hello without one.
-      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8 WHERE id=$1`,
+      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10 WHERE id=$1`,
       [
         conn.workstationId,
         JSON.stringify(msg.runtimes),
@@ -1212,6 +1224,9 @@ export class RunnerHandlers {
         now,
         msg.integrationsVersion ?? null,
         msg.startupRefused ?? null,
+        // a hello without a build clears it: another runner may now serve this workstation
+        msg.build?.sha8 ?? null,
+        msg.build?.stamp ?? null,
       ],
     );
     // The workstation sealing key (still named sudoKey): secrets are encrypted with it; the private half stays on the runner.

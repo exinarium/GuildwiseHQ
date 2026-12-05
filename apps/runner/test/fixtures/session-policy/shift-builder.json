@@ -1,4 +1,9 @@
 {
+  "includeCoAuthoredBy": false,
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
   "permissions": {
     "allow": ["Bash", "Edit(/<T>/data/worktrees/P4-98eeafb0/P4-3/**)", "Glob", "Grep", "Read"],
     "deny": [
@@ -76,6 +81,8 @@
       "Read(/<T>/data/active-shifts/**)",
       "Read(/<T>/data/approved-requests.json)",
       "Read(/<T>/data/approved-requests.json/**)",
+      "Read(/<T>/data/branch-moves.json)",
+      "Read(/<T>/data/branch-moves.json/**)",
       "Read(/<T>/data/card-branches.json)",
       "Read(/<T>/data/card-branches.json/**)",
       "Read(/<T>/data/config.json)",
@@ -134,11 +141,6 @@
       "<T>/data/worktrees/P4-98eeafb0/P4-4"
     ]
   },
-  "includeCoAuthoredBy": false,
-  "attribution": {
-    "commit": "",
-    "pr": ""
-  },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": false,
@@ -153,6 +155,7 @@
       "denyWrite": [
         "<T>/data/active-shifts",
         "<T>/data/approved-requests.json",
+        "<T>/data/branch-moves.json",
         "<T>/data/card-branches.json",
         "<T>/data/config.json",
         "<T>/data/conflicts.json",

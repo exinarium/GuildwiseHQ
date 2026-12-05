@@ -198,6 +198,7 @@ import {
   type GitReply,
 } from '../git/architect-git.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
+import { type RunnerMove, runnerChain, runnerMoveNote } from '../git/branch-moves.ts';
 import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
@@ -342,6 +343,7 @@ import {
   uncommittedFiles,
   unreportedWorkNote,
 } from './autocommit.ts';
+import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
 import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
@@ -419,6 +421,8 @@ export interface SupervisorDeps {
    * this workstation that is off explains it, to show that on Approvals on this computer.
    */
   onDevopsApproval?: (msg: ShiftStartMsg, data: Record<string, unknown>, mode?: DevopsMode) => void;
+  /** How long a new shift of a card waits for the previous committing shift of it to end (default SIGN_OFF_WAIT_MS). */
+  cardBarrierWaitMs?: number;
   /**
    * quiet-approvals R1: a box shift asked to leave the box (`aom devops-outside`). Its session has ended; the runner holds
    * the same shift start as one `devops.task` (no `shift.ended` is sent: the server keeps the claim).
@@ -767,6 +771,10 @@ interface ActiveShift {
   releaseTmp?: () => void;
   /** Releases this shift's claim on its worktree (the sandbox stubs stay while another shift uses it). */
   releaseWorktree?: () => void;
+  /** Releases this shift's hold on its card (see `CardBarrier`): the next shift of the card may start. */
+  releaseCardBarrier?: () => void;
+  /** The runner moves of the branch the guard accepted and the card thread was told of (`<from>><to>`). */
+  runnerMovesNoted?: Set<string>;
   /** gate-fixes-2 D2: ends this shift's writer count on its clone (after the agent process is dead). */
   releaseWriter?: () => Promise<void>;
   /** The server accepted a terminal report of this shift (as opposed to `reportState`, which a lost claim also sets). */
@@ -865,6 +873,8 @@ export function cardScopedVaults(
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
+  /** A new shift of a card waits until the previous committing shift of the card has signed off and recorded its tip. */
+  private readonly cardBarrier = new CardBarrier();
   private readonly log: Logger;
   /** The card branches this runner created or pushed (T1). */
   private readonly ledger: BranchLedger;
@@ -1096,6 +1106,7 @@ export class ShiftSupervisor {
       shift.forwards?.close();
       shift.checkAbort?.abort();
       shift.releaseWorktree?.();
+      shift.releaseCardBarrier?.();
       this.active.delete(msg.shiftId);
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
@@ -1757,6 +1768,21 @@ export class ShiftSupervisor {
         this.reject(msg.shiftId, 'internal', sshRefusal);
         return;
       }
+      // The previous committing shift of this card may still be ending (its sign-off and Rule D record run after its
+      // report was accepted): wait for it before the worktree is prepared and the start sha is read.
+      const barrierKey = `${msg.brief.project.id}:${msg.brief.card.ref}`;
+      const waited = await this.cardBarrier.waitOthers(
+        barrierKey,
+        msg.shiftId,
+        this.deps.cardBarrierWaitMs ?? SIGN_OFF_WAIT_MS,
+      );
+      if (waited === 'timeout') {
+        const text = `the previous shift of ${msg.brief.card.ref} was still ending; started anyway`;
+        this.log.warn(`shift ${msg.shiftId}: ${text}`);
+        this.addProgress(s, 'status', text);
+      }
+      if (msg.agent.permissions.mayCommit)
+        s.releaseCardBarrier = this.cardBarrier.hold(barrierKey, msg.shiftId);
       // Merge the latest main first: into the working branch before the card branch is cut from it (never for a resumed shift).
       const syncWanted = msg.prepare.syncMain && msg.worktree.mode === 'create' && !s.resumed;
       let sync: SyncMainOutcome | undefined;
@@ -2608,10 +2634,28 @@ export class ShiftSupervisor {
 
     // A role that may not commit (reviewer, scout, ...) leaves nothing behind, whatever it did to the worktree.
     if (msg.worktree && s.worktree && !msg.agent.permissions.mayCommit && s.startSha) {
+      // never undo the runner's own recorded moves of the branch (a sign-off, a conflict merge): roll back to that tip
+      const wt = s.worktree;
+      const tip = (
+        await git(wt.path, ['rev-parse', '--verify', '-q', `refs/heads/${wt.branchName}`])
+      ).stdout.trim();
+      const accepted =
+        !!tip &&
+        tip !== s.startSha &&
+        !!(await runnerChain(
+          {
+            worktree: wt.path,
+            branchName: wt.branchName,
+            cardRef: msg.brief.card.ref,
+            baseBranch: wt.baseBranch,
+            startSha: s.startSha,
+          },
+          tip,
+        ).catch(() => null));
       const undone = await resetReadOnlyWorktree({
-        worktree: s.worktree.path,
-        branchName: s.worktree.branchName,
-        startSha: s.startSha,
+        worktree: wt.path,
+        branchName: wt.branchName,
+        startSha: accepted ? tip : s.startSha,
       });
       if (undone)
         this.log.warn(`rolled back changes a read-only role made in the worktree of shift ${msg.shiftId}`);
@@ -2635,6 +2679,8 @@ export class ShiftSupervisor {
         );
       }
     }
+    // the branch is signed and recorded: the next shift of the card may start
+    s.releaseCardBarrier?.();
 
     // GWP-34: a re-check of a held request sends no `shift.ended`: the server keeps the held shift as it is
     if (s.recheckOnly) {
@@ -3501,6 +3547,21 @@ export class ShiftSupervisor {
     return r;
   }
 
+  /** The guard accepted the runner's own moves of the card branch: one line on the card thread, once per move. */
+  private async noteRunnerMove(
+    s: ActiveShift,
+    m: { from: string; to: string; links: RunnerMove[] },
+  ): Promise<void> {
+    const key = `${m.from}>${m.to}`;
+    s.runnerMovesNoted ??= new Set();
+    if (s.runnerMovesNoted.has(key)) return;
+    s.runnerMovesNoted.add(key);
+    const line = runnerMoveNote(m.from, m.to, m.links);
+    this.log.info(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${line}`);
+    this.addProgress(s, 'status', line);
+    await this.submit(s, { kind: 'comment', note: line });
+  }
+
   /** "Sign off commits (DCO)" is in effect for the repository this shift commits in. */
   private signOffOn(s: ActiveShift): boolean {
     return (
@@ -3521,7 +3582,12 @@ export class ShiftSupervisor {
     const id = identityOfEnv(s.env);
     if (!id) return;
     try {
-      const r = await sealBranch(wt.path, { branch: wt.branchName, base: wt.baseBranch, id });
+      const r = await sealBranch(wt.path, {
+        branch: wt.branchName,
+        base: wt.baseBranch,
+        id,
+        cardRef: s.msg.brief.card.ref,
+      });
       if (r.rewritten > 0)
         this.log.info(`${s.msg.brief.card.ref}: signed off ${r.rewritten} commit(s) on ${wt.branchName}`);
     } catch (err) {
@@ -5411,7 +5477,15 @@ export class ShiftSupervisor {
           }
           if (drift.refused) return rejected(drift.refused);
         }
-        let violations = await runGuard(this.guardInput(s, s.worktree.path, s.startSha));
+        let accepted: { from: string; to: string; links: RunnerMove[] } | undefined;
+        let violations = await runGuard({
+          ...this.guardInput(s, s.worktree.path, s.startSha),
+          onRunnerMoveAccepted: (m) => {
+            accepted = m;
+          },
+        });
+        // (before the violations: the note is true either way)
+        if (accepted) await this.noteRunnerMove(s, accepted);
         // A builder spec edit the card asks for is left out of the branch and recorded for the tester, not refused.
         if (
           violations.length > 0 &&
