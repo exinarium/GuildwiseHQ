@@ -261,7 +261,7 @@ export function investigateInsertion(after: string): StageInsertionInput {
 
 /**
  * Template "Smoke test": a tester step after any stage that runs against the project's running environment
- * (`environment: 'project'`, Project settings > Run & test). Needs `smoke*` as the step id (the tester claims it).
+ * (`environment: 'project'`, Environments > Test copies). Needs `smoke*` as the step id (the tester claims it).
  */
 export function smokeTestInsertion(after: string): StageInsertionInput {
   return {

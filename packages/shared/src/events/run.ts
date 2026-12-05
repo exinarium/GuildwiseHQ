@@ -9,7 +9,7 @@ import { defineEvent, Id } from './define.ts';
  * are NOT events: they live in `run_environments`, updated from the runner's `run.status` messages.
  */
 export const runEvents = [
-  /** The Run & test settings of a project: run instructions (project and per repository) and the declared services. */
+  /** The run settings of a project (Environments > Your app > Notes for DevOps): run instructions (project and per repository) and the declared services. */
   defineEvent(
     'ProjectRunSettingsSet',
     z.object({
@@ -86,7 +86,7 @@ export const runEvents = [
   defineEvent('RunPlanConsentGiven', z.object({ planId: Id, projectId: Id, workstationId: Id, by: Id })),
   /** The owner dropped a workstation's own plan ("Use the project version here"). */
   defineEvent('RunPlanDiscarded', z.object({ planId: Id, projectId: Id, by: Id })),
-  /** The plan no longer matches BUILD.md or the Run & test settings: the next start goes through the DevOps engineer. */
+  /** The plan no longer matches BUILD.md or the run settings: the next start goes through the DevOps engineer. */
   defineEvent(
     'RunPlanMarkedStale',
     z.object({

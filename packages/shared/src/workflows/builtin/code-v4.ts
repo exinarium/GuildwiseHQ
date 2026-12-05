@@ -3,7 +3,7 @@ import { codeWorkflowV3 } from './code-v3.ts';
 
 /**
  * v4: integration and E2E tests by the tester (docs/design/run-and-integration-tests.md D8, backlog #59). v3 plus, on the
- * `test` stage: it is skipped unless the card's `integrationTests` field is on (set from the project's Run & test
+ * `test` stage: it is skipped unless the card's `integrationTests` field is on (set from the project's integration test setting (Environments > Test copies)
  * setting when the card is specified, changeable per card), it runs against a running environment of the project
  * (`environment: 'project'`: the dispatcher starts it for the card's commit before a tester may claim the card) and a
  * shift may take two hours. Everything else equals v3. Cards that started on v1 to v3 stay on their version until they

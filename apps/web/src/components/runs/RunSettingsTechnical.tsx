@@ -13,19 +13,7 @@ import {
 import { Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useRunSettings, useSaveRunSettings } from '../../api/queries/runs.ts';
-import {
-  Badge,
-  Button,
-  Callout,
-  Disclosure,
-  ErrorBox,
-  Panel,
-  Select,
-  TextArea,
-  TextInput,
-  useToast,
-} from '../ui.tsx';
-import { RunStepsCard } from './RunStepsCard.tsx';
+import { Badge, Button, Callout, ErrorBox, Select, TextArea, TextInput, useToast } from '../ui.tsx';
 
 interface Row {
   key: number;
@@ -75,26 +63,10 @@ function fromRow(r: Row): RunDeclaredService {
 }
 
 /**
- * Project settings > Run and test. The top is the guided run steps (`RunStepsCard`: scan with DevOps, templates, test).
- * "Show technical details" keeps what developers set (backlog #58): run instructions for the project and for each
- * repository, the build guides, the stop time and Docker opt-in, the services the project declares (they pre-fill the plan,
- * DevOps may not contradict them) and, read-only, the plan DevOps saved for each workstation.
+ * Your app > Notes for DevOps (technical details): run instructions for the project and for each repository, the build
+ * guides, the stop time and Docker opt-in, the services the project declares (they pre-fill the plan, DevOps may not
+ * contradict them) and, read-only, the plan DevOps saved for each workstation.
  */
-export function RunSettings({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
-  return (
-    <Panel title="Run and test">
-      <RunStepsCard projectId={projectId} canEdit={canEdit} />
-      <Disclosure
-        summary="Show technical details"
-        className="mt-6 border-t border-line pt-4"
-        data-testid="run-technical"
-      >
-        <RunSettingsTechnical projectId={projectId} canEdit={canEdit} />
-      </Disclosure>
-    </Panel>
-  );
-}
-
 export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const q = useRunSettings(projectId);
   const save = useSaveRunSettings(projectId);

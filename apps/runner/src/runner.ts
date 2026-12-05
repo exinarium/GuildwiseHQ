@@ -3403,7 +3403,7 @@ export class Runner {
       return;
     }
     try {
-      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+      const { deferredDeps, waitingOnTools, ...report } = await this.ensureEnv(p, {
         toolsOnly: true,
         ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
       });
@@ -3422,6 +3422,7 @@ export class Runner {
               payload,
               report.deferred ?? [],
               (item) => deferredDeps?.[item],
+              (item) => waitingOnTools?.[item],
             );
       if (held.action !== 'hold') {
         this.readiness.ensureEnd(p.projectId, names, report);

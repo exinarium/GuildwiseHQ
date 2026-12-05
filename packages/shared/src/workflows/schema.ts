@@ -172,7 +172,7 @@ export const StageSchema = z.object({
   maxShiftMinutes: z.number().int().min(5).max(480).default(60),
   requiredCapabilities: z.array(z.string()).default([]),
   /**
-   * `project`: the stage runs against a running environment of the project (Project settings > Run & test, integration
+   * `project`: the stage runs against a running environment of the project (Environments > Test copies, tests that run on a test copy, integration
    * tests). The dispatcher starts one for the card's commit before the stage is claimed and the server stops it at the
    * verdict (docs/design/run-and-integration-tests.md D8, D9). Agent stages claimed by a role with a shell only.
    */

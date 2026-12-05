@@ -161,8 +161,23 @@ describe('heldEnvEnsure per-repository line', () => {
     expect(d.detail).not.toContain(depsBeyond('b'));
   });
 
+  it('Standard: an accepted repository held by a deferred tool names the tool, not "added after"', () => {
+    const waitsOn = (item: string) => (item === 'pnpm install (a)' ? ['pnpm'] : undefined);
+    const d = heldEnvEnsure(
+      set({ trustProfile: 'standard', dependencyInstallRepos: { 'x/a': true } }),
+      env(),
+      ['pnpm install (a)', 'pnpm'],
+      repoOf,
+      waitsOn,
+    );
+    if (d.action !== 'hold') throw new Error('expected a hold');
+    expect(d.detail).toContain('waiting on the deferred tool pnpm');
+    expect(d.detail).not.toContain('added after the Standard profile was accepted');
+  });
+
   it('Strict: summary, detail and commandHash are unchanged by the lookup', () => {
     const p = set({ dependencyInstallRepos: { 'x/a': true } });
-    expect(heldEnvEnsure(p, env(), left, repoOf)).toEqual(heldEnvEnsure(set({}), env(), left));
+    const waitsOn = () => ['pnpm'];
+    expect(heldEnvEnsure(p, env(), left, repoOf, waitsOn)).toEqual(heldEnvEnsure(set({}), env(), left));
   });
 });

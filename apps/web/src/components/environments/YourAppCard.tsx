@@ -1,5 +1,5 @@
 import { useRunPlanOverview } from '../../api/queries/run-plan.ts';
-import { RunSettingsTechnical } from '../runs/RunSettings.tsx';
+import { RunSettingsTechnical } from '../runs/RunSettingsTechnical.tsx';
 import { RunStepsCard } from '../runs/RunStepsCard.tsx';
 import { Badge, Disclosure, Spinner } from '../ui.tsx';
 import { Section } from './Section.tsx';
