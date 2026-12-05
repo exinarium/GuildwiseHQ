@@ -11,7 +11,7 @@ import { classifyCommand, type GuardConfig } from '../src/devops/guard.ts';
 import { scratchCloneNote } from '../src/git/scratch-clone.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -148,7 +148,10 @@ describe('F4: a working @mention commits in the card worktree', () => {
     const common = resolve(repo, '.git');
     const admin = join(common, 'worktrees', 'P4-3');
     const bin = join(t, 'fakeclaude');
-    writeFileSync(bin, `#!/bin/sh\necho "$@" > "${join(t, 'args.txt')}"\necho '{"type":"system"}'\nexit 0\n`);
+    writeFileSync(
+      bin,
+      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}echo "$@" > "${join(t, 'args.txt')}"\necho '{"type":"system"}'\nexit 0\n`,
+    );
     chmodSync(bin, 0o755);
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
@@ -181,7 +184,7 @@ describe('F4: a working @mention commits in the card worktree', () => {
     } as never);
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
-    const settings = JSON.parse(readFileSync(join(sandbox.configDir, 'settings.json'), 'utf8'));
+    const settings = ownSettingsCopy(join(t, 'own'));
     const fs = settings.sandbox.filesystem as { allowWrite: string[]; denyWrite: string[] };
     // gate-fixes-2 B1: the card's admin dir, objects, refs and logs are writable (commits work), not the whole git dir
     expect(fs.allowWrite).toEqual(

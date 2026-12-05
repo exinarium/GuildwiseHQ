@@ -20,7 +20,7 @@ import {
 } from '../src/delegate/subagent-guard.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
 
 cleanupTmp();
 const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
@@ -89,7 +89,7 @@ describe('the Agent tool in the settings the adapter writes', () => {
     const bin = join(t, 'fakeclaude');
     writeFileSync(
       bin,
-      `#!/bin/sh\nenv > ${join(t, 'env.txt')}\necho "$@" > ${join(t, 'argv.txt')}\necho '{"type":"system"}'\nexit 0\n`,
+      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}env > ${join(t, 'env.txt')}\necho "$@" > ${join(t, 'argv.txt')}\necho '{"type":"system"}'\nexit 0\n`,
     );
     chmodSync(bin, 0o755);
     const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
@@ -125,7 +125,8 @@ describe('the Agent tool in the settings the adapter writes', () => {
       const ev: RuntimeEvent[] = [];
       for await (const e of s.events()) ev.push(e);
       return {
-        settings: JSON.parse(readFileSync(join(sandbox.configDir, 'settings.json'), 'utf8')),
+        settings: ownSettingsCopy(join(t, 'own')),
+        own: join(t, 'own'),
         argv: readFileSync(join(t, 'argv.txt'), 'utf8'),
         env: readFileSync(join(t, 'env.txt'), 'utf8'),
         dir: sandbox.configDir,
@@ -156,12 +157,16 @@ describe('the Agent tool in the settings the adapter writes', () => {
 
   it('defines exactly the granted targets, guards the tool with a hook that fails closed, and keeps subagents in the foreground', async () => {
     const r = await settingsFor([sub('sample-analyst'), sub('agent-rex')]);
-    expect(r.argv).toContain(`--agents ${join(r.dir, 'agents.json')}`);
-    expect(Object.keys(JSON.parse(readFileSync(join(r.dir, 'agents.json'), 'utf8')))).toEqual([
+    expect(r.argv).toMatch(
+      new RegExp(
+        `--agents ${join(r.dir, 'session-settings').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^ ]+/agents.json`,
+      ),
+    );
+    expect(Object.keys(JSON.parse(readFileSync(join(r.own, 'agents.json'), 'utf8')))).toEqual([
       'sample-analyst',
       'agent-rex',
     ]);
-    expect(JSON.parse(readFileSync(join(r.dir, 'subagent-guard.json'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(join(r.own, 'subagent-guard.json'), 'utf8'))).toEqual({
       allowed: { 'sample-analyst': 'sample:analyst', 'agent-rex': 'agent:rex' },
     });
     const hook = r.settings.hooks.PreToolUse.find((h: { matcher: string }) => h.matcher === 'Agent|Task');
@@ -183,10 +188,11 @@ describe('the Agent tool in the settings the adapter writes', () => {
 
   it('keeps the grant’s limit in the guard file and the settings, and the end of a call removes its marker', async () => {
     const r = await settingsFor([sub('rev', { timeoutSec: 45 }), sub('other')]);
-    const guard = JSON.parse(readFileSync(join(r.dir, 'subagent-guard.json'), 'utf8'));
+    const guard = JSON.parse(readFileSync(join(r.own, 'subagent-guard.json'), 'utf8'));
     expect(guard.limits).toEqual({ rev: 45 });
-    expect(guard.stateDir).toBe(join(r.dir, 'subagent-live'));
-    expect(existsSync(guard.stateDir)).toBe(true);
+    expect(guard.stateDir).toMatch(/\/session-settings\/[^/]+\/subagent-live$/);
+    expect(guard.stateDir.startsWith(join(r.dir, 'session-settings'))).toBe(true);
+    expect(existsSync(join(r.own, 'subagent-live'))).toBe(true);
     const pre = r.settings.hooks.PreToolUse.find((h: { matcher: string }) => h.matcher === '*');
     // the check costs a shell test when nothing is running, and it fails closed: a vanished folder or a hook that cannot start refuses
     expect(pre.hooks[0].command).toContain('[ -d ');
@@ -216,7 +222,7 @@ describe('the Agent tool in the settings the adapter writes', () => {
     const r = await settingsFor([sub('rev')]);
     expect(r.settings.hooks.PreToolUse.some((h: { matcher: string }) => h.matcher === '*')).toBe(false);
     expect(r.settings.hooks.PostToolUse).toBeUndefined();
-    expect(JSON.parse(readFileSync(join(r.dir, 'subagent-guard.json'), 'utf8')).limits).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(r.own, 'subagent-guard.json'), 'utf8')).limits).toBeUndefined();
   });
 });
 

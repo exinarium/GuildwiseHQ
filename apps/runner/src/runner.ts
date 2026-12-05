@@ -132,6 +132,7 @@ import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
 import { recoverClaudeMainSwap, swapClaudeMain } from './adapters/claude-main-swap.ts';
+import { sweepSessionSettings } from './adapters/claude-session-settings.ts';
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
@@ -1921,6 +1922,7 @@ export class Runner {
       .catch((err) => this.log.warn(`install cache sweep failed: ${String(err)}`));
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
+    this.sweepSessionSettingsDirs('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
     await this.runs
@@ -2007,7 +2009,18 @@ export class Runner {
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
     // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
+    this.sweepSessionSettingsDirs('stop');
     this.writeStatus(false);
+  }
+
+  /** Per-session Claude settings of a crashed runner (GWP-49); sessions of this process are skipped. */
+  private sweepSessionSettingsDirs(when: 'start' | 'stop'): void {
+    try {
+      const n = sweepSessionSettings(this.paths.agents);
+      if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
+    } catch (err) {
+      this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
   }
 
   private sweepSessionEnv(when: 'start' | 'stop'): void {

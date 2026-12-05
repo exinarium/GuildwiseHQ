@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -149,3 +149,15 @@ export function addAlternates(clone: string, dir: string): void {
   mkdirSync(join(clone, '.git', 'objects', 'info'), { recursive: true });
   writeFileSync(join(clone, '.git', 'objects', 'info', 'alternates'), `${dir}\n`);
 }
+
+/**
+ * GWP-49: shell lines for a fake `claude` that copies the session's own settings folder (the folder of the file passed as
+ * `--settings`: settings.json, skill-guard.json, subagent-guard.json, agents.json) to `dest` while the session runs. The
+ * folder is removed when the session ends, so a test reads this copy afterwards.
+ */
+export const copyOwnSettingsSh = (dest: string): string =>
+  `prev=; for a in "$@"; do if [ "$prev" = --settings ]; then mkdir -p "${dest}"; cp -R "$(dirname "$a")/." "${dest}/"; fi; prev=$a; done\n`;
+
+/** The own settings.json of a session that `copyOwnSettingsSh` copied to `dest`. */
+export const ownSettingsCopy = (dest: string): any =>
+  JSON.parse(readFileSync(join(dest, 'settings.json'), 'utf8'));
