@@ -11,8 +11,8 @@ import {
   statSync,
 } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { type IpcRpcResponse, parseYamlLimited } from '@aom/shared';
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { type IpcRpcResponse, parseYamlDocumentsLimited, parseYamlLimited } from '@aom/shared';
 import { underRoot } from '../box/folder-check.ts';
 import { allowScriptsHint } from '../policy/installs.ts';
 import { maskedPaths, SERVICE_HOME, sandboxCommand } from '../runs/sandbox.ts';
@@ -186,8 +186,24 @@ const leaves = (v: unknown): string[] =>
       ? Object.values(v as Record<string, unknown>).flatMap(leaves)
       : [];
 
+/**
+ * The text rule for the lockfiles that are not parsed (npm, yarn, bun). A scheme counts only when it does not continue a
+ * name (`get-caller-file:`, `fast-json-patch:`, `'@actions/github':` are package names); `@` stays out of the look-behind
+ * on purpose, so `x@file:../y` and `x@github:o/r` are still refused.
+ */
 const BAD_LOCK =
-  /(git\+[a-z]+:|git:\/\/|git@[\w.-]+:|\b(github|gitlab|bitbucket):|\bfile:|\blink:\/|\bpatch:|codeload\.github\.com)/i;
+  /(git\+[a-z]+:|git:\/\/|(?<![\w.-])git@[a-z][\w-]*(\.[\w-]+)+:|(?<![\w./-])(github|gitlab|bitbucket):|(?<![\w./-])file:|(?<![\w./-])link:\/|(?<![\w./-])patch:|codeload\.github\.com)/i;
+
+/** The rule a `BAD_LOCK` match broke. */
+const lockRule = (m: string): SpecRule =>
+  /^file:/i.test(m)
+    ? 'file: spec'
+    : /^patch:/i.test(m)
+      ? 'patch: spec'
+      : /^link:/i.test(m)
+        ? 'absolute link'
+        : 'git URL';
+
 /** Every scheme-and-authority-looking token, backslashes and userinfo included, so `new URL` decides what its host is. */
 const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>,{}()[\]]+/gi;
 
@@ -232,6 +248,65 @@ export function networkConfigKeys(name: string, text: string): string[] {
   return [...new Set([...text.matchAll(g)].map((m) => (m[1] as string).toLowerCase()))];
 }
 
+export type SpecRule =
+  | 'link escapes the worktree'
+  | 'absolute link'
+  | 'file: spec'
+  | 'patch: spec'
+  | 'git URL'
+  | 'non-registry URL'
+  | 'not a registry package';
+
+/** A registry version, a relative link to check, or the rule the spec breaks (never the spec itself). */
+export function classifySpec(
+  spec: string,
+): { kind: 'registry' } | { kind: 'link'; path: string } | { kind: 'refused'; rule: SpecRule } {
+  const v = spec.trim();
+  if (isRegistrySpec(v)) return { kind: 'registry' };
+  if (/^link:/i.test(v)) {
+    const p = v.slice(5);
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL, CR and LF are refused in a path
+    if (p === '' || /^([/~]|[A-Za-z]:)/.test(p) || /[\\\0\r\n]/.test(p))
+      return { kind: 'refused', rule: 'absolute link' };
+    return { kind: 'link', path: p };
+  }
+  if (/^file:/i.test(v)) return { kind: 'refused', rule: 'file: spec' };
+  if (/^patch:/i.test(v)) return { kind: 'refused', rule: 'patch: spec' };
+  if (
+    /^(git\+[a-z]+:|git:\/\/|git@|(github|gitlab|bitbucket|gist):)/i.test(v) ||
+    /^[\w.-]+\/[\w.-]+(#.*)?$/.test(v)
+  )
+    return { kind: 'refused', rule: 'git URL' };
+  if (v.includes('://')) return { kind: 'refused', rule: 'non-registry URL' };
+  return { kind: 'refused', rule: 'not a registry package' };
+}
+
+/** The root-relative POSIX path a relative link names from `baseDir`, or null when it leaves the root. */
+export function linkTarget(baseDir: string, linkPath: string): string | null {
+  const t = posix.normalize(posix.join(baseDir || '.', linkPath));
+  return t === '..' || t.startsWith('../') || posix.isAbsolute(t) ? null : t === '.' ? '' : t;
+}
+
+/** A relative link that passed the lexical check and still has to be judged with symlinks followed. */
+export interface LinkRef {
+  /** The un-normalized root-relative path (the box resolves it physically). */
+  raw: string;
+  /** The refusal message for the rule it breaks. */
+  msg: (rule: string) => string;
+}
+
+const npmName = (n: string): string | null =>
+  n.length <= 100 && /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i.test(n) ? n : null;
+
+/** A lockfile `version:` value: a version, a peer-suffixed version or an alias target; else judged as a spec. */
+const lockVersion = (v: string): ReturnType<typeof classifySpec> => {
+  const bare = v.replace(/(\([^()]*\))+$/, '');
+  if (/^[\w.+-]+$/.test(bare) || /^(@[\w.-]+\/)?[\w.-]+@[\w.+-]+$/.test(bare)) return { kind: 'registry' };
+  return classifySpec(v);
+};
+
+const posixRel = (p: string) => p.split(sep).join('/');
+
 /**
  * Refuses an install over a workspace that names anything but registry packages: every package.json (dependencies,
  * overrides, resolutions, packageExtensions, pnpm.overrides, pnpm.packageExtensions, pnpm.patchedDependencies), every
@@ -245,6 +320,16 @@ export function scanWorkspace(
   allowedHosts: readonly string[] = [],
   allowNetworkConfig = false,
 ): string[] {
+  return scanWorkspaceDetailed(dir, allowedHosts, allowNetworkConfig).problems;
+}
+
+/** `scanWorkspace`, plus the relative links that passed and still need the symlink check. */
+export function scanWorkspaceDetailed(
+  dir: string,
+  allowedHosts: readonly string[] = [],
+  allowNetworkConfig = false,
+): { problems: string[]; links: LinkRef[] } {
+  const links: LinkRef[] = [];
   const hosts = new Set([...DEFAULT_REGISTRY_HOSTS, ...allowedHosts].map((h) => h.toLowerCase()));
   const problems: string[] = [];
   const specs = (where: string, v: unknown) => {
@@ -256,6 +341,92 @@ export function scanWorkspace(
     for (const m of text.matchAll(URL_TOKEN)) {
       const p = registryUrlProblem(m[0], hosts);
       if (p) problems.push(`${where}: ${p}`);
+    }
+  };
+  const addLink = (baseDir: string, path: string, msg: (rule: string) => string) => {
+    const base = baseDir === '.' ? '' : baseDir;
+    if (linkTarget(base, path) === null) problems.push(msg('link escapes the worktree'));
+    else links.push({ raw: base ? `${base}/${path}` : path, msg });
+  };
+  /** One spec of a pnpm lockfile (`isVersion`: a resolved `version:`, else a specifier). */
+  const lockSpec = (value: unknown, isVersion: boolean, baseDir: string, msg: (rule: string) => string) => {
+    if (typeof value !== 'string') return;
+    const c = isVersion ? lockVersion(value) : classifySpec(value);
+    if (c.kind === 'link') addLink(baseDir, c.path, msg);
+    else if (c.kind === 'refused') problems.push(msg(c.rule));
+  };
+  const checkPnpmLock = (rel: string, text: string) => {
+    let docs: unknown[];
+    try {
+      docs = parseYamlDocumentsLimited(text, 20);
+    } catch {
+      problems.push(`${rel} is not valid YAML`);
+      return;
+    }
+    const lockDir = dirname(posixRel(rel));
+    const obj = (v: unknown): Record<string, unknown> =>
+      v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+    for (const raw of docs) {
+      const doc = obj(raw);
+      for (const [key, imp] of Object.entries(obj(doc.importers))) {
+        const where = /^[\w@./+-]{1,200}$/.test(key) ? `importer ${key}` : 'an importer';
+        const importerDir = posix.join(lockDir === '.' ? '' : lockDir, key);
+        for (const [field, deps] of Object.entries(obj(imp))) {
+          for (const [n, entry] of Object.entries(obj(deps))) {
+            const nm = npmName(n);
+            const msg = (rule: string) => `${rel} ${where} ${field} ${nm ? `"${nm}"` : 'an entry'}: ${rule}`;
+            if (typeof entry === 'string') lockSpec(entry, true, importerDir, msg);
+            else {
+              lockSpec(obj(entry).specifier, false, importerDir, msg);
+              lockSpec(obj(entry).version, true, importerDir, msg);
+            }
+          }
+        }
+      }
+      const base = lockDir === '.' ? '' : lockDir;
+      for (const [key, pk] of Object.entries(obj(doc.packages))) {
+        const at = key.lastIndexOf('@');
+        const nm = npmName((at > 0 ? key.slice(0, at) : key).replace(/^\//, ''));
+        const msg = (rule: string) => `${rel} packages ${nm ? `"${nm}"` : 'an entry'}: ${rule}`;
+        const res = obj(obj(pk).resolution);
+        const keys = Object.keys(res).sort().join(',');
+        if (res.type === 'directory' || 'directory' in res) problems.push(msg('file: spec'));
+        else if (res.type === 'git' || 'repo' in res || 'commit' in res) problems.push(msg('git URL'));
+        else if (typeof res.tarball === 'string' && /^file:/i.test(res.tarball))
+          problems.push(msg('file: spec'));
+        else if (keys === 'integrity') continue;
+        else if (keys === 'integrity,tarball' && typeof res.tarball === 'string') {
+          const p = registryUrlProblem(res.tarball, hosts);
+          if (p) problems.push(`${rel} packages ${nm ? `"${nm}"` : 'an entry'}: ${p}`);
+        } else problems.push(msg('not a registry package'));
+      }
+      for (const [key, sn] of Object.entries(obj(doc.snapshots))) {
+        const at = key.lastIndexOf('@');
+        const where = npmName((at > 0 ? key.slice(0, at) : key).replace(/^\//, ''));
+        for (const field of ['dependencies', 'optionalDependencies'])
+          for (const [n, v] of Object.entries(obj(obj(sn)[field]))) {
+            const nm = npmName(n);
+            lockSpec(
+              v,
+              true,
+              base,
+              (rule) =>
+                `${rel} snapshots ${where ? `"${where}" ` : ''}${field} ${nm ? `"${nm}"` : 'an entry'}: ${rule}`,
+            );
+          }
+      }
+      if (doc.patchedDependencies && Object.keys(obj(doc.patchedDependencies)).length)
+        problems.push(`${rel} patchedDependencies: patch: spec`);
+      for (const [cat, entries] of Object.entries(obj(doc.catalogs)))
+        for (const [n, entry] of Object.entries(obj(entries))) {
+          const nm = npmName(n);
+          lockSpec(
+            obj(entry).specifier,
+            false,
+            base,
+            (rule) => `${rel} catalogs ${npmName(cat) ?? 'an entry'} ${nm ? `"${nm}"` : 'an entry'}: ${rule}`,
+          );
+        }
     }
   };
   for (const rel of stagedFiles(dir)) {
@@ -284,9 +455,15 @@ export function scanWorkspace(
       for (const field of DEP_FIELDS) {
         const deps = pkg[field];
         if (!deps || typeof deps !== 'object') continue;
-        for (const [n, spec] of Object.entries(deps as Record<string, unknown>))
-          if (typeof spec !== 'string' || !isRegistrySpec(spec))
-            problems.push(`${rel} ${field}: an entry is not a registry package`);
+        for (const [n, spec] of Object.entries(deps as Record<string, unknown>)) {
+          const c = typeof spec === 'string' ? classifySpec(spec) : null;
+          if (c?.kind === 'registry') continue;
+          const nm = npmName(n);
+          const msg = (rule: string) =>
+            `${rel} ${field}: an entry is not a registry package (${nm ? `"${nm}": ` : ''}${rule})`;
+          if (c?.kind === 'link') addLink(dirname(posixRel(rel)), c.path, msg);
+          else problems.push(msg(c?.kind === 'refused' ? c.rule : 'not a registry package'));
+        }
       }
       const pnpm = (pkg.pnpm ?? {}) as Record<string, unknown>;
       specs(`${rel} overrides`, pkg.overrides);
@@ -331,13 +508,22 @@ export function scanWorkspace(
           `${rel} sets ${keys.join(', ')} (proxy or TLS): not allowed unless policy.json installNetworkConfig is on`,
         );
     }
-    if (LOCK_FILES.has(name)) {
-      const bad = BAD_LOCK.exec(text);
-      if (bad) problems.push(`${rel} has a non-registry dependency (git, file, link or patch)`);
+    if (name === 'pnpm-lock.yaml') checkPnpmLock(rel, text);
+    else if (LOCK_FILES.has(name)) {
+      const lines = text.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const bad = BAD_LOCK.exec(lines[i] as string);
+        if (bad) {
+          problems.push(
+            `${rel} has a non-registry dependency (git, file, link or patch): line ${i + 1}, ${lockRule(bad[0])}`,
+          );
+          break;
+        }
+      }
     }
     urls(rel, text);
   }
-  return [...new Set(problems)];
+  return { problems: [...new Set(problems)], links };
 }
 
 // ---------------------------------------------------------------- where and with what it runs
@@ -675,6 +861,7 @@ const FIND_NAMES = [...STAGED].map((n) => `-name '${n}'`).join(' -o ');
  * depth and count bounded), then copy each into the stage (/s) and the pristine copy (/o). A path whose real path leaves
  * /w, or that is not a regular file when it is copied, ends the box with exit 3.
  */
+// submodule folders are staged like any other folder: their manifests and lockfiles are copied the same way
 const COPY_IN = `set -e
 cd /w
 find . -maxdepth 9 -xdev \\( -name node_modules -o -name .git -o -name .pnpm-store -o -name .yarn \\) -prune -o -type f \\( ${FIND_NAMES} \\) -print0 | head -z -n 2000 > /tmp/list
@@ -687,6 +874,12 @@ while IFS= read -r -d '' rel; do
   cat -- "$r" > "/s/$rel"
   cat -- "/s/$rel" > "/o/$rel"
 done < /tmp/list`;
+
+/** Prints, NUL-separated, every argument whose physical real path (symlinks followed, target may be missing) is not under /w. */
+const LINK_CHECK = `for t in "$@"; do
+  r=$(realpath -m -- "/w/$t" 2>/dev/null) || { printf '%s\\0' "$t"; continue; }
+  case "$r/" in /w/*) ;; *) printf '%s\\0' "$t" ;; esac
+done`;
 
 /**
  * Inside the copy-back box, in two passes: first every target is checked (a folder whose real path leaves /w ends the box
@@ -788,6 +981,11 @@ export async function runDependencyChange(o: {
   toolGate?: () => ToolGate;
   /** Test hook: the Homebrew bin folders the package manager is looked for in last (default `BREW_BIN_DIRS`). */
   brewDirs?: readonly string[];
+  /**
+   * The symlink check of relative links: given the worktree and the un-normalized root-relative targets, the ones whose
+   * real path leaves the worktree (null: the check could not run). Default: a staging box (`LINK_CHECK`).
+   */
+  checkLinks?: (dir: string, raws: string[]) => Promise<Set<string> | null>;
 }): Promise<IpcRpcResponse> {
   const plan = planDependencyChange(o.change, o.dir, o.repo, o.scriptsAllowed);
   if (!plan.ok) return { ok: false, error: `DevOps did not run it: ${plan.reason}` };
@@ -839,7 +1037,36 @@ export async function runDependencyChange(o: {
     const files = stagedFiles(stage);
     if (!files.includes('package.json')) return refuse('the worktree has no package.json at its root');
     // 2. the scan, on the stage
-    const problems = scanWorkspace(stage, o.allowedRegistries ?? [], o.allowNetworkConfig === true);
+    const scan = scanWorkspaceDetailed(stage, o.allowedRegistries ?? [], o.allowNetworkConfig === true);
+    const problems = scan.problems;
+    // relative links that stay inside the worktree on paper: judged again with every symlink followed (nothing runs yet)
+    if (!problems.length && scan.links.length) {
+      const raws = [...new Set(scan.links.map((l) => l.raw))];
+      if (raws.length > 2000) return refuse('too many workspace links to check');
+      let outside: Set<string> | null;
+      if (o.checkLinks) outside = await o.checkLinks(o.dir, raws);
+      else {
+        const r = await o.exec.run(
+          'bwrap',
+          [
+            ...stagingBoxArgs([{ host: o.dir, at: '/w', write: false }]),
+            '--',
+            'bash',
+            '-c',
+            LINK_CHECK,
+            'bash',
+            ...raws,
+          ],
+          { cwd: '/', env: boxEnv, exactEnv: true, timeoutMs: 120_000 },
+        );
+        outside = r.exitCode === 0 ? new Set(r.stdout.split('\0').filter((x) => x !== '')) : null;
+        if (r.exitCode === 127 && /bwrap/.test(r.stderr))
+          return refuse('the bubblewrap sandbox is not available on this workstation');
+      }
+      if (!outside) return refuse('the workspace links could not be checked inside the sandbox');
+      for (const l of scan.links)
+        if (outside.has(l.raw)) problems.push(l.msg('link escapes the worktree (through a symbolic link)'));
+    }
     if (problems.length)
       return refuse(
         `only registry packages are installed this way.\n- ${problems.slice(0, 10).join('\n- ')}`,
