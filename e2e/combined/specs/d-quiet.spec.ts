@@ -58,7 +58,8 @@ test('[D1] setup: "Ask me first", a runner whose box can start, the tidy-up rout
       devopsRequests: 'ask',
       extra: {
         hygiene: 'run',
-        // the limit for Desk clicks starts without Docker: the limit is what is tested
+        // Docker is granted on this computer (setup) but the limit for Desk clicks starts without it: the limit is what is tested
+        allowDocker: true,
         ceiling: { docker: false, mountRoots: [], containerEgress: false },
       },
     },
