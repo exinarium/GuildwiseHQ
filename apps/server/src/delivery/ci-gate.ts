@@ -439,10 +439,12 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
     });
     return;
   }
+  // the newest run of the environment says why nothing waits any more: a run that goes ahead (a released hold, or a
+  // newer request whose CI passed) means CI passes again; a cancelled one means the hold was simply dropped
   const last = await one(
     ctx.pool,
-    `SELECT status FROM deploy_runs WHERE project_id=$1 AND env=$2 AND NOT trial AND ci IS NOT NULL
-      ORDER BY updated_at DESC LIMIT 1`,
+    `SELECT status FROM deploy_runs WHERE project_id=$1 AND env=$2 AND NOT trial
+      ORDER BY created_at DESC, updated_at DESC LIMIT 1`,
     [projectId, env],
   );
   await closeDeskNotice(ctx, key, undefined, last?.status === 'cancelled' ? CI_HOLD_GONE : CI_PASSES_AGAIN);
@@ -456,6 +458,17 @@ async function envLabelOf(db: Queryable, projectId: string, env: string): Promis
   ).catch(() => undefined);
   const envs = (r?.recipe as { environments?: Array<{ name: string; label?: string }> } | null)?.environments;
   return envs?.find((e) => e.name === env)?.label ?? null;
+}
+
+/** The environments of a project with an open "UAT is blocked" Desk item. */
+async function openCiBlockedEnvs(db: Queryable, projectId: string): Promise<string[]> {
+  const prefix = ciBlockedKey(projectId, '');
+  const items = await rows(
+    db,
+    `SELECT subject_key FROM desk_items WHERE project_id=$1 AND status='open' AND starts_with(subject_key, $2)`,
+    [projectId, prefix],
+  ).catch(() => []);
+  return items.map((i) => String(i.subject_key).slice(prefix.length)).filter((env) => env.length > 0);
 }
 
 const reconcileChains = new Map<string, Promise<void>>();
@@ -487,9 +500,13 @@ async function reconcileNow(ctx: Ctx, projectId: string): Promise<void> {
        FROM deploy_runs WHERE project_id=$1 AND status='waiting_ci' AND NOT trial ORDER BY created_at`,
     [projectId],
   );
-  if (!held.length) return;
+  // an open Desk item whose hold is gone (replaced by a newer run elsewhere) is settled here too
+  const envs = new Set<string>(await openCiBlockedEnvs(ctx.pool, projectId));
+  if (!held.length) {
+    for (const env of envs) await refreshCiBlockNotice(ctx, projectId, env);
+    return;
+  }
   const { requestDeployRun } = await import('./runs.ts');
-  const envs = new Set<string>();
   for (const run of held) {
     envs.add(run.env);
     const by = (run.requested_by ?? { kind: 'system', id: null }) as {

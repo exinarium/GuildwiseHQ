@@ -118,7 +118,11 @@ export async function sweepCiHolds(ctx: Ctx): Promise<void> {
   const now = ctx.clock.now().getTime();
   const projects = await rows(
     ctx.pool,
-    `SELECT DISTINCT project_id FROM deploy_runs WHERE status='waiting_ci' AND NOT trial`,
+    // a project with an open "blocked" Desk item but no hold left is visited too, so the item is closed
+    `SELECT project_id FROM deploy_runs WHERE status='waiting_ci' AND NOT trial
+      UNION
+     SELECT project_id FROM desk_items WHERE status='open' AND project_id IS NOT NULL
+        AND starts_with(subject_key, 'ci_blocked:')`,
     [],
   );
   const live = new Set<string>();

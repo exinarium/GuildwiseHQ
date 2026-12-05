@@ -285,6 +285,35 @@ describe('re-checks of a held deploy', () => {
     expect(await ciCommands(SHA_D)).toHaveLength(0);
   });
 
+  it('a held run replaced by a request on a commit that already passed closes the item with "CI passes again"', async () => {
+    const before = (await deskItems()).filter((i) => i.status === 'open');
+    expect(before).toHaveLength(1); // the streak that began with the failing working-branch tip
+    const res = await deploy(SHA_C); // passed earlier
+    expect(res.runs[0]).toMatchObject({ status: 'queued' });
+    expect((await runOf(held)).status).toBe('cancelled');
+    const items = await deskItems();
+    expect(items.filter((i) => i.status === 'open')).toHaveLength(0);
+    const resolved = await q(
+      `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
+      [before[0].id],
+    );
+    expect(resolved).toHaveLength(1);
+    expect((resolved[0] as any).payload.note).toBe(CI_PASSES_AGAIN);
+    await q(
+      `UPDATE deploy_runs SET status='succeeded', finished_at=now() WHERE project_id=$1 AND status='queued'`,
+      [d.w.projectId],
+    );
+  });
+
+  it('the re-check settles an open item whose hold is gone', async () => {
+    // an item left open with no run waiting (a hold replaced before this was handled)
+    const prev = (await deskItems()).at(-1);
+    await q(`UPDATE desk_items SET status='open' WHERE id=$1`, [prev.id]);
+    resetCiHoldSweep();
+    await sweepCiHolds(ctx());
+    expect((await deskItems()).filter((i) => i.status === 'open')).toHaveLength(0);
+  });
+
   it('an environment without ci in its gate deploys as before and asks for no CI run', async () => {
     const o = await d.observe(parseFixture(P5_RECIPE_YAML), { salt: '1' });
     await ok(d.approve(o.hash));

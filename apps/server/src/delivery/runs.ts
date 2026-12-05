@@ -723,6 +723,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   let notice: { runId: string; target: string } | null = null;
   const events: AppendInput[] = [];
   const ciHolds: Array<Parameters<typeof afterCiHold>[1]> = [];
+  let ciSettled = false;
   let dryRuns = false;
   for (const t of chosen) {
     const runId = randomUUID();
@@ -976,6 +977,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         actor: SYSTEM_ACTOR,
         scope: projectScope(project.org_id, project.id),
       });
+    // a CI hold that is replaced or released here without a new hold: its Desk item is settled after the append
+    if (!trial && open?.status === 'waiting_ci' && !ciWait) ciSettled = true;
     const id = reuse ? (open?.id as string) : runId;
     if (!reuse)
       events.push({
@@ -1137,6 +1140,10 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   for (const h of ciHolds)
     await afterCiHold(ctx, h).catch((err) =>
       ctx.log.warn({ err, runId: h.runId }, 'CI hold follow-up failed'),
+    );
+  if (ciSettled && ciHolds.length === 0)
+    await refreshCiBlockNotice(ctx, project.id, env.name).catch((err) =>
+      ctx.log.warn({ err, env: env.name }, 'closing the CI blocked notice failed'),
     );
   const waiting = outcomes.filter((o) => o.status === 'waiting_release');
   if (waiting.length > 0) {
