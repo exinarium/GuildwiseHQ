@@ -76,7 +76,8 @@ describe('evaluateGate (docs/design/ceo-front-door.md 9.3)', () => {
     const ci: Gate = { requires: [{ checksPassed: 'ci', sameCommit: true }] };
     const v = evaluateGate(ci, facts());
     expect(v.satisfied).toBe(false);
-    expect(v.missing[0]).toContain('CI results are not collected');
+    expect(v.missing[0]).toContain('not read yet');
+    expect(v.ci?.state).toBe('unavailable');
   });
 
   it('phaseDone: the commit is the merge of a done phase', () => {

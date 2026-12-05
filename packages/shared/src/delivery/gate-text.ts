@@ -41,6 +41,7 @@ export function describeGateRequire(r: GateRequire, label: (env: string) => stri
       : `${who} is running the same version and is healthy`;
   }
   if ('checksPassed' in r) {
+    if (r.checksPassed === 'ci') return 'CI checks passed for every repository in this version';
     const name =
       r.checksPassed === 'regression'
         ? 'Regression tests'
