@@ -36,6 +36,7 @@ import { type DetectedManager, detectManagers, noManagerAdvice } from './manager
 import {
   chromiumBuildFor,
   chromiumPackages,
+  chromiumRequestFor,
   missingChromiumLibraries,
   PLAYWRIGHT_TOOL_ID,
   playwrightBrowsersPath,
@@ -309,9 +310,12 @@ export async function planEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Pr
       continue;
     }
     if (spec.id === PLAYWRIGHT_TOOL_ID) {
-      const v = playwrightVersionFor(params);
-      const b = v ? chromiumBuildFor(v, deps.platform, process.arch) : null;
-      if (b && !b.ok && b.reason === 'platform') continue;
+      const r = chromiumRequestFor(params, deps.platform, process.arch);
+      if (r.kind === 'skip') continue;
+      if (r.kind === 'fail') {
+        problems.push(`${spec.name}: ${r.message}`);
+        continue;
+      }
     }
     const before = await probe(spec, params, deps);
     if (before.ok) {
@@ -1063,9 +1067,9 @@ async function ensureTool(
 
   // Playwright's Chromium on a platform with no pinned download: nothing to check or install (never a failure)
   if (spec.id === PLAYWRIGHT_TOOL_ID) {
-    const v = playwrightVersionFor(params);
-    const b = v ? chromiumBuildFor(v, deps.platform, process.arch) : null;
-    if (b && !b.ok && b.reason === 'platform') return { ...base, status: 'skipped', detail: b.message };
+    const r = chromiumRequestFor(params, deps.platform, process.arch);
+    if (r.kind === 'skip') return { ...base, status: 'skipped', detail: r.message };
+    if (r.kind === 'fail') return { ...base, status: 'failed', detail: r.message };
   }
   const before = await probe(spec, params, deps);
   if (before.ok) {

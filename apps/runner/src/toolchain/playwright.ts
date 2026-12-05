@@ -172,15 +172,47 @@ export function revisionFor(version: string): string | undefined {
   return v[version] ?? v[version.split('.').slice(0, 2).join('.')];
 }
 
+const NOT_MANAGED = "Playwright's Chromium is not managed by Guildwise on this platform";
+
+export const NO_LOCKFILE_PIN =
+  'no pinned Playwright version: commit the repository lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock or bun.lock) so the matching browser can be installed';
+
+/** Is a Chromium download pinned for this platform in any build? None: the tool does not apply here. */
+export const chromiumPlatformPinned = (platform: Platform, arch: string): boolean =>
+  Object.values(PLAYWRIGHT_CHROMIUM.builds).some((b) => `${platform}-${arch}` in b.files);
+
+/**
+ * What a `playwright-chromium` request means on this machine, decided in this order: platform, version, build.
+ * skip: not applicable here (advisory, never decides Ready). fail: applies but cannot be met (Not ready).
+ */
+export type ChromiumRequest =
+  | { kind: 'build'; version: string; build: Extract<ChromiumBuild, { ok: true }> }
+  | { kind: 'skip'; message: string }
+  | { kind: 'fail'; message: string };
+
+export function chromiumRequestFor(params: Params, platform: Platform, arch: string): ChromiumRequest {
+  if (!chromiumPlatformPinned(platform, arch)) return { kind: 'skip', message: NOT_MANAGED };
+  const version = playwrightVersionFor(params);
+  if (!version)
+    return params.playwrightPin === 'none'
+      ? { kind: 'fail', message: NO_LOCKFILE_PIN }
+      : {
+          kind: 'skip',
+          message:
+            "no Playwright version applies: no E2E suite pins one and the runner's own playwright-core version is unknown",
+        };
+  const b = chromiumBuildFor(version, platform, arch);
+  if (b.ok) return { kind: 'build', version, build: b };
+  return b.reason === 'platform'
+    ? { kind: 'skip', message: b.message }
+    : { kind: 'fail', message: b.message };
+}
+
 /** The pinned download for a Playwright version on this platform, or why there is none. */
 export function chromiumBuildFor(version: string, platform: Platform, arch: string): ChromiumBuild {
   const key = `${platform}-${arch}`;
-  const notManaged = (): ChromiumBuild => ({
-    ok: false,
-    reason: 'platform',
-    message: "Playwright's Chromium is not managed by Guildwise on this platform",
-  });
-  if (!Object.values(PLAYWRIGHT_CHROMIUM.builds).some((b) => key in b.files)) return notManaged();
+  const notManaged = (): ChromiumBuild => ({ ok: false, reason: 'platform', message: NOT_MANAGED });
+  if (!chromiumPlatformPinned(platform, arch)) return notManaged();
   const revision = revisionFor(version);
   const build = revision ? PLAYWRIGHT_CHROMIUM.builds[revision] : undefined;
   if (!revision || !build) {
@@ -235,16 +267,10 @@ export function runnerChromiumStatus(
 
 /** The `playwright-chromium` tool's user-space install: one verified zip into the revision folder of the shared cache. */
 export const playwrightChromiumUserInstall: UserInstallResolver = async (ctx) => {
-  const version = playwrightVersionFor(ctx.params);
-  if (!version)
-    throw new UserInstallError(
-      'no pinned Playwright version: commit the repository lockfile (pnpm-lock.yaml, package-lock.json, yarn.lock or bun.lock) so the matching browser can be installed',
-    );
-  const b = chromiumBuildFor(version, ctx.platform, ctx.arch);
-  if (!b.ok) {
-    if (b.reason === 'platform') return null;
-    throw new UserInstallError(b.message);
-  }
+  const r = chromiumRequestFor(ctx.params, ctx.platform, ctx.arch);
+  if (r.kind === 'skip') return null;
+  if (r.kind === 'fail') throw new UserInstallError(r.message);
+  const b = r.build;
   const dir = join(playwrightBrowsersPath(ctx.root), b.folder);
   return {
     archives: [
