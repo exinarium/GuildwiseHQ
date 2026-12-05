@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
 import { CI_PASSES_AGAIN, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
+import { withCiGateLint } from '../src/delivery/recipes.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
 import { deliveryPass, resetCiHoldSweep, sweepCiHolds } from '../src/delivery/triggers.ts';
 import { keepOnline } from './helpers/ceo.ts';
@@ -295,6 +296,28 @@ describe('re-checks of a held deploy', () => {
     expect(res.runs[0]?.status).not.toBe('waiting_ci');
     expect(await ciCommands(SHA_E)).toHaveLength(0);
     expect(await q(`SELECT count(*)::int AS n FROM ci_runs`)).toEqual(before);
+  });
+});
+
+describe('the CI gate lint, recomputed when shown', () => {
+  const stale = [
+    { level: 'warn' as const, code: 'ci_unsatisfiable' as const, env: 'local', message: 'stale' },
+    { level: 'warn' as const, code: 'hand_edited' as const, env: 'local', message: 'kept' },
+  ];
+  it('drops ci_unsatisfiable once a repository has approved CI checks, and keeps the rest', async () => {
+    const lint = await withCiGateLint(ctx().pool, d.w.projectId, parseFixture(RECIPE), stale);
+    expect(lint.map((l) => l.code)).toEqual(['hand_edited']);
+  });
+  it('still warns when the gate needs CI and no repository is covered', async () => {
+    const lint = await withCiGateLint(
+      ctx().pool,
+      '00000000-0000-4000-8000-000000000000',
+      parseFixture(RECIPE),
+      stale,
+    );
+    expect(lint.filter((l) => l.code === 'ci_unsatisfiable')).toEqual([
+      expect.objectContaining({ env: 'local', message: expect.stringContaining('no repository') }),
+    ]);
   });
 });
 

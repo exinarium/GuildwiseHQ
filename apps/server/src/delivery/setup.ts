@@ -14,6 +14,7 @@ import {
   type PublishSetupRequest,
   parseRecipe,
   planChanges,
+  type Recipe,
   type RecipeWritePayload,
   RecipeWriteResultSchema,
   type SaveSetupDraftRequest,
@@ -51,6 +52,7 @@ import {
   observeRecipe,
   projectVault,
   serverLint,
+  withCiGateLint,
   workstationForVault,
 } from './recipes.ts';
 import { requestDeployRun } from './runs.ts';
@@ -215,7 +217,14 @@ export async function getSetupState(
       recipeStatus: recipe?.status ?? null,
       observedHash: recipe?.observed_hash ?? null,
       approvedHash: recipe?.approved_hash ?? null,
-      lint: asLint((recipe?.lint ?? []) as LintItem[]),
+      lint: asLint(
+        await withCiGateLint(
+          ctx.pool,
+          projectId,
+          (recipe?.parsed ?? null) as Recipe | null,
+          (recipe?.lint ?? []) as LintItem[],
+        ),
+      ),
       dryRunOk,
       dryRunMissing,
       custom: !!recipe?.present && !parsedSetup.success,

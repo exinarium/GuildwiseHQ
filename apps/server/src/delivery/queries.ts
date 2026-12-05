@@ -14,7 +14,7 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { evaluateEnvGate } from './gate.ts';
-import { loadRecipeRow, projectVault, toRecipeDto } from './recipes.ts';
+import { loadRecipeRow, projectVault, toRecipeDto, withCiGateLint } from './recipes.ts';
 
 export function toRunDto(r: Row): DeployRunDto {
   return {
@@ -84,6 +84,7 @@ export async function deliverySettings(
   const vault = await projectVault(ctx.pool, projectId);
   const row = await loadRecipeRow(ctx.pool, projectId);
   const dto = toRecipeDto(row);
+  if (dto) dto.lint = await withCiGateLint(ctx.pool, projectId, dto.recipe as Recipe | null, dto.lint);
   const shown = (dto?.approvedRecipe ?? dto?.recipe ?? null) as Recipe | null;
   const targets = await rows(
     ctx.pool,
