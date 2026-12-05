@@ -48,6 +48,7 @@ import { CardDesignGateSwitch } from '../components/DesignGatePanel.tsx';
 import { DelegationStep } from '../components/delegation/DelegationSteps.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
+import { E2eChangesPanel } from '../components/E2eChangesPanel.tsx';
 import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
@@ -569,6 +570,7 @@ export function CardDetailView({
             <Sec t="brief">
               <DependenciesPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
+              <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}
               {data.approval && <ApprovalPanel cardId={card.id} approval={data.approval} />}
             </Sec>

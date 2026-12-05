@@ -82,6 +82,12 @@ anyone: when a check fails, step 10 says whom to ask for what.
     CLIs, only when they are missing, so `pnpm -C e2e seed` can be repeated. For a hosted database run
     `pnpm -C e2e seed --database-url <url> --app <built app dir>`. Test-only passwords are in `support/env.ts`.
 
+13. **E2E changes required.** When the shift prompt has an *E2E changes required (tasks)* section, each numbered entry
+   is a change to an existing spec that the card needs (builders never change specs). Make exactly that change, commit it
+   on the card branch, run the affected spec(s), and report every entry on `aom test pass|fail` with
+   `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"`. The report is refused
+   while an entry is not accounted for.
+
 ## Unit tests of the harness
 
 `pnpm -C e2e test:unit` (node:test): seeding, test-services declaration, TLS proxy, preflight, summary, journey containers

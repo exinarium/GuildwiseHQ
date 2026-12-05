@@ -24,6 +24,15 @@ Testers use browsers (Playwright and Chromium). Their sandbox allows Unix socket
 
 Playwright's test output folders (`test-results/`, `playwright-report/`, `blob-report/`) are discarded after the shift and never committed to your repository.
 
+## Changes to existing E2E specs {#e2e-change-required}
+
+Builders never change E2E specs; the tester owns them.
+
+- When a card needs a change to an existing spec (a dead key, a renamed selector), the planner, the architect or a reviewer records it as **E2E change required**: the spec path(s) and what to change. It is saved on the card and shown on the card thread.
+- The tester makes each recorded change in the Test stage, as a required task: exactly that change, committed on the card branch, then the affected specs are run.
+- If a builder edits a spec anyway, the handoff is refused. When the spec edit is the only problem and the card asked for it, the edit is left out of the branch and recorded as *E2E change required* for the tester automatically, and the card goes on through review to Test. You are not asked. Otherwise the refusal stands as before.
+- The tester's report says, for each entry, whether the change was made (with the commit) or why not.
+
 ## Reviewer risk {#reviewer-risk}
 
 The reviewer tries to break each change and rates its risk low, medium or high, with a short analysis (what else could break, failure scenarios, what was and was not verified). You see it on the card. Medium and high risks pass the reviewer's "what to test by hand" to the tester and the manual QA steps, and a high risk makes the merge wait for your approval on the desk.

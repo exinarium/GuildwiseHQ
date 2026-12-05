@@ -6,6 +6,7 @@ import {
   type AgentPermissions,
   CARD_BRANCH_PREFIXES,
   e2eTestPathMatcher,
+  GUARD_VIOLATION_PATHS_MAX,
   type GuardViolation,
   guardsInternalRef,
   isRunnerOwnedBranch,
@@ -599,10 +600,23 @@ export async function discardOutOfScope(input: GuardInput): Promise<DiscardResul
   const bad = outOfScope(input, await changedPaths(input.worktree, input.startSha, opts));
   if (bad.length === 0) return result;
   const ex = await mergeExemptions(input.worktree, input.startSha, opts);
+  const done = await restorePaths(input, bad, ex);
+  result.discarded = done.restored;
+  result.kept = done.kept;
+  return result;
+}
+
+/** The per-path restore of `discardOutOfScope`: only the shift's own changes, each to its pre-shift content. */
+async function restorePaths(
+  input: GuardInput,
+  paths: readonly string[],
+  ex: MergeExemptions,
+): Promise<{ restored: string[]; kept: string[] }> {
+  const out = { restored: [] as string[], kept: [] as string[] };
   const own = new Set([...(await dirtyPaths(input.worktree)), ...(await ownCommitPaths(input))]);
-  for (const p of bad) {
+  for (const p of paths) {
     if (!own.has(p)) {
-      result.kept.push(p);
+      out.kept.push(p);
       continue;
     }
     const from = ex.restoreFrom.get(p) ?? input.startSha;
@@ -613,9 +627,39 @@ export async function discardOutOfScope(input: GuardInput): Promise<DiscardResul
       await git(input.worktree, ['rm', '-rf', '--cached', '--ignore-unmatch', '--', p]);
       await git(input.worktree, ['clean', '-fdq', '--', p]);
     }
-    result.discarded.push(p);
+    out.restored.push(p);
   }
-  return result;
+  return out;
+}
+
+/** True when HEAD left the shift's history (a reset, rebase or rewrite): the same predicate as `discardOutOfScope`. */
+async function headLeftShiftHistory(input: GuardInput): Promise<boolean> {
+  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+  return (
+    head !== input.startSha &&
+    (await git(input.worktree, ['merge-base', '--is-ancestor', input.startSha, 'HEAD'])).exitCode !== 0
+  );
+}
+
+/**
+ * Restores the shift's own changes to `paths` to their content before the shift (the `restoreFrom` of a main or
+ * base-branch merge, else `startSha`), staged in the index. Paths this shift did not change are returned in `kept`.
+ * Null when HEAD left the shift's history, so nothing was touched.
+ */
+export async function restoreOwnPaths(
+  input: GuardInput,
+  paths: readonly string[],
+): Promise<{ restored: string[]; kept: string[] } | null> {
+  if (await headLeftShiftHistory(input)) return null;
+  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
+  return restorePaths(input, paths, ex);
+}
+
+/** True when `path` existed before the shift (at the `restoreFrom` of a main or base-branch merge, else `startSha`). */
+export async function existedAtStart(input: GuardInput, path: string): Promise<boolean> {
+  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
+  const from = ex.restoreFrom.get(path) ?? input.startSha;
+  return (await git(input.worktree, ['cat-file', '-e', `${from}:${path}`])).exitCode === 0;
 }
 
 /** Post-shift guard (docs/ARCHITECTURE.md section 13.7). Returns the violations; empty means the report may go ahead. */
@@ -700,6 +744,7 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
       violations.push({
         rule: 'builder_edited_e2e',
         detail: `Builders must not write or change end-to-end tests (${input.e2eGlobs.join(', ')}); changed: ${touched.slice(0, 10).join(', ')}`,
+        paths: touched.slice(0, GUARD_VIOLATION_PATHS_MAX),
       });
     }
   }

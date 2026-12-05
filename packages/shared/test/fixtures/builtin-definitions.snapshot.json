@@ -8,8 +8,8 @@
   {
     "kind": "role",
     "key": "architect",
-    "version": 6,
-    "sha256": "43c0c4f7f45de835a0a36c6a13612bfdcd1d464552c270cba64434a1a698f5e1"
+    "version": 7,
+    "sha256": "71e9770160b566099c5e6c12b8c7df709184ac2d7d84f31ec949c347eb3033e0"
   },
   {
     "kind": "role",
@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 9,
-    "sha256": "82056ee8f29f2733d5229cffcd068f922ca0627e86414d17473db84b827dcbc9"
+    "version": 10,
+    "sha256": "e7eb6c583fa8e6a73b79248460cb3de129097bca4828037a6c2717d9678b8a0d"
   },
   {
     "kind": "role",
@@ -92,14 +92,14 @@
   {
     "kind": "role",
     "key": "planner",
-    "version": 3,
-    "sha256": "f0aac7b4bf9678dbe7526aa60be633f374bd9d09ef8835b55e479c009ab0654d"
+    "version": 4,
+    "sha256": "bb6f844ebc562f7204e8078b8c54e7708e0b715cedc0b383c9d3378ab62a586d"
   },
   {
     "kind": "role",
     "key": "pre_reviewer",
-    "version": 4,
-    "sha256": "bdcb8ef596b0e8e9db33d5eb0e89b44b83428ef26e043e7ecb5407f90329267c"
+    "version": 5,
+    "sha256": "df7f01be6a379f4d43491f36b4ae19afc8aa012f92301b0e16609a45c5286604"
   },
   {
     "kind": "role",
@@ -110,8 +110,8 @@
   {
     "kind": "role",
     "key": "reviewer",
-    "version": 11,
-    "sha256": "8ca11074a85349e4f4d6b22f7e8e2289a2d3ed25e1e25d0e9fcfeb8943c393dc"
+    "version": 12,
+    "sha256": "1886ff2c57f3a849a4232634ec72fd1441413a5871c4ef11c79ff198d78715b4"
   },
   {
     "kind": "role",
@@ -122,8 +122,8 @@
   {
     "kind": "role",
     "key": "tester",
-    "version": 15,
-    "sha256": "13b5987caaec24efe36fa8d3c28eb5552de091de6cdbcb3c33d8cd8d211a5186"
+    "version": 16,
+    "sha256": "2c8900a4299b54f7c85715c80f7b21d230de1bbd23b5bab7b2c7d40fc593c179"
   },
   {
     "kind": "role",

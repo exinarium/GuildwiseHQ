@@ -51,6 +51,7 @@ import {
 import { devopsCardRpc } from '../commands/devops-card.ts';
 import { parkedStepKeys, resumeFromState } from '../commands/devops-park.ts';
 import { outboundDraftRpc } from '../commands/drafts.ts';
+import { cardE2eChangeRpc } from '../commands/e2e-changes.ts';
 import { environmentGateRefusal, environmentProblemGate, problemOfText } from '../commands/env-questions.ts';
 import { endQuestionShift } from '../commands/escalation.ts';
 import { applyFinalizeResult } from '../commands/finalize.ts';
@@ -1993,6 +1994,7 @@ export class RunnerHandlers {
       if (msg.method === 'card.depend') return reply(...(await cardDependRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.group') return reply(...(await cardGroupRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.brief') return reply(...(await cardBriefRpc(ctx, shift, msg.params)));
+      if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));
       if (msg.method === 'question.status') return reply(true, await questionStatus(ctx, shift));
       if (msg.method === 'test.suite') return reply(...(await recordSuiteResult(ctx, shift, msg.params)));
       if (msg.method === 'env.suites') return reply(...(await suitesFor(ctx.pool, shift)));

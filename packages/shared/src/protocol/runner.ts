@@ -24,6 +24,11 @@ import {
 } from '../capabilities/pack-wire.ts';
 import { CapabilityMetaSchema } from '../capabilities/parse.ts';
 import {
+  E2E_CHANGES_PER_CARD_MAX,
+  E2eChangeEntrySchema,
+  RoutedE2eChangeSchema,
+} from '../cards/e2e-changes.ts';
+import {
   CHANGED_PATHS_MAX,
   CHECK_EVIDENCE_MAX,
   CheckEvidenceSchema,
@@ -619,6 +624,8 @@ export const ShiftBriefSchema = z.object({
    * cards of the group (one builder works them in order, in one resumed session).
    */
   cardBrief: z.string().optional(),
+  /** "E2E change required" entries of the card, oldest first (the open ones are the tester's numbered tasks). */
+  e2eChanges: z.array(E2eChangeEntrySchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
   group: z
     .object({
       id: z.string(),
@@ -2225,6 +2232,11 @@ export const ShiftReportMsgSchema = msg('shift.report', {
   checks: z.array(CheckEvidenceSchema).max(CHECK_EVIDENCE_MAX).optional(),
   /** The judging the runner applied to `checks` (`CHECKS_POLICY`); absent: an older runner (only `failed` refuses). */
   checksPolicy: z.number().int().min(1).max(100).optional(),
+  /**
+   * A runner-composed comment only: "E2E change required" entries for builder spec edits the guard refused and the
+   * runner left out of the branch (honoured on `comment` reports only; an agent controls `report`, never this field).
+   */
+  e2eChanges: z.array(RoutedE2eChangeSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
 });
 export const ShiftEndedSchema = msg('shift.ended', {
   shiftId: z.uuid(),
