@@ -105,6 +105,21 @@ The **CI checks** block on the Environments page holds your repositories' own CI
 
 Defining CI checks does not run them yet.
 
+### Importing from GitHub Actions {#ci-import}
+
+Each repository section has **Import from GitHub Actions**. It proposes CI checks from the repository's own workflows, so you start from what GitHub already runs.
+
+- **What is read:** the `.github/workflows/*.yml` and `*.yaml` files at the head of the repository's working branch, read on a computer of the project that has a copy of the repository, with that computer's own access. It only reads: nothing is written to the repository and no workflow content is run. No token or password reaches Guildwise's server or your browser.
+- **How it maps:** each workflow job becomes a job, and each `run:` step becomes a step, in the same order, with its name and its `working-directory` (or `defaults.run.working-directory`) as the folder. Plain `env:` values of a workflow, a job or a step are kept as variables. A `postgres` service becomes the test Postgres; when a job variable holds a local Postgres URL, that variable gets the test Postgres URL. A job that `needs:` another is placed after it. A matrix proposes its first combination.
+- **Nothing is dropped silently.** Everything that cannot be mapped is listed, with its workflow file, job and step. The steps imported plus the steps listed always add up to the steps in the workflows (a file that is not valid YAML is shown as an error and its steps are not counted).
+  - **Skipped** means Guildwise already does it or does not need it: checkout and tool setup actions (`actions/checkout`, `actions/setup-*`, `pnpm/action-setup`, caches; the sandbox uses the workstation's toolchains, so check the versions match), and the user, password and port settings of the Postgres service.
+  - **Needs your decision** means only you can say what to do: other actions (`uses:`), references to `secrets.*` or `vars.*`, other GitHub expressions (`${{ … }}`), steps that write `$GITHUB_OUTPUT` or similar GitHub files, steps that use `sudo` (the sandbox has no root), a shell other than bash, the other matrix combinations, services other than one Postgres, `if:` conditions (Guildwise always runs the step), `needs:` ordering, `continue-on-error`, containers, non-Linux runners, and workflows that only run on a schedule or by hand.
+  - Each listed line says **not imported** (the step is not in the proposal) or **imported, check it** (it is in the proposal, but behaves differently in Guildwise). Secret values are never shown or imported: a value that looks like a secret is left out.
+- **Not used and not listed:** settings that only configure GitHub, not the commands: `permissions`, `concurrency`, `outputs`, `environment`, step ids, the inputs of a skipped action and `runs-on: ubuntu-*`.
+- **Review, then save:** the proposal opens in the editor. Edit, add or remove steps, then **Save**. Nothing is stored before you save, and Cancel discards the proposal. A saved import waits for the Owner's approval like any change.
+- **Over existing CI checks:** the review lists what changes and asks you to tick **Replace the current CI checks** before you can save. If the CI checks changed since you imported, the save is refused: import again.
+- **No workflows:** a repository without `.github/workflows` gets the message "No GitHub Actions workflows found"; that is not an error.
+
 ## Releases {#releases}
 
 **Releases** (sidebar, Organization) is where a ready version waits for you: **Waiting for you**, **What is live** (the version on every site, readable by everyone), **History** (with the rules that held and who released; you can filter it) and **Rules**. The Owner or an Admin presses **Release** (or **Release to N of M** when only some of the sites are ready) or **Not now** to leave it waiting; **Go back to an earlier version** (on the live card) puts an earlier release back at once, your data is not rolled back. **The standard rule** applies to every project; **Advanced: rule sets** lets you give a project its own. **Freeze all releases** stops every release until you press **Lift the freeze**. A project whose Releases switch is Paused shows a Releases paused badge.

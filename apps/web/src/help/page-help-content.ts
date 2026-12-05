@@ -190,6 +190,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: "Your repositories' CI steps, one list of jobs per repository, kept in the project vault. Any change waits for the Owner's approval; a repository without CI checks is not checked.",
       },
       {
+        name: 'Import from GitHub Actions',
+        text: "Proposes a repository's CI checks from its .github/workflows files at the head of the working branch. Anything that cannot be mapped is listed as skipped or needing your decision; nothing is saved until you save, and then it waits for the Owner's approval.",
+      },
+      {
         name: 'Releases switch',
         text: 'On or Paused. Pausing stops automatic updates after a merge, the Release and Update now buttons, and the deploy follow-ups that use these environments.',
       },
