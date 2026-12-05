@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   CI_CHECKS_CAPABILITY,
+  CI_IMPORTERS,
   type CiChecksDto,
   type CiDefinition,
+  type CiImportedFrom,
   type CiInspectResult,
   CiInspectResultSchema,
   type CiRepoChecksDto,
@@ -59,7 +61,7 @@ const reposOf = (db: Queryable, projectId: string) =>
     [projectId],
   );
 
-async function repoOrThrow(db: Queryable, projectId: string, repoId: string): Promise<ProjectRepo> {
+export async function repoOrThrow(db: Queryable, projectId: string, repoId: string): Promise<ProjectRepo> {
   const r = await one<ProjectRepo>(
     db,
     'SELECT id, name FROM project_repos WHERE id=$1 AND project_id=$2 AND removed_at IS NULL',
@@ -76,7 +78,7 @@ async function canEditCi(ctx: Ctx, user: AuthSession['user'], p: Row): Promise<b
   return role === 'owner' || role === 'admin';
 }
 
-async function editorOrThrow(ctx: Ctx, user: AuthSession['user'], projectId: string): Promise<Row> {
+export async function editorOrThrow(ctx: Ctx, user: AuthSession['user'], projectId: string): Promise<Row> {
   const p = await loadVisibleProject(ctx.pool, user.id, projectId);
   if (!(await canEditCi(ctx, user, p)))
     throw forbidden('only the project owner or an Owner or Admin of the organization edits CI checks');
@@ -315,6 +317,7 @@ async function sendCiWrite(
   repo: ProjectRepo,
   content: string | null,
   baseSha256: string | null,
+  importedFrom?: CiImportedFrom,
 ): Promise<{ commandId: string; sha256: string | null }> {
   const path = ciFilePath(repo.name);
   const row = await one(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [
@@ -342,7 +345,9 @@ async function sendCiWrite(
     commitMessage:
       content === null
         ? `CI checks for ${repo.name} removed`
-        : `CI checks for ${repo.name} (Environments page)`,
+        : importedFrom
+          ? `CI checks for ${repo.name} imported from ${CI_IMPORTERS[importedFrom.source].label} (${importedFrom.commit.slice(0, 7)})`
+          : `CI checks for ${repo.name} (Environments page)`,
   };
   const commandId = await withAppendTx(ctx.pool, async (tx) => {
     // The newest save wins: an older write that was not picked up yet is cancelled; an hour-old one is never delivered.
@@ -373,6 +378,7 @@ async function sendCiWrite(
               sha256,
               commandId: id,
               by: user.id,
+              ...(importedFrom ? { importedFrom } : {}),
             },
           },
           actor: userActor(user.id),
@@ -407,7 +413,7 @@ export async function saveCiDefinition(
   const secret = findSecret(text);
   if (secret)
     throw unprocessable('ci_secret', `the definition contains ${secret}: name the secret on the job instead`);
-  return sendCiWrite(ctx, user, p, repo, text, req.baseSha256);
+  return sendCiWrite(ctx, user, p, repo, text, req.baseSha256, req.importedFrom);
 }
 
 /** Removes a repository's CI checks file (the Owner: removing CI lowers what is checked). */

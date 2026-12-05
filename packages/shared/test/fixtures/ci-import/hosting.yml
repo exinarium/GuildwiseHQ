@@ -1,0 +1,81 @@
+# A hosting repository that carries the core as a submodule.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-24.04
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core commit
+        id: core
+        run: echo "sha=$(git -C core rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Show the core commit
+        env:
+          CORE_SHA: ${{ steps.core.outputs.sha }}
+        run: echo "$CORE_SHA"
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+  test:
+    name: Tests (Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cloud
+          POSTGRES_PASSWORD: cloud
+          POSTGRES_DB: cloud_test
+        ports:
+          - 5432:5432
+      mailpit:
+        image: axllent/mailpit:latest
+    env:
+      CLOUD_TEST_DB_URL: postgresql://cloud:cloud@localhost:5432/cloud_test
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sandbox tools
+        run: sudo apt-get install -y bubblewrap
+      - name: Tests
+        working-directory: ./apps/cloud
+        run: pnpm test
+
+  image:
+    name: Image build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke test the image
+        run: docker run --rm cloud:ci node --version
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          push: false
+          tags: cloud:ci
+          secrets: |
+            npm=${{ secrets.NPM_TOKEN }}

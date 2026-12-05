@@ -10,6 +10,7 @@ vi.mock('../api/queries/ci-checks.ts', () => {
   return {
     useCiChecks: () => ({ data: undefined }),
     useInspectCi: m,
+    useImportCi: m,
     useSaveCiDefinition: m,
     useApproveCiDefinition: m,
     useRemoveCiDefinition: m,
