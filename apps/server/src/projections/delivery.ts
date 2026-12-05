@@ -550,6 +550,43 @@ export const deliveryProjectors: Record<string, Projector> = {
     );
     await setCiStatus(tx, p.projectId, p.path);
   },
+  CiRunRequested: async (tx, e) => {
+    const p = ev<'CiRunRequested'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO ci_runs (id, org_id, project_id, repo_id, repo_name, path, commit, definition_sha256, vault_commit,
+              trigger, status, workstation_id, command_id, requested_by, requested_at, deadline_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.runId,
+        p.orgId,
+        p.projectId,
+        p.repoId,
+        p.repoName,
+        p.path,
+        p.commit,
+        p.sha256,
+        p.vaultCommit,
+        p.trigger,
+        p.workstationId,
+        p.commandId,
+        p.by,
+        e.createdAt,
+        p.deadlineAt,
+      ],
+    );
+  },
+  CiRunFinished: async (tx, e) => {
+    const p = ev<'CiRunFinished'>(e).payload;
+    // the first answer wins: a late or second answer for a finished run is ignored
+    await exec(
+      tx,
+      `UPDATE ci_runs SET status=$2, error=$3, jobs=$4::jsonb, finished_at=$5, duration_ms=$6
+        WHERE id=$1 AND status='running'`,
+      [p.runId, p.outcome, p.error, j(p.jobs), e.createdAt, p.durationMs],
+    );
+  },
   CiDefinitionApproved: async (tx, e) => {
     const p = ev<'CiDefinitionApproved'>(e).payload;
     if (p.sha256 === null)

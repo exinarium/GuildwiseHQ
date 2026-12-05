@@ -157,6 +157,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
+import { applyCiRunResult } from '../delivery/ci-runs.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
@@ -926,6 +927,17 @@ export class RunnerHandlers {
         msg.ok,
         msg.result,
         msg.commandId,
+        msg.error,
+      );
+    } else if (cmd?.type === 'ci.run') {
+      // Terminal: the run's per-job result (or why it could not run) is recorded; an error is never reused.
+      await applyCiRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
         msg.error,
       );
     } else if (cmd?.type === 'deploy.probe') {
