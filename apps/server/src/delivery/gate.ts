@@ -10,8 +10,8 @@ import {
   resolveGate,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
-import { type CiEnvRepo, collectCiFacts, gatesRequireCi } from './ci-gate.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
+import { type CiEnvRepo, collectCiFacts, gatesRequireCi } from './ci-gate.ts';
 
 /**
  * The gate of an environment, deterministic and over facts the server already holds (docs/design/ceo-front-door.md 9.3):

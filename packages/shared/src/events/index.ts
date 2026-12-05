@@ -15,6 +15,9 @@ import { chatEvents } from './chat.ts';
 import { codeV6Events } from './code-v6.ts';
 import { costEvents } from './cost.ts';
 import { deliveryEvents } from './delivery.ts';
+
+export { type CiHoldRepo, CiHoldRepoSchema } from './delivery.ts';
+
 import { designGateEvents } from './design-gate.ts';
 import { deskEvents } from './desk.ts';
 import { devopsEvents } from './devops.ts';

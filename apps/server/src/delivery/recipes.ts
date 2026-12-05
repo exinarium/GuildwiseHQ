@@ -387,7 +387,7 @@ export async function approveRecipe(
     const kept = new Set(((row.parsed as Recipe | null)?.environments ?? []).map((e) => e.name));
     const stale = await rows(
       tx,
-      `SELECT id FROM deploy_runs WHERE project_id=$1 AND status IN ('waiting_release','requested') AND NOT trial AND NOT (env = ANY($2::text[]))`,
+      `SELECT id FROM deploy_runs WHERE project_id=$1 AND status IN ('waiting_release','waiting_ci','requested') AND NOT trial AND NOT (env = ANY($2::text[]))`,
       [projectId, [...kept]],
     );
     await ctx.store.append(

@@ -425,7 +425,9 @@ export async function followupVerdict(db: Queryable, f: Row): Promise<FollowupVe
       [f.id],
     );
     if (runs.length === 0) return null;
-    const open = runs.some((r) => ['requested', 'waiting_release', 'queued', 'running'].includes(r.status));
+    const open = runs.some((r) =>
+      ['requested', 'waiting_release', 'waiting_ci', 'queued', 'running'].includes(r.status),
+    );
     const evidence = { deployRunIds: runs.map((r) => r.id) };
     const say = (r: Row) =>
       `${r.target_name}: ${r.status === 'succeeded' ? (r.summary ?? 'deployed') : (r.refusal_detail ?? r.summary ?? r.status)}`;

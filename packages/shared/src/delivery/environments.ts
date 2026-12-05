@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IsoTime } from '../api/common.ts';
+import { CiHoldRepoSchema } from '../events/delivery.ts';
 import { EnvNameSchema } from './gate.ts';
 import { ConnectionStateSchema } from './probe.ts';
 
@@ -175,6 +176,16 @@ export const EnvironmentStatusDtoSchema = z.object({
     .nullable(),
   /** Why a release cannot go yet ("the test site is healthy for 3 more minutes"); empty when nothing blocks it. */
   blockedBy: z.array(z.string()),
+  /** A deploy held by the CI gate: waiting for CI (`pending`) or blocked because CI fails (`failing`). */
+  ci: z
+    .object({
+      runId: z.uuid(),
+      state: z.enum(['pending', 'failing']),
+      commit: z.string().nullable(),
+      repos: z.array(CiHoldRepoSchema),
+    })
+    .nullable()
+    .optional(),
   /** Saved > Tried > Approved, for the three-dot strip. */
   savedState: z.enum(['none', 'draft', 'saved']),
   triedState: z.enum(['none', 'needs_try', 'tried']),

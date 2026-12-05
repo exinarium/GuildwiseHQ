@@ -222,6 +222,15 @@ export const deskProjectors: Record<string, Projector> = {
     );
   },
 
+  DeskItemUpdated: async (tx, e) => {
+    const p = ev<'DeskItemUpdated'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE desk_items SET title=$2, body=$3, data=COALESCE($4::jsonb, data), updated_at=$5 WHERE id=$1 AND status='open'`,
+      [p.deskItemId, p.title, p.body, p.data ? JSON.stringify(p.data) : null, e.createdAt],
+    );
+  },
+
   QuestionEscalated: async (tx, e) => {
     const p = ev<'QuestionEscalated'>(e).payload;
     await exec(tx, 'UPDATE desk_items SET routed_to=$2, routed_agent_id=$3, updated_at=$4 WHERE id=$1', [

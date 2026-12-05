@@ -52,7 +52,7 @@ export interface ResetPlan {
 const openRunsOf = (db: Queryable, projectId: string) =>
   rows(
     db,
-    `SELECT id, env, status FROM deploy_runs WHERE project_id=$1 AND NOT trial AND status IN ('requested','waiting_release','queued','running')`,
+    `SELECT id, env, status FROM deploy_runs WHERE project_id=$1 AND NOT trial AND status IN ('requested','waiting_release','waiting_ci','queued','running')`,
     [projectId],
   );
 

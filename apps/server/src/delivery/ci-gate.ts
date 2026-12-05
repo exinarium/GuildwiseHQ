@@ -1,7 +1,21 @@
-import { type CiGateFacts, type CiGateRepo, type Gate, gateRequiresCi } from '@aom/shared';
+import {
+  type CiGateFacts,
+  type CiGateRepo,
+  type CiHoldRepo,
+  type CiJobResult,
+  type CiVerdict,
+  ciRepoFailing,
+  ciSlug,
+  type Gate,
+  gateRequiresCi,
+  maskText,
+  streamId,
+} from '@aom/shared';
+import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
-import { latestCiResult } from './ci-runs.ts';
+import { latestCiResult, requestCiRuns } from './ci-runs.ts';
+import { closeDeskNotice, upsertDeskNotice } from './notices.ts';
 
 /**
  * The CI gate (`checksPassed: 'ci'`): the repositories going into a deploy are the deployed repository on the deploy
@@ -140,4 +154,387 @@ export function ciRequestsFor(
         out.push({ repoId: r.repoId, commit: r.commit });
   }
   return out;
+}
+
+// ------------------------------------------------------------------------------------------------ the hold
+
+export const CI_BLOCKED_SUBKIND = 'ci_blocked';
+export const ciBlockedKey = (projectId: string, env: string): string => `ci_blocked:${projectId}:${env}`;
+export const CI_PASSES_AGAIN = 'CI passes again';
+export const CI_HOLD_GONE = 'No deploy waits for CI any more';
+
+export interface CiHoldSnapshot {
+  state: 'pending' | 'failing';
+  repos: CiHoldRepo[];
+}
+
+const holdRepo = (r: CiGateRepo): CiHoldRepo => ({
+  repoId: r.repoId,
+  repoName: r.repoName,
+  commit: r.commit,
+  role: r.role,
+  state: !r.covered
+    ? 'not_checked'
+    : r.refused
+      ? 'refused'
+      : r.awaitingApproval
+        ? 'awaiting_approval'
+        : (r.result?.state ?? 'not_run'),
+  ciRunId: r.result?.runId ?? null,
+  reason: r.refused ? r.refused.slice(0, 500) : null,
+});
+
+/** The snapshot a held run keeps (for the card and the Desk item), in the order the repositories go into the deploy. */
+export function ciSnapshot(ci: CiVerdict): CiHoldSnapshot {
+  const all = [...ci.failing, ...ci.pending, ...ci.passed, ...ci.notChecked];
+  const order = (r: CiGateRepo) => (r.role === 'deploy' ? 0 : 1);
+  return {
+    state: ci.failing.length ? 'failing' : 'pending',
+    repos: all.sort((a, b) => order(a) - order(b)).map(holdRepo),
+  };
+}
+
+const short = (sha: string) => sha.slice(0, 7);
+const isFailing = (r: CiHoldRepo) => r.state === 'failed' || r.state === 'error' || r.state === 'refused';
+
+/** The one sentence of the environment card. */
+export function ciHoldText(state: 'pending' | 'failing', repos: CiHoldRepo[]): string {
+  if (state === 'failing') {
+    const failing = repos.filter(isFailing);
+    return `Blocked: CI failing in ${failing.map((r) => `${r.repoName} on ${short(r.commit)}`).join(', ') || 'a repository'}. It deploys by itself once CI passes.`;
+  }
+  const waiting = repos.filter((r) => ['running', 'not_run', 'awaiting_approval'].includes(r.state));
+  const why = (r: CiHoldRepo) =>
+    r.state === 'running'
+      ? 'running'
+      : r.state === 'awaiting_approval'
+        ? 'waits for approval'
+        : 'not run yet';
+  return `Waiting for CI checks: ${waiting.map((r) => `${r.repoName} (${why(r)})`).join(', ') || 'the repositories in this version'}.`;
+}
+
+const sameSnapshot = (a: unknown, b: CiHoldSnapshot) => JSON.stringify(a ?? null) === JSON.stringify(b);
+
+/**
+ * After a run was held: asks for the CI runs it waits on (every request in parallel on the runner, within its own
+ * limits), records a request that could not start a run as failing, and brings the Desk item up to date.
+ */
+export async function afterCiHold(
+  ctx: Ctx,
+  h: {
+    orgId: string;
+    projectId: string;
+    env: string;
+    runId: string;
+    facts: CiGateFacts;
+    snapshot: CiHoldSnapshot;
+    retryErrors: boolean;
+  },
+): Promise<void> {
+  const wanted = ciRequestsFor(h.facts, { retryErrors: h.retryErrors });
+  if (wanted.length) {
+    const answers = await requestCiRuns(
+      ctx,
+      wanted.map((w) => ({
+        projectId: h.projectId,
+        repoId: w.repoId,
+        commit: w.commit,
+        trigger: 'auto',
+        by: null,
+      })),
+    );
+    let snapshot = h.snapshot;
+    answers.forEach((a, i) => {
+      const w = wanted[i];
+      if (!w) return;
+      const at = (r: CiHoldRepo) => r.repoId === w.repoId && r.commit === w.commit;
+      if (a.kind === 'unavailable')
+        snapshot = {
+          state: 'failing',
+          repos: snapshot.repos.map((r) =>
+            at(r) ? { ...r, state: 'refused', reason: a.message.slice(0, 500) } : r,
+          ),
+        };
+      else if (a.kind === 'started' || a.kind === 'in_flight' || a.kind === 'reused')
+        snapshot = {
+          ...snapshot,
+          repos: snapshot.repos.map((r) =>
+            at(r) && (r.state === 'not_run' || r.state === 'error')
+              ? { ...r, state: a.run.status, ciRunId: a.run.id }
+              : r,
+          ),
+        };
+    });
+    if (snapshot.repos.some(isFailing)) snapshot = { ...snapshot, state: 'failing' };
+    if (!sameSnapshot(h.snapshot, snapshot)) await appendCiWaiting(ctx, h, snapshot);
+  }
+  await refreshCiBlockNotice(ctx, h.projectId, h.env);
+}
+
+async function appendCiWaiting(
+  ctx: Ctx,
+  h: { orgId: string; projectId: string; env: string; runId: string },
+  s: CiHoldSnapshot,
+): Promise<void> {
+  await ctx.store.append([
+    {
+      streamId: streamId.project(h.projectId),
+      event: {
+        type: 'DeployRunCiWaiting',
+        payload: {
+          runId: h.runId,
+          orgId: h.orgId,
+          projectId: h.projectId,
+          env: h.env,
+          state: s.state,
+          repos: s.repos,
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(h.orgId, h.projectId),
+    },
+  ]);
+}
+
+/** The event of a hold when the snapshot changed from the stored one (none on an unchanged re-check). */
+export function ciWaitingEvent(
+  h: { orgId: string; projectId: string; env: string; runId: string },
+  s: CiHoldSnapshot,
+  stored: unknown,
+) {
+  if (sameSnapshot(stored, s)) return null;
+  return {
+    streamId: streamId.project(h.projectId),
+    event: {
+      type: 'DeployRunCiWaiting' as const,
+      payload: {
+        runId: h.runId,
+        orgId: h.orgId,
+        projectId: h.projectId,
+        env: h.env,
+        state: s.state,
+        repos: s.repos,
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(h.orgId, h.projectId),
+  };
+}
+
+/** The link to a repository's CI checks section on the Environments page (there is no page for one run). */
+export const ciResultLink = (projectKey: string, repoName: string): string =>
+  `/p/${projectKey}/environments#ci-${ciSlug(repoName)}`;
+
+const LOG_LINES = 20;
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** The Desk item of a failing streak: title, markdown body and data, from the hold snapshot and the failing runs. */
+export async function ciBlockedNotice(
+  db: Queryable,
+  p: {
+    projectKey: string;
+    envLabel: string;
+    runId: string;
+    projectId: string;
+    env: string;
+    repos: CiHoldRepo[];
+  },
+): Promise<{ title: string; body: string; data: Record<string, unknown> }> {
+  const failing = p.repos.filter(isFailing);
+  const parts = failing.map((r) => `${r.repoName} on ${short(r.commit)}`);
+  let title = `${p.projectKey}: ${p.envLabel} is blocked: CI fails in ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? 'a repository')}`;
+  if (title.length > 280) {
+    const first = parts.slice(0, 2).join(', ');
+    title = `${p.projectKey}: ${p.envLabel} is blocked: CI fails in ${first} and ${parts.length - 2} more`;
+  }
+  const body: string[] = [
+    `${p.envLabel} does not update while CI fails. It deploys by itself once CI passes for every repository in the version.`,
+  ];
+  const dataRepos: Array<Record<string, unknown>> = [];
+  for (const r of failing) {
+    const run = r.ciRunId
+      ? await one(db, 'SELECT status, error, jobs FROM ci_runs WHERE id=$1 AND project_id=$2', [
+          r.ciRunId,
+          p.projectId,
+        ])
+      : undefined;
+    const runJobs: unknown = run?.jobs;
+    const jobs = ((Array.isArray(runJobs) ? runJobs : []) as CiJobResult[]).filter((j) =>
+      ['failed', 'timed_out', 'error'].includes(j.status),
+    );
+    body.push('', `### ${r.repoName} on ${short(r.commit)}`);
+    const why = r.state === 'refused' ? r.reason : run?.error ? String(run.error) : null;
+    if (why) body.push(`CI could not run: ${maskText(clip(why, 500))}`);
+    for (const j of jobs) {
+      body.push(
+        '',
+        `**${maskText(j.name)}**: ${maskText(clip(j.summary ?? j.status, 300))}${j.durationMs ? ` (${Math.round(j.durationMs / 1000)} s)` : ''}`,
+      );
+      if (j.failingStep)
+        body.push(
+          `Failing step: ${maskText(clip(j.failingStep.name, 120))}: \`${maskText(clip(j.failingStep.command, 300)).replace(/`/g, "'")}\``,
+        );
+      const tail = (j.logTail ?? []).slice(-LOG_LINES).map((l) => maskText(l));
+      if (tail.length) body.push('```', ...tail.map((l) => l.replace(/```/g, "'''")), '```');
+    }
+    body.push(`[Open the CI checks of ${r.repoName}](${ciResultLink(p.projectKey, r.repoName)})`);
+    dataRepos.push({
+      repoId: r.repoId,
+      repoName: r.repoName,
+      commit: r.commit,
+      ciRunId: r.ciRunId,
+      state: r.state,
+      link: ciResultLink(p.projectKey, r.repoName),
+      jobs: jobs.map((j) => ({
+        name: maskText(j.name),
+        status: j.status,
+        summary: maskText(clip(j.summary ?? '', 300)),
+        failingStep: j.failingStep
+          ? { name: maskText(j.failingStep.name), command: maskText(clip(j.failingStep.command, 300)) }
+          : null,
+        logTail: (j.logTail ?? []).slice(-LOG_LINES).map((l) => maskText(l)),
+      })),
+    });
+  }
+  return {
+    title,
+    body: body.join('\n'),
+    data: { projectId: p.projectId, env: p.env, runId: p.runId, repos: dataRepos },
+  };
+}
+
+/**
+ * One Desk item per environment and failing streak (`ci_blocked:<project>:<env>`): raised or updated while a held run
+ * fails, kept while a newer commit is being checked, closed with "CI passes again" once nothing waits on failing CI.
+ */
+export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: string): Promise<void> {
+  const key = ciBlockedKey(projectId, env);
+  const hold = await one(
+    ctx.pool,
+    `SELECT r.id, r.ci, r.ci_state, p.key, p.org_id FROM deploy_runs r JOIN projects p ON p.id=r.project_id
+      WHERE r.project_id=$1 AND r.env=$2 AND r.status='waiting_ci' AND NOT r.trial ORDER BY r.created_at DESC LIMIT 1`,
+    [projectId, env],
+  );
+  if (hold) {
+    if (hold.ci_state !== 'failing') return; // a newer commit is being checked: the same streak
+    const repos = ((hold.ci as CiHoldSnapshot | null)?.repos ?? []) as CiHoldRepo[];
+    const envLabel = (await envLabelOf(ctx.pool, projectId, env)) ?? env;
+    const n = await ciBlockedNotice(ctx.pool, {
+      projectKey: hold.key,
+      envLabel,
+      runId: hold.id,
+      projectId,
+      env,
+      repos,
+    });
+    await upsertDeskNotice(ctx, {
+      orgId: hold.org_id,
+      projectId,
+      subkind: CI_BLOCKED_SUBKIND,
+      subjectKey: key,
+      title: n.title,
+      body: n.body,
+      data: n.data,
+      pinned: true,
+    });
+    return;
+  }
+  const last = await one(
+    ctx.pool,
+    `SELECT status FROM deploy_runs WHERE project_id=$1 AND env=$2 AND NOT trial AND ci IS NOT NULL
+      ORDER BY updated_at DESC LIMIT 1`,
+    [projectId, env],
+  );
+  await closeDeskNotice(ctx, key, undefined, last?.status === 'cancelled' ? CI_HOLD_GONE : CI_PASSES_AGAIN);
+}
+
+async function envLabelOf(db: Queryable, projectId: string, env: string): Promise<string | null> {
+  const r = await one(
+    db,
+    `SELECT COALESCE(approved_parsed, parsed) AS recipe FROM delivery_recipes WHERE project_id=$1`,
+    [projectId],
+  ).catch(() => undefined);
+  const envs = (r?.recipe as { environments?: Array<{ name: string; label?: string }> } | null)?.environments;
+  return envs?.find((e) => e.name === env)?.label ?? null;
+}
+
+const reconcileChains = new Map<string, Promise<void>>();
+
+/**
+ * Re-checks every run of a project held by the CI gate, from the database: a pass releases the SAME commit (the held
+ * run is reused, so nothing else deploys), a fail updates the hold and the Desk item, a pending hold asks for runs that
+ * have no result at all (never an `error` again: that is retried only on a new request). Serialized per project.
+ */
+export function reconcileCiHolds(ctx: Ctx, projectId: string): Promise<void> {
+  const prev = reconcileChains.get(projectId) ?? Promise.resolve();
+  const next = prev
+    .then(() => reconcileNow(ctx, projectId))
+    .catch((err) => {
+      ctx.log.warn({ err, projectId }, 'CI hold re-check failed');
+    });
+  reconcileChains.set(projectId, next);
+  void next.finally(() => {
+    if (reconcileChains.get(projectId) === next) reconcileChains.delete(projectId);
+  });
+  return next;
+}
+
+async function reconcileNow(ctx: Ctx, projectId: string): Promise<void> {
+  const held = await rows(
+    ctx.pool,
+    `SELECT id, org_id, env, target_name, commit, trigger, requested_by, origin, phase_followup_id, commit_source,
+            commit_source_detail
+       FROM deploy_runs WHERE project_id=$1 AND status='waiting_ci' AND NOT trial ORDER BY created_at`,
+    [projectId],
+  );
+  if (!held.length) return;
+  const { requestDeployRun } = await import('./runs.ts');
+  const envs = new Set<string>();
+  for (const run of held) {
+    envs.add(run.env);
+    const by = (run.requested_by ?? { kind: 'system', id: null }) as {
+      kind: string;
+      id: string | null;
+      name?: string;
+    };
+    const origin = (run.origin ?? {}) as { provenance?: string; untrusted?: boolean };
+    const result = await requestDeployRun(ctx, {
+      projectId,
+      env: run.env,
+      targets: [run.target_name],
+      commit: run.commit,
+      commitSource: run.commit_source ?? 'explicit',
+      ...(run.commit_source_detail ? { commitSourceDetail: run.commit_source_detail } : {}),
+      trigger: run.trigger === 'rollback' ? 'request' : run.trigger,
+      requester: {
+        kind: by.kind as never,
+        id: by.id ?? null,
+        ...(by.name ? { name: by.name } : {}),
+        ...(origin.provenance ? { provenance: origin.provenance as never } : {}),
+        ...(origin.untrusted ? { untrusted: true } : {}),
+      },
+      ...(run.phase_followup_id ? { phaseFollowupId: run.phase_followup_id } : {}),
+      ciRecheck: true,
+    }).catch((err) => {
+      ctx.log.warn({ err, runId: run.id }, 'resuming a run held by CI failed');
+      return null;
+    });
+    if (!result) continue;
+    const still = await one(ctx.pool, `SELECT status FROM deploy_runs WHERE id=$1`, [run.id]);
+    const reused = result.runs.some((o) => o.runId === run.id);
+    // refused for another reason (a window, a freeze, a recipe change): nothing is left waiting
+    if (still?.status === 'waiting_ci' && !reused)
+      await ctx.store.append([
+        {
+          streamId: streamId.project(projectId),
+          event: {
+            type: 'DeployRunCancelled',
+            payload: { runId: run.id, orgId: run.org_id, projectId, by: null },
+          },
+          actor: SYSTEM_ACTOR,
+          scope: projectScope(run.org_id, projectId),
+        },
+      ]);
+  }
+  for (const env of envs) await refreshCiBlockNotice(ctx, projectId, env);
 }

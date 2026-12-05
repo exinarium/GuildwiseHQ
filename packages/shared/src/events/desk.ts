@@ -139,6 +139,16 @@ export const deskEvents = [
     'DeskItemRepeated',
     z.object({ deskItemId: Id, count: z.number().int().min(2), note: z.string().max(500).optional() }),
   ),
+  /** An open notice now says something else (the same subject, newer facts): title, body and data replaced. */
+  defineEvent(
+    'DeskItemUpdated',
+    z.object({
+      deskItemId: Id,
+      title: z.string().max(280),
+      body: z.string(),
+      data: z.record(z.string(), z.unknown()).optional(),
+    }),
+  ),
   defineEvent(
     'DeskItemResolved',
     z.object({

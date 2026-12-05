@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   bundleHash,
+  ciGateLint,
   DeployExecPayloadSchema,
   expandTemplate,
   findSecret,
   lintHasErrors,
-  ciGateLint,
   lintRecipe,
   parseRecipe,
   resolveGate,

@@ -90,6 +90,7 @@ export const DeployRunDtoSchema = z.object({
   status: z.enum([
     'requested',
     'waiting_release',
+    'waiting_ci',
     'queued',
     'running',
     'succeeded',
@@ -187,7 +188,7 @@ export type DeployRequest = z.infer<typeof DeployRequestSchema>;
 export const DeployRunOutcomeSchema = z.object({
   runId: z.uuid(),
   target: z.string(),
-  status: z.enum(['queued', 'waiting_release', 'refused']),
+  status: z.enum(['queued', 'waiting_release', 'waiting_ci', 'refused']),
   waitingFor: z.enum(['owner', 'ceo']).optional(),
   refusal: z.string().optional(),
   detail: z.string().optional(),

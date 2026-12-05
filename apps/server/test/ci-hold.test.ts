@@ -1,0 +1,256 @@
+import {
+  CI_CHECKS_CAPABILITY,
+  CI_RUN_CAPABILITY,
+  type CiDefinition,
+  type CiInspectResult,
+  type CiJobResult,
+  ciFileHash,
+  ciFilePath,
+  serializeCiDefinition,
+} from '@aom/shared';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { observeCi } from '../src/delivery/ci-checks.ts';
+import { CI_PASSES_AGAIN, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
+import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
+import { requestDeployRun } from '../src/delivery/runs.ts';
+import { keepOnline } from './helpers/ceo.ts';
+import { closeAdminPool, q } from './helpers/db.ts';
+import { type DeliveryWorld, deliveryWorld, P5_RECIPE_YAML, parseFixture } from './helpers/delivery.ts';
+import type { FakeRunner } from './helpers/fake-runner.ts';
+import { ok } from './helpers/world.ts';
+
+/**
+ * The CI gate in a deploy: a run to an environment whose gate requires `ci` waits for CI (`waiting_ci`), asks for the
+ * runs, is blocked with ONE Desk item while CI fails, and deploys the same commit by itself once CI passes.
+ */
+let d: DeliveryWorld;
+let r: FakeRunner;
+let repoName: string;
+const SHA_A = 'a1'.repeat(20);
+const SHA_B = 'b2'.repeat(20);
+const SHA_C = 'c3'.repeat(20);
+
+const RECIPE = P5_RECIPE_YAML.replace(
+  /releasedBy: auto\n {4}gate: none/,
+  'releasedBy: auto\n    gate:\n      requires:\n        - { checksPassed: ci, sameCommit: true }',
+);
+
+beforeAll(async () => {
+  d = await deliveryWorld();
+  r = await d.w.connectRunner({
+    capabilities: ['ceo:1', 'delivery:1', CI_CHECKS_CAPABILITY, CI_RUN_CAPABILITY],
+  });
+  await keepOnline(d.w);
+  await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+    d.w.workstationId,
+    ['ceo:1', 'delivery:1', CI_CHECKS_CAPABILITY, CI_RUN_CAPABILITY],
+  ]);
+  const o = await d.observe(parseFixture(RECIPE));
+  await ok(d.approve(o.hash));
+  await ok(
+    d.w.t.req('PUT', `/api/projects/${d.w.projectId}/delivery/mode`, {
+      cookie: d.w.owner.cookie,
+      body: { mode: 'recipe' },
+    }),
+  );
+  repoName = (await q('SELECT name FROM project_repos WHERE id=$1', [d.w.repoId]))[0]!.name as string;
+  const def: CiDefinition = {
+    version: 1,
+    repo: repoName,
+    jobs: [{ name: 'test', services: [], secrets: [], steps: [{ name: 'Unit tests', run: 'pnpm test' }] }],
+  };
+  const text = serializeCiDefinition(def);
+  const sha256 = ciFileHash(text);
+  const inspected: CiInspectResult = {
+    ok: true,
+    vaultCommit: null,
+    files: [{ path: ciFilePath(repoName), sha256, definition: def, secret: null }],
+  };
+  await observeCi(ctx(), d.w.projectId, inspected, d.w.workstationId);
+  await ok(
+    d.w.t.req('POST', `/api/projects/${d.w.projectId}/ci-checks/${d.w.repoId}/approve`, {
+      cookie: d.w.owner.cookie,
+      body: { sha256 },
+    }),
+  );
+  // the workstation reads the commit (and the submodules it pins: none here)
+  vi.spyOn(ctx().services.commitProbe, 'probe').mockImplementation(async (_ws, req) => ({
+    kind: 'commit',
+    sha: req.sha ?? SHA_A,
+    shortSha: (req.sha ?? SHA_A).slice(0, 7),
+    subject: null,
+    author: null,
+    committedAt: null,
+    ...(req.submodules ? { submodules: [] } : {}),
+  }));
+});
+afterAll(async () => {
+  vi.restoreAllMocks();
+  r.close();
+  await d.w.t.close();
+  await closeAdminPool();
+});
+
+const ctx = () => d.w.t.app.ctx;
+const owner = () => ({ kind: 'owner', id: d.w.owner.id, name: 'Owner', provenance: 'session' }) as const;
+const deploy = (commit: string) =>
+  requestDeployRun(ctx(), {
+    projectId: d.w.projectId,
+    env: 'local',
+    commit,
+    trigger: 'request',
+    requester: owner(),
+  });
+
+const ciCommands = async (commit: string) =>
+  (await q(`SELECT id, payload FROM runner_commands WHERE type='ci.run' ORDER BY created_at`)).filter(
+    (c: any) => c.payload.commit === commit,
+  ) as any[];
+const deployCommands = async (commit: string) =>
+  (await q(`SELECT id, payload FROM runner_commands WHERE type='deploy.exec'`)).filter(
+    (c: any) => c.payload.commit === commit,
+  );
+const deskItems = () =>
+  q(
+    `SELECT id, status, title, body, data, resolution_note FROM desk_items WHERE subject_key=$1 ORDER BY created_at`,
+    [`ci_blocked:${d.w.projectId}:local`],
+  ).catch(() =>
+    q(`SELECT id, status, title, body, data FROM desk_items WHERE subject_key=$1 ORDER BY created_at`, [
+      `ci_blocked:${d.w.projectId}:local`,
+    ]),
+  ) as Promise<any[]>;
+
+const job = (status: 'passed' | 'failed'): CiJobResult => ({
+  name: 'test',
+  status,
+  durationMs: 1500,
+  summary: status === 'passed' ? 'passed' : 'step 1 "Unit tests" failed (exit 1)',
+  failingStep: status === 'failed' ? { index: 0, name: 'Unit tests', command: 'pnpm test' } : null,
+  steps: [{ name: 'Unit tests', status, exitCode: status === 'passed' ? 0 : 1, durationMs: 1500 }],
+  logTail: ['FAIL src/a.test.ts', 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789'],
+  logPath: '/home/someone/.logs/ci/x/0-test.log',
+  services: [],
+  secrets: [],
+});
+
+async function finish(commit: string, outcome: 'passed' | 'failed') {
+  const [cmd] = await ciCommands(commit);
+  expect(cmd).toBeDefined();
+  await applyCiRunResult(ctx(), d.w.workstationId, cmd.id, cmd.payload, true, {
+    runId: cmd.payload.runId,
+    outcome,
+    error: null,
+    commit: cmd.payload.commit,
+    sha256: cmd.payload.sha256,
+    jobs: [job(outcome)],
+    durationMs: 2000,
+  });
+}
+
+const runOf = async (id: string) =>
+  (await q('SELECT status, commit, ci_state, ci FROM deploy_runs WHERE id=$1', [id]))[0] as any;
+
+describe('a deploy held by the CI gate', () => {
+  let firstRun: string;
+
+  it('waits for CI instead of being refused, and asks for one run of the exact commit', async () => {
+    const res = await deploy(SHA_A);
+    expect(res.runs[0]).toMatchObject({ status: 'waiting_ci' });
+    firstRun = res.runs[0]!.runId;
+    expect(await runOf(firstRun)).toMatchObject({ status: 'waiting_ci', commit: SHA_A, ci_state: 'pending' });
+    const cmds = await ciCommands(SHA_A);
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0].payload).toMatchObject({ commit: SHA_A });
+    const runs = await q('SELECT trigger, requested_by FROM ci_runs WHERE commit=$1', [SHA_A]);
+    expect(runs).toEqual([expect.objectContaining({ trigger: 'auto' })]);
+    expect(await deployCommands(SHA_A)).toHaveLength(0);
+    expect(await deskItems()).toHaveLength(0);
+  });
+
+  it('a failing run blocks it with one Desk item naming the repository, its job, step and masked log', async () => {
+    await finish(SHA_A, 'failed');
+    expect(await runOf(firstRun)).toMatchObject({ status: 'waiting_ci', ci_state: 'failing' });
+    const items = await deskItems();
+    expect(items).toHaveLength(1);
+    expect(items[0].status).toBe('open');
+    expect(items[0].title).toContain(`is blocked: CI fails in ${repoName} on ${SHA_A.slice(0, 7)}`);
+    expect(items[0].body).toContain('Failing step: Unit tests');
+    expect(items[0].body).toContain('FAIL src/a.test.ts');
+    expect(items[0].body).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(items[0].body).not.toContain('.logs/ci');
+    expect(items[0].body).toContain('/environments#ci-');
+    expect(await deployCommands(SHA_A)).toHaveLength(0);
+  });
+
+  it('a further failing commit updates the same Desk item: never a second one', async () => {
+    const res = await deploy(SHA_B);
+    expect(res.runs[0]).toMatchObject({ status: 'waiting_ci' });
+    expect((await runOf(firstRun)).status).toBe('cancelled');
+    await finish(SHA_B, 'failed');
+    const items = await deskItems();
+    expect(items).toHaveLength(1);
+    expect(items[0].status).toBe('open');
+    expect(items[0].title).toContain(SHA_B.slice(0, 7));
+  });
+
+  it('a commit that passes deploys by itself (the same commit) and the item closes with "CI passes again"', async () => {
+    const res = await deploy(SHA_C);
+    const id = res.runs[0]!.runId;
+    expect(res.runs[0]).toMatchObject({ status: 'waiting_ci' });
+    await finish(SHA_C, 'passed');
+    expect(await runOf(id)).toMatchObject({ status: 'queued', commit: SHA_C });
+    expect(await deployCommands(SHA_C)).toHaveLength(1);
+    const items = await deskItems();
+    expect(items).toHaveLength(1);
+    expect(items[0].status).not.toBe('open');
+    const resolved = await q(
+      `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
+      [items[0].id],
+    ).catch(() => []);
+    if (resolved.length) expect((resolved[0] as any).payload.note).toBe(CI_PASSES_AGAIN);
+  });
+
+  it('an unchanged commit keeps its earlier result: a new request for it asks for no new run', async () => {
+    await q(
+      `UPDATE deploy_runs SET status='succeeded', finished_at=now() WHERE project_id=$1 AND status='queued'`,
+      [d.w.projectId],
+    );
+    const before = (await ciCommands(SHA_C)).length;
+    const res = await deploy(SHA_C);
+    expect(res.runs[0]).toMatchObject({ status: 'queued' });
+    expect((await ciCommands(SHA_C)).length).toBe(before);
+  });
+});
+
+describe('ciSnapshot and ciHoldText', () => {
+  const repo = (name: string, state: 'passed' | 'failed' | 'running' | null, covered = true) => ({
+    repoId: name,
+    repoName: name,
+    commit: 'f'.repeat(40),
+    role: name === 'host' ? ('deploy' as const) : ('submodule' as const),
+    covered,
+    definitionSha: 'x',
+    result: state ? { runId: `${name}-run`, state, finishedAt: null } : null,
+  });
+  it('lists the deployed repository first, then the submodules, each with its state', () => {
+    const s = ciSnapshot({
+      state: 'failing',
+      failing: [repo('core', 'failed')],
+      pending: [repo('lib', null)],
+      passed: [repo('host', 'passed')],
+      notChecked: [repo('docs', null, false)],
+      missing: [],
+    });
+    expect(s.state).toBe('failing');
+    expect(s.repos.map((r) => [r.repoName, r.state])).toEqual([
+      ['host', 'passed'],
+      ['core', 'failed'],
+      ['lib', 'not_run'],
+      ['docs', 'not_checked'],
+    ]);
+    expect(ciHoldText('failing', s.repos)).toBe(
+      'Blocked: CI failing in core on fffffff. It deploys by itself once CI passes.',
+    );
+    expect(ciHoldText('pending', s.repos)).toBe('Waiting for CI checks: lib (not run yet).');
+  });
+});

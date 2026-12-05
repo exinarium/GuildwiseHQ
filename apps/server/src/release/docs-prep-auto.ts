@@ -60,7 +60,7 @@ async function envDeploys(
     ) {
       lastFailed = true;
       finishedSeen = true;
-    } else if (r.status !== 'waiting_release') finishedSeen = true;
+    } else if (r.status !== 'waiting_release' && r.status !== 'waiting_ci') finishedSeen = true;
   }
   return { current, updating, lastFailed };
 }
