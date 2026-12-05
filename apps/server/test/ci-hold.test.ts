@@ -13,6 +13,7 @@ import { observeCi } from '../src/delivery/ci-checks.ts';
 import { CI_PASSES_AGAIN, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
+import { deliveryPass, resetCiHoldSweep, sweepCiHolds } from '../src/delivery/triggers.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { type DeliveryWorld, deliveryWorld, P5_RECIPE_YAML, parseFixture } from './helpers/delivery.ts';
@@ -29,11 +30,16 @@ let repoName: string;
 const SHA_A = 'a1'.repeat(20);
 const SHA_B = 'b2'.repeat(20);
 const SHA_C = 'c3'.repeat(20);
+const SHA_D = 'd4'.repeat(20);
+const SHA_E = 'e5'.repeat(20);
+/** The working-branch tip the workstation answers when no commit is asked. */
+let tip = SHA_A;
 
 const RECIPE = P5_RECIPE_YAML.replace(
   /releasedBy: auto\n {4}gate: none/,
   'releasedBy: auto\n    gate:\n      requires:\n        - { checksPassed: ci, sameCommit: true }',
-);
+  // deployed on request here, so a merge re-checks a held tip (an after_merge environment asks again by itself)
+).replace('trigger: after_merge', 'trigger: on_request');
 
 beforeAll(async () => {
   d = await deliveryWorld();
@@ -76,8 +82,8 @@ beforeAll(async () => {
   // the workstation reads the commit (and the submodules it pins: none here)
   vi.spyOn(ctx().services.commitProbe, 'probe').mockImplementation(async (_ws, req) => ({
     kind: 'commit',
-    sha: req.sha ?? SHA_A,
-    shortSha: (req.sha ?? SHA_A).slice(0, 7),
+    sha: req.sha ?? tip,
+    shortSha: (req.sha ?? tip).slice(0, 7),
     subject: null,
     author: null,
     committedAt: null,
@@ -219,6 +225,76 @@ describe('a deploy held by the CI gate', () => {
     const res = await deploy(SHA_C);
     expect(res.runs[0]).toMatchObject({ status: 'queued' });
     expect((await ciCommands(SHA_C)).length).toBe(before);
+  });
+});
+
+describe('re-checks of a held deploy', () => {
+  let held: string;
+
+  it('a deploy on request that holds the working-branch tip re-checks the new tip after a merge', async () => {
+    await q(
+      `UPDATE deploy_runs SET status='succeeded', finished_at=now() WHERE project_id=$1 AND status='queued'`,
+      [d.w.projectId],
+    );
+    tip = SHA_A; // failed earlier: the hold is failing at once
+    const res = await requestDeployRun(ctx(), {
+      projectId: d.w.projectId,
+      env: 'local',
+      commit: null,
+      trigger: 'request',
+      requester: owner(),
+    });
+    expect(res.runs[0]).toMatchObject({ status: 'waiting_ci' });
+    const first = res.runs[0]!.runId;
+    expect((await q('SELECT commit_source, commit FROM deploy_runs WHERE id=$1', [first]))[0]).toMatchObject({
+      commit_source: 'working-branch',
+      commit: SHA_A,
+    });
+    tip = SHA_D;
+    await q(
+      `INSERT INTO deploy_trigger_queue (project_id, trigger, commit, due_at, created_at)
+       VALUES ($1,'ci_recheck',NULL,now() - interval '1 minute',now())`,
+      [d.w.projectId],
+    );
+    await deliveryPass(ctx());
+    expect((await runOf(first)).status).toBe('cancelled');
+    const open = await q(
+      `SELECT id, commit, status FROM deploy_runs WHERE project_id=$1 AND status='waiting_ci'`,
+      [d.w.projectId],
+    );
+    expect(open).toEqual([expect.objectContaining({ commit: SHA_D })]);
+    held = (open[0] as any).id;
+    expect(await ciCommands(SHA_D)).toHaveLength(1);
+    // the streak goes on: still the one Desk item
+    expect((await deskItems()).filter((i) => i.status === 'open').length).toBeLessThanOrEqual(1);
+  });
+
+  it('the safety pass asks for a run that was never created, at most once a minute per project', async () => {
+    const drop = async () => {
+      await q(`DELETE FROM ci_runs WHERE commit=$1`, [SHA_D]);
+      await q(`DELETE FROM runner_commands WHERE type='ci.run' AND payload->>'commit'=$1`, [SHA_D]);
+    };
+    await drop();
+    resetCiHoldSweep();
+    await sweepCiHolds(ctx());
+    expect(await ciCommands(SHA_D)).toHaveLength(1);
+    expect((await runOf(held)).status).toBe('waiting_ci');
+    await drop();
+    await sweepCiHolds(ctx());
+    expect(await ciCommands(SHA_D)).toHaveLength(0);
+  });
+
+  it('an environment without ci in its gate deploys as before and asks for no CI run', async () => {
+    const o = await d.observe(parseFixture(P5_RECIPE_YAML), { salt: '1' });
+    await ok(d.approve(o.hash));
+    await q(`UPDATE deploy_runs SET status='cancelled' WHERE project_id=$1 AND status='waiting_ci'`, [
+      d.w.projectId,
+    ]);
+    const before = await q(`SELECT count(*)::int AS n FROM ci_runs`);
+    const res = await deploy(SHA_E);
+    expect(res.runs[0]?.status).not.toBe('waiting_ci');
+    expect(await ciCommands(SHA_E)).toHaveLength(0);
+    expect(await q(`SELECT count(*)::int AS n FROM ci_runs`)).toEqual(before);
   });
 });
 

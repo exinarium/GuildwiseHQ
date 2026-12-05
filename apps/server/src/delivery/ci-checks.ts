@@ -494,6 +494,9 @@ export async function approveCiDefinition(
       { tx },
     );
   });
+  // a new approved hash: older results no longer count, so a held deploy asks for new runs (or resumes)
+  const { reconcileCiHolds } = await import('./ci-gate.ts');
+  void reconcileCiHolds(ctx, projectId);
 }
 
 /** The Owner lets one job have one named secret (or takes it back). The job must ask for it. */
