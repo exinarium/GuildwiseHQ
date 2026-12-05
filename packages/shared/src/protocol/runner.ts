@@ -1810,6 +1810,17 @@ export const MAX_HELLO_CAPABILITIES = 200;
 
 export const HelloSchema = msg('hello', {
   runnerVersion: z.string(),
+  /**
+   * 1.10.3: the build this runner runs (first 8 hex of its tgz sha256, and the manifest's buildStamp when known). Absent:
+   * an older runner, or one outside the installer layout. A malformed value is dropped, not fatal.
+   */
+  build: z
+    .object({
+      sha8: z.string().regex(/^[0-9a-f]{8}$/),
+      stamp: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .optional()
+    .catch(undefined),
   protocol: z.literal(PROTOCOL_VERSION),
   platform: z.string(),
   hostname: z.string(),

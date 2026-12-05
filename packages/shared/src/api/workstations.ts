@@ -43,6 +43,10 @@ export const WorkstationDtoSchema = z.object({
   platform: z.string().nullable(),
   hostname: z.string().nullable(),
   runnerVersion: z.string().nullable(),
+  /** First 8 hex of the sha256 of the runner build (null: the runner does not report it). */
+  runnerBuild: z.string().nullable().optional(),
+  /** When that build was packaged (ISO time), when known. */
+  runnerBuiltAt: z.string().nullable().optional(),
   /** What the runner last said about updating itself (null: an older runner that does not report). */
   runnerUpdate: z
     .object({
