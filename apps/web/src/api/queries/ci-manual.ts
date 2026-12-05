@@ -44,6 +44,8 @@ export function runCiNowText(r: RunCiNowResponse): string {
   ];
   if (r.notChecked.length) parts.push(`Not checked: ${r.notChecked.join(', ')}.`);
   if (refused.length)
-    parts.push(`Could not start: ${refused.map((t) => `${t.repoName}${t.reason ? ` (${t.reason})` : ''}`).join(', ')}.`);
+    parts.push(
+      `Could not start: ${refused.map((t) => `${t.repoName}${t.reason ? ` (${t.reason})` : ''}`).join(', ')}.`,
+    );
   return parts.join(' ');
 }

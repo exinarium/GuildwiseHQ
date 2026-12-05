@@ -14,11 +14,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { runCiNowText, useRunCiNow } from '../../api/queries/ci-manual.ts';
 import { useApproveRecipe, useDeploy } from '../../api/queries/delivery.ts';
 import { useCheckTarget } from '../../api/queries/deploy-connect.ts';
 import { openMove, useMoves } from '../../api/queries/deploy-move.ts';
 import { useProbe, useSaveSetupDraft, useSetupDryRun } from '../../api/queries/deploy-setup.ts';
 import { type EnvStatusDto, statusKey } from '../../api/queries/environments.ts';
+import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { ConnectServer } from '../delivery/connect/ConnectServer.tsx';
 import { needsReconnect, ReachabilityChip } from '../delivery/connect/ReachabilityChip.tsx';
 import { MoveWizard } from '../delivery/move/MoveWizard.tsx';
@@ -34,8 +36,6 @@ import {
   withEnv,
 } from './answers.ts';
 import { ChooseComputerDialog } from './ChooseComputerDialog.tsx';
-import { runCiNowText, useRunCiNow } from '../../api/queries/ci-manual.ts';
-import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { CiHoldBanner } from './CiHoldBanner.tsx';
 import { EnvironmentDialog } from './EnvironmentDialog.tsx';
 import {
@@ -483,7 +483,9 @@ export function EnvironmentCard({
                 status.ci?.state !== 'failing' &&
                 !(status.ciManual.manualCheck && !status.ciManual.manualCheck.settled) && (
                   <MenuItem
-                    onSelect={() => runCi.mutate(env.name, { onSuccess: (r) => toast.success(runCiNowText(r)) })}
+                    onSelect={() =>
+                      runCi.mutate(env.name, { onSuccess: (r) => toast.success(runCiNowText(r)) })
+                    }
                   >
                     Run CI now
                   </MenuItem>

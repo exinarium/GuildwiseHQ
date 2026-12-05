@@ -207,7 +207,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Run CI now (environment)',
-        text: "On an environment that waits for CI: fresh CI runs on the commits its next deploy would use, for every repository in the version. The result updates the card, the gate and the Desk item like an automatic run. Project owner and managers only.",
+        text: 'On an environment that waits for CI: fresh CI runs on the commits its next deploy would use, for every repository in the version. The result updates the card, the gate and the Desk item like an automatic run. Project owner and managers only.',
       },
       {
         name: 'Create a card to fix CI / Open fix card',

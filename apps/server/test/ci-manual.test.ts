@@ -243,10 +243,9 @@ describe('Run CI now and the fix card', () => {
   it('a later manual run comments on the fix card with masked failures; an automatic settle does not', async () => {
     const cardId = (await status()).ciManual.fixCards[0].id;
     const comments = async () =>
-      (await q(
-        `SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='comment' ORDER BY created_at`,
-        [cardId],
-      )) as Array<{ body: string }>;
+      (await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND kind='comment' ORDER BY created_at`, [
+        cardId,
+      ])) as Array<{ body: string }>;
     expect(await comments()).toHaveLength(0);
     await ok(runNow(), 202);
     await finish(SHA_B, 'failed', [`Authorization: Bearer ${TOKEN}`, `token ${TOKEN}`, 'FAIL b.test.ts']);

@@ -3,8 +3,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
 import { CiManualActions, lastManualCheckText } from '../components/delivery/CiManualActions.tsx';
+import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 
 const run = vi.hoisted(() => vi.fn());
@@ -48,7 +48,12 @@ beforeEach(() => {
 describe('Run CI now and the fix card', () => {
   it('shows nothing to a viewer who may not run CI', () => {
     const { container } = view(
-      <CiManualActions projectId="p" env="uat" ciManual={manual({ canRunCi: false })} failingRepos={['web']} />,
+      <CiManualActions
+        projectId="p"
+        env="uat"
+        ciManual={manual({ canRunCi: false })}
+        failingRepos={['web']}
+      />,
     );
     expect(container.textContent).toBe('');
   });
@@ -65,7 +70,13 @@ describe('Run CI now and the fix card', () => {
         projectId="p"
         env="uat"
         ciManual={manual({
-          manualCheck: { checkId: CHECK, by: 'Ada', at: '2026-12-05T10:00:00.000Z', settled: false, verdict: null },
+          manualCheck: {
+            checkId: CHECK,
+            by: 'Ada',
+            at: '2026-12-05T10:00:00.000Z',
+            settled: false,
+            verdict: null,
+          },
         })}
         failingRepos={['web']}
       />,
@@ -94,7 +105,9 @@ describe('Run CI now and the fix card', () => {
         projectId="p"
         env="uat"
         ciManual={manual({
-          fixCards: [{ id: CARD, ref: 'GWP-9', title: 'Fix failing CI: web', status: 'draft', repoName: 'web' }],
+          fixCards: [
+            { id: CARD, ref: 'GWP-9', title: 'Fix failing CI: web', status: 'draft', repoName: 'web' },
+          ],
         })}
         failingRepos={['web']}
       />,
@@ -114,10 +127,14 @@ describe('Run CI now and the fix card', () => {
     const at = '2026-12-05T10:00:00.000Z';
     expect(lastManualCheckText(manual())).toBeNull();
     expect(
-      lastManualCheckText(manual({ manualCheck: { checkId: CHECK, by: 'A', at, settled: true, verdict: 'passed' } })),
+      lastManualCheckText(
+        manual({ manualCheck: { checkId: CHECK, by: 'A', at, settled: true, verdict: 'passed' } }),
+      ),
     ).toBe('Last manual check: passed.');
     expect(
-      lastManualCheckText(manual({ manualCheck: { checkId: CHECK, by: 'A', at, settled: true, verdict: 'failed' } })),
+      lastManualCheckText(
+        manual({ manualCheck: { checkId: CHECK, by: 'A', at, settled: true, verdict: 'failed' } }),
+      ),
     ).toContain('failed');
   });
 });
@@ -132,7 +149,13 @@ describe('the toast after Run CI now', () => {
       heldDeploy: true,
       targets: [
         { repoName: 'web', commit: 'a'.repeat(40), shortSha: 'aaaaaaa', state: 'started', reason: null },
-        { repoName: 'core', commit: 'b'.repeat(40), shortSha: 'bbbbbbb', state: 'refused', reason: 'offline' },
+        {
+          repoName: 'core',
+          commit: 'b'.repeat(40),
+          shortSha: 'bbbbbbb',
+          state: 'refused',
+          reason: 'offline',
+        },
       ],
       notChecked: ['docs'],
     };

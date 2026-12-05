@@ -1,7 +1,7 @@
 import {
-  canRunCiManually,
   CEO_DECISION_SUBKIND,
   canAnswerCardDeskItem,
+  canRunCiManually,
   type DeskItemDto,
   type DeskListResponse,
   type DigestItemDto,
@@ -15,9 +15,9 @@ import {
   RELEASE_SIGNATURE_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
 } from '@aom/shared';
-import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
+import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { userAvatarOf } from '../dto.ts';
 import { releaseViewFor } from '../release/approve.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';

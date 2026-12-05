@@ -95,7 +95,11 @@ export function CiManualActions({
         description={`CI fails in ${failingRepos.join(', ')}.`}
         footer={
           <>
-            <Button variant="ghost" onClick={() => doCreate('per_repo')} data-testid={`ci-fix-per-repo-${env}`}>
+            <Button
+              variant="ghost"
+              onClick={() => doCreate('per_repo')}
+              data-testid={`ci-fix-per-repo-${env}`}
+            >
               One card per repository
             </Button>
             <Button variant="primary" onClick={() => doCreate('one')} data-testid={`ci-fix-one-${env}`}>
@@ -105,8 +109,8 @@ export function CiManualActions({
         }
       >
         <p className="text-sm">
-          One card for all failing repositories is recommended: one builder fixes them together. Choose one card per
-          repository when different people fix them.
+          One card for all failing repositories is recommended: one builder fixes them together. Choose one
+          card per repository when different people fix them.
         </p>
       </Dialog>
     </div>

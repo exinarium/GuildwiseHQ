@@ -16,8 +16,8 @@ import {
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
-import { sameJson } from './canonical-json.ts';
 import { HttpError } from '../errors.ts';
+import { sameJson } from './canonical-json.ts';
 import { type CiRunAnswer, latestCiResult, requestCiRuns } from './ci-runs.ts';
 import { closeCiStreak, ensureCiStreak, openDeskItemId } from './ci-streak.ts';
 import { closeDeskNotice, upsertDeskNotice } from './notices.ts';
@@ -546,7 +546,8 @@ export async function requestEnvCi(
   const commit: string = held?.commit ?? resolved.resolved.sha;
   const workstationId: string = held?.workstation_id ?? resolved.ws.id;
   const repo = resolved.repo;
-  if (!repo) throw new HttpError(409, 'commit_unresolved', 'the repository this environment deploys is not known');
+  if (!repo)
+    throw new HttpError(409, 'commit_unresolved', 'the repository this environment deploys is not known');
   const set = await ensureCiCommitSet(ctx, { projectId: p.projectId, repo, commit, workstationId });
   const facts = await collectCiFacts(ctx.pool, {
     projectId: p.projectId,

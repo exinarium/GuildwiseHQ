@@ -6,12 +6,12 @@ import {
   type CiFixSplit,
   type CiHoldRepo,
   type CiJobResult,
-  type EnvCiManualDto,
-  type RunCiNowResponse,
   canRunCiManually,
   ciFailureComment,
   ciFilePath,
   ciFixCardDraft,
+  type EnvCiManualDto,
+  type RunCiNowResponse,
   streamId,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
@@ -51,7 +51,10 @@ const short = (sha: string) => String(sha).slice(0, 7);
 const manualLock = (projectId: string, env: string) => `ci_manual:${projectId}:${env}`;
 
 async function checkTargetsResponse(db: Queryable, row: Row): Promise<RunCiNowResponse['targets']> {
-  const targets = (Array.isArray(row.targets) ? row.targets : []) as Array<{ repoId: string; commit: string }>;
+  const targets = (Array.isArray(row.targets) ? row.targets : []) as Array<{
+    repoId: string;
+    commit: string;
+  }>;
   const out: RunCiNowResponse['targets'] = [];
   for (const t of targets) {
     const r = await one(db, 'SELECT name FROM project_repos WHERE id=$1', [t.repoId]);
@@ -120,7 +123,15 @@ export async function runEnvCiNow(
         streamId: streamId.project(projectId),
         event: {
           type: 'CiManualCheckRequested' as const,
-          payload: { checkId, orgId: project.org_id, projectId, env, commit: r.commit, targets: got, by: user.id },
+          payload: {
+            checkId,
+            orgId: project.org_id,
+            projectId,
+            env,
+            commit: r.commit,
+            targets: got,
+            by: user.id,
+          },
         },
         actor: userActor(user.id),
         scope,
@@ -162,7 +173,8 @@ function failureRepo(
 ): CiFailureRepo | null {
   const failing = t.run ? t.run.status === 'failed' || t.run.status === 'error' : !!t.reason;
   if (!failing) return null;
-  const jobs = ((Array.isArray(t.run?.jobs) ? t.run?.jobs : []) as CiJobResult[]).map((j) => ({
+  const runJobs: unknown = t.run?.jobs;
+  const jobs = ((Array.isArray(runJobs) ? runJobs : []) as CiJobResult[]).map((j) => ({
     name: j.name,
     status: j.status,
     durationMs: j.durationMs ?? null,
@@ -256,10 +268,15 @@ export async function createCiFixCard(
     if (live.length)
       return {
         created: false,
-        cards: live.map((c) => ({ id: c.id, ref: c.ref, repoName: c.repoId ? (names.get(c.repoId) ?? null) : null })),
+        cards: live.map((c) => ({
+          id: c.id,
+          ref: c.ref,
+          repoName: c.repoId ? (names.get(c.repoId) ?? null) : null,
+        })),
       };
     const facts = await holdFailureFacts(tx, project, env, iso(streak.opened_at));
-    if (!facts.repos.length) throw conflict('ci_running', `CI is running again for ${env}: wait for the result`);
+    if (!facts.repos.length)
+      throw conflict('ci_running', `CI is running again for ${env}: wait for the result`);
     const cardType = (await resolveCardWorkflow(tx, project, 'bug').catch(() => null)) ? 'bug' : 'feature';
     const plan: Array<{ only: string | undefined; repoId: string }> =
       split === 'per_repo' && facts.repos.length > 1
@@ -363,7 +380,9 @@ async function settleOne(ctx: Ctx, projectId: string, checkId: string): Promise<
       : runs.some((r) => r.status !== 'passed')
         ? 'error'
         : 'passed';
-    const project = await one(tx, 'SELECT id, org_id, key, working_branch FROM projects WHERE id=$1', [projectId]);
+    const project = await one(tx, 'SELECT id, org_id, key, working_branch FROM projects WHERE id=$1', [
+      projectId,
+    ]);
     if (!project) return;
     const appends: Array<Parameters<typeof ctx.store.append>[0][number]> = [
       {
@@ -399,7 +418,9 @@ async function fixCardComments(
   const repos: CiFailureRepo[] = [];
   const names = new Map<string, string>();
   for (const [i, t] of targets.entries()) {
-    const name = String((await one(tx, 'SELECT name FROM project_repos WHERE id=$1', [t.repoId]))?.name ?? t.repoId);
+    const name = String(
+      (await one(tx, 'SELECT name FROM project_repos WHERE id=$1', [t.repoId]))?.name ?? t.repoId,
+    );
     names.set(t.repoId, name);
     const f = failureRepo(project.key, { repoId: t.repoId, repoName: name, commit: t.commit, run: runs[i] });
     if (f) repos.push(f);
@@ -409,7 +430,8 @@ async function fixCardComments(
     repos,
   };
   const by = String(
-    (await one(tx, 'SELECT display_name FROM users WHERE id=$1', [check.requested_by]))?.display_name ?? 'the Owner',
+    (await one(tx, 'SELECT display_name FROM users WHERE id=$1', [check.requested_by]))?.display_name ??
+      'the Owner',
   );
   const at = (iso(check.requested_at) ?? '').slice(0, 16).replace('T', ' ');
   const out = [];
