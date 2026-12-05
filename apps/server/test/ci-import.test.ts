@@ -271,6 +271,9 @@ describe('CiSourceReadHub', () => {
     const b = hub.read('w1', req1);
     expect(sent).toHaveLength(1);
     hub.onResult({ workstationId: 'w2' } as any, {
+      v: 1,
+      id: 'x',
+      ts: new Date().toISOString(),
       type: 'repo.ci.read.result',
       requestId: sent[0].requestId,
       ok: true,
@@ -278,6 +281,9 @@ describe('CiSourceReadHub', () => {
       files: [],
     });
     hub.onResult(conn, {
+      v: 1,
+      id: 'x',
+      ts: new Date().toISOString(),
       type: 'repo.ci.read.result',
       requestId: sent[0].requestId,
       ok: true,
