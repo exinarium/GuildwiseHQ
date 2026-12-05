@@ -52,10 +52,12 @@ describe('GitHub Actions import: real workflows', () => {
     expect(server.timeoutMin).toBe(90);
     expect(server.steps.map((s) => s.name)).toEqual(['Install dependencies', 'Server tests']);
     // mailpit is listed, the URL variable is explained.
-    expect(r.items.some((i) => i.kind === 'service' && i.job === 'server' && i.detail.includes('mailpit'))).toBe(
+    expect(
+      r.items.some((i) => i.kind === 'service' && i.job === 'server' && i.detail.includes('mailpit')),
+    ).toBe(true);
+    expect(r.items.some((i) => i.kind === 'service_setting' && i.detail.includes('AOM_TEST_DB_URL'))).toBe(
       true,
     );
-    expect(r.items.some((i) => i.kind === 'service_setting' && i.detail.includes('AOM_TEST_DB_URL'))).toBe(true);
     // The runner job: the sudo step is listed, the literal step env is kept.
     const runner = job(r, 'Runner tests');
     expect(runner.steps.map((s) => s.name)).toEqual(['Install dependencies', 'Runner tests']);
@@ -84,7 +86,9 @@ describe('GitHub Actions import: real workflows', () => {
   it('dco: a step env with GitHub expressions is not imported, and the pull_request-only trigger is noted', () => {
     const r = run(fixture('dco.yml'));
     expect(r.definition).toBeNull();
-    const exprs = r.items.filter((i) => i.kind === 'expression' && i.step === 'Check each commit for a Signed-off-by line');
+    const exprs = r.items.filter(
+      (i) => i.kind === 'expression' && i.step === 'Check each commit for a Signed-off-by line',
+    );
     expect(exprs.length).toBe(3);
     expect(exprs.filter((i) => i.countsStep).length).toBe(1);
     expect(r.files[0]?.triggers).toEqual(['pull_request']);
@@ -93,7 +97,12 @@ describe('GitHub Actions import: real workflows', () => {
 
   it('a hosting repository: lint, typecheck, tests with Postgres and an image build', () => {
     const r = run(fixture('hosting.yml'));
-    expect(r.definition?.jobs.map((j) => j.name)).toEqual(['Lint', 'Typecheck', 'Tests (Postgres)', 'Image build']);
+    expect(r.definition?.jobs.map((j) => j.name)).toEqual([
+      'Lint',
+      'Typecheck',
+      'Tests (Postgres)',
+      'Image build',
+    ]);
     const test = job(r, 'Tests (Postgres)');
     expect(test.services).toEqual([
       { kind: 'postgres', version: '17', database: 'cloud_test', urlEnv: 'CLOUD_TEST_DB_URL' },
@@ -249,11 +258,17 @@ jobs:
     );
     const a = job(r, 'a');
     expect(a.env).toEqual({ MODE: 'ci', PLAIN: '2' });
-    expect(a.steps).toEqual([{ name: 'Run echo ${LEVEL} ${MODE}', env: { LEVEL: 'debug' }, run: 'echo ${LEVEL} ${MODE}' }]);
+    expect(a.steps).toEqual([
+      { name: 'Run echo ${LEVEL} ${MODE}', env: { LEVEL: 'debug' }, run: 'echo ${LEVEL} ${MODE}' },
+    ]);
     const kinds = r.items.map((i) => [i.kind, i.countsStep]);
     expect(kinds).toContainEqual(['secret_ref', false]);
     expect(kinds).toContainEqual(['vars_ref', false]);
-    expect(r.items.filter((i) => i.countsStep).map((i) => i.kind)).toEqual(['secret_ref', 'vars_ref', 'secret_ref']);
+    expect(r.items.filter((i) => i.countsStep).map((i) => i.kind)).toEqual([
+      'secret_ref',
+      'vars_ref',
+      'secret_ref',
+    ]);
     expect(r.items.find((i) => i.stepIndex === 0)?.detail).toContain('secrets.PUBLISH');
   });
 
@@ -318,7 +333,9 @@ jobs:
   });
 
   it('more than 20 jobs and more than 50 steps are listed one step at a time', () => {
-    const many = Array.from({ length: 22 }, (_, i) => `  j${i}:\n    steps:\n      - run: echo ${i}\n`).join('');
+    const many = Array.from({ length: 22 }, (_, i) => `  j${i}:\n    steps:\n      - run: echo ${i}\n`).join(
+      '',
+    );
     const r1 = run(wf(`on: push\njobs:\n${many}`));
     expect(r1.definition?.jobs.length).toBe(20);
     expect(r1.items.filter((i) => i.kind === 'job_limit').length).toBe(2);
@@ -329,7 +346,10 @@ jobs:
   });
 
   it('malformed YAML gives a clear error with the line, and other files still import', () => {
-    const r = run(wf('on: push\njobs:\n  a:\n    steps:\n      - run: x\n  a:\n    steps: []\n', 'bad.yml'), fixture('hosting.yml'));
+    const r = run(
+      wf('on: push\njobs:\n  a:\n    steps:\n      - run: x\n  a:\n    steps: []\n', 'bad.yml'),
+      fixture('hosting.yml'),
+    );
     const bad = r.files.find((f) => f.path.endsWith('bad.yml'));
     expect(bad?.error).toMatch(/^bad\.yml line 6, column 3: /);
     expect(r.items.find((i) => i.kind === 'parse_error')?.countsStep).toBe(false);
@@ -343,7 +363,11 @@ jobs:
   });
 
   it('YAML 1.2: on stays a key, and a non-CI trigger is noted', () => {
-    const r = run(wf('on:\n  schedule:\n    - cron: "0 0 * * *"\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: x\n'));
+    const r = run(
+      wf(
+        'on:\n  schedule:\n    - cron: "0 0 * * *"\n  workflow_dispatch:\njobs:\n  a:\n    steps:\n      - run: x\n',
+      ),
+    );
     expect(r.files[0]?.triggers).toEqual(['schedule', 'workflow_dispatch']);
     expect(r.items.find((i) => i.kind === 'trigger')?.detail).toContain('schedule, workflow_dispatch');
   });
@@ -389,15 +413,27 @@ jobs:
     steps: [{ run: x }]
 `),
     );
-    expect(job(r, 'a').services[0]).toMatchObject({ version: '18', database: 'postgres', urlEnv: 'DATABASE_URL' });
-    expect(job(r, 'b').services[0]).toMatchObject({ version: '14', database: 'test', urlEnv: 'DATABASE_URL' });
+    expect(job(r, 'a').services[0]).toMatchObject({
+      version: '18',
+      database: 'postgres',
+      urlEnv: 'DATABASE_URL',
+    });
+    expect(job(r, 'b').services[0]).toMatchObject({
+      version: '14',
+      database: 'test',
+      urlEnv: 'DATABASE_URL',
+    });
     expect(job(r, 'b').env).toBeUndefined();
-    expect(r.items.some((i) => i.job === 'b' && i.kind === 'service' && i.detail.includes('check the version'))).toBe(true);
+    expect(
+      r.items.some((i) => i.job === 'b' && i.kind === 'service' && i.detail.includes('check the version')),
+    ).toBe(true);
     expect(r.items.some((i) => i.job === 'c' && i.detail.includes('second Postgres'))).toBe(true);
   });
 
   it('a step with both uses and run is invalid', () => {
-    const r = run(wf('on: push\njobs:\n  a:\n    steps:\n      - uses: x/y@1\n        run: z\n      - run: ok\n'));
+    const r = run(
+      wf('on: push\njobs:\n  a:\n    steps:\n      - uses: x/y@1\n        run: z\n      - run: ok\n'),
+    );
     expect(r.items[0]).toMatchObject({ kind: 'invalid_step', countsStep: true });
   });
 

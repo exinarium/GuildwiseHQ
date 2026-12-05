@@ -77,8 +77,8 @@ export function CiImportReview({
           From {p.sourceLabel}: {p.branch} at <code className="font-mono">{p.commit.shortSha}</code>
         </div>
         <div className="text-muted" data-testid="ci-import-counts">
-          {p.totals.importedSteps} steps imported, {p.totals.listedSteps} listed below, of {p.totals.workflowSteps}{' '}
-          steps in {fileCount} workflow {fileCount === 1 ? 'file' : 'files'}
+          {p.totals.importedSteps} steps imported, {p.totals.listedSteps} listed below, of{' '}
+          {p.totals.workflowSteps} steps in {fileCount} workflow {fileCount === 1 ? 'file' : 'files'}
         </div>
       </div>
       {p.message && <Callout tone="warning">{p.message}</Callout>}
@@ -100,7 +100,10 @@ export function CiImportReview({
         <p className="text-sm text-muted">No job could be proposed: start from an empty job, or cancel.</p>
       )}
       {p.existing && (
-        <div className="space-y-2 rounded-control border border-line p-3 text-sm" data-testid="ci-import-changes">
+        <div
+          className="space-y-2 rounded-control border border-line p-3 text-sm"
+          data-testid="ci-import-changes"
+        >
           <div className="font-medium">What changes</div>
           <ul className="ml-4 list-disc">
             {p.changes.map((c) => (

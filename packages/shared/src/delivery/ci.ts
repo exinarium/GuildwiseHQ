@@ -28,7 +28,14 @@ const RepoRelPath = z
 
 export const CI_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** Variables the sandbox sets itself: a job or step cannot set them. */
-export const CI_RESERVED_ENV: ReadonlySet<string> = new Set(['PATH', 'HOME', 'PWD', 'SHELL', 'USER', 'TMPDIR']);
+export const CI_RESERVED_ENV: ReadonlySet<string> = new Set([
+  'PATH',
+  'HOME',
+  'PWD',
+  'SHELL',
+  'USER',
+  'TMPDIR',
+]);
 export const CI_MAX_ENV = 40;
 
 const CiEnvSchema = z
@@ -156,7 +163,8 @@ export function validateCiDefinition(input: unknown): CiParse {
     const envProblem = (env: Record<string, string> | undefined, at: string): string | null => {
       for (const name of Object.keys(env ?? {})) {
         if (CI_RESERVED_ENV.has(name)) return `${at}: the variable ${name} is set by the sandbox itself`;
-        if (job.secrets.includes(name)) return `${at}: the variable ${name} has the name of a secret the job asks for`;
+        if (job.secrets.includes(name))
+          return `${at}: the variable ${name} has the name of a secret the job asks for`;
         if (job.services.some((s) => s.urlEnv === name))
           return `${at}: the variable ${name} is given by the test Postgres`;
       }
@@ -280,7 +288,11 @@ const envKey = (env: Record<string, string> | undefined) =>
 const stepKey = (s: CiStep) => `${s.name}\0${s.workdir ?? ''}\0${envKey(s.env)}\0${s.run}`;
 
 /** Names only: a value is never put in a change line. */
-function envChanges(n: string, a: Record<string, string> | undefined, o: Record<string, string> | undefined): string[] {
+function envChanges(
+  n: string,
+  a: Record<string, string> | undefined,
+  o: Record<string, string> | undefined,
+): string[] {
   const out: string[] = [];
   const av = a ?? {};
   const ov = o ?? {};

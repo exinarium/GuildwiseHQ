@@ -33,7 +33,12 @@ function useCiMutation<V, R>(projectId: string, fn: (v: V) => Promise<R>) {
 export const useSaveCiDefinition = (projectId: string) =>
   useCiMutation(
     projectId,
-    (v: { repoId: string; definition: CiDefinition; baseSha256: string | null; importedFrom?: CiImportedFrom }) =>
+    (v: {
+      repoId: string;
+      definition: CiDefinition;
+      baseSha256: string | null;
+      importedFrom?: CiImportedFrom;
+    }) =>
       put<SaveCiDefinitionResponse>(`/projects/${projectId}/ci-checks/${v.repoId}`, {
         definition: v.definition,
         baseSha256: v.baseSha256,

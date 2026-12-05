@@ -223,12 +223,7 @@
         "<T>/data/worktrees/P4-98eeafb0/P4-4"
       ]
     },
-    "excludedCommands": [
-      "<T>/data/bin/aom *",
-      "<T>/data/bin/aom",
-      "aom *",
-      "aom"
-    ],
+    "excludedCommands": ["<T>/data/bin/aom *", "<T>/data/bin/aom", "aom *", "aom"],
     "network": {
       "allowedDomains": [
         "*.npmjs.org",

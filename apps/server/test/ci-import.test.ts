@@ -50,10 +50,10 @@ beforeAll(async () => {
      VALUES ($1,$2,$3,'git@github.com:acme/hosting.git','github.com/acme/hosting','main','github')`,
     [hostId, d.w.projectId, hostName],
   );
-  await q(`INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`, [
-    d.w.workstationId,
-    hostId,
-  ]);
+  await q(
+    `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`,
+    [d.w.workstationId, hostId],
+  );
   admin = await d.admin();
   member = await d.member();
 });
@@ -154,10 +154,10 @@ describe('importing from GitHub Actions', () => {
     const r2 = await doImport();
     expect(r2.status).toBe(409);
     expect(JSON.stringify(r2.body)).toContain('no_clone');
-    await q(`INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`, [
-      d.w.workstationId,
-      hostId,
-    ]);
+    await q(
+      `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`,
+      [d.w.workstationId, hostId],
+    );
   });
 
   it('has the same permission as editing: an Admin may, a member may not (403/404)', async () => {
@@ -186,8 +186,12 @@ describe('importing from GitHub Actions', () => {
     const [cmd] = await q(
       `SELECT id, payload FROM runner_commands WHERE type='ci.write' AND status IN ('pending','sent')`,
     );
-    expect(cmd!.payload.commitMessage).toBe(`CI checks for ${hostName} imported from GitHub Actions (aaaaaaa)`);
-    const ev = await q(`SELECT payload FROM events WHERE type='CiDefinitionSaveRequested' ORDER BY seq DESC LIMIT 1`);
+    expect(cmd!.payload.commitMessage).toBe(
+      `CI checks for ${hostName} imported from GitHub Actions (aaaaaaa)`,
+    );
+    const ev = await q(
+      `SELECT payload FROM events WHERE type='CiDefinitionSaveRequested' ORDER BY seq DESC LIMIT 1`,
+    );
     expect(ev[0]!.payload.importedFrom).toEqual({ source: 'github-actions', commit: SHA });
     const content = cmd!.payload.content as string;
     const sha = ciFileHash(content);
@@ -210,7 +214,10 @@ describe('importing from GitHub Actions', () => {
       cmd!.id,
     );
     const row = (
-      await q('SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [d.w.projectId, ciFilePath(hostName)])
+      await q('SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [
+        d.w.projectId,
+        ciFilePath(hostName),
+      ])
     )[0]!;
     expect(row).toMatchObject({ status: 'awaiting_approval', observed_sha256: sha, approved_sha256: null });
   });
@@ -252,7 +259,9 @@ describe('CiSourceReadHub', () => {
     const sent: any[] = [];
     const conn = { workstationId: 'w1' } as any;
     const ctx = {
-      services: { runners: { get: () => conn, send: (_w: string, _t: string, p: unknown) => sent.push(p) > 0 } },
+      services: {
+        runners: { get: () => conn, send: (_w: string, _t: string, p: unknown) => sent.push(p) > 0 },
+      },
       clock: { now: () => new Date() },
       log: { debug: () => undefined },
     } as any;
@@ -261,8 +270,20 @@ describe('CiSourceReadHub', () => {
     const a = hub.read('w1', req1);
     const b = hub.read('w1', req1);
     expect(sent).toHaveLength(1);
-    hub.onResult({ workstationId: 'w2' } as any, { type: 'repo.ci.read.result', requestId: sent[0].requestId, ok: true, sha: SHA, files: [] });
-    hub.onResult(conn, { type: 'repo.ci.read.result', requestId: sent[0].requestId, ok: true, sha: SHA, files: [] });
+    hub.onResult({ workstationId: 'w2' } as any, {
+      type: 'repo.ci.read.result',
+      requestId: sent[0].requestId,
+      ok: true,
+      sha: SHA,
+      files: [],
+    });
+    hub.onResult(conn, {
+      type: 'repo.ci.read.result',
+      requestId: sent[0].requestId,
+      ok: true,
+      sha: SHA,
+      files: [],
+    });
     expect(await a).toEqual({ kind: 'files', sha: SHA, files: [], skipped: [] });
     expect(await b).toEqual({ kind: 'files', sha: SHA, files: [], skipped: [] });
     const c = hub.read('w1', req1);

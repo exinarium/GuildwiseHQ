@@ -1,5 +1,12 @@
 import { parseDocument } from 'yaml';
-import { CI_ENV_NAME, CI_MAX_ENV, CI_POSTGRES_VERSIONS, CI_RESERVED_ENV, type CiJob, type CiStep } from './ci.ts';
+import {
+  CI_ENV_NAME,
+  CI_MAX_ENV,
+  type CI_POSTGRES_VERSIONS,
+  CI_RESERVED_ENV,
+  type CiJob,
+  type CiStep,
+} from './ci.ts';
 import type {
   CiImportDraft,
   CiImporter,
@@ -45,7 +52,8 @@ export const SKIPPABLE_ACTIONS: ReadonlyArray<{ prefix: string; exact: boolean; 
 
 function skippableAction(uses: string): string | null {
   const name = uses.split('@')[0]?.toLowerCase() ?? '';
-  for (const a of SKIPPABLE_ACTIONS) if (a.exact ? name === a.prefix : name.startsWith(a.prefix)) return a.reason;
+  for (const a of SKIPPABLE_ACTIONS)
+    if (a.exact ? name === a.prefix : name.startsWith(a.prefix)) return a.reason;
   return null;
 }
 
@@ -93,7 +101,9 @@ function expandMatrix(matrix: unknown): Combo[] | null {
   if (!keys.length) combos = [];
   const exclude = matrix.exclude;
   if (Array.isArray(exclude))
-    combos = combos.filter((c) => !exclude.some((e) => isObj(e) && Object.entries(e).every(([k, v]) => same(c[k], v))));
+    combos = combos.filter(
+      (c) => !exclude.some((e) => isObj(e) && Object.entries(e).every(([k, v]) => same(c[k], v))),
+    );
   else if (exclude !== undefined) return null;
   const include = matrix.include;
   if (Array.isArray(include)) {
@@ -138,7 +148,10 @@ function triggerNames(on: unknown): string[] {
   return [];
 }
 
-function postgresVersion(tag: string | undefined): { version: (typeof CI_POSTGRES_VERSIONS)[number]; guessed: boolean } {
+function postgresVersion(tag: string | undefined): {
+  version: (typeof CI_POSTGRES_VERSIONS)[number];
+  guessed: boolean;
+} {
   const major = tag ? Number.parseInt(tag, 10) : Number.NaN;
   if (Number.isNaN(major)) return { version: '18', guessed: tag !== undefined && tag !== 'latest' };
   if (major < 14) return { version: '14', guessed: true };
@@ -186,12 +199,19 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
   let wf: unknown;
   try {
     const doc = parseDocument(f.text, { uniqueKeys: true, prettyErrors: true });
-    if (doc.errors.length) return fileError(errorText(f.path, doc.errors[0]));
+    if (doc.errors.length) {
+      fileError(errorText(f.path, doc.errors[0]));
+      return;
+    }
     wf = doc.toJS({ maxAliasCount: 100 });
   } catch (err) {
-    return fileError(errorText(f.path, err));
+    fileError(errorText(f.path, err));
+    return;
   }
-  if (!isObj(wf) || !isObj(wf.jobs)) return fileError('not a GitHub Actions workflow: there is no jobs: section');
+  if (!isObj(wf) || !isObj(wf.jobs)) {
+    fileError('not a GitHub Actions workflow: there is no jobs: section');
+    return;
+  }
 
   const wfJobs = wf.jobs;
   const ids = Object.keys(wfJobs);
@@ -213,7 +233,11 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
   const wfEnv = isObj(wf.env) ? wf.env : {};
   const needsOf = (id: string): string[] => {
     const n = (wfJobs[id] as Obj | undefined)?.needs;
-    return typeof n === 'string' ? [n] : Array.isArray(n) ? n.filter((x): x is string => typeof x === 'string') : [];
+    return typeof n === 'string'
+      ? [n]
+      : Array.isArray(n)
+        ? n.filter((x): x is string => typeof x === 'string')
+        : [];
   };
 
   for (const id of orderByNeeds(ids, needsOf)) {
@@ -223,7 +247,11 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
       item({ decision, kind, job: id, step: null, stepIndex: null, detail, countsStep: false });
 
     if (typeof job.uses === 'string') {
-      jobItem('needs_decision', 'reusable_workflow', `calls the reusable workflow ${job.uses}: add its steps by hand`);
+      jobItem(
+        'needs_decision',
+        'reusable_workflow',
+        `calls the reusable workflow ${job.uses}: add its steps by hand`,
+      );
       continue;
     }
     const rawSteps = Array.isArray(job.steps) ? job.steps : [];
@@ -234,10 +262,18 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
     const combos = expandMatrix(strategy.matrix);
     const combo: Combo = combos?.[0] ?? {};
     if (!combos)
-      jobItem('needs_decision', 'matrix', 'the matrix is an expression: steps that use matrix values are not imported');
+      jobItem(
+        'needs_decision',
+        'matrix',
+        'the matrix is an expression: steps that use matrix values are not imported',
+      );
     else
       for (const c of combos.slice(1))
-        jobItem('needs_decision', 'matrix', `${comboText(c)} is not proposed (only the first combination is)`);
+        jobItem(
+          'needs_decision',
+          'matrix',
+          `${comboText(c)} is not proposed (only the first combination is)`,
+        );
 
     // Name.
     const rawName = typeof job.name === 'string' ? substMatrix(job.name, combo) : null;
@@ -250,7 +286,12 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
     if (rawWd !== null) {
       const wd = normWorkdir(substMatrix(rawWd, combo));
       if (wd.ok) workdir = wd.path;
-      else jobItem('needs_decision', 'expression', `the default working directory ${rawWd} cannot be used: set the folder by hand`);
+      else
+        jobItem(
+          'needs_decision',
+          'expression',
+          `the default working directory ${rawWd} cannot be used: set the folder by hand`,
+        );
     }
     const defaultShell = literal(jobDefaults.shell ?? wfDefaults.shell);
 
@@ -305,18 +346,24 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
     for (const [k, v] of Object.entries(jobEnvRaw)) {
       const lit = literal(v);
       const value = lit === null ? null : substMatrix(lit, combo);
-      if (value === null) jobItem('needs_decision', 'expression', `variable ${k} is not a plain value: it is left out`);
+      if (value === null)
+        jobItem('needs_decision', 'expression', `variable ${k} is not a plain value: it is left out`);
       else if (hasExpr(value)) {
         const r = references(value)[0] ?? { kind: 'expression' as const, ref: '' };
         jobItem('needs_decision', r.kind, `variable ${k} ${refDetail(r)}: it is left out`);
-      } else if (findSecret(value)) jobItem('needs_decision', 'secret_value', `variable ${k} looks like a secret: it is left out`);
+      } else if (findSecret(value))
+        jobItem('needs_decision', 'secret_value', `variable ${k} looks like a secret: it is left out`);
       else if (!CI_ENV_NAME.test(k) || CI_RESERVED_ENV.has(k) || value.length > ENV_VALUE_MAX)
         jobItem('needs_decision', 'expression', `variable ${k} cannot be set in CI checks: it is left out`);
       else env[k] = value;
     }
     const pg = services[0];
     if (pg) {
-      const hosts = ['localhost', '127\\.0\\.0\\.1', ...svcIds.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))];
+      const hosts = [
+        'localhost',
+        '127\\.0\\.0\\.1',
+        ...svcIds.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+      ];
       const urlRe = new RegExp(`^postgres(?:ql)?://[^@\\s]*@(?:${hosts.join('|')})(?:[:/?]|$)`);
       const urlVar = Object.keys(env).find((k) => urlRe.test(env[k] ?? ''));
       if (urlVar) {
@@ -325,13 +372,21 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         jobItem('skipped', 'service_setting', `${urlVar} is given by the test Postgres`);
       } else {
         if (env.DATABASE_URL !== undefined) delete env.DATABASE_URL;
-        jobItem('needs_decision', 'service', 'the test Postgres URL is given in DATABASE_URL: check the variable your tests read');
+        jobItem(
+          'needs_decision',
+          'service',
+          'the test Postgres URL is given in DATABASE_URL: check the variable your tests read',
+        );
       }
     }
     const envKeys = Object.keys(env);
     for (const k of envKeys.slice(CI_MAX_ENV)) {
       delete env[k];
-      jobItem('needs_decision', 'expression', `variable ${k} is left out: a job holds at most ${CI_MAX_ENV} variables`);
+      jobItem(
+        'needs_decision',
+        'expression',
+        `variable ${k} is left out: a job holds at most ${CI_MAX_ENV} variables`,
+      );
     }
 
     // Job notes.
@@ -339,37 +394,60 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
     let timeoutMin: number | undefined;
     if (typeof tmin === 'number') {
       timeoutMin = Math.min(360, Math.max(1, Math.round(tmin)));
-      if (timeoutMin !== tmin) jobItem('needs_decision', 'timeout', `timeout ${tmin} min is proposed as ${timeoutMin} min`);
-    } else if (tmin !== undefined) jobItem('needs_decision', 'timeout', 'the timeout is an expression: the default is proposed');
+      if (timeoutMin !== tmin)
+        jobItem('needs_decision', 'timeout', `timeout ${tmin} min is proposed as ${timeoutMin} min`);
+    } else if (tmin !== undefined)
+      jobItem('needs_decision', 'timeout', 'the timeout is an expression: the default is proposed');
     if (job.if !== undefined)
-      jobItem('needs_decision', 'if', `runs in GitHub only when ${String(job.if).slice(0, 120)}; Guildwise always runs it`);
+      jobItem(
+        'needs_decision',
+        'if',
+        `runs in GitHub only when ${String(job.if).slice(0, 120)}; Guildwise always runs it`,
+      );
     const needs = needsOf(id);
-    if (needs.length) jobItem('needs_decision', 'needs', `runs after ${needs.join(', ')} in GitHub; proposed after it`);
+    if (needs.length)
+      jobItem('needs_decision', 'needs', `runs after ${needs.join(', ')} in GitHub; proposed after it`);
     if (job['continue-on-error'] !== undefined)
-      jobItem('needs_decision', 'continue_on_error', 'may fail in GitHub without failing the run; in Guildwise a failing job fails');
+      jobItem(
+        'needs_decision',
+        'continue_on_error',
+        'may fail in GitHub without failing the run; in Guildwise a failing job fails',
+      );
     if (job.container !== undefined)
-      jobItem('needs_decision', 'container', 'runs in a container in GitHub; Guildwise runs it in its own sandbox');
+      jobItem(
+        'needs_decision',
+        'container',
+        'runs in a container in GitHub; Guildwise runs it in its own sandbox',
+      );
     const runsOn = JSON.stringify(job['runs-on'] ?? '');
     if (/windows|macos|\$\{\{/i.test(runsOn))
-      jobItem('needs_decision', 'runs_on', `runs on ${runsOn.slice(0, 80)} in GitHub; Guildwise runs checks in a Linux sandbox`);
+      jobItem(
+        'needs_decision',
+        'runs_on',
+        `runs on ${runsOn.slice(0, 80)} in GitHub; Guildwise runs checks in a Linux sandbox`,
+      );
 
     // Steps.
     const steps: CiStep[] = [];
     const stepRefs: CiImportJobDraft['stepRefs'] = [];
     for (const [i, rs] of rawSteps.entries()) {
       const s: Obj = isObj(rs) ? rs : {};
-      const label = typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 120) : `step ${i + 1}`;
+      const label =
+        typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 120) : `step ${i + 1}`;
       const blocks: Array<{ decision: CiImportItem['decision']; kind: CiImportKind; detail: string }> = [];
       const notes: Array<{ decision: CiImportItem['decision']; kind: CiImportKind; detail: string }> = [];
       const emit = () => {
-        blocks.forEach((b, n) =>
-          item({ ...b, job: id, step: label, stepIndex: i, countsStep: n === 0 }),
-        );
+        for (const [n, b] of blocks.entries())
+          item({ ...b, job: id, step: label, stepIndex: i, countsStep: n === 0 });
       };
       const hasUses = typeof s.uses === 'string';
       const hasRun = typeof s.run === 'string';
       if (hasUses === hasRun) {
-        blocks.push({ decision: 'skipped', kind: 'invalid_step', detail: 'the step has neither or both of uses: and run:' });
+        blocks.push({
+          decision: 'skipped',
+          kind: 'invalid_step',
+          detail: 'the step has neither or both of uses: and run:',
+        });
         emit();
         continue;
       }
@@ -396,18 +474,44 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
       for (const [k, v] of Object.entries(isObj(s.env) ? s.env : {})) {
         const lit = literal(v);
         const value = lit === null ? null : substMatrix(lit, combo);
-        if (value === null) blocks.push({ decision: 'needs_decision', kind: 'expression', detail: `variable ${k} is not a plain value` });
+        if (value === null)
+          blocks.push({
+            decision: 'needs_decision',
+            kind: 'expression',
+            detail: `variable ${k} is not a plain value`,
+          });
         else if (hasExpr(value))
           for (const r of references(value))
-            blocks.push({ decision: 'needs_decision', kind: r.kind, detail: `variable ${k} ${refDetail(r)}` });
+            blocks.push({
+              decision: 'needs_decision',
+              kind: r.kind,
+              detail: `variable ${k} ${refDetail(r)}`,
+            });
         else if (findSecret(value))
-          blocks.push({ decision: 'needs_decision', kind: 'secret_value', detail: `variable ${k} looks like a secret` });
-        else if (!CI_ENV_NAME.test(k) || CI_RESERVED_ENV.has(k) || value.length > ENV_VALUE_MAX || pg?.urlEnv === k)
-          blocks.push({ decision: 'needs_decision', kind: 'expression', detail: `variable ${k} cannot be set in CI checks` });
+          blocks.push({
+            decision: 'needs_decision',
+            kind: 'secret_value',
+            detail: `variable ${k} looks like a secret`,
+          });
+        else if (
+          !CI_ENV_NAME.test(k) ||
+          CI_RESERVED_ENV.has(k) ||
+          value.length > ENV_VALUE_MAX ||
+          pg?.urlEnv === k
+        )
+          blocks.push({
+            decision: 'needs_decision',
+            kind: 'expression',
+            detail: `variable ${k} cannot be set in CI checks`,
+          });
         else stepEnv[k] = value;
       }
       if (Object.keys(stepEnv).length > CI_MAX_ENV)
-        blocks.push({ decision: 'needs_decision', kind: 'expression', detail: `more than ${CI_MAX_ENV} variables` });
+        blocks.push({
+          decision: 'needs_decision',
+          kind: 'expression',
+          detail: `more than ${CI_MAX_ENV} variables`,
+        });
 
       let run = substMatrix(s.run as string, combo);
       run = run.replace(EXPR, (all, inner: string) => {
@@ -416,7 +520,8 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         if (n && (n in stepEnv || n in env || pg?.urlEnv === n)) return `\${${n}}`;
         return all;
       });
-      for (const r of references(run)) blocks.push({ decision: 'needs_decision', kind: r.kind, detail: refDetail(r) });
+      for (const r of references(run))
+        blocks.push({ decision: 'needs_decision', kind: r.kind, detail: refDetail(r) });
       const file = run.match(GITHUB_FILES);
       if (file)
         blocks.push({
@@ -431,19 +536,35 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
           detail: "uses sudo: the sandbox has no root: provide the tool through the workstation's toolchains",
         });
       if (findSecret(run))
-        blocks.push({ decision: 'needs_decision', kind: 'secret_value', detail: 'the command looks like it holds a secret' });
+        blocks.push({
+          decision: 'needs_decision',
+          kind: 'secret_value',
+          detail: 'the command looks like it holds a secret',
+        });
       if (run.length > RUN_MAX)
-        blocks.push({ decision: 'needs_decision', kind: 'too_long', detail: `the command is longer than ${RUN_MAX} characters` });
+        blocks.push({
+          decision: 'needs_decision',
+          kind: 'too_long',
+          detail: `the command is longer than ${RUN_MAX} characters`,
+        });
       const shell = literal(s.shell) ?? defaultShell;
       if (shell !== null && !/^(bash|sh)(\s|$)/.test(shell.trim()))
-        blocks.push({ decision: 'needs_decision', kind: 'shell', detail: `runs in ${shell}: Guildwise runs commands in bash` });
+        blocks.push({
+          decision: 'needs_decision',
+          kind: 'shell',
+          detail: `runs in ${shell}: Guildwise runs commands in bash`,
+        });
 
       let stepWd: string | undefined;
       const rawStepWd = literal(s['working-directory']);
       if (rawStepWd !== null) {
         const wd = normWorkdir(substMatrix(rawStepWd, combo));
         if (!wd.ok)
-          blocks.push({ decision: 'needs_decision', kind: 'expression', detail: `the working directory ${rawStepWd} cannot be used` });
+          blocks.push({
+            decision: 'needs_decision',
+            kind: 'expression',
+            detail: `the working directory ${rawStepWd} cannot be used`,
+          });
         else if (wd.path !== workdir) stepWd = wd.path;
       }
 
@@ -454,18 +575,41 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
 
       const others = [...new Set([...run.matchAll(GITHUB_VARS)].map((m) => m[1]))];
       if (others.length)
-        notes.push({ decision: 'needs_decision', kind: 'github_env', detail: `reads ${others.map((o) => `$${o}`).join(', ')}, which only GitHub Actions sets` });
+        notes.push({
+          decision: 'needs_decision',
+          kind: 'github_env',
+          detail: `reads ${others.map((o) => `$${o}`).join(', ')}, which only GitHub Actions sets`,
+        });
       if (s.if !== undefined)
-        notes.push({ decision: 'needs_decision', kind: 'if', detail: `runs in GitHub only when ${String(s.if).slice(0, 120)}; Guildwise always runs it` });
+        notes.push({
+          decision: 'needs_decision',
+          kind: 'if',
+          detail: `runs in GitHub only when ${String(s.if).slice(0, 120)}; Guildwise always runs it`,
+        });
       if (s['continue-on-error'] !== undefined)
-        notes.push({ decision: 'needs_decision', kind: 'continue_on_error', detail: 'a failing step fails the job in Guildwise' });
+        notes.push({
+          decision: 'needs_decision',
+          kind: 'continue_on_error',
+          detail: 'a failing step fails the job in Guildwise',
+        });
       if (s['timeout-minutes'] !== undefined)
-        notes.push({ decision: 'skipped', kind: 'timeout', detail: 'a step has no timeout of its own in Guildwise: the job timeout applies' });
+        notes.push({
+          decision: 'skipped',
+          kind: 'timeout',
+          detail: 'a step has no timeout of its own in Guildwise: the job timeout applies',
+        });
       for (const n of notes) item({ ...n, job: id, step: label, stepIndex: i, countsStep: false });
 
       const rawStepName = typeof s.name === 'string' ? substMatrix(s.name, combo).trim() : '';
       const stepName = (
-        rawStepName && !hasExpr(rawStepName) ? rawStepName : `Run ${run.split('\n').find((l) => l.trim())?.trim() ?? ''}`
+        rawStepName && !hasExpr(rawStepName)
+          ? rawStepName
+          : `Run ${
+              run
+                .split('\n')
+                .find((l) => l.trim())
+                ?.trim() ?? ''
+            }`
       ).slice(0, STEP_NAME_MAX);
       steps.push({
         name: stepName.trim() || `Step ${i + 1}`,

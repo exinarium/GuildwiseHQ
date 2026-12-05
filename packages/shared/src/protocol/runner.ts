@@ -2743,7 +2743,9 @@ export const RepoCiReadResultSchema = msg('repo.ci.read.result', {
     .max(CI_READ_MAX_FILES)
     .optional(),
   skipped: z
-    .array(z.object({ path: z.string().max(300), reason: z.enum(['symlink', 'too_large', 'binary', 'limit']) }))
+    .array(
+      z.object({ path: z.string().max(300), reason: z.enum(['symlink', 'too_large', 'binary', 'limit']) }),
+    )
     .max(100)
     .optional(),
   error: z.enum(['no_clone', 'no_branch', 'fetch_failed', 'timeout']).optional(),

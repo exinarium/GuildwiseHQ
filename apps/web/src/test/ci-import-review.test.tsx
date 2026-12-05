@@ -97,7 +97,9 @@ describe('CiImportReview', () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByTestId('ci-import-changes').textContent).toContain('Job Tests: step 1 renamed to Install');
+    expect(screen.getByTestId('ci-import-changes').textContent).toContain(
+      'Job Tests: step 1 renamed to Install',
+    );
     const save = screen.getByTestId('ci-editor-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     await userEvent.click(screen.getByTestId('ci-import-replace'));
@@ -130,7 +132,16 @@ describe('CiImportReview', () => {
         proposal={proposal({
           definition: null,
           items: [],
-          files: [{ path: '.github/workflows/bad.yml', jobs: 0, steps: 0, importedSteps: 0, triggers: [], error: 'bad.yml line 3, column 1: Map keys must be unique' }],
+          files: [
+            {
+              path: '.github/workflows/bad.yml',
+              jobs: 0,
+              steps: 0,
+              importedSteps: 0,
+              triggers: [],
+              error: 'bad.yml line 3, column 1: Map keys must be unique',
+            },
+          ],
           skippedFiles: [{ path: '.github/workflows/link.yml', reason: 'a symbolic link, not read' }],
         })}
         onSave={vi.fn()}

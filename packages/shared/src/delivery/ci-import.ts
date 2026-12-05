@@ -149,7 +149,11 @@ export interface ImportCiOptions {
  * Parse the files with the source's importer and do the common finishing work: fit and de-duplicate job names, apply the
  * limits, check `importedSteps + listedSteps === workflowSteps` and validate the proposal.
  */
-export function importCi(source: CiImportSource, files: CiSourceFile[], opts: ImportCiOptions): CiImportResult {
+export function importCi(
+  source: CiImportSource,
+  files: CiSourceFile[],
+  opts: ImportCiOptions,
+): CiImportResult {
   const importer = CI_IMPORTERS[source];
   const draft = importer.parse([...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)));
   const items = [...draft.items];
@@ -225,5 +229,11 @@ export function importCi(source: CiImportSource, files: CiSourceFile[], opts: Im
     if (v.ok) definition = v.definition;
     else fail(`the proposal is not valid CI checks (${v.error}): start from an empty job`);
   }
-  return { source, definition, items, files: fileSummaries, totals: { workflowSteps, importedSteps, listedSteps } };
+  return {
+    source,
+    definition,
+    items,
+    files: fileSummaries,
+    totals: { workflowSteps, importedSteps, listedSteps },
+  };
 }

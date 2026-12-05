@@ -227,7 +227,8 @@ export class RunnerGateway {
       );
       return true;
     }
-    if (parsed.data.type === 'repo.ci.read.result') this.ctx.services.ciSourceRead.onResult(conn, parsed.data);
+    if (parsed.data.type === 'repo.ci.read.result')
+      this.ctx.services.ciSourceRead.onResult(conn, parsed.data);
     return true;
   }
 

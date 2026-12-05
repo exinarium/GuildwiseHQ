@@ -1,6 +1,7 @@
 import {
   ApproveCiDefinitionRequestSchema,
   ApproveRecipeRequestSchema,
+  CiImportRequestSchema,
   ConnectRequestSchema,
   DeployCommitPreviewQuerySchema,
   DeployRequestSchema,
@@ -22,7 +23,6 @@ import {
   RetireRequestSchema,
   RevokeKeyRequestSchema,
   RollbackRequestSchema,
-  CiImportRequestSchema,
   SaveCiDefinitionRequestSchema,
   SaveSetupDraftRequestSchema,
   SetCiSecretGrantRequestSchema,

@@ -60,7 +60,11 @@ export class CiSourceReadHub {
   constructor(private readonly ctx: Ctx) {}
 
   /** Never throws. */
-  async read(workstationId: string, req: CiReadRequest, timeoutMs: number = CI_READ_TIMEOUT_MS): Promise<CiReadAnswer> {
+  async read(
+    workstationId: string,
+    req: CiReadRequest,
+    timeoutMs: number = CI_READ_TIMEOUT_MS,
+  ): Promise<CiReadAnswer> {
     const { ctx } = this;
     const conn = ctx.services.runners.get(workstationId);
     if (!conn) return { kind: 'offline' };
@@ -170,8 +174,7 @@ export async function importCiProposal(
       ORDER BY w.connected DESC, w.last_seen_at DESC NULLS LAST`,
     [repo.id],
   );
-  if (!holders.length)
-    throw conflict('no_clone', `no computer of the project has a copy of ${repo.name}`);
+  if (!holders.length) throw conflict('no_clone', `no computer of the project has a copy of ${repo.name}`);
   const capable = holders.filter((h) => (h.capabilities ?? []).includes(CI_IMPORT_CAPABILITY));
   if (!capable.length)
     throw conflict(
@@ -180,7 +183,10 @@ export async function importCiProposal(
     );
   const ws = capable.find((h) => h.connected) ?? capable[0];
   if (!ws?.connected)
-    throw conflict('workstation_offline', `${ws?.name ?? 'the computer'} with a copy of ${repo.name} is offline`);
+    throw conflict(
+      'workstation_offline',
+      `${ws?.name ?? 'the computer'} with a copy of ${repo.name} is offline`,
+    );
 
   const answer = await ctx.services.ciSourceRead.read(ws.id, {
     remoteUrlNormalized: meta.remote_url_normalized,
@@ -189,8 +195,7 @@ export async function importCiProposal(
   });
   if (answer.kind === 'offline')
     throw conflict('workstation_offline', `${ws.name} with a copy of ${repo.name} is offline`);
-  if (answer.kind === 'timeout')
-    throw conflict('timeout', `${ws.name} did not answer in time: try again`);
+  if (answer.kind === 'timeout') throw conflict('timeout', `${ws.name} did not answer in time: try again`);
   if (answer.kind === 'failed')
     throw conflict(answer.error === 'no_branch' ? 'no_branch' : 'read_failed', answer.message);
 
@@ -208,7 +213,10 @@ export async function importCiProposal(
           status: (row.status ?? 'awaiting_approval') as CiStatus,
         }
       : null;
-  const skippedFiles = answer.skipped.map((s) => ({ path: s.path, reason: SKIP_REASON[s.reason] ?? s.reason }));
+  const skippedFiles = answer.skipped.map((s) => ({
+    path: s.path,
+    reason: SKIP_REASON[s.reason] ?? s.reason,
+  }));
   const base = {
     source,
     sourceLabel: importer.label,
@@ -236,7 +244,9 @@ export async function importCiProposal(
   return {
     ...base,
     status: unreadable ? 'unreadable' : 'proposal',
-    message: unreadable ? `None of the ${importer.label} workflow files of ${repo.name} could be read.` : null,
+    message: unreadable
+      ? `None of the ${importer.label} workflow files of ${repo.name} could be read.`
+      : null,
     definition: result.definition,
     items: result.items,
     files: result.files,

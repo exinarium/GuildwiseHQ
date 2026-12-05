@@ -126,7 +126,11 @@ function CiRepoSection({
   const waiting =
     repo.status === 'awaiting_approval' || repo.status === 'changed' || repo.status === 'removed';
   const def = repo.definition;
-  const error = (save.error ?? approve.error ?? remove.error ?? grant.error ?? importCi.error) as Error | null;
+  const error = (save.error ??
+    approve.error ??
+    remove.error ??
+    grant.error ??
+    importCi.error) as Error | null;
   return (
     <section
       className="rounded-card border border-line bg-surface p-4"
@@ -209,7 +213,9 @@ function CiRepoSection({
                         {s.name}: <code className="font-mono text-xs">{s.run}</code>
                         {s.workdir && <span className="ml-2 text-xs text-subtle">in {s.workdir}</span>}
                         {s.env && (
-                          <span className="ml-2 text-xs text-subtle">with {Object.keys(s.env).join(', ')}</span>
+                          <span className="ml-2 text-xs text-subtle">
+                            with {Object.keys(s.env).join(', ')}
+                          </span>
                         )}
                       </li>
                     ))}

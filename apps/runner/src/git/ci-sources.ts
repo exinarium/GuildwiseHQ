@@ -14,7 +14,7 @@ export interface CiSourcesDeps {
 }
 
 type Skipped = NonNullable<RepoCiReadResult['skipped']>[number];
-type Result = Omit<RepoCiReadResult, 'type'>;
+type Result = Omit<RepoCiReadResult, 'type' | 'id' | 'v' | 'ts'>;
 
 const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[^\s~^:?*[\\]+$/;
 const firstLine = (s: string) => maskText((s.split('\n').find((l) => l.trim()) ?? '').trim()).slice(0, 300);
@@ -37,7 +37,10 @@ function parseLsTree(out: string): TreeEntry[] {
   return entries;
 }
 
-export async function readCiSources(deps: CiSourcesDeps, msg: ServerToRunnerOf<'repo.ci.read'>): Promise<Result> {
+export async function readCiSources(
+  deps: CiSourcesDeps,
+  msg: ServerToRunnerOf<'repo.ci.read'>,
+): Promise<Result> {
   const fail = (error: NonNullable<Result['error']>, message: string): Result => ({
     requestId: msg.requestId,
     ok: false,
