@@ -2,6 +2,7 @@ import {
   CI_CHECKS_CAPABILITY,
   CI_RUN_CAPABILITY,
   type CiDefinition,
+  type CiHoldRepo,
   type CiInspectResult,
   type CiJobResult,
   ciFileHash,
@@ -10,7 +11,7 @@ import {
 } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
-import { CI_PASSES_AGAIN, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
+import { CI_PASSES_AGAIN, carryRefused, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
 import { releaseQueue } from '../src/delivery/queries.ts';
 import { withCiGateLint } from '../src/delivery/recipes.ts';
@@ -35,6 +36,7 @@ const SHA_B = 'b2'.repeat(20);
 const SHA_C = 'c3'.repeat(20);
 const SHA_D = 'd4'.repeat(20);
 const SHA_E = 'e5'.repeat(20);
+const SHA_F = 'f6'.repeat(20);
 /** The working-branch tip the workstation answers when no commit is asked. */
 let tip = SHA_A;
 
@@ -426,6 +428,53 @@ describe('re-checks of a held deploy', () => {
     expect((await deskItems()).filter((i) => i.status === 'open')).toHaveLength(0);
   });
 
+  it('with no workstation that can run CI, a re-check of the refused hold appends nothing; a CI workstation then takes it', async () => {
+    const caps = ['ceo:1', 'delivery:1', CI_CHECKS_CAPABILITY, CI_RUN_CAPABILITY];
+    const setCaps = (c: string[]) =>
+      q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+        d.w.workstationId,
+        c,
+      ]);
+    await setCaps(caps.filter((c) => c !== CI_RUN_CAPABILITY));
+    try {
+      const res = await deploy(SHA_F);
+      expect(res.runs[0]).toMatchObject({ status: 'waiting_ci' });
+      const id = res.runs[0]!.runId;
+      const stored = await runOf(id);
+      expect(stored.ci_state).toBe('failing');
+      expect(stored.ci.repos[0]).toMatchObject({ commit: SHA_F, state: 'refused' });
+      const waiting = async () =>
+        (
+          await q(
+            `SELECT count(*)::int AS n FROM events WHERE type='DeployRunCiWaiting' AND payload->>'runId'=$1`,
+            [id],
+          )
+        )[0]!.n;
+      const before = await waiting();
+      resetCiHoldSweep();
+      await sweepCiHolds(ctx());
+      resetCiHoldSweep();
+      await sweepCiHolds(ctx());
+      expect(await waiting()).toBe(before);
+      expect(await runOf(id)).toMatchObject({ status: 'waiting_ci', ci_state: 'failing' });
+      expect(await ciCommands(SHA_F)).toHaveLength(0);
+
+      // a workstation that can run CI appears: the next re-check starts the run and the hold is pending again
+      await setCaps(caps);
+      resetCiHoldSweep();
+      await sweepCiHolds(ctx());
+      expect(await ciCommands(SHA_F)).toHaveLength(1);
+      const after = await runOf(id);
+      expect(after).toMatchObject({ status: 'waiting_ci', ci_state: 'pending' });
+      expect(after.ci.repos[0]).toMatchObject({ commit: SHA_F, state: 'running', reason: null });
+    } finally {
+      await setCaps(caps);
+      await q(`UPDATE deploy_runs SET status='cancelled' WHERE project_id=$1 AND status='waiting_ci'`, [
+        d.w.projectId,
+      ]);
+    }
+  });
+
   it('an environment without ci in its gate deploys as before and asks for no CI run', async () => {
     const o = await d.observe(parseFixture(P5_RECIPE_YAML), { salt: '1' });
     await ok(d.approve(o.hash));
@@ -492,5 +541,42 @@ describe('ciSnapshot and ciHoldText', () => {
       'Blocked: CI failing in core on fffffff. It deploys by itself once CI passes.',
     );
     expect(ciHoldText('pending', s.repos)).toBe('Waiting for CI checks: lib (not run yet).');
+  });
+});
+
+describe('carryRefused', () => {
+  const entry = (repoId: string, commit: string, state: CiHoldRepo['state'], reason: string | null = null) =>
+    ({
+      repoId,
+      repoName: repoId,
+      commit,
+      role: 'deploy',
+      state,
+      ciRunId: null,
+      reason,
+    }) as CiHoldRepo;
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+
+  it('keeps a stored refusal for the same repository and commit that still has no result', () => {
+    const fresh = { state: 'pending' as const, repos: [entry('r1', A, 'not_run')] };
+    // read back from jsonb: keys in another order
+    const stored = {
+      repos: [{ reason: 'no CI workstation', state: 'refused', commit: A, repoId: 'r1' }],
+      state: 'failing',
+    };
+    expect(carryRefused(fresh, stored)).toEqual({
+      state: 'failing',
+      repos: [entry('r1', A, 'refused', 'no CI workstation')],
+    });
+  });
+
+  it('does not carry it to another commit, over a result, or without a stored snapshot', () => {
+    const stored = { state: 'failing', repos: [entry('r1', A, 'refused', 'x')] };
+    const other = { state: 'pending' as const, repos: [entry('r1', B, 'not_run')] };
+    expect(carryRefused(other, stored)).toBe(other);
+    const running = { state: 'pending' as const, repos: [entry('r1', A, 'running')] };
+    expect(carryRefused(running, stored)).toBe(running);
+    expect(carryRefused(other, null)).toBe(other);
   });
 });

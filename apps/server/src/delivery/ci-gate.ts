@@ -195,6 +195,25 @@ export function ciSnapshot(ci: CiVerdict): CiHoldSnapshot {
   };
 }
 
+/**
+ * A re-check of the same held run: a repository whose CI request was refused earlier (no workstation can run CI) has no
+ * result, so the fresh snapshot calls it `not_run`. Keep the stored `refused` entry for it (same repository and commit,
+ * still no result) so an unchanged answer is no change. A result that appeared since replaces it as usual.
+ */
+export function carryRefused(snapshot: CiHoldSnapshot, stored: unknown): CiHoldSnapshot {
+  const before = (stored as Partial<CiHoldSnapshot> | null | undefined)?.repos;
+  if (!Array.isArray(before)) return snapshot;
+  let carried = false;
+  const repos = snapshot.repos.map((r) => {
+    if (r.state !== 'not_run') return r;
+    const was = before.find((b) => b?.state === 'refused' && b.repoId === r.repoId && b.commit === r.commit);
+    if (!was) return r;
+    carried = true;
+    return { ...r, state: 'refused' as const, ciRunId: null, reason: was.reason ?? null };
+  });
+  return carried ? { state: 'failing', repos } : snapshot;
+}
+
 const short = (sha: string) => sha.slice(0, 7);
 const isFailing = (r: CiHoldRepo) => r.state === 'failed' || r.state === 'error' || r.state === 'refused';
 
@@ -261,13 +280,14 @@ export async function afterCiHold(
         snapshot = {
           ...snapshot,
           repos: snapshot.repos.map((r) =>
-            at(r) && (r.state === 'not_run' || r.state === 'error')
-              ? { ...r, state: a.run.status, ciRunId: a.run.id }
+            // a request refused earlier (carried by a re-check) that a CI workstation now takes is no longer refused
+            at(r) && (r.state === 'not_run' || r.state === 'error' || r.state === 'refused')
+              ? { ...r, state: a.run.status, ciRunId: a.run.id, reason: null }
               : r,
           ),
         };
     });
-    if (snapshot.repos.some(isFailing)) snapshot = { ...snapshot, state: 'failing' };
+    snapshot = { ...snapshot, state: snapshot.repos.some(isFailing) ? 'failing' : 'pending' };
     if (!sameSnapshot(h.snapshot, snapshot)) await appendCiWaiting(ctx, h, snapshot);
   }
   await refreshCiBlockNotice(ctx, h.projectId, h.env);

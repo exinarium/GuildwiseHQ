@@ -34,6 +34,7 @@ import { ciGuardReason } from './ci-checks.ts';
 import {
   afterCiHold,
   type CiEnvRepo,
+  carryRefused,
   ciHoldText,
   ciSnapshot,
   ciWaitingEvent,
@@ -1012,7 +1013,8 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         scope: projectScope(project.org_id, project.id),
       });
     if (ciWait) {
-      const snapshot = ciSnapshot(ciWait);
+      // a refused request (no CI workstation) leaves no result: a re-check of the same hold keeps it refused
+      const snapshot = reuse ? carryRefused(ciSnapshot(ciWait), open?.ci) : ciSnapshot(ciWait);
       const h = {
         orgId: project.org_id as string,
         projectId: project.id as string,
