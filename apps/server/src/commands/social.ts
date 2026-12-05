@@ -18,6 +18,7 @@ import type { Ctx } from '../context.ts';
 import { exec, iso, one, rows } from '../db/sql.ts';
 import { badRequest } from '../errors.ts';
 import { socialAlertMail } from '../mail/blog-mail.ts';
+import { mailErrorLogged } from '../mail/mailer.ts';
 import { DestinationError } from '../video/destinations.ts';
 import { YouTubeError } from '../video/youtube.ts';
 import { blogEnabled } from './blog.ts';
@@ -344,7 +345,7 @@ export async function alertOnce(
         kind: 'blog.social-alert',
       });
     } catch (err) {
-      ctx.log.error({ err }, 'social alert mail failed');
+      if (!mailErrorLogged(err)) ctx.log.error({ err }, 'social alert mail failed');
     }
   }
 }

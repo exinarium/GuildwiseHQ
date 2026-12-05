@@ -46,6 +46,7 @@ import {
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
+import { mailErrorLogged } from '../mail/mailer.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
@@ -495,7 +496,7 @@ async function announceLocked(ctx: Ctx, post: Row, videoId: string): Promise<voi
         kind: 'video.locked',
       });
     } catch (err) {
-      ctx.log.error({ err }, 'video locked mail failed');
+      if (!mailErrorLogged(err)) ctx.log.error({ err }, 'video locked mail failed');
     }
 }
 
@@ -1252,7 +1253,7 @@ export async function alertVideoOnce(
         kind: 'video.alert',
       });
     } catch (err) {
-      ctx.log.error({ err }, 'video alert mail failed');
+      if (!mailErrorLogged(err)) ctx.log.error({ err }, 'video alert mail failed');
     }
   return true;
 }

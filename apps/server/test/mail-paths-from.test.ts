@@ -54,7 +54,7 @@ function sendSites(): { at: string; kind: string | null }[] {
   const out: { at: string; kind: string | null }[] = [];
   for (const file of tsFiles(join(SERVER, 'src'))) {
     const src = readFileSync(file, 'utf8');
-    for (const m of src.matchAll(/(mailer\.send|sendQuietly|sendSecurityMail|sendMemberMail)\(/g)) {
+    for (const m of src.matchAll(/(mailer\s*\.send|sendQuietly|sendSecurityMail|sendMemberMail)\(/g)) {
       const start = m.index ?? 0;
       const lineStart = src.lastIndexOf('\n', start) + 1;
       // the helpers themselves (their definition, and the pass-through of the message they were given)
@@ -96,8 +96,10 @@ const PATHS: Record<string, () => MailMessage> = {
   'security.new-workstation': () => site({ sensitive: true }),
   'platform.notify': () => platformNotice(),
   'platform.audit': () => platformNotice(),
-  'account.password-reset': () =>
+  'account.password-reset-request': () =>
     passwordResetMail({ to, name: 'Ana', link: `${origin}/reset/t`, expiresAt: when, origin }),
+  'account.password-reset': () =>
+    passwordResetMail({ to, name: 'Ana', link: `${origin}/reset/t`, expiresAt: when, origin, byTeam: true }),
   'blog.digest': () => site({ headers: { 'List-Unsubscribe': `<${origin}/u>` } }),
   'blog.digest-test': () => site({ headers: { 'List-Unsubscribe': `<${origin}/u>` } }),
   'briefing.weekly': () => site({ orgId: 'org-1' }),

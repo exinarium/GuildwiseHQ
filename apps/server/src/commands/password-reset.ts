@@ -10,6 +10,7 @@ import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { afterCommit, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { mailErrorLogged } from '../mail/mailer.ts';
 import { passwordResetMail } from '../mail/templates.ts';
 import { userActor } from './common.ts';
 
@@ -85,16 +86,19 @@ export async function requestPasswordReset(ctx: Ctx, email: string, ip: string |
   // Detached (R2 uniform answers): the request never waits for the mail server, so a known address does not answer
   // measurably slower than an unknown one.
   void ctx.mailer
-    .send(
-      passwordResetMail({
+    .send({
+      ...passwordResetMail({
         to: u.email,
         name: u.display_name,
         link: resetLink(ctx, token),
         expiresAt,
         origin: ctx.config.publicOrigin,
       }),
-    )
-    .catch((err) => ctx.log.error({ err }, 'failed to send password reset mail'));
+      kind: 'account.password-reset-request',
+    })
+    .catch((err) => {
+      if (!mailErrorLogged(err)) ctx.log.error({ err }, 'failed to send password reset mail');
+    });
 }
 
 /**
@@ -127,7 +131,7 @@ export async function sendPasswordResetAsAdmin(
       kind: 'account.password-reset',
     });
   } catch (err) {
-    ctx.log.error({ err }, 'failed to send password reset mail');
+    if (!mailErrorLogged(err)) ctx.log.error({ err }, 'failed to send password reset mail');
     await exec(ctx.pool, 'DELETE FROM password_resets WHERE id=$1', [id]);
     throw new HttpError(502, 'mail_failed', 'the email could not be sent; try again in a moment');
   }
