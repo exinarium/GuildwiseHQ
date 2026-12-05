@@ -270,4 +270,33 @@ describe('Run CI now and the fix card', () => {
     expect(s.ciManual.streak).toBeNull();
     expect(s.ciManual.fixCards).toEqual([]);
   });
+
+  it('settles the check when its run finishes before the check is recorded, so the next press starts again', async () => {
+    const store = ctx().store;
+    const append = store.append.bind(store);
+    let finishedEarly: string | null = null;
+    const spy = vi.spyOn(store, 'append').mockImplementation(async (...args: Parameters<typeof append>) => {
+      const req = args[0].find((e) => e.event.type === 'CiManualCheckRequested');
+      if (req && !finishedEarly) {
+        // the runner answers at once (no sandbox): the run finishes before the check exists
+        finishedEarly = (req.event.payload as { commit: string }).commit;
+        await finish(finishedEarly, 'passed');
+      }
+      return append(...args);
+    });
+    try {
+      const res = await ok(runNow(), 202);
+      expect(res.alreadyRunning).toBe(false);
+      expect(finishedEarly).toBe(res.commit);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await status()).ciManual.manualCheck).toMatchObject({ settled: true, verdict: 'passed' });
+    const before = (await ciCommands(finishedEarly!)).length;
+    const again = await ok(runNow(), 202);
+    expect(again.alreadyRunning).toBe(false);
+    expect(again.targets[0].state).toBe('started');
+    expect(await ciCommands(finishedEarly!)).toHaveLength(before + 1);
+    await finish(finishedEarly!, 'passed');
+  });
 });

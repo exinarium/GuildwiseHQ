@@ -78,7 +78,7 @@ export async function runEnvCiNow(
 ): Promise<RunCiNowResponse> {
   const project = await ciActorOrThrow(ctx.pool, user, projectId);
   // a per-environment lock (not the append lock: the runner request appends on its own)
-  return withTx(ctx.pool, async (tx) => {
+  const res = await withTx(ctx.pool, async (tx): Promise<RunCiNowResponse> => {
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [manualLock(projectId, env)]);
     const open = await one(
       tx,
@@ -162,6 +162,10 @@ export async function runEnvCiNow(
       notChecked: r.facts.repos.filter((x) => !x.covered).map((x) => x.repoName),
     };
   });
+  // A run can finish before the check is recorded (the runner answers an unusable sandbox at once, or a joined run
+  // ends meanwhile): its settle found no check, so settle here once the check exists. No-op while a run is running.
+  if (!res.alreadyRunning) await settleOne(ctx, projectId, res.checkId);
+  return res;
 }
 
 // ------------------------------------------------------------------------------------------------ failure facts
