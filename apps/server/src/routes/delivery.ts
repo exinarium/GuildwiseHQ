@@ -23,6 +23,7 @@ import {
   RetireRequestSchema,
   RevokeKeyRequestSchema,
   RollbackRequestSchema,
+  RunCiRequestSchema,
   SaveCiDefinitionRequestSchema,
   SaveSetupDraftRequestSchema,
   SetCiSecretGrantRequestSchema,
@@ -48,10 +49,12 @@ import {
   ciChecksDto,
   removeCiDefinition,
   requestCiInspect,
+  runCiNow,
   saveCiDefinition,
   setCiSecretGrant,
 } from '../delivery/ci-checks.ts';
 import { importCiProposal } from '../delivery/ci-import.ts';
+import { listCiRuns } from '../delivery/ci-runs.ts';
 import { assertTargetComputerActive } from '../delivery/computer-removed.ts';
 import {
   connectBlockedReason,
@@ -106,7 +109,7 @@ import {
   saveSetupDraft,
   useDeployProposal,
 } from '../delivery/setup.ts';
-import { forbidden, HttpError } from '../errors.ts';
+import { conflict, forbidden, HttpError } from '../errors.ts';
 import { typed } from './util.ts';
 
 /**
@@ -167,11 +170,41 @@ export function deliveryRoutes(ctx: Ctx) {
 
     // ------------------------------------------------------------------------------ CI checks per repository
     const CiRepoParamsSchema = z.object({ id: z.uuid(), repoId: z.uuid() });
+    const CiRunsQuerySchema = z.object({
+      repoId: z.uuid().optional(),
+      limit: z.coerce.number().int().min(1).max(50).optional(),
+    });
 
     app.get('/api/projects/:id/ci-checks', { schema: { params: IdParamsSchema } }, async (req) => {
       const s = await requireUser(ctx, req);
       return ciChecksDto(ctx, s.user, req.params.id);
     });
+
+    /** 'Run CI now': the repository's approved CI checks on the head of its working branch (or a given full sha). */
+    app.post(
+      '/api/projects/:id/ci-checks/:repoId/run',
+      { schema: { params: CiRepoParamsSchema, body: RunCiRequestSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const a = await runCiNow(ctx, s.user, req.params.id, req.params.repoId, req.body ?? {});
+        if (a.kind === 'not_checked') throw conflict('ci_not_checked', a.message);
+        if (a.kind === 'not_approved') throw conflict('ci_not_approved', a.message);
+        if (a.kind === 'unavailable') throw conflict('ci_unavailable', a.message);
+        reply.code(202);
+        return a;
+      },
+    );
+
+    /** CI run history, newest first. */
+    app.get(
+      '/api/projects/:id/ci-runs',
+      { schema: { params: IdParamsSchema, querystring: CiRunsQuerySchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        await loadVisibleProject(ctx.pool, s.user.id, req.params.id);
+        return listCiRuns(ctx.pool, req.params.id, req.query.repoId ?? null, req.query.limit ?? 20);
+      },
+    );
 
     /** "Check for changes": asks a workstation to read `delivery/ci/` of the project vault again. */
     app.post(

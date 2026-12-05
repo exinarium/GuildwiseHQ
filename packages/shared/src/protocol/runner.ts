@@ -40,6 +40,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
+import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -1544,6 +1545,7 @@ export const RunnerCommandNameSchema = z.enum([
   'recipe.write',
   'ci.inspect',
   'ci.write',
+  'ci.run',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1710,6 +1712,7 @@ export const CommandPayloadSchemas = {
   /** CI checks per repository (`delivery/ci/<slug>.yml`): read them, write one file. */
   'ci.inspect': CiInspectPayloadSchema,
   'ci.write': CiWritePayloadSchema,
+  'ci.run': CiRunPayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,

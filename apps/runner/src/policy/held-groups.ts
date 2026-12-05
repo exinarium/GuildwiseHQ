@@ -105,6 +105,7 @@ export function memberActions(r: HeldRecord): HeldAction[] {
 const VERB: Record<string, string> = {
   'shift.start': 'run DevOps outside the box',
   'test.recipe': 'internet for the test services',
+  'ci.secret': 'a secret for CI',
 };
 
 /** One line: `Set up <names>: <verbs>[; runs without your yes: <n> step(s)]` (at most 300 characters). */

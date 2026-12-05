@@ -342,4 +342,38 @@ export const deliveryEvents = [
       by: Id,
     }),
   ),
+  /** A CI run of one repository's approved CI checks on one exact commit was sent to a workstation. */
+  defineEvent(
+    'CiRunRequested',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id.nullable(),
+      repoName: z.string().max(400),
+      path: z.string().max(300),
+      commit: z.string().max(64),
+      sha256: z.string().length(64),
+      vaultCommit: z.string().max(64).nullable().default(null),
+      trigger: z.enum(['manual', 'auto']),
+      workstationId: Id,
+      commandId: Id,
+      by: Id.nullable().default(null),
+      deadlineAt: z.string(),
+    }),
+  ),
+  /** The answer of a CI run (or the server's own `error` when no answer came in time). Log tails are masked by the runner. */
+  defineEvent(
+    'CiRunFinished',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      outcome: z.enum(['passed', 'failed', 'error']),
+      error: z.string().max(500).nullable().default(null),
+      jobs: z.array(z.unknown()).max(20).default([]),
+      durationMs: z.number().int().nonnegative().nullable().default(null),
+      workstationId: Id.nullable().default(null),
+    }),
+  ),
 ];

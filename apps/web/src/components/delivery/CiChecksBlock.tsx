@@ -22,6 +22,7 @@ import {
 import { Section } from '../environments/Section.tsx';
 import { Button, Callout, inputCls } from '../ui.tsx';
 import { CiImportReview } from './CiImportReview.tsx';
+import { CiRunResult } from './CiRunResult.tsx';
 
 /**
  * CI checks per repository on the Environments page: one section per repository, each a list of jobs with ordered steps,
@@ -333,6 +334,7 @@ function CiRepoSection({
           )}
         </>
       )}
+      {!editing && <CiRunResult projectId={projectId} repo={repo} />}
     </section>
   );
 }

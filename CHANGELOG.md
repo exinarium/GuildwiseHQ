@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The PDF copy of form answers uses the checksum-verified Chromium in the shared tool folder (the same copy tester shifts use) and no longer runs `playwright install`. On a platform without a pinned digest PDF copies are off with the message "no verified Chromium for this platform". The runner's start-up install goes through the same lock and tool folder pin as Check again. The `browsers` folder in the data folder is no longer used and can be removed.
+
 ### Fixed
 
 - DevOps dependency installs no longer refuse a pnpm lockfile that contains a package whose name ends in `-file`, `-patch` or `/github` (such as `get-caller-file`), and accept workspaces whose packages live in a git submodule: relative `link:` entries are resolved against their importer and must stay inside the worktree, symlinks followed. A refusal now names the entry and the rule it broke.

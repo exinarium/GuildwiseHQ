@@ -4,6 +4,7 @@ import type {
   CiImportedFrom,
   CiImportProposalDto,
   CiImportSource,
+  RunCiAnswerDto,
   SaveCiDefinitionResponse,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +19,13 @@ export function useCiChecks(projectId: string) {
     queryFn: () => get<CiChecksDto>(`/projects/${projectId}/ci-checks`),
     retry: false,
     // a save is on its way to the vault: look again until the workstation answers
-    refetchInterval: (q) => (q.state.data?.repos.some((r) => r.pendingWrite) ? 3000 : false),
+    // or a CI run is running: look again until it answers
+    refetchInterval: (q) =>
+      q.state.data?.repos.some((r) => r.pendingWrite)
+        ? 3000
+        : q.state.data?.repos.some((r) => r.lastRun?.status === 'running')
+          ? 5000
+          : false,
   });
 }
 
@@ -77,4 +84,10 @@ export const useSetCiSecretGrant = (projectId: string) =>
 export const useInspectCi = (projectId: string) =>
   useCiMutation(projectId, () =>
     post<{ queued: boolean; reason?: string }>(`/projects/${projectId}/ci-checks/inspect`, {}),
+  );
+
+/** 'Run CI now': the approved CI checks on the head of the working branch (force: run even when a result exists). */
+export const useRunCi = (projectId: string) =>
+  useCiMutation(projectId, (v: { repoId: string; force?: boolean }) =>
+    post<RunCiAnswerDto>(`/projects/${projectId}/ci-checks/${v.repoId}/run`, v.force ? { force: true } : {}),
   );

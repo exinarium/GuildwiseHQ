@@ -7,6 +7,7 @@ import {
   type CiImportSource,
   type CiImportTotals,
 } from '../delivery/ci-import.ts';
+import { type CiJobResult, FULL_SHA } from '../delivery/ci-run.ts';
 import { GateSchema } from '../delivery/gate.ts';
 import type { LintItem, Recipe } from '../delivery/recipe.ts';
 import { SECRET_NAME } from '../delivery/recipe.ts';
@@ -283,6 +284,47 @@ export interface CiRepoChecksDto {
   secrets: Array<{ job: string; name: string; granted: boolean }>;
   pendingWrite: { commandId: string; since: string } | null;
   lastWriteError: string | null;
+  /** The newest CI run of this repository (any commit); absent from older servers. */
+  lastRun?: CiRunDto | null;
+  /** The user may start a CI run of this repository (an approved definition and the right role). */
+  canRun?: boolean;
+}
+
+/** One CI run of a repository's approved CI checks on one exact commit. */
+export interface CiRunDto {
+  id: string;
+  repoId: string | null;
+  repoName: string;
+  path: string;
+  commit: string;
+  shortCommit: string;
+  definitionSha256: string;
+  /** The run used the CI checks version approved now. */
+  current: boolean;
+  trigger: 'manual' | 'auto';
+  status: 'running' | 'passed' | 'failed' | 'error';
+  /** Run level: no sandbox, hash mismatch, commit unavailable, no answer in time. */
+  error: string | null;
+  jobs: CiJobResult[];
+  /** Where the full logs are: "Full log on <computer>: <path>". */
+  workstationName: string | null;
+  requestedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+export const RunCiRequestSchema = z.object({
+  /** A full sha (absent: the head of the repository's working branch). */
+  commit: z.string().regex(FULL_SHA).optional(),
+  /** Run even when this commit already has a result for these CI checks. */
+  force: z.boolean().optional(),
+});
+export type RunCiRequest = z.infer<typeof RunCiRequestSchema>;
+
+/** The answer of 'Run CI now'. */
+export interface RunCiAnswerDto {
+  kind: 'reused' | 'started' | 'in_flight';
+  run: CiRunDto;
 }
 
 export interface CiChecksDto {

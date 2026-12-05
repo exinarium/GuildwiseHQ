@@ -15,6 +15,7 @@ vi.mock('../api/queries/ci-checks.ts', () => {
     useApproveCiDefinition: m,
     useRemoveCiDefinition: m,
     useSetCiSecretGrant: m,
+    useRunCi: m,
   };
 });
 

@@ -15,6 +15,7 @@ import {
   ciFilePath,
   findSecret,
   lintCiDefinition,
+  type RunCiRequest,
   type SaveCiDefinitionRequest,
   serializeCiDefinition,
   streamId,
@@ -30,6 +31,15 @@ import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import {
+  type CiRunAnswer,
+  ciRepo,
+  ciRunDto,
+  ciRunWorkstation,
+  latestCiRunsByPath,
+  NO_CI_WORKSTATION,
+  requestCiRun,
+} from './ci-runs.ts';
 import { NO_PROJECT_VAULT, projectVault, workstationForVault } from './recipes.ts';
 
 /**
@@ -541,6 +551,8 @@ function toRepoDto(
   path: string,
   row: Row | undefined,
   grants: Row[],
+  lastRun?: Row,
+  canEdit = false,
 ): CiRepoChecksDto {
   const definition = (row?.parsed ?? null) as CiDefinition | null;
   const approvedDefinition = (row?.approved_parsed ?? null) as CiDefinition | null;
@@ -573,6 +585,8 @@ function toRepoDto(
       ? { commandId: row.pending_command, since: iso(row.pending_since) ?? '' }
       : null,
     lastWriteError: row?.last_write_error ?? null,
+    lastRun: lastRun ? ciRunDto(lastRun, row?.approved_sha256 ?? null) : null,
+    canRun: canEdit && repoId !== null && status === 'approved',
   };
 }
 
@@ -583,21 +597,22 @@ export async function ciChecksDto(
   projectId: string,
 ): Promise<CiChecksDto> {
   const p = await loadVisibleProject(ctx.pool, user.id, projectId);
-  const [repos, defs, grants] = await Promise.all([
+  const [repos, defs, grants, runs] = await Promise.all([
     reposOf(ctx.pool, projectId),
     rows(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1', [projectId]),
     rows(ctx.pool, 'SELECT path, job, secret FROM ci_secret_grants WHERE project_id=$1', [projectId]),
+    latestCiRunsByPath(ctx.pool, projectId),
   ]);
+  const canEdit = p.status === 'active' && (await canEditCi(ctx, user, p));
   const byPath = new Map(defs.map((d) => [d.path as string, d]));
   const out: CiRepoChecksDto[] = repos.map((r) => {
     const path = ciFilePath(r.name);
-    return toRepoDto(r.id, r.name, path, byPath.get(path), grants);
+    return toRepoDto(r.id, r.name, path, byPath.get(path), grants, runs.get(path), canEdit);
   });
   const attached = new Set(out.map((r) => r.path));
   for (const d of defs)
     if (!attached.has(d.path) && (d.present || d.approved_sha256))
-      out.push(toRepoDto(null, d.repo_name, d.path, d, grants));
-  const canEdit = p.status === 'active' && (await canEditCi(ctx, user, p));
+      out.push(toRepoDto(null, d.repo_name, d.path, d, grants, runs.get(d.path)));
   const canApprove = (await orgRoleOf(ctx.pool, user.id, p.org_id)) === 'owner';
   let workstationProblem: string | null = null;
   if (canEdit) {
@@ -640,4 +655,62 @@ export async function approvedCiDefinitions(
     vaultCommit: d.approved_commit ?? null,
     definition: d.approved_parsed as CiDefinition,
   }));
+}
+
+/**
+ * 'Run CI now' (the project owner, an org Owner or Admin): the repository's approved CI checks on the head of its working
+ * branch (read on the workstation that runs CI), or on the given full sha.
+ */
+export async function runCiNow(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  repoId: string,
+  req: RunCiRequest,
+): Promise<CiRunAnswer> {
+  const p = await editorOrThrow(ctx, user, projectId);
+  await repoOrThrow(ctx.pool, projectId, repoId);
+  let commit = req.commit ?? null;
+  if (!commit) {
+    const repo = await ciRepo(ctx.pool, projectId, repoId);
+    const row = await one(ctx.pool, 'SELECT * FROM ci_definitions WHERE project_id=$1 AND path=$2', [
+      projectId,
+      ciFilePath(repo?.name ?? ''),
+    ]);
+    // not checked / not approved answer before anything is asked of a workstation
+    if (!row || row.status !== 'approved')
+      return requestCiRun(ctx, { projectId, repoId, commit: '0'.repeat(40), trigger: 'manual', by: user.id });
+    const ws = await ciRunWorkstation(ctx.pool, projectId, p.org_id);
+    if (!ws) throw conflict('ci_unavailable', NO_CI_WORKSTATION);
+    const branch = repo?.working_branch ?? (p.working_branch as string | null) ?? null;
+    const a = await ctx.services.commitProbe.probe(ws, {
+      remoteUrlNormalized: repo?.remote_url_normalized ?? '',
+      branch,
+    });
+    if (a.kind !== 'commit') {
+      const w = await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws]);
+      const name = w?.name ?? 'the computer';
+      const message =
+        a.kind === 'failed'
+          ? a.message
+          : a.kind === 'offline'
+            ? `${name} is offline`
+            : a.kind === 'outdated'
+              ? `Guildwise on ${name} needs an update`
+              : `${name} did not answer in time`;
+      throw conflict(
+        'ci_head_unknown',
+        `the head of ${branch ?? 'the working branch'} could not be read: ${message}`,
+      );
+    }
+    commit = a.sha;
+  }
+  return requestCiRun(ctx, {
+    projectId,
+    repoId,
+    commit,
+    trigger: 'manual',
+    ...(req.force ? { force: true } : {}),
+    by: user.id,
+  });
 }

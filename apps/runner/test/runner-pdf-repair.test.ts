@@ -1,106 +1,249 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { chromiumPdfRenderer, PdfError, type PdfRenderer } from '../src/storage/pdf.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// A pinned linux-x64 build whose digest is that of a tiny stored zip built here, so the real verified installer runs
+// (checksum, unzip, marker, rename) without a network. The shipped digests are checked in toolchain-playwright-pins.test.ts.
+const pinned = vi.hoisted(() => {
+  const { crc32 } = process.getBuiltinModule('node:zlib') as typeof import('node:zlib');
+  const { createHash } = process.getBuiltinModule('node:crypto') as typeof import('node:crypto');
+  const name = Buffer.from('chrome-headless-shell-linux64/chrome-headless-shell');
+  const data = Buffer.from('#!shell');
+  const crc = crc32(data);
+  const lh = Buffer.alloc(30);
+  lh.writeUInt32LE(0x04034b50, 0);
+  lh.writeUInt16LE(20, 4);
+  lh.writeUInt16LE(0x21, 12);
+  lh.writeUInt32LE(crc, 14);
+  lh.writeUInt32LE(data.length, 18);
+  lh.writeUInt32LE(data.length, 22);
+  lh.writeUInt16LE(name.length, 26);
+  const ch = Buffer.alloc(46);
+  ch.writeUInt32LE(0x02014b50, 0);
+  ch.writeUInt16LE(0x031e, 4);
+  ch.writeUInt16LE(20, 6);
+  ch.writeUInt16LE(0x21, 14);
+  ch.writeUInt32LE(crc, 16);
+  ch.writeUInt32LE(data.length, 20);
+  ch.writeUInt32LE(data.length, 24);
+  ch.writeUInt16LE(name.length, 28);
+  ch.writeUInt32LE((0o100755 << 16) >>> 0, 38);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(ch.length + name.length, 12);
+  end.writeUInt32LE(lh.length + name.length + data.length, 16);
+  const zip = Buffer.concat([lh, name, data, ch, name, end]);
+  return { zip, sha256: createHash('sha256').update(zip).digest('hex') };
+});
+
+vi.mock('../src/toolchain/pins.ts', async (orig) => {
+  const real = await orig<typeof import('../src/toolchain/pins.ts')>();
+  const files = {
+    'linux-x64': {
+      path: 'linux64/chrome-headless-shell-linux64.zip',
+      dir: 'chrome-headless-shell-linux64',
+      sha256: pinned.sha256,
+    },
+  };
+  const builds = Object.fromEntries(
+    Object.entries(real.PLAYWRIGHT_CHROMIUM.builds).map(([rev, b]) => [rev, { ...b, files }]),
+  );
+  return { ...real, PLAYWRIGHT_CHROMIUM: { ...real.PLAYWRIGHT_CHROMIUM, builds } };
+});
+
+import { TreePins } from '../src/box/tool-box.ts';
+import { ensurePolicyKey } from '../src/policy/integrity.ts';
+import type { PdfRenderer, PdfStatus } from '../src/storage/pdf.ts';
+import { resetEnsureLockForTests, withEnsureLock } from '../src/toolchain/ensure-lock.ts';
+import { type ExecResult, type Executor, realExecutor } from '../src/toolchain/exec.ts';
+import { toolchainsRoot } from '../src/toolchain/user-install.ts';
 import { type Harness, startHarness } from './harness.ts';
+import { cleanupTmp, makeRepo, tmp } from './helpers.ts';
 
-type InstallOpts = Parameters<PdfRenderer['install']>[0];
+cleanupTmp();
 
-const fake = (ready: boolean, install: (o: InstallOpts) => Promise<void>) => {
-  const calls = { status: 0, install: 0 };
+const NOT_READY: PdfStatus = { ready: false, reason: 'missing', detail: 'missing' };
+const fake = (st: PdfStatus) => {
+  const calls = { status: 0 };
   const pdf: PdfRenderer = {
     render: async () => Buffer.from('x'),
     status: async () => {
       calls.status++;
-      return { ready };
-    },
-    install: async (o) => {
-      calls.install++;
-      await install(o);
+      return st;
     },
     close: async () => undefined,
   };
   return { pdf, calls };
 };
+const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
-describe('PDF renderer repair at runner start', () => {
-  let h: Harness | undefined;
-  afterEach(async () => {
-    await h?.stop();
-    h = undefined;
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.stop();
+  h = undefined;
+  resetEnsureLockForTests();
+});
+
+describe('PDF renderer repair at runner start (seams)', () => {
+  it('makes no status or ensure call by default under tests', async () => {
+    const { pdf, calls } = fake(NOT_READY);
+    const ensure = vi.fn(async () => ({ status: 'installed' }));
+    h = await startHarness({}, { pdfRenderer: pdf, pdfBrowserEnsure: ensure });
+    expect(calls.status).toBe(0);
+    expect(ensure).not.toHaveBeenCalled();
   });
 
-  it('makes no status or install call by default under tests', async () => {
-    const { pdf, calls } = fake(false, async () => undefined);
-    h = await startHarness({}, { pdfRenderer: pdf });
-    expect(calls).toEqual({ status: 0, install: 0 });
+  it('ensures the verified browser once when it is missing and pdfRepair is on', async () => {
+    const { pdf } = fake(NOT_READY);
+    const ensure = vi.fn(async () => ({ status: 'installed' }));
+    h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure });
+    await settle();
+    expect(ensure).toHaveBeenCalledTimes(1);
   });
 
-  it('installs once when the browser is missing and pdfRepair is on', async () => {
-    const { pdf, calls } = fake(false, async () => undefined);
-    h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(calls.install).toBe(1);
+  it('does nothing when the browser is ready', async () => {
+    const { pdf, calls } = fake({ ready: true, executablePath: '/x', browsersPath: '/y' });
+    const ensure = vi.fn(async () => ({ status: 'installed' }));
+    h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure });
+    await settle();
+    expect(calls.status).toBe(1);
+    expect(ensure).not.toHaveBeenCalled();
   });
 
-  it('does not install when the browser is ready', async () => {
-    const { pdf, calls } = fake(true, async () => undefined);
-    h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(calls).toEqual({ status: 1, install: 0 });
+  it('does nothing on an unpinned platform or while the tool folder is untrusted: no download', async () => {
+    for (const reason of ['unpinned', 'untrusted'] as const) {
+      const { pdf } = fake({ ready: false, reason, detail: 'no verified Chromium for this platform (x-y)' });
+      const ensure = vi.fn(async () => ({ status: 'installed' }));
+      h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure });
+      await settle();
+      expect(ensure).not.toHaveBeenCalled();
+      await h.stop();
+      h = undefined;
+    }
   });
 
-  it('stop aborts a running install and waits until it has settled', async () => {
-    let signal: AbortSignal | undefined;
-    let settled = false;
-    const { pdf, calls } = fake(false, (o) => {
-      signal = o.signal;
-      return new Promise<void>((_, reject) =>
-        o.signal?.addEventListener('abort', () =>
-          setTimeout(() => {
-            settled = true;
-            reject(new PdfError('pdf_failed'));
-          }, 30),
-        ),
-      );
-    });
-    h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true });
-    for (let i = 0; i < 100 && calls.install === 0; i++) await new Promise((r) => setTimeout(r, 10));
-    expect(signal).toBeDefined();
-    expect(signal?.aborted).toBe(false);
+  it('stop returns within the grace while an install is still running, and starts none afterwards', async () => {
+    const { pdf } = fake(NOT_READY);
+    let release!: () => void;
+    const ensure = vi.fn(
+      () => new Promise<{ status: string }>((r) => (release = () => r({ status: 'installed' }))),
+    );
+    h = await startHarness(
+      {},
+      { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure, exitGraceMs: 100 },
+    );
+    for (let i = 0; i < 100 && ensure.mock.calls.length === 0; i++) await settle(10);
+    const t0 = Date.now();
     await h.runner.stop();
-    expect(signal?.aborted).toBe(true);
-    expect(settled).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    release();
     await h.server.close();
     h = undefined;
   });
-
-  it('whenSettled resolves at once for an unknown shift', async () => {
-    h = await startHarness();
-    await expect(h.runner.supervisor.whenSettled('nope')).resolves.toBeUndefined();
-    await expect(h.runner.supervisor.settledAll()).resolves.toBeUndefined();
-  });
 });
 
-describe('chromiumPdfRenderer install cancellation', () => {
-  it('kills the installer when the signal aborts', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'gw-pdf-cli-'));
-    mkdirSync(join(dir, 'b'));
-    const cli = join(dir, 'cli.js');
-    const pidFile = join(dir, 'pid');
-    writeFileSync(
-      cli,
-      `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
-    );
-    const pdf = chromiumPdfRenderer({ browsersPath: join(dir, 'b'), cli });
-    const ac = new AbortController();
-    const run = pdf.install({ log: () => undefined, signal: ac.signal });
-    const { existsSync, readFileSync } = await import('node:fs');
-    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 25));
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    ac.abort();
-    await expect(run).rejects.toBeInstanceOf(PdfError);
-    expect(() => process.kill(pid, 0)).toThrow();
-  });
-});
+type Hook = (cmd: string, args: string[]) => ExecResult | undefined;
+/** git, test, tar and unzip run for real; the box is unwrapped; the rest is "not found". */
+function machine(): Executor & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    async run(cmd, args, o): Promise<ExecResult> {
+      if (cmd === 'git') return realExecutor.run(cmd, args, o);
+      let c = cmd;
+      let a = args;
+      if (cmd === 'bwrap') {
+        const i = args.indexOf('--');
+        c = args[i + 1] ?? '';
+        a = args.slice(i + 2);
+      }
+      calls.push([c, ...a].join(' '));
+      if (['/usr/bin/test', '/usr/bin/tar', '/usr/bin/unzip'].includes(c)) return realExecutor.run(c, a, o);
+      return { exitCode: 127, stdout: '', stderr: 'not found' };
+    },
+  };
+}
+
+describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
+  'PDF renderer repair through the ensure lock and the tool folder pin',
+  () => {
+    // the tool folder pin is written by the runner process, never from an agent session: these tests act as the runner
+    beforeEach(() => {
+      vi.stubEnv('AOM_SHIFT_TOKEN', '');
+      vi.stubEnv('AOM_SHIFT_ID', '');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    async function world() {
+      const policyDir = tmp('aom-pdfrep-policy-');
+      ensurePolicyKey(policyDir);
+      const home = tmp('aom-pdfrep-home-');
+      const tc = toolchainsRoot(home);
+      mkdirSync(join(tc, 'bin'), { recursive: true });
+      writeFileSync(join(tc, 'bin', 'tool'), '#!/bin/sh\n', { mode: 0o755 });
+      const downloads: string[] = [];
+      const m = machine();
+      h = await startHarness(
+        {},
+        {
+          executor: m,
+          platform: 'linux',
+          policyDir,
+          toolchainsRoot: tc,
+          userInstallDeps: {
+            home: () => home,
+            accountHome: () => home,
+            download: async (url: string, dest: string) => {
+              downloads.push(url);
+              writeFileSync(dest, pinned.zip);
+            },
+          },
+        },
+        makeRepo(),
+      );
+      const until = Date.now() + 10_000;
+      while (!new TreePins(policyDir).read().roots[tc] && Date.now() < until) await settle(20);
+      const runner = h.runner as unknown as {
+        repairPdfRenderer(): void;
+        pdfRepairRun?: { done: Promise<void> };
+      };
+      const repair = async () => {
+        runner.repairPdfRenderer();
+        return runner.pdfRepairRun?.done as Promise<void>;
+      };
+      const marker = join(tc, 'playwright-browsers', 'chromium_headless_shell-1254', 'INSTALLATION_COMPLETE');
+      return { policyDir, tc, downloads, m, repair, marker };
+    }
+
+    it('waits for the ensure lock, then downloads once into the shared cache and pins the folder', async () => {
+      const w = await world();
+      let release!: () => void;
+      const busy = withEnsureLock(() => new Promise<void>((r) => (release = r)));
+      const done = w.repair();
+      await settle(300);
+      expect(w.downloads).toEqual([]);
+      expect(w.m.calls.filter((c) => c.includes('INSTALLATION_COMPLETE'))).toEqual([]);
+      release();
+      await busy;
+      await done;
+      expect(w.downloads).toHaveLength(1);
+      expect(w.downloads[0]).toContain('cdn.playwright.dev');
+      expect(existsSync(w.marker)).toBe(true);
+      expect(new TreePins(w.policyDir).read().roots[w.tc]).toBeDefined();
+    });
+
+    it('two repairs at once download once', async () => {
+      const w = await world();
+      const a = w.repair();
+      const b = w.repair();
+      await Promise.all([a, b]);
+      expect(w.downloads).toHaveLength(1);
+      expect(existsSync(w.marker)).toBe(true);
+      // and a later repair finds the verified copy and does nothing
+      await w.repair();
+      expect(w.downloads).toHaveLength(1);
+    });
+  },
+);
