@@ -1,9 +1,12 @@
 import {
   type ApprovalPasskeyPayload,
+  CEILING_SECTION,
+  ceilingPageUrl,
   type HeldItem,
   type LocalStep,
   type LocalStepKind,
   localCommandOk,
+  PAGE_ONLY_STEP_KINDS,
   type PasskeyOfferPayload,
 } from '@aom/shared';
 import type { Logger } from '../log.ts';
@@ -124,12 +127,26 @@ export interface LocalStepRecord {
   key: string;
   kind: LocalStepKind;
   summary: string;
-  command: string;
+  /** What to paste on this machine; none for a page-only step (`devops.ceiling`, done on the approvals page). */
+  command?: string;
+  /** For a page-only step: where on this machine it is done (logged again when it changes). */
+  hint?: string;
   args: string[];
   /** What the step is about, for `satisfied` (not part of the command). */
   match?: string[];
   shiftId?: string;
   at: number;
+}
+
+/**
+ * Where the limit of DevOps on this computer is raised: the ceiling section of the local approvals page, with its address
+ * when the page runs. Only that page changes it (no command does).
+ */
+export function ceilingStepHint(port: number | null | undefined): string {
+  const url = ceilingPageUrl(port);
+  return url
+    ? `Raise the limit in ${CEILING_SECTION}: ${url}`
+    : `Raise the limit in ${CEILING_SECTION} (open the approvals page on this computer).`;
 }
 
 /** A step is satisfied (and dropped) once the policy holds what its command would grant. */
@@ -422,35 +439,45 @@ export class Approvals {
   /**
    * A local step the person must take on this machine (a DevOps grant, install scripts, setup, a passkey, ...). Kept in
    * memory, replaced by key, sent with `approvals.held`, and logged once with its command. Returns the command or null.
+   * A page-only step (`devops.ceiling`) has no command (no verb): it is logged with the section of the approvals page
+   * and its address, and returns null.
    */
   needStep(step: {
     key: string;
     kind: LocalStepKind;
     summary: string;
-    verb: string;
+    verb?: string;
     args?: string[];
     match?: string[];
     shiftId?: string;
   }): string | null {
-    if (!this.deps.cli) return null;
-    const command = localCommand(this.deps.cli, step.verb, step.args ?? []);
-    if (!command) return null;
+    const page = PAGE_ONLY_STEP_KINDS.has(step.kind);
+    let command: string | undefined;
+    if (!page) {
+      if (!this.deps.cli || !step.verb) return null;
+      command = localCommand(this.deps.cli, step.verb, step.args ?? []) ?? undefined;
+      if (!command) return null;
+    }
+    const hint = page ? ceilingStepHint(this.deps.windowPort?.()) : undefined;
     const prev = this.steps.get(step.key);
     this.steps.set(step.key, {
       key: step.key,
       kind: step.kind,
       summary: step.summary.slice(0, 300),
-      command,
+      ...(command ? { command } : {}),
+      ...(hint ? { hint } : {}),
       args: [...(step.args ?? [])],
       ...(step.match ? { match: [...step.match] } : {}),
       ...(step.shiftId ? { shiftId: step.shiftId } : {}),
       at: this.now(),
     });
     while (this.steps.size > MAX_STEPS) this.steps.delete(this.steps.keys().next().value as string);
-    if (!prev || prev.command !== command)
-      this.deps.log.info(`waiting on this computer: ${step.summary}. Run on this computer: ${command}`);
+    if (!prev || prev.command !== command || prev.hint !== hint)
+      this.deps.log.info(
+        `waiting on this computer: ${step.summary}. ${command ? `Run on this computer: ${command}` : hint}`,
+      );
     this.publish();
-    return command;
+    return command ?? null;
   }
 
   /** Drops a step once it is satisfied (the grant was given, setup ran, ...). */
@@ -863,20 +890,24 @@ export class Approvals {
           : {}),
       });
     }
+    // a page-only step (the ceiling) is sent without a command; any other step only with a valid one
     const steps: LocalStep[] = this.listSteps()
-      .filter((st) => localCommandOk(st.command))
+      .filter((st) => PAGE_ONLY_STEP_KINDS.has(st.kind) || localCommandOk(st.command ?? ''))
       .map((st) => ({
         key: st.key,
         kind: st.kind,
         summary: st.summary,
-        command: st.command,
+        ...(st.command && !PAGE_ONLY_STEP_KINDS.has(st.kind) ? { command: st.command } : {}),
         ...(st.shiftId ? { shiftId: st.shiftId } : {}),
       }));
     const text = JSON.stringify([items, steps]);
     if (!force && text === this.lastSent) return;
     this.lastSent = text;
     try {
-      this.deps.send('approvals.held', { items: items.slice(0, 200), ...(this.deps.cli ? { steps } : {}) });
+      this.deps.send('approvals.held', {
+        items: items.slice(0, 200),
+        ...(this.deps.cli || steps.length ? { steps } : {}),
+      });
     } catch (err) {
       this.deps.log.warn(`could not report held items: ${String(err)}`);
     }

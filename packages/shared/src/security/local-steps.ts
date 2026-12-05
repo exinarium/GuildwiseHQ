@@ -178,12 +178,25 @@ export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> =
   'toolchain.trust':
     "A tool folder changed outside Guildwise's own installs, so the helpers stopped using it. Run this on the workstation to see what changed and allow it again.",
   'devops.ceiling':
-    'DevOps asked for more than the limit you set on this computer (Docker, a folder, or internet for test containers). It runs without it. This needs a change on your computer: open Approvals on this computer, section “The most DevOps may get”, or run this there.',
+    'DevOps asked for more than the limit you set on this computer (Docker, a folder, or internet for test containers). It runs without it. This needs a change on your computer: open Approvals on this computer, section “The most DevOps may get”, and raise the limit there. Only that page changes it.',
   'devops.box':
     'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why (often: bubblewrap is too old; Ubuntu 24.04 and newer have a recent enough one). Fix that on the computer, then run this there.',
   'devops.install':
     'This lets the DevOps helpers install the tools your projects need, in the runner’s own folder. It turns on “Install packages and tools” for this workstation.',
 };
+
+/** The section of the local approvals page that sets the most DevOps may get (the only place that changes it). */
+export const CEILING_SECTION = 'Approvals on this computer > The most DevOps may get';
+
+/** That section's address on the workstation (`/#ceiling`); null for a port that is not a TCP port. */
+export function ceilingPageUrl(port: number | null | undefined): string | null {
+  return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536
+    ? `http://127.0.0.1:${port}/#ceiling`
+    : null;
+}
+
+/** Local step kinds with no copy-paste command: they are done on a page, not in a terminal. */
+export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>(['devops.ceiling']);
 
 /** The sentence for a held item or a step kind (unknown kinds get the held sentence). */
 export function localStepText(kind: string): string {

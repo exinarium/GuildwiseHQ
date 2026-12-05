@@ -79,6 +79,9 @@ export type DevOpsRequestStatus = z.infer<typeof DevOpsRequestStatus>;
 
 /** A request in one of these is finished (a Retry reopens a failed or cancelled one). */
 export const DEVOPS_REQUEST_TERMINAL = ['done', 'failed', 'cancelled'] as const;
+/** Is this request status finished (done, failed or cancelled)? */
+export const isDevopsRequestTerminal = (s: unknown): boolean =>
+  typeof s === 'string' && (DEVOPS_REQUEST_TERMINAL as readonly string[]).includes(s);
 /** A request in one of these can still be cancelled. */
 export const DEVOPS_REQUEST_OPEN = ['queued', 'running', 'needs_approval'] as const;
 
