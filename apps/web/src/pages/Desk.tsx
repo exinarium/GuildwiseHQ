@@ -595,7 +595,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.body && item.kind !== 'rating' && !localStepBlock(item) && (
         <p className="mt-1.5 text-base whitespace-pre-wrap text-muted">
           {/* a CI block shows its repositories below: only the first paragraph of the text here */}
-          {item.subkind === CI_BLOCKED_SUBKIND && Array.isArray((item.data as Record<string, unknown> | undefined)?.repos)
+          {item.subkind === CI_BLOCKED_SUBKIND &&
+          Array.isArray((item.data as Record<string, unknown> | undefined)?.repos)
             ? item.body.split('\n\n')[0]
             : item.body}
         </p>
