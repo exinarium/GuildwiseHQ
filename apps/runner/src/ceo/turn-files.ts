@@ -40,6 +40,7 @@ const PRIVATE_ENTRIES = [
   'worktrees',
   'conflicts.json',
   'card-branches.json',
+  'branch-moves.json',
   // quiet-approvals R2 / C2: the approved DevOps jobs and the commands their sessions asked for
   'approved-requests.json',
   'merge',
