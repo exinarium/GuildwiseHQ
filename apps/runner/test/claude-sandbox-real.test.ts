@@ -10,6 +10,7 @@ import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
+import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
 import { cleanupTmp } from './helpers.ts';
 import { policyCtx } from './policy-fixtures.ts';
@@ -38,10 +39,15 @@ const role = (key: string) => {
   return r;
 };
 
-const HOME_BASE = join(userInfo().homedir, '.aom-real-sandbox-test');
+let homeBaseDir = '';
+/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+const homeBase = (): string => {
+  homeBaseDir ||= homeTemp('rs-');
+  return homeBaseDir;
+};
 
 afterAll(() => {
-  rmSync(HOME_BASE, { recursive: true, force: true });
+  removeHomeTemp(homeBaseDir);
   for (const s of fakeServers) s.close();
 });
 
@@ -60,8 +66,8 @@ async function runBashAs(
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
-  mkdirSync(HOME_BASE, { recursive: true });
-  const root = realpathSync(mkdtempSync(join(HOME_BASE, 'r-')));
+  mkdirSync(homeBase(), { recursive: true });
+  const root = realpathSync(mkdtempSync(join(homeBase(), 'r-')));
   const paths = runnerPaths(root);
   const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
   const sb = await ensureSandbox(paths, A, 'Ada');
@@ -141,7 +147,7 @@ async function runBashAs(
   const api = await fakeApi(command);
   const env: Record<string, string> = {
     PATH:
-      (process.env.AOM_REAL_PATHPREFIX ? process.env.AOM_REAL_PATHPREFIX + ':' : '') +
+      (process.env.AOM_REAL_PATHPREFIX ? `${process.env.AOM_REAL_PATHPREFIX}:` : '') +
       (process.env.PATH ?? ''),
     ...(process.env.BWRAP_LOG ? { BWRAP_LOG: process.env.BWRAP_LOG } : {}),
     ...sandboxEnv(sb),

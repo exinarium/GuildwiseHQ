@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execa } from 'execa';
-import { afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { launchInHarnessSandbox } from '../src/adapters/harness-session.ts';
 import {
   proxyEnv,
@@ -11,41 +10,53 @@ import {
   realShellPath,
   shellShimScript,
 } from '../src/sandbox/harness-sandbox.ts';
+import { homeTemp } from './bin-home.ts';
 
 /**
  * Owner decision Q68: Codex may take roles without a shell once the shell in its box runs only `aom ...` and a test proves it. The
  * shim that is the box's `bash` does the enforcing (whatever Codex's own rules say), so these tests run real commands through it.
  */
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-aomonly-')));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+let rootDir = '';
+/** The fixture root, made on first use (inside a hook or test), never at collection. */
+const R = (): string => {
+  rootDir ||= realpathSync(homeTemp('ao-'));
+  return rootDir;
+};
 
 describe('the aom-only shim, run with the host bash', () => {
-  const bin = join(root, 'unit', 'bin');
-  mkdirSync(bin, { recursive: true });
-  const marker = join(root, 'unit', 'MARKER');
-  // the stub `aom` prints its arguments, one per line; the fake bwrap just runs what follows `--`
-  writeFileSync(join(bin, 'aom'), '#!/bin/sh\nprintf "AOM-ARG[%s]\\n" "$@"\n', { mode: 0o755 });
-  const fakeBwrap = join(root, 'unit', 'fake-bwrap');
-  writeFileSync(fakeBwrap, '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', {
-    mode: 0o755,
+  let bin = '';
+  let marker = '';
+  let fakeBwrap = '';
+  let trusted = '';
+  let shim = '';
+  beforeAll(() => {
+    bin = join(R(), 'unit', 'bin');
+    mkdirSync(bin, { recursive: true });
+    marker = join(R(), 'unit', 'MARKER');
+    // the stub `aom` prints its arguments, one per line; the fake bwrap just runs what follows `--`
+    writeFileSync(join(bin, 'aom'), '#!/bin/sh\nprintf "AOM-ARG[%s]\\n" "$@"\n', { mode: 0o755 });
+    fakeBwrap = join(R(), 'unit', 'fake-bwrap');
+    writeFileSync(fakeBwrap, '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n', {
+      mode: 0o755,
+    });
+    trusted = join(R(), 'unit', 'trusted');
+    mkdirSync(trusted, { recursive: true });
+    writeFileSync(join(trusted, 'helper.sh'), '#!/bin/sh\necho TRUSTED-HELPER-RAN\n', { mode: 0o755 });
+    writeFileSync(join(R(), 'unit', 'evil.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+    shim = join(R(), 'unit', 'bash');
+    writeFileSync(
+      shim,
+      shellShimScript(realShellPath(), [], [], fakeBwrap, realShellPath(), { trustedScripts: [trusted] }),
+      { mode: 0o755 },
+    );
+    chmodSync(shim, 0o755);
   });
-  const trusted = join(root, 'unit', 'trusted');
-  mkdirSync(trusted, { recursive: true });
-  writeFileSync(join(trusted, 'helper.sh'), '#!/bin/sh\necho TRUSTED-HELPER-RAN\n', { mode: 0o755 });
-  writeFileSync(join(root, 'unit', 'evil.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
-  const shim = join(root, 'unit', 'bash');
-  writeFileSync(
-    shim,
-    shellShimScript(realShellPath(), [], [], fakeBwrap, realShellPath(), { trustedScripts: [trusted] }),
-    { mode: 0o755 },
-  );
-  chmodSync(shim, 0o755);
   const run = (...args: string[]) => {
     rmSync(marker, { force: true });
     const r = spawnSync(shim, args, {
       encoding: 'utf8',
-      cwd: join(root, 'unit'),
-      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
+      cwd: join(R(), 'unit'),
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: R() },
     });
     return { code: r.status, out: `${r.stdout}${r.stderr}`, ran: existsSync(marker) };
   };
@@ -66,10 +77,10 @@ describe('the aom-only shim, run with the host bash', () => {
     'aom || touch MARKER',
     'aom | touch MARKER',
     'aom & touch MARKER',
-    `aom $(touch ${join(root, 'unit', 'MARKER')})`,
-    `aom \`touch ${join(root, 'unit', 'MARKER')}\``,
-    `aom "$(touch ${join(root, 'unit', 'MARKER')})"`,
-    `aom "\`touch ${join(root, 'unit', 'MARKER')}\`"`,
+    `aom $(touch @MARKER@)`,
+    `aom \`touch @MARKER@\``,
+    `aom "$(touch @MARKER@)"`,
+    `aom "\`touch @MARKER@\`"`,
     'aom "${HOME}"',
     'aom "a\\"b"',
     'aom "a!b"',
@@ -83,8 +94,8 @@ describe('the aom-only shim, run with the host bash', () => {
     'aom ~',
     'aom a#b',
     'aom a\\ b',
-    `aom\ntouch ${join(root, 'unit', 'MARKER')}`,
-    `aom x\ntouch ${join(root, 'unit', 'MARKER')}`,
+    `aom\ntouch @MARKER@`,
+    `aom x\ntouch @MARKER@`,
     "aom 'unterminated",
     'aom "unterminated',
     "aom note 'line one\nline two'",
@@ -95,13 +106,13 @@ describe('the aom-only shim, run with the host bash', () => {
     'env aom',
     'cd . && aom',
     'FOO=1 aom',
-    `touch ${join(root, 'unit', 'MARKER')}`,
+    `touch @MARKER@`,
     'ls',
     'bash',
     'sh -c ls',
     '',
   ])('refuses %j', (cmd) => {
-    const r = run('-c', cmd);
+    const r = run('-c', cmd.replaceAll('@MARKER@', marker));
     expect(r.code, r.out).toBe(126);
     expect(r.out).toContain('only the aom command');
     expect(r.ran).toBe(false);
@@ -116,7 +127,7 @@ describe('the aom-only shim, run with the host bash', () => {
       ['-c', 'aom', 'extra'],
       ['-s'],
       ['--rcfile', '/etc/passwd', '-c', 'aom'],
-      [join(root, 'unit', 'evil.sh')],
+      [join(R(), 'unit', 'evil.sh')],
       [join(trusted, '..', 'evil.sh')],
       ['--', 'evil.sh'],
     ]) {
@@ -165,7 +176,7 @@ describe.skipIf(!bwrapOk)(
   'in the real harness box (bubblewrap): a Codex session of a role without a shell',
   () => {
     async function box(aomOnly: boolean) {
-      const dir = join(root, aomOnly ? 'box-aom' : 'box-full');
+      const dir = join(R(), aomOnly ? 'box-aom' : 'box-full');
       const cwd = join(dir, 'wt');
       const agent = join(dir, 'agent');
       const dirs = { home: join(agent, 'home'), scratch: join(agent, 'scratch'), tmp: join(agent, 'tmp') };

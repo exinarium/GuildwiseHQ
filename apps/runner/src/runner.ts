@@ -4758,6 +4758,7 @@ export class Runner {
       repoPath: repo.localPath,
       workRoot: join(this.paths.root, RELEASE_PREP_DIR),
       git: (cwd, args) => git(cwd, args, { timeoutMs: 300_000 }),
+      findRepo: (n) => this.findRepo(n),
       ...(this.opts.prepareExec ? { exec: this.opts.prepareExec } : {}),
     });
     this.artefacts.record({

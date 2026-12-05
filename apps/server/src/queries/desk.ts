@@ -11,6 +11,7 @@ import {
   localCommandOk,
   type OrgRole,
   type ProjectRole,
+  RELEASE_SIGNATURE_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
 } from '@aom/shared';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
@@ -193,9 +194,21 @@ export function toDeskDto(
       r.data.askId ||
       r.subkind === 'playbook_input_needed' ||
       isDesignGateData(r.data) ||
+      r.subkind === RELEASE_SIGNATURE_SUBKIND ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
+            // A release waiting for its signature: what the Desk needs to open the release sheet
+            ...(r.subkind === RELEASE_SIGNATURE_SUBKIND
+              ? {
+                  ...Object.fromEntries(
+                    ['releaseId', 'targetId', 'version', 'targetName', 'env', 'commit']
+                      .filter((k) => typeof r.data[k] === 'string')
+                      .map((k) => [k, r.data[k]]),
+                  ),
+                  projectKey: r.project_key,
+                }
+              : {}),
             // Journey items: the wait (or gate) the desk buttons act on, and the instance "Open the journey" links to.
             ...(JOURNEY_DESK_SUBKINDS.has(r.subkind)
               ? Object.fromEntries(

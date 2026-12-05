@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ReleasePreparePayload } from '@aom/shared';
+import { fillDeploySubmodules } from '../delivery/submodules.ts';
+import type { FindRepo } from '../git/submodule-fill.ts';
 import { stripDeployEnv } from '../policy/deploy-pin.ts';
 
 /**
@@ -69,7 +71,9 @@ export async function prepareRelease(o: {
   workRoot: string;
   git: (cwd: string, args: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
   exec?: PrepareExec;
-}): Promise<{ artefactPath: string; manifest: string; sha256: string }> {
+  /** Finds this workstation's clone of a submodule's repository, so it is filled from there (without: from its own url). */
+  findRepo?: FindRepo;
+}): Promise<{ artefactPath: string; manifest: string; sha256: string; sourceCommit: string | null }> {
   const p = o.payload;
   const dir = join(o.workRoot, `${p.releaseId}-${p.targetId}`);
   const artefactPath = artefactInWorktree(dir, p.artefact);
@@ -80,19 +84,29 @@ export async function prepareRelease(o: {
     rmSync(dir, { recursive: true, force: true });
     await o.git(o.repoPath, ['worktree', 'prune']);
   }
-  if ((await o.git(o.repoPath, ['cat-file', '-e', `${p.commit}^{commit}`])).exitCode !== 0)
+  // a tagged release is packaged AT its tag: the tag must still point at the released commit
+  let ref = p.commit;
+  if (p.tag) {
+    ref = p.tagCommit ?? p.commit;
+    await verifyTag(o.git, o.repoPath, p.tag, ref);
+  }
+  if ((await o.git(o.repoPath, ['cat-file', '-e', `${ref}^{commit}`])).exitCode !== 0)
     await o.git(o.repoPath, ['fetch', 'origin']);
-  const add = await o.git(o.repoPath, ['worktree', 'add', '--detach', dir, p.commit]);
+  const add = await o.git(o.repoPath, ['worktree', 'add', '--detach', dir, ref]);
   if (add.exitCode !== 0)
-    throw new Error(`could not check out ${p.commit.slice(0, 12)}: ${add.stderr.trim().slice(0, 300)}`);
-  const script = join(dir, 'scripts', 'package-runner.sh');
-  if (!existsSync(script))
-    throw new Error('the release has no scripts/package-runner.sh: nothing to package');
+    throw new Error(`could not check out ${ref.slice(0, 12)}: ${add.stderr.trim().slice(0, 300)}`);
+  // a repository that holds the core as a submodule (the cloud) has it empty after a checkout: fill it at its pinned commit
+  if (existsSync(join(dir, '.gitmodules'))) {
+    const err = await fillDeploySubmodules(dir, o.repoPath, o.findRepo ?? (async () => undefined));
+    if (err) throw new Error(`could not fill the submodules of ${p.tag ?? ref.slice(0, 12)}: ${err}`);
+  }
+  const pkgDir = await findRunnerSource(o.git, dir);
+  const script = join(pkgDir, 'scripts', 'package-runner.sh');
   const pub = `${dir}.pub`;
   writeFileSync(pub, `untrusted comment: minisign public key ${p.keyId}\n${p.publicKey}\n`, { mode: 0o644 });
   const out = dirname(artefactPath);
   const r = await (o.exec ?? realExec)('bash', [script, '--pubkey', pub, '--out', out], {
-    cwd: dir,
+    cwd: pkgDir,
     env: stripDeployEnv(process.env, process.env.PATH),
     timeoutMs: 45 * 60_000,
   });
@@ -101,11 +115,77 @@ export async function prepareRelease(o: {
   if (!existsSync(artefactPath)) throw new Error(`the package step wrote no ${p.artefact}`);
   const manifest = readFileSync(artefactPath, 'utf8');
   let version: unknown;
+  let source: unknown;
   try {
-    version = (JSON.parse(manifest) as { version?: unknown }).version;
+    const m = JSON.parse(manifest) as { version?: unknown; source?: { commit?: unknown } };
+    version = m.version;
+    source = m.source?.commit;
   } catch {
     throw new Error(`${p.artefact} is not a release manifest`);
   }
   if (version !== p.version) throw new Error(`the package step built ${String(version)}, not ${p.version}`);
-  return { artefactPath, manifest, sha256: createHash('sha256').update(manifest).digest('hex') };
+  // where the build came from: a manifest that names another source commit than the one checked out is refused
+  const head = await o.git(pkgDir, ['rev-parse', 'HEAD']);
+  const built = head.exitCode === 0 ? head.stdout.trim() : null;
+  if (typeof source === 'string' && built && source !== built)
+    throw new Error(`the package step reports source ${source}, but the runner source is at ${built}`);
+  return {
+    artefactPath,
+    manifest,
+    sha256: createHash('sha256').update(manifest).digest('hex'),
+    sourceCommit: built,
+  };
+}
+
+/** The tag resolves to the released commit, fetched from origin when this clone lacks it; a moved tag is refused. */
+async function verifyTag(git: PrepareGit, repoPath: string, tag: string, expected: string): Promise<void> {
+  const resolveTag = () => git(repoPath, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
+  let r = await resolveTag();
+  if (r.exitCode !== 0) {
+    // an explicit refspec without `+`: a local tag at another commit makes the fetch fail instead of being overwritten
+    const f = await git(repoPath, ['fetch', 'origin', `refs/tags/${tag}:refs/tags/${tag}`]);
+    r = await resolveTag();
+    if (r.exitCode !== 0)
+      throw new Error(
+        `the tag ${tag} is not in this clone and could not be fetched${f.exitCode !== 0 ? `: ${f.stderr.trim().slice(0, 200)}` : ''}`,
+      );
+  }
+  const at = r.stdout.trim();
+  if (at !== expected)
+    throw new Error(
+      `the tag ${tag} points at ${at}, not the released commit ${expected}: it was moved; nothing was packaged`,
+    );
+}
+
+type PrepareGit = (
+  cwd: string,
+  args: string[],
+) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+
+/**
+ * The folder that holds the runner source: the checkout itself (the core repository), else the one submodule with
+ * scripts/package-runner.sh and apps/runner/src/version.ts (the cloud holds the core at core/).
+ */
+async function findRunnerSource(git: PrepareGit, dir: string): Promise<string> {
+  if (existsSync(join(dir, 'scripts', 'package-runner.sh'))) return dir;
+  const paths = await git(dir, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']);
+  const found: string[] = [];
+  if (paths.exitCode === 0)
+    for (const line of paths.stdout.split('\n')) {
+      const rel = line.trim().split(/\s+/).slice(1).join(' ');
+      if (!rel) continue;
+      const abs = insideRoot(dir, join(dir, rel));
+      if (
+        abs &&
+        existsSync(join(abs, 'scripts', 'package-runner.sh')) &&
+        existsSync(join(abs, 'apps', 'runner', 'src', 'version.ts'))
+      )
+        found.push(abs);
+    }
+  if (found.length === 0) throw new Error('the release has no scripts/package-runner.sh: nothing to package');
+  if (found.length > 1)
+    throw new Error(
+      `several submodules hold a runner (${found.map((f) => relative(dir, f)).join(', ')}): cannot tell which to package`,
+    );
+  return found[0] as string;
 }

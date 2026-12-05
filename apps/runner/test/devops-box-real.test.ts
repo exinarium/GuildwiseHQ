@@ -1,13 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +9,7 @@ import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings, forRunnerBox } from '../src/adapters/claude-policy.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
+import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { cleanupTmp } from './helpers.ts';
 import { policyCtx } from './policy-fixtures.ts';
 
@@ -37,10 +30,15 @@ const bwrapOk =
   spawnSync('bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', 'true'], { encoding: 'utf8' }).status === 0;
 const enabled = CLAUDE !== undefined && bwrapOk;
 
-const HOME_BASE = join(userInfo().homedir, '.aom-real-box-test');
+let homeBaseDir = '';
+/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+const homeBase = (): string => {
+  homeBaseDir ||= homeTemp('rb-');
+  return homeBaseDir;
+};
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(HOME_BASE, { recursive: true, force: true });
+  removeHomeTemp(homeBaseDir);
   for (const s of servers) s.close();
 });
 
@@ -146,8 +144,8 @@ async function runBox(
    */
   runnerBuilt?: 'fixed' | 'old',
 ): Promise<{ results: string[]; world: World; stderr: string }> {
-  mkdirSync(HOME_BASE, { recursive: true });
-  const root = realpathSync(mkdtempSync(join(HOME_BASE, 'r-')));
+  mkdirSync(homeBase(), { recursive: true });
+  const root = realpathSync(mkdtempSync(join(homeBase(), 'r-')));
   const paths = runnerPaths(root);
   const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
   const sb = await ensureSandbox(paths, A, 'Forge');

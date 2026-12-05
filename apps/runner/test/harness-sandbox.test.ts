@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer, connect as netConnect } from 'node:net';
 import { userInfo } from 'node:os';
@@ -16,6 +16,7 @@ import {
   shellShimScript,
   wrapInHarnessSandbox,
 } from '../src/sandbox/harness-sandbox.ts';
+import { homeTemp } from './bin-home.ts';
 
 /**
  * Runs the harness sandbox with the REAL bubblewrap and socat on this machine (skipped without them): the filesystem, the
@@ -47,10 +48,14 @@ const probe = ok
     ]).status === 0
   : false;
 
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-harness-sbx-')));
+let rootDir = '';
+/** The fixture root, made on first use (inside a hook or test), never at collection. */
+const R = (): string => {
+  rootDir ||= realpathSync(homeTemp('hs-'));
+  return rootDir;
+};
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
   for (const s of servers) s.close();
 });
 
@@ -84,7 +89,7 @@ async function world(
   over: Partial<HarnessSandboxInput> = {},
   proxyOpts: { allowed?: string[]; routes?: boolean } = {},
 ): Promise<World> {
-  const dir = join(root, name);
+  const dir = join(R(), name);
   const agent = join(dir, 'agent');
   const dirs = {
     home: join(agent, 'home'),
@@ -236,7 +241,7 @@ describe.skipIf(!ok || !probe)('the harness sandbox (real bubblewrap)', () => {
   });
 
   it('masks secret files of a reference repository and opens the rest', async () => {
-    const ref = join(root, 'ref');
+    const ref = join(R(), 'ref');
     mkdirSync(join(ref, 'src'), { recursive: true });
     writeFileSync(join(ref, 'src', 'a.ts'), 'code');
     writeFileSync(join(ref, '.env'), 'DB_PASSWORD=hunter2');
@@ -253,7 +258,7 @@ describe.skipIf(!ok || !probe)('the harness sandbox (real bubblewrap)', () => {
   });
 
   it('hides the CLI’s login from the commands it starts, through the shell shim', async () => {
-    const dir0 = join(root, 'shim');
+    const dir0 = join(R(), 'shim');
     const shim = join(dir0, 'shimbin');
     mkdirSync(shim, { recursive: true });
     const w = await world('shim', { shimDir: shim, hiddenFromShell: [] });
@@ -279,7 +284,7 @@ describe.skipIf(!ok || !probe)('the harness sandbox (real bubblewrap)', () => {
   });
 
   it('R3c: replaces the box’s own bash for a CLI that starts its shell by absolute path (Codex), without hiding the real one from the launcher', async () => {
-    const dir0 = join(root, 'override');
+    const dir0 = join(R(), 'override');
     const shim = join(dir0, 'shimbin');
     mkdirSync(shim, { recursive: true });
     const shimFile = join(shim, 'bash');
@@ -322,7 +327,7 @@ describe.skipIf(!ok || !probe)(
   'gate-fixes-2 S7/B1: the git fence in the harness box (real bubblewrap)',
   () => {
     it('a card session commits on its own branch, but cannot move main, remote-tracking refs, tags or packed-refs', async () => {
-      const dir = join(root, 'fence-repo');
+      const dir = join(R(), 'fence-repo');
       mkdirSync(dir, { recursive: true });
       const g = (cwd: string, ...a: string[]) =>
         spawnSync('git', ['-C', cwd, ...a], {
@@ -402,7 +407,7 @@ describe('the egress proxy rules', () => {
     for (const ip of ['8.8.8.8', '142.250.1.1', '2607:f8b0::1']) expect(isPrivateAddress(ip), ip).toBe(false);
   });
   it('refuses an allowed name that resolves to a private address', async () => {
-    const dir = mkdtempSync(join(userInfo().homedir, '.aom-egress-'));
+    const dir = homeTemp('eg-');
     const sock = join(dir, 'p.sock');
     const p = await startEgressProxy({
       socketPath: sock,

@@ -1,20 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { sealLarge } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CodexAdapter } from '../src/adapters/codex.ts';
 import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
@@ -23,6 +12,7 @@ import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { codexRolloutFile, readCodexRollout } from '../src/sessions/codex-rollout.ts';
+import { homeTemp } from './bin-home.ts';
 import { sealOrg } from './seal-helpers.ts';
 
 /**
@@ -33,10 +23,9 @@ import { sealOrg } from './seal-helpers.ts';
  */
 const BIN = process.env.AOM_CODEX_REAL_BIN;
 const ORG = '11111111-1111-4111-8111-111111111111';
-const root = realpathSync(mkdtempSync(join(userInfo().homedir, '.aom-codex-harness-')));
+let root = '';
 const servers: Server[] = [];
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
   for (const s of servers) s.close();
 });
 
@@ -258,6 +247,9 @@ const script = (secret: string, authJson: string): string => {
 };
 
 describe.skipIf(!BIN || !bwrapOk)('codex in the runner harness sandbox, real binary', () => {
+  beforeAll(() => {
+    root = realpathSync(homeTemp('cx-h-'));
+  });
   it('api key mode: the key is added by the proxy and never in the box; the shell is confined; usage names the key', async () => {
     const dir0 = join(root, 'k1');
     const s = await setup(
