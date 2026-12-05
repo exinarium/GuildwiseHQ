@@ -2,7 +2,8 @@ import type { HeldRecord } from './held.ts';
 
 /**
  * The only held kinds a passkey assertion may approve (R18-S2, Q12), hard-coded here and nowhere configurable: a deploy
- * whose whole-command pin equals an approved pin except the commit (`deployPinCommit` on), and a recipe write.
+ * whose whole-command pin equals an approved pin except the commit (`deployPinCommit` on), a recipe write, internet for one
+ * exact test recipe and one granted CI secret for one job.
  *
  * Never: DevOps grants, DevOps tasks, new or changed deploys, reseals, `vault.configure`,
  * `installScripts`, `acceptRootEquivalent`, owner turns, release signing. Those need the workstation

@@ -25,7 +25,7 @@ describe('hiring', () => {
     expect(r.body).toMatchObject({
       name: 'Ada',
       roleKey: 'builder',
-      roleVersion: 9,
+      roleVersion: 10,
       seniority: 'junior',
       status: 'active',
       capacity: 1,

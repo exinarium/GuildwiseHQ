@@ -876,7 +876,7 @@ done < /tmp/list`;
 
 /** Prints, NUL-separated, every argument whose physical real path (symlinks followed, target may be missing) is not under /w. */
 const LINK_CHECK = `for t in "$@"; do
-  r=$(realpath -m -- "/w/$t" 2>/dev/null) || { printf '%s\\0' "$t"; continue; }
+  r=$(realpath -m -- "/w/$t") || { printf '%s\\0' "$t"; continue; }
   case "$r/" in /w/*) ;; *) printf '%s\\0' "$t" ;; esac
 done`;
 

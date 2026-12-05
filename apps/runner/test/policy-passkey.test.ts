@@ -85,8 +85,14 @@ function item(kind: string, o: { ws?: string; hash?: string; itemId?: string } =
 }
 
 describe('passkey approvals, verified by the runner (R22)', () => {
-  it('the hard-coded kinds are a commit-only redeploy, a recipe write and one exact test recipe internet (D9)', () => {
-    expect([...PASSKEY_KINDS]).toEqual(['deploy.commit_redeploy', 'recipe.write', 'test.recipe_egress']);
+  it('the hard-coded kinds are a commit-only redeploy, a recipe write and one exact test recipe internet (D9) and a CI secret release', () => {
+    expect([...PASSKEY_KINDS]).toEqual([
+      'deploy.commit_redeploy',
+      'recipe.write',
+      'test.recipe_egress',
+      'ci.secret_release',
+    ]);
+    expect(passkeyMayApprove('ci.secret_release')).toBe(true);
     for (const k of [
       'deploy.exec',
       'devops.task',
@@ -96,6 +102,8 @@ describe('passkey approvals, verified by the runner (R22)', () => {
       'vault.configure',
       'release.sign',
       'installScripts',
+      'ci.secret',
+      'ci.write',
     ])
       expect(passkeyMayApprove(k)).toBe(false);
   });

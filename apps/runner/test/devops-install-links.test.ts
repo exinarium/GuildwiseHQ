@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { parseYamlDocumentsLimited } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -260,5 +260,38 @@ describe('a link that leaves the worktree through a symbolic link', () => {
     );
     // the scan and the link check passed: whatever happens later (no package manager here), it is not the link refusal
     expect(JSON.stringify(r)).not.toContain('link escapes the worktree');
+    expect(JSON.stringify(r)).not.toContain('could not be checked');
+  });
+
+  it.skipIf(!bwrapOk)('a plain relative link to a real folder passes the box check', async () => {
+    const dir = ws({ ...files, 'shared/package.json': P });
+    const r = await runDependencyChange(
+      base(
+        stagingReal(async () => ok0),
+        dir,
+      ),
+    );
+    expect(JSON.stringify(r)).not.toContain('link escapes the worktree');
+    expect(JSON.stringify(r)).not.toContain('could not be checked');
+  });
+
+  it.skipIf(!bwrapOk)('a relative symlink that leaves the worktree is refused by the real box', async () => {
+    const dir = ws(files);
+    symlinkSync(relative(dir, outside), join(dir, 'shared'));
+    let ran = false;
+    const r = await runDependencyChange(
+      base(
+        stagingReal(async () => {
+          ran = true;
+          return ok0;
+        }),
+        dir,
+      ),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('link escapes the worktree (through a symbolic link)'),
+    });
+    expect(ran).toBe(false);
   });
 });
