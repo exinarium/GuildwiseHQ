@@ -302,6 +302,8 @@ export async function moveBranchAt(
    * (the conflicted files) and aborts.
    */
   onFail?: string[] | ((r: GitResult) => Promise<void>),
+  /** A move the guard may later accept for a card (the card ref and the kind of move); persisted when given. */
+  tag?: MoveTag,
 ): Promise<{ ok: true; sha: string } | { ok: false; reason: string; opFailed?: GitResult }> {
   const ref = `refs/heads/${branch}`;
   // HEAD (detached) equals the branch tip in both uses below, so re-attaching needs no checkout (no index, no files)
@@ -331,7 +333,7 @@ export async function moveBranchAt(
     await git(worktree, ['checkout', branch]);
     return { ok: false, reason: `${branch} moved while the runner worked on it` };
   }
-  await noteMove(worktree, branch, checked, sha, why);
+  await noteMove(worktree, branch, checked, sha, why, tag);
   const back = await reattach();
   if (back.exitCode !== 0) return { ok: false, reason: `moved, but could not check ${branch} out again` };
   return { ok: true, sha };
@@ -353,6 +355,15 @@ export interface BranchMove {
   from: string;
   to: string;
   why: string;
+  /** Set on a tagged move: the card whose branch the runner moved. */
+  cardRef?: string;
+  /** Set on a tagged move: what kind of runner move it was. */
+  kind?: MoveTag['kind'];
+}
+/** A runner move a read-only shift's guard may accept: the card it belongs to and its kind. */
+export interface MoveTag {
+  cardRef: string;
+  kind: 'sign-off' | 'conflict-merge';
 }
 /** The INFO line of a runner move. */
 export const branchMoveLine = (m: BranchMove): string =>
@@ -363,11 +374,34 @@ let moveLog: MoveLog | null = null;
 export const setBranchMoveLog = (fn: MoveLog | null): void => {
   moveLog = fn;
 };
-async function noteMove(cwd: string, branch: string, from: string, to: string, why: string): Promise<void> {
-  if (!moveLog) return;
-  try {
-    moveLog({ repo: cwd, branch, from, to, why });
-  } catch {}
+type MoveRecorder = (m: BranchMove) => Promise<void>;
+let moveRecorder: MoveRecorder | null = null;
+/** The runner's persistent recorder for tagged moves (set once at start; unset in most tests). */
+export const setBranchMoveRecorder = (fn: MoveRecorder | null): void => {
+  moveRecorder = fn;
+};
+async function noteMove(
+  cwd: string,
+  branch: string,
+  from: string,
+  to: string,
+  why: string,
+  tag?: MoveTag,
+): Promise<void> {
+  const m: BranchMove = tag
+    ? { repo: cwd, branch, from, to, why, cardRef: tag.cardRef, kind: tag.kind }
+    : { repo: cwd, branch, from, to, why };
+  if (moveLog) {
+    try {
+      moveLog(m);
+    } catch {}
+  }
+  // awaited: the guard of a running shift may read the record right after the move
+  if (tag && moveRecorder) {
+    try {
+      await moveRecorder(m);
+    } catch {}
+  }
 }
 
 /**
@@ -380,9 +414,10 @@ export async function casUpdateRef(
   next: string,
   old: string,
   why: string,
+  tag?: MoveTag,
 ): Promise<GitResult> {
   const r = await git(cwd, ['update-ref', '-m', moveMessage(why, old, next), ref, next, old]);
-  if (r.exitCode === 0) await noteMove(cwd, ref.replace(/^refs\/heads\//, ''), old, next, why);
+  if (r.exitCode === 0) await noteMove(cwd, ref.replace(/^refs\/heads\//, ''), old, next, why, tag);
   return r;
 }
 

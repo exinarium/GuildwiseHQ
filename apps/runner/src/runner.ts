@@ -235,12 +235,13 @@ import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
+import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
 import { readCiSources } from './git/ci-sources.ts';
 import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -511,6 +512,8 @@ export interface RunnerOptions {
   policyDir?: string;
   /** The signed-release proof this process sends at every hello (R18-U, R27); null or absent: none (unsigned build). */
   releaseProof?: () => SignedReleaseProof | null;
+  /** The build (sha256 of its tgz and manifest stamp) this process runs, sent in `hello`; null or absent: unknown. */
+  installedBuild?: () => { sha256: string; stamp: number | null } | null;
   /**
    * The start-up check refused (R21): connect only to report it in `hello`, run nothing, and end with exit 78. The host
    * sets it before starting the runner.
@@ -773,6 +776,9 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
+    setBranchMoves(BranchMoves.forRoot(this.paths.root));
+    setBranchMoveRecorder(recordBranchMove);
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -2439,6 +2445,15 @@ export class Runner {
 
   private async buildHello(): Promise<Record<string, unknown>> {
     const proof = this.opts.releaseProof?.() ?? null;
+    const built = this.opts.installedBuild?.() ?? null;
+    const build = built
+      ? {
+          build: {
+            sha8: built.sha256.slice(0, 8).toLowerCase(),
+            ...(built.stamp ? { stamp: built.stamp } : {}),
+          },
+        }
+      : {};
     if (this.refusedReason)
       // R21: a refused runner connects only to say why; it reports nothing else and runs nothing
       return {
@@ -2453,10 +2468,12 @@ export class Runner {
         outboxPending: 0,
         startupRefused: this.refusedReason.slice(0, 300),
         ...(proof ? { release: proof } : {}),
+        ...build,
       };
     await this.scan();
     return {
       ...(proof ? { release: proof } : {}),
+      ...build,
       // always sent (true or false): the server then knows grants are held locally (W7 `localAuthority`)
       setupPending: setupPending(this.authority.policy()),
       // easy-runner-setup: how this runner's copy-paste commands start, and its approvals page (or why it did not start)

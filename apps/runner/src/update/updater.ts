@@ -1,22 +1,34 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { RunnerUpdateCheckResult, RunnerUpdateState } from '@aom/shared';
 import type { Logger } from '../log.ts';
 import type { Policy } from '../policy/schema.ts';
 import {
   type Fetcher,
   fetchVerifiedRelease,
+  planRebuildSwap,
   pruneVersions,
   type ServiceMode,
   scheduleRestart,
   stageRelease,
+  swapRebuild,
   switchBack,
   switchTo,
   UntrustedReleaseError,
   type VerifiedRelease,
 } from './apply.ts';
+import {
+  type BuildId,
+  decideOffer,
+  describeBuild,
+  folderVersion,
+  liveFolder,
+  readInstalledBuild,
+} from './build.ts';
 import { atOrAboveFloor, MIN_TRUSTED_RUNNER } from './floor.ts';
 import {
+  type FailedUpdate,
   type InstallLayout,
+  type PendingUpdate,
   readFailed,
   readPending,
   removeFile,
@@ -85,6 +97,8 @@ export interface UpdaterOptions {
    * when the switch fails.
    */
   quiesce?: () => Promise<() => void>;
+  /** The build this process runs (default: read from the install folder at start). Tests inject it. */
+  installedBuild?: BuildId | null;
   /** Test seams. */
   stage?: typeof stageRelease;
   scheduleRestartFn?: typeof scheduleRestart;
@@ -105,7 +119,10 @@ export class Updater {
   private stopped = false;
   private connected = false;
   private checking: Promise<UpdateStatus> | null = null;
+  /** The build (`<version>@<sha256>`) that is downloaded and waiting for the runner to be idle. */
   private waitingFor: string | null = null;
+  /** The build this process runs; null when unknown (then a same-version rebuild is never installed). */
+  private installed: BuildId | null = null;
   /** Why the last check could not read the release (null: it could). */
   private lastCheckError: string | null = null;
   /** Safe mode: the version the platform team pinned this workstation to (null: follow the latest release). */
@@ -131,6 +148,12 @@ export class Updater {
   start(): void {
     const { layout, log } = this.opts;
     this.stopped = false;
+    this.installed =
+      this.opts.installedBuild !== undefined
+        ? this.opts.installedBuild
+        : layout
+          ? readInstalledBuild(layout, this.opts.version)
+          : null;
     const why = this.unmanagedReason();
     if (why || !layout) {
       this.set({ state: 'unmanaged', detail: why });
@@ -138,7 +161,7 @@ export class Updater {
       return;
     }
     const failed = readFailed(layout);
-    if (failed && !isNewer(this.opts.version, failed.version)) {
+    if (failed && this.failedIsAhead(failed)) {
       this.set({
         state: 'rolled_back',
         latestVersion: failed.version,
@@ -150,6 +173,16 @@ export class Updater {
       this.timing.firstCheckMinMs +
       this.random() * (this.timing.firstCheckMaxMs - this.timing.firstCheckMinMs);
     this.later(first, () => void this.cycle());
+  }
+
+  /** The failed build is newer than the one running: this process is the rollback target (or the failure is still current). */
+  private failedIsAhead(failed: FailedUpdate): boolean {
+    const { version } = this.opts;
+    if (isNewer(failed.version, version)) return true;
+    if (failed.version !== version) return false;
+    if (!failed.sha) return true; // a record from before builds were told apart: the whole version failed
+    if (!this.installed || failed.sha === this.installed.sha256) return true;
+    return (failed.stamp ?? Number.POSITIVE_INFINITY) > (this.installed.stamp ?? 0);
   }
 
   stop(): void {
@@ -241,7 +274,11 @@ export class Updater {
     if (this.opts.disabled) return 'turned off on this machine (AOM_RUNNER_AUTO_UPDATE=0)';
     if (!layout)
       return 'this runner was not started from the installer layout (a checkout or a hand-made copy)';
-    if (layout.packageDir !== join(layout.versionDir(version), 'aom-runner'))
+    // `<version>/` or, after a rollback of a same-version rebuild, its kept `<version>~<sha8>/`
+    if (
+      layout.packageDir !== join(layout.versionDir(liveFolder(layout)), 'aom-runner') ||
+      folderVersion(liveFolder(layout)) !== version
+    )
       return `the folder ${layout.packageDir} does not match version ${version}`;
     if (!mode) return 'this runner was not started by a service manager, so nothing would restart it';
     return null;
@@ -297,6 +334,7 @@ export class Updater {
     const decision = decideProbation({
       pending,
       running: version,
+      ...(this.installed ? { runningSha: this.installed.sha256 } : {}),
       connected: this.connected,
       nowSec,
       serverReachable: overdue ? await this.serverReachable() : true,
@@ -310,10 +348,12 @@ export class Updater {
       case 'confirm': {
         removeFile(layout.pendingFile);
         // the previous version stays for a rollback only when it is at or above the floor; copies below it go
-        const keepFrom = pending?.from && atOrAboveFloor(pending.from) ? pending.from : version;
-        const removed = pruneVersions(layout, [version, keepFrom]);
+        const live = liveFolder(layout);
+        const from = pending?.from;
+        const keepFrom = from && atOrAboveFloor(folderVersion(from) ?? '') ? from : live;
+        const removed = pruneVersions(layout, [live, keepFrom]);
         log.info(
-          `updated to ${version} (from ${pending?.from}); removed old versions: ${removed.join(', ') || 'none'}`,
+          `updated to ${describeBuild(version, this.installed?.sha256)} (from ${from}); removed old versions: ${removed.join(', ') || 'none'}`,
         );
         this.set({ state: 'up_to_date', detail: `updated from ${pending?.from}` });
         return;
@@ -324,14 +364,14 @@ export class Updater {
         this.later(Math.max(1000, decision.untilSec * 1000 - this.now()), () => void this.probation());
         return;
       case 'rollback':
-        this.rollback(pending?.from ?? '', pending?.to ?? version);
+        this.rollback(pending?.from ?? '', pending?.to ?? version, pending ?? undefined);
     }
   }
 
-  private rollback(from: string, to: string): void {
+  private rollback(from: string, to: string, pending?: PendingUpdate): void {
     const { layout, log } = this.opts;
     if (!layout) return;
-    if (!atOrAboveFloor(from)) {
+    if (!atOrAboveFloor(folderVersion(from) ?? '')) {
       // never back below the floor (R18-U): keep the new version and say so
       removeFile(layout.pendingFile);
       log.error(
@@ -356,6 +396,8 @@ export class Updater {
     }
     writeFailed(layout, {
       version: to,
+      ...(pending?.toSha ? { sha: pending.toSha } : {}),
+      ...(pending?.toStamp ? { stamp: pending.toStamp } : {}),
       at: Math.floor(this.now() / 1000),
       reason: `no connection within ${PROBATION_SEC / 60} minutes`,
     });
@@ -423,13 +465,20 @@ export class Updater {
       });
       return this.status;
     }
-    if (!this.pin && !isNewer(release.version, version)) {
+    const verdict = decideOffer(
+      { version: release.version, sha256: release.sha256, stamp: release.stamp, signed: release.signed },
+      this.installed,
+      version,
+    );
+    if (!this.pin && verdict.update === null) {
       this.waitingFor = null;
       this.set({ state: 'up_to_date', latestVersion: release.version, lastCheckedAt: checkedAt });
       return this.status;
     }
+    const kind = verdict.update ?? 'version';
+    const key = `${release.version}@${release.sha256}`;
     const failed = readFailed(layout);
-    if (failed && failed.version === release.version) {
+    if (failed && failed.version === release.version && (!failed.sha || failed.sha === release.sha256)) {
       this.set({
         state: 'rolled_back',
         latestVersion: release.version,
@@ -439,14 +488,22 @@ export class Updater {
       return this.status;
     }
     const pending = readPending(layout);
-    if (pending && pending.to === version) return this.status; // this version is still on probation
-    if (this.waitingFor === release.version) {
+    // this build is still on probation
+    if (pending && pending.to === version && (!pending.toSha || pending.toSha === this.installed?.sha256))
+      return this.status;
+    if (this.waitingFor === key) {
       this.set({ lastCheckedAt: checkedAt, detail: this.status.detail });
       return this.status;
     }
     let pkg: string;
     try {
-      pkg = await (this.opts.stage ?? stageRelease)(layout, release, this.f);
+      pkg = await (this.opts.stage ?? stageRelease)(
+        layout,
+        release,
+        this.f,
+        undefined,
+        kind === 'rebuild' ? { rebuild: true } : undefined,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       log.warn(`update to ${release.version} failed: ${msg}`);
@@ -458,14 +515,14 @@ export class Updater {
       });
       return this.status;
     }
-    this.waitingFor = release.version;
+    this.waitingFor = key;
     this.set({
       state: 'pending',
       latestVersion: release.version,
       lastCheckedAt: checkedAt,
-      detail: `${release.version} is downloaded and installs as soon as this runner is idle`,
+      detail: `${kind === 'rebuild' ? describeBuild(release.version, release.sha256) : release.version} is downloaded and installs as soon as this runner is idle`,
     });
-    this.waitForIdle(release.version, pkg, this.now());
+    this.waitForIdle(key, pkg, this.now(), kind);
     return this.status;
   }
 
@@ -480,7 +537,7 @@ export class Updater {
     });
   }
 
-  private waitForIdle(target: string, pkg: string, since: number): void {
+  private waitForIdle(target: string, pkg: string, since: number, kind: 'version' | 'rebuild'): void {
     const tick = (): void => {
       if (this.stopped || this.waitingFor !== target) return;
       const waited = this.now() - since;
@@ -488,7 +545,7 @@ export class Updater {
       if (this.opts.isIdle() || forced) {
         if (forced && !this.opts.isIdle())
           this.opts.log.warn(`runner stayed busy for ${Math.round(waited / 60000)} min: updating anyway`);
-        void this.apply(target, pkg).then((done) => {
+        void this.apply(target, pkg, kind).then((done) => {
           if (!done) this.later(this.timing.idlePollMs, tick);
         });
         return;
@@ -499,12 +556,14 @@ export class Updater {
   }
 
   /** Last look at the kill switch, then switch and restart. Returns false when it should be tried again later. */
-  private async apply(target: string, pkg: string): Promise<boolean> {
+  private async apply(key: string, pkg: string, kind: 'version' | 'rebuild'): Promise<boolean> {
     const { layout, version, log } = this.opts;
     const server = this.opts.serverUrl();
     if (!layout || !server) return true;
+    let offered: VerifiedRelease;
     try {
       const release = await this.fetchOffer(server);
+      offered = release;
       if (release.autoUpdatePaused && !this.pin) {
         this.waitingFor = null;
         this.set({
@@ -514,7 +573,7 @@ export class Updater {
         });
         return true;
       }
-      if (release.version !== target) {
+      if (`${release.version}@${release.sha256}` !== key) {
         this.waitingFor = null;
         void this.check();
         return true;
@@ -522,14 +581,21 @@ export class Updater {
     } catch {
       return false; // the server is unreachable: the new version could not prove itself, so wait
     }
+    const target = offered.version;
     const release = this.opts.quiesce ? await this.opts.quiesce() : () => {};
-    writePending(layout, {
-      from: version,
-      to: target,
-      deadline: Math.floor(this.now() / 1000) + PROBATION_SEC,
-    });
     try {
-      switchTo(layout, pkg, layout.packageDir);
+      // a same-version rebuild moves the running folder aside and takes its place: only now, right before the restart
+      const plan = kind === 'rebuild' ? planRebuildSwap(layout, target, dirname(pkg)) : null;
+      writePending(layout, {
+        from: plan ? plan.previousFolder : liveFolder(layout),
+        to: target,
+        deadline: Math.floor(this.now() / 1000) + PROBATION_SEC,
+        ...(this.installed ? { fromSha: this.installed.sha256 } : {}),
+        toSha: offered.sha256,
+        ...(offered.stamp ? { toStamp: offered.stamp } : {}),
+      });
+      if (plan) swapRebuild(layout, plan);
+      else switchTo(layout, pkg, layout.packageDir);
     } catch (err) {
       release();
       removeFile(layout.pendingFile);
@@ -541,8 +607,14 @@ export class Updater {
       });
       return true;
     }
-    log.info(`switched ${version} -> ${target}; restarting`);
-    this.set({ state: 'updating', latestVersion: target, detail: `restarting into ${target}` });
+    log.info(
+      `switched ${describeBuild(version, this.installed?.sha256)} -> ${describeBuild(target, offered.sha256)}; restarting`,
+    );
+    this.set({
+      state: 'updating',
+      latestVersion: target,
+      detail: `restarting into ${kind === 'rebuild' ? describeBuild(target, offered.sha256) : target}`,
+    });
     this.restartNow();
     return true;
   }

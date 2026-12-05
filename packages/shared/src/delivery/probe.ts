@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parseAllDocuments, parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { SshAliasSchema } from './setup.ts';
 
@@ -260,3 +260,11 @@ export function probeErrorText(error: ProbeError, host?: string): string {
 /** YAML text to data with an alias limit (no expansion bombs). Throws on invalid YAML. */
 export const parseYamlLimited = (text: string, maxAliasCount = 50): unknown =>
   parseYaml(text, { maxAliasCount });
+
+/** Every document of a multi-document YAML text (a pnpm 11+ lockfile), alias-limited; throws on the first error. */
+export const parseYamlDocumentsLimited = (text: string, maxAliasCount = 50): unknown[] => {
+  const docs = parseAllDocuments(text);
+  const list = Array.isArray(docs) ? docs : [docs];
+  for (const d of list) if (d.errors.length) throw d.errors[0];
+  return list.map((d) => d.toJS({ maxAliasCount }));
+};

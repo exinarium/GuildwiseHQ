@@ -122,6 +122,7 @@ import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } fro
 import { PgpTool } from './toolchain/pgp-verify.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
+import { readInstalledBuild } from './update/build.ts';
 import { detectLayout, ensureGuildwiseAlias } from './update/layout.ts';
 import { currentReleaseProof } from './update/proof.ts';
 import { Updater } from './update/updater.ts';
@@ -453,6 +454,10 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       windowState: () => windowState,
       authority: defaultAuthority(),
       releaseProof: () => currentReleaseProof(RUNNER_VERSION),
+      installedBuild: () => {
+        const layout = detectLayout(process.argv[1]);
+        return layout ? readInstalledBuild(layout, RUNNER_VERSION) : null;
+      },
       ...(mock ? {} : { startupCheck }),
       ...(first.action === 'refuse' ? { startupRefused: first.reason } : {}),
     },

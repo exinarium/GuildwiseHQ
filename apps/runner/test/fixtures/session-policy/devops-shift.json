@@ -1,4 +1,9 @@
 {
+  "includeCoAuthoredBy": false,
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
   "permissions": {
     "allow": [
       "Bash",
@@ -22,6 +27,8 @@
       "Edit(/<T>/data/agents/019e3f6a-7b1c-7a2d-8c3e-0123456789a1/claude/**)",
       "Edit(/<T>/data/approved-requests.json)",
       "Edit(/<T>/data/approved-requests.json/**)",
+      "Edit(/<T>/data/branch-moves.json)",
+      "Edit(/<T>/data/branch-moves.json/**)",
       "Edit(/<T>/data/card-branches.json)",
       "Edit(/<T>/data/card-branches.json/**)",
       "Edit(/<T>/data/config.json)",
@@ -59,6 +66,8 @@
       "Read(/<T>/data/active-shifts/**)",
       "Read(/<T>/data/approved-requests.json)",
       "Read(/<T>/data/approved-requests.json/**)",
+      "Read(/<T>/data/branch-moves.json)",
+      "Read(/<T>/data/branch-moves.json/**)",
       "Read(/<T>/data/card-branches.json)",
       "Read(/<T>/data/card-branches.json/**)",
       "Read(/<T>/data/config.json)",
@@ -93,10 +102,5 @@
     ],
     "defaultMode": "dontAsk",
     "additionalDirectories": ["<T>/data/agents/019e3f6a-7b1c-7a2d-8c3e-0123456789a1/scratch"]
-  },
-  "includeCoAuthoredBy": false,
-  "attribution": {
-    "commit": "",
-    "pr": ""
   }
 }

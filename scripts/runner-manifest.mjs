@@ -54,6 +54,8 @@ const manifest = {
   version,
   file,
   sha256,
+  // packaging time (epoch ms): a later stamp of the same version is a rebuild the runners install; covered by the signature
+  buildStamp: Date.now(),
   minRunner: floor,
   floor,
   allowDowngrade: false,
