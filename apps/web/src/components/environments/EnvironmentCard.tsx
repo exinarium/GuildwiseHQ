@@ -108,6 +108,11 @@ export function EnvironmentCard({
   const check = useCheckTarget(projectId);
   const probe = useProbe(projectId);
   const [releasing, setReleasing] = useState(!!openRelease);
+  // the address may arrive after the card mounted (a warm cache renders the cards first)
+  const openCommit = openRelease ? openRelease.commit : null;
+  useEffect(() => {
+    if (openCommit !== null) setReleasing(true);
+  }, [openCommit]);
   const [rollingBack, setRollingBack] = useState(false);
   const [approving, setApproving] = useState(false);
   const [reconnect, setReconnect] = useState(false);

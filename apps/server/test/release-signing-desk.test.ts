@@ -244,6 +244,26 @@ describe('the Desk item of a release that waits for its signature', () => {
     expect(plain.signing).not.toHaveProperty('autoSign');
   });
 
+  it('turning autoSign on keeps an open item while no sign request is live, and an expired sign opens one', async () => {
+    const c = '6666666666666666666666666666666666666666';
+    await setSigning({ required: true, publicKey: TEST_PUB });
+    const rel = await ship(c, '1.10.7');
+    await packaged(rel, c, '1.10.7');
+    expect(await openItems(rel)).toHaveLength(1);
+    // toggle on: nothing was queued for this release, so the item must stay
+    await setSigning({ required: true, publicKey: TEST_PUB, autoSign: true });
+    expect(await openItems(rel)).toHaveLength(1);
+    // a sign request that expired unanswered does not count as live
+    await q(
+      `UPDATE runner_commands SET expires_at = now() - interval '1 hour'
+        WHERE type='release.sign' AND payload->>'releaseId'=$1`,
+      [rel],
+    );
+    await withAppendTx(d.w.t.app.ctx.pool, (tx) => reconcileTargetItems(d.w.t.app.ctx, tx, target()));
+    expect(await openItems(rel)).toHaveLength(1);
+    await setSigning({ required: true, publicKey: TEST_PUB });
+  });
+
   it('a tagged release is packaged at its tag: the payload names the tag and the tagged commit', async () => {
     const c = '4444444444444444444444444444444444444444';
     const tagSha = '5555555555555555555555555555555555555555';

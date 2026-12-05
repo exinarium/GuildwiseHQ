@@ -28,7 +28,7 @@ interface Wanted {
 const ALIVE_SHIP = `('committed','tagged','published')`;
 
 /** The item this (release, target) should have right now, or null when none. */
-async function wantedItem(tx: Tx, releaseId: string, targetId: string): Promise<Wanted | null> {
+async function wantedItem(ctx: Ctx, tx: Tx, releaseId: string, targetId: string): Promise<Wanted | null> {
   const t = await one(tx, 'SELECT * FROM deploy_targets WHERE id=$1 AND removed_at IS NULL', [targetId]);
   const s = targetSigning(t);
   if (!t || !s?.required) return null;
@@ -51,16 +51,21 @@ async function wantedItem(tx: Tx, releaseId: string, targetId: string): Promise<
   if (newer) return null;
   if (await signatureFor(tx, releaseId, targetId, s.keyId, a.artefact_sha256)) return null;
   if (s.autoSign === true) {
-    // the packaging workstation was asked to sign: only when that failed does the Owner need to
+    // the packaging workstation was asked to sign: the Owner is asked only when no live sign request exists
+    // (none queued, failed, or expired unanswered)
     const sign = await one(
       tx,
-      `SELECT status FROM runner_commands
+      `SELECT status, expires_at FROM runner_commands
         WHERE type='release.sign' AND payload->>'releaseId'=$1 AND payload->>'targetId'=$2
           AND payload->>'artefactSha256'=$3
         ORDER BY created_at DESC, id DESC LIMIT 1`,
       [releaseId, targetId, a.artefact_sha256],
     );
-    if (sign?.status !== 'failed') return null;
+    const live =
+      !!sign &&
+      (sign.status === 'pending' || sign.status === 'sent') &&
+      (!sign.expires_at || new Date(sign.expires_at).getTime() > ctx.clock.now().getTime());
+    if (live) return null;
   }
   return { t, ship, a, keyId: s.keyId };
 }
@@ -159,7 +164,7 @@ export async function reconcileSignatureItem(
 ): Promise<void> {
   // the check and the append are one step: two callers cannot both see "no open item"
   await tx.query('SELECT pg_advisory_xact_lock($1)', [APPEND_LOCK_ID]);
-  const want = await wantedItem(tx, releaseId, targetId);
+  const want = await wantedItem(ctx, tx, releaseId, targetId);
   const key = signatureSubjectKey(targetId, releaseId);
   const open = await one(
     tx,
