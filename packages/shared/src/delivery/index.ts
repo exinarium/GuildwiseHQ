@@ -1,5 +1,6 @@
 export * from '../events/delivery-types.ts';
 export * from './changes.ts';
+export * from './ci.ts';
 export * from './connect.ts';
 export * from './environments.ts';
 export * from './gate.ts';

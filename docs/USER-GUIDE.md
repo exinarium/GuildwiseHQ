@@ -1666,6 +1666,8 @@ An approved setup turns "how we deploy" into something you approve once and that
 
 > **In the app:** watch the video "Environments: where your app runs" (Help, "Phases and follow-ups", `/help/phases#delivery-recipes`). The page's own help panel (**?** in the top bar) has it too, under **Watch the video**.
 
+**CI checks.** The Environments page has a **CI checks** block with one section per repository of the project. Each section is a list of named jobs; a job has ordered steps (a name and a command), an optional working folder, timeout and test Postgres, and the names of the secrets it needs. The CI checks of a repository are kept in the project vault as `delivery/ci/<repository>.yml` and are not part of the delivery recipe. A new or changed file waits for the Owner's approval of that exact version; only the Owner approves, removes CI checks and grants a secret to a job (a secret name is a request until then). The block lists which repositories are checked; a repository without CI checks is simply not checked. Defining CI checks does not run them yet. In the app: Help, "Phases and follow-ups", section "CI checks" (`/help/phases#ci-checks`).
+
 ### 4.28 Releases
 
 The **Releases** page (sidebar, Organization group; its address is `/delivery/releases`, and the old `/deploys` and in-app `/releases` links lead here; the plain `/releases` address on the web is the public release blog) shows, across all projects, which version is live on each site, what is waiting for you and what was released. Setting up where an app runs happens on the project's Environments page (4.27). A project whose releases are **Paused** shows a **Releases paused** badge here and on its environment cards.

@@ -14,7 +14,7 @@ import {
 import { confine } from '../fs-safe.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
-import { type DeliveryFile, type DeliverySaveResult, saveDeliveryDir } from './delivery.ts';
+import { type DeliveryFile, type DeliverySaveResult, saveCiFile, saveDeliveryDir } from './delivery.ts';
 import { ensureLocalVault, isLocalVaultDir, localVaultWarning, setAsideLocalVault } from './local.ts';
 import { mergeVaultInto, SAME_REPOSITORY_MESSAGE, type VaultMergeResult } from './merge.ts';
 import { noteCountField } from './notes.ts';
@@ -27,6 +27,7 @@ import {
   scrubGraphPaths,
   syncBackoffMs,
   syncVault,
+  type VaultIdentity,
   type VaultSyncResult,
 } from './sync.ts';
 import {
@@ -423,32 +424,48 @@ export class VaultManager {
     files: DeliveryFile[];
     message: string;
   }): Promise<DeliverySaveResult & { pushed: boolean; paused: boolean }> {
-    return this.serialize(cmd.vaultId, async () => {
+    return this.writeDelivery(cmd.vaultId, (dir, identity, commit) =>
+      saveDeliveryDir(dir, cmd.folder, cmd.files, identity, { commit, message: cmd.message }),
+    );
+  }
+
+  /** CI checks: one file `<folder>/delivery/ci/<slug>.yml` (null content: removed), committed alone and pushed. */
+  saveCiFile(cmd: {
+    vaultId: string;
+    folder: string;
+    path: string;
+    content: string | null;
+    message: string;
+  }): Promise<DeliverySaveResult & { pushed: boolean; paused: boolean }> {
+    return this.writeDelivery(cmd.vaultId, (dir, _identity, commit) =>
+      saveCiFile(dir, cmd.folder, cmd.path, cmd.content, { commit, message: cmd.message }),
+    );
+  }
+
+  private writeDelivery(
+    vaultId: string,
+    write: (dir: string, identity: VaultIdentity, commit: boolean) => Promise<DeliverySaveResult>,
+  ): Promise<DeliverySaveResult & { pushed: boolean; paused: boolean }> {
+    return this.serialize(vaultId, async () => {
       const cfg = this.config;
-      const v = this.vault(cmd.vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      const v = this.vault(vaultId);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${vaultId} is not configured on this workstation`);
       if (v.storage === 'local') {
-        const w = await saveDeliveryDir(this.localDir(cmd.vaultId), cmd.folder, cmd.files, cfg.identity, {
-          commit: false,
-          message: cmd.message,
-        });
+        const w = await write(this.localDir(vaultId), cfg.identity, false);
         return { ...w, pushed: false, paused: false };
       }
-      const dir = this.dir(cmd.vaultId);
-      this.adoptRepository(cmd.vaultId);
+      const dir = this.dir(vaultId);
+      this.adoptRepository(vaultId);
       await ensureClone(dir, v.remoteUrl, {});
-      const w = await saveDeliveryDir(dir, cmd.folder, cmd.files, cfg.identity, {
-        commit: true,
-        message: cmd.message,
-      });
-      if (this.paused.has(cmd.vaultId)) return { ...w, pushed: false, paused: true };
+      const w = await write(dir, cfg.identity, true);
+      if (this.paused.has(vaultId)) return { ...w, pushed: false, paused: true };
       const r = await syncVault({
         dir,
         remoteUrl: v.remoteUrl,
         identity: cfg.identity,
         workstationName: cfg.workstationName,
       });
-      this.afterSync(cmd.vaultId, r);
+      this.afterSync(vaultId, r);
       if (r.status === 'conflict') return { ...w, pushed: false, paused: true };
       if (r.status === 'error') throw new VaultWriteError(r.error);
       return { ...w, pushed: r.pushed, paused: false };

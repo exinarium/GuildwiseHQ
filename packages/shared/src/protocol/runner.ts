@@ -50,6 +50,8 @@ import {
 import { DeployMovePayloadSchema } from '../delivery/move.ts';
 import { DeployProbePayloadSchema } from '../delivery/probe.ts';
 import {
+  CiInspectPayloadSchema,
+  CiWritePayloadSchema,
   DeployExecPayloadSchema,
   DeploySecretSetPayloadSchema,
   RecipeInspectPayloadSchema,
@@ -1540,6 +1542,8 @@ export const RunnerCommandNameSchema = z.enum([
   'deploy.secret.set',
   'deploy.probe',
   'recipe.write',
+  'ci.inspect',
+  'ci.write',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1703,6 +1707,9 @@ export const CommandPayloadSchemas = {
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
   'deploy.probe': DeployProbePayloadSchema,
   'recipe.write': RecipeWritePayloadSchema,
+  /** CI checks per repository (`delivery/ci/<slug>.yml`): read them, write one file. */
+  'ci.inspect': CiInspectPayloadSchema,
+  'ci.write': CiWritePayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,

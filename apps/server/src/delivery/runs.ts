@@ -30,6 +30,7 @@ import { forbidden, HttpError, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { workstationServesOrg } from '../simulation/fit.ts';
+import { ciGuardReason } from './ci-checks.ts';
 import type { ProbeAnswer } from './commit-probe.ts';
 import { targetComputerRemoved } from './computer-removed.ts';
 import { environmentRoles } from './environments.ts';
@@ -761,6 +762,12 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     }
     if (await lacksCapability(ctx.pool, ws.id)) {
       refuse('runner_outdated', 'the workstation runner does not support recipe deploys yet: update it', []);
+      continue;
+    }
+    // An older runner counts delivery/ci/ into the recipe hash: it would refuse the deploy with a confusing mismatch.
+    const ciOutdated = await ciGuardReason(ctx.pool, project.id as string, ws.id);
+    if (ciOutdated) {
+      refuse('runner_outdated', ciOutdated, []);
       continue;
     }
     const wsName = (

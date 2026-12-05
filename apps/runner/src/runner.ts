@@ -24,6 +24,7 @@ import {
   CHAT_ACTIVITY_FEATURE,
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
+  CI_CHECKS_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -2509,6 +2510,8 @@ export class Runner {
         RUNNER_PIN_CAPABILITY,
         RUNNER_UPDATE_CHECK_CAPABILITY,
         DELIVERY_CAPABILITY,
+        // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
+        CI_CHECKS_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
@@ -4976,6 +4979,12 @@ export class Runner {
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));
+      } else if (command === 'ci.inspect') {
+        // The CI checks files of the project vault; a failure is an answer (ok:true, result.ok:false).
+        done(true, await this.delivery.ciInspect(CommandPayloadSchemas['ci.inspect'].parse(payload)));
+      } else if (command === 'ci.write') {
+        // One CI checks file into the project vault; a refusal is an answer (ok:true, result.ok:false).
+        done(true, await this.delivery.ciWrite(CommandPayloadSchemas['ci.write'].parse(payload)));
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(

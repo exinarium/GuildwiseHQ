@@ -156,6 +156,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
+import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
@@ -903,6 +904,22 @@ export class RunnerHandlers {
       // Terminal: the files were written (and are observed so the Owner can approve them) or refused with a reason.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyWriteResult(
+        this.ctx,
+        conn.workstationId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.commandId,
+        msg.error,
+      );
+    } else if (cmd?.type === 'ci.inspect') {
+      // Terminal: what the workstation found in `delivery/ci/` is recorded per file.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyCiInspectResult(this.ctx, conn.workstationId, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'ci.write') {
+      // Terminal: the file was written (and is observed so the Owner can approve it) or refused with a reason.
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyCiWriteResult(
         this.ctx,
         conn.workstationId,
         cmd.payload,
