@@ -144,12 +144,18 @@ import {
   type SandboxState,
   sandboxMissing,
   sandboxState,
-  sessionScopedSettings,
   shadowedWrites,
   splitOwnRepository,
   toolchainReadPaths,
   withBoxWorkDirs,
 } from './claude-policy.ts';
+import {
+  type OwnSessionDir,
+  openOwnSessionDir,
+  writeAgentWideSettings,
+  writeFileAtomic,
+  writeOwnSettings,
+} from './claude-session-settings.ts';
 import { ClaudeStreamParser } from './claude-stream-parser.ts';
 import { agentsDocument, NATIVE_SUBAGENT_ENV, readNativeSubagentUsage } from './claude-subagents.ts';
 import {
@@ -378,7 +384,7 @@ export function writeLaunchSettings(dir: string, launch: LaunchSettings | undefi
   if (!launch) return undefined;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, 'settings.json');
-  writeFileSync(file, `${JSON.stringify(launch, null, 2)}\n`, { mode: 0o600 });
+  writeFileAtomic(file, `${JSON.stringify(launch, null, 2)}\n`);
   return file;
 }
 
@@ -387,7 +393,7 @@ export function buildClaudeCommand(
   input: ShiftStartInput,
   cfg: ClaudeConfig,
   /** gate-fixes-1 F1: a runner-built box's host-only settings file (`--settings`, read-only in the box). */
-  opts: { launchSettings?: string } = {},
+  opts: { launchSettings?: string; agentsFile?: string } = {},
 ): ClaudeCommand {
   const viaStdin = Buffer.byteLength(input.prompt) > MAX_ARGV_PROMPT_BYTES;
   const args = [
@@ -422,7 +428,8 @@ export function buildClaudeCommand(
   // working-directory block in the DevOps settings; the secret rules deny the settings files).
   if (input.devopsGuard?.readOnlyScan !== true)
     for (const d of [...input.addDirs, ...(input.readDirs ?? [])]) args.push('--add-dir', d);
-  if (input.subagents?.length) args.push('--agents', join(input.sandbox.configDir, AGENTS_FILE));
+  if (input.subagents?.length)
+    args.push('--agents', opts.agentsFile ?? join(input.sandbox.configDir, AGENTS_FILE));
   if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
   return {
     bin: cfg.bin,
@@ -457,7 +464,7 @@ export function cardAttachmentDirs(sandbox: { tmp: string }): string[] {
 export function buildClaudeChatCommand(
   input: ChatStartInput,
   cfg: ClaudeConfig,
-  opts: { launchSettings?: string } = {},
+  opts: { launchSettings?: string; agentsFile?: string } = {},
 ): ClaudeCommand {
   const viaStdin = Buffer.byteLength(input.message) > MAX_ARGV_PROMPT_BYTES;
   const args = [
@@ -483,7 +490,8 @@ export function buildClaudeChatCommand(
   );
   if (!nativeSkills(input)) args.push('--disable-slash-commands');
   for (const d of input.readDirs ?? []) args.push('--add-dir', d);
-  if (input.subagents?.length) args.push('--agents', join(input.sandbox.configDir, AGENTS_FILE));
+  if (input.subagents?.length)
+    args.push('--agents', opts.agentsFile ?? join(input.sandbox.configDir, AGENTS_FILE));
   if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
   // G-Q1: the DevOps agent's chat works as the user like its shifts (real HOME, no sandbox); other chats stay sandboxed
   return {
@@ -830,29 +838,30 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /**
-   * Keeps the session's own env dir out of the agent's shared settings file and into a file of its own (`--settings`).
-   * Concurrent sessions of one agent rewrite the shared file, and Claude Code applies those changes live: a later
-   * session's allow entry would mask this session's env file. The flag file lives in the session's own 0700 env dir.
-   * Returns the file to pass as `--settings`, or undefined when the session has no Claude sandbox or env dir.
+   * The session's own settings (GWP-49): its whole policy goes into a file of its own (`--settings`), in a folder under the
+   * config dir that only this session uses. The agent's shared `settings.json` (watched by Claude Code and applied live) then
+   * holds only what every session shares, so no other session can change this one's rules. Fails closed: with no file of its
+   * own the session does not start.
    */
-  private scopeSessionEnv(
-    settings: ClaudeSettings,
-    input: { env: Record<string, string>; sandbox: { home: string } },
-  ): string | undefined {
-    const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
-    const dir = sessionEnvDirOf(input.env.AOM_SHIFT_ENV_FILE, root);
-    const fs = settings.sandbox?.filesystem;
-    if (!dir || !fs) return undefined;
-    const file = join(dir, 'settings.json');
+  private openSessionSettings(configDir: string, sessionId: string): OwnSessionDir {
     try {
-      writeFileSync(file, `${JSON.stringify(sessionScopedSettings(dir))}\n`, { mode: 0o600 });
-      chmodSync(file, 0o600);
-    } catch {
-      // without its own file the session keeps the shared allow entry: masked by a later session at worst, never lost
-      return undefined;
+      return openOwnSessionDir(configDir, sessionId);
+    } catch (err) {
+      throw new Error(
+        `could not write the session's own Claude settings: ${(err as NodeJS.ErrnoException).code ?? 'error'}`,
+      );
     }
-    fs.allowRead = (fs.allowRead ?? []).filter((p) => p !== dir);
-    return file;
+  }
+
+  private writeSessionSettings(configDir: string, own: OwnSessionDir, settings: ClaudeSettings): string {
+    try {
+      writeAgentWideSettings(configDir);
+      return writeOwnSettings(own, settings);
+    } catch (err) {
+      throw new Error(
+        `could not write the session's own Claude settings: ${(err as NodeJS.ErrnoException).code ?? 'error'}`,
+      );
+    }
   }
 
   /** What this session may touch (see claude-policy.ts); without runner paths (unit tests) the data dir is unknown. */
@@ -1409,12 +1418,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   private prepareSkills<
     T extends { grantedSkills?: GrantedSkill[]; agent: { isDevops?: boolean }; env: Record<string, string> },
-  >(dir: string, input: T, settings: ClaudeSettings): T {
+  >(dir: string, ownDir: string, input: T, settings: ClaudeSettings): T {
     if (input.grantedSkills === undefined || input.agent.isDevops) return input;
     const written = materializeSkills(skillsDirOf(dir), input.grantedSkills);
     const kept = input.grantedSkills.filter((g) => written.includes(g.name));
     if (kept.length === 0) return { ...input, grantedSkills: [] };
-    const file = join(dir, 'skill-guard.json');
+    const file = join(ownDir, 'skill-guard.json');
     writeFileSync(file, `${JSON.stringify({ allowed: written })}\n`, { mode: 0o600 });
     const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
     // Claude Code lets the call through when a hook fails in any way but exit 2 (the command is not found: 127, it crashed). The
@@ -1455,18 +1464,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       agent: { isDevops?: boolean; roleKey: string };
       env: Record<string, string>;
     },
-  >(dir: string, input: T, settings: ClaudeSettings): T {
+  >(dir: string, ownDir: string, input: T, settings: ClaudeSettings): T {
     if (input.agent.isDevops || input.agent.roleKey === 'ceo') return input;
     const subs = input.subagents ?? [];
     if (subs.length === 0) {
       settings.permissions.deny = [...new Set([...settings.permissions.deny, 'Agent', 'Task'])];
       return input;
     }
-    writeFileSync(join(dir, AGENTS_FILE), `${JSON.stringify(agentsDocument(subs))}\n`, { mode: 0o600 });
-    const guardFile = join(dir, 'subagent-guard.json');
-    // the running calls leave their start here (the time limit's clock); emptied at every session start
-    const liveDir = join(dir, 'subagent-live');
-    rmSync(liveDir, { recursive: true, force: true });
+    writeFileSync(join(ownDir, AGENTS_FILE), `${JSON.stringify(agentsDocument(subs))}\n`, { mode: 0o600 });
+    const guardFile = join(ownDir, 'subagent-guard.json');
+    // the running calls leave their start here (the time limit's clock); the session's own folder, empty at its start
+    const liveDir = join(ownDir, 'subagent-live');
     mkdirSync(liveDir, { recursive: true, mode: 0o700 });
     const limits = Object.fromEntries(
       subs.filter((x) => x.timeoutSec).map((x) => [x.name, x.timeoutSec as number]),
@@ -2028,6 +2036,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         onExit: async () => {
+          // the box's launch file and settings are per request: gone with the session (the transcript stays for --resume)
+          rmSync(launchDir, { recursive: true, force: true });
+          rmSync(join(configDir, 'settings.json'), { force: true });
           // S5: what the box asked for and was refused (host names only), for the owner's diagnosis
           const denied = l.proxy.denied();
           if (denied.length)
@@ -2263,6 +2274,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       logFile: input.logFile,
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
       onExit: async () => {
+        rmSync(launchDir, { recursive: true, force: true });
+        rmSync(join(configDir, 'settings.json'), { force: true });
         await launch.cleanup();
         if (docker) {
           await docker.proxy.close().catch(() => undefined);
@@ -2323,76 +2336,82 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         process.stderr.write(
           `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
-    input = this.prepareSkills(dir, input, settings);
-    input = this.prepareSubagents(dir, input, settings);
-    if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
-    const sessionSettings = this.scopeSessionEnv(settings, input);
-    await writeFile(join(dir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
-    // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
-    const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
-      ? createSandboxPlaceholders(input.cwd, input.shiftId)
-      : () => {};
-    const used = this.writeMcpConfig(
-      dir,
-      input.agent.permissions.allowedTools,
-      input.agent.isDevops ? undefined : input.mcpServers,
-    );
-    // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
-    if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
-    else await this.linkCredentials(dir, used, account.key);
+    const own = this.openSessionSettings(dir, input.shiftId);
+    try {
+      input = this.prepareSkills(dir, own.dir, input, settings);
+      input = this.prepareSubagents(dir, own.dir, input, settings);
+      if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      const sessionSettings = this.writeSessionSettings(dir, own, settings);
+      // A read-only worktree (reviewer): Claude Code's sandbox must find its protected dotfile names already there.
+      const dropPlaceholders = settings.sandbox?.filesystem.denyWrite.includes(input.cwd)
+        ? createSandboxPlaceholders(input.cwd, input.shiftId)
+        : () => {};
+      const used = this.writeMcpConfig(
+        dir,
+        input.agent.permissions.allowedTools,
+        input.agent.isDevops ? undefined : input.mcpServers,
+      );
+      // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
+      if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
+      else await this.linkCredentials(dir, used, account.key);
 
-    const cmd = buildClaudeCommand(
-      // the card repository metadata is readable (never through a rule that makes it read-only for the commit)
-      {
-        ...input,
-        ...(bk ? { agent: { ...input.agent, model: bk.model } } : {}),
-        readDirs: [
-          ...new Set([
-            ...(input.readDirs ?? []),
-            ...gitDirsOf(input.cwd),
-            ...cardAttachmentDirs(input.sandbox),
-          ]),
-        ],
-      },
-      bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
-      sessionSettings ? { launchSettings: sessionSettings } : {},
-    );
-    if (bk) Object.assign(cmd.env, bk.env);
-    const parser = new ClaudeStreamParser();
-    const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
-    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
-    const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
-    return spawnSession({
-      bin: shielded.bin,
-      args: shielded.args,
-      ...(shielded.wrapped ? { agentWrapped: true } : {}),
-      cwd: input.cwd,
-      env: cmd.env,
-      inheritEnv: false,
-      ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
-      parseLine: (l) => parser.parseLine(l),
-      usage: () =>
-        bk
-          ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
-          : parser.usage(),
-      contextTokens: () => parser.contextTokens(),
-      nativeSubagentUsage: () =>
-        input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
-      logFile: input.logFile,
-      exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
-      ...hooks,
-      onExit: async (r) => {
-        try {
-          await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
-        } finally {
-          dropPlaceholders();
-          releaseRepo();
-          bk?.cleanup();
-          if (guard) rmSync(guard.file, { force: true });
-        }
-      },
-    });
+      const cmd = buildClaudeCommand(
+        // the card repository metadata is readable (never through a rule that makes it read-only for the commit)
+        {
+          ...input,
+          ...(bk ? { agent: { ...input.agent, model: bk.model } } : {}),
+          readDirs: [
+            ...new Set([
+              ...(input.readDirs ?? []),
+              ...gitDirsOf(input.cwd),
+              ...cardAttachmentDirs(input.sandbox),
+            ]),
+          ],
+        },
+        bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
+        { launchSettings: sessionSettings, agentsFile: join(own.dir, AGENTS_FILE) },
+      );
+      if (bk) Object.assign(cmd.env, bk.env);
+      const parser = new ClaudeStreamParser();
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
+      const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
+      const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
+      return spawnSession({
+        bin: shielded.bin,
+        args: shielded.args,
+        ...(shielded.wrapped ? { agentWrapped: true } : {}),
+        cwd: input.cwd,
+        env: cmd.env,
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        parseLine: (l) => parser.parseLine(l),
+        usage: () =>
+          bk
+            ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+            : parser.usage(),
+        contextTokens: () => parser.contextTokens(),
+        nativeSubagentUsage: () =>
+          input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
+        logFile: input.logFile,
+        exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+        ...hooks,
+        onExit: async (r) => {
+          try {
+            await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+          } finally {
+            dropPlaceholders();
+            releaseRepo();
+            bk?.cleanup();
+            if (guard) rmSync(guard.file, { force: true });
+            own.remove();
+          }
+        },
+      });
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
   }
 
   async startChat(input: ChatStartInput): Promise<RuntimeSession> {
@@ -2516,57 +2535,64 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         process.stderr.write(
           `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
-    const withSkills = review
-      ? chatInput
-      : this.prepareSubagents(dir, this.prepareSkills(dir, chatInput, chatSettings), chatSettings);
-    const sessionSettings = this.scopeSessionEnv(chatSettings, chatInput);
-    await writeFile(join(dir, 'settings.json'), `${JSON.stringify(chatSettings, null, 2)}\n`);
-    if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
-    else await this.linkCredentials(dir, used, account.key);
-    const chatInputFinal = guard ? { ...withSkills, env: input.env } : withSkills;
-    const cmd = buildClaudeChatCommand(
-      bk ? { ...chatInputFinal, agent: { ...chatInputFinal.agent, model: bk.model } } : chatInputFinal,
-      bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
-      sessionSettings ? { launchSettings: sessionSettings } : {},
-    );
-    if (bk) Object.assign(cmd.env, bk.env);
-    const parser = new ClaudeStreamParser();
-    const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
-    // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
-    const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
-    const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
-    return spawnSession({
-      bin: shielded.bin,
-      args: shielded.args,
-      ...(shielded.wrapped ? { agentWrapped: true } : {}),
-      cwd: input.cwd,
-      env: cmd.env,
-      inheritEnv: false,
-      ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
-      parseLine: (l) => parser.parseLine(l),
-      usage: () =>
-        bk
-          ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
-          : parser.usage(),
-      nativeSubagentUsage: () =>
-        input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
-      logFile: input.logFile,
-      exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
-      ...hooks,
-      ...(bk || releaseRepo || guard
-        ? {
-            onExit: async (r: Parameters<NonNullable<typeof hooks.onExit>>[0]) => {
-              try {
-                await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
-              } finally {
-                releaseRepo?.();
-                bk?.cleanup();
-                if (guard) rmSync(guard.file, { force: true });
-              }
-            },
+    const own = this.openSessionSettings(dir, input.chatId);
+    try {
+      const withSkills = review
+        ? chatInput
+        : this.prepareSubagents(
+            dir,
+            own.dir,
+            this.prepareSkills(dir, own.dir, chatInput, chatSettings),
+            chatSettings,
+          );
+      const sessionSettings = this.writeSessionSettings(dir, own, chatSettings);
+      if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
+      else await this.linkCredentials(dir, used, account.key);
+      const chatInputFinal = guard ? { ...withSkills, env: input.env } : withSkills;
+      const cmd = buildClaudeChatCommand(
+        bk ? { ...chatInputFinal, agent: { ...chatInputFinal.agent, model: bk.model } } : chatInputFinal,
+        bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
+        { launchSettings: sessionSettings, agentsFile: join(own.dir, AGENTS_FILE) },
+      );
+      if (bk) Object.assign(cmd.env, bk.env);
+      const parser = new ClaudeStreamParser();
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account);
+      // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
+      const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
+      const releaseRepo = gitDirsOf(input.cwd).length ? holdSandboxRepo(gitDirsOf(input.cwd)) : undefined;
+      return spawnSession({
+        bin: shielded.bin,
+        args: shielded.args,
+        ...(shielded.wrapped ? { agentWrapped: true } : {}),
+        cwd: input.cwd,
+        env: cmd.env,
+        inheritEnv: false,
+        ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
+        parseLine: (l) => parser.parseLine(l),
+        usage: () =>
+          bk
+            ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
+            : parser.usage(),
+        nativeSubagentUsage: () =>
+          input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
+        logFile: input.logFile,
+        exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
+        ...hooks,
+        onExit: async (r: Parameters<NonNullable<typeof hooks.onExit>>[0]) => {
+          try {
+            await ('onExit' in hooks ? hooks.onExit?.(r) : undefined);
+          } finally {
+            releaseRepo?.();
+            bk?.cleanup();
+            if (guard) rmSync(guard.file, { force: true });
+            own.remove();
           }
-        : {}),
-    });
+        },
+      });
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
   }
 
   /** The CEO's full-power turn (see `buildClaudeOwnerTurnCommand`). Needs no OS sandbox. */

@@ -2520,7 +2520,7 @@ services (GWP-41)" under "Integration tests by the tester", and how handoff unit
 ### Claude Code sandbox and permissions (per role)
 
 Verified against the Claude Code docs (settings reference, permissions and sandboxing pages, https://code.claude.com/docs)
-and `claude --help` of version 2.1.288. The runner writes `<configDir>/settings.json` for every shift and starts
+and `claude --help` of version 2.1.288. The runner writes the policy of every session to its own `<configDir>/session-settings/<id>.<hex>/settings.json` (passed as `--settings`, removed when the session ends; the shared `<configDir>/settings.json` holds only agent-wide constants) and starts
 `claude` with `--permission-mode dontAsk --setting-sources user`, so a cloned repository's own `.claude/settings*.json`
 cannot loosen anything.
 

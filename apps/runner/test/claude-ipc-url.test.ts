@@ -7,7 +7,7 @@ import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -29,7 +29,7 @@ describe('the claude-code adapter writes the runner endpoint into the sandbox al
     async (roleKey) => {
       const t = tmp();
       const bin = join(t, 'fakeclaude');
-      writeFileSync(bin, `#!/bin/sh\necho '{"type":"system"}'\nexit 0\n`);
+      writeFileSync(bin, `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}echo '{"type":"system"}'\nexit 0\n`);
       chmodSync(bin, 0o755);
       const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
       mkdirSync(cwd, { recursive: true });
@@ -64,7 +64,7 @@ describe('the claude-code adapter writes the runner endpoint into the sandbox al
         } as never);
         const ev: RuntimeEvent[] = [];
         for await (const e of s.events()) ev.push(e);
-        return JSON.parse(readFileSync(join(sandbox.configDir, 'settings.json'), 'utf8'));
+        return ownSettingsCopy(join(t, 'own'));
       };
       process.env.AOM_CLAUDE_SMOKE = '1';
       try {

@@ -7,7 +7,7 @@ import type { ChatStartInput, RuntimeAdapter } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
 
 cleanupTmp();
 let h: Harness | undefined;
@@ -120,7 +120,10 @@ describe('a session turn on the runner (mock adapter)', () => {
     // replay the real session-turn input into the real Claude Code adapter (fake claude binary)
     const t = tmp();
     const bin = join(t, 'fakeclaude');
-    writeFileSync(bin, `#!/bin/sh\ncat > /dev/null\necho '{"type":"system"}'\nexit 0\n`);
+    writeFileSync(
+      bin,
+      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}cat > /dev/null\necho '{"type":"system"}'\nexit 0\n`,
+    );
     chmodSync(bin, 0o755);
     const adapter = new ClaudeCodeAdapter(
       ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }),
@@ -140,7 +143,7 @@ describe('a session turn on the runner (mock adapter)', () => {
       if (prev === undefined) delete process.env.AOM_CLAUDE_SMOKE;
       else process.env.AOM_CLAUDE_SMOKE = prev;
     }
-    const settings = JSON.parse(readFileSync(join(input.sandbox.configDir, 'settings.json'), 'utf8')) as {
+    const settings = ownSettingsCopy(join(t, 'own')) as {
       permissions: { allow: string[]; deny: string[] };
     };
     const scratch = input.sandbox.scratch;
