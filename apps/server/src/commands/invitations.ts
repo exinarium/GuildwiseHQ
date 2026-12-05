@@ -23,6 +23,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { TEAM } from '../mail/layout.ts';
+import { mailErrorLogged } from '../mail/mailer.ts';
 import { newOrgInvitationMail } from '../mail/templates.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { orgScope, userScope } from './common.ts';
@@ -92,9 +93,10 @@ async function sendNewOrgMail(
         origin: ctx.config.publicOrigin,
       }),
       ...(simulation ? { simulation: true } : {}),
+      kind: 'org.new-org-invitation',
     });
   } catch (err) {
-    ctx.log.error({ err, to }, 'failed to send invitation mail');
+    if (!mailErrorLogged(err)) ctx.log.error({ err, to }, 'failed to send invitation mail');
   }
 }
 

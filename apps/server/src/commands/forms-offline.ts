@@ -474,15 +474,16 @@ async function sendOne(
     const email = await decryptFor(ctx, OFFLINE_EMAIL_PURPOSE, id, c.email_enc);
     const url = await clientLinkUrl(ctx, c.org_id, c.form_id, issued.linkId);
     if (!url) throw new Error('link not available');
-    await ctx.mailer.send(
-      formSecureLinkMail({
+    await ctx.mailer.send({
+      ...formSecureLinkMail({
         to: email,
         firmName: await firmName(ctx, c.org_id),
         link: url,
         expiresAt: issued.expiresAt,
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'forms.secure-link',
+    });
     sent = true;
   } catch (err: any) {
     keyUnreadable = /unsupported state|unable to authenticate|unknown secret format|bad decrypt/i.test(
@@ -642,15 +643,16 @@ export async function resendOfflineLink(ctx: Ctx, who: Who, id: string): Promise
   });
   if (!n) throw badRequest('resend_limit', `The link was already sent again ${OFFLINE_MAX_RESENDS} times.`);
   try {
-    await ctx.mailer.send(
-      formSecureLinkMail({
+    await ctx.mailer.send({
+      ...formSecureLinkMail({
         to: email,
         firmName: await firmName(ctx, c.org_id),
         link: url,
         expiresAt: new Date(l.expires_at),
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'forms.secure-link-resend',
+    });
   } catch {
     // The transport error can quote the recipient: never log, return or rethrow it.
     try {

@@ -159,7 +159,7 @@ export async function sendMails(ctx: Ctx, ws: WsRef, mails: Mail[]): Promise<voi
   if (!user) return;
   for (const m of mails) {
     try {
-      await ctx.mailer.send({ to: user.email, subject: m.subject, text: m.text });
+      await ctx.mailer.send({ to: user.email, subject: m.subject, text: m.text, kind: 'workstation.notice' });
     } catch {
       // a mail that cannot be sent never stops the report: the notice is on the desk
     }
