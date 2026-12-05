@@ -1,4 +1,5 @@
 import {
+  type CiVerdict,
   evaluateGate,
   type Gate,
   type GateEvidence,
@@ -9,6 +10,7 @@ import {
   resolveGate,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
+import { type CiEnvRepo, collectCiFacts, gatesRequireCi } from './ci-gate.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 
 /**
@@ -92,7 +94,14 @@ export async function cardRepoId(db: Queryable, cardId: string): Promise<string 
 
 export async function collectGateFacts(
   db: Queryable,
-  p: { orgId: string; projectId: string; commit: string | null; now: Date },
+  p: {
+    orgId: string;
+    projectId: string;
+    commit: string | null;
+    now: Date;
+    /** Collect CI facts (only when a gate requires `ci`): the repository deployed and why the set is not read. */
+    withCi?: { repo: CiEnvRepo | null; notReadReason?: string | undefined } | undefined;
+  },
 ): Promise<GateFacts> {
   const envRuns: GateFacts['envRuns'] = {};
   for (const r of await rows(
@@ -154,12 +163,24 @@ export async function collectGateFacts(
     checks,
     phaseDoneCommits,
     latestMergeCommit: merge?.commit ?? null,
+    ...(p.withCi
+      ? {
+          ci: await collectCiFacts(db, {
+            projectId: p.projectId,
+            repo: p.withCi.repo,
+            commit: p.commit,
+            notReadReason: p.withCi.notReadReason,
+          }),
+        }
+      : {}),
   };
 }
 
 export interface EnvGateVerdict extends GateVerdict {
   /** The gates that were evaluated (the recipe's and the bindings'), for the audit event. */
   gates: Array<{ label: string; gate: Gate }>;
+  /** With a CI verdict: what is missing besides CI (empty: only CI holds the deploy back). */
+  missingOther?: string[] | undefined;
 }
 
 /** All applicable gates must hold; the evidence of each is kept. */
@@ -175,6 +196,10 @@ export async function evaluateEnvGate(
     repoId?: string | null;
     /** Only the requirements: the release window and the freeze are left out (release readiness). */
     requiresOnly?: boolean;
+    /** The repository deployed (for the CI gate); without it a `ci` requirement fails closed. */
+    repo?: CiEnvRepo | null;
+    /** Why the repositories in this version could not be read (the CI gate then fails closed with it). */
+    ciNotReadReason?: string | undefined;
   },
 ): Promise<EnvGateVerdict> {
   const { gates, missingPreset } = await effectiveGates(db, p);
@@ -185,13 +210,28 @@ export async function evaluateEnvGate(
       evidence: [],
       gates,
     };
-  const facts = await collectGateFacts(db, p);
+  const withCi = gatesRequireCi(gates)
+    ? { repo: p.repo ?? null, notReadReason: p.ciNotReadReason }
+    : undefined;
+  const facts = await collectGateFacts(db, { ...p, withCi });
   const missing: string[] = [];
   const evidence: GateEvidence[] = [];
+  let ci: CiVerdict | undefined;
   for (const g of gates) {
     const v = evaluateGate(p.requiresOnly ? { requires: g.gate.requires } : g.gate, facts);
     missing.push(...v.missing);
-    evidence.push(...v.evidence);
+    // every gate sees the same facts, so the CI verdict is the same; the first one is kept and its evidence once
+    if (!ci && v.ci) ci = v.ci;
+    for (const e of v.evidence)
+      if (!evidence.some((x) => x.requirement === e.requirement && x.ref === e.ref && x.detail === e.detail))
+        evidence.push(e);
   }
-  return { satisfied: missing.length === 0, missing: [...new Set(missing)], evidence, gates };
+  const all = [...new Set(missing)];
+  return {
+    satisfied: all.length === 0,
+    missing: all,
+    evidence,
+    gates,
+    ...(ci ? { ci, missingOther: all.filter((m) => !ci.missing.includes(m)) } : {}),
+  };
 }
