@@ -354,7 +354,16 @@ export const envLines = (env: Record<string, string> | undefined): string =>
     .map(([k, v]) => `${k}=${v}`)
     .join('\n');
 
-/** Variables edited as text, so a half-typed line is kept while typing. */
+const sameEnv = (a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean => {
+  const ka = Object.keys(a ?? {});
+  const kb = Object.keys(b ?? {});
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b ?? {}, k) && a?.[k] === b?.[k]);
+};
+
+/**
+ * Variables edited as text, so a half-typed line is kept while typing. When the variables underneath change
+ * from outside (a job or step was removed or moved, so this row now shows another one), the text follows them.
+ */
 function EnvField({
   label,
   value,
@@ -364,7 +373,10 @@ function EnvField({
   value: Record<string, string> | undefined;
   onChange: (env: Record<string, string> | undefined) => void;
 }) {
-  const [text, setText] = useState(() => envLines(value));
+  const [typed, setText] = useState(() => envLines(value));
+  const inSync = sameEnv(parseEnvLines(typed), value);
+  const text = inSync ? typed : envLines(value);
+  if (!inSync) setText(text);
   return (
     <label className="block text-sm">
       <span className="sr-only">{label}</span>

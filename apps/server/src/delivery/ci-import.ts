@@ -232,7 +232,9 @@ export async function importCiProposal(
     return {
       ...base,
       status: 'no_workflows',
-      message: `No ${importer.label} workflows found in ${where} of ${repo.name} on ${branch} (${shortSha}).`,
+      message: skippedFiles.length
+        ? `No readable ${importer.label} workflows found in ${where} of ${repo.name} on ${branch} (${shortSha}): ${skippedFiles.length} ${skippedFiles.length === 1 ? 'file was' : 'files were'} not read (listed below).`
+        : `No ${importer.label} workflows found in ${where} of ${repo.name} on ${branch} (${shortSha}).`,
       definition: null,
       items: [],
       files: [],

@@ -57,6 +57,11 @@ export function CiImportReview({
         <Callout tone="info" data-testid="ci-import-none">
           {p.message}
         </Callout>
+        {p.skippedFiles.map((f) => (
+          <Callout key={f.path} tone="danger" data-testid="ci-import-file-skipped">
+            {f.path}: {f.reason}
+          </Callout>
+        ))}
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Close
         </Button>

@@ -2,7 +2,7 @@ import type { CiDefinition, CiImportProposalDto } from '@aom/shared';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { envLines, parseEnvLines } from '../components/delivery/CiChecksBlock.tsx';
+import { CiJobEditor, envLines, parseEnvLines } from '../components/delivery/CiChecksBlock.tsx';
 import { CiImportReview } from '../components/delivery/CiImportReview.tsx';
 
 vi.mock('../api/queries/ci-checks.ts', () => ({}));
@@ -126,6 +126,24 @@ describe('CiImportReview', () => {
     expect(screen.queryByTestId('ci-editor')).toBeNull();
   });
 
+  it('no workflows read: the files that were not read are named', () => {
+    render(
+      <CiImportReview
+        proposal={proposal({
+          status: 'no_workflows',
+          message: 'No readable GitHub Actions workflows found in .github/workflows of acme/web on main (aaaaaaa).',
+          definition: null,
+          items: [],
+          files: [],
+          skippedFiles: [{ path: '.github/workflows/huge.yml', reason: 'larger than 256 KiB, not read' }],
+        })}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ci-import-file-skipped').textContent).toContain('huge.yml');
+  });
+
   it('file errors are shown and nothing proposed starts from an empty job', () => {
     render(
       <CiImportReview
@@ -151,6 +169,79 @@ describe('CiImportReview', () => {
     expect(screen.getByTestId('ci-import-file-error').textContent).toContain('line 3');
     expect(screen.getByTestId('ci-import-file-skipped').textContent).toContain('symbolic link');
     expect((screen.getByLabelText('Job name') as HTMLInputElement).value).toBe('Job 1');
+  });
+});
+
+describe('CiJobEditor variables follow their row', () => {
+  const twoJobs = (): CiDefinition => ({
+    version: 1,
+    repo: 'acme/web',
+    jobs: [
+      {
+        name: 'Lint',
+        env: { LINT_ONLY: '1' },
+        services: [],
+        secrets: [],
+        steps: [{ name: 'Lint', run: 'pnpm lint' }],
+      },
+      {
+        name: 'Tests',
+        env: { NODE_ENV: 'test' },
+        services: [],
+        secrets: [],
+        steps: [
+          { name: 'Unit', env: { SUITE: 'unit' }, run: 'pnpm test' },
+          { name: 'Build', env: { MODE: 'prod' }, run: 'pnpm build' },
+        ],
+      },
+    ],
+  });
+  const jobVars = () =>
+    screen.getAllByLabelText('Variables (NAME=value, one per line)') as HTMLTextAreaElement[];
+
+  it('removing job 1 shows and edits the variables of the job that moved up', async () => {
+    const onSave = vi.fn();
+    render(<CiJobEditor initial={twoJobs()} onSave={onSave} onCancel={vi.fn()} />);
+    expect(jobVars().map((t) => t.value)).toEqual(['LINT_ONLY=1', 'NODE_ENV=test']);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove job' })[0] as HTMLElement);
+    expect(jobVars().map((t) => t.value)).toEqual(['NODE_ENV=test']);
+    expect((screen.getByLabelText('Step 1 variables') as HTMLTextAreaElement).value).toBe('SUITE=unit');
+    await userEvent.type(jobVars()[0] as HTMLElement, '\nCI=1');
+    await userEvent.click(screen.getByTestId('ci-editor-save'));
+    const saved = onSave.mock.calls[0]?.[0] as CiDefinition;
+    expect(saved.jobs).toHaveLength(1);
+    expect(saved.jobs[0]?.name).toBe('Tests');
+    expect(saved.jobs[0]?.env).toEqual({ NODE_ENV: 'test', CI: '1' });
+  });
+
+  it('moving a step shows and edits the variables of the step that moved', async () => {
+    const onSave = vi.fn();
+    const def = twoJobs();
+    def.jobs = def.jobs.slice(1);
+    render(<CiJobEditor initial={def} onSave={onSave} onCancel={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Move step 2 up' }));
+    const step1 = screen.getByLabelText('Step 1 variables') as HTMLTextAreaElement;
+    const step2 = screen.getByLabelText('Step 2 variables') as HTMLTextAreaElement;
+    expect(step1.value).toBe('MODE=prod');
+    expect(step2.value).toBe('SUITE=unit');
+    await userEvent.type(step1, '\nX=1');
+    await userEvent.click(screen.getByTestId('ci-editor-save'));
+    const saved = onSave.mock.calls[0]?.[0] as CiDefinition;
+    expect(saved.jobs[0]?.steps.map((s) => [s.name, s.env])).toEqual([
+      ['Build', { MODE: 'prod', X: '1' }],
+      ['Unit', { SUITE: 'unit' }],
+    ]);
+  });
+
+  it('keeps a half-typed line while typing', async () => {
+    const def = twoJobs();
+    def.jobs = def.jobs.slice(0, 1);
+    render(<CiJobEditor initial={def} onSave={vi.fn()} onCancel={vi.fn()} />);
+    const field = jobVars()[0] as HTMLTextAreaElement;
+    await userEvent.type(field, '\nFOO');
+    expect(field.value).toBe('LINT_ONLY=1\nFOO');
+    await userEvent.type(field, '=');
+    expect(field.value).toBe('LINT_ONLY=1\nFOO=');
   });
 });
 
