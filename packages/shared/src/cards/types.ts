@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { E2E_CHANGES_PER_CARD_MAX, E2eChangeClaimSchema, E2eChangeResultSchema } from './e2e-changes.ts';
 
 export const CardType = z.enum([
   'feature',
@@ -186,6 +187,12 @@ export const TestEvidence = z.object({
    * the product is wrong (a bug card for the builder).
    */
   failureScope: z.enum(['product', 'e2e_spec']).optional(),
+  /**
+   * The tester's result for each open "E2E change required" entry. The CLI sends `claims` (entry numbers); the runner
+   * checks them, maps them to entry ids and finds the commit, and sends `e2eChanges` (any agent-sent value is replaced).
+   */
+  e2eChangeClaims: z.array(E2eChangeClaimSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
+  e2eChanges: z.array(E2eChangeResultSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
 });
 export type TestEvidence = z.infer<typeof TestEvidence>;
 

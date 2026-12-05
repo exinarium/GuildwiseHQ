@@ -11,6 +11,7 @@ import {
   DesignAssumptionSchema,
   type DesignSizeData,
   type DevopsShift,
+  type E2eChangeClaim,
   formatCommandLine,
   formatLedgerMatches,
   IPC_REPORT_PATH,
@@ -21,6 +22,7 @@ import {
   type LedgerMatch,
   PREP_OUTCOME,
   parseCommandLine,
+  parseE2eChangeNotMade,
   parseRunHealth,
   parseRunPort,
   parseSeamFlag,
@@ -472,6 +474,26 @@ const outcome = (outcomeId: string, note: string, data: Record<string, unknown> 
   note,
   data,
 });
+
+/**
+ * `--e2e-change-made <n>` / `--e2e-change-not-made "<n>: <why>"` of `aom test pass|fail`: the tester's result for each
+ * open "E2E change required" entry (the runner checks them and finds the commit). Nothing when neither is given.
+ */
+export function e2eChangeClaims(p: Parsed): { e2eChangeClaims?: E2eChangeClaim[] } {
+  const claims: E2eChangeClaim[] = [];
+  for (const raw of many(p, 'e2e-change-made')) {
+    const n = Number(raw.trim());
+    if (!Number.isInteger(n) || n < 1)
+      throw new UsageError(`--e2e-change-made takes an entry number, not "${raw}"`);
+    claims.push({ n, made: true });
+  }
+  for (const raw of many(p, 'e2e-change-not-made')) {
+    const parsed = parseE2eChangeNotMade(raw);
+    if (!parsed) throw new UsageError(`--e2e-change-not-made takes "<n>: <why>", not "${raw}"`);
+    claims.push({ n: parsed.n, made: false, why: parsed.why.slice(0, 1000) });
+  }
+  return claims.length > 0 ? { e2eChangeClaims: claims } : {};
+}
 
 /** `--risk low|medium|high --risk-file <md> [--qa-focus "<text>"]` of `aom review`: nothing when `--risk` is absent. */
 function reviewRiskData(ctx: AomContext, p: Parsed): Record<string, unknown> {
@@ -1909,6 +1931,20 @@ const VERBS: Record<string, Verb> = {
     ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
     return 0;
   },
+  /** `aom e2e-change --path <spec>... --change "<what>"` (planner, architect, reviewers): a spec change for the tester. */
+  'e2e-change': async (ctx, p) => {
+    const paths = many(p, 'path')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const change = (textFlag(ctx, p, 'change', false) ?? '').trim();
+    if (paths.length === 0 || !change)
+      throw new UsageError(
+        'usage: aom e2e-change --path <existing spec> [--path <spec>]... --change "<what to change>"',
+      );
+    const r = (await rpc(ctx, 'card.e2e_change', { paths, change })) as { message?: string } | undefined;
+    ctx.io.out(`${r?.message ?? 'Recorded.'}\n`);
+    return 0;
+  },
   publish: async (ctx, p) => {
     const file = one(p, 'file');
     if (!file)
@@ -1986,6 +2022,7 @@ const VERBS: Record<string, Verb> = {
           commands: many(p, 'command'),
           summary,
           outputExcerpt: text.slice(1000, 5000),
+          ...e2eChangeClaims(p),
         }),
       );
     }
@@ -2006,6 +2043,7 @@ const VERBS: Record<string, Verb> = {
           summary: note.slice(0, 1000),
           commands: many(p, 'command'),
           outputExcerpt: evidence.slice(0, 4000),
+          ...e2eChangeClaims(p),
         }),
       );
     }
@@ -3075,8 +3113,9 @@ export const USAGE = `usage: aom <verb> [options]
   review changes --reason <r>[,<r>] --score <1-5> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
-  test pass --evidence "<text>" [--command "<cmd>"]...
-  test fail --title "<bug>" --note "<text>" [--scope product|e2e-spec] [--evidence "<text>"] [--command "<cmd>"]...
+  e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage
+  test pass --evidence "<text>" [--command "<cmd>"]... [--e2e-change-made <n>]... [--e2e-change-not-made "<n>: <why>"]...
+  test fail --title "<bug>" --note "<text>" [--scope product|e2e-spec] [--evidence "<text>"] [--command "<cmd>"]... [--e2e-change-made <n>]... [--e2e-change-not-made "<n>: <why>"]...
   outcome <id> --note "<text>" [--data-file <json>]
   batch done|ask|skip|fail ...   BA batch intake: end the shift for this ticket (done: cards created; ask: one question for the owner, who answers on the desk; skip; fail)
   answer --item <id> --text "<answer>" [--option <id>] [--keep-blocked-until "<condition>"]   answer a colleague's question (question shifts); --keep-blocked-until keeps the asker's card parked

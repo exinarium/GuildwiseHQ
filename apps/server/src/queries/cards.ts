@@ -35,6 +35,7 @@ import { canSendCardToBa } from '../commands/ba-intake.ts';
 import { attachmentsOf } from '../commands/card-attachments.ts';
 import { effectiveCompletion } from '../commands/completion.ts';
 import { cardDesignGateRefusal } from '../commands/design-gate.ts';
+import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { currentNeedsSplitRecord, needsSplitTaken } from '../commands/needs-split.ts';
 import { memberRefusal } from '../commands/phases.ts';
 import { cardQaDto } from '../commands/qa.ts';
@@ -160,6 +161,7 @@ export async function toCardDto(ctx: Ctx, c: Row): Promise<CardDto> {
     riskTier: c.risk_tier,
     riskTierOverridden: c.risk_tier_overridden,
     reviewRisk: reviewRiskDto(c),
+    e2eChanges: e2eChangesOf(c),
     ...(c.head_sha || c.group_id || c.card_brief ? { lean: leanCardDto(c) } : {}),
     docsNeeded: c.docs_needed,
     designNeeded: c.design_needed ?? false,

@@ -350,6 +350,7 @@ export const RpcMethodSchema = z.enum([
   /** Lean Team v3 (lean team): the planner or architect puts a card in a group (`aom group set <id>`) and writes its Card Brief (`aom brief`). */
   'card.group',
   'card.brief',
+  'card.e2e_change',
   /** Lean Team v3: has the question of this shift been answered yet (`aom question --wait` polls it). */
   'question.status',
   /** The tester's environment (#59): `aom env info|logs|restart|suites`, answered by the runner (suites: by the server). */

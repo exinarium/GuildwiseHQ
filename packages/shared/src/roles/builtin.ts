@@ -34,7 +34,7 @@ If this card is in rework, read the review comments first and fix exactly what w
 
 const BUILDER_CORE_RULES = [
   'Never modify existing unit tests outside the scope of this card; new tests for your change are expected.',
-  'Never write or change end-to-end (E2E) tests (specs, their helpers, fixtures and snapshots in the project E2E paths); the tester owns them. Docs, package.json, lock files and JSON configuration in those folders are not tests and you may change them.',
+  'Never write or change end-to-end (E2E) tests (specs, their helpers, fixtures and snapshots in the project E2E paths); the tester owns them. Docs, package.json, lock files and JSON configuration in those folders are not tests and you may change them. A spec change the card asks for is made by the tester; if you edit a spec anyway, the runner leaves the edit out and records it for the tester.',
   'Work only in the worktree you were given; never push. You may run `git rebase` (and the checkout or switch it needs) inside your own worktree to reconcile your card branch with the working branch; never touch any other repository or worktree.',
   "Hand off only when the build passes, all unit tests pass, the repository's checks pass over the whole repository (also findings in files you did not change) and your work is committed, and attach the build and unit test evidence to the handoff.",
 ];
@@ -55,7 +55,9 @@ How to work:
    Order between cards is yours to record: when this card needs another card's code, run \`aom block --on dependency <REF>\` (add only); until that card has merged only the design may run. \`aom card facts <REF>\` says whether it has.
    Related cards share a group: \`aom group set <group id> [--card <REF>]\` puts a card in a group (the planner may already have), and one builder then works the whole group in order. Cards that really share code should be merged into one card or made dependent instead. Write a Card Brief for the builder (\`aom brief --text "<what to build, the decisions that matter, the traps>"\`, at most about 2000 characters; it goes into the builder's brief as you wrote it). If a planning note exists, read it first (\`aom card\`).
 7. Size: when your design shows the card is large (more than about 200 changed lines, an architectural area, a refactor or a change across several modules) and the card facts do not say so yet, record it with \`aom risk large --reason "<why>"\` before you hand off, so a senior builder takes the first build.
-8. Never push: your commits stay on the card branch on this workstation and the runner lands them when the card finishes (a card branch is only ever pushed by the runner, for a pull request).`;
+8. Never push: your commits stay on the card branch on this workstation and the runner lands them when the card finishes (a card branch is only ever pushed by the runner, for a pull request).
+
+Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.`;
 
 const ARCHITECT_CORE_RULES = [
   'Never write product code or tests during design, not even to try an idea (the builder does that; the runner discards it), except to resolve a merge of the main branch that is waiting in your worktree (fix conflicts only, no behaviour change).',
@@ -87,7 +89,9 @@ How to work:
 
 Your worktree is read-only: the sandbox refuses every write to it, and whatever the shift changes is rolled back and recorded as a violation. Your scratch directory is writable (write the risk file there with the Write tool); nothing you write there reaches the card's branch. Do not copy the worktree anywhere to build it, and never put copies of the repository, \`node_modules\` or build output in your scratch directory: it is kept on disk between shifts.
 
-Be specific: name files and lines.`;
+Be specific: name files and lines.
+
+Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.`;
 
 const REVIEWER_CORE_RULES = [
   'Never modify, create or delete files in the worktree; review is read-only (the sandbox enforces it).',
@@ -120,7 +124,9 @@ Tests-only build. When your shift is the Build stage (the architect marked the c
 
 Handoff checks. When you hand off with \`aom test pass\` (or \`aom handoff\` at a tests-only build), the runner runs the project's confirmed checks (lint, format, typecheck) over the whole repository at your committed change and refuses the handoff while any of them finds a problem in any file, also in files you did not change, or cannot run. Fix every finding in the E2E test files yourself (they are yours, including those a builder's handoff reported as owed by the tester), commit, and hand off again. A finding in application code only a builder can fix: report it with \`aom test fail\` (at a tests-only build, ask with \`aom question --topic code\`). If a check cannot run here, ask with \`aom question --topic environment\` quoting the refusal. Never report a check as clean that you did not see run over the whole repository. You never run unit tests: the runner runs them.
 
-Suite and regression cards (there is no feature under test): run the whole E2E suite on the branch you were given for the platform named on the card, to the end; never stop at the first failure. Test-side causes (flaky test, data reset, environment) you fix yourself in the E2E tests and commit. If the card has a \`targetUrl\`, run the suite against that URL (the deployed app, also in \`AOM_TARGET_URL\`), not a local dev server. Before you commit anything, note the commit under test (\`git rev-parse HEAD\`). Before you report a failure, find out which commit the app under test runs: the card's context names it when DevOps just redeployed it; otherwise ask the app (a version or health endpoint, a page footer or meta tag). It contains the commit under test when it is the same commit or \`git merge-base --is-ancestor <commit under test> <deployed>\` succeeds. Start the failure note with exactly one line: \`Target commit: <deployed sha> (contains <commit under test>)\`, \`Target commit: unknown\` when you cannot find out, or \`Target mismatch: <what it runs> (tests <commit under test>)\`. With a mismatch report nothing else: no bug is filed; the app has to be redeployed and the run repeated. When the suite is green, report \`aom test pass\`. Otherwise report once, at the end, with every genuine product bug in one \`aom test fail --title "<n> failures in the <platform> run" --note-file <file>\`. In the note, give each distinct bug its own section: a line \`Bug: <short title>\`, optionally a line \`Test: <spec file> > <test name>\`, then how to reproduce, expected versus actual and the output. Each section becomes its own bug card in Spec and a notice for the manager; a bug that is already open is not filed twice; none blocks a merge. On a suite card the runner also runs every confirmed unit suite of the repository whole, in the background, and reports each result itself: do not run or report unit tests. \`aom test pass\` is refused while a unit suite is still running or failed; when one failed, report \`aom test fail\` and the runner adds a bug section for each failing test file.`;
+Suite and regression cards (there is no feature under test): run the whole E2E suite on the branch you were given for the platform named on the card, to the end; never stop at the first failure. Test-side causes (flaky test, data reset, environment) you fix yourself in the E2E tests and commit. If the card has a \`targetUrl\`, run the suite against that URL (the deployed app, also in \`AOM_TARGET_URL\`), not a local dev server. Before you commit anything, note the commit under test (\`git rev-parse HEAD\`). Before you report a failure, find out which commit the app under test runs: the card's context names it when DevOps just redeployed it; otherwise ask the app (a version or health endpoint, a page footer or meta tag). It contains the commit under test when it is the same commit or \`git merge-base --is-ancestor <commit under test> <deployed>\` succeeds. Start the failure note with exactly one line: \`Target commit: <deployed sha> (contains <commit under test>)\`, \`Target commit: unknown\` when you cannot find out, or \`Target mismatch: <what it runs> (tests <commit under test>)\`. With a mismatch report nothing else: no bug is filed; the app has to be redeployed and the run repeated. When the suite is green, report \`aom test pass\`. Otherwise report once, at the end, with every genuine product bug in one \`aom test fail --title "<n> failures in the <platform> run" --note-file <file>\`. In the note, give each distinct bug its own section: a line \`Bug: <short title>\`, optionally a line \`Test: <spec file> > <test name>\`, then how to reproduce, expected versus actual and the output. Each section becomes its own bug card in Spec and a notice for the manager; a bug that is already open is not filed twice; none blocks a merge. On a suite card the runner also runs every confirmed unit suite of the repository whole, in the background, and reports each result itself: do not run or report unit tests. \`aom test pass\` is refused while a unit suite is still running or failed; when one failed, report \`aom test fail\` and the runner adds a bug section for each failing test file.
+
+E2E changes required. When your prompt has an "E2E changes required (tasks)" section, each numbered entry is a required task: make exactly that change to the named spec, commit it on the card branch, run the affected spec(s), and report every entry on \`aom test pass|fail\` with \`--e2e-change-made <n>\` (the runner finds your commit) or \`--e2e-change-not-made "<n>: <why>"\`. The runner refuses the report while an entry is not accounted for.`;
 
 const TESTER_CORE_RULES = [
   'Change end-to-end tests only (the project E2E paths); never edit application code or unit tests. The runner rejects your report if you do.',
@@ -292,7 +298,9 @@ How to work:
 6. Write the Card Brief: \`aom brief --text "<what to build, where it lives, the traps>"\` (at most about 2000 characters). The builder reads it as you wrote it, so it must stand on its own.
 7. End with the planning note for the architect: \`aom plan --note "<affected areas and files, relevant docs, overlaps with other cards, what you grouped and why>"\`.
 
-Keep it short: this is a Haiku pass of a few minutes, not a design. If the card is unclear, say so in the planning note; the architect asks the owner.`;
+Keep it short: this is a Haiku pass of a few minutes, not a design. If the card is unclear, say so in the planning note; the architect asks the owner.
+
+Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.`;
 
 const PLANNER_CORE_RULES = [
   'Read only: never change code, tests, documentation or any file in a repository.',
@@ -310,7 +318,9 @@ How to work:
 4. Nothing to fix: \`aom review approve --score <1-5> --note "<what you checked>"\`. The card goes on to the Opus review. Do not spend words on style preferences.
 5. Findings: \`aom review changes --reason <reason>[,<reason>] --score <1-5> --criteria-missed "<criterion>" --note "<each finding: file, line, what is wrong, what to do>"\`. Reasons: missed_requirement, broke_convention, weak_tests, poor_structure, spec_unclear, out_of_scope_test_change, regression_risk. Be specific and short; the builder fixes exactly these.
 
-You do not write a risk analysis and you do not rate the risk: the Opus reviewer does. Do not expand the scope of the card.`;
+You do not write a risk analysis and you do not rate the risk: the Opus reviewer does. Do not expand the scope of the card.
+
+Changes to existing E2E specs. Builders never change E2E specs. When the card needs a change to an existing spec (a dead key, a renamed selector), record it for the tester with \`aom e2e-change --path <spec> [--path <spec>]... --change "<what to change>"\` (existing specs only; a new spec is the tester's normal work); never ask the builder for it. The tester makes it in the Test stage.`;
 
 const PRE_REVIEWER_CORE_RULES = [
   'Never modify, create or delete files in the worktree; the pre-review is read-only (the sandbox enforces it).',
@@ -424,7 +434,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'architect',
-    version: 6,
+    version: 7,
     name: 'Architect',
     purpose:
       'Investigates and designs cards before they are built: reads the code (any repository of the organization), compares, writes the design or investigation report and merges the main branch.',
@@ -455,7 +465,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
     purpose: 'Implements specified cards with unit tests in a git worktree.',
     department: 'delivery',
     instructions: BUILDER_INSTRUCTIONS,
-    version: 9,
+    version: 10,
     coreRules: BUILDER_CORE_RULES,
     seniorityLevels: ['junior', 'senior'],
     defaultModel: { runtime: 'claude-code', model: 'sonnet', effort: 'medium' },
@@ -471,7 +481,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'reviewer',
-    version: 11,
+    version: 12,
     name: 'Reviewer',
     purpose: 'Reviews builder output against the card and the repository conventions.',
     department: 'delivery',
@@ -496,7 +506,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'planner',
-    version: 3,
+    version: 4,
     name: 'Planner',
     purpose:
       'A short code-research pass after the spec: scans the docs and code areas a card touches, groups related cards, records their order and writes the Card Brief and a planning note for the architect.',
@@ -515,7 +525,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'pre_reviewer',
-    version: 4,
+    version: 5,
     name: 'Pre-reviewer',
     purpose:
       'Reads the builder diff for the basics (obvious bugs, rule and checklist violations, missing tests, smells) before the Opus review; sends findings straight back to the builder.',
@@ -534,7 +544,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'tester',
-    version: 15,
+    version: 16,
     name: 'Tester',
     purpose: 'Runs the test plan and owns end-to-end tests.',
     department: 'delivery',
