@@ -1,4 +1,5 @@
 import {
+  CI_PASSES_AGAIN,
   type CiGateFacts,
   type CiGateRepo,
   type CiHoldRepo,
@@ -161,7 +162,7 @@ export function ciRequestsFor(
 
 export const CI_BLOCKED_SUBKIND = 'ci_blocked';
 export const ciBlockedKey = (projectId: string, env: string): string => `ci_blocked:${projectId}:${env}`;
-export const CI_PASSES_AGAIN = 'CI passes again';
+export { CI_PASSES_AGAIN };
 export const CI_HOLD_GONE = 'No deploy waits for CI any more';
 
 export interface CiHoldSnapshot {
