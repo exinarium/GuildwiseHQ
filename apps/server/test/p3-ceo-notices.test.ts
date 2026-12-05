@@ -162,6 +162,30 @@ describe('p3 card 3: superseded CEO notices close by themselves', () => {
     expect((await noticeById(pending)).answer).toMatch(/DevOps request it was about is done/);
   });
 
+  it.each(['cancelled', 'done', 'failed'])(
+    '[T3a] a needs_you raised while its request was queued closes when the request ends as %s',
+    async (end) => {
+      await clean();
+      const req = await devopsRequest('queued');
+      const pending = await requestNotice('needs_you', req, `Check the Bun install (${end})`);
+      await sweep();
+      expect((await noticeById(pending)).status).toBe('open');
+      await q(`UPDATE devops_requests SET status=$2 WHERE id=$1`, [req, end]);
+      await sweep();
+      const n = await noticeById(pending);
+      expect(n.status).toBe('answered');
+      expect(n.answer).toMatch(new RegExp(`DevOps request it was about is ${end}`));
+    },
+  );
+
+  it('[T3e] a needs_you raised when its request was already cancelled is a report: it stays open', async () => {
+    await clean();
+    const req = await devopsRequest('cancelled');
+    const report = await requestNotice('needs_you', req, 'The Bun install was cancelled');
+    await sweep();
+    expect((await noticeById(report)).status).toBe('open');
+  });
+
   it('[T3a] the CEO pass runs the sweep', async () => {
     await clean();
     const esc = await escalation('Deploy waits for a decision');

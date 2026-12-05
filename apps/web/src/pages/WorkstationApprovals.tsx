@@ -1,4 +1,10 @@
-import type { AddPasskeyRequest, ApprovalItemDto, PasskeyRelayDto, WorkstationPasskeyDto } from '@aom/shared';
+import {
+  type AddPasskeyRequest,
+  type ApprovalItemDto,
+  localStepText,
+  type PasskeyRelayDto,
+  type WorkstationPasskeyDto,
+} from '@aom/shared';
 import { type PublicKeyCredentialCreationOptionsJSON, startRegistration } from '@simplewebauthn/browser';
 import { KeyRound } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -14,7 +20,7 @@ import {
 } from '../api/queries/passkeys.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
 import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
-import { LocalCommand } from '../components/LocalCommand.tsx';
+import { ApprovalsLink, LocalCommand } from '../components/LocalCommand.tsx';
 import {
   Badge,
   Button,
@@ -149,7 +155,19 @@ function HeldPanel({
                   kind={s.kind}
                   testId={`local-step-command-${s.key}`}
                   {...(s.kind === 'devops.ceiling'
-                    ? { windowPort: data.windowPort ?? null, anchor: 'ceiling' as const }
+                    ? {
+                        windowPort: data.windowPort ?? null,
+                        anchor: 'ceiling' as const,
+                        // the ceiling is raised on the approvals page, never by a command
+                        fallback: (
+                          <div className="flex flex-col gap-2" data-testid={`local-step-page-${s.key}`}>
+                            <p className="text-sm text-muted">{localStepText(s.kind)}</p>
+                            {data.windowPort ? (
+                              <ApprovalsLink port={data.windowPort} anchor="ceiling" />
+                            ) : null}
+                          </div>
+                        ),
+                      }
                     : {})}
                 />
               </li>

@@ -283,16 +283,16 @@ export async function recordFailedSignIn(ctx: Ctx, input: LoginFailureInput): Pr
       [userId],
     );
     if (u)
-      await sendSecurityMail(
-        ctx,
-        accountLockedMail({
+      await sendSecurityMail(ctx, {
+        ...accountLockedMail({
           to: u.email,
           name: u.display_name,
           until: new Date(l.until),
           failures: l.failures,
           origin: ctx.config.publicOrigin,
         }),
-      );
+        kind: 'security.account-locked',
+      });
   } catch (err) {
     ctx.log.warn({ err }, 'lock notice failed');
   }

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  CEILING_SECTION,
+  ceilingPageUrl,
   DESK_SUBKIND,
   localCommandOk,
   McpServerInfoSchema,
@@ -159,7 +161,7 @@ export async function sendMails(ctx: Ctx, ws: WsRef, mails: Mail[]): Promise<voi
   if (!user) return;
   for (const m of mails) {
     try {
-      await ctx.mailer.send({ to: user.email, subject: m.subject, text: m.text });
+      await ctx.mailer.send({ to: user.email, subject: m.subject, text: m.text, kind: 'workstation.notice' });
     } catch {
       // a mail that cannot be sent never stops the report: the notice is on the desk
     }
@@ -305,21 +307,38 @@ export interface LocalStepNoticeInput {
   key: string;
   kind: string;
   summary: string;
-  command: string;
+  /** What to paste on the workstation; none for a page-only step (the ceiling, raised on the approvals page). */
+  command?: string;
   cardIds: string[];
   /** The DevOps request a held shift start belongs to (so cancelling the request closes the notice). */
   devopsRequestId?: string;
 }
 
-/** One plain sentence and the command, for a step that waits on the workstation (no mail: Overnight decision 11). */
+/**
+ * One plain sentence and the command, for a step that waits on the workstation (no mail: Overnight decision 11). A step
+ * with no command (the ceiling) names the section of the approvals page on the workstation, with its address when the
+ * workstation reported its approvals page port.
+ */
 export const localStepText = (
   workstation: string,
-  step: { summary: string; command: string },
+  step: { summary: string; command?: string },
   sentence: string,
-): { title: string; body: string } => ({
-  title: `Waiting on ${workstation}: ${step.summary}`.slice(0, 200),
-  body: `${sentence}\n\nOn ${workstation}, paste this into a terminal:\n\n${step.command}`,
-});
+  windowPort?: number | null,
+): { title: string; body: string } => {
+  const title = `Waiting on ${workstation}: ${step.summary}`.slice(0, 200);
+  if (step.command)
+    return {
+      title,
+      body: `${sentence}\n\nOn ${workstation}, paste this into a terminal:\n\n${step.command}`,
+    };
+  const url = ceilingPageUrl(windowPort);
+  return {
+    title,
+    body: url
+      ? `${sentence}\n\nOn ${workstation}, open ${CEILING_SECTION}:\n\n${url}`
+      : `${sentence}\n\nOn ${workstation}, open ${CEILING_SECTION}.`,
+  };
+};
 
 /**
  * gate-fixes-5 (R7): the local deny command of a held item's notice (`held:<id>` whose command is `<cli> approve <id>`):
@@ -343,6 +362,8 @@ export async function syncLocalStepNotices(
   ws: WsRef,
   steps: LocalStepNoticeInput[],
   sentenceOf: (kind: string) => string,
+  /** The port of the workstation's approvals page, for the address of a page-only step. */
+  windowPort?: number | null,
 ): Promise<void> {
   const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
   if (!w) return;
@@ -362,15 +383,17 @@ export async function syncLocalStepNotices(
     const wanted = steps.map((s) => ({
       key: `${prefix}${s.key}`,
       subkind: DESK_SUBKIND.workstationLocalStep,
-      ...localStepText(w.name, s, sentenceOf(s.kind)),
+      ...localStepText(w.name, s, sentenceOf(s.kind), windowPort),
       orgIds: ownOrgs,
       affectedCardIds: s.cardIds,
       data: {
-        command: s.command,
+        ...(s.command ? { command: s.command } : {}),
         stepKind: s.kind,
         workstationName: w.name,
         ...(s.devopsRequestId ? { devopsRequestId: s.devopsRequestId } : {}),
-        ...(heldDenyCommand(s.key, s.command) ? { denyCommand: heldDenyCommand(s.key, s.command) } : {}),
+        ...(s.command && heldDenyCommand(s.key, s.command)
+          ? { denyCommand: heldDenyCommand(s.key, s.command) }
+          : {}),
       },
     }));
     // A held item's notice the owner closed stays closed while that item still waits (T6). Other steps come back.

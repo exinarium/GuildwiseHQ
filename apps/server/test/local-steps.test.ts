@@ -86,6 +86,39 @@ describe('local steps', () => {
   });
 });
 
+describe('the ceiling step points at the approvals page, never at setup', () => {
+  it('a ceiling step without a command, and an older runner’s with `setup`, name the page and its address', async () => {
+    hello({ cli: CLI, windowPort: 47613 });
+    await r.waitFor('welcome');
+    const ceiling = (key: string, command?: string) => ({
+      key,
+      kind: 'devops.ceiling',
+      summary: 'DevOps asked for Docker, above the limit set on this computer',
+      ...(command ? { command } : {}),
+    });
+    r.send('approvals.held', {
+      items: [],
+      steps: [ceiling('devops.ceiling:docker'), ceiling('devops.ceiling:recipe:p1', `${CLI} setup`)],
+    });
+    const open = async () =>
+      (await notices('workstation_local_step')).filter(
+        (n) => n.status === 'open' && n.data.stepKind === 'devops.ceiling',
+      );
+    await until(async () => (await open()).length === 2, 3000, 'ceiling notices');
+    for (const n of await open()) {
+      expect(n.body).toContain('Approvals on this computer > The most DevOps may get');
+      expect(n.body).toContain('http://127.0.0.1:47613/#ceiling');
+      expect(n.body).not.toMatch(/setup|paste this/);
+      expect(n.data).not.toHaveProperty('command');
+    }
+    const steps = (await ws())?.localAuthority.steps as Array<Record<string, unknown>>;
+    expect(steps.filter((s) => s.kind === 'devops.ceiling')).toHaveLength(2);
+    expect(JSON.stringify(steps)).not.toMatch(/setup/);
+    r.send('approvals.held', { items: [], steps: [] });
+    await until(async () => (await open()).length === 0, 3000, 'closed');
+  });
+});
+
 describe('T6: a notice the owner closed stays closed while the same held item waits', () => {
   const now = new Date();
   const heldItem = (id: string) => ({

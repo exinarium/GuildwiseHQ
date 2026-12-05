@@ -37,6 +37,7 @@ async function notify(
         origin,
       }),
       ...(n.orgId ? { orgId: n.orgId } : {}),
+      kind: 'platform.notify',
     });
 }
 
@@ -89,9 +90,8 @@ export async function notifySuperAdmins(ctx: Ctx, notice: SuperAdminNotice): Pro
     );
     const origin = ctx.config.publicOrigin;
     for (const a of admins)
-      await sendQuietly(
-        ctx,
-        platformNoticeMail({
+      await sendQuietly(ctx, {
+        ...platformNoticeMail({
           to: a.email,
           subject: notice.subject,
           heading: notice.heading,
@@ -100,7 +100,8 @@ export async function notifySuperAdmins(ctx: Ctx, notice: SuperAdminNotice): Pro
           linkLabel: notice.linkLabel ?? 'Open the audit log',
           origin,
         }),
-      );
+        kind: 'platform.audit',
+      });
     return admins.length;
   } catch (err) {
     ctx.log.warn({ err, subject: notice.subject }, 'super admin notice failed');

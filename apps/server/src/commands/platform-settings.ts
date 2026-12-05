@@ -2,7 +2,7 @@ import { type PlatformSettings, splitEmails } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one } from '../db/sql.ts';
-import type { MailMessage } from '../mail/mailer.ts';
+import { type MailMessage, mailErrorLogged } from '../mail/mailer.ts';
 import { securityNoticeMail } from '../mail/security-notices.ts';
 import { resetAuditCursor } from './platform-notify.ts';
 
@@ -13,7 +13,8 @@ export async function sendQuietly(ctx: Ctx, msg: MailMessage): Promise<void> {
   try {
     await ctx.mailer.send(msg);
   } catch (err) {
-    // a mail problem never loses the request or the notice
+    // a mail problem never loses the request or the notice; the mailer already logged it (with the kind) when it could
+    if (mailErrorLogged(err)) return;
     ctx.log.warn({ err, to: msg.to, subject: msg.subject }, 'notification mail was not sent');
   }
 }
@@ -117,9 +118,8 @@ async function mailOldAddresses(
   if (same) return;
   const label = field === 'supportEmail' ? 'support' : 'Contact us';
   for (const to of before)
-    await sendQuietly(
-      ctx,
-      securityNoticeMail({
+    await sendQuietly(ctx, {
+      ...securityNoticeMail({
         to,
         subject: `The ${label} address of ${ctx.config.publicOrigin} changed`,
         heading: `The ${label} address changed`,
@@ -134,5 +134,6 @@ async function mailOldAddresses(
         ],
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.notice-address-changed',
+    });
 }

@@ -3,6 +3,7 @@ import {
   LOCAL_STEP_KINDS,
   localCliOk,
   localCommandOk,
+  PAGE_ONLY_STEP_KINDS,
   PASSKEY_APPROVABLE_KINDS,
   PasskeyAlgSchema,
   urlHasPassword,
@@ -95,15 +96,26 @@ export const HeldItemSchema = z.object({
 });
 export type HeldItem = z.infer<typeof HeldItemSchema>;
 
-/** A local step that is not a held item (a DevOps grant, install scripts, setup, ...): what to paste on the machine. */
-export const LocalStepSchema = z.object({
-  /** Stable per step (`devops.grant:<org>`), so the notice is replaced, not duplicated. */
-  key: z.string().min(1).max(200),
-  kind: z.enum(LOCAL_STEP_KINDS),
-  summary: z.string().max(300),
-  command: z.string().max(900).refine(localCommandOk, 'not a local command'),
-  shiftId: z.uuid().optional().catch(undefined),
-});
+/**
+ * A local step that is not a held item (a DevOps grant, install scripts, setup, ...): what to paste on the machine. A
+ * page-only kind (`devops.ceiling`, raised on the local approvals page) has no command; an older runner's command for
+ * one is dropped.
+ */
+export const LocalStepSchema = z
+  .object({
+    /** Stable per step (`devops.grant:<org>`), so the notice is replaced, not duplicated. */
+    key: z.string().min(1).max(200),
+    kind: z.enum(LOCAL_STEP_KINDS),
+    summary: z.string().max(300),
+    command: z.string().max(900).refine(localCommandOk, 'not a local command').optional(),
+    shiftId: z.uuid().optional().catch(undefined),
+  })
+  .refine((s) => PAGE_ONLY_STEP_KINDS.has(s.kind) || s.command !== undefined, 'a command is required')
+  .transform(({ command, ...s }) => {
+    const step: typeof s & { command?: string } = { ...s };
+    if (!PAGE_ONLY_STEP_KINDS.has(s.kind) && command !== undefined) step.command = command;
+    return step;
+  });
 export type LocalStep = z.infer<typeof LocalStepSchema>;
 
 /**

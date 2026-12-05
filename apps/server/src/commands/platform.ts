@@ -336,9 +336,8 @@ async function mailFeatureNotice(
     ownerId,
   ]);
   if (!u) return;
-  await sendQuietly(
-    ctx,
-    securityNoticeMail({
+  await sendQuietly(ctx, {
+    ...securityNoticeMail({
       to: u.email,
       subject: `Features of ${orgName} changed by the platform`,
       heading: 'The platform changed your features',
@@ -353,7 +352,8 @@ async function mailFeatureNotice(
       cta: { label: 'Open organization settings', url: `${ctx.config.publicOrigin}/settings/org` },
       origin: ctx.config.publicOrigin,
     }),
-  );
+    kind: 'platform.feature-notice',
+  });
 }
 
 const STATUS_ACTION: Record<'suspend' | 'reactivate' | 'cancel', OrgStatus> = {

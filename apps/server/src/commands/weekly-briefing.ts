@@ -280,6 +280,7 @@ export async function weeklyBriefingTick(ctx: Ctx): Promise<BriefingResult> {
             unsubscribeUrl: `${ctx.config.publicOrigin}/settings`,
           }),
           orgId: o.id,
+          kind: 'briefing.weekly',
         });
         out.sent++;
       } catch (err) {

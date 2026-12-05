@@ -1,6 +1,6 @@
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
-import type { MailMessage } from '../mail/mailer.ts';
+import { type MailMessage, mailErrorLogged } from '../mail/mailer.ts';
 import { type PasswordChangeHow, passwordChangedMail } from '../mail/templates.ts';
 
 /**
@@ -12,7 +12,8 @@ export async function sendSecurityMail(ctx: Ctx, msg: MailMessage): Promise<void
   try {
     await ctx.mailer.send(msg);
   } catch (err) {
-    ctx.log.warn({ err, subject: msg.subject }, 'security mail was not sent');
+    // the mailer already logged it (with the kind) when it could
+    if (!mailErrorLogged(err)) ctx.log.warn({ err, subject: msg.subject }, 'security mail was not sent');
   }
 }
 
@@ -51,9 +52,8 @@ export async function sendPasswordChangedMail(
       [userId],
     );
     if (!u) return;
-    await sendSecurityMail(
-      ctx,
-      passwordChangedMail({
+    await sendSecurityMail(ctx, {
+      ...passwordChangedMail({
         to: u.email,
         name: u.display_name,
         when: ctx.clock.now(),
@@ -61,7 +61,8 @@ export async function sendPasswordChangedMail(
         how,
         origin: ctx.config.publicOrigin,
       }),
-    );
+      kind: 'security.password-changed',
+    });
   } catch (err) {
     ctx.log.warn({ err }, 'password changed mail failed');
   }

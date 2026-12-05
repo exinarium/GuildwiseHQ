@@ -157,6 +157,7 @@ async function sendMail(
       await ctx.mailer.send({
         ...scheduledReportMail({ to, subject: d.subject, text: d.text, origin: ctx.config.publicOrigin }),
         ...(orgId ? { orgId } : {}),
+        kind: 'schedule.report',
       });
     return { ok: true, retryable: false, durationMs: Date.now() - started };
   } catch (err) {

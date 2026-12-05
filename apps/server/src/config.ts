@@ -11,6 +11,7 @@ import {
   SUPER_ADMIN_IDLE_DEFAULT_SEC,
 } from '@aom/shared';
 import { z } from 'zod';
+import { senderOf } from './mail/sender.ts';
 import { smtpTransportUrl } from './mail/smtp-url.ts';
 import { parseTrustProxy, type TrustProxy } from './trust-proxy.ts';
 
@@ -344,6 +345,11 @@ export function configWarnings(config: Config): string[] {
     out.push(
       'AOM_SMTP_URL uses smtp:// with port 465: mail is sent over TLS as smtps://. Write smtps:// for port 465 (or smtp:// with port 587) to silence this warning.',
     );
+  // A From without an address makes the relay reject the mail (550 missing From): the mailer refuses or ignores it
+  if (!senderOf(config.mailFrom))
+    out.push('AOM_MAIL_FROM has no e-mail address: no mail will be sent until it does.');
+  if (config.supportFrom && !senderOf(config.supportFrom))
+    out.push('AOM_SUPPORT_FROM has no e-mail address: support mail is sent From AOM_MAIL_FROM.');
   return out;
 }
 
