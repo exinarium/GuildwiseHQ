@@ -304,6 +304,7 @@ export const deliveryEvents = [
       sha256: z.string().length(64).nullable(),
       commandId: Id,
       by: Id,
+      importedFrom: z.object({ source: z.string().max(40), commit: z.string().max(64) }).optional(),
     }),
   ),
   defineEvent(

@@ -101,6 +101,9 @@ export type RecipeWriteResult = z.infer<typeof RecipeWriteResultSchema>;
 /** Announced by a runner that keeps `delivery/ci/` out of the recipe bundle and answers `ci.inspect` / `ci.write`. */
 export const CI_CHECKS_CAPABILITY = 'ci-checks:1';
 
+/** Announced by a runner that answers `repo.ci.read` (reading CI configuration files for an import of CI checks). */
+export const CI_IMPORT_CAPABILITY = 'ci-import:1';
+
 export const CiInspectPayloadSchema = z.object({
   projectId: z.uuid(),
   vault: DeployVaultRefSchema,

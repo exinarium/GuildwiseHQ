@@ -25,6 +25,7 @@ import {
   CHECKS_CAPABILITY,
   CHECKS_POLICY_CAPABILITY,
   CI_CHECKS_CAPABILITY,
+  CI_IMPORT_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -187,6 +188,7 @@ import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
 import { probeCommit } from './delivery/commit-probe.ts';
+import { readCiSources } from './git/ci-sources.ts';
 import { DeployConnector } from './delivery/connect.ts';
 import { DeployKeys } from './delivery/deploy-keys.ts';
 import { DeployExecutor } from './delivery/exec.ts';
@@ -2525,6 +2527,8 @@ export class Runner {
         DELIVERY_CAPABILITY,
         // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
         CI_CHECKS_CAPABILITY,
+        // Reads CI configuration files at the tip of a working branch, read-only, for an import of CI checks
+        CI_IMPORT_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // Guided deploy setup: `deploy.probe` and `recipe.write` (docs/design/deploy-run-ux-design.md section 6)
@@ -3233,6 +3237,11 @@ export class Runner {
         void probeCommit({ findRepo: (n) => this.findRepo(n) }, msg)
           .then((r) => this.client.send('repo.commit.probe.result', { ...r }))
           .catch(() => this.log.warn(`commit probe ${msg.requestId} could not be answered`));
+        break;
+      case 'repo.ci.read':
+        void readCiSources({ findRepo: (n) => this.findRepo(n) }, msg)
+          .then((r) => this.client.send('repo.ci.read.result', { ...r }))
+          .catch(() => this.log.warn(`CI source read ${msg.requestId} could not be answered`));
         break;
       case 'relay.serve.result':
         for (const r of msg.refused)
