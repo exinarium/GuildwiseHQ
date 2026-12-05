@@ -273,7 +273,12 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
         p.commitAs,
         boundPostAsFor(p.postAs, p.remoteUrlNormalized, input.appProbe),
       );
-      const sealed = await sealBranch(wt, { branch: p.branchName, base: p.baseBranch, id });
+      const sealed = await sealBranch(wt, {
+        branch: p.branchName,
+        base: p.baseBranch,
+        id,
+        cardRef: p.ref,
+      });
       if (sealed.rewritten > 0 && trusted)
         await recordTip(wt, ref, (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim(), 'rebased');
     } catch (err) {

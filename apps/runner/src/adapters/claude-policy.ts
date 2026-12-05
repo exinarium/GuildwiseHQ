@@ -339,6 +339,8 @@ export const RUNNER_PRIVATE = [
   'toolchains.json',
   'card-branches.json',
   'conflicts.json',
+  // the runner's own recorded moves of card branches (a read-only shift's guard accepts only these)
+  'branch-moves.json',
   // quiet-approvals R2: the exact DevOps jobs approved on this computer
   'approved-requests.json',
   // D1: the runner's private merge repositories (one bare repository per clone)
