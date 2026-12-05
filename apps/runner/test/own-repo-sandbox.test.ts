@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   buildShiftSettings,
   isReadOnlyWorktreeRole,
@@ -51,7 +51,7 @@ function fixture() {
   sh(repo, ['worktree', 'add', '-b', 'fy', y]);
   return { repo, x, y, common: join(repo, '.git') };
 }
-const f = fixture();
+let f!: ReturnType<typeof fixture>;
 const perms = (key: string) => {
   const role = BUILTIN_ROLES.find((r) => r.key === key);
   if (!role) throw new Error(key);
@@ -59,6 +59,9 @@ const perms = (key: string) => {
 };
 
 describe('own repository split off the read-only folders', () => {
+  beforeAll(() => {
+    f = fixture();
+  });
   it('splits a folder that holds the cwd or the git dir, keeps the others', () => {
     const other = join(R(), 'elsewhere');
     mkdirSync(other, { recursive: true });
