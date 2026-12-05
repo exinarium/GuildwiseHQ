@@ -58,6 +58,7 @@ import { NeedsSplitPanel } from '../components/NeedsSplitPanel.tsx';
 import { OutboundHistory } from '../components/OutboundHistory.tsx';
 import { PublicationPanel } from '../components/PublicationPanel.tsx';
 import { QaPanel } from '../components/QaPanel.tsx';
+import { E2eChangesPanel } from '../components/E2eChangesPanel.tsx';
 import { ReviewRiskPanel, RiskBadge } from '../components/ReviewRiskPanel.tsx';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
@@ -569,6 +570,7 @@ export function CardDetailView({
             <Sec t="brief">
               <DependenciesPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
+              <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}
               {data.approval && <ApprovalPanel cardId={card.id} approval={data.approval} />}
             </Sec>
