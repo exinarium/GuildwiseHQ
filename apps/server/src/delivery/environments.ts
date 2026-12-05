@@ -40,7 +40,7 @@ import { revokeKeyOnRemoval } from './connect.ts';
 import { evaluateEnvGate } from './gate.ts';
 import { releasesPaused } from './mode.ts';
 import { guidedEnvsWithoutDryRun, loadRecipeRow } from './recipes.ts';
-import { type RequestDeployResult, requestDeployRun } from './runs.ts';
+import { envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
 import { projectOwnerOrThrow } from './setup.ts';
 
 /**
@@ -864,7 +864,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
     let blockedBy: string[] = [];
     if (waiting && v) {
       const rec = (recipe?.approved_parsed ?? recipe?.parsed) as {
-        environments?: Array<{ name: string; gate: any }>;
+        environments?: Array<{ name: string; gate: any; repo?: string | null }>;
       } | null;
       const renv = rec?.environments?.find((e) => e.name === name);
       if (renv) {
@@ -875,6 +875,7 @@ export async function buildStatus(ctx: Ctx, project: Row): Promise<EnvironmentsS
           production: !!t?.production,
           commit: waiting.commit ?? null,
           now,
+          repo: await envRepo(ctx.pool, projectId, renv.repo),
         });
         blockedBy = verdict.satisfied ? [] : verdict.missing;
       }

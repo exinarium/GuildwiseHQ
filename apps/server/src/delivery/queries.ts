@@ -15,6 +15,7 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { evaluateEnvGate } from './gate.ts';
 import { loadRecipeRow, projectVault, toRecipeDto, withCiGateLint } from './recipes.ts';
+import { envRepo } from './runs.ts';
 
 export function toRunDto(r: Row): DeployRunDto {
   return {
@@ -144,6 +145,8 @@ export async function releaseQueue(ctx: Ctx, orgId: string): Promise<ReleaseQueu
             production: !!r.target_production,
             commit: r.commit ?? null,
             now: ctx.clock.now(),
+            // the repository deployed, so a `ci` requirement reads its results (and the submodule pins of that commit)
+            repo: await envRepo(ctx.pool, r.project_id, env.repo),
           })
         : { satisfied: false, missing: ['the recipe no longer has this environment'] };
       g = {

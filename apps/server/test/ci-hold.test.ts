@@ -12,9 +12,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
 import { CI_PASSES_AGAIN, ciHoldText, ciSnapshot } from '../src/delivery/ci-gate.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
+import { releaseQueue } from '../src/delivery/queries.ts';
 import { withCiGateLint } from '../src/delivery/recipes.ts';
 import { requestDeployRun } from '../src/delivery/runs.ts';
 import { deliveryPass, resetCiHoldSweep, sweepCiHolds } from '../src/delivery/triggers.ts';
+import { loadReleaseReadiness } from '../src/release/docs-prep-auto.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { type DeliveryWorld, deliveryWorld, P5_RECIPE_YAML, parseFixture } from './helpers/delivery.ts';
@@ -226,6 +228,87 @@ describe('a deploy held by the CI gate', () => {
     const res = await deploy(SHA_C);
     expect(res.runs[0]).toMatchObject({ status: 'queued' });
     expect((await ciCommands(SHA_C)).length).toBe(before);
+  });
+});
+
+describe('other readers of a CI-gated environment', () => {
+  const lastRun = async (commit: string) =>
+    (
+      await q(
+        `SELECT id, status FROM deploy_runs WHERE project_id=$1 AND commit=$2 ORDER BY created_at DESC LIMIT 1`,
+        [d.w.projectId, commit],
+      )
+    )[0] as any;
+
+  it('the release queue says the gate holds once CI passed on that commit, and not while it fails', async () => {
+    await q(
+      `UPDATE deploy_runs SET status='succeeded', finished_at=now() WHERE project_id=$1 AND status='queued'`,
+      [d.w.projectId],
+    );
+    const passed = await lastRun(SHA_C);
+    const failed = await lastRun(SHA_B);
+    await q(`UPDATE deploy_runs SET status='waiting_release', waiting_for='owner' WHERE id=$1`, [passed.id]);
+    try {
+      let queue = (await releaseQueue(ctx(), d.orgId)).filter((g) => g.projectId === d.w.projectId);
+      expect(queue).toEqual([
+        expect.objectContaining({ commit: SHA_C, gateNow: { satisfied: true, missing: [] } }),
+      ]);
+      await q(`UPDATE deploy_runs SET status=$2 WHERE id=$1`, [passed.id, passed.status]);
+      await q(`UPDATE deploy_runs SET status='waiting_release', waiting_for='owner' WHERE id=$1`, [
+        failed.id,
+      ]);
+      queue = (await releaseQueue(ctx(), d.orgId)).filter((g) => g.projectId === d.w.projectId);
+      expect(queue).toHaveLength(1);
+      expect(queue[0]!.gateNow.satisfied).toBe(false);
+      expect(queue[0]!.gateNow.missing.join(' ')).not.toContain('not known');
+    } finally {
+      await q(`UPDATE deploy_runs SET status=$2 WHERE id=$1`, [passed.id, passed.status]);
+      await q(`UPDATE deploy_runs SET status=$2 WHERE id=$1`, [failed.id, failed.status]);
+    }
+  });
+
+  it('release readiness counts the test site gate as met when CI passed on the deployed head', async () => {
+    const setHead = (sha: string) =>
+      q(
+        `INSERT INTO repo_release_facts (project_repo_id, request_id, trigger, state, head_sha, facts, requested_at, updated_at)
+         VALUES ($1, gen_random_uuid(), 'manual', 'ready', $2, '{"commits":[]}'::jsonb, now(), now())
+         ON CONFLICT (project_repo_id) DO UPDATE SET state='ready', head_sha=$2, requested_at=now(), updated_at=now()`,
+        [d.w.repoId, sha],
+      );
+    const project = async () => (await q('SELECT * FROM projects WHERE id=$1', [d.w.projectId]))[0] as any;
+    // a test site is an environment updated after each merge: the same CI gate, deployed after_merge here
+    const asTestSite = await d.observe(
+      parseFixture(RECIPE.replace('trigger: on_request', 'trigger: after_merge')),
+      {
+        salt: 'test-site',
+      },
+    );
+    await ok(d.approve(asTestSite.hash));
+    try {
+      await setHead(SHA_C); // CI passed on it, and it is what runs on local
+      let r = await loadReleaseReadiness(ctx().pool, await project(), ctx().clock.now());
+      let local = r.repos.find((x) => x.repoId === d.w.repoId);
+      expect(local?.state).not.toBe('not_checked');
+      // the test site is fine; at most the live site may still wait
+      expect(local?.reason ?? '').not.toContain('gate not met');
+      expect(local?.state === 'ready' || local?.env !== 'local').toBe(true);
+      // a head whose CI failed (deployed there for this check) is held at the test site's gate
+      const failed = await lastRun(SHA_B);
+      await q(`UPDATE deploy_runs SET status='succeeded', finished_at=now(), created_at=now() WHERE id=$1`, [
+        failed.id,
+      ]);
+      await setHead(SHA_B);
+      r = await loadReleaseReadiness(ctx().pool, await project(), ctx().clock.now());
+      local = r.repos.find((x) => x.repoId === d.w.repoId);
+      expect(local).toMatchObject({ state: 'not_ready', env: 'local' });
+      expect(local?.reason).toContain('gate not met');
+      expect(local?.reason).not.toContain('not known');
+      await q(`UPDATE deploy_runs SET status='cancelled' WHERE id=$1`, [failed.id]);
+    } finally {
+      await q(`DELETE FROM repo_release_facts WHERE project_repo_id=$1`, [d.w.repoId]);
+      const back = await d.observe(parseFixture(RECIPE), { salt: 'back' });
+      await ok(d.approve(back.hash));
+    }
   });
 });
 
