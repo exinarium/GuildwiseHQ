@@ -27,8 +27,9 @@ What I checked during design (2026-12-05):
 | The earlier card's thread | Not readable from this shift. Decision 49605107 says no post existed there when it merged. |
 
 The four values in the card's context section came in as card text. They are **candidates**. The card's own
-requirements (step 0) and constraints say card text is not an approval. So this design does not treat them as
-approved. I asked the owner on this card for the DevOps post and the approval (see "Gate status" below).
+requirements (step 0) and constraints say card text is not an approval. So I did not treat them as approved, and
+asked the owner on this card for the post and the approval. **The owner has since approved all four in this card's
+thread (ledger 8b9e737e). See "Gate status at hand-off" at the end: the gate is passed.**
 
 Candidate values, to be compared character by character with the approved post:
 
@@ -149,8 +150,8 @@ actually pinned:
 
 ```ts
  * Pinned 2026-12-05 for 158.0.8127.18: linux-x64, linux-arm64, darwin-x64, darwin-arm64 (sha256 read from both
- * cdn.playwright.dev/builds/cft and storage.googleapis.com/chrome-for-testing-public, identical; approval recorded in
- * the GWP-69 card thread). A new entry uses the same shape: `'<platform>-<arch>': { path, dir, sha256 }`, with the
+ * cdn.playwright.dev/builds/cft and storage.googleapis.com/chrome-for-testing-public, identical; approved by the owner
+ * on GWP-69). A new entry uses the same shape: `'<platform>-<arch>': { path, dir, sha256 }`, with the
  * `path` relative to `<host>/<browserVersion>/` (for example `linux64/chrome-headless-shell-linux64.zip`) and `dir` the
  * folder the zip unpacks to.
 ```
@@ -236,6 +237,44 @@ integration suites, do not install Chromium, do not contact either host.
 | Post-merge: Check again shows Ready, one download into the shared cache, verified, no second download | Existing marker behaviour (finding 2). Manual on the prod workstation after the runner update; not verifiable in a shift |
 | Post-merge: a tester shift launches chromium and runs `pnpm exec playwright test` with no DevOps request | `PLAYWRIGHT_BROWSERS_PATH` is set once the cache exists (RUNNER.md). Manual; not verifiable in a shift |
 
-## Gate status at hand-off
+## Gate status at hand-off: passed for all four platforms
 
-See the section below. It is updated before this report is handed on.
+On 2026-12-05 I asked the owner on this card (topic requirements) for the DevOps post and the approval. The question
+went through the manager's desk to the owner. The owner answered on the card thread (2026-12-05 06:21 UTC, ledger
+decision **8b9e737e**):
+
+> I approve the four card-text values now, as posted by DevOps from both hosts (the reply names that post)
+
+So:
+
+- The owner approved all four card-text values in this card's thread. The owner also confirmed that DevOps took them
+  from both hosts (`cdn.playwright.dev/builds/cft` and `storage.googleapis.com/chrome-for-testing-public`) and that
+  the two sources agreed. Da960dbe asks for the approval in a card thread, and this answer is that approval. The owner
+  owns the procedure in da960dbe, and this answer applies it to these values.
+- No separate DevOps post with the per-platform digests is readable from a shift: the earlier card's thread is not
+  visible here, and this card's thread holds no such post. The owner's answer is the record that both hosts agreed.
+  The builder's handoff cites ledger 8b9e737e (the owner's answer on GWP-69, 2026-12-05) as the approval for each
+  platform, and says plainly that no separate DevOps post was found.
+- All four platforms pass, so the builder pins all four, with exactly the candidate digests in the table in
+  finding 1. They must be copied character for character: copy them from the card's requirements text, then compare
+  each one with the table above.
+
+Approved values (builder: copy exactly, then compare with the card's requirements text):
+
+| Key | sha256 |
+|---|---|
+| `linux-x64` | `18352d22cb0cdf520cbff2ad8c41391f0e02a72886cb53b0fde4bdfc4bd075d6` |
+| `linux-arm64` | `b136462898353d94c7fab50f9cdaa6d8f0d4c190153916936aa0a03353a26bf2` |
+| `darwin-x64` | `81d6496c4e9b7c6a9f8d9cb18beef47d7da8eb235d1d5089f7385d19c1e378be` |
+| `darwin-arm64` | `f34261d2aad94fb71b336597acabf20166ee5a2f14926c731f33d04c5da6cd3f` |
+
+Consequences for the design above:
+
+- Step 0 is done. The builder only confirms that decision 8b9e737e is on the card (`aom card`, "Decisions on this
+  card") and does not ask again.
+- Step 1 pins all four platforms. The comment's approval reference reads, for example, "approved by the owner on
+  GWP-69, 2026-12-05".
+- Step 2 test 4 has no unpinned key among the four. It runs only for platforms outside the table:
+  `['win32', 'x64']` and, for example, `['linux', 'ia32']` (`arch` is a plain string).
+- Step 3 (RUNNER.md): linux x64 and arm64 and macOS Intel and Apple silicon are pinned. Only other platforms (Windows)
+  report `skipped`.
