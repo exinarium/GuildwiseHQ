@@ -6,7 +6,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ### Changed
 
-- The PDF copy of form answers uses the checksum-verified Chromium in the shared tool folder (the same copy tester shifts use) and no longer runs `playwright install`. On a platform without a pinned digest (today all of them) PDF copies are off with the message "no verified Chromium for this platform". The runner's start-up install goes through the same lock and tool folder pin as Check again. The `browsers` folder in the data folder is no longer used and can be removed.
+- The PDF copy of form answers uses the checksum-verified Chromium in the shared tool folder (the same copy tester shifts use) and no longer runs `playwright install`. On a platform without a pinned digest PDF copies are off with the message "no verified Chromium for this platform". The runner's start-up install goes through the same lock and tool folder pin as Check again. The `browsers` folder in the data folder is no longer used and can be removed.
 
 ### Fixed
 
