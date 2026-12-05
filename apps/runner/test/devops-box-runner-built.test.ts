@@ -1201,6 +1201,7 @@ describe.skipIf(!bwrapOk)(
       writeFileSync(
         bin,
         `#!/bin/sh
+cp "$CLAUDE_CONFIG_DIR/settings.json" "$PWD/settings-copy.json" 2>/dev/null
 { for a in "$@"; do echo "ARG=$a"; done
   echo "ADD_DIRS_CLAUDE_MD=\${CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD-unset}"
   ls ${toolchain} >/dev/null 2>&1 && echo TOOLCHAIN-LISTED
@@ -1270,7 +1271,10 @@ exit 0
         else process.env.AOM_RUNNER_POLICY_DIR = savedPolicy;
       }
       const configDir = boxConfigDir(sb.root, level, requestId);
-      const settings = JSON.parse(readFileSync(join(configDir, 'settings.json'), 'utf8')) as {
+      // the box's settings and launch file are per request: gone once the session has ended
+      expect(existsSync(join(configDir, 'settings.json'))).toBe(false);
+      expect(existsSync(`${configDir}.launch`)).toBe(false);
+      const settings = JSON.parse(readFileSync(join(cwd, 'settings-copy.json'), 'utf8')) as {
         permissions: { additionalDirectories: string[]; allow: string[]; deny: string[] };
       };
       return {

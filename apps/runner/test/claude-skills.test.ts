@@ -13,7 +13,7 @@ import type { RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
 
 cleanupTmp();
 const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
@@ -65,7 +65,10 @@ describe('Claude Code with granted skills', () => {
     const t = tmp();
     const argv = join(t, 'argv.txt');
     const bin = join(t, 'fakeclaude');
-    writeFileSync(bin, `#!/bin/sh\necho "$@" > ${argv}\necho '{"type":"system"}'\nexit 0\n`);
+    writeFileSync(
+      bin,
+      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}echo "$@" > ${argv}\necho '{"type":"system"}'\nexit 0\n`,
+    );
     chmodSync(bin, 0o755);
     const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
     mkdirSync(cwd, { recursive: true });
@@ -108,7 +111,7 @@ describe('Claude Code with granted skills', () => {
       const dir = join(sandbox.configDir, 'skills');
       expect(existsSync(join(dir, 'sample-dev-story/SKILL.md'))).toBe(true);
       expect(readFileSync(argv, 'utf8')).not.toContain('--disable-slash-commands');
-      const settings = JSON.parse(readFileSync(join(sandbox.configDir, 'settings.json'), 'utf8'));
+      const settings = ownSettingsCopy(join(t, 'own'));
       expect(settings.hooks.PreToolUse.some((h: { matcher: string }) => h.matcher === 'Skill')).toBe(true);
       expect(settings.permissions.deny).toContain('Skill(anthropic-skills:*)');
       // a guard that cannot run (aom missing, a crash) must refuse the call: Claude Code only blocks on exit 2
@@ -116,7 +119,7 @@ describe('Claude Code with granted skills', () => {
       expect(hook.command).toMatch(/ \|\| exit 2$/);
       // the same shape with the binary missing really exits 2
       expect(spawnSync('sh', ['-c', '/no/such/aom skill-guard || exit 2']).status).toBe(2);
-      expect(JSON.parse(readFileSync(join(sandbox.configDir, 'skill-guard.json'), 'utf8'))).toEqual({
+      expect(JSON.parse(readFileSync(join(t, 'own', 'skill-guard.json'), 'utf8'))).toEqual({
         allowed: ['sample-dev-story'],
       });
       // the next shift grants nothing: the folder is emptied and the switch is back

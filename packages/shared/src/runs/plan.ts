@@ -248,7 +248,7 @@ export function formatRunHealth(h: RunHealth): string {
 
 // ------------------------------------------------------------------------------------------ project settings
 
-/** A service the project declares in Project settings > Run & test. It pre-fills the plan; DevOps may not contradict it. */
+/** A service the project declares in Environments > Your app > Notes for DevOps (technical details). It pre-fills the plan; DevOps may not contradict it. */
 export const RunDeclaredServiceSchema = z.object({
   name: RunNameSchema,
   repoId: z.uuid(),

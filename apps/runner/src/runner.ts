@@ -132,6 +132,7 @@ import { probeClaudeLogin } from './adapters/claude-auth.ts';
 import { sweepVertexKeys } from './adapters/claude-backend.ts';
 import { ClaudeCodeAdapter, realClaudeBlocked } from './adapters/claude-code.ts';
 import { recoverClaudeMainSwap, swapClaudeMain } from './adapters/claude-main-swap.ts';
+import { sweepSessionSettings } from './adapters/claude-session-settings.ts';
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
@@ -233,11 +234,12 @@ import { listMergedPrs, listOpenPrs } from './forge/list-prs.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import type { ForgeEnv } from './forge/types.ts';
 import { BranchLedger } from './git/branch-ledger.ts';
+import { BranchMoves, recordBranchMove, setBranchMoves } from './git/branch-moves.ts';
 import { type CompletionInput, executeCompletion } from './git/completion.ts';
 import { ConflictRecords, setConflictRecords } from './git/conflict-record.ts';
 import { makeInitialCommit, repoStartState } from './git/empty-repo.ts';
 import type { PrCreator } from './git/gh.ts';
-import { branchMoveLine, git, setBranchMoveLog } from './git/git.ts';
+import { branchMoveLine, git, setBranchMoveLog, setBranchMoveRecorder } from './git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -772,6 +774,9 @@ export class Runner {
     setMergeRepoSsh(() => this.forgeEnv.ssh);
     // gate-fixes-4 R6: every runner move of a branch is an INFO line (the local path, never a remote URL)
     setBranchMoveLog((m) => this.log.info(branchMoveLine(m)));
+    // a read-only shift's guard accepts the runner's own recorded moves of its card branch (sign-off, conflict merge)
+    setBranchMoves(BranchMoves.forRoot(this.paths.root));
+    setBranchMoveRecorder(recordBranchMove);
     const pdir = opts.policyDir ?? policyDir();
     this.authority =
       opts.authority ??
@@ -1923,6 +1928,7 @@ export class Runner {
       .catch((err) => this.log.warn(`install cache sweep failed: ${String(err)}`));
     // session env files of a crashed runner: no token of an earlier process is live (the IPC registry is in memory)
     this.sweepSessionEnv('start');
+    this.sweepSessionSettingsDirs('start');
     this.startScratchSweeps();
     this.supervisor.resumePersisted();
     await this.runs
@@ -2009,7 +2015,18 @@ export class Runner {
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
     // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.
     this.sweepSessionEnv('stop');
+    this.sweepSessionSettingsDirs('stop');
     this.writeStatus(false);
+  }
+
+  /** Per-session Claude settings of a crashed runner (GWP-49); sessions of this process are skipped. */
+  private sweepSessionSettingsDirs(when: 'start' | 'stop'): void {
+    try {
+      const n = sweepSessionSettings(this.paths.agents);
+      if (n) this.log.info(`session settings sweep (${when}): removed ${n} leftover session settings dir(s)`);
+    } catch (err) {
+      this.log.warn(`session settings sweep failed: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
   }
 
   private sweepSessionEnv(when: 'start' | 'stop'): void {
@@ -3403,7 +3420,7 @@ export class Runner {
       return;
     }
     try {
-      const { deferredDeps, ...report } = await this.ensureEnv(p, {
+      const { deferredDeps, waitingOnTools, ...report } = await this.ensureEnv(p, {
         toolsOnly: true,
         ...(depsRepos.length ? { depsAllowed: (remote: string) => depsRepos.includes(remote) } : {}),
       });
@@ -3422,6 +3439,7 @@ export class Runner {
               payload,
               report.deferred ?? [],
               (item) => deferredDeps?.[item],
+              (item) => waitingOnTools?.[item],
             );
       if (held.action !== 'hold') {
         this.readiness.ensureEnd(p.projectId, names, report);

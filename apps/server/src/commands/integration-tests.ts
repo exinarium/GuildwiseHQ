@@ -19,7 +19,7 @@ import { projectScope, userActor } from './common.ts';
 
 /**
  * The project's integration test setting (backlog #59, docs/design/run-and-integration-tests.md 4.1): mode, suites, how
- * long a failed environment is kept, flaky retries. Same permission as the other Run & test settings (the project owner).
+ * long a failed environment is kept, flaky retries. Same permission as the other Environments page settings (the project owner).
  * Every project starts `off`; the owner switches it on.
  */
 

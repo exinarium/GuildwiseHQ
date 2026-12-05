@@ -9,6 +9,7 @@ import {
   planEnvironment,
 } from '../src/toolchain/ensure.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { PLAYWRIGHT_CHROMIUM } from '../src/toolchain/pins.ts';
 import type { STACKS } from '../src/toolchain/stacks.ts';
 import type { ToolSpec } from '../src/toolchain/types.ts';
 import type { UserInstaller, UserInstallPlan, UserInstallResolver } from '../src/toolchain/user-install.ts';
@@ -275,5 +276,59 @@ describe('approvedActions at run time', () => {
     );
     expect(m2.calls).not.toContain('pnpm install --frozen-lockfile');
     expect(other.tools.find((t) => t.tool === 'pnpm install')?.detail).toBe(CHANGED_SINCE_APPROVAL);
+  });
+});
+
+describe('planEnvironment: Playwright Chromium for an E2E suite without a lockfile', () => {
+  /** Runs `fn` with linux-x64 either unpinned or pinned to a stub, then restores the shipped table. */
+  async function withLinuxX64<T>(pinned: boolean, fn: () => Promise<T>): Promise<T> {
+    const files = PLAYWRIGHT_CHROMIUM.builds['1254']?.files as Record<string, unknown>;
+    const saved = files['linux-x64'];
+    if (pinned)
+      files['linux-x64'] = {
+        path: 'linux64/chrome-headless-shell-linux64.zip',
+        dir: 'chrome-headless-shell-linux64',
+        sha256: 'ab'.repeat(32),
+      };
+    else delete files['linux-x64'];
+    try {
+      return await fn();
+    } finally {
+      if (saved === undefined) delete files['linux-x64'];
+      else files['linux-x64'] = saved;
+    }
+  }
+  const e2eRepo = (): string => {
+    const root = tmp('aom-plan-e2e-');
+    writeFileSync(join(root, 'package.json'), '{"name":"app"}');
+    mkdirSync(join(root, 'e2e'), { recursive: true });
+    writeFileSync(join(root, 'e2e', 'playwright.config.ts'), '');
+    return root;
+  };
+  const planFor = (dir: string) => {
+    const m = new Machine();
+    return planEnvironment(payload(), {
+      exec: m,
+      platform: 'linux',
+      userInstaller: new Installer(m),
+      toolchainsRoot: tmp('aom-tc-'),
+      findRepo: async () => ({ localPath: dir }),
+      installScriptsAllowed: () => true,
+    });
+  };
+
+  it('on an unpinned platform it is not a problem and not an action', async () => {
+    await withLinuxX64(false, async () => {
+      const plan = await planFor(e2eRepo());
+      expect(plan.problems.filter((p) => /Playwright/.test(p))).toEqual([]);
+      expect(plan.actions.some((a) => /laywright/.test(String(a.fields.tool)))).toBe(false);
+    });
+  });
+
+  it('on a pinned platform the missing lockfile is still a problem', async () => {
+    await withLinuxX64(true, async () => {
+      const plan = await planFor(e2eRepo());
+      expect(plan.problems.some((p) => /Playwright.*no pinned Playwright version/.test(p))).toBe(true);
+    });
   });
 });

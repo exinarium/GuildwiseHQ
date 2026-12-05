@@ -2,7 +2,7 @@ import { type EventOf, IntegrationTestsSchema } from '@aom/shared';
 import { exec, one } from '../db/sql.ts';
 import type { Projector } from '../eventstore/types.ts';
 
-/** Run & test settings (migration 1880) and run plans (migration 1890). `run_environments` is operational, not projected. */
+/** Run settings (Environments > Your app) (migration 1880) and run plans (migration 1890). `run_environments` is operational, not projected. */
 export const runProjectors: Record<string, Projector> = {
   ProjectRunSettingsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectRunSettingsSet'>).payload;

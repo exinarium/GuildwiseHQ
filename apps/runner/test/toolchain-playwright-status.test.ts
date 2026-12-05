@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-// one pinned platform, so the status can be supported (the shipped table pins none yet)
+// one pinned platform, so the status can be supported (a fixed fake digest, independent of the shipped table)
 vi.mock('../src/toolchain/pins.ts', async (orig) => {
   const real = await orig<typeof import('../src/toolchain/pins.ts')>();
   const files = {

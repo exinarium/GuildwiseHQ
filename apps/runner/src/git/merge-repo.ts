@@ -13,6 +13,7 @@ import {
   appPushEntry,
   casUpdateRef,
   GitError,
+  type GitOptions,
   type GitResult,
   git,
   originTip,
@@ -74,11 +75,7 @@ const FORBIDDEN_ENV = [
 ];
 
 /** git in the private repository: an explicit GIT_DIR (works with safe.bareRepository=explicit), runner hardening. */
-export function gitIn(
-  mr: MergeRepo,
-  args: string[],
-  opts: { env?: Record<string, string>; timeoutMs?: number } = {},
-): Promise<GitResult> {
+export function gitIn(mr: MergeRepo, args: string[], opts: GitOptions = {}): Promise<GitResult> {
   return git(mr.path, args, { ...opts, env: { ...opts.env, GIT_DIR: mr.path } });
 }
 

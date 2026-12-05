@@ -11,7 +11,8 @@ import {
   type RepoReleaseFactsPayload,
   type RepoReleaseFactsResult,
 } from '@aom/shared';
-import { git, revParse } from './git.ts';
+import { type GitOptions, type GitResult, git, revParse } from './git.ts';
+import { gitIn, isAncestorIn, type MergeRepo, revParseIn } from './merge-repo.ts';
 import { isAncestor } from './merged.ts';
 import { resolveReleaseBase } from './release-pr.ts';
 import { withRepoLock } from './repo-lock.ts';
@@ -45,9 +46,22 @@ const nonEmpty = (s: string): string[] =>
 /** `s` with the regular expression characters escaped (for `git log --grep`). */
 export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Where the release reads run: a clone or worktree path, or the runner's private merge repository (whose refs, tags and
+ * objects come from origin or from the runner itself, never from the shared clone).
+ */
+export type ReadTarget = string | MergeRepo;
+
+const gitAt = (at: ReadTarget, args: string[], opts: GitOptions = {}): Promise<GitResult> =>
+  typeof at === 'string' ? git(at, args, opts) : gitIn(at, args, opts);
+const revParseAt = (at: ReadTarget, ref: string): Promise<string | null> =>
+  typeof at === 'string' ? revParse(at, ref) : revParseIn(at, ref);
+const isAncestorAt = (at: ReadTarget, a: string, b: string): Promise<boolean> =>
+  typeof at === 'string' ? isAncestor(at, a, b) : isAncestorIn(at, a, b);
+
 /** The parents of `sha` after the first one (empty for a commit that is not a merge). */
-async function laterParents(repoPath: string, sha: string): Promise<string[]> {
-  return (await git(repoPath, ['rev-list', '--parents', '-n', '1', sha])).stdout.trim().split(/\s+/).slice(2);
+async function laterParents(at: ReadTarget, sha: string): Promise<string[]> {
+  return (await gitAt(at, ['rev-list', '--parents', '-n', '1', sha])).stdout.trim().split(/\s+/).slice(2);
 }
 
 /**
@@ -55,33 +69,26 @@ async function laterParents(repoPath: string, sha: string): Promise<string[]> {
  * its merge commit, else the release commit (`chore(release): <version>`, a squash or rebase landing), else the merge
  * base. Null when the tag is missing or shares no history with head. Read-only.
  */
-export async function releasePointOf(repoPath: string, tag: string, head: string): Promise<string | null> {
-  const c = await revParse(repoPath, `refs/tags/${tag}`);
+export async function releasePointOf(at: ReadTarget, tag: string, head: string): Promise<string | null> {
+  const c = await revParseAt(at, `refs/tags/${tag}`);
   if (!c) return null;
-  if (await isAncestor(repoPath, c, head)) return c;
-  for (const parent of await laterParents(repoPath, c))
-    if (await isAncestor(repoPath, parent, head)) return parent;
+  if (await isAncestorAt(at, c, head)) return c;
+  for (const parent of await laterParents(at, c)) if (await isAncestorAt(at, parent, head)) return parent;
   const rel = (
-    await git(repoPath, [
-      'log',
-      '-1',
-      '--format=%H',
-      `--grep=^chore(release): ${escapeRe(tag.slice(1))}$`,
-      head,
-    ])
+    await gitAt(at, ['log', '-1', '--format=%H', `--grep=^chore(release): ${escapeRe(tag.slice(1))}$`, head])
   ).stdout.trim();
   if (rel) return rel;
-  const mb = await git(repoPath, ['merge-base', c, head]);
+  const mb = await gitAt(at, ['merge-base', c, head]);
   return mb.exitCode === 0 && mb.stdout.trim() ? mb.stdout.trim() : null;
 }
 
 /** The text of `path` at `sha`, or null when it is absent or larger than `max` bytes. */
-async function fileAt(repoPath: string, sha: string, path: string, max: number): Promise<string | null> {
-  const size = await git(repoPath, ['cat-file', '-s', `${sha}:${path}`]);
+async function fileAt(at: ReadTarget, sha: string, path: string, max: number): Promise<string | null> {
+  const size = await gitAt(at, ['cat-file', '-s', `${sha}:${path}`]);
   if (size.exitCode !== 0) return null;
   if (Number(size.stdout.trim()) > max) return null;
   // byte-exact: the release commit writes this text back, so its final newline (LF or CRLF) must survive
-  const r = await git(repoPath, ['show', `${sha}:${path}`], { keepFinalNewline: true });
+  const r = await gitAt(at, ['show', `${sha}:${path}`], { keepFinalNewline: true });
   return r.exitCode === 0 ? r.stdout : null;
 }
 
@@ -92,17 +99,17 @@ async function fileAt(repoPath: string, sha: string, path: string, max: number):
  * proposal and the release commit.
  */
 export async function componentFactsAt(
-  repoPath: string,
+  at: ReadTarget,
   rules: readonly ComponentRule[],
   lastTag: string | null,
   sha: string,
   from?: string,
 ): Promise<{ paths: string[]; components: ComponentFacts[] }> {
-  const start = lastTag ? (from ?? (await releasePointOf(repoPath, lastTag, sha)) ?? lastTag) : null;
+  const start = lastTag ? (from ?? (await releasePointOf(at, lastTag, sha)) ?? lastTag) : null;
   const paths = (
     start
-      ? (await git(repoPath, ['diff', '--name-only', '-z', start, sha])).stdout
-      : (await git(repoPath, ['ls-tree', '-r', '--name-only', '-z', sha])).stdout
+      ? (await gitAt(at, ['diff', '--name-only', '-z', start, sha])).stdout
+      : (await gitAt(at, ['ls-tree', '-r', '--name-only', '-z', sha])).stdout
   )
     .split('\0')
     .filter((x) => x !== '');
@@ -111,8 +118,8 @@ export async function componentFactsAt(
     components.push({
       name: rule.name,
       changedCount: componentRuleApplies(rule, paths).matched.length,
-      contentAtHead: await fileAt(repoPath, sha, rule.versionFile, VERSION_FILE_MAX),
-      contentAtTag: lastTag ? await fileAt(repoPath, lastTag, rule.versionFile, VERSION_FILE_MAX) : null,
+      contentAtHead: await fileAt(at, sha, rule.versionFile, VERSION_FILE_MAX),
+      contentAtTag: lastTag ? await fileAt(at, lastTag, rule.versionFile, VERSION_FILE_MAX) : null,
     });
   }
   return { paths, components };
@@ -132,7 +139,7 @@ export interface LastReleaseTag {
  * head. One rule for the release facts and for Release prep (docs and videos).
  */
 export async function releaseTagsAt(
-  repoPath: string,
+  at: ReadTarget,
   headSha: string,
   mainSha?: string | null,
 ): Promise<{
@@ -140,36 +147,36 @@ export async function releaseTagsAt(
   newestFirst: (xs: string[]) => string[];
   last: LastReleaseTag | null;
 }> {
-  const all = nonEmpty((await git(repoPath, ['tag', '--list', 'v*'])).stdout).filter((t) =>
+  const all = nonEmpty((await gitAt(at, ['tag', '--list', 'v*'])).stdout).filter((t) =>
     RELEASE_TAG_RE.test(t),
   );
   const newestFirst = (xs: string[]) => [...xs].sort((x, y) => compareSemver(y.slice(1), x.slice(1)) ?? 0);
   const mergedInto = async (sha: string) =>
-    new Set(nonEmpty((await git(repoPath, ['tag', '--merged', sha, '--list', 'v*'])).stdout));
+    new Set(nonEmpty((await gitAt(at, ['tag', '--merged', sha, '--list', 'v*'])).stdout));
   const mergedHead = await mergedInto(headSha);
   const separateMain = !!mainSha && mainSha !== headSha;
   const mergedMain = separateMain ? await mergedInto(mainSha) : new Set<string>();
   let checked = 0;
   for (const name of newestFirst(all)) {
     if (mergedHead.has(name)) {
-      const sha = await revParse(repoPath, `refs/tags/${name}`);
+      const sha = await revParseAt(at, `refs/tags/${name}`);
       // the same answer as before: the newest tag merged into head, even when it cannot be peeled
       return { all, newestFirst, last: sha ? { name, sha, from: sha } : null };
     }
     if (!separateMain) continue;
     if (mergedMain.has(name)) {
-      const from = await releasePointOf(repoPath, name, headSha);
-      const sha = from ? await revParse(repoPath, `refs/tags/${name}`) : null;
+      const from = await releasePointOf(at, name, headSha);
+      const sha = from ? await revParseAt(at, `refs/tags/${name}`) : null;
       if (from && sha) return { all, newestFirst, last: { name, sha, from } };
       continue;
     }
     // the release side of the tagged merge commit is on head (main could not be read); capped, see above
     if (checked >= MERGE_PARENT_TAGS_MAX) continue;
     checked++;
-    const sha = await revParse(repoPath, `refs/tags/${name}`);
+    const sha = await revParseAt(at, `refs/tags/${name}`);
     if (!sha) continue;
-    for (const parent of await laterParents(repoPath, sha))
-      if (await isAncestor(repoPath, parent, headSha))
+    for (const parent of await laterParents(at, sha))
+      if (await isAncestorAt(at, parent, headSha))
         return { all, newestFirst, last: { name, sha, from: parent } };
   }
   return { all, newestFirst, last: null };
@@ -177,10 +184,10 @@ export async function releaseTagsAt(
 
 /** The last release of `headSha` (see `releaseTagsAt`), or null. */
 export const lastReleaseTagAt = async (
-  repoPath: string,
+  at: ReadTarget,
   headSha: string,
   mainSha?: string | null,
-): Promise<LastReleaseTag | null> => (await releaseTagsAt(repoPath, headSha, mainSha)).last;
+): Promise<LastReleaseTag | null> => (await releaseTagsAt(at, headSha, mainSha)).last;
 
 /**
  * `repo.release_facts`: what the release proposal needs from the repository. Read-only: fetches the main branch, the

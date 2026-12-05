@@ -136,7 +136,7 @@ export const CodeFieldsSchema = z.object({
   testPlan: z.string().optional(),
   /**
    * Run the tester's `test` stage (integration and E2E tests against a running environment). Set from the project's
-   * Run & test setting when the card is specified; the BA or manager may switch it off or on per card.
+   * integration test setting (Environments > Test copies) when the card is specified; the BA or manager may switch it off or on per card.
    */
   integrationTests: z.boolean().optional(),
   /** Architect report location override: relative path inside the worktree, or `vault:<path>`. */

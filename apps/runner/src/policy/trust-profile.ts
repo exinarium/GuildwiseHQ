@@ -96,4 +96,8 @@ export function depsAllowedFor(
 export const depsBeyond = (name: string): string =>
   `install the dependencies of ${name}: this repository was added after the Standard profile was accepted, so its installs still ask`;
 
+/** Beyond line for an accepted repository's dependency step that waits only for a deferred tool. */
+export const waitsOnToolBeyond = (item: string, tools: readonly string[]): string =>
+  `${item} is waiting on the deferred tool${tools.length > 1 ? 's' : ''} ${tools.join(', ')}: the repository's installs are accepted and run once ${tools.length > 1 ? 'they are' : 'it is'} installed`;
+
 export const SETUP_BEYOND = 'setup is not finished on this computer: the profile applies only after setup';

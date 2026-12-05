@@ -15,9 +15,16 @@ anyone: when a check fails, step 10 says whom to ask for what.
    `env pnpm_config_verify_deps_before_run=false pnpm build`.
 3. **Environment.** In a tester shift the runner already sets `AOM_E2E_DIR`, `AOM_AGENT_TMP_ROOT` and
    `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"`. The runner
-   also sets `PLAYWRIGHT_BROWSERS_PATH` to the shared browser cache it installed for this repository's pinned Playwright
-   (no manual browser install, no `playwright install`; do not override it). Outside a shift set `AOM_E2E_DIR` yourself and
-   install the browser with `pnpm exec playwright install chromium-headless-shell`.
+   **Browser.** On a platform whose Chromium download is pinned in the runner (`PLAYWRIGHT_CHROMIUM` in
+   `apps/runner/src/toolchain/pins.ts`), the Development environment check installs Playwright's Chrome Headless Shell,
+   checksum-verified, into the shared cache `<toolchainsRoot>/playwright-browsers` (by default
+   `~/.local/share/guildwise/toolchains/playwright-browsers`). The runner then sets `PLAYWRIGHT_BROWSERS_PATH` to it in
+   tester shifts. Do not run `playwright install` and do not override the variable. On a platform that is not pinned
+   (Check again shows *Playwright Chromium* as skipped, "not managed on this platform"), the runner installs no browser and
+   sets no `PLAYWRIGHT_BROWSERS_PATH`: ask DevOps for the browser
+   (`aom devops "install Playwright's chromium-headless-shell for revision <rev> and tell me its PLAYWRIGHT_BROWSERS_PATH"`).
+   Outside a shift set `AOM_E2E_DIR` yourself and install the browser with
+   `pnpm exec playwright install chromium-headless-shell`.
 4. **Services and ports.** The project's *Local test services* setting must declare the ports the suite connects to, and
    must not declare the ports the harness listens on (every shell of a shift bridges each declared port, so a declared port
    cannot be bound).

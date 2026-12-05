@@ -45,7 +45,7 @@ import { setTargetSecret, targetSecretStatuses } from '../commands/target-secret
 import type { Ctx } from '../context.ts';
 import { typed } from './util.ts';
 
-/** Run a branch (backlog #58): environments, and the Run & test settings of a project. */
+/** Run a branch (backlog #58): environments, and the run settings of a project (Environments page). */
 export function runRoutes(ctx: Ctx) {
   return async (fastify: FastifyInstance) => {
     const app = typed(fastify);

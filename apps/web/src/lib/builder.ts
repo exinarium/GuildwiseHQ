@@ -64,7 +64,7 @@ export interface BuilderStep {
   when?: { field: string; equals: unknown };
   worktree: 'create' | 'reuse' | 'none';
   maxShiftMinutes: number;
-  /** The step runs against the project's running environment (Project settings > Run & test, integration tests). */
+  /** The step runs against the project's running environment (Environments > Test copies, tests that run on a test copy). */
   environment: boolean;
   subworkflow?: SubworkflowConfigInput;
   routes: BuilderRoute[];
