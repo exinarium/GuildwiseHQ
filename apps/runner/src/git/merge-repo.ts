@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isSafeGitRef, normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
@@ -16,6 +16,7 @@ import {
   type GitOptions,
   type GitResult,
   git,
+  OriginReadError,
   type OriginRefs,
   originRefs,
   originTip,
@@ -290,7 +291,11 @@ export async function originRefsIn(
     branches,
     { args: auth?.args ?? [], env: auth?.env ?? {} },
     { GIT_DIR: mr.path },
-  );
+  ).catch((err: unknown) => {
+    // the message names the clone, not the private repository's folder
+    if (err instanceof OriginReadError) throw new OriginReadError(basename(mr.clone), err.refs, err.reason);
+    throw err;
+  });
   await noteOriginTips(
     mr.clone,
     [...refs.tips, ...(refs.head ? ([[refs.head.branch, refs.head.sha]] as const) : [])],
