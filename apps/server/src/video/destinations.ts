@@ -30,6 +30,21 @@ export class DestinationError extends Error {
     super(message);
     this.name = 'DestinationError';
   }
+  /** What Meta answered (Instagram), stored on the share; never holds a token. */
+  diagnosis?: MetaDiagnosis;
+}
+
+export interface MetaDiagnosis {
+  at: string;
+  stage: 'container' | 'upload' | 'processing' | 'publish';
+  httpStatus: number | null;
+  errorType: string | null;
+  errorCode: number | null;
+  message: string | null;
+  debugInfo: Record<string, unknown> | null;
+  fbtraceId: string | null;
+  body: string | null;
+  container: { id: string; statusCode: string | null; status: string | null } | null;
 }
 
 export type ShortDestination = Exclude<VideoDestination, 'youtube'>;
@@ -204,12 +219,202 @@ const chunks = (buf: Buffer, size: number): Buffer[] => {
 };
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
-// ---- Facebook Page Reels
-
 const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const RUPLOAD = 'https://rupload.facebook.com';
 
-async function postToFacebook(p: DestinationPayload, io: DestinationIO): Promise<DestinationOutcome> {
+// ---- Meta: chunked resumable upload and diagnosis
+
+/** One constant for both Meta upload paths (Instagram ig-api-upload, Facebook video-upload). */
+export const META_CHUNK = 4 * 1024 * 1024;
+/** Resumes from Meta's reported offset allowed per chunk before the upload is given up. */
+export const META_RESUMES_PER_CHUNK = 3;
+const DIAGNOSIS_BODY_MAX = 8000;
+
+/** Removes the token, `access_token=...` and `OAuth`/`Bearer` values from any text Meta sent back. */
+function redact(t: string, token: string): string {
+  return (token ? t.split(token).join('[redacted]') : t)
+    .replace(/(access_token=)[^&"'\s]+/gi, '$1[redacted]')
+    .replace(/\b(OAuth|Bearer)\s+[A-Za-z0-9._\-|]+/g, '$1 [redacted]');
+}
+function redactDeep(v: unknown, token: string): unknown {
+  if (typeof v === 'string') return redact(v, token);
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, token));
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, token)]));
+  return v;
+}
+function parseObj(text: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+interface ContainerStatus {
+  statusCode?: string;
+  status?: string;
+  bytes?: number;
+}
+
+/** Instagram: the container's status and how many bytes Meta has of the upload; null when the query fails. */
+async function igContainerStatus(container: string, token: string): Promise<ContainerStatus | null> {
+  const r = await http(
+    `${GRAPH}/${container}?fields=status_code,status,video_status&access_token=${encodeURIComponent(token)}`,
+  ).catch(() => null);
+  if (!r || r.status >= 300) return null;
+  const j = parseObj(r.body);
+  if (!j) return null;
+  const up = (j.video_status as { uploading_phase?: Record<string, unknown> } | undefined)?.uploading_phase;
+  return {
+    statusCode: str(j.status_code),
+    status: str(j.status),
+    bytes: num(up?.bytes_transferred) ?? undefined,
+  };
+}
+
+/** Facebook: bytes Meta has of the reel (Meta spells the field with one r; both are read). */
+async function fbBytesReported(id: string, token: string): Promise<number | null> {
+  const r = await http(`${GRAPH}/${id}?fields=status&access_token=${encodeURIComponent(token)}`).catch(
+    () => null,
+  );
+  if (!r || r.status >= 300) return null;
+  const up = (parseObj(r.body)?.status as { uploading_phase?: Record<string, unknown> } | undefined)
+    ?.uploading_phase;
+  return num(up?.bytes_transfered) ?? num(up?.bytes_transferred);
+}
+
+function metaDiagnosis(
+  stage: MetaDiagnosis['stage'],
+  r: Res | null,
+  token: string,
+  containerId: string | null,
+  st: ContainerStatus | null,
+  at: string,
+): MetaDiagnosis {
+  const body = r ? parseObj(r.body) : null;
+  const dbg =
+    body?.debug_info && typeof body.debug_info === 'object'
+      ? (body.debug_info as Record<string, unknown>)
+      : null;
+  const err = body?.error && typeof body.error === 'object' ? (body.error as Record<string, unknown>) : null;
+  let message = str(err?.message) ?? null;
+  const dm = str(dbg?.message);
+  if (dm) {
+    const inner = parseObj(dm)?.error as { message?: unknown } | undefined;
+    const innerMsg = str(inner?.message);
+    if (!message) message = innerMsg ?? dm;
+    else if (innerMsg) message = innerMsg;
+  }
+  const red = (t: string | null | undefined) => (t ? redact(t, token) : null);
+  return {
+    at,
+    stage,
+    httpStatus: r?.status ?? null,
+    errorType: red(str(dbg?.type) ?? str(err?.type)),
+    errorCode: num(err?.code),
+    message: red(message),
+    debugInfo: dbg ? (redactDeep(dbg, token) as Record<string, unknown>) : null,
+    fbtraceId: red(str(err?.fbtrace_id) ?? r?.headers.get('x-fb-trace-id') ?? null),
+    body: r ? redact(r.body, token).slice(0, DIAGNOSIS_BODY_MAX) : null,
+    container: containerId
+      ? { id: containerId, statusCode: red(st?.statusCode), status: red(st?.status) }
+      : null,
+  };
+}
+
+interface RuploadOpts {
+  url: string;
+  token: string;
+  buf: Buffer;
+  chunk: number;
+  /** Saved progress (0 for a fresh session). */
+  startAt: number;
+  /** Meta's view of the bytes received; null when it cannot tell. */
+  reported(): Promise<number | null>;
+  onProgress(offset: number): Promise<void>;
+  /** Network-specific mapping of a refused request; must throw. */
+  fail(r: Res): Promise<never>;
+  what: string;
+}
+
+const bodyOffset = (r: Res): number | null => {
+  const j = parseObj(r.body);
+  if (!j) return null;
+  return num(j.offset) ?? num(j.file_offset) ?? num(j.bytes_transferred) ?? num(j.bytes_transfered);
+};
+const debugType = (r: Res): string | null => {
+  const d = parseObj(r.body)?.debug_info as { type?: unknown } | undefined;
+  return str(d?.type) ?? null;
+};
+
+/** Meta's resumable upload: POST each chunk with its offset and the total size, and follow the offset Meta reports. */
+async function ruploadChunked(o: RuploadOpts): Promise<void> {
+  const size = o.buf.length;
+  let offset = o.startAt;
+  if (offset > 0) {
+    const got = await o.reported();
+    offset = Math.min(Math.max(got ?? offset, 0), size);
+  }
+  const resumes = new Map<number, number>();
+  while (offset < size || size === 0) {
+    const part = o.buf.subarray(offset, Math.min(offset + o.chunk, size));
+    const expected = offset + part.length;
+    const r = await http(
+      o.url,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `OAuth ${o.token}`,
+          offset: String(offset),
+          file_size: String(size),
+          'content-type': 'application/octet-stream',
+        },
+        body: part as unknown as RequestInit['body'],
+      },
+      UPLOAD_TIMEOUT,
+    );
+    const offsetError = r.status >= 300 && /offset/i.test(debugType(r) ?? '');
+    if (r.status >= 300 && !offsetError) return o.fail(r);
+    if (r.status < 300 && parseObj(r.body)?.success === false) return o.fail(r);
+    let got = offsetError ? null : bodyOffset(r);
+    if (got === null && (offsetError || !(o.startAt === 0 && offset === 0 && expected === size)))
+      got = await o.reported();
+    if (got === null) {
+      if (offsetError) return o.fail(r);
+      got = expected; // not reported: trust success:true
+    }
+    if (!Number.isInteger(got) || got < 0 || got > size)
+      throw new DestinationError(
+        'final',
+        `${o.what}: Meta reported an invalid offset (${got}) for ${size} bytes`,
+        'upload_offset',
+      );
+    if (got !== expected) {
+      const n = (resumes.get(expected) ?? 0) + 1;
+      resumes.set(expected, n);
+      if (n > META_RESUMES_PER_CHUNK)
+        throw new DestinationError(
+          'final',
+          `${o.what}: Meta kept reporting offset ${got} instead of ${expected} after ${META_RESUMES_PER_CHUNK} resumes`,
+          'upload_offset',
+        );
+    }
+    offset = got;
+    await o.onProgress(offset);
+    if (size === 0) break;
+  }
+}
+
+// ---- Facebook Page Reels
+
+async function postToFacebook(
+  p: DestinationPayload,
+  io: DestinationIO,
+  chunk: number,
+): Promise<DestinationOutcome> {
   const s = io.state;
   const token = p.credentials;
   if (!str(s.fbVideoId)) {
@@ -227,21 +432,23 @@ async function postToFacebook(p: DestinationPayload, io: DestinationIO): Promise
   const id = s.fbVideoId as string;
   if (!s.fbUploaded) {
     const buf = await readFile(p.filePath);
-    const r = await http(
-      `${RUPLOAD}/video-upload/${GRAPH_VERSION}/${id}`,
-      {
-        method: 'POST',
-        headers: {
-          authorization: `OAuth ${token}`,
-          offset: '0',
-          file_size: String(buf.length),
-          'content-type': 'application/octet-stream',
-        },
-        body: buf,
+    await ruploadChunked({
+      url: `${RUPLOAD}/video-upload/${GRAPH_VERSION}/${id}`,
+      token,
+      buf,
+      chunk,
+      startAt: typeof s.fbOffset === 'number' ? s.fbOffset : 0,
+      reported: () => fbBytesReported(id, token),
+      onProgress: async (offset) => {
+        s.fbOffset = offset;
+        await io.save();
       },
-      UPLOAD_TIMEOUT,
-    );
-    if (r.status >= 300) throw graphError(r, 'Facebook reel upload');
+      fail: async (r) => {
+        throw graphError(r, 'Facebook reel upload');
+      },
+      what: 'Facebook reel upload',
+    });
+    delete s.fbOffset;
     s.fbUploaded = true;
     await io.save();
   }
@@ -299,7 +506,12 @@ export const IG_PROCESSING_ATTEMPTS = 4;
  * before any file is sent, so they are retried (bounded by `IG_PROCESSING_ATTEMPTS`). Everything else keeps the general rules: the token and permissions are `auth`, other refusals
  * (invalid media by spec included) stay `final`.
  */
-function instagramError(r: Res, what: string): DestinationError {
+function instagramError(r: Res, what: string, token = ''): DestinationError {
+  const e = instagramErrorRaw(r, what);
+  if (token) e.message = redact(e.message, token);
+  return e;
+}
+function instagramErrorRaw(r: Res, what: string): DestinationError {
   let body: {
     debug_info?: { type?: string; message?: string };
     error?: { code?: number; message?: string; is_transient?: boolean };
@@ -329,9 +541,14 @@ function instagramError(r: Res, what: string): DestinationError {
   return general;
 }
 
-async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promise<DestinationOutcome> {
+async function postToInstagram(
+  p: DestinationPayload,
+  io: DestinationIO,
+  chunk: number,
+): Promise<DestinationOutcome> {
   const s = io.state;
   const token = p.credentials;
+  const at = () => new Date(io.now()).toISOString();
   if (!str(s.igContainer)) {
     const r = await http(`${GRAPH}/${encodeURIComponent(p.accountId)}/media`, {
       method: 'POST',
@@ -344,7 +561,11 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
         access_token: token,
       }),
     });
-    if (r.status >= 300) throw instagramError(r, 'Instagram container');
+    if (r.status >= 300) {
+      const err = instagramError(r, 'Instagram container', token);
+      err.diagnosis = metaDiagnosis('container', r, token, null, null, at());
+      throw err;
+    }
     const id = str(json<{ id?: string }>(r).id);
     if (!id) throw new DestinationError('final', 'Instagram gave no container id');
     s.igContainer = id;
@@ -353,27 +574,38 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
   const container = s.igContainer as string;
   if (!s.igUploaded) {
     const buf = await readFile(p.filePath);
-    const r = await http(
-      `${RUPLOAD}/ig-api-upload/${GRAPH_VERSION}/${container}`,
-      {
-        method: 'POST',
-        headers: {
-          authorization: `OAuth ${token}`,
-          offset: '0',
-          file_size: String(buf.length),
-          'content-type': 'application/octet-stream',
-        },
-        body: buf,
-      },
-      UPLOAD_TIMEOUT,
-    );
-    if (r.status >= 300) {
-      // nothing was published: the next attempt starts with a new container instead of uploading into this one again
+    // nothing was published: the next attempt starts with a new container instead of uploading into this one again.
+    // The container's status is read before it is dropped.
+    const refuse = async (err: DestinationError, r: Res | null): Promise<never> => {
+      const st = await igContainerStatus(container, token);
+      err.diagnosis = metaDiagnosis('upload', r, token, container, st, at());
       delete s.igContainer;
       delete s.igUploaded;
+      delete s.igOffset;
       await io.save();
-      throw instagramError(r, 'Instagram upload');
+      throw err;
+    };
+    try {
+      await ruploadChunked({
+        url: `${RUPLOAD}/ig-api-upload/${GRAPH_VERSION}/${container}`,
+        token,
+        buf,
+        chunk,
+        startAt: typeof s.igOffset === 'number' ? s.igOffset : 0,
+        reported: async () => (await igContainerStatus(container, token))?.bytes ?? null,
+        onProgress: async (offset) => {
+          s.igOffset = offset;
+          await io.save();
+        },
+        fail: (r) => refuse(instagramError(r, 'Instagram upload', token), r),
+        what: 'Instagram upload',
+      });
+    } catch (err) {
+      if (err instanceof DestinationError && err.code === 'upload_offset' && !err.diagnosis)
+        await refuse(err, null);
+      throw err;
     }
+    delete s.igOffset;
     s.igUploaded = true;
     await io.save();
   }
@@ -393,10 +625,19 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
         delete s.igContainer;
         delete s.igUploaded;
         await io.save();
-        throw new DestinationError(
+        const err = new DestinationError(
           'final',
-          `Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(),
+          redact(`Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(), token),
         );
+        err.diagnosis = metaDiagnosis(
+          'processing',
+          r,
+          token,
+          container,
+          { statusCode: code, status: j.status },
+          at(),
+        );
+        throw err;
       }
       await io.sleep(10_000);
     }
@@ -422,7 +663,19 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
           body: new URLSearchParams({ creation_id: container, access_token: token }),
         }),
       );
-      if (r.status >= 300) throw graphError(r, 'Instagram publish');
+      if (r.status >= 300) {
+        const err = graphError(r, 'Instagram publish');
+        err.message = redact(err.message, token);
+        err.diagnosis = metaDiagnosis(
+          'publish',
+          r,
+          token,
+          container,
+          await igContainerStatus(container, token),
+          at(),
+        );
+        throw err;
+      }
       mediaId = str(json<{ id?: string }>(r).id);
       if (!mediaId) throw new DestinationError('final', 'Instagram gave no media id');
     }
@@ -1061,14 +1314,15 @@ async function instagramAccount(accountId: string, accessToken: string): Promise
 }
 
 /** The real thing. */
-export function createVideoDestinationClient(): VideoDestinationClient {
+export function createVideoDestinationClient(opts: { metaChunkBytes?: number } = {}): VideoDestinationClient {
+  const chunk = opts.metaChunkBytes && opts.metaChunkBytes > 0 ? opts.metaChunkBytes : META_CHUNK;
   return {
     publish(p, io) {
       switch (p.network) {
         case 'facebook':
-          return postToFacebook(p, io);
+          return postToFacebook(p, io, chunk);
         case 'instagram':
-          return postToInstagram(p, io);
+          return postToInstagram(p, io, chunk);
         case 'x':
           return postToX(p, io);
         case 'linkedin':

@@ -12,6 +12,8 @@ import {
   type HashtagPools,
   isLibraryRef,
   isScheduleSlot,
+  type MetaDiagnosis,
+  MetaDiagnosisSchema,
   nextFreeSlot,
   type PatchVideoSettingsRequest,
   type Release,
@@ -72,6 +74,12 @@ import { renderWorkerHealth } from '../video/render-workers.ts';
 import { watchUrl } from '../video/youtube.ts';
 import type { Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
+
+function readMetaDiagnosis(detail: unknown): MetaDiagnosis | null {
+  const raw = (detail as Record<string, unknown> | null | undefined)?.metaDiagnosis;
+  const parsed = MetaDiagnosisSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
 
 /**
  * The review side of the YouTube push (docs/BLOG-API.md "YouTube"): video posts, their renders, the platform setting,
@@ -459,6 +467,8 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
         error: s.error ?? null,
         rerender: rerenderOf((s.detail ?? {}) as Record<string, any>),
         // an Instagram file the network refused: only while the share is failed, so a retry after a re-render clears it
+        metaDiagnosis:
+          s.status === 'failed' || (s.status === 'pending' && s.error) ? readMetaDiagnosis(s.detail) : null,
         ...(() => {
           const rej = s.status === 'failed' ? readFileRejection(s.detail) : undefined;
           return { fileRejection: rej?.kind ?? null, reelsCheck: rej?.check ?? null };

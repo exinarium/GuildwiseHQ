@@ -216,6 +216,23 @@ export type ReelsCheck = z.infer<typeof ReelsCheckSchema>;
 export const VIDEO_FILE_REJECTIONS = ['needs_rerender', 'rejected_compliant', 'check_failed'] as const;
 export type VideoFileRejection = (typeof VIDEO_FILE_REJECTIONS)[number];
 
+/** What Meta answered when it refused a video (Instagram); never holds a token. */
+export const MetaDiagnosisSchema = z.object({
+  at: z.string().nullish(),
+  stage: z.enum(['container', 'upload', 'processing', 'publish']),
+  httpStatus: z.number().nullish(),
+  errorType: z.string().nullish(),
+  errorCode: z.number().nullish(),
+  message: z.string().nullish(),
+  debugInfo: z.record(z.string(), z.unknown()).nullish(),
+  fbtraceId: z.string().nullish(),
+  body: z.string().nullish(),
+  container: z
+    .object({ id: z.string(), statusCode: z.string().nullish(), status: z.string().nullish() })
+    .nullish(),
+});
+export type MetaDiagnosis = z.infer<typeof MetaDiagnosisSchema>;
+
 export const VideoShareSchema = z.object({
   network: z.enum(VIDEO_DESTINATIONS),
   status: z.enum(VIDEO_UPLOAD_STATUSES),
@@ -225,6 +242,7 @@ export const VideoShareSchema = z.object({
   /** Optional and nullable so that older payloads (and clients) without them stay valid; the server always sends them. */
   fileRejection: z.enum(VIDEO_FILE_REJECTIONS).nullish(),
   reelsCheck: ReelsCheckSchema.nullish(),
+  metaDiagnosis: MetaDiagnosisSchema.nullish(),
 });
 export type VideoShare = z.infer<typeof VideoShareSchema>;
 
