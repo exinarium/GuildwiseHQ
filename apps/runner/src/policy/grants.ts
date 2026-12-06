@@ -2,6 +2,7 @@ import { DeployExecPayloadSchema, normalizeRemoteUrl, urlHasPassword } from '@ao
 import type { HeldRecord } from './held.ts';
 import type { PasskeyOfferRecord } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor, WRITE_FOLDERS_MAX } from './schema.ts';
+import { normalizeTargetId } from './target-id.ts';
 
 /**
  * The pure operations on the local policy (easy-runner-setup): each takes a policy and returns the changed copy. The CLI
@@ -165,11 +166,13 @@ export const PIN_COMMIT_ALL_IS_ON =
  * bound (`"*"`) is refused rather than silently rewriting the others.
  */
 export function deployPinCommitTarget(p: Policy, targetId: string, on: boolean): Policy {
-  if (!UUID_RE.test(targetId)) throw new Error('a deploy target id is a UUID');
-  const id = targetId.toLowerCase();
+  const id = normalizeTargetId(targetId);
+  if (id === null || !UUID_RE.test(id)) throw new Error('a deploy target id is a UUID');
   const cur = p.deployPinCommitTargets;
   if (!on && cur.includes(PIN_COMMIT_ALL)) throw new Error(PIN_COMMIT_ALL_IS_ON);
-  const next = on ? [...new Set([...cur, id])] : cur.filter((t) => t !== id);
+  // existing entries are normalised too (a hand-edited uppercase one): no case duplicates, and removal in any case works
+  const kept = [...new Set(cur.map((t) => normalizeTargetId(t) ?? t))];
+  const next = on ? [...new Set([...kept, id])] : kept.filter((t) => t !== id);
   return { ...p, deployPinCommitTargets: next };
 }
 
@@ -190,11 +193,11 @@ export function deployPinHeld(
   return { ...p, deployPins: [...new Set([...p.deployPins, ...add])] };
 }
 
-/** The deploy target id of a held deploy (from the payload it replays), or null. */
+/** The deploy target id of a held deploy (from the payload it replays), normalised (lowercase), or null. */
 export function heldDeployTargetId(r: Pick<HeldRecord, 'replay'>): string | null {
   const body = (r.replay as { body?: { payload?: unknown } } | undefined)?.body;
   const parsed = DeployExecPayloadSchema.safeParse(body?.payload);
-  return parsed.success ? parsed.data.target.id : null;
+  return parsed.success ? normalizeTargetId(parsed.data.target.id) : null;
 }
 
 export function unsignedOrigin(p: Policy, origin: string, allow: boolean): Policy {

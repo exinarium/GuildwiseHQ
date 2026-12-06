@@ -17,6 +17,7 @@ import {
   signingAddKey,
 } from '../src/policy/cli.ts';
 import { gateCommand } from '../src/policy/gate.ts';
+import { heldDeployTargetId } from '../src/policy/grants.ts';
 import { capDetail, HeldStore } from '../src/policy/held.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { PolicyStore } from '../src/policy/store.ts';
@@ -226,6 +227,30 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     expect(t.out.join('\n')).toContain(`deploy pin-commit on --target ${UNLISTED}`);
     expect(t.store.get().deployPins).toEqual(['a'.repeat(64), 'a0'.repeat(32), 'b'.repeat(64)]);
   });
+
+  it('approve --pin for a deploy held with an uppercase id resolves against the listed lowercase target', async () => {
+    const LISTED = '0190a000-0000-7000-8000-0000000000d1';
+    const t = env();
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [LISTED] }));
+    const r = t.approvals.hold({
+      decision: {
+        action: 'hold',
+        kind: 'deploy.exec',
+        summary: 'deploy',
+        detail: 'deploy',
+        commandHash: 'a'.repeat(64),
+        pin: { base: 'a'.repeat(64), bound: 'a0'.repeat(32) },
+      },
+      replay: {
+        type: 'command',
+        body: { commandId: 'a', command: 'deploy.exec', payload: deployPayload(LISTED.toUpperCase()) },
+      },
+    });
+    expect(heldDeployTargetId(r)).toBe(LISTED);
+    await approve(t.cli, r.id, { pin: true });
+    expect(t.out.join('\n')).toMatch(/AT THIS COMMIT/);
+    expect(t.store.get().deployPins).toEqual(['a'.repeat(64), 'a0'.repeat(32)]);
+  });
 });
 
 describe('`deploy pin-commit on|off [--target]` and `deploy settings`', () => {
@@ -282,6 +307,29 @@ describe('`deploy pin-commit on|off [--target]` and `deploy settings`', () => {
         { ...seen[1], name: 'same' } as (typeof seen)[number],
       ]),
     ).toThrow(/several deploy targets/);
+  });
+
+  it('a target id in any case is stored lowercase, once, and removed in any case', () => {
+    const t = cliWithTargets();
+    const mixed = `${T1.slice(0, 18).toUpperCase()}${T1.slice(18)}`;
+    deploySettings(t.cli, 'pin-commit', 'on', { target: mixed });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T1]);
+    expect(t.out.join('\n')).not.toMatch(/not been seen on this computer yet/);
+    deploySettings(t.cli, 'pin-commit', 'on', { target: T1.toUpperCase() });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T1]);
+    deploySettings(t.cli, 'pin-commit', 'off', { target: T1.toUpperCase() });
+    expect(t.store.get().deployPinCommitTargets).toEqual([]);
+    // a hand-edited uppercase entry: adding it in lowercase keeps one entry (lowercase), removing works
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [T2.toUpperCase()] }));
+    deploySettings(t.cli, 'pin-commit', 'on', { target: T2 });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T2]);
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [T2.toUpperCase()] }));
+    expect(deploySettingsShow(t.cli).map((r) => [r.id, r.pinCommit, r.seen])).toEqual([
+      [T1, false, true],
+      [T2, true, true],
+    ]);
+    deploySettings(t.cli, 'pin-commit', 'off', { target: `${T2.slice(0, 18)}${T2.slice(18).toUpperCase()}` });
+    expect(t.store.get().deployPinCommitTargets).toEqual([]);
   });
 
   it('without a target: every target or none; one target cannot be turned off while every target is on', () => {

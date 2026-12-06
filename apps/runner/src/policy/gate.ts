@@ -207,7 +207,8 @@ export function gateDeploy(policy: Policy, payload: unknown): GateDecision {
   if (policy.deploy === 'off')
     return { action: 'refuse', reason: 'deploys are off on this workstation (policy.json deploy: "off")' };
   const hashes = deployPinHashes(p);
-  // Per deploy target: a listed target's pin also binds the commit; an unlisted one redeploys any commit.
+  // Per deploy target: a listed target's pin also binds the commit; an unlisted one redeploys any commit. The target id
+  // is compared case-insensitively (pinsCommitFor); the pin hashes keep it as received.
   const bind = pinsCommitFor(policy, p.target.id);
   const pinned = bind
     ? !!hashes.bound && policy.deployPins.includes(hashes.bound)
