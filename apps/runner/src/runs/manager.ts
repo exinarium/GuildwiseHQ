@@ -1374,7 +1374,16 @@ export class RunManager {
     if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
     if (kind === 'sandboxed' && o.minimalHostEnv) {
       const fdArgs = ['--clearenv'];
-      for (const [k, v] of Object.entries(env)) fdArgs.push('--setenv', k, v);
+      for (const [k, v] of Object.entries(env)) {
+        // fd 3 is NUL-separated: a NUL in a name or value would add bwrap options of its own (fail closed, as spawn did)
+        if (k.includes('\0') || k.includes('=') || v.includes('\0')) {
+          forwards?.close();
+          throw new Error(
+            `the environment variable ${JSON.stringify(k.replace(/\0/g, ''))} has a name or value that cannot be passed to the sandbox (NUL byte or "=" in the name)`,
+          );
+        }
+        fdArgs.push('--setenv', k, v);
+      }
       return {
         cmd,
         args: ['--args', '3', ...args],

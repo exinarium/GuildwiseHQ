@@ -108,6 +108,60 @@ describe('minimal host environment of the bwrap process', () => {
     expect(setenvs(l.fdArgs ?? [])).toMatchObject({ FOO: 'bar-value', HOME: '/tmp/home', NO_COLOR: '1' });
   });
 
+  it('checkLaunch refuses a NUL byte in a value, and a NUL or "=" in a name (no bwrap option injection over fd 3)', async () => {
+    const mgr = sandboxed();
+    for (const extraEnv of [
+      { FOO: 'x\0--bind\0/home\0/h\0--chmod\0777\0/h' },
+      { 'A\0--bind': 'v' },
+      { 'A=B': 'v' },
+    ])
+      await expect(
+        mgr.checkLaunch({ key: 'k', worktree: tmp(), argv: ['true'], extraEnv, minimalHostEnv: true }),
+      ).rejects.toThrow(/cannot be passed to the sandbox/);
+  });
+
+  it('a CI job whose variable carries a NUL and --bind errors and spawns nothing', async () => {
+    const mgr = sandboxed();
+    const { dir, c } = checkout();
+    const spawned: Spawned[] = [];
+    const r = await runCiJobs({
+      runId: '0b6c9c3e-6e2b-4a8f-9a6e-1f0f3b2a1c11',
+      checkout: c,
+      definition: {
+        version: 1,
+        repo: 'acme/web',
+        jobs: [
+          {
+            name: 'j',
+            services: [],
+            secrets: [],
+            env: { FOO: 'x\0--bind\0/home\0/h' },
+            steps: [{ name: 's', run: 'true' }],
+          },
+        ],
+      },
+      env: () => ({ CI: 'true' }),
+      secretsFor: () => ({ env: {}, report: [] }),
+      services: { up: async () => ({ env: {}, forwards: [], report: [], down: async () => {} }) },
+      launch: (argv: string[], key: string, o: Parameters<CiJobsInput['launch']>[2]) =>
+        mgr.checkLaunch({
+          key,
+          worktree: c,
+          argv,
+          network: 'none',
+          extraEnv: o.extraEnv,
+          services: o.services,
+          requireSandbox: true,
+          minimalHostEnv: true,
+        }),
+      logDir: join(dir, 'logs'),
+      spawnImpl: fakeSpawn(spawned),
+    } as unknown as Parameters<typeof runCiJobs>[0]);
+    expect(r[0]?.status).toBe('error');
+    expect(r[0]?.logTail.join('\n')).toContain('could not run here');
+    expect(spawned).toHaveLength(0);
+  });
+
   it('checkLaunch without the flag is unchanged: full scrubbed env, no fdArgs', async () => {
     vi.stubEnv('RUNNER_ONLY', 'x');
     const l = await sandboxed().checkLaunch({ key: 'k', worktree: tmp(), argv: ['true'] });
