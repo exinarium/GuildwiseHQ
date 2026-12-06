@@ -15,7 +15,15 @@ vi.mock('web-push', () => ({ default: { sendNotification: send, generateVAPIDKey
 let w: World;
 let orgId: string;
 beforeAll(async () => {
-  w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
+  w = await createWorld({
+    env: {
+      AOM_FIRST_RUN_HIRE_CAP: 'false',
+      AOM_VAPID_PUBLIC_KEY: 'BPublicKeyForTests',
+      AOM_VAPID_PRIVATE_KEY: 'privateKeyForTests',
+      AOM_VAPID_SUBJECT: 'mailto:ops@example.com',
+      AOM_PUSH_OFFLINE_GRACE_SECONDS: '0',
+    },
+  });
   orgId = (await q('SELECT org_id FROM projects WHERE id=$1', [w.projectId]))[0]!.org_id;
 });
 afterAll(async () => {
@@ -262,6 +270,38 @@ describe('Desk attention: badge', () => {
       list.items.filter((i: any) => i.status === 'open' && i.attention === 'waiting').length,
     );
     expect(badge).toBe(1);
+  });
+});
+
+describe('Desk attention: push', () => {
+  it('a waiting question with the manager sends no push; once it is made blocking it sends one blocking push', async () => {
+    send.mockReset();
+    send.mockResolvedValue({ statusCode: 201 });
+    await q('DELETE FROM push_subscriptions');
+    await q('DELETE FROM push_deliveries');
+    const r = await w.t.req('POST', '/api/push/subscriptions', {
+      cookie: w.owner.cookie,
+      body: { endpoint: `https://push.example.com/send/${randomUUID()}`, keys: { p256dh: 'k', auth: 'a' } },
+    });
+    expect(r.status).toBe(201);
+    const flush = () => w.t.app.ctx.services.push?.flush();
+    const card = await w.card();
+    const id = await raise({ cardId: card.id, affectedCardIds: [card.id], routedTo: 'manager' });
+    await flush();
+    expect((await item(id)).attention).toBe('fyi');
+    expect(send).not.toHaveBeenCalled();
+    await seed(w, [
+      {
+        streamId: streamId.desk(id),
+        event: { type: 'QuestionMadeBlocking', payload: { deskItemId: id, cardId: card.id } },
+        actor: system,
+        scope: scope(),
+      },
+    ]);
+    await flush();
+    expect((await item(id)).attention).toBe('waiting');
+    const tags = send.mock.calls.map((c) => JSON.parse(c[1] as string).tag);
+    expect(tags).toEqual([`desk_blocking:${id}`]);
   });
 });
 

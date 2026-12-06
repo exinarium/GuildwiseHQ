@@ -349,6 +349,10 @@ export function registerPushNotifier(ctx: Ctx): PushService {
       case 'QuestionRaised':
       case 'QuestionEscalated':
         return onDeskItem(ctx, e, (ev.payload as { deskItemId: string }).deskItemId);
+      // A waiting question ran out of time or only the owner can answer it: it parks its card and waits on you now.
+      // Its own notification state, so the push for the earlier (non-blocking) question does not swallow it.
+      case 'QuestionMadeBlocking':
+        return onDeskItem(ctx, e, (ev.payload as { deskItemId: string }).deskItemId, true);
       case 'QuestionMerged':
         return onMergedQuestion(ctx, e, (ev.payload as { intoDeskItemId: string }).intoDeskItemId);
       case 'ApprovalRequested': {
