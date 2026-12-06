@@ -29,7 +29,7 @@ const ORG = '0190a000-0000-7000-8000-000000000001';
 
 /**
  * The ceiling root lives outside every temp root: the guard treats /tmp as the session's own folder. It lives under
- * ~/.aom-test (0700 parent, owner pid file, removed after the file, swept after a killed run). Mode 0700: no box or other
+ * the test root of tmp-root.ts (0700 parent, owner pid file, removed after the file, swept after a killed run). Mode 0700: no box or other
  * process reads it (the runner here is scripted); it used to be 0755 for no access reason.
  */
 function ceilingRoot(): string {

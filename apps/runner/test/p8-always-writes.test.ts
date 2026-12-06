@@ -35,7 +35,7 @@ const ORG = '0190a000-0000-7000-8000-000000000001';
 const ORG_B = '0190a000-0000-7000-8000-000000000002';
 /**
  * Outside every temp root: each box has its own tmpfs at /tmp and the guard treats /tmp as the session's own, so a folder
- * there would hide the write to the real disk. Under ~/.aom-test (0700 parent, owner pid file, removed after the file,
+ * there would hide the write to the real disk. Under the test root of tmp-root.ts (0700 parent, owner pid file, removed after the file,
  * swept after a killed run). Mode 0755: not an access need (the parent is 0700, the box runs as the same uid and the
  * runner only refuses folders writable by others); `p8-home-` is the home the real box sees, kept shaped like a real home
  * as before.
