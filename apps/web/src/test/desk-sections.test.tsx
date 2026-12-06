@@ -52,12 +52,14 @@ const list = (items: DeskItemDto[]) => {
   return { items, counts: { open: w, waiting: w, fyi: open.length - w, blocking: 0, urgent: 0 } };
 };
 
+const idsOf = (body: unknown) => (body as { ids: string[] }).ids;
+
 function show(items: DeskItemDto[], closed: DeskItemDto[] = [], more: Parameters<typeof stubApi>[1] = []) {
   const calls = stubApi('owner', [
     ...more,
     ['GET /api/desk?', (c) => (c.url.includes('status=closed') ? list(closed) : list(items))],
-    ['POST /api/desk/mark-read', (c) => ({ dismissed: c.body.ids, alreadyDismissed: [], skipped: [] })],
-    ['POST /api/desk/restore', (c) => ({ restored: c.body.ids, alreadyOpen: [], skipped: [] })],
+    ['POST /api/desk/mark-read', (c) => ({ dismissed: idsOf(c.body), alreadyDismissed: [], skipped: [] })],
+    ['POST /api/desk/restore', (c) => ({ restored: idsOf(c.body), alreadyOpen: [], skipped: [] })],
   ]);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
