@@ -2416,6 +2416,17 @@ unit runs under their own 10-minute budget.
   argument of its own; one argument per file, a name starting with `-` given as `./-name`) gets the card's changed paths that exist at the head and lie in the suite's folder (the deepest folder wins), relative to it; more
   than 200 runs the whole suite. A failing test file, a timeout or an error refuses. A suite without `handoffCmd` is
   `regression_only` ("not run at handoff: runs at regression") and does not block. Testers never get unit suites.
+- **Narrowed related runs.** Before a unit suite's handoff run (not a whole-suite run), the runner scans the suite
+  folder's JS/TS files for relative imports (no test runs, no tool launch; it gives up after 20,000 files or 5 seconds
+  and the run stays as is) and estimates how many test files `related` would select: the test files that reach a changed
+  file through imports, plus changed test files (all of them for `package.json` / `vitest.config.*` /
+  `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
+  test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
+  `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
+  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
+  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
+  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a

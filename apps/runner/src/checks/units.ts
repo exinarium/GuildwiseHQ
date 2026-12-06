@@ -13,6 +13,8 @@ export interface UnitRun {
   files: string[];
   /** The whole suite runs (more than `UNIT_FILES_MAX` files). */
   whole: boolean;
+  /** Set when the related selection was too wide and only the directly covering tests run (GWP-117). */
+  narrowed?: { wouldSelect: number; suiteFiles: number; ran: number };
 }
 
 const norm = (p: string): string => posix.normalize(p.replace(/\\/g, '/')).replace(/^\.\/|\/+$/g, '');
@@ -72,14 +74,19 @@ export function handoffUnitRuns(
       out.push({ suite: u, argv: [...u.cmd], files: [], whole: true });
       continue;
     }
-    const argv: string[] = [];
-    for (const a of handoff) {
-      if (a === FILES_TOKEN) argv.push(...files.map((f) => (f.startsWith('-') ? `./${f}` : f)));
-      else argv.push(a);
-    }
-    out.push({ suite: u, argv, files, whole: false });
+    out.push({ suite: u, argv: withFiles(handoff, files), files, whole: false });
   }
   return out;
+}
+
+/** The handoff command with `{files}` replaced by the files; a name that starts with `-` is given as `./-name`. */
+export function withFiles(handoff: readonly string[], files: readonly string[]): string[] {
+  const argv: string[] = [];
+  for (const a of handoff) {
+    if (a === FILES_TOKEN) argv.push(...files.map((f) => (f.startsWith('-') ? `./${f}` : f)));
+    else argv.push(a);
+  }
+  return argv;
 }
 
 /** The failing test files a unit run's output names (`FAIL <file>` lines of vitest and jest), in order, once each. */

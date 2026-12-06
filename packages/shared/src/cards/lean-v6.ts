@@ -112,6 +112,17 @@ export const CheckEvidenceSchema = z.object({
    * Absent: older runners, or no environment problem.
    */
   environment: z.string().max(200).optional(),
+  /**
+   * A unit run whose related selection was too wide: the related run would have selected `wouldSelect` of the suite's
+   * `suiteFiles` test files, so only the `ran` directly covering test files ran. Absent: the related run ran as is.
+   */
+  narrowed: z
+    .object({
+      wouldSelect: z.number().int().min(0),
+      suiteFiles: z.number().int().min(0),
+      ran: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
 
