@@ -546,3 +546,98 @@ describe('the generated production script, against a fake docker and ssh', () =>
     expect(w.calls().filter((c) => c.startsWith('ssh '))).toEqual([]);
   });
 });
+
+describe('the generated UAT script with build settings, against a fake docker', () => {
+  const cloud = () => {
+    const env = uatEnv() as unknown as { app: Record<string, unknown> };
+    env.app = {
+      ...env.app,
+      build: {
+        target: 'runtime',
+        args: [
+          { name: 'RUNNER_RELEASE', value: `it's a "$HOME" value` },
+          { name: 'AOM_RUNNER_RELEASE_PUBKEY', secret: 'UAT_RUNNER_PUBKEY' },
+        ],
+      },
+      alsoRebuild: [
+        { service: 'video-worker', imageName: 'aom-uat-video-worker', build: { target: 'video-worker' } },
+      ],
+    };
+    return script({ environments: [env] }, 'uat');
+  };
+  const KEY = 'RWQ-very-secret-public-key';
+  const worker = () => {
+    const w = uatWorld();
+    writeFileSync(join(w.root, 'has-worker'), '');
+    return w;
+  };
+  const lines = (w: World, f: string) =>
+    existsSync(join(w.root, f)) ? readFileSync(join(w.root, f), 'utf8').split('\n').filter(Boolean) : [];
+
+  it('builds the app and the worker with their own settings, then restarts both; no value is in the override file', () => {
+    const w = worker();
+    const r = run(w, cloud(), { UAT_RUNNER_PUBKEY: KEY });
+    expect(r.code, r.out).toBe(0);
+    expect(lines(w, 'build.log')).toEqual(['build app', 'build video-worker']);
+    expect(lines(w, 'build-env.log')).toContain(`AOM_BA_1_1=it's a "$HOME" value`);
+    expect(lines(w, 'build-env.log')).toContain(`AOM_BA_1_2=${KEY}`);
+    const override = readFileSync(join(w.root, 'override.yml'), 'utf8');
+    expect(override).toContain('AOM_RUNNER_RELEASE_PUBKEY: "${AOM_BA_1_2}"');
+    expect(override).toContain('target: "video-worker"');
+    expect(override).not.toContain(KEY);
+    expect(override).not.toContain('value');
+    expect(lines(w, 'up.log').at(-1)).toMatch(/up -d --no-build --no-deps app video-worker$/);
+    expect(r.out).not.toContain(KEY);
+    expect(w.forbidden()).toEqual([]);
+  });
+
+  it('a failing build of the worker stops before anything is switched and names the step and the service', () => {
+    const w = worker();
+    writeFileSync(join(w.root, 'build-fails-video-worker'), '');
+    const r = run(w, cloud(), { UAT_RUNNER_PUBKEY: KEY });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain(
+      'AOM: step 2, service video-worker: the build failed (target video-worker); nothing was switched',
+    );
+    expect(lines(w, 'up.log')).toEqual([]);
+    expect(r.out).not.toContain('putting the previous');
+  });
+
+  it('a secret that is not set stops before any build', () => {
+    const w = worker();
+    const r = run(w, cloud());
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain('needs the secret UAT_RUNNER_PUBKEY, which is not set on this computer');
+    expect(lines(w, 'build.log')).toEqual([]);
+  });
+
+  it('a worker that is not in the compose file is refused before anything changes', () => {
+    const w = uatWorld();
+    const r = run(w, cloud(), { UAT_RUNNER_PUBKEY: KEY });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain('the compose file has no service called video-worker');
+    expect(lines(w, 'build.log')).toEqual([]);
+  });
+
+  it('unhealthy after the switch: a service with a previous version goes back, one without says so', () => {
+    const w = worker();
+    writeFileSync(join(w.root, 'unhealthy'), '');
+    const r = run(w, cloud(), { UAT_RUNNER_PUBKEY: KEY });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain('the update failed after restarting app, video-worker');
+    const rb = readFileSync(join(w.root, 'rollback.yml'), 'utf8');
+    expect(rb).toContain('app:');
+    expect(r.out).toContain('there is no previous version to go back to; video-worker may be running');
+    expect(lines(w, 'up.log').at(-1)).toMatch(/up -d --no-build --no-deps app$/);
+  });
+
+  it('the dry run prints the masked build commands and builds nothing', () => {
+    const w = worker();
+    const r = run(w, cloud(), { AOM_DEPLOY_DRY_RUN: '1', UAT_RUNNER_PUBKEY: KEY });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('AOM_RUNNER_RELEASE_PUBKEY=****');
+    expect(r.out).toContain('build video-worker:');
+    expect(r.out).not.toContain(KEY);
+    expect(lines(w, 'build.log')).toEqual([]);
+  });
+});
