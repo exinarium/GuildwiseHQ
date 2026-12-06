@@ -1,15 +1,18 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { codexRoleProblem, costUsdMicros, isCostUnknown } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildCodexCommand,
   buildCodexHarnessCommand,
@@ -54,6 +57,10 @@ interface FakeMode {
   sandboxFail?: string;
   /** Written to `$CODEX_HOME/auth.json` while `codex exec` runs (a refresh, or a file the agent wrote). */
   authTo?: string;
+  /** Replace `$CODEX_HOME/auth.json` by a rename (as a CLI that rewrites the file atomically does). */
+  authByRename?: boolean;
+  /** A session whose prompt contains WAIT runs until this file exists, then records what it sees in `ends.jsonl`. */
+  waitFile?: string;
 }
 
 interface Recorded {
@@ -76,6 +83,7 @@ function fakeCodex(mode: FakeMode = {}): {
   dir: string;
   setMode: (m: FakeMode) => void;
   calls: () => Recorded[];
+  ends: () => Recorded[];
 } {
   // runner-bare-bin (R3): a fake binary outside the world-writable /tmp
   const dir = binHome();
@@ -101,17 +109,29 @@ let stdin = '';
 process.stdin.on('data', (c) => { stdin += c; });
 process.stdin.on('end', () => {
   const home = process.env.CODEX_HOME || '';
-  let skills = [];
-  try { skills = fs.readdirSync(path.join(process.env.HOME || '', '.agents', 'skills')); } catch {}
-  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({
-    argv, env: process.env, cwd: process.cwd(), stdin,
-    agentsMd: read(path.join(home, 'AGENTS.md')), authJson: read(path.join(home, 'auth.json')), skills,
+  const skills = () => {
+    try { return fs.readdirSync(path.join(process.env.HOME || '', '.agents', 'skills')).sort(); } catch { return []; }
+  };
+  const seen = () => ({
+    agentsMd: read(path.join(home, 'AGENTS.md')), authJson: read(path.join(home, 'auth.json')), skills: skills(),
     rules: read(path.join(home, 'rules', 'aom.rules')),
+  });
+  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({
+    argv, env: process.env, cwd: process.cwd(), stdin, ...seen(),
   }) + '\\n');
-  if (mode.authTo) fs.writeFileSync(path.join(home, 'auth.json'), mode.authTo);
-  for (const l of mode.lines || []) console.log(l);
-  if (mode.stderr) console.error(mode.stderr);
-  process.exit(mode.exit || 0);
+  const release = mode.waitFile && stdin.includes('WAIT') ? mode.waitFile : null;
+  const finish = () => {
+    if (release) fs.appendFileSync(path.join(dir, 'ends.jsonl'), JSON.stringify({ stdin, ...seen() }) + '\\n');
+    if (mode.authTo && mode.authByRename) {
+      fs.writeFileSync(path.join(home, 'auth.json.tmp'), mode.authTo);
+      fs.renameSync(path.join(home, 'auth.json.tmp'), path.join(home, 'auth.json'));
+    } else if (mode.authTo) fs.writeFileSync(path.join(home, 'auth.json'), mode.authTo);
+    for (const l of mode.lines || []) console.log(l);
+    if (mode.stderr) console.error(mode.stderr);
+    process.exit(mode.exit || 0);
+  };
+  if (!release) return finish();
+  const t = setInterval(() => { if (fs.existsSync(release)) { clearInterval(t); finish(); } }, 20);
 });
 `,
   );
@@ -120,6 +140,13 @@ process.stdin.on('end', () => {
     bin,
     dir,
     setMode: (m) => writeFileSync(modeFile, JSON.stringify(m)),
+    ends: () =>
+      existsSync(join(dir, 'ends.jsonl'))
+        ? readFileSync(join(dir, 'ends.jsonl'), 'utf8')
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l) as Recorded)
+        : [],
     calls: () =>
       existsSync(calls)
         ? readFileSync(calls, 'utf8')
@@ -298,6 +325,7 @@ describe('codex adapter: a shift on a fake codex binary', () => {
     const events = await drain(
       await r.adapter.start(
         shiftInput(r, {
+          instructionsMarkdown: '# Instructions\nbe good\n',
           grantedSkills: [
             { name: 'demo-skill', files: { 'SKILL.md': '---\nname: demo-skill\ndescription: d\n---\nbody' } },
           ],
@@ -329,7 +357,9 @@ describe('codex adapter: a shift on a fake codex binary', () => {
     expect(cfg).toContain('cli_auth_credentials_store="file"');
     expect(cfg.find((x) => x.startsWith('permissions.aom='))).toContain('"enabled" = false');
     // the codex process: allow-listed variables, the session's, CODEX_HOME, nothing of the runner's
-    expect(c.env.CODEX_HOME).toBe(codexHomeOf(r.sandbox));
+    // GWP-77: the session's own CODEX_HOME inside the agent's Codex home (removed when the session ended)
+    expect(dirname(c.env.CODEX_HOME ?? '')).toBe(join(codexHomeOf(r.sandbox), 'aom-sessions'));
+    expect(existsSync(c.env.CODEX_HOME ?? '')).toBe(false);
     expect(c.env.HOME).toBe(r.sandbox.home);
     expect(c.env.AOM_SHIFT_TOKEN).toBe('shift-token');
     expect(c.env.PATH).toBe('/runner/bin:/usr/bin');
@@ -347,9 +377,9 @@ describe('codex adapter: a shift on a fake codex binary', () => {
     expect(shellPolicy).not.toMatch(
       /RUNNER_SECRET|CODEX_HOME|CODEX_API_KEY|CLAUDE_CONFIG_DIR|runner-secret|gh-token/,
     );
-    // instructions: the shared renderer's text, verbatim, as the global AGENTS.md of the private home
+    // instructions: the shared renderer's text, verbatim, as the global AGENTS.md of the session's own home (none shared)
     expect(c.agentsMd).toBe('# Instructions\nbe good\n');
-    expect(existsSync(join(r.sandbox.home, '..', 'codex', 'AGENTS.md'))).toBe(true);
+    expect(existsSync(join(r.sandbox.home, '..', 'codex', 'AGENTS.md'))).toBe(false);
     // skills: the USER-scope folder inside the agent's private HOME, nothing in the worktree
     expect(c.skills).toEqual(['demo-skill']);
     expect(codexSkillsDirOf(r.sandbox)).toBe(join(r.sandbox.home, '.agents', 'skills'));
@@ -1223,7 +1253,9 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     expect(l.sandbox.writable).toEqual([codexHomeOf(r.sandbox)]);
     expect(l.sandbox.readOnlyCwd).toBe(false);
     expect(l.sandbox.mayCommit).toBe(true);
-    expect(l.hiddenFromShell).toEqual([join(codexHomeOf(r.sandbox), 'auth.json')]);
+    expect(l.hiddenFromShell?.[0]).toBe(join(codexHomeOf(r.sandbox), 'auth.json'));
+    // the session's own link to it is hidden as well
+    expect(l.hiddenFromShell?.[1]).toMatch(/[\\/]codex[\\/]aom-sessions[\\/][^\\/]+[\\/]auth\.json$/);
     expect(l.unsetForShell).toEqual(expect.arrayContaining(['CODEX_API_KEY', 'CODEX_HOME']));
     expect(l.replaceShell).toBe(true);
     // the install of the binary is readable in the box; the runner's token and the owner's home are not offered
@@ -1357,5 +1389,208 @@ describe('codex in the runner harness sandbox: the adapter', () => {
         shiftInput(r, { roleKey: 'analyst', permissions: { ...PERMS, allowedTools: ['read'] } }),
       ),
     ).rejects.toThrow(/codex_role_refused/);
+  });
+});
+
+describe('codex adapter: overlapping sessions of one agent keep their own CODEX_HOME', () => {
+  const harnessLaunched = (l: HarnessLaunch) => ({
+    command: { bin: l.cmd.bin, args: l.cmd.args, env: l.cmd.env },
+    proxy: { close: async () => undefined, denied: () => [], asked: () => [] },
+    cleanup: async () => undefined,
+  });
+  const harnessHost = (launches: HarnessLaunch[] = []): CodexHost => ({
+    harnessProbe: () => ({ ok: true, reason: 'test' }),
+    launch: async (l: HarnessLaunch) => {
+      launches.push(l);
+      return harnessLaunched(l);
+    },
+  });
+  const waitFor = async (cond: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !cond(); i++) await new Promise((res) => setTimeout(res, 20));
+    expect(cond()).toBe(true);
+  };
+  const own = (r: Rig): string[] => {
+    try {
+      return readdirSync(join(codexHomeOf(r.sandbox), 'aom-sessions'));
+    } catch {
+      return [];
+    }
+  };
+
+  for (const sandboxKind of ['native', 'harness'] as const)
+    it(`a chat started during a shift changes nothing the shift reads (${sandboxKind})`, async () => {
+      const r = rig({ sandbox: sandboxKind, ...(sandboxKind === 'harness' ? { host: harnessHost() } : {}) });
+      const release = join(r.root, 'release');
+      r.fake.setMode({ lines: OK_LINES, waitFile: release });
+      const a = await r.adapter.start(
+        shiftInput(r, { prompt: 'WAIT work', instructionsMarkdown: '# Shift A\n' } as never),
+      );
+      await waitFor(() => r.fake.calls().length === 1);
+      const aStart = r.fake.calls()[0] as Recorded;
+      const aHome = aStart.env.CODEX_HOME ?? '';
+      expect(aStart.agentsMd).toBe('# Shift A\n');
+      // login and rollouts are links into the shared home, never copies
+      expect(lstatSync(join(aHome, 'auth.json')).isSymbolicLink()).toBe(true);
+      expect(lstatSync(join(aHome, 'sessions')).isSymbolicLink()).toBe(true);
+      expect(realpathSync(join(aHome, 'sessions'))).toBe(
+        realpathSync(join(codexHomeOf(r.sandbox), 'sessions')),
+      );
+      await drain(
+        await r.adapter.startChat(
+          chatInput(r, { instructionsMarkdown: '# Chat B\n' } as Partial<ChatStartInput>),
+        ),
+      );
+      const bStart = r.fake.calls()[1] as Recorded;
+      expect(bStart.env.CODEX_HOME).not.toBe(aHome);
+      expect(bStart.agentsMd).toBe('# Chat B\n');
+      expect(bStart.rules).not.toBe(aStart.rules);
+      // the chat's own home is gone, the shift's is still there; nothing shared holds instructions or config
+      expect(own(r)).toEqual([basename(aHome)]);
+      for (const f of ['AGENTS.md', 'config.toml', join('rules', 'aom.rules')])
+        expect(existsSync(join(codexHomeOf(r.sandbox), f))).toBe(false);
+      writeFileSync(release, '');
+      await drain(a);
+      const aEnd = r.fake.ends()[0] as Recorded;
+      expect(aEnd.agentsMd).toBe(aStart.agentsMd);
+      expect(aEnd.rules).toBe(aStart.rules);
+      // config and MCP are argv: the shift's argv is its own
+      expect(aStart.argv).not.toEqual(bStart.argv);
+      expect(own(r)).toEqual([]);
+      // removing the own home removed the links, never what they point at
+      expect(existsSync(join(codexHomeOf(r.sandbox), 'auth.json'))).toBe(true);
+      expect(existsSync(join(codexHomeOf(r.sandbox), 'sessions'))).toBe(true);
+    });
+
+  it('the own instructions and rules are read-only binds; the writable list is unchanged', async () => {
+    const launches: HarnessLaunch[] = [];
+    const r2 = rig({ sandbox: 'harness', host: harnessHost(launches) });
+    await drain(await r2.adapter.start(shiftInput(r2, { instructionsMarkdown: 'X' } as never)));
+    const l = launches[0] as HarnessLaunch;
+    expect(l.sandbox.writable).toEqual([codexHomeOf(r2.sandbox)]);
+    expect(l.sandbox.readonly.some((p) => /aom-sessions[\\/][^\\/]+[\\/]AGENTS\.md$/.test(p))).toBe(true);
+    expect(l.sandbox.readonly.some((p) => /aom-sessions[\\/][^\\/]+[\\/]rules$/.test(p))).toBe(true);
+  });
+
+  it('removes the own home when the session is stopped and when the start fails', async () => {
+    const r = rig();
+    r.fake.setMode({ lines: OK_LINES, waitFile: join(r.root, 'never') });
+    const s = await r.adapter.start(shiftInput(r, { prompt: 'WAIT' } as never));
+    await waitFor(() => r.fake.calls().length === 1);
+    expect(own(r)).toHaveLength(1);
+    await s.stop('test');
+    await drain(s);
+    await waitFor(() => own(r).length === 0);
+    const failing = rig({
+      sandbox: 'harness',
+      host: {
+        ...harnessHost(),
+        launch: async () => {
+          throw new Error('launch failed');
+        },
+      },
+    });
+    await expect(failing.adapter.start(shiftInput(failing))).rejects.toThrow('launch failed');
+    expect(own(failing)).toEqual([]);
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; end, stop and failure release only their own', async () => {
+    const warnings: string[] = [];
+    const r = rig({ host: { warn: (m) => warnings.push(m) } });
+    const skill = (name: string, body = 'b') => ({
+      name,
+      files: { 'SKILL.md': `---\nname: ${name}\n---\n${body}\n` },
+    });
+    const skillsDir = codexSkillsDirOf(r.sandbox);
+    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+    const release = join(r.root, 'release');
+    r.fake.setMode({ lines: OK_LINES, waitFile: release });
+    const a = await r.adapter.start(
+      shiftInput(r, { prompt: 'WAIT work', grantedSkills: [skill('sa'), skill('same')] } as never),
+    );
+    await waitFor(() => r.fake.calls().length === 1);
+    expect((r.fake.calls()[0] as Recorded).skills).toEqual(['sa', 'same']);
+    const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
+    // a chat with its own skill and a conflicting one: it ends first
+    r.fake.setMode({ lines: OK_LINES });
+    await drain(
+      await r.adapter.startChat(
+        chatInput(r, { grantedSkills: [skill('sb'), skill('same', 'other')] } as Partial<ChatStartInput>),
+      ),
+    );
+    expect((r.fake.calls()[1] as Recorded).skills).toEqual(['sa', 'same', 'sb']);
+    expect(warnings.some((m) => m.includes('same'))).toBe(true);
+    expect(names()).toEqual(['sa', 'same']);
+    expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    // a stopped chat
+    r.fake.setMode({ lines: OK_LINES, waitFile: join(r.root, 'never') });
+    const c = await r.adapter.startChat(
+      chatInput(r, {
+        chatId: 'c3',
+        message: 'WAIT',
+        grantedSkills: [skill('sc')],
+      } as Partial<ChatStartInput>),
+    );
+    await waitFor(() => r.fake.calls().length === 3);
+    expect(names()).toEqual(['sa', 'same', 'sc']);
+    await c.stop('test');
+    await drain(c);
+    await waitFor(() => names().length === 2);
+    // a start that fails after the lease (the login cannot be copied)
+    (r.adapter as any).prepareLogin = async () => {
+      throw new Error('no login');
+    };
+    await expect(
+      r.adapter.startChat(
+        chatInput(r, { chatId: 'c4', grantedSkills: [skill('sd')] } as Partial<ChatStartInput>),
+      ),
+    ).rejects.toThrow('no login');
+    expect(names()).toEqual(['sa', 'same']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect((r.fake.ends()[0] as Recorded).skills).toEqual(['sa', 'same']);
+    expect(names()).toEqual([]);
+  });
+
+  it('skills of a crashed session go at the next start (also under another account home); a live session skills stay', async () => {
+    const r = rig();
+    const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+    const skillsDir = codexSkillsDirOf(r.sandbox);
+    const release = join(r.root, 'release');
+    r.fake.setMode({ lines: OK_LINES, waitFile: release });
+    const a = await r.adapter.start(
+      shiftInput(r, { prompt: 'WAIT', grantedSkills: [skill('live')] } as never),
+    );
+    await waitFor(() => r.fake.calls().length === 1);
+    const dead = join(
+      dirname(codexHomeOf(r.sandbox)),
+      'codex-acct-other',
+      'aom-sessions',
+      'crashed.0000aaaa',
+    );
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+    expect(sweepSessionDirs(join(r.root, 'agents'))).toBe(1);
+    r.fake.setMode({ lines: OK_LINES });
+    await drain(
+      await r.adapter.startChat(chatInput(r, { grantedSkills: [skill('next')] } as Partial<ChatStartInput>)),
+    );
+    expect((r.fake.calls()[1] as Recorded).skills).toEqual(['live', 'next']);
+    expect(readdirSync(skillsDir)).toEqual(['live']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(existsSync(skillsDir)).toBe(false);
+  });
+
+  it('a login Codex rewrote by rename in the own home goes back to the agent copy and the owner', async () => {
+    const fresh = j({ tokens: { access_token: 'user-token-2' }, last_refresh: '2026-06-01T00:00:00Z' });
+    const r = rig({ mode: { lines: OK_LINES, authTo: fresh, authByRename: true } });
+    await drain(await r.adapter.start(shiftInput(r)));
+    expect(
+      JSON.parse(readFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), 'utf8')).tokens.access_token,
+    ).toBe('user-token-2');
+    expect(JSON.parse(readFileSync(r.login, 'utf8')).tokens.access_token).toBe('user-token-2');
+    expect(own(r)).toEqual([]);
   });
 });

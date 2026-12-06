@@ -7,9 +7,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { runtimeRoleProblem, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildGeminiCommand,
   detectGemini,
@@ -356,6 +357,8 @@ interface FakeMode {
   refreshTo?: string;
   /** Which login file `refreshTo` is written to (default `oauth_creds.json`). */
   refreshFile?: string;
+  /** A session whose prompt contains WAIT runs until this file exists, then records what it sees in `ends.jsonl`. */
+  waitFile?: string;
 }
 
 function fakeGemini(mode: FakeMode = {}) {
@@ -377,16 +380,34 @@ let stdin = '';
 process.stdin.on('data', (c) => { stdin += c; });
 process.stdin.on('end', () => {
   const g = path.join(process.env.GEMINI_CLI_HOME || '', '.gemini');
-  let skills = []; try { skills = fs.readdirSync(path.join(g, 'skills')); } catch {}
+  // the CLI's layers: system defaults (the session's own file), then the user settings on top
+  const snapshot = () => {
+    let skills = []; try { skills = fs.readdirSync(path.join(g, 'skills')).sort(); } catch {}
+    const defaults = JSON.parse(read(process.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH || '') || '{}');
+    const user = JSON.parse(read(path.join(g, 'settings.json')) || '{}');
+    const merged = { ...defaults, ...user };
+    const names = (merged.context && merged.context.fileName) || ['GEMINI.md'];
+    const md = names.map((n) => read(path.join(g, n))).filter((x) => x !== null).join('\\n');
+    const pol = argv.indexOf('--admin-policy');
+    return {
+      settings: JSON.stringify(merged), policy: pol >= 0 ? read(argv[pol + 1]) : null,
+      geminiMd: md || null, oauth: read(path.join(g, 'oauth_creds.json')), skills,
+    };
+  };
+  const first = snapshot();
   fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({
-    argv, env: process.env, cwd: process.cwd(), stdin,
-    settings: read(path.join(g, 'settings.json')), policy: read(path.join(g, 'aom-policy.toml')),
-    geminiMd: read(path.join(g, 'GEMINI.md')), oauth: read(path.join(g, 'oauth_creds.json')), skills,
+    argv, env: process.env, cwd: process.cwd(), stdin, ...first,
   }) + '\\n');
-  if (mode.refreshTo) fs.writeFileSync(path.join(g, mode.refreshFile || 'oauth_creds.json'), mode.refreshTo);
-  for (const l of mode.lines || []) console.log(l);
-  if (mode.stderr) console.error(mode.stderr);
-  process.exit(mode.exit || 0);
+  const finish = () => {
+    if (release) fs.appendFileSync(path.join(dir, 'ends.jsonl'), JSON.stringify({ stdin, ...snapshot() }) + '\\n');
+    if (mode.refreshTo) fs.writeFileSync(path.join(g, mode.refreshFile || 'oauth_creds.json'), mode.refreshTo);
+    for (const l of mode.lines || []) console.log(l);
+    if (mode.stderr) console.error(mode.stderr);
+    process.exit(mode.exit || 0);
+  };
+  const release = mode.waitFile && stdin.includes('WAIT') ? mode.waitFile : null;
+  if (!release) return finish();
+  const t = setInterval(() => { if (fs.existsSync(release)) { clearInterval(t); finish(); } }, 20);
 });
 `,
   );
@@ -395,6 +416,15 @@ process.stdin.on('end', () => {
     bin,
     dir,
     set: (m: FakeMode) => writeFileSync(modeFile, JSON.stringify(m)),
+    ends: () => {
+      const f = join(dir, 'ends.jsonl');
+      return existsSync(f)
+        ? readFileSync(f, 'utf8')
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l))
+        : [];
+    },
     calls: () => {
       const f = join(dir, 'calls.jsonl');
       return existsSync(f)
@@ -488,13 +518,19 @@ async function world(
     ...over,
   });
   const start = async (
-    over: { agent?: object; kind?: string; devopsGuard?: object; orgId?: string } = {},
+    over: {
+      agent?: object;
+      kind?: string;
+      devopsGuard?: object;
+      orgId?: string;
+      instructionsMarkdown?: string;
+    } = {},
   ) => {
     const s = await adapter.start({
       shiftId: 's1',
       ...('orgId' in over ? (over.orgId ? { orgId: over.orgId } : {}) : opts.key ? { orgId: ORG } : {}),
       prompt: 'do the card',
-      instructionsMarkdown: '',
+      instructionsMarkdown: over.instructionsMarkdown ?? '',
       cwd,
       sandbox: sb,
       addDirs: ['/vault'],
@@ -555,7 +591,7 @@ describe('the Gemini adapter (fake binary)', () => {
       mode: { lines: REAL_LINES },
     });
     await w.adapter.writeInstructions(w.sb, '# Role\nINSTR\n');
-    const { ev, usage } = await w.start();
+    const { ev, usage } = await w.start({ instructionsMarkdown: '# Role\nINSTR\n' });
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
     expect(usage).toMatchObject({ inputTokens: 150, model: 'gemini:gemini-2.5-pro' });
     expect(usage.keySource).toBeUndefined(); // a login is not a key
@@ -961,7 +997,8 @@ describe('the Gemini adapter (fake binary)', () => {
         for await (const _ of s.events());
       });
     expect(w.fake.calls()[1].skills).toEqual(['b']);
-    expect(readdirSync(join(geminiHomeOf(w.sb), '.gemini', 'skills'))).toEqual(['b']);
+    // released with the session: no other session of the agent holds it
+    expect(existsSync(join(geminiHomeOf(w.sb), '.gemini', 'skills'))).toBe(false);
     void utimesSync;
   });
 
@@ -1000,5 +1037,224 @@ describe('the Gemini adapter (fake binary)', () => {
     expect(c.argv.slice(-2)).toEqual(['--resume', '696b686d-4be4-47c2-9cdd-7223e3cb4e4a']);
     expect(c.policy).toContain('commandPrefix = "aom"');
     expect(w.launches[0]?.sandbox.readOnlyCwd).toBe(true);
+  });
+});
+
+describe('overlapping sessions of one agent (per-session settings, policy and instructions)', () => {
+  const waitFor = async (cond: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(cond()).toBe(true);
+  };
+  const drain = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<RuntimeEvent[]> => {
+    const ev: RuntimeEvent[] = [];
+    for await (const e of s.events()) ev.push(e);
+    return ev;
+  };
+  const shift = (
+    w: Awaited<ReturnType<typeof world>>,
+    id: string,
+    prompt: string,
+    md: string,
+    over: object = {},
+  ) =>
+    w.adapter.start({
+      shiftId: id,
+      prompt,
+      instructionsMarkdown: md,
+      cwd: w.cwd,
+      sandbox: w.sb,
+      addDirs: [],
+      env: { PATH: '/usr/bin', HOME: w.sb.home },
+      maxShiftMinutes: 5,
+      agent: w.agent(),
+      ...over,
+    } as never);
+  const chat = (
+    w: Awaited<ReturnType<typeof world>>,
+    id: string,
+    message: string,
+    md: string,
+    over: object = {},
+  ) =>
+    w.adapter.startChat({
+      chatId: id,
+      message,
+      instructionsMarkdown: md,
+      cwd: w.cwd,
+      sandbox: w.sb,
+      agent: w.agent({ roleKey: 'reviewer' }),
+      env: { PATH: '/usr/bin' },
+      readOnly: true,
+      ...over,
+    } as never);
+  const sessions = (w: Awaited<ReturnType<typeof world>>) => {
+    try {
+      return readdirSync(join(geminiHomeOf(w.sb), 'aom-sessions'));
+    } catch {
+      return [];
+    }
+  };
+  const ownMd = (w: Awaited<ReturnType<typeof world>>) =>
+    readdirSync(join(geminiHomeOf(w.sb), '.gemini')).filter((n) => n.startsWith('GEMINI.'));
+
+  it('a chat started during a shift changes nothing the shift reads, and each cleans up only its own files', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'shift-a', 'WAIT do the card', '# Shift A instructions\n');
+    await waitFor(() => w.fake.calls().length === 1);
+    const aStart = w.fake.calls()[0];
+    expect(aStart.geminiMd).toContain('Shift A instructions');
+    expect(sessions(w)).toHaveLength(1);
+    // the chat runs and ends while the shift still runs
+    await drain(await chat(w, 'chat-b', 'hello', '# Chat B instructions\n'));
+    const bStart = w.fake.calls()[1];
+    expect(bStart.geminiMd).toContain('Chat B instructions');
+    expect(bStart.geminiMd).not.toContain('Shift A');
+    expect(bStart.policy).not.toEqual(aStart.policy);
+    expect(bStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH).not.toBe(aStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH);
+    // the chat's own files are gone, the shift's are still there
+    expect(sessions(w)).toHaveLength(1);
+    expect(existsSync(aStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH)).toBe(true);
+    expect(existsSync(bStart.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH)).toBe(false);
+    expect(ownMd(w)).toHaveLength(1);
+    expect(existsSync(join(geminiHomeOf(w.sb), '.gemini', 'GEMINI.md'))).toBe(false);
+    writeFileSync(release, '');
+    await drain(a);
+    // what the shift saw at its end is what it saw at its start
+    const aEnd = w.fake.ends()[0];
+    expect(aEnd.settings).toBe(aStart.settings);
+    expect(aEnd.policy).toBe(aStart.policy);
+    expect(aEnd.geminiMd).toBe(aStart.geminiMd);
+    expect(sessions(w)).toEqual([]);
+    expect(ownMd(w)).toEqual([]);
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; each keeps only its own', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const skill = (name: string, body = 'b') => ({
+      name,
+      files: { 'SKILL.md': `---\nname: ${name}\n---\n${body}\n` },
+    });
+    const skillsDir = join(geminiHomeOf(w.sb), '.gemini', 'skills');
+    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'shift-a', 'WAIT do the card', 'A', {
+      grantedSkills: [skill('sa'), skill('same')],
+    });
+    await waitFor(() => w.fake.calls().length === 1);
+    expect(w.fake.calls()[0].skills).toEqual(['sa', 'same']);
+    const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
+    // a stopped chat with a conflicting skill: refused to it (warned), the shift's copy untouched
+    const c = await chat(w, 'chat-c', 'WAIT', 'C', { grantedSkills: [skill('sc'), skill('same', 'other')] });
+    await waitFor(() => w.fake.calls().length === 2);
+    expect(w.fake.calls()[1].skills).toEqual(['sa', 'same', 'sc']);
+    expect(w.warnings.some((m) => m.includes('same'))).toBe(true);
+    await c.stop('test');
+    await drain(c);
+    await waitFor(() => names().length === 2);
+    expect(names()).toEqual(['sa', 'same']);
+    // a chat that ends normally before the shift
+    w.fake.set({ lines: REAL_LINES });
+    await drain(await chat(w, 'chat-b', 'hello', 'B', { grantedSkills: [skill('sb')] }));
+    expect(w.fake.calls()[2].skills).toEqual(['sa', 'same', 'sb']);
+    expect(names()).toEqual(['sa', 'same']);
+    expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    writeFileSync(release, '');
+    await drain(a);
+    // the shift saw its own skills to its end; then they go
+    expect(w.fake.ends()[0].skills).toEqual(['sa', 'same']);
+    expect(names()).toEqual([]);
+  });
+
+  it('skills of a crashed session go at the next start, a live session skills stay; a failed start leaves them', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+    const skillsDir = join(geminiHomeOf(w.sb), '.gemini', 'skills');
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'shift-a', 'WAIT', 'A', { grantedSkills: [skill('live')] });
+    await waitFor(() => w.fake.calls().length === 1);
+    const dead = join(geminiHomeOf(w.sb), 'aom-sessions', 'crashed.0000aaaa');
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+    expect(sweepSessionDirs(w.paths.agents)).toBe(1);
+    // a start that fails after the lease releases its own skill only
+    (w.adapter as any).host.launch = async () => {
+      throw new Error('launch failed');
+    };
+    await expect(shift(w, 'f', 'p', 'F', { grantedSkills: [skill('failed')] })).rejects.toThrow(
+      'launch failed',
+    );
+    expect(readdirSync(skillsDir).sort()).toEqual(['live']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(existsSync(skillsDir)).toBe(false);
+  });
+
+  it('a single session sees the same merged settings as the one settings.json written before', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    await w.start({ instructionsMarkdown: 'X' });
+    const seen = JSON.parse(w.fake.calls()[0].settings);
+    const before = geminiSettings({ auth: 'oauth-personal' }) as { context: { fileName: string[] } };
+    expect(seen.context.fileName.slice(1)).toEqual(before.context.fileName);
+    expect(seen.context.fileName[0]).toMatch(/^GEMINI\.aom-s1\.[0-9a-f]{8}\.md$/);
+    expect({ ...seen, context: before.context }).toEqual(before);
+  });
+
+  it('removes the own files when the start fails and when the session is stopped', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const failing = new GeminiAdapter(
+      GeminiRuntimeConfigSchema.parse({ bin: w.fake.bin, authMode: 'auto' }) as never,
+      w.paths,
+      w.store,
+      {
+        home: w.ownerHome,
+        sandboxProbe: () => ({ ok: true, reason: 'test' }),
+        launch: async () => {
+          throw new Error('launch failed');
+        },
+      },
+    );
+    await expect(
+      failing.start({
+        shiftId: 'f',
+        prompt: 'p',
+        instructionsMarkdown: 'F',
+        cwd: w.cwd,
+        sandbox: w.sb,
+        addDirs: [],
+        env: { PATH: '/usr/bin' },
+        maxShiftMinutes: 5,
+        agent: w.agent(),
+      } as never),
+    ).rejects.toThrow('launch failed');
+    expect(sessions(w)).toEqual([]);
+    expect(ownMd(w)).toEqual([]);
+    // cancel: stop() on a waiting session
+    w.fake.set({ lines: REAL_LINES, waitFile: join(w.t, 'never') });
+    const s = await shift(w, 'stopped', 'WAIT', 'S');
+    await waitFor(() => w.fake.calls().length === 1);
+    expect(sessions(w)).toHaveLength(1);
+    await s.stop('test');
+    await drain(s);
+    await waitFor(() => sessions(w).length === 0);
+    expect(ownMd(w)).toEqual([]);
+  });
+
+  it('the own files are read-only binds inside the writable home; the writable list is unchanged', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    await w.start({ instructionsMarkdown: 'X' });
+    const l = w.launches[0] as HarnessLaunch;
+    const c = w.fake.calls()[0];
+    const own = dirname(c.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH);
+    expect(l.sandbox.writable).toEqual([geminiHomeOf(w.sb)]);
+    expect(l.sandbox.readonly).toContain(own);
+    expect(l.sandbox.readonly.some((p) => /GEMINI\.aom-.+\.md$/.test(p))).toBe(true);
+    expect(l.unsetForShell).toContain('GEMINI_CLI_SYSTEM_DEFAULTS_PATH');
+    expect(c.argv[c.argv.indexOf('--admin-policy') + 1].startsWith(own)).toBe(true);
   });
 });

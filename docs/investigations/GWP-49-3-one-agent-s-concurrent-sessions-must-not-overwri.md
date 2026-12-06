@@ -301,6 +301,26 @@ shell script that dumps its argv, `ensureSandbox`, `runnerPaths(tmp)`.
 2. The Gemini adapter (`gemini.ts:787`) writes the agent's shared `settings.json` at every start, which is the same pattern.
    Check the Codex and OpenCode adapters the same way.
 
+Status (GWP-77, checked against Claude Code 2.1.332): follow-ups 1 and 2 are done.
+
+- Read-at-launch (option b) does not hold for Claude Code. `CLAUDE.md` is re-read from disk after compaction (the
+  `InstructionsLoaded` load reason `compact`), and skill folders are watched and hot-reloaded. So the instructions now travel per
+  process: `--append-system-prompt-file <own>/instructions.md` with `--system-prompt-snapshot off` (both flags exist in
+  2.1.332's `claude --help`), and the shared `CLAUDE.md` is no longer written (a leftover is removed at each start). The text
+  moved from the user-memory reminder into the appended system prompt; it is byte-identical.
+- `mcp.json` is written into the session's own folder and passed with `--mcp-config` (option a).
+- Gemini: the auth type and the instruction file names go into a per-session settings layer
+  (`GEMINI_CLI_SYSTEM_DEFAULTS_PATH`), the instructions into `~/.gemini/GEMINI.aom-<key>.md`, the policy into the session's own
+  folder. Codex: a per-session `CODEX_HOME` (`codex/aom-sessions/<key>`) with relative links to `auth.json`, `sessions` and
+  `archived_sessions`. opencode: the session's own `AGENTS.md`, named first in the inline config's `instructions`.
+- `sweepSessionDirs` (called as `sweepSessionSettings` at runner start and stop) removes dead per-session folders of all four
+  adapters and dead `GEMINI.aom-<key>.md` files, never following a link.
+- Skills: no CLI can be pointed at a skills folder of its own, so each adapter's skills folder stays shared but holds the
+  union of the live sessions' grants (`capabilities/live-skills.ts`, `leaseSkills`). Each session records what it holds in
+  `<own dir>/skills.json`; a start never rewrites or removes a skill a live session holds, refuses a same-named skill with
+  other content to the new session (with a warning), and removes everything no live session holds. A session's skills are
+  released when it ends (after its own dir is removed); a crashed session's are removed at the next start.
+
 ## Sources
 
 - Claude Code settings: precedence, "Lists merge instead of overriding", "When edits take effect" (hot reload of

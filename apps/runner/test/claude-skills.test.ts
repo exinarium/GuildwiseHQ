@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -67,7 +67,8 @@ describe('Claude Code with granted skills', () => {
     const bin = join(t, 'fakeclaude');
     writeFileSync(
       bin,
-      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}echo "$@" > ${argv}\necho '{"type":"system"}'\nexit 0\n`,
+      // the skills are the session's only while it runs: copied here, at launch
+      `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}rm -rf ${join(t, 'seen')}; cp -R "$CLAUDE_CONFIG_DIR/skills" ${join(t, 'seen')} 2>/dev/null\necho "$@" > ${argv}\necho '{"type":"system"}'\nexit 0\n`,
     );
     chmodSync(bin, 0o755);
     const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
@@ -109,7 +110,10 @@ describe('Claude Code with granted skills', () => {
         code: 0,
       });
       const dir = join(sandbox.configDir, 'skills');
-      expect(existsSync(join(dir, 'sample-dev-story/SKILL.md'))).toBe(true);
+      expect(readdirSync(join(t, 'seen'))).toEqual(['sample-dev-story']);
+      expect(existsSync(join(t, 'seen', 'sample-dev-story/SKILL.md'))).toBe(true);
+      // released with the session: no other session of the agent holds it
+      expect(existsSync(dir)).toBe(false);
       expect(readFileSync(argv, 'utf8')).not.toContain('--disable-slash-commands');
       const settings = ownSettingsCopy(join(t, 'own'));
       expect(settings.hooks.PreToolUse.some((h: { matcher: string }) => h.matcher === 'Skill')).toBe(true);
@@ -125,6 +129,7 @@ describe('Claude Code with granted skills', () => {
       // the next shift grants nothing: the folder is emptied and the switch is back
       expect(await run([])).toMatchObject({ kind: 'exit', code: 0 });
       expect(existsSync(dir)).toBe(false);
+      expect(existsSync(join(t, 'seen'))).toBe(false);
       expect(readFileSync(argv, 'utf8')).toContain('--disable-slash-commands');
     } finally {
       delete process.env.AOM_CLAUDE_SMOKE;

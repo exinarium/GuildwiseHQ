@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
 import {
   buildOpencodeCommand,
@@ -287,7 +288,7 @@ describe('the opencode command and configuration', () => {
 
 // ------------------------------------------------------------------------------------------------- the adapter with a fake opencode
 
-function fakeOpencode(mode: { lines?: string[]; exit?: number; stderr?: string } = {}) {
+function fakeOpencode(mode: { lines?: string[]; exit?: number; stderr?: string; waitFile?: string } = {}) {
   // runner-bare-bin (R3): a fake binary outside the world-writable /tmp
   const dir = binHome();
   const bin = join(dir, 'opencode');
@@ -306,11 +307,23 @@ let stdin = '';
 process.stdin.on('data', (c) => { stdin += c; });
 process.stdin.on('end', () => {
   const cfg = process.env.XDG_CONFIG_HOME || '';
-  let skills = []; try { skills = fs.readdirSync(path.join(cfg, 'opencode', 'skills')); } catch {}
-  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, env: process.env, cwd: process.cwd(), stdin, agentsMd: read(path.join(cfg, 'opencode', 'AGENTS.md')), skills }) + '\\n');
-  for (const l of mode.lines || []) console.log(l);
-  if (mode.stderr) console.error(mode.stderr);
-  process.exit(mode.exit || 0);
+  // the global AGENTS.md (an earlier version's) plus every file the inline config names, and the skills folder
+  const seen = () => {
+    const conf = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
+    const md = [path.join(cfg, 'opencode', 'AGENTS.md'), ...(conf.instructions || [])].map(read).filter((x) => x !== null);
+    let skills = []; try { skills = fs.readdirSync(path.join(cfg, 'opencode', 'skills')).sort(); } catch {}
+    return { agentsMd: md.length ? md.join('\\n') : null, skills };
+  };
+  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ argv, env: process.env, cwd: process.cwd(), stdin, ...seen() }) + '\\n');
+  const release = mode.waitFile && stdin.includes('WAIT') ? mode.waitFile : null;
+  const finish = () => {
+    if (release) fs.appendFileSync(path.join(dir, 'ends.jsonl'), JSON.stringify({ stdin, ...seen() }) + '\\n');
+    for (const l of mode.lines || []) console.log(l);
+    if (mode.stderr) console.error(mode.stderr);
+    process.exit(mode.exit || 0);
+  };
+  if (!release) return finish();
+  const t = setInterval(() => { if (fs.existsSync(release)) { clearInterval(t); finish(); } }, 20);
 });
 `,
   );
@@ -318,6 +331,15 @@ process.stdin.on('end', () => {
   return {
     bin,
     set: (m: object) => writeFileSync(modeFile, JSON.stringify(m)),
+    ends: () => {
+      const f = join(dir, 'ends.jsonl');
+      return existsSync(f)
+        ? readFileSync(f, 'utf8')
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l))
+        : [];
+    },
     calls: () => {
       const f = join(dir, 'calls.jsonl');
       return existsSync(f)
@@ -406,11 +428,13 @@ async function world(
     isDevops: false,
     ...over,
   });
-  const start = async (over: { agent?: object; kind?: string; skills?: string[] } = {}) => {
+  const start = async (
+    over: { agent?: object; kind?: string; skills?: string[]; instructionsMarkdown?: string } = {},
+  ) => {
     const s = await adapter.start({
       shiftId: 's1',
       prompt: 'do the card',
-      instructionsMarkdown: '',
+      instructionsMarkdown: over.instructionsMarkdown ?? '',
       cwd,
       sandbox: sb,
       addDirs: ['/vault'],
@@ -461,7 +485,7 @@ describe('the opencode adapter (fake binary)', () => {
       { id: 'google', key: 'AIza-REAL' },
     ]);
     await w.adapter.writeInstructions(w.sb, '# Role\nINSTR\n');
-    const { ev, usage } = await w.start({ skills: ['a', 'b'] });
+    const { ev, usage } = await w.start({ skills: ['a', 'b'], instructionsMarkdown: '# Role\nINSTR\n' });
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
     expect(usage).toMatchObject({
       model: 'opencode:openai/model-a',
@@ -488,9 +512,10 @@ describe('the opencode adapter (fake binary)', () => {
     expect(l.sandbox.mayCommit).toBe(true);
     expect(l.sandbox.readonly).toContain('/vault');
     expect(l.hiddenFromShell).toBeUndefined();
-    // a second shift grants fewer skills: the folder holds exactly those
+    // a second shift grants fewer skills: the folder holds exactly those while it runs, and nothing after
     await w.start({ skills: ['b'] });
-    expect(readdirSync(join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills'))).toEqual(['b']);
+    expect(w.fake.calls()[1].skills).toEqual(['b']);
+    expect(existsSync(join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills'))).toBe(false);
   });
 
   it('the box input carries /tmp/.dotnet and the usable pnpm lock folders on Linux, nothing else under /tmp', async () => {
@@ -680,5 +705,195 @@ describe('the opencode adapter (fake binary)', () => {
     expect(c.stdin).toBe('hello');
     expect(c.argv.slice(-2)).toEqual(['--session', SID]);
     expect(JSON.parse(c.env.OPENCODE_CONFIG_CONTENT).permission.bash['*']).toBe('deny');
+  });
+});
+
+describe('opencode: overlapping sessions of one agent keep their own instructions and config', () => {
+  const waitFor = async (cond: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(cond()).toBe(true);
+  };
+  const drain = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<void> => {
+    for await (const _ of s.events());
+  };
+  const own = (w: Awaited<ReturnType<typeof world>>): string[] => {
+    try {
+      return readdirSync(join(opencodeHomeOf(w.sb), 'aom-sessions'));
+    } catch {
+      return [];
+    }
+  };
+  const shift = (w: Awaited<ReturnType<typeof world>>, prompt: string, md: string, over: object = {}) =>
+    w.adapter.start({
+      shiftId: 'shift-a',
+      prompt,
+      instructionsMarkdown: md,
+      cwd: w.cwd,
+      sandbox: w.sb,
+      addDirs: [],
+      env: { PATH: '/usr/bin', HOME: w.sb.home },
+      maxShiftMinutes: 5,
+      agent: w.agent(),
+      orgId: ORG,
+      ...over,
+    } as never);
+  const chat = (w: Awaited<ReturnType<typeof world>>, chatId: string, message: string, over: object = {}) =>
+    w.adapter.startChat({
+      chatId,
+      message,
+      instructionsMarkdown: '',
+      cwd: w.cwd,
+      sandbox: w.sb,
+      agent: w.agent({ roleKey: 'reviewer' }),
+      env: { PATH: '/usr/bin' },
+      readOnly: true,
+      orgId: ORG,
+      ...over,
+    } as never);
+  const skill = (name: string, body = 'b') => ({
+    name,
+    files: { 'SKILL.md': `---\nname: ${name}\n---\n${body}\n` },
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; end, stop and failure release only their own', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const skillsDir = join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills');
+    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'WAIT work', 'A', { grantedSkills: [skill('sa'), skill('same')] });
+    await waitFor(() => w.fake.calls().length === 1);
+    expect(w.fake.calls()[0].skills).toEqual(['sa', 'same']);
+    const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
+    // a chat with its own skill and a conflicting one ends first
+    w.fake.set({ lines: REAL_LINES });
+    await drain(await chat(w, 'chat-b', 'hello', { grantedSkills: [skill('sb'), skill('same', 'other')] }));
+    expect(w.fake.calls()[1].skills).toEqual(['sa', 'same', 'sb']);
+    expect(names()).toEqual(['sa', 'same']);
+    expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    // a stopped chat
+    w.fake.set({ lines: REAL_LINES, waitFile: join(w.t, 'never') });
+    const c = await chat(w, 'chat-c', 'WAIT', { grantedSkills: [skill('sc')] });
+    await waitFor(() => w.fake.calls().length === 3);
+    expect(names()).toEqual(['sa', 'same', 'sc']);
+    await c.stop('test');
+    await drain(c);
+    await waitFor(() => names().length === 2);
+    // a start that fails after the lease
+    (w.adapter as any).host.launch = async () => {
+      throw new Error('launch failed');
+    };
+    await expect(chat(w, 'chat-d', 'x', { grantedSkills: [skill('sd')] })).rejects.toThrow('launch failed');
+    expect(names()).toEqual(['sa', 'same']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(w.fake.ends()[0].skills).toEqual(['sa', 'same']);
+    expect(names()).toEqual([]);
+  });
+
+  it('skills of a crashed session go at the next start; a live session skills stay', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const skillsDir = join(opencodeHomeOf(w.sb), 'config', 'opencode', 'skills');
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'WAIT', 'A', { grantedSkills: [skill('live')] });
+    await waitFor(() => w.fake.calls().length === 1);
+    const dead = join(opencodeHomeOf(w.sb), 'aom-sessions', 'crashed.0000aaaa');
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+    expect(sweepSessionDirs(w.paths.agents)).toBe(1);
+    w.fake.set({ lines: REAL_LINES });
+    await drain(await chat(w, 'chat-b', 'x', { grantedSkills: [skill('next')] }));
+    expect(w.fake.calls()[1].skills).toEqual(['live', 'next']);
+    expect(readdirSync(skillsDir)).toEqual(['live']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(existsSync(skillsDir)).toBe(false);
+  });
+
+  it('a chat started during a shift changes nothing the shift reads; each removes only its own files', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'WAIT work', '# Shift A\n');
+    await waitFor(() => w.fake.calls().length === 1);
+    const aStart = w.fake.calls()[0];
+    const aCfg = JSON.parse(aStart.env.OPENCODE_CONFIG_CONTENT);
+    expect(aStart.agentsMd).toBe('# Shift A\n');
+    await drain(
+      await w.adapter.startChat({
+        chatId: 'chat-b',
+        message: 'hello',
+        instructionsMarkdown: '# Chat B\n',
+        cwd: w.cwd,
+        sandbox: w.sb,
+        agent: w.agent({ roleKey: 'reviewer' }),
+        env: { PATH: '/usr/bin' },
+        readOnly: true,
+        orgId: ORG,
+      } as never),
+    );
+    const bStart = w.fake.calls()[1];
+    const bCfg = JSON.parse(bStart.env.OPENCODE_CONFIG_CONTENT);
+    expect(bStart.agentsMd).toBe('# Chat B\n');
+    expect(bCfg.instructions[0]).not.toBe(aCfg.instructions[0]);
+    // the chat's own folder is gone, the shift's file is still there; nothing shared holds instructions
+    expect(own(w)).toHaveLength(1);
+    expect(existsSync(aCfg.instructions[0])).toBe(true);
+    expect(existsSync(bCfg.instructions[0])).toBe(false);
+    expect(existsSync(join(opencodeHomeOf(w.sb), 'config', 'opencode', 'AGENTS.md'))).toBe(false);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(w.fake.ends()[0].agentsMd).toBe(aStart.agentsMd);
+    expect(own(w)).toEqual([]);
+  });
+
+  it('the own folder is a read-only bind inside the writable home; the writable list is unchanged', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    await w.start({ instructionsMarkdown: 'X' });
+    const l = w.launches[0] as HarnessLaunch;
+    const first = JSON.parse(w.fake.calls()[0].env.OPENCODE_CONFIG_CONTENT).instructions[0];
+    expect(l.sandbox.writable).toEqual([opencodeHomeOf(w.sb)]);
+    expect(l.sandbox.readonly).toContain(dirname(first));
+    expect(dirname(dirname(first))).toBe(join(opencodeHomeOf(w.sb), 'aom-sessions'));
+  });
+
+  it('removes the own folder when the session is stopped and when the start fails', async () => {
+    const w = await world([{ id: 'openai', key: 'k' }]);
+    w.fake.set({ lines: REAL_LINES, waitFile: join(w.t, 'never') });
+    const s = await shift(w, 'WAIT', 'S');
+    await waitFor(() => w.fake.calls().length === 1);
+    expect(own(w)).toHaveLength(1);
+    await s.stop('test');
+    await drain(s);
+    await waitFor(() => own(w).length === 0);
+    const failing = new OpencodeAdapter(
+      OpencodeRuntimeConfigSchema.parse({ bin: w.fake.bin }) as never,
+      w.paths,
+      w.store,
+      {
+        sandboxProbe: () => ({ ok: true, reason: 'test' }),
+        launch: async () => {
+          throw new Error('launch failed');
+        },
+      },
+    );
+    await expect(
+      failing.start({
+        shiftId: 'f',
+        prompt: 'p',
+        instructionsMarkdown: 'F',
+        cwd: w.cwd,
+        sandbox: w.sb,
+        addDirs: [],
+        env: { PATH: '/usr/bin' },
+        maxShiftMinutes: 5,
+        agent: w.agent(),
+        orgId: ORG,
+      } as never),
+    ).rejects.toThrow('launch failed');
+    expect(own(w)).toEqual([]);
   });
 });

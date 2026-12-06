@@ -16,6 +16,25 @@ export interface GrantedSkill {
 /** Folder names are the skills' own `name`: lowercase letters, digits and single hyphens, nothing that climbs out. */
 const SAFE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+export const isSafeSkillName = (name: string): boolean => SAFE_NAME.test(name);
+
+/**
+ * Writes one skill's files into `base` (created here). Paths that would leave `base` are skipped; no link may lie between
+ * `trustedRoot` and a file, and files are created exclusively, so an existing link is never written through.
+ */
+export function writeSkillFiles(base: string, skill: GrantedSkill, trustedRoot: string): void {
+  const root = resolve(base);
+  mkdirSync(root, { recursive: true });
+  assertNoSymlinkBelow(trustedRoot, root);
+  for (const [rel, text] of Object.entries(skill.files)) {
+    const target = resolve(root, rel);
+    if (!target.startsWith(root + sep)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    assertNoSymlinkBelow(trustedRoot, dirname(target));
+    writeFileSync(target, text, { flag: 'wx' });
+  }
+}
+
 /**
  * Refuses a path that is, or goes through, a symbolic link below `root`. The folder this module empties and fills may sit in
  * a place the agent's own shell can write (Codex's `HOME/.agents/skills`); a link swapped in there must never make this
@@ -57,14 +76,7 @@ export function materializeSkills(
   const written: string[] = [];
   for (const s of skills) {
     if (!SAFE_NAME.test(s.name) || written.includes(s.name)) continue;
-    const base = resolve(destRoot, s.name);
-    for (const [rel, text] of Object.entries(s.files)) {
-      const target = resolve(base, rel);
-      if (!target.startsWith(base + sep)) continue;
-      mkdirSync(dirname(target), { recursive: true });
-      assertNoSymlinkBelow(trustedRoot, dirname(target));
-      writeFileSync(target, text, { flag: 'wx' });
-    }
+    writeSkillFiles(resolve(destRoot, s.name), s, trustedRoot);
     written.push(s.name);
   }
   return written;
