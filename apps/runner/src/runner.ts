@@ -5199,6 +5199,9 @@ export class Runner {
       } else if (command === 'recipe.inspect') {
         // What `delivery/` of the project vault holds, with its hash; a failure is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.inspect(CommandPayloadSchemas['recipe.inspect'].parse(payload)));
+      } else if (command === 'deploy.scripts') {
+        // Read-only: the vault's script files for the own deploy script picker (a failure is an answer).
+        done(true, await this.delivery.scripts(CommandPayloadSchemas['deploy.scripts'].parse(payload)));
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));

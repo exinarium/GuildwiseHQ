@@ -59,6 +59,7 @@ import {
   CiInspectPayloadSchema,
   CiWritePayloadSchema,
   DeployExecPayloadSchema,
+  DeployScriptsPayloadSchema,
   DeploySecretSetPayloadSchema,
   RecipeInspectPayloadSchema,
   RecipeWritePayloadSchema,
@@ -1546,6 +1547,7 @@ export const RunnerCommandNameSchema = z.enum([
   'graph.update',
   'graph.org',
   'recipe.inspect',
+  'deploy.scripts',
   'deploy.exec',
   'deploy.secret.set',
   'deploy.probe',
@@ -1711,6 +1713,8 @@ export const CommandPayloadSchemas = {
   'graph.org': GraphOrgPayloadSchema,
   /** Delivery recipes (docs/design/ceo-front-door.md section 9): inspect `delivery/` of a project vault, run an approved deploy, keep a sealed secret. */
   'recipe.inspect': RecipeInspectPayloadSchema,
+  /** The project's own deploy script: list the vault's script files, or read one (read-only). */
+  'deploy.scripts': DeployScriptsPayloadSchema,
   'deploy.exec': DeployExecPayloadSchema,
   'deploy.secret.set': DeploySecretSetPayloadSchema,
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */

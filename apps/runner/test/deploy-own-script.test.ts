@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readBundleFromDir } from '../src/delivery/bundle.ts';
-import { OwnScriptError, readOwnScript } from '../src/delivery/own-script.ts';
+import { listVaultScripts, OwnScriptError, readOwnScript } from '../src/delivery/own-script.ts';
+import { DeliveryService } from '../src/delivery/service.ts';
 import { deliveryWorld, FOLDER } from './delivery-fixture.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -125,5 +126,45 @@ describe('readOwnScript', () => {
     expect(await code('deploy/p5/none.sh')).toBe('missing');
     writeFileSync(join(dir, 'deploy', 'p5', 'bin.sh'), Buffer.from([0x23, 0x21, 0, 1, 2]));
     expect(await code('deploy/p5/bin.sh')).toBe('unsafe');
+  });
+});
+
+describe('deploy.scripts and the own-script lint', () => {
+  const service = (w: Awaited<ReturnType<typeof world>>['w']) =>
+    new DeliveryService({ vaults: w.vaults as never, rpc: async () => ({ ok: false }) as never });
+  const vaultRef = { vaultId: 'v1', storage: 'git' as const, folder: FOLDER };
+  const projectId = '00000000-0000-4000-8000-000000000001';
+
+  it('lists the vault scripts outside delivery/ with their hash, and reads one with its content', async () => {
+    const { w } = await world();
+    const r = await service(w).scripts({ projectId, vault: vaultRef, path: OWN_PATH });
+    if (!r.ok) throw new Error(r.error);
+    const row = r.files.find((f) => f.path === OWN_PATH);
+    expect(row).toMatchObject({ sha256: sha(OWN_TEXT), shebang: true, executable: true, secret: null });
+    expect(r.files.some((f) => f.path.startsWith(`${FOLDER}/delivery/`))).toBe(false);
+    expect(r.file).toEqual({ path: OWN_PATH, sha256: sha(OWN_TEXT), content: OWN_TEXT });
+    const missing = await service(w).scripts({ projectId, vault: vaultRef, path: 'deploy/none.sh' });
+    expect(missing).toMatchObject({ ok: true, fileError: expect.stringContaining('not in the vault') });
+  });
+
+  it('inspect: a pinned script that matches gives no own-script finding; a changed pin gives own_script_changed', async () => {
+    const ok = await world();
+    const a = await service(ok.w).inspect({ projectId, vault: vaultRef });
+    if (!a.ok) throw new Error(a.error);
+    expect((a.lint as Array<{ code: string }>).filter((l) => l.code.startsWith('own_script'))).toEqual([]);
+    const changed = await world({ pinned: 'c'.repeat(64) });
+    const b = await service(changed.w).inspect({ projectId, vault: vaultRef });
+    if (!b.ok) throw new Error(b.error);
+    expect(b.lint).toContainEqual(expect.objectContaining({ code: 'own_script_changed', path: OWN_PATH }));
+  });
+
+  it('a local vault lists plain files and skips symlinks', async () => {
+    const dir = tmp('aom-own-list-');
+    mkdirSync(join(dir, 'deploy'), { recursive: true });
+    writeFileSync(join(dir, 'deploy', 'a.sh'), OWN_TEXT);
+    writeFileSync(join(dir, 'deploy', 'notes.md'), 'x');
+    symlinkSync(join(dir, 'deploy', 'a.sh'), join(dir, 'deploy', 'link.sh'));
+    const files = await listVaultScripts(dir, { storage: 'local', folder: FOLDER });
+    expect(files.map((f) => f.path)).toEqual(['deploy/a.sh']);
   });
 });

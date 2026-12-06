@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ownScriptPathProblem } from '@aom/shared';
+import { findSecret, ownScriptPathProblem, type VaultScriptInfo } from '@aom/shared';
 import { execa } from 'execa';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 
@@ -45,8 +45,8 @@ function checkContent(path: string, content: Buffer): void {
 
 const gitOpts = { env: { ...GIT_HARDEN_ENV }, extendEnv: true, reject: false, stdin: 'ignore' } as const;
 
-async function readAtHead(dir: string, path: string): Promise<OwnScriptFile> {
-  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-z', 'HEAD', '--', path]), {
+async function readAtHead(dir: string, path: string, ref: string): Promise<OwnScriptFile> {
+  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-z', ref, '--', path]), {
     cwd: dir,
     ...gitOpts,
   });
@@ -99,8 +99,86 @@ export async function readOwnScript(
   dir: string,
   vault: OwnScriptVault,
   path: string,
+  /** git: the commit to read at (default: the clone's HEAD). */
+  ref = 'HEAD',
 ): Promise<OwnScriptFile> {
   const problem = ownScriptPathProblem(path, vault.folder);
   if (problem) throw new OwnScriptError('unsafe', problem);
-  return vault.storage === 'git' ? readAtHead(dir, path) : readFromDir(dir, path);
+  if (!/^(HEAD|[0-9a-f]{7,64})$/.test(ref)) throw new OwnScriptError('unreadable', 'not a commit');
+  return vault.storage === 'git' ? readAtHead(dir, path, ref) : readFromDir(dir, path);
+}
+
+export const MAX_VAULT_SCRIPTS = 300;
+
+/** Whether `path` could be a deploy script: a `.sh`/`.bash` file or an executable one, outside hidden folders and the bundle. */
+function scriptCandidate(path: string, executable: boolean, folder: string): boolean {
+  if (!/\.(sh|bash)$/.test(path) && !executable) return false;
+  return ownScriptPathProblem(path, folder) === null;
+}
+
+function describe(path: string, content: Buffer, executable: boolean): VaultScriptInfo {
+  const text = content.subarray(0, 4096).includes(0) ? null : content.toString('utf8');
+  return {
+    path,
+    size: content.length,
+    sha256: sha256(content),
+    executable,
+    shebang: content.subarray(0, 2).toString('latin1') === '#!',
+    secret: text === null ? 'binary content' : findSecret(text),
+  };
+}
+
+async function listAtHead(dir: string, folder: string): Promise<VaultScriptInfo[]> {
+  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-r', '-z', '-l', 'HEAD']), { cwd: dir, ...gitOpts });
+  if (ls.exitCode !== 0) return [];
+  const out: VaultScriptInfo[] = [];
+  for (const rec of String(ls.stdout).split('\0')) {
+    const m = /^(100644|100755) blob ([0-9a-f]{40,64}) +(\d+)\t(.+)$/s.exec(rec);
+    if (!m) continue;
+    const [, mode, oid, size, path] = m as unknown as [string, string, string, string, string];
+    if (Number(size) > MAX_OWN_SCRIPT_BYTES || !scriptCandidate(path, mode === '100755', folder)) continue;
+    const blob = await execa('git', hardenedGitArgs(['cat-file', 'blob', oid]), {
+      cwd: dir,
+      ...gitOpts,
+      encoding: 'buffer',
+      stripFinalNewline: false,
+    });
+    if (blob.exitCode !== 0) continue;
+    out.push(describe(path, Buffer.from(blob.stdout as Uint8Array), mode === '100755'));
+    if (out.length >= MAX_VAULT_SCRIPTS) break;
+  }
+  return out;
+}
+
+function listFromDir(dir: string, folder: string): VaultScriptInfo[] {
+  const out: VaultScriptInfo[] = [];
+  const walk = (rel: string): void => {
+    if (out.length >= MAX_VAULT_SCRIPTS) return;
+    let names: string[];
+    try {
+      names = readdirSync(rel ? join(dir, rel) : dir).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name.startsWith('.')) continue;
+      const path = rel ? `${rel}/${name}` : name;
+      const st = lstatSync(join(dir, path));
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) walk(path);
+      else if (st.isFile() && st.size <= MAX_OWN_SCRIPT_BYTES) {
+        const executable = (st.mode & 0o100) !== 0;
+        if (scriptCandidate(path, executable, folder))
+          out.push(describe(path, readFileSync(join(dir, path)), executable));
+      }
+      if (out.length >= MAX_VAULT_SCRIPTS) return;
+    }
+  };
+  walk('');
+  return out;
+}
+
+/** The script files of the vault at `dir` (git: as committed at HEAD; local: no symlinks), for the setup's picker. */
+export async function listVaultScripts(dir: string, vault: OwnScriptVault): Promise<VaultScriptInfo[]> {
+  return vault.storage === 'git' ? listAtHead(dir, vault.folder) : listFromDir(dir, vault.folder);
 }
