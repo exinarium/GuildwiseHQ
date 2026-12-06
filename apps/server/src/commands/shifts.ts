@@ -55,7 +55,7 @@ import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
-import type { Tx } from '../db/tx.ts';
+import { afterCommit, type Tx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { applyReleasePrepReport, endReleasePrepShift } from '../release/docs-prep-tasks.ts';
@@ -1984,7 +1984,8 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
     ); // No verdict: the test environment this shift used is over (not when the same agent picks the card up again at once).
     if (!handoff && !keep && (await stageEnvironmentOf(tx, card)) === 'project') {
       const nudge = await endTestEnvironmentForShiftIn(ctx, tx, card);
-      if (nudge) deliver(ctx, [nudge]);
+      // after the commit, or the runner may fetch its queue before the run.stop is visible
+      if (nudge) afterCommit(tx, () => deliver(ctx, [nudge]));
     }
   }
   // A shift that reported (the report was accepted) and was then stopped did its work: it ended as reported, not stopped.

@@ -113,8 +113,8 @@ describe('manual environments', () => {
       DEFAULT_RUN_IDLE_MINUTES * 60_000,
       -4,
     );
-    // never past created_at + the longest run
-    await q('UPDATE run_environments SET created_at=$2, touched_at=NULL WHERE id=$1', [
+    // never past its last (re)start + the longest run
+    await q('UPDATE run_environments SET started_at=$2, touched_at=NULL WHERE id=$1', [
       env.id,
       new Date(now() - 8 * 3600_000 + 5 * 60_000),
     ]);
@@ -128,6 +128,53 @@ describe('manual environments', () => {
     row = await envRow(env.id);
     expect(row.stop_cause).toBe('idle');
     expect((await stopsOf(env.id))[0].payload.reason).toBe('ttl');
+  });
+
+  it('a revive long after the first start gets a full idle deadline again (the ceiling counts from the restart)', async () => {
+    await q(
+      `INSERT INTO workstation_capabilities (workstation_id, capabilities, updated_at) VALUES ($1, ARRAY['runs:1','runs:2'], now())
+       ON CONFLICT (workstation_id) DO UPDATE SET capabilities = ARRAY['runs:1','runs:2']`,
+      [w.workstationId],
+    );
+    try {
+      const { environment: env } = await start({ sources: [{ repoId: w.repoId, branch: 'revive-late' }] });
+      // a replayed start: the runner keeps its worktrees and plan, so it can be revived
+      await q('UPDATE run_environments SET plan_version=1 WHERE id=$1', [env.id]);
+      await status(env.id, 'healthy');
+      // nobody uses it: it stops as idle
+      await q('UPDATE run_environments SET expires_at=$2 WHERE id=$1', [env.id, new Date(now() - 1000)]);
+      expect((await expireRuns(w.t.app.ctx)).stopped).toContain(env.id);
+      await status(env.id, 'stopped', { endReason: 'ttl' });
+      expect((await envRow(env.id)).stop_cause).toBe('idle');
+
+      // the next morning, about 10 h after the first start (past created_at + the 8 h longest run): Restart
+      w.t.clock.advance(10 * 3600_000);
+      await call('POST', `/api/runs/${env.id}/restart`, {}, 202);
+      await status(env.id, 'healthy');
+      const row = await envRow(env.id);
+      expect(new Date(row.expires_at).getTime() - now()).toBeCloseTo(DEFAULT_RUN_IDLE_MINUTES * 60_000, -4);
+      const extend = (
+        await q(
+          `SELECT payload FROM runner_commands WHERE type='run.extend' AND payload->>'envId'=$1 ORDER BY created_at, id`,
+          [env.id],
+        )
+      ).at(-1);
+      expect(new Date(extend.payload.ttlAt).getTime()).toBeGreaterThan(now());
+      expect((await expireRuns(w.t.app.ctx)).stopped).not.toContain(env.id);
+      expect((await envRow(env.id)).stop_requested_at).toBeNull();
+
+      // a touch also counts from the restart
+      w.t.clock.advance(10 * 60_000);
+      const touched = await call('POST', `/api/runs/${env.id}/touch`);
+      expect(new Date(touched.environment.expiresAt).getTime() - now()).toBeCloseTo(
+        DEFAULT_RUN_IDLE_MINUTES * 60_000,
+        -4,
+      );
+    } finally {
+      await q(`UPDATE workstation_capabilities SET capabilities = ARRAY['runs:1'] WHERE workstation_id=$1`, [
+        w.workstationId,
+      ]);
+    }
   });
 
   it('a try stops at its verdict (healthy); a kept try does not; closing a try panel stops it; a branch panel never', async () => {

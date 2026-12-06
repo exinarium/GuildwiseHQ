@@ -110,7 +110,7 @@ the runner one of its existing end reasons (no new value goes on the wire):
 - **Idle timeout** (`RunSettings.idleMinutes`, default 30): until a manual environment is healthy the longest run
   (`ttlHours`, default 8) applies, so a DevOps engineer bringing it up is not cut off. From healthy on, `expires_at` is
   the idle deadline. An open, visible panel sends `POST /api/runs/:id/touch` every 5 minutes, which moves the deadline to
-  now + the idle timeout but never past `created_at + ttlHours`; the runner gets `run.extend`. **Extend** still adds hours.
+  now + the idle timeout but never past the last start or restart + `ttlHours` (a restart or revive gets a full `ttlHours` again); the runner gets `run.extend`. **Extend** still adds hours.
 - **In use**: a test copy whose card is claimed by a tester and has no verdict is never stopped by a timeout; its expiry
   is moved (with `run.extend`, so the runner's own safety net does not fire either).
 - **One definition** (`pastPurpose` in `apps/server/src/commands/runs.ts`) drives the scheduler's expiry, the test

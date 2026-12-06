@@ -40,7 +40,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard, loadVisibleProject, visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { type Tx, withAppendTx } from '../db/tx.ts';
+import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -680,8 +680,8 @@ export async function startRun(
     await exec(
       tx,
       `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
-          requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at)
-       VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10)`,
+          requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at, started_at)
+       VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10,$10)`,
       [
         envId,
         project.org_id,
@@ -955,7 +955,7 @@ export async function restartRun(
     await exec(
       tx,
       `UPDATE run_environments SET state='starting', activity=$2, expires_at=$3, healthy_at=NULL, stop_requested_at=NULL,
-              stop_cause=NULL, stop_problem=NULL, touched_at=$4,
+              stop_cause=NULL, stop_problem=NULL, touched_at=$4, started_at=$4,
               devops_request_id=NULL, replayed=true, updated_at=$4 WHERE id=$1`,
       [r.id, req.update ? 'updating and restarting' : 'restarting', expiresAt, now],
     );
@@ -1234,8 +1234,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
     } else if (state === 'healthy' && r.purpose === 'manual' && r.healthy_at == null && !stopping) {
       // Ready: from now on it stops after the idle timeout (never past the longest run).
       const rs = RunSettingsSchema.parse(r.project_run_settings ?? {});
-      const cap = new Date(r.created_at).getTime() + rs.ttlHours * 3600_000;
-      const next = new Date(Math.min(now.getTime() + idleMsOf(rs), cap));
+      const next = new Date(Math.min(now.getTime() + idleMsOf(rs), idleCeilingOf(r, rs)));
       await exec(tx, 'UPDATE run_environments SET expires_at=$2, touched_at=$3 WHERE id=$1', [
         r.id,
         next,
@@ -1329,7 +1328,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
       note(`The environment is running${urls.length ? `: ${urls.join(', ')}` : '.'}`);
     }
     if (events.length) await ctx.store.append(events, { tx });
-    if (tryVerdict) deliver(ctx, [workstationId]);
+    if (tryVerdict) afterCommit(tx, () => deliver(ctx, [workstationId]));
     return true;
   });
   if (changed) {
@@ -1506,6 +1505,14 @@ export function idleMsOf(settings: { idleMinutes?: number; ttlHours?: number }):
   return (settings.idleMinutes || DEFAULT_RUN_IDLE_MINUTES) * 60_000;
 }
 
+/**
+ * The latest idle deadline of a manual environment (ms): its last start or restart + the longest run. A restart or
+ * revive gets a full longest run again; rows from before `started_at` fall back to `created_at`.
+ */
+export function idleCeilingOf(r: Row, settings: { ttlHours: number }): number {
+  return new Date(r.started_at ?? r.created_at).getTime() + settings.ttlHours * 3600_000;
+}
+
 /** An environment that is past its purpose, and why. */
 export interface PastPurpose {
   id: string;
@@ -1633,7 +1640,7 @@ export async function sweepPastPurposeIn(
 
 /**
  * An open panel keeps a manual environment alive: the idle deadline moves to now + the idle timeout, never past
- * created_at + the longest run. Light: a touch within a minute of the last one changes nothing.
+ * its last (re)start + the longest run. Light: a touch within a minute of the last one changes nothing.
  */
 export async function touchRun(ctx: Ctx, user: AuthSession['user'], id: string): Promise<RunEnvironmentDto> {
   const now = ctx.clock.now();
@@ -1644,8 +1651,7 @@ export async function touchRun(ctx: Ctx, user: AuthSession['user'], id: string):
     if (!(await mayManage(tx, user.id, r))) return null;
     if (r.touched_at && new Date(r.touched_at).getTime() > now.getTime() - 60_000) return null;
     const rs = RunSettingsSchema.parse(r.project_run_settings ?? {});
-    const cap = new Date(r.created_at).getTime() + rs.ttlHours * 3600_000;
-    const next = new Date(Math.min(now.getTime() + idleMsOf(rs), cap));
+    const next = new Date(Math.min(now.getTime() + idleMsOf(rs), idleCeilingOf(r, rs)));
     const cur = r.expires_at ? new Date(r.expires_at).getTime() : 0;
     if (next.getTime() <= cur + 60_000) {
       await exec(tx, 'UPDATE run_environments SET touched_at=$2 WHERE id=$1', [r.id, now]);
