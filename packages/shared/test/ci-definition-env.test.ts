@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type CiDefinition,
   ciDiff,
+  isCiReservedEnv,
+  isGlibcLoaderEnv,
   parseCiDefinition,
   serializeCiDefinition,
   validateCiDefinition,
@@ -92,6 +94,12 @@ describe('CI checks: variables and step folders', () => {
       'MALLOC_ARENA_MAX',
       'MALLOC_CHECK_',
       'MALLOC_PERTURB_',
+      'NLSPATH',
+      'HOSTALIASES',
+      'RES_OPTIONS',
+      'LOCALDOMAIN',
+      'TZDIR',
+      'GETCONF_DIR',
       'AOM_TOKEN',
       'CLAUDE_CONFIG_DIR',
       'ANTHROPIC_API_KEY',
@@ -150,5 +158,27 @@ describe('CI checks: variables and step folders', () => {
       'Job test: step 1 variables changed',
     ]);
     expect(changes.join(' ')).not.toContain('other');
+  });
+});
+
+describe('glibc variables', () => {
+  it('are reserved for CI; MALLOC_ is a prefix, the others exact; the loader group is a subset', () => {
+    for (const n of [
+      'GLIBC_TUNABLES',
+      'GCONV_PATH',
+      'LOCPATH',
+      'MALLOC_CHECK_',
+      'MALLOC_ARENA_MAX',
+      'NLSPATH',
+      'HOSTALIASES',
+      'RES_OPTIONS',
+      'LOCALDOMAIN',
+      'TZDIR',
+      'GETCONF_DIR',
+    ])
+      expect(isCiReservedEnv(n)).toBe(true);
+    for (const n of ['MALLOCX', 'TZ', 'LOCPATHS', 'NLSPATH2']) expect(isCiReservedEnv(n)).toBe(false);
+    expect(isGlibcLoaderEnv('TZDIR')).toBe(false);
+    expect(isGlibcLoaderEnv('MALLOC_PERTURB_')).toBe(true);
   });
 });
