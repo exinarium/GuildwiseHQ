@@ -8,7 +8,13 @@ import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
 import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { BackoffBadge } from './BackoffBadge.tsx';
-import { BlockedReasonNotice, BudgetNotice, HygieneNotice } from './BoardCardNotices.tsx';
+import {
+  BlockedReasonNotice,
+  BudgetNotice,
+  HygieneNotice,
+  WaitingOnYouNotice,
+  waitingIdsOf,
+} from './BoardCardNotices.tsx';
 import { DesignHeldBadge } from './DesignHeldBadge.tsx';
 import { AgentAvatar } from './Face.tsx';
 import { MobileBoard } from './MobileBoard.tsx';
@@ -18,7 +24,7 @@ import { WorkabilityWarning } from './WorkabilityWarning.tsx';
 
 const WAITING_LABEL = {
   bug: 'waiting on bug',
-  approval: 'Awaiting your approval',
+  approval: 'Awaiting merge approval',
   finalizing: 'Finalizing',
   devops: 'waiting on DevOps',
   subworkflow: 'waiting for sub-workflow',
@@ -194,7 +200,8 @@ export function CardTile({
         </div>
       </Link>
       <DesignHeldBadge held={card.designHeld} />
-      <BlockedReasonNotice reason={card.blockedReason} />
+      <WaitingOnYouNotice card={card} />
+      <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
       <BudgetNotice budget={card.budget} projectId={projectId} />
       <HygieneNotice findings={card.hygiene} projectId={projectId} />
       <BackoffBadge backoff={card.backoff} banner />

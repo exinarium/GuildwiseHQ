@@ -150,6 +150,10 @@ function DeskSkeleton() {
   );
 }
 
+/** The item is about this card: its own card, or one of the cards it holds. */
+const isAboutCard = (i: { card?: { id: string } | null; affectedCardIds: string[] }, cardId: string) =>
+  i.card?.id === cardId || i.affectedCardIds.includes(cardId);
+
 export function Desk() {
   const t = useOrgTerms();
   const me = useMe();
@@ -169,10 +173,23 @@ export function Desk() {
 
   // CEO decisions are for review, not decisions waiting on you: they have their own section.
   const decisions = useMemo(() => (open.data?.items ?? []).filter(isCeoDecision), [open.data]);
+  // `?card=<id>` (from a board card with several items waiting): only the items about that card.
+  const cardId = params.get('card');
   const items = useMemo(
-    () => sortDeskItems((open.data?.items ?? []).filter((i) => !isCeoDecision(i))),
-    [open.data],
+    () =>
+      sortDeskItems(
+        (open.data?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
+      ),
+    [open.data, cardId],
   );
+  const cardRef = cardId
+    ? ((open.data?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
+    : null;
+  const clearCard = () => {
+    const next = new URLSearchParams(params);
+    next.delete('card');
+    setParams(next, { replace: true, preventScrollReset: true });
+  };
   const onlyDecisions = filterKey === 'ceoDecisions';
   const onlySnoozed = filterKey === 'snoozed';
   const snoozedView = useDesk({ status: 'open', snoozed: true, enabled: onlySnoozed });
@@ -284,10 +301,13 @@ export function Desk() {
                 pressed={filterKey === f.key}
                 count={count(f)}
                 onClick={() =>
-                  setParams(f.key === 'all' ? {} : { filter: f.key }, {
-                    replace: true,
-                    preventScrollReset: true,
-                  })
+                  setParams(
+                    {
+                      ...(f.key === 'all' ? {} : { filter: f.key }),
+                      ...(cardId ? { card: cardId } : {}),
+                    },
+                    { replace: true, preventScrollReset: true },
+                  )
                 }
               >
                 {f.label}
@@ -309,6 +329,14 @@ export function Desk() {
         </div>
       )}
 
+      {cardId && (
+        <div data-testid="desk-card-filter" className="mb-4 flex items-center gap-2 text-sm text-muted">
+          <span className="rounded-full bg-sunken px-3 py-1 font-medium text-fg">Only {cardRef}</span>
+          <Button size="sm" data-testid="desk-card-filter-clear" onClick={clearCard}>
+            Show all items
+          </Button>
+        </div>
+      )}
       {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
         <EmptyState
           data-testid="desk-empty"

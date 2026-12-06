@@ -5,7 +5,6 @@ import {
   type DeskItemDto,
   type DeskListResponse,
   type DigestItemDto,
-  type WaitingOnYou,
   isOrgManager,
   isPhaseDeskSubkind,
   isProjectMember,
@@ -15,6 +14,7 @@ import {
   type ProjectRole,
   RELEASE_SIGNATURE_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
+  type WaitingOnYou,
 } from '@aom/shared';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';

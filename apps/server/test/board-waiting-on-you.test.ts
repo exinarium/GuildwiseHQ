@@ -169,7 +169,9 @@ describe('board: Waiting on you', () => {
     expect(await marks(b.id)).toHaveLength(1);
     await finalize(a.id);
     expect(await marks(a.id)).toEqual([]);
-    expect(await marks(b.id)).toEqual([{ deskItemId: id, action: 'answer_question', label: 'answer question' }]);
+    expect(await marks(b.id)).toEqual([
+      { deskItemId: id, action: 'answer_question', label: 'answer question' },
+    ]);
   });
 
   it('manual QA of a merged card keeps its marker, as the badge counts it', async () => {
@@ -198,7 +200,9 @@ describe('board: Waiting on you', () => {
         body: { answer: 'Use the local one.' },
       }),
     );
-    expect((await tileOf(d.id)).waitingOnYou).toEqual([{ deskItemId: merge, action: 'merge', label: 'merge' }]);
+    expect((await tileOf(d.id)).waitingOnYou).toEqual([
+      { deskItemId: merge, action: 'merge', label: 'merge' },
+    ]);
     await ok(w.t.req('POST', `/api/desk/${merge}/snooze`, { cookie: w.owner.cookie, body: { days: 3 } }));
     expect((await tileOf(d.id)).waitingOnYou).toEqual([]);
     expect(await marks(d.id, other.id)).toEqual([{ deskItemId: merge, action: 'merge', label: 'merge' }]);

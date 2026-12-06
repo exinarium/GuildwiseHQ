@@ -6,16 +6,21 @@ import { BRAND } from '../brand.ts';
 import { DEFAULT_PRIORITY, priorityLabel, priorityLevel } from '../lib/priority.ts';
 import { stageStyle } from '../lib/stages.ts';
 import { ageLabel } from '../lib/time.ts';
-import { BlockedReasonNotice } from './BoardCardNotices.tsx';
+import { BlockedReasonNotice, WaitingOnYouNotice, waitingIdsOf } from './BoardCardNotices.tsx';
 import { MoveToSheet } from './cards/MoveToSheet.tsx';
 import { DesignHeldBadge } from './DesignHeldBadge.tsx';
 import { AgentAvatar } from './Face.tsx';
 import { cx } from './ui/cx.ts';
 import { Badge } from './ui.tsx';
 
-/** A card the owner has to look at: blocked, waiting on someone (QA, approval, a bug, ...). */
+/** A card the owner has to look at: blocked, waiting on someone (QA, approval, a bug, ...) or waiting on you. */
 export const needsAttention = (c: BoardCard): boolean =>
-  c.blocked || c.status === 'blocked' || c.status === 'waiting' || !!c.qa || !!c.approval;
+  c.blocked ||
+  c.status === 'blocked' ||
+  c.status === 'waiting' ||
+  !!c.qa ||
+  !!c.approval ||
+  (c.waitingOnYou?.length ?? 0) > 0;
 
 const storeKey = (projectId: string) => `${BRAND.storagePrefix}-board-accordion-${projectId}`;
 
@@ -39,7 +44,7 @@ function writeAccordion(projectId: string, v: Record<string, boolean>) {
 
 const WAITING = {
   bug: 'Waiting on bug',
-  approval: 'Awaiting your approval',
+  approval: 'Awaiting merge approval',
   finalizing: 'Finalizing',
   devops: 'Waiting on DevOps',
   subworkflow: 'Waiting for sub-workflow',
@@ -67,41 +72,48 @@ function CardRow({
         flash && 'animate-flash',
       )}
     >
-      <Link
-        to={`/cards/${card.id}`}
-        data-testid={`card-tile-${card.ref}`}
-        aria-label={`${card.ref} ${card.title}`}
-        className="block min-h-11 min-w-0 flex-1 p-3"
-      >
-        <div className="flex items-center justify-between gap-2 text-xs text-subtle">
-          <span className="font-mono font-medium">{card.ref}</span>
-          <span className="tnum">{ageLabel(card.updatedAt, now)}</span>
-        </div>
-        <p className="mt-1 line-clamp-2 leading-snug font-medium text-fg">{card.title}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {card.blocked && <Badge tone="red">Blocked</Badge>}
-          {card.status === 'waiting' && <Badge tone="amber">{WAITING[card.waitingFor ?? 'bug']}</Badge>}
-          {card.qa && <Badge tone="amber">QA: {card.qa.assigneeName}</Badge>}
-          {card.approval && <Badge tone="amber">Approval: {card.approval.approverName}</Badge>}
-          {card.priority !== DEFAULT_PRIORITY && (
-            <Badge tone={level === 'urgent' ? 'danger' : level === 'high' ? 'warning' : 'neutral'}>
-              {priorityLabel(card.priority)}
-            </Badge>
-          )}
-          {card.reworkRound > 0 && <Badge tone="violet">Rework {card.reworkRound}</Badge>}
-          {card.phase && (
-            <Badge tone={card.phase.assignment === 'proposed' ? 'amber' : 'blue'}>{card.phase.ref}</Badge>
-          )}
-          {card.assignee && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-              <AgentAvatar agentId={card.assignee.agentId} name={card.assignee.name} size={18} />
-              {card.assignee.name}
-            </span>
-          )}
-        </div>
-        <DesignHeldBadge held={card.designHeld} />
-        <BlockedReasonNotice reason={card.blockedReason} />
-      </Link>
+      <div className="min-w-0 flex-1">
+        <Link
+          to={`/cards/${card.id}`}
+          data-testid={`card-tile-${card.ref}`}
+          aria-label={`${card.ref} ${card.title}`}
+          className="block min-h-11 p-3"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-subtle">
+            <span className="font-mono font-medium">{card.ref}</span>
+            <span className="tnum">{ageLabel(card.updatedAt, now)}</span>
+          </div>
+          <p className="mt-1 line-clamp-2 leading-snug font-medium text-fg">{card.title}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {card.blocked && <Badge tone="red">Blocked</Badge>}
+            {card.status === 'waiting' && <Badge tone="amber">{WAITING[card.waitingFor ?? 'bug']}</Badge>}
+            {card.qa && <Badge tone="amber">QA: {card.qa.assigneeName}</Badge>}
+            {card.approval && <Badge tone="amber">Approval: {card.approval.approverName}</Badge>}
+            {card.priority !== DEFAULT_PRIORITY && (
+              <Badge tone={level === 'urgent' ? 'danger' : level === 'high' ? 'warning' : 'neutral'}>
+                {priorityLabel(card.priority)}
+              </Badge>
+            )}
+            {card.reworkRound > 0 && <Badge tone="violet">Rework {card.reworkRound}</Badge>}
+            {card.phase && (
+              <Badge tone={card.phase.assignment === 'proposed' ? 'amber' : 'blue'}>{card.phase.ref}</Badge>
+            )}
+            {card.assignee && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                <AgentAvatar agentId={card.assignee.agentId} name={card.assignee.name} size={18} />
+                {card.assignee.name}
+              </span>
+            )}
+          </div>
+          <DesignHeldBadge held={card.designHeld} />
+        </Link>
+        {((card.waitingOnYou?.length ?? 0) > 0 || !!card.blockedReason) && (
+          <div className="px-3 pb-3">
+            <WaitingOnYouNotice card={card} />
+            <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
+          </div>
+        )}
+      </div>
       <button
         type="button"
         aria-label={`Actions for ${card.ref}: Move to...`}

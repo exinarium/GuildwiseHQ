@@ -4,15 +4,51 @@ import { CardNotice } from './CardNotice.tsx';
 
 const FIX = 'font-medium underline';
 
-/** Why the card is "Blocked": the open desk item holding it, with a link to the desk. */
-export function BlockedReasonNotice({ reason }: { reason: BoardCard['blockedReason'] }) {
+/**
+ * "Waiting on you: merge / answer question": the open Desk items that wait on the viewer and hold this card. One item
+ * links to that item on the Desk; several open the Desk filtered to the card.
+ */
+export function WaitingOnYouNotice({ card }: { card: Pick<BoardCard, 'id' | 'waitingOnYou'> }) {
+  const list = card.waitingOnYou ?? [];
+  const first = list[0];
+  if (!first) return null;
+  const labels = [...new Set(list.map((w) => w.label))];
+  const to = list.length === 1 ? `/desk#desk-item-${first.deskItemId}` : `/desk?card=${card.id}`;
+  return (
+    <CardNotice
+      testId="waiting-on-you"
+      level="warning"
+      summary={`Waiting on you: ${labels.join(' / ')}`}
+      action={
+        <Link to={to} data-testid="waiting-on-you-link" className={FIX}>
+          {list.length === 1 ? 'Open on the desk' : `Open the ${list.length} items on the desk`}
+        </Link>
+      }
+    />
+  );
+}
+
+/**
+ * Why the card is "Blocked": the open desk item holding it, with a link to the desk. When that item already waits on
+ * the viewer (`waitingIds`), the Waiting on you notice carries the claim and the link, so this one only says what blocks it.
+ */
+export function BlockedReasonNotice({
+  reason,
+  waitingIds,
+}: {
+  reason: BoardCard['blockedReason'];
+  waitingIds?: readonly string[] | undefined;
+}) {
   if (!reason) return null;
   const more = reason.others > 0 ? ` (and ${reason.others} more)` : '';
+  const summary = `Blocked: ${reason.title}${more}`;
+  if (reason.deskItemId && waitingIds?.includes(reason.deskItemId))
+    return <CardNotice testId="blocked-reason" level="danger" summary={summary} />;
   return (
     <CardNotice
       testId="blocked-reason"
       level="danger"
-      summary={`Blocked: ${reason.title}${more}`}
+      summary={summary}
       detail="The card moves on when a manager answers this on your desk."
       action={
         <Link to="/desk" data-testid="blocked-reason-fix" className={FIX}>
@@ -22,6 +58,10 @@ export function BlockedReasonNotice({ reason }: { reason: BoardCard['blockedReas
     />
   );
 }
+
+/** The Desk item ids behind a card's Waiting on you notice. */
+export const waitingIdsOf = (card: Pick<BoardCard, 'waitingOnYou'>): string[] =>
+  (card.waitingOnYou ?? []).map((w) => w.deskItemId);
 
 /** Open repository hygiene findings (a conflict, a failed login, an unconfirmed branch) on the card's repository. */
 export function HygieneNotice({
