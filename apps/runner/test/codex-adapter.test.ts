@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -38,6 +39,7 @@ import { RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { protectedGitPaths } from '../src/git/harden.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { binHome } from './bin-home.ts';
@@ -45,6 +47,11 @@ import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
 import { sealOrg } from './seal-helpers.ts';
 
 cleanupTmp();
+
+/** The real bubblewrap can make a box here (Linux, unprivileged user namespaces). */
+const realBwrap =
+  process.platform === 'linux' &&
+  spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true']).status === 0;
 
 // ------------------------------------------------------------------------------------------------- the fake codex
 
@@ -1250,7 +1257,8 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     const l = r.launches[0] as HarnessLaunch;
     expect(l.cliHosts).toEqual(expect.arrayContaining(['chatgpt.com', 'auth.openai.com', 'api.openai.com']));
     expect(l.routes).toBeUndefined();
-    expect(l.sandbox.writable).toEqual([codexHomeOf(r.sandbox)]);
+    // the session's own folder is a bind of its own inside the Codex home: the same access, but a mount point
+    expect(l.sandbox.writable).toEqual([codexHomeOf(r.sandbox), l.cmd.env.CODEX_HOME]);
     expect(l.sandbox.readOnlyCwd).toBe(false);
     expect(l.sandbox.mayCommit).toBe(true);
     expect(l.hiddenFromShell?.[0]).toBe(join(codexHomeOf(r.sandbox), 'auth.json'));
@@ -1461,15 +1469,115 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
       expect(existsSync(join(codexHomeOf(r.sandbox), 'sessions'))).toBe(true);
     });
 
-  it('the own instructions and rules are read-only binds; the writable list is unchanged', async () => {
+  it('the own instructions, rules and skills manifest are read-only binds; the own folder is a bind of its own', async () => {
     const launches: HarnessLaunch[] = [];
     const r2 = rig({ sandbox: 'harness', host: harnessHost(launches) });
     await drain(await r2.adapter.start(shiftInput(r2, { instructionsMarkdown: 'X' } as never)));
     const l = launches[0] as HarnessLaunch;
-    expect(l.sandbox.writable).toEqual([codexHomeOf(r2.sandbox)]);
+    const ownDir = l.cmd.env.CODEX_HOME as string;
+    expect(dirname(ownDir)).toBe(join(codexHomeOf(r2.sandbox), 'aom-sessions'));
+    // the writable access is unchanged: the own folder was already writable through the Codex home
+    expect(l.sandbox.writable).toEqual([codexHomeOf(r2.sandbox), ownDir]);
     expect(l.sandbox.readonly.some((p) => /aom-sessions[\\/][^\\/]+[\\/]AGENTS\.md$/.test(p))).toBe(true);
     expect(l.sandbox.readonly.some((p) => /aom-sessions[\\/][^\\/]+[\\/]rules$/.test(p))).toBe(true);
+    expect(l.sandbox.readonly).toContain(join(ownDir, 'skills.json'));
+    // the folder of all sessions is read-only: the own folder cannot be renamed away, a sibling's manifest cannot be changed
+    expect(l.sandbox.readonly).toContain(join(codexHomeOf(r2.sandbox), 'aom-sessions'));
   });
+
+  it('the runner writes the skills manifest before the launch, so its read-only bind is never skipped', async () => {
+    const seen: { exists: boolean; names: string[] }[] = [];
+    const host = harnessHost();
+    const r2 = rig({
+      sandbox: 'harness',
+      host: {
+        ...host,
+        launch: async (l: HarnessLaunch) => {
+          const m = join(l.cmd.env.CODEX_HOME as string, 'skills.json');
+          const exists = existsSync(m);
+          seen.push({
+            exists,
+            names: exists
+              ? (JSON.parse(readFileSync(m, 'utf8')) as { name: string }[]).map((s) => s.name)
+              : [],
+          });
+          expect(l.sandbox.readonly).toContain(m);
+          return (host.launch as NonNullable<CodexHost['launch']>)(l);
+        },
+      },
+    });
+    const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+    await drain(
+      await r2.adapter.start(shiftInput(r2, { grantedSkills: [skill('a1'), skill('b2')] } as never)),
+    );
+    await drain(await r2.adapter.startChat(chatInput(r2)));
+    expect(seen).toEqual([
+      { exists: true, names: ['a1', 'b2'] },
+      // no skills granted: the manifest is still written (empty), so the bind is still made
+      { exists: true, names: [] },
+    ]);
+  });
+
+  // The adapter's own launch spec, run with the REAL bubblewrap (skipped where unprivileged user namespaces are unavailable)
+  it.skipIf(!realBwrap)(
+    'inside the box the skills manifest can be read but not written, truncated, removed or replaced, nor its folder renamed',
+    async () => {
+      const launches: HarnessLaunch[] = [];
+      const r = rig({ sandbox: 'harness', host: harnessHost(launches) });
+      const release = join(r.root, 'release');
+      r.fake.setMode({ lines: OK_LINES, waitFile: release });
+      const s = await r.adapter.start(
+        shiftInput(r, {
+          prompt: 'WAIT work',
+          grantedSkills: [{ name: 'k1', files: { 'SKILL.md': '---\nname: k1\n---\n' } }],
+        } as never),
+      );
+      await waitFor(() => r.fake.calls().length === 1);
+      const l = launches[0] as HarnessLaunch;
+      const ownDir = l.cmd.env.CODEX_HOME as string;
+      const m = join(ownDir, 'skills.json');
+      const before = readFileSync(m, 'utf8');
+      const args = harnessBwrapArgs({
+        ...l.sandbox,
+        proxySocket: join(r.root, 'no-proxy', 'p.sock'),
+        bridgePort: 3128,
+        hiddenFromShell: [],
+      });
+      const script = [
+        `cat '${m}' >/dev/null && echo READ-OK`,
+        `(echo x > '${m}') 2>/dev/null || echo WRITE-NO`,
+        `(echo x >> '${m}') 2>/dev/null || echo APPEND-NO`,
+        `(: > '${m}') 2>/dev/null || echo TRUNC-NO`,
+        `rm -f '${m}' 2>/dev/null; [ -e '${m}' ] && echo RM-NO`,
+        `echo y > '${ownDir}/n' && (mv -f '${ownDir}/n' '${m}') 2>/dev/null || echo RENAME-OVER-NO`,
+        `(mv '${ownDir}' '${ownDir}.x') 2>/dev/null || echo PARENT-RENAME-NO`,
+        `(mkdir '${dirname(ownDir)}/forged') 2>/dev/null || echo SESSIONS-RO`,
+        `echo z > '${ownDir}/scratch-file' && echo OWN-DIR-WRITABLE`,
+      ].join('; ');
+      const res = spawnSync('bwrap', [...args, '--', '/bin/sh', '-c', script], {
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin' },
+      });
+      for (const word of [
+        'READ-OK',
+        'WRITE-NO',
+        'APPEND-NO',
+        'TRUNC-NO',
+        'RM-NO',
+        'RENAME-OVER-NO',
+        'PARENT-RENAME-NO',
+        'SESSIONS-RO',
+        'OWN-DIR-WRITABLE',
+      ])
+        expect(res.stdout, res.stderr).toContain(word);
+      expect(readFileSync(m, 'utf8')).toBe(before);
+      expect(existsSync(`${ownDir}.x`)).toBe(false);
+      expect(existsSync(join(dirname(ownDir), 'forged'))).toBe(false);
+      writeFileSync(release, '');
+      await drain(s);
+      expect(own(r)).toEqual([]);
+    },
+  );
 
   it('removes the own home when the session is stopped and when the start fails', async () => {
     const r = rig();
