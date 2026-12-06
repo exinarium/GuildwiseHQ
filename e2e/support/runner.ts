@@ -1,7 +1,8 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { E2E_DIR, paths } from './env.ts';
+import { createRequire } from 'node:module';
+import { basename, dirname, join } from 'node:path';
+import { E2E_DIR, paths, ROOT } from './env.ts';
 
 /**
  * Runner processes started by the tests (pair + start). The default runner (`paths.runnerData`) is the one the M1
@@ -59,6 +60,30 @@ export function startRunner(extraEnv: Record<string, string> = {}, home = paths.
     env: runnerEnv(home, extraEnv),
     stdio: ['ignore', out, out],
     detached: true,
+  });
+  closeSync(out);
+  current.set(home, child);
+  recordPid(home, child.pid);
+  return child;
+}
+
+/**
+ * A runner process whose `ci.run` answers come from a script (e2e/support/ci-script-host.ts, run with the repository's tsx):
+ * the product's runner host with the CI executor swapped, and `deploy.*` approved. `AOM_E2E_CI_SCRIPT` names the folder with
+ * the answers and the received commands (see ci-script.ts). Stopped by the global teardown like any recorded runner.
+ */
+export function startScriptedCiRunner(extraEnv: Record<string, string>, home = paths.runnerData): ChildProcess {
+  const tsxCli = join(
+    dirname(createRequire(join(ROOT, 'package.json')).resolve('tsx/package.json')),
+    'dist',
+    'cli.mjs',
+  );
+  const out = openSync(logFile(home), 'a');
+  const child = spawn(process.execPath, [tsxCli, join(ROOT, 'e2e', 'support', 'ci-script-host.ts')], {
+    env: runnerEnv(home, extraEnv),
+    stdio: ['ignore', out, out],
+    detached: true,
+    cwd: ROOT,
   });
   closeSync(out);
   current.set(home, child);
