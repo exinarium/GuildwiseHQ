@@ -3,7 +3,7 @@ import {
   cardBranchName,
   DEFAULT_MAX_RUN_ENVIRONMENTS,
   DEFAULT_RUN_PORT_RANGE,
-  DEFAULT_RUN_TTL_HOURS,
+  DEFAULT_RUN_IDLE_MINUTES,
   type DevopsRun,
   type ExtendRunRequest,
   expandEnvId,
@@ -25,6 +25,10 @@ import {
   type RunStartPayload,
   type RunStatus,
   RunStatusSchema,
+  type RunStopCause,
+  RunStopProblemSchema,
+  runEndReasonFor,
+  stopCauseText,
   type SetRunSettingsRequest,
   type StartRunRequest,
   streamId,
@@ -63,7 +67,7 @@ const REQUEST_DONE_GRACE_MS = 30_000;
 // -------------------------------------------------------------------------------------------- DTOs
 
 const ENV_SQL = `SELECT e.*, p.key AS project_key, p.name AS project_name, w.name AS workstation_name, w.user_id AS ws_user_id,
-       c.ref AS card_ref, u.display_name AS requested_by_name,
+       c.ref AS card_ref, c.claim_id AS card_claim_id, p.run_settings AS project_run_settings, u.display_name AS requested_by_name,
        (SELECT jsonb_object_agg(r.id::text, r.name) FROM project_repos r WHERE r.project_id = e.project_id) AS repo_names,
        COALESCE((SELECT 'runs:2' = ANY(c2.capabilities) FROM workstation_capabilities c2 WHERE c2.workstation_id = e.workstation_id), false) AS ws_replay,
        q.status AS req_status, q.approval AS req_approval, q.result_summary AS req_summary
@@ -106,7 +110,8 @@ function restartable(r: Row, now: Date): 'live' | 'revive' | null {
     r.state === 'stopped' &&
     r.purpose === 'manual' &&
     r.plan_version !== null &&
-    ['stopped', 'ttl'].includes(r.stop_reason ?? '') &&
+    (['stopped', 'ttl'].includes(r.stop_reason ?? '') ||
+      ['stopped_by_owner', 'idle', 'panel_closed'].includes(r.stop_cause ?? '')) &&
     r.stopped_at &&
     now.getTime() - new Date(r.stopped_at).getTime() < KEEP_MS
   )
@@ -123,6 +128,8 @@ async function toDto(
   const names = (r.repo_names ?? {}) as Record<string, string>;
   const manage = await mayManage(db, userId, r);
   const live = isLiveRunState(r.state);
+  const stopProblem = r.stop_problem ? (RunStopProblemSchema.safeParse(r.stop_problem).data ?? null) : null;
+  const manual = r.purpose === 'manual';
   return {
     id: r.id,
     projectId: r.project_id,
@@ -154,7 +161,7 @@ async function toDto(
     stoppedAt: iso(r.stopped_at),
     stopReason: r.stop_reason ?? null,
     lastError: r.last_error ?? null,
-    canStop: live && r.state !== 'stopping' && manage,
+    canStop: ((live && r.state !== 'stopping') || (r.state === 'failed' && !!stopProblem)) && manage,
     canExtend: live && r.state !== 'stopping' && manage && r.expires_at !== null,
     canRestart: manage && restartable(r, now) !== null,
     replayed: r.replayed === true,
@@ -163,6 +170,12 @@ async function toDto(
     canRetry: manage && r.state === 'failed' && r.purpose === 'manual',
     canDismiss: manage && (r.state === 'failed' || r.state === 'stopped') && r.dismissed_at == null,
     docker: r.docker ? (RunDockerAccessSchema.safeParse(r.docker).data ?? null) : null,
+    origin: manual && ['branch', 'try', 'try_keep'].includes(r.origin) ? r.origin : null,
+    stopCause: r.stop_cause ?? null,
+    stopProblem,
+    inUse: r.purpose === 'test' && live && r.verdict_at == null && r.card_claim_id != null,
+    idleMinutes: manual ? RunSettingsSchema.parse(r.project_run_settings ?? {}).idleMinutes : null,
+    canTouch: manual && live && r.state !== 'stopping' && manage,
   };
 }
 
@@ -506,6 +519,8 @@ export async function startRun(
   opts: {
     /** "Test these steps": replay this (maybe unsaved) plan instead of the saved one; a failure is reported, never repaired by DevOps. */
     testPlan?: RunPlan;
+    /** A try that keeps running after its verdict (so it can be opened). */
+    keep?: boolean;
   } = {},
 ): Promise<RunEnvironmentDto> {
   const now = ctx.clock.now();
@@ -548,6 +563,8 @@ export async function startRun(
         `the runner on ${ws.name} is too old to run a branch: update the runner on that machine`,
       );
     if (!ws.connected) throw conflict('workstation_offline', `${ws.name} is offline`);
+    // Environments of this project on that workstation that are past their purpose or idle timeout go first.
+    const swept = await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
 
     // Repositories: the project's, cloned on this workstation.
     const repos = await rows(
@@ -594,7 +611,7 @@ export async function startRun(
     const same = await one(
       tx,
       `SELECT id, state FROM run_environments WHERE workstation_id=$1 AND project_id=$2 AND branch_key=$3
-          AND purpose='manual' AND state NOT IN ('stopped','failed')`,
+          AND purpose='manual' AND state NOT IN ('stopped','failed') AND stop_requested_at IS NULL`,
       [ws.id, project.id, key],
     );
     if (same)
@@ -604,7 +621,8 @@ export async function startRun(
     const live = await rows(
       tx,
       `SELECT e.id, p.key AS project_key, e.sources FROM run_environments e JOIN projects p ON p.id = e.project_id
-        WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') ORDER BY e.created_at`,
+        WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') AND e.stop_requested_at IS NULL
+        ORDER BY e.created_at`,
       [ws.id],
     );
     if (live.length >= caps.max)
@@ -615,8 +633,10 @@ export async function startRun(
       );
 
     const settings = RunSettingsSchema.parse(project.run_settings ?? {});
-    const ttlHours = settings.ttlHours || DEFAULT_RUN_TTL_HOURS;
-    const expiresAt = new Date(now.getTime() + ttlHours * 3600_000);
+    // Until it is ready the longest run applies (a DevOps engineer may take a while); from healthy on it stops after the
+    // idle timeout, and an open panel moves that (touch), at most to the longest run.
+    const expiresAt = new Date(now.getTime() + settings.ttlHours * 3600_000);
+    const origin = opts.testPlan ? (opts.keep ? 'try_keep' : 'try') : 'branch';
     const sourcesJson = chosen.map((s) => ({ repoId: s.repo.id, branch: s.branch, commit: null }));
     const summary = `Run ${chosen.map((s) => `${s.repo.name}@${s.branch}`).join(', ')} of ${project.name}${card ? ` (card ${card.ref})` : ''}`;
 
@@ -660,8 +680,8 @@ export async function startRun(
     await exec(
       tx,
       `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
-          requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version)
-       VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14)`,
+          requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at)
+       VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10)`,
       [
         envId,
         project.org_id,
@@ -677,6 +697,7 @@ export async function startRun(
         !!replay,
         replayPlanRow?.id ?? null,
         replayPlanRow?.version ?? null,
+        origin,
       ],
     );
     let requestId: string | null = null;
@@ -747,42 +768,51 @@ export async function startRun(
       ...(replay ? { replay } : {}),
     };
     await enqueueRunnerCommand(tx, ws.id, 'run.start', payload);
-    return { wsId: ws.id };
+    return { wsId: ws.id, swept };
   });
   deliver(ctx, [result.wsId]);
+  for (const id of result.swept) ctx.services.browser.runChanged(id);
   ctx.services.dispatcher.trigger();
   return getRun(ctx, user.id, envId);
 }
 
 // ----------------------------------------------------------------------------------- stop and extend
 
-/** Records the stop request and tells the runner. `by` null: the server itself (TTL, a finished request). */
+/**
+ * Records the stop request and tells the runner. `by` null: the server itself (TTL, a finished request). `cause` is kept
+ * on the row (the first cause wins) and mapped to one of the runner's end reasons for `run.stop`. Idempotent: an
+ * environment that is already being stopped is left alone, unless it could not free its ports (then the stop is sent
+ * again: "Stop again"). Returns whether a stop was sent.
+ */
 export async function requestStopIn(
   ctx: Ctx,
   tx: Tx,
   r: Row,
   by: string | null,
-  reason: 'stopped' | 'ttl' | 'failed' | 'verdict',
-): Promise<void> {
+  cause: RunStopCause,
+): Promise<boolean> {
   const now = ctx.clock.now();
-  await exec(
+  const upd = await one(
     tx,
     `UPDATE run_environments SET state = CASE WHEN state IN ('stopped','failed') THEN state ELSE 'stopping' END,
-            stop_requested_at=$2, updated_at=$2 WHERE id=$1`,
-    [r.id, now],
+            stop_requested_at=$2, updated_at=$2, stop_cause = COALESCE(stop_cause, $3::text)
+      WHERE id=$1 AND (stop_requested_at IS NULL OR (state = 'failed' AND stop_problem IS NOT NULL))
+      RETURNING id`,
+    [r.id, now, cause],
   );
+  if (!upd) return false;
   await ctx.store.append(
     [
       {
         streamId: streamId.run(r.id),
-        event: { type: 'RunEnvironmentStopRequested', payload: { envId: r.id, by } },
+        event: { type: 'RunEnvironmentStopRequested', payload: { envId: r.id, by, cause } },
         actor: by ? userActor(by) : SYSTEM_ACTOR,
         scope: projectScope(r.org_id, r.project_id),
       },
     ],
     { tx },
   );
-  await enqueueRunnerCommand(tx, r.workstation_id, 'run.stop', { envId: r.id, reason });
+  await enqueueRunnerCommand(tx, r.workstation_id, 'run.stop', { envId: r.id, reason: runEndReasonFor(cause) });
   // A DevOps request that has not started yet has nothing left to do.
   if (r.devops_request_id) {
     const req = await one(tx, 'SELECT status, thread_id, org_id FROM devops_requests WHERE id=$1', [
@@ -808,6 +838,7 @@ export async function requestStopIn(
         { tx },
       );
   }
+  return true;
 }
 
 export async function stopRun(ctx: Ctx, user: AuthSession['user'], id: string): Promise<RunEnvironmentDto> {
@@ -817,8 +848,9 @@ export async function stopRun(ctx: Ctx, user: AuthSession['user'], id: string): 
       throw forbidden(
         'only the person who started it, the workstation owner or an organization Owner or Admin can stop it',
       );
-    if (!isLiveRunState(r.state) || r.state === 'stopping') return null;
-    await requestStopIn(ctx, tx, r, user.id, 'stopped');
+    const stopAgain = r.state === 'failed' && r.stop_problem != null;
+    if (!stopAgain && (!isLiveRunState(r.state) || r.state === 'stopping')) return null;
+    if (!(await requestStopIn(ctx, tx, r, user.id, 'stopped_by_owner'))) return null;
     return r.workstation_id as string;
   });
   if (wsId) deliver(ctx, [wsId]);
@@ -896,7 +928,7 @@ export async function restartRun(
       const other = await one(
         tx,
         `SELECT id FROM run_environments WHERE workstation_id=$1 AND project_id=$2 AND branch_key=$3
-            AND purpose='manual' AND state NOT IN ('stopped','failed') AND id <> $4`,
+            AND purpose='manual' AND state NOT IN ('stopped','failed') AND stop_requested_at IS NULL AND id <> $4`,
         [r.workstation_id, r.project_id, r.branch_key, r.id],
       );
       if (other)
@@ -906,18 +938,21 @@ export async function restartRun(
       const caps = await capsOf(tx, r.workstation_id);
       const live = await one(
         tx,
-        `SELECT count(*)::int AS n FROM run_environments WHERE workstation_id=$1 AND state NOT IN ('stopped','failed')`,
+        `SELECT count(*)::int AS n FROM run_environments
+          WHERE workstation_id=$1 AND state NOT IN ('stopped','failed') AND stop_requested_at IS NULL`,
         [r.workstation_id],
       );
       if (Number(live?.n ?? 0) >= caps.max)
         throw conflict('run_cap', `that workstation already runs ${live?.n} environments: stop one first`);
     }
     const project = await one(tx, 'SELECT run_settings FROM projects WHERE id=$1', [r.project_id]);
-    const hours = RunSettingsSchema.parse(project?.run_settings ?? {}).ttlHours;
-    const expiresAt = new Date(now.getTime() + hours * 3600_000);
+    const rs = RunSettingsSchema.parse(project?.run_settings ?? {});
+    // The idle deadline of a manual environment starts again when it is healthy (applyRunStatus).
+    const expiresAt = new Date(now.getTime() + rs.ttlHours * 3600_000);
     await exec(
       tx,
       `UPDATE run_environments SET state='starting', activity=$2, expires_at=$3, healthy_at=NULL, stop_requested_at=NULL,
+              stop_cause=NULL, stop_problem=NULL, touched_at=$4,
               devops_request_id=NULL, replayed=true, updated_at=$4 WHERE id=$1`,
       [r.id, req.update ? 'updating and restarting' : 'restarting', expiresAt, now],
     );
@@ -1116,6 +1151,42 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
       workstationId,
     ]);
     if (!r) return false;
+    if (r.state === 'failed' && r.stop_problem) {
+      // An environment that could not free its ports: a later report says whether they are free now (the only change
+      // to "final means final").
+      if (msg.state === 'stopped') {
+        await exec(
+          tx,
+          `UPDATE run_environments SET state='stopped', stop_problem=NULL, last_error=NULL, stopped_at=$2, updated_at=$2,
+                  services_status=$3::jsonb WHERE id=$1`,
+          [r.id, now, JSON.stringify(msg.services)],
+        );
+        if (r.devops_request_id)
+          await ctx.store.append(
+            [
+              threadMessage(
+                r.devops_request_id,
+                r.org_id,
+                { kind: 'system' },
+                'system',
+                'The environment stopped: its ports are free again.',
+              ),
+            ],
+            { tx },
+          );
+        return true;
+      }
+      if (msg.state === 'failed' && msg.stopProblem) {
+        await exec(tx, 'UPDATE run_environments SET stop_problem=$2::jsonb, last_error=$3, updated_at=$4 WHERE id=$1', [
+          r.id,
+          JSON.stringify(msg.stopProblem),
+          msg.error ?? r.last_error,
+          now,
+        ]);
+        return true;
+      }
+      return false;
+    }
     if (r.state === 'stopped' || r.state === 'failed') return false; // final
     const stopping = r.stop_requested_at !== null;
     // The server's `stopping` wins over late reports of a running state.
@@ -1134,7 +1205,8 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
               healthy_at = CASE WHEN $2::text = 'healthy' AND healthy_at IS NULL THEN $6 ELSE healthy_at END,
               stopped_at = CASE WHEN $8::boolean THEN $6 ELSE stopped_at END,
               stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END,
-              docker = COALESCE($10::jsonb, docker)
+              docker = COALESCE($10::jsonb, docker),
+              stop_problem = CASE WHEN $8::boolean THEN $11::jsonb ELSE stop_problem END
         WHERE id=$1`,
       [
         r.id,
@@ -1147,9 +1219,25 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         terminal,
         msg.endReason ?? (state === 'failed' ? 'failed' : 'stopped'),
         msg.docker ? JSON.stringify(msg.docker) : null,
+        state === 'failed' && msg.stopProblem ? JSON.stringify(msg.stopProblem) : null,
       ],
     );
     const events: AppendInput[] = [];
+    // A try of the run steps has answered its question once the app is healthy: it is stopped to free its ports
+    // (unless the owner ticked "keep it running"). A failed try is already stopped by the runner.
+    let tryVerdict = false;
+    if (state === 'healthy' && r.purpose === 'manual' && r.origin === 'try' && !stopping) {
+      await exec(tx, 'UPDATE run_environments SET verdict_at=$2 WHERE id=$1', [r.id, now]);
+      tryVerdict = await requestStopIn(ctx, tx, r, null, 'verdict');
+    } else if (state === 'healthy' && r.purpose === 'manual' && r.healthy_at == null && !stopping) {
+      // Ready: from now on it stops after the idle timeout (never past the longest run).
+      const rs = RunSettingsSchema.parse(r.project_run_settings ?? {});
+      const cap = new Date(r.created_at).getTime() + rs.ttlHours * 3600_000;
+      const next = new Date(Math.min(now.getTime() + idleMsOf(rs), cap));
+      await exec(tx, 'UPDATE run_environments SET expires_at=$2, touched_at=$3 WHERE id=$1', [r.id, next, now]);
+      await enqueueRunnerCommand(tx, workstationId, 'run.extend', { envId: r.id, ttlAt: next.toISOString() });
+      tryVerdict = true; // deliver
+    }
     const scope = projectScope(r.org_id, r.project_id);
     // The plan this environment replayed started the app: a failure flagged on it earlier is history.
     if (state === 'healthy' && r.plan_id) {
@@ -1219,16 +1307,23 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         actor: runnerActor(workstationId),
         scope,
       });
+      const why = stopCauseText(r.stop_cause, msg.endReason ?? null, {
+        idleMinutes: RunSettingsSchema.parse(r.project_run_settings ?? {}).idleMinutes,
+        problem: state === 'failed' ? (msg.stopProblem ?? null) : null,
+      });
       note(
         state === 'failed'
-          ? `The environment failed${msg.error ? `: ${msg.error}` : '.'}`
-          : `The environment stopped (${msg.endReason ?? 'stopped'}).`,
+          ? msg.stopProblem
+            ? `The environment could not stop: ${why.replace(/^could not stop: /, '')}.`
+            : `The environment failed${msg.error ? `: ${msg.error}` : '.'}`
+          : `The environment stopped (${why}).`,
       );
     } else if (state === 'healthy' && r.state !== 'healthy') {
       const urls = msg.services.flatMap((s) => s.urls);
       note(`The environment is running${urls.length ? `: ${urls.join(', ')}` : '.'}`);
     }
     if (events.length) await ctx.store.append(events, { tx });
+    if (tryVerdict) deliver(ctx, [workstationId]);
     return true;
   });
   if (changed) {
@@ -1336,58 +1431,243 @@ export async function applyRunStartResult(
 
 // ---------------------------------------------------------------------------------- scheduler tick
 
-/** TTL expiry, and environments nobody is working on any more. Idempotent; called from the scheduler's main pass. */
+/**
+ * Environments past their purpose (idle manual ones, test copies whose card left Test or whose tester's shift ended,
+ * ones that did not become ready), and the TTL. Idempotent; called from the scheduler's main pass. A test copy whose
+ * card is claimed by a tester and has no verdict is never stopped here: its expiry is moved instead (with `run.extend`,
+ * so the runner's own safety net does not fire either).
+ */
 export async function expireRuns(ctx: Ctx): Promise<{ stopped: string[] }> {
   const now = ctx.clock.now();
   const stopped: string[] = [];
-  const due = await rows(
-    ctx.pool,
-    `SELECT e.*, w.user_id AS ws_user_id FROM run_environments e JOIN workstations w ON w.id = e.workstation_id
-      WHERE e.state NOT IN ('stopped','failed','stopping') AND e.stop_requested_at IS NULL
-        AND (
-          (e.expires_at IS NOT NULL AND e.expires_at <= $1)
-          OR (e.state = 'requested' AND e.created_at <= $2)
-          OR (e.state IN ('preparing','starting') AND e.devops_request_id IS NULL AND e.replayed AND e.updated_at <= $4)
-          OR (e.state IN ('requested','preparing','starting') AND e.devops_request_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id AND q.status IN ('done','failed','cancelled')
-                   AND q.updated_at <= $3))
-        )`,
-    [
-      now,
-      new Date(now.getTime() - REQUESTED_TIMEOUT_MS),
-      new Date(now.getTime() - REQUEST_DONE_GRACE_MS),
-      new Date(now.getTime() - REPLAY_TIMEOUT_MS),
-    ],
-  );
   const wss = new Set<string>();
-  for (const r of due) {
+  const due = await pastPurpose(ctx, ctx.pool, {});
+  // Test copies at their TTL while a tester works on them: kept.
+  const inUse = await rows<{ id: string }>(
+    ctx.pool,
+    `SELECT e.id FROM run_environments e JOIN cards c ON c.id = e.card_id
+      WHERE e.purpose='test' AND e.state NOT IN ('stopped','failed','stopping') AND e.stop_requested_at IS NULL
+        AND e.verdict_at IS NULL AND c.claim_id IS NOT NULL AND e.expires_at IS NOT NULL AND e.expires_at <= $1`,
+    [now],
+  );
+  for (const { id } of inUse) {
     try {
       await withAppendTx(ctx.pool, async (tx) => {
-        const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [r.id]);
+        const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [id]);
         if (!cur || cur.stop_requested_at || !isLiveRunState(cur.state)) return;
-        const ttl = cur.expires_at && new Date(cur.expires_at).getTime() <= now.getTime();
-        if (ttl) {
-          await requestStopIn(ctx, tx, cur, null, 'ttl');
-        } else {
-          const why =
-            cur.state === 'requested'
-              ? 'The runner did not pick the environment up in time.'
-              : cur.devops_request_id === null
-                ? 'The saved plan did not finish starting in time.'
-                : 'The DevOps engineer finished without making the environment ready.';
-          await requestStopIn(ctx, tx, cur, null, 'failed');
-          await exec(tx, 'UPDATE run_environments SET last_error=$2 WHERE id=$1', [cur.id, why]);
-        }
+        const next = new Date(now.getTime() + TEST_ENV_KEEP_MS);
+        await exec(tx, 'UPDATE run_environments SET expires_at=$2, updated_at=$3 WHERE id=$1', [cur.id, next, now]);
+        await enqueueRunnerCommand(tx, cur.workstation_id, 'run.extend', { envId: cur.id, ttlAt: next.toISOString() });
+        wss.add(cur.workstation_id);
+      });
+    } catch (err) {
+      ctx.log.warn({ err, envId: id }, 'could not extend a test environment in use');
+    }
+  }
+  for (const d of due) {
+    try {
+      await withAppendTx(ctx.pool, async (tx) => {
+        const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [d.id]);
+        if (!cur || cur.stop_requested_at || !isLiveRunState(cur.state) || cur.state === 'stopping') return;
+        if (!(await stillPastPurpose(tx, cur, d.cause))) return;
+        if (!(await requestStopIn(ctx, tx, cur, null, d.cause))) return;
+        if (d.cause === 'not_ready' && d.why)
+          await exec(tx, 'UPDATE run_environments SET last_error=$2 WHERE id=$1', [cur.id, d.why]);
         wss.add(cur.workstation_id);
         stopped.push(cur.id);
       });
     } catch (err) {
-      ctx.log.warn({ err, envId: r.id }, 'run environment expiry failed');
+      ctx.log.warn({ err, envId: d.id }, 'run environment expiry failed');
     }
   }
   deliver(ctx, [...wss]);
   for (const id of stopped) ctx.services.browser.runChanged(id);
   return { stopped };
+}
+
+/** How long a test copy in use is kept from now on each pass that finds it at its expiry (the 4 h of a test copy). */
+const TEST_ENV_KEEP_MS = 4 * 3600_000;
+
+/** The idle timeout of a manual environment in ms. */
+export function idleMsOf(settings: { idleMinutes?: number; ttlHours?: number }): number {
+  return (settings.idleMinutes || DEFAULT_RUN_IDLE_MINUTES) * 60_000;
+}
+
+/** An environment that is past its purpose, and why. */
+export interface PastPurpose {
+  id: string;
+  workstationId: string;
+  projectId: string;
+  cause: RunStopCause;
+  /** For `not_ready`: the text for `last_error`. */
+  why?: string;
+}
+
+/**
+ * The one definition of "past its purpose": live environments that are not being stopped and
+ * - manual, at its idle deadline (`expires_at`): idle;
+ * - test, its card done or cancelled, or at a stage without the project environment: card_left_test;
+ * - test with a verdict, at the end of its keep-for-inspection window: verdict;
+ * - test without a verdict, its card unclaimed, and a shift of that card that began after the environment was ready has
+ *   ended: shift_ended;
+ * - test without a verdict at its TTL with nobody working on it: ttl;
+ * - not ready in time (the runner did not pick it up, the replay did not finish, the DevOps engineer finished): not_ready.
+ * Filters: one workstation and/or project; `excludeId` leaves out the environment being created.
+ */
+export async function pastPurpose(
+  ctx: Ctx,
+  db: Queryable,
+  f: { workstationId?: string; projectId?: string; excludeId?: string },
+): Promise<PastPurpose[]> {
+  const now = ctx.clock.now();
+  const found = await rows(
+    db,
+    `SELECT e.id, e.workstation_id, e.project_id, e.purpose, e.state, e.devops_request_id, e.verdict_at,
+            CASE
+              WHEN e.purpose = 'manual' AND e.expires_at IS NOT NULL AND e.expires_at <= $1
+                AND e.state NOT IN ('requested','preparing','starting') THEN 'idle'
+              WHEN e.purpose = 'test' AND c.id IS NOT NULL
+                AND (c.status IN ('done','cancelled') OR st.environment IS DISTINCT FROM 'project') THEN 'card_left_test'
+              WHEN e.purpose = 'test' AND e.verdict_at IS NOT NULL AND e.expires_at IS NOT NULL AND e.expires_at <= $1
+                THEN 'verdict'
+              WHEN e.purpose = 'test' AND e.verdict_at IS NULL AND c.claim_id IS NULL AND e.healthy_at IS NOT NULL
+                AND EXISTS (SELECT 1 FROM shifts s WHERE s.card_id = e.card_id AND s.kind = 'card' AND s.status = 'ended'
+                             AND s.started_at >= e.healthy_at)
+                THEN 'shift_ended'
+              WHEN e.state = 'requested' AND e.created_at <= $2 THEN 'not_ready'
+              WHEN e.state IN ('preparing','starting') AND e.devops_request_id IS NULL AND e.replayed AND e.updated_at <= $4
+                THEN 'not_ready'
+              WHEN e.state IN ('requested','preparing','starting') AND e.devops_request_id IS NOT NULL AND EXISTS (
+                     SELECT 1 FROM devops_requests q WHERE q.id = e.devops_request_id
+                        AND q.status IN ('done','failed','cancelled') AND q.updated_at <= $3)
+                THEN 'not_ready'
+              WHEN e.expires_at IS NOT NULL AND e.expires_at <= $1
+                AND NOT (e.purpose = 'test' AND e.verdict_at IS NULL AND c.claim_id IS NOT NULL) THEN 'ttl'
+              WHEN e.purpose = 'manual' AND e.expires_at IS NOT NULL AND e.expires_at <= $1 THEN 'idle'
+            END AS cause
+       FROM run_environments e
+       LEFT JOIN cards c ON c.id = e.card_id
+       LEFT JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+      WHERE e.state NOT IN ('stopped','failed','stopping') AND e.stop_requested_at IS NULL
+        AND ($5::uuid IS NULL OR e.workstation_id = $5) AND ($6::uuid IS NULL OR e.project_id = $6)
+        AND ($7::uuid IS NULL OR e.id <> $7)`,
+    [
+      now,
+      new Date(now.getTime() - REQUESTED_TIMEOUT_MS),
+      new Date(now.getTime() - REQUEST_DONE_GRACE_MS),
+      new Date(now.getTime() - REPLAY_TIMEOUT_MS),
+      f.workstationId ?? null,
+      f.projectId ?? null,
+      f.excludeId ?? null,
+    ],
+  );
+  return found
+    .filter((r) => r.cause)
+    .map((r) => ({
+      id: r.id,
+      workstationId: r.workstation_id,
+      projectId: r.project_id,
+      cause: r.cause as RunStopCause,
+      ...(r.cause === 'not_ready'
+        ? {
+            why:
+              r.state === 'requested'
+                ? 'The runner did not pick the environment up in time.'
+                : r.devops_request_id === null
+                  ? 'The saved plan did not finish starting in time.'
+                  : 'The DevOps engineer finished without making the environment ready.',
+          }
+        : {}),
+    }));
+}
+
+/**
+ * Re-checks a test copy's card under its lock before a shift_ended stop: a claim that lands in the same moment wins.
+ * Other causes need no re-check (the row itself is locked).
+ */
+async function stillPastPurpose(tx: Tx, env: Row, cause: RunStopCause): Promise<boolean> {
+  if (cause !== 'shift_ended' && cause !== 'ttl') return true;
+  if (env.purpose !== 'test' || !env.card_id) return true;
+  const card = await one(tx, 'SELECT claim_id FROM cards WHERE id=$1 FOR UPDATE', [env.card_id]);
+  return !card?.claim_id;
+}
+
+/**
+ * Sweep before start: stops the environments of a project on a workstation that are past their purpose (cause
+ * `swept`), inside the transaction that starts the new one. Returns the stopped ids. The runner waits for environments
+ * it is stopping before it checks its own cap.
+ */
+export async function sweepPastPurposeIn(
+  ctx: Ctx,
+  tx: Tx,
+  f: { workstationId: string; projectId: string; excludeId?: string },
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const d of await pastPurpose(ctx, tx, f)) {
+    const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [d.id]);
+    if (!cur || cur.stop_requested_at || !isLiveRunState(cur.state) || cur.state === 'stopping') continue;
+    if (!(await stillPastPurpose(tx, cur, d.cause))) continue;
+    // A start that never became ready keeps that cause (its stop reads as failed); anything else was swept.
+    if (!(await requestStopIn(ctx, tx, cur, null, d.cause === 'not_ready' ? 'not_ready' : 'swept'))) continue;
+    if (d.cause === 'not_ready' && d.why)
+      await exec(tx, 'UPDATE run_environments SET last_error=$2 WHERE id=$1', [cur.id, d.why]);
+    out.push(cur.id);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------- keep-alive and panel
+
+/**
+ * An open panel keeps a manual environment alive: the idle deadline moves to now + the idle timeout, never past
+ * created_at + the longest run. Light: a touch within a minute of the last one changes nothing.
+ */
+export async function touchRun(ctx: Ctx, user: AuthSession['user'], id: string): Promise<RunEnvironmentDto> {
+  const now = ctx.clock.now();
+  const wsId = await withAppendTx(ctx.pool, async (tx) => {
+    const r = await loadEnv(tx, user.id, id, true);
+    if (r.purpose !== 'manual' || !isLiveRunState(r.state) || r.state === 'stopping' || r.stop_requested_at)
+      return null;
+    if (!(await mayManage(tx, user.id, r))) return null;
+    if (r.touched_at && new Date(r.touched_at).getTime() > now.getTime() - 60_000) return null;
+    const rs = RunSettingsSchema.parse(r.project_run_settings ?? {});
+    const cap = new Date(r.created_at).getTime() + rs.ttlHours * 3600_000;
+    const next = new Date(Math.min(now.getTime() + idleMsOf(rs), cap));
+    const cur = r.expires_at ? new Date(r.expires_at).getTime() : 0;
+    if (next.getTime() <= cur + 60_000) {
+      await exec(tx, 'UPDATE run_environments SET touched_at=$2 WHERE id=$1', [r.id, now]);
+      return null;
+    }
+    await exec(tx, 'UPDATE run_environments SET expires_at=$2, touched_at=$3, updated_at=$3 WHERE id=$1', [
+      r.id,
+      next,
+      now,
+    ]);
+    await enqueueRunnerCommand(tx, r.workstation_id, 'run.extend', { envId: r.id, ttlAt: next.toISOString() });
+    return r.workstation_id as string;
+  });
+  if (wsId) {
+    deliver(ctx, [wsId]);
+    ctx.services.browser.runChanged(id);
+  }
+  return getRun(ctx, user.id, id);
+}
+
+/** The panel of a try was closed: the try is stopped (only tries; a branch run or a test copy is never stopped by this). */
+export async function closeRunPanel(ctx: Ctx, user: AuthSession['user'], id: string): Promise<{ stopped: boolean }> {
+  const wsId = await withAppendTx(ctx.pool, async (tx) => {
+    const r = await loadEnv(tx, user.id, id, true);
+    if (r.purpose !== 'manual' || !['try', 'try_keep'].includes(r.origin ?? '')) return null;
+    if (!isLiveRunState(r.state) || r.state === 'stopping') return null;
+    if (!(await mayManage(tx, user.id, r))) return null;
+    if (!(await requestStopIn(ctx, tx, r, user.id, 'panel_closed'))) return null;
+    return r.workstation_id as string;
+  });
+  if (wsId) {
+    deliver(ctx, [wsId]);
+    ctx.services.browser.runChanged(id);
+  }
+  return { stopped: !!wsId };
 }
 
 // ------------------------------------------------------------------------------------- DevOps brief

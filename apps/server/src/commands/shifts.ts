@@ -98,6 +98,7 @@ import { buildPublicationEvents } from './research.ts';
 import { mergeRisk, riskFields, type StoredRisk, withoutRisk } from './review-risk.ts';
 import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from './stop-loss.ts';
 import {
+  endTestEnvironmentForShiftIn,
   endTestEnvironmentIn,
   openSuitesOf,
   openUnitSuitesOf,
@@ -1980,7 +1981,11 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
         null,
         plan.events,
       )),
-    );
+    );    // No verdict: the test environment this shift used is over (not when the same agent picks the card up again at once).
+    if (!handoff && !keep && (await stageEnvironmentOf(tx, card)) === 'project') {
+      const nudge = await endTestEnvironmentForShiftIn(ctx, tx, card);
+      if (nudge) deliver(ctx, [nudge]);
+    }
   }
   // A shift that reported (the report was accepted) and was then stopped did its work: it ended as reported, not stopped.
   const reportOutcome = handoff?.outcome ?? (asked ? 'question' : undefined);
