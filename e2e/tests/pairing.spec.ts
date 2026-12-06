@@ -46,7 +46,7 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
     .click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('Key').fill('TOY');
-  await dlg.getByLabel('Name').fill('Toy project');
+  await dlg.getByLabel('Name').first().fill('Toy project');
   await dlg.getByRole('button', { name: /create/i }).click();
   await expect(page.getByText('TOY').first()).toBeVisible();
   await page.getByRole('link', { name: 'Settings for TOY' }).click();
