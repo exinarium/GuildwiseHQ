@@ -344,7 +344,10 @@ async function localOnlyAtFinalize(
   }
   if (!sha) return { local: [], base: { why: baseMissingOnOrigin(p.baseBranch) } };
   if (!(await hasCommit(wt, sha)))
-    return { local: [], base: { why: `origin's tip ${sha.slice(0, 10)} of ${p.baseBranch} was not fetched` } };
+    return {
+      local: [],
+      base: { why: `origin's tip ${sha.slice(0, 10)} of ${p.baseBranch} was not fetched` },
+    };
   return { local: await localOnlyCommits(wt, head, sha, [p.baseBranch]), base: { sha } };
 }
 
@@ -413,7 +416,9 @@ async function internalRefPreflight(
           const got = await ingest(mr, head, { what: 'the card branch' });
           if (!got.ok) return { why: got.reason };
           return {
-            commits: await commitsWithInternalRef(wt, `${base.sha}..${head}`, p.ref, (args) => gitIn(mr, args)),
+            commits: await commitsWithInternalRef(wt, `${base.sha}..${head}`, p.ref, (args) =>
+              gitIn(mr, args),
+            ),
           };
         });
   if ('why' in read)

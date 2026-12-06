@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import type { FinalizeExecutePayload } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { executeCompletion } from '../src/git/completion.ts';
-import { setGitAfterHook } from '../src/git/git.ts';
 import type { PrCreator } from '../src/git/gh.ts';
+import { setGitAfterHook } from '../src/git/git.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 
@@ -92,7 +92,9 @@ describe('intake card internal-ref check: no network read of its own', () => {
     expect(intake.net.filter((c) => c === 'ls-remote').length).toBe(
       plain.net.filter((c) => c === 'ls-remote').length,
     );
-    expect(intake.net.filter((c) => c === 'fetch').length).toBe(plain.net.filter((c) => c === 'fetch').length);
+    expect(intake.net.filter((c) => c === 'fetch').length).toBe(
+      plain.net.filter((c) => c === 'fetch').length,
+    );
   });
 
   it('a commit naming the internal ref is still refused, counted from origin despite a forged origin/main', async () => {

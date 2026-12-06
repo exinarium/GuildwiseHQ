@@ -153,7 +153,10 @@ describe('hygiene: a force-push is told from the runner’s own earlier read', (
     expect(sh(repo.clone, 'git', ['rev-parse', 'main'])).toBe(rewritten);
     expect(originHead(repo)).toBe(rewritten);
     expect(commands.join('\n')).not.toMatch(/push (-u )?origin main/);
-    expect(await latestTip(repo.clone, originReadRef('main'))).toMatchObject({ sha: rewritten, pushed: false });
+    expect(await latestTip(repo.clone, originReadRef('main'))).toMatchObject({
+      sha: rewritten,
+      pushed: false,
+    });
   });
 
   it("a forged origin/main reflog is not the runner's record: a forged old tip does not realign the branch", async () => {
@@ -214,7 +217,9 @@ describe('hygiene: origin cannot be read', () => {
     const repo = makeRepo();
     sh(repo.clone, 'git', ['remote', 'set-url', 'origin', join(repo.root, 'gone.git')]);
     sh(repo.clone, 'git', ['update-ref', 'refs/remotes/origin/dev', 'HEAD']);
-    const { result } = await hygieneRepo(spec(repo, { workingBranch: 'dev', remoteUrl: join(repo.root, 'gone.git') }));
+    const { result } = await hygieneRepo(
+      spec(repo, { workingBranch: 'dev', remoteUrl: join(repo.root, 'gone.git') }),
+    );
     expect(result.problem?.kind).not.toBe('branch_missing');
     expect(result.problem?.kind).toMatch(/error|unreachable|auth_failed/);
     expect(JSON.stringify(result)).toContain('dev');
