@@ -494,14 +494,23 @@ export async function refreshCiBlockNotice(ctx: Ctx, projectId: string, env: str
   await closeDeskNotice(ctx, key, undefined, ciPassesAgainNote(refs));
 }
 
+/**
+ * The display label of an environment from the guided setup (`delivery_recipes.setup.environments[]`, matched on
+ * the name), or null when there is none (callers then use the name). The recipe itself has no label.
+ */
 export async function envLabelOf(db: Queryable, projectId: string, env: string): Promise<string | null> {
-  const r = await one(
-    db,
-    `SELECT COALESCE(approved_parsed, parsed) AS recipe FROM delivery_recipes WHERE project_id=$1`,
-    [projectId],
-  ).catch(() => undefined);
-  const envs = (r?.recipe as { environments?: Array<{ name: string; label?: string }> } | null)?.environments;
-  return envs?.find((e) => e.name === env)?.label ?? null;
+  const r = await one(db, 'SELECT setup FROM delivery_recipes WHERE project_id=$1', [projectId]).catch(
+    () => undefined,
+  );
+  const setup: unknown = r?.setup;
+  const envs =
+    setup && typeof setup === 'object' ? (setup as { environments?: unknown }).environments : undefined;
+  if (!Array.isArray(envs)) return null;
+  const e = envs.find((x) => !!x && typeof x === 'object' && (x as { name?: unknown }).name === env) as
+    | { label?: unknown }
+    | undefined;
+  const label = typeof e?.label === 'string' ? e.label.trim() : '';
+  return label || null;
 }
 
 /** The environments of a project with an open "UAT is blocked" Desk item. */

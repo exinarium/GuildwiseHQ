@@ -40,7 +40,7 @@ import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { openItemForSubject, raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn } from './devops.ts';
 import { cardIntegrationTests, integrationTestsOf, testDeploySkipReason } from './integration-tests.ts';
-import { branchKey, capsOf, findReplay, requestStopIn } from './runs.ts';
+import { branchKey, capsOf, findReplay, pastPurpose, requestStopIn, sweepPastPurposeIn } from './runs.ts';
 import { PROBLEM_TEXT, testEnvironmentHardStop } from './testing.ts';
 
 export { testDeploySkipReason };
@@ -189,9 +189,11 @@ export async function startTestRunIn(
     return { skip: POST_AS_RUNNER_TOO_OLD_MESSAGE };
   // A post-as:2 runner gets the empty plan when no app is selected.
   const postAs = await explicitPostAs(tx, appPlan, ws.id);
+  // Environments of this project on the workstation that are past their purpose go first (the runner waits for them).
+  await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
   const live = await one(
     tx,
-    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE}`,
+    `SELECT count(*)::int AS n FROM run_environments e WHERE e.workstation_id=$1 AND ${LIVE} AND e.stop_requested_at IS NULL`,
     [ws.id],
   );
   if (Number(live?.n) >= caps.max) return { skip: 'the workstation runs its maximum number of environments' };
@@ -635,30 +637,46 @@ async function handleFailedEnvironments(ctx: Ctx): Promise<void> {
   }
 }
 
-/** Test environments whose card is done, cancelled or no longer at an environment stage are stopped. */
+/**
+ * Test environments past their purpose are stopped with their own cause: the card is done, cancelled or no longer at an
+ * environment stage (card_left_test: failed, cancelled, sent back, moved by the owner), or the tester's shift ended
+ * without a verdict and nobody claimed the card since (shift_ended; the card is locked and its claim re-checked).
+ */
 async function sweepTestEnvironments(ctx: Ctx): Promise<void> {
-  const stale = await rows<{ id: string }>(
-    ctx.pool,
-    `SELECT e.id FROM run_environments e
-       JOIN cards c ON c.id = e.card_id
-       LEFT JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
-      WHERE e.purpose = 'test' AND ${LIVE} AND e.state <> 'stopping' AND e.stop_requested_at IS NULL
-        AND (c.status IN ('done','cancelled') OR st.environment IS DISTINCT FROM 'project')`,
+  const stale = (await pastPurpose(ctx, ctx.pool, {})).filter(
+    (d) => d.cause === 'card_left_test' || d.cause === 'shift_ended',
   );
   const wss = new Set<string>();
-  for (const { id } of stale) {
+  for (const d of stale) {
     try {
       await withAppendTx(ctx.pool, async (tx) => {
-        const env = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [id]);
-        if (!env || env.stop_requested_at || !isLiveRunState(env.state) || env.state === 'stopping') return;
-        await requestStopIn(ctx, tx, env, null, 'verdict');
-        wss.add(env.workstation_id);
+        const env = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [d.id]);
+        if (!env || env.purpose !== 'test' || env.stop_requested_at || !isLiveRunState(env.state)) return;
+        if (env.state === 'stopping') return;
+        if (d.cause === 'shift_ended') {
+          const card = await one(tx, 'SELECT claim_id FROM cards WHERE id=$1 FOR UPDATE', [env.card_id]);
+          if (card?.claim_id) return; // a claim landed in the same moment: the tester uses it
+        }
+        if (await requestStopIn(ctx, tx, env, null, d.cause)) wss.add(env.workstation_id);
       });
     } catch (err) {
-      ctx.log.warn({ err, envId: id }, 'could not stop a finished test environment');
+      ctx.log.warn({ err, envId: d.id }, 'could not stop a finished test environment');
     }
   }
   if (wss.size) deliver(ctx, [...wss]);
+}
+
+/**
+ * A card shift ended without a report (crashed, timed out, stopped, asked a blocking question): the test environment it
+ * used is over (a fresh one is started when the card is queued again). Call inside the transaction that ends the shift,
+ * after the claim is released. Returns the workstation to nudge.
+ */
+export async function endTestEnvironmentForShiftIn(ctx: Ctx, tx: Tx, card: Row): Promise<string | null> {
+  const env = await currentTestEnv(tx, card.id);
+  if (!env || env.stop_requested_at || env.state === 'stopping') return null;
+  const locked = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [env.id]);
+  if (!locked) return null;
+  return (await requestStopIn(ctx, tx, locked, null, 'shift_ended')) ? (env.workstation_id as string) : null;
 }
 
 // ----------------------------------------------------------------------------------------------- verdict
@@ -726,7 +744,7 @@ export async function runProblemEvents(
   );
   for (const e of stale) {
     await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [e.id]);
-    if (!e.stop_requested_at) await requestStopIn(ctx, tx, e, null, 'failed');
+    if (!e.stop_requested_at) await requestStopIn(ctx, tx, e, null, 'not_ready');
   }
   if (Number(card.env_parks) >= MAX_ENV_ATTEMPTS)
     return testEnvironmentHardStop(

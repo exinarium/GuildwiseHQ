@@ -2,6 +2,10 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  ASSISTANT_PACK_CHECK_ARGV,
+  ASSISTANT_PACK_CHECK_NAME,
+  ASSISTANT_PACK_COMMAND,
+  CHECK_EVIDENCE_MAX,
   CHECKS_BUDGET_MS,
   type CheckEvidence,
   checkStatusPasses,
@@ -12,6 +16,7 @@ import {
 } from '@aom/shared';
 import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
+import { assistantPackApplies, packAttribution } from './assistant-pack.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
 import { narrowUnitRun, RELATED_SCOPE_NOTE } from './related-scope.ts';
 import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
@@ -293,6 +298,24 @@ export function judge(suite: Pick<IntegrationSuite, 'timeoutMin'>, c: Captured, 
   return { status: 'error', summary: `failed (exit ${c.exitCode ?? '?'}) without naming a file` };
 }
 
+/**
+ * The assistant pack check's verdict: passed (exit 0), failed (the generator named stale pack files), timeout, or error. A
+ * non-zero exit that names no file is the generator not running here (an environment problem), never a stale pack.
+ */
+export function judgePack(timeoutMin: number, c: Captured, a: Attribution): Verdict {
+  const nv = noVerdict(timeoutMin, c);
+  if (nv) return nv;
+  if (c.exitCode === 0)
+    return { status: 'passed', summary: 'passed: the assistant pack matches the help articles' };
+  const n = a.findings.length;
+  if (n > 0) return { status: 'failed', summary: `${plural(n, 'pack file')} out of date` };
+  const line = missingLine(c.output);
+  return {
+    status: 'error',
+    summary: `the pack generator could not run here (an environment problem, not a stale pack): ${line ? `"${line}"` : `exit ${c.exitCode ?? '?'}`}`,
+  };
+}
+
 /** A unit run's verdict: passed (exit 0), failed (failing test files named), timeout, or error. */
 export function judgeUnit(timeoutMin: number, c: Captured, failing: readonly string[]): Verdict {
   const nv = noVerdict(timeoutMin, c);
@@ -449,7 +472,11 @@ function refusalText(blocking: Array<{ ev: CheckEvidence; log: string }>, scope?
         `Owed by the ${ev.owedBy ?? 'tester'} (does not block you, ${ev.owedCount ?? ev.owed.length}):`,
         ...ev.owed.map((l) => `  ${l}`),
       );
-    if (ev.fix)
+    if (ev.fix && ev.name === ASSISTANT_PACK_CHECK_NAME)
+      lines.push(
+        `Fix: run \`${ev.fix}\` (it rebuilds the pack from the help articles; never edit the pack by hand), commit the result, then hand off again.`,
+      );
+    else if (ev.fix)
       lines.push(`Fix: \`${ev.fix}\` may repair formatting and imports: run it, review the diff, commit.`);
     if (log) lines.push(`Full output: ${log}`);
     parts.push(lines.join('\n'));
@@ -514,11 +541,27 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     argv: string[];
     timeoutMin: number;
     narrowed?: UnitRun['narrowed'];
+    /** The built-in assistant pack check (the generator's `--check`). */
+    pack?: true;
   }
   const checkJobs: Job[] = [...i.suites]
     .map((suite, ix) => ({ suite, ix }))
     .sort((a, b) => checkOrder(a.suite) - checkOrder(b.suite) || a.ix - b.ix)
     .map(({ suite }) => ({ suite, kind: 'check' as const, argv: suite.cmd, timeoutMin: suite.timeoutMin }));
+  if (assistantPackApplies(i.worktree, i.changedPaths))
+    checkJobs.unshift({
+      // seconds of work: it runs first, so lint can never leave it without budget
+      suite: {
+        name: ASSISTANT_PACK_CHECK_NAME,
+        cwd: '.',
+        timeoutMin: 2,
+        fix: [ASSISTANT_PACK_COMMAND],
+      } as unknown as IntegrationSuite,
+      kind: 'check',
+      argv: [...ASSISTANT_PACK_CHECK_ARGV],
+      timeoutMin: 2,
+      pack: true,
+    });
   const unitJobs: Job[] = [];
   for (const u of i.units ?? []) {
     if (!u.handoffCmd?.length) {
@@ -711,15 +754,17 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           ...(env && !budgetCut ? { environment: (env.environment ?? 'test services').slice(0, 200) } : {}),
         };
       } else {
-        const attributed = attribute(output, {
-          cwd: suite.cwd,
-          changed,
-          exists,
-          argv: job.argv,
-          worktree: i.worktree,
-          capped: cap.capped,
-        });
-        const v0 = judge(suite, cap, attributed);
+        const attributed = job.pack
+          ? packAttribution(output, changed)
+          : attribute(output, {
+              cwd: suite.cwd,
+              changed,
+              exists,
+              argv: job.argv,
+              worktree: i.worktree,
+              capped: cap.capped,
+            });
+        const v0 = job.pack ? judgePack(job.timeoutMin, cap, attributed) : judge(suite, cap, attributed);
         const verdict = budgetCut ? { ...v0, summary: budgetText } : v0;
         ev = {
           ...base,
@@ -792,6 +837,17 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const unitsOwn = i.unitBudgetMs ?? UNIT_BUDGET_MS;
   const unitsLeft = total - (now() - t0);
   await runGroup(unitJobs, Math.min(unitsOwn, unitsLeft), unitsLeft < unitsOwn);
+
+  // the report holds at most CHECK_EVIDENCE_MAX entries (a project at both caps plus the pack check): blocking ones first
+  if (evidence.length > CHECK_EVIDENCE_MAX) {
+    const order = evidence
+      .map((e, ix) => ({ e, l: logs[ix] ?? '', rank: checkStatusPasses(e.status) ? 1 : 0, ix }))
+      .sort((a, b) => a.rank - b.rank || a.ix - b.ix)
+      .slice(0, CHECK_EVIDENCE_MAX)
+      .sort((a, b) => a.ix - b.ix);
+    evidence.splice(0, evidence.length, ...order.map((o) => o.e));
+    logs.splice(0, logs.length, ...order.map((o) => o.l));
+  }
 
   const blockingIdx = evidence.flatMap((e, ix) => (checkStatusPasses(e.status) ? [] : [ix]));
   const blocking = blockingIdx.map((ix) => evidence[ix] as CheckEvidence);

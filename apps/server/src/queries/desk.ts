@@ -4,6 +4,7 @@ import {
   CEO_PERMISSION_SUBKIND,
   canAnswerCardDeskItem,
   canRunCiManually,
+  type DeskCiBlockedRepo,
   type DeskItemDto,
   type DeskListResponse,
   type DigestItemDto,
@@ -189,6 +190,36 @@ function stringList(v: unknown[], max: number, len: number): string[] {
     .slice(0, max);
 }
 
+const CI_BLOCKED_MAX = 20;
+const strOf = (v: unknown, len: number): string => (typeof v === 'string' ? v.slice(0, len) : '');
+const objList = (v: unknown, max: number): Array<Record<string, unknown>> =>
+  (Array.isArray(v) ? v : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    .slice(0, max);
+
+/** A `ci_blocked` item's failing repositories, reduced to the fields the Desk block reads (capped). */
+export function ciBlockedRepos(v: unknown): DeskCiBlockedRepo[] {
+  return objList(v, CI_BLOCKED_MAX).map((r) => ({
+    repoName: strOf(r.repoName, 200),
+    commit: strOf(r.commit, 80),
+    state: strOf(r.state, 40),
+    link: strOf(r.link, 500),
+    jobs: objList(r.jobs, CI_BLOCKED_MAX).map((j) => {
+      const step =
+        j.failingStep && typeof j.failingStep === 'object'
+          ? (j.failingStep as Record<string, unknown>)
+          : null;
+      return {
+        name: strOf(j.name, 200),
+        status: strOf(j.status, 40),
+        summary: strOf(j.summary, 300),
+        failingStep: step ? { name: strOf(step.name, 120), command: strOf(step.command, 300) } : null,
+        logTail: Array.isArray(j.logTail) ? stringList(j.logTail, CI_BLOCKED_MAX, 1000) : [],
+      };
+    }),
+  }));
+}
+
 /**
  * May `userId` answer this item? (docs/ARCHITECTURE.md section 17.2) `orgRole` is the user's role in the item's
  * organization: org-level items are answered by its Owner and Admins, or only by their addressee when they have one.
@@ -318,6 +349,7 @@ export function toDeskDto(
       r.subkind === 'playbook_input_needed' ||
       isDesignGateData(r.data) ||
       r.subkind === RELEASE_SIGNATURE_SUBKIND ||
+      r.subkind === CI_BLOCKED_SUBKIND ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
@@ -407,6 +439,15 @@ export function toDeskDto(
                           .slice(0, 50),
                       }
                     : {}),
+                }
+              : {}),
+            // "<Env> is blocked: CI fails in …": the project and environment the actions read, and each failing
+            // repository as the block shows it (never the internal repository or run ids)
+            ...(r.subkind === CI_BLOCKED_SUBKIND
+              ? {
+                  ...(typeof r.data.projectId === 'string' ? { projectId: r.data.projectId } : {}),
+                  ...(typeof r.data.env === 'string' ? { env: r.data.env } : {}),
+                  repos: ciBlockedRepos(r.data.repos),
                 }
               : {}),
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'

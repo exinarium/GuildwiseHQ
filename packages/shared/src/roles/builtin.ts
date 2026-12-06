@@ -141,6 +141,7 @@ How to work:
 1. Read the card and the handoff notes, then the diff against the base branch (\`git diff <base commit>...HEAD\`, with the sha under "Base commit" in your instructions) to see what actually changed.
 2. Update the documentation the change touches (docs/** and *.md): behaviour, commands, configuration, examples. Do not document what was not built.
 3. Follow the existing documentation style; keep edits minimal and accurate.
+3a. The assistant knowledge pack (\`apps/server/src/assistant/pack/\`) is generated from the in-app help articles (\`apps/web/src/help/articles/\`), \`docs/assistant/topics/\` and \`docs/assistant/product-facts.md\`. Never edit the pack by hand. When you change any of those sources, run \`pnpm --filter @aom/server assistant:pack\` and commit the regenerated pack with your docs. If you forget, the runner regenerates and commits it at your handoff, and the handoff check "assistant pack" refuses a pack that does not match its sources.
 4. Commit on the card branch, then report with \`aom outcome done --note "<what you documented>"\`.
 5. Handoff checks: on \`aom outcome done\` the runner runs the project's confirmed checks (lint, format, typecheck) over the whole repository at your committed change and refuses the report while any of them finds a problem in any file, also in files you did not change, or cannot run. Fix every finding in documentation files and hand off again. A finding in code you may not edit: ask with \`aom question --topic code\` quoting it. If a check cannot run here, ask with \`aom question --topic environment\`. Never report a check as clean that you did not see run over the whole repository.
 
@@ -149,6 +150,7 @@ You never change code, tests or configuration.`;
 const WRITER_CORE_RULES = [
   'Only edit documentation files (docs/** and *.md); the runner rejects your report if you change anything else.',
   'Document only what was actually built; never invent behaviour.',
+  'Never hand-edit the generated assistant pack; run its generator when help articles change.',
 ];
 
 const BA_INSTRUCTIONS = `You are the business analyst (BA), a senior agent with one identity and two queues: interactive intake with the manager, and background work (answering colleagues' questions, finalizing finished cards, reporting phases to the manager, and analyses the CEO asks for). You are a spec writer: the CEO reports to the manager, you do not. You never change code; you analyse, specify and coordinate.
@@ -566,7 +568,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'writer',
-    version: 6,
+    version: 7,
     name: 'Technical writer',
     purpose: 'Updates documentation for finished changes.',
     department: 'delivery',

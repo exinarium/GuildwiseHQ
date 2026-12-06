@@ -386,7 +386,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     // for its recipe row; the runs still follow the recipe itself.
     const card = (name: string) => ({
       name,
-      label: name,
+      label: name === 'uat' ? 'UAT' : name,
       target: 'cig-local',
       mode: 'custom',
       hosting: 'this_computer',
@@ -468,24 +468,22 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     await expect(item).toContainText('Failing step: Biome');
     await expect(item).toContainText('pnpm lint');
     for (const line of CORE_LINT_LOG) await expect(item).toContainText(line);
-    await expect(item).toContainText(`/p/${KEY}/environments#ci-core`);
-    await page.context().close();
-  });
-
-  // The Desk list does not hand `data` of a CI-blocked item to the page, so the structured block (CiBlockedBlock) never renders:
-  // the item shows its markdown as plain text, and the "#ci-core" link is text, not a link. Known product bug (backlog: CI gate
-  // Desk item is plain text, no #ci-core link). When it is fixed this test passes unexpectedly: drop the marker.
-  test('known failure: the Desk item shows its failing repository and job as a block with a real link to #ci-core', async ({
-    browser,
-  }) => {
-    test.fail(true, 'Backlog: CI gate Desk item is plain text, with no #ci-core link');
-    const page = await openPage(browser, '/desk');
-    const item = page.getByRole('article', { name: /is blocked: CI fails in core on/ }).first();
-    await expect(item.getByTestId('desk-ci-repo')).toContainText(s7(c1), { timeout: 5_000 });
     await expect(item.getByTestId('desk-ci-link')).toHaveAttribute(
       'href',
       new RegExp(`/p/${KEY}/environments#ci-core$`),
-      { timeout: 5_000 },
+    );
+    await page.context().close();
+  });
+
+  test('3b: the Desk item shows its failing repository and job as a block with a real link to #ci-core', async ({
+    browser,
+  }) => {
+    const page = await openPage(browser, '/desk');
+    const item = page.getByRole('article', { name: /is blocked: CI fails in core on/ }).first();
+    await expect(item.getByTestId('desk-ci-repo')).toContainText(s7(c1));
+    await expect(item.getByTestId('desk-ci-link')).toHaveAttribute(
+      'href',
+      new RegExp(`/p/${KEY}/environments#ci-core$`),
     );
     await page.context().close();
   });
@@ -625,10 +623,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     expect(received()).toEqual(recv);
   });
 
-  // The Desk title carries the environment's name ("uat"), never a label: the recipe has no label field. Known product bug,
-  // kept as the card words it. When it is fixed this test passes unexpectedly: drop the marker.
-  test('known failure: the Desk title reads "UAT is blocked: CI fails in core on <sha>" (backlog: CI gate Desk title uses the environment name, never its label)', async () => {
-    test.fail(true, 'Backlog: CI gate Desk title uses the environment name, never its label');
+  test('the Desk title reads "UAT is blocked: CI fails in core on <sha>" (the label, not the environment name)', async () => {
     const rows = await ciItems();
     const item = rows[0];
     expect(item, 'the CI desk item').toBeDefined();

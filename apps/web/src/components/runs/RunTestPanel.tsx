@@ -1,17 +1,25 @@
-import { isLiveRunState, type RunPlan, type RunWorkstationDto, type TestRan } from '@aom/shared';
+import {
+  isLiveRunState,
+  type RunPlan,
+  type RunWorkstationDto,
+  stopProblemText,
+  type TestRan,
+} from '@aom/shared';
 import { Play, Square } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useTestRunPlan } from '../../api/queries/run-plan.ts';
-import { useRun, useStopRun } from '../../api/queries/runs.ts';
+import { closeRunPanel, useRun, useStopRun } from '../../api/queries/runs.ts';
 import { Button, Callout, ErrorBox, Select, Spinner } from '../ui.tsx';
+import { useRunKeepAlive } from './useRunKeepAlive.ts';
 
 const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
 
 /**
  * "Test these steps": starts the app once on a computer of the project from the given steps (saved or not) and says in plain
  * words whether it worked (docs/design/deploy-run-ux-design.md section 3.1). The environment is an ordinary manual run, so
- * it also shows on the Workstations page and stops by itself.
+ * it also shows on the Workstations page. A try stops at its verdict (healthy) to free its ports, unless "keep it running"
+ * is ticked; closing this panel (or the page) stops it too.
  */
 export function RunTestPanel({
   projectId,
@@ -33,15 +41,35 @@ export function RunTestPanel({
   const [wsId, setWsId] = useState('');
   const [envId, setEnvId] = useState<string | undefined>();
   const [ran, setRan] = useState<TestRan | null>(null);
+  const [keep, setKeep] = useState(false);
   const env = useRun(envId);
   const chosen = wsId || (usable.find((w) => w.connected) ?? usable[0])?.id || '';
   const ws = workstations.find((w) => w.id === chosen);
   const e = env.data;
+  useRunKeepAlive(e && e.origin === 'try_keep' ? e : undefined);
+
+  // Closing the panel (unmount, or the page going away) stops a try that is still running.
+  const liveTry = useRef<string | undefined>(undefined);
+  liveTry.current =
+    e && isLiveRunState(e.state) && e.state !== 'stopping' && (e.origin === 'try' || e.origin === 'try_keep')
+      ? e.id
+      : undefined;
+  useEffect(() => {
+    const close = () => {
+      if (liveTry.current) closeRunPanel(liveTry.current);
+      liveTry.current = undefined;
+    };
+    window.addEventListener('pagehide', close);
+    return () => {
+      window.removeEventListener('pagehide', close);
+      close();
+    };
+  }, []);
 
   const run = () => {
     if (!chosen) return;
     test.mutate(
-      { workstationId: chosen, ...(plan ? { plan } : {}) },
+      { workstationId: chosen, ...(plan ? { plan } : {}), ...(keep ? { keep: true } : {}) },
       {
         onSuccess: (r) => {
           setEnvId(r.environment.id);
@@ -67,6 +95,15 @@ export function RunTestPanel({
             </Select>
           </div>
         )}
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input
+            type="checkbox"
+            checked={keep}
+            onChange={(ev) => setKeep(ev.target.checked)}
+            data-testid="run-test-keep"
+          />
+          Keep it running so I can open it
+        </label>
         <Button
           onClick={run}
           loading={busy}
@@ -158,10 +195,10 @@ export function RunTestPanel({
                     </a>
                   </span>
                 ))}
-                . It stops by itself later.
+                . It stops after {e.idleMinutes ?? 30} min without use, or when you close this panel.
               </span>
             ) : (
-              'The steps worked. It stops by itself later.'
+              `The steps worked. It stops after ${e.idleMinutes ?? 30} min without use, or when you close this panel.`
             );
           })()}
         </Callout>
@@ -174,7 +211,19 @@ export function RunTestPanel({
           <p className="text-xs">Change the steps and test again, or ask DevOps to scan the project.</p>
         </Callout>
       )}
-      {e && e.state === 'stopped' && <p className="text-sm text-muted">The test copy has stopped.</p>}
+      {e && e.origin === 'try' && e.healthyAt && (e.state === 'stopping' || e.state === 'stopped') && (
+        <Callout tone="success" title="The steps worked" data-testid="run-test-ok">
+          The app started and passed its health checks. It was stopped again to free its ports.
+        </Callout>
+      )}
+      {e?.stopProblem && e.stopProblem.ports.length > 0 && (
+        <Callout tone="danger" title="Could not stop" data-testid="run-stop-problem">
+          {stopProblemText(e.stopProblem)}.
+        </Callout>
+      )}
+      {e && e.state === 'stopped' && !(e.origin === 'try' && e.healthyAt) && (
+        <p className="text-sm text-muted">The test copy has stopped.</p>
+      )}
     </div>
   );
 }
