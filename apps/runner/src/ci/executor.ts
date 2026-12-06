@@ -56,15 +56,29 @@ export interface CiExecutorDeps {
   /** Tests swap these. */
   checkout?: typeof detachedCheckout;
   now?: () => number;
+  /** At start: removes the CI services a crashed run left behind (resolves to how many containers went). */
+  sweep?: () => Promise<number>;
+  /** Cap on the sweep, so a hanging Docker daemon never holds CI runs back (default 30 s). */
+  sweepTimeoutMs?: number;
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)} s`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
 
 export class CiExecutor {
   private readonly log: Logger;
   private readonly inflight = new Map<string, Promise<CiRunResult>>();
   private running = 0;
   private readonly waiting: Array<() => void> = [];
+  private ready?: Promise<void>;
 
   constructor(private readonly deps: CiExecutorDeps) {
     this.log = deps.log ?? nullLogger;
@@ -108,7 +122,24 @@ export class CiExecutor {
     return t;
   }
 
+  /** Runs the start-up sweep once; every run waits for it. A failure or a timeout is logged and runs go on. */
+  prepare(): Promise<void> {
+    this.ready ??= (async () => {
+      const sweep = this.deps.sweep;
+      if (!sweep) return;
+      try {
+        const n = await withTimeout(sweep(), this.deps.sweepTimeoutMs ?? 30_000);
+        if (n) this.log.info(`CI sweep: removed ${n} container(s) a stopped CI run left behind`);
+      } catch (err) {
+        this.log.warn(`CI sweep failed: ${errText(err)}`);
+      }
+    })();
+    return this.ready;
+  }
+
   private async queued<T>(fn: () => Promise<T>): Promise<T> {
+    // no run executes before the start-up sweep has settled
+    await this.prepare();
     const max = Math.max(1, this.deps.maxConcurrent);
     if (this.running >= max) await new Promise<void>((r) => this.waiting.push(r));
     this.running++;

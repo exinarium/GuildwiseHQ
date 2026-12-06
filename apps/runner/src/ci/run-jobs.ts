@@ -50,6 +50,8 @@ export interface CiJobServices {
   forwards: CiServiceForward[];
   report: CiJobResult['services'];
   down(): Promise<void>;
+  /** Drops the job's own secrets (its database password) from the redact set; called once the job result is final. */
+  release?(): void;
 }
 
 export interface CiJobSecrets {
@@ -218,131 +220,140 @@ async function runJob(
   }
 
   let services: CiJobServices | null = null;
-  const tmps = new Set<string>();
   try {
-    if (job.services.length) {
-      try {
-        services = await i.services.up(job, ix);
-        result.services = services.report;
-      } catch (err) {
-        jobError(`the test Postgres could not start: ${errText(err)}`);
-        return finish();
+    const tmps = new Set<string>();
+    try {
+      if (job.services.length) {
+        try {
+          services = await i.services.up(job, ix);
+          result.services = services.report;
+        } catch (err) {
+          jobError(`the test Postgres could not start: ${errText(err)}`);
+          return finish();
+        }
       }
+      // job variables, then step variables (the step wins); the test Postgres URL and granted secrets always win
+      const ownJobEnv = ciOwnEnv(job.env);
+      if (ownJobEnv.dropped.length)
+        log(`## left out: ${ownJobEnv.dropped.join(', ')} (managed by the runner)\n`);
+      const jobEnv = { ...i.env(job), ...ownJobEnv.env };
+      const fixedEnv = { ...(services?.env ?? {}), ...secrets.env };
+      const timeoutMs = (job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000;
+      const deadline = now() + timeoutMs;
+      const key = `ci-${i.runId.slice(0, 8)}-${ix}`;
+      for (let s = 0; s < job.steps.length; s++) {
+        const step = job.steps[s] as CiJob['steps'][number];
+        const res = steps[s] as CiStepResult;
+        const stepStart = now();
+        log(`## step ${s + 1}/${job.steps.length} "${step.name}": ${step.run}\n`);
+        const fail = (status: CiStepResult['status'] & CiJobResult['status'], summary: string) => {
+          res.status = status;
+          result.status = status;
+          result.summary = summary;
+          result.failingStep = { index: s, name: step.name, command: step.run };
+        };
+        if (i.signal?.aborted) {
+          res.durationMs = 0;
+          fail('error', 'stopped: the runner stopped');
+          log('## stopped: the runner stopped\n');
+          break;
+        }
+        if (deadline - now() <= 0) {
+          fail('timed_out', `step ${s + 1} "${step.name}" did not start: the job's time limit was used up`);
+          break;
+        }
+        // a step folder is relative to the repository and replaces the job folder
+        const stepCwd = step.workdir ? resolve(i.checkout, step.workdir) : cwd;
+        if (step.workdir && (!isSafeRelativeDir(step.workdir) || !existsSync(stepCwd))) {
+          res.durationMs = 0;
+          fail('error', `could not run here: the working folder ${step.workdir} is not in the repository`);
+          log(`## could not run here: the working folder ${step.workdir} is not in the repository\n`);
+          break;
+        }
+        const ownStepEnv = ciOwnEnv(step.env);
+        if (ownStepEnv.dropped.length)
+          log(`## left out: ${ownStepEnv.dropped.join(', ')} (managed by the runner)\n`);
+        const extraEnv = { ...jobEnv, ...ownStepEnv.env, ...fixedEnv };
+        let l: CheckLaunch;
+        try {
+          l = await i.launch(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], key, {
+            services: services?.forwards ?? [],
+            extraEnv,
+          });
+        } catch (err) {
+          res.durationMs = Math.round(now() - stepStart);
+          fail('error', `could not run here: ${errText(err)}`);
+          log(`## could not run here: ${errText(err)}\n`);
+          break;
+        }
+        if (l.tmp) tmps.add(l.tmp);
+        let c: Awaited<ReturnType<typeof capture>>;
+        try {
+          c = await capture(l, stepCwd, Math.max(1, deadline - now()), i.signal, spawnImpl);
+        } finally {
+          l.forwards?.close();
+        }
+        res.durationMs = Math.max(0, Math.round(now() - stepStart));
+        res.exitCode = c.exitCode;
+        log(c.output.endsWith('\n') || !c.output ? c.output : `${c.output}\n`);
+        if (c.capped) log('## (output cut: the rest was not kept)\n');
+        if (c.spawnError) {
+          fail('error', `could not run here: ${c.spawnError}`);
+          log(`## could not start: ${c.spawnError}\n`);
+          break;
+        }
+        if (c.aborted) {
+          fail('error', 'stopped: the runner stopped');
+          log('## stopped: the runner stopped\n');
+          break;
+        }
+        if (c.timedOut) {
+          fail(
+            'timed_out',
+            `step ${s + 1} "${step.name}" timed out: the job's limit is ${job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT} min`,
+          );
+          log(`## timed out after ${seconds(res.durationMs)}\n`);
+          break;
+        }
+        log(`## exit ${c.exitCode} after ${seconds(res.durationMs)}\n`);
+        if (c.exitCode === 0) {
+          res.status = 'passed';
+          continue;
+        }
+        if (c.exitCode === 126 || c.exitCode === 127 || MISSING_TOOL.test(c.output)) {
+          const tool = stripAnsi(c.output)
+            .split(/\r?\n/)
+            .find((x) => MISSING_TOOL.test(x));
+          fail('error', `could not run here: ${(tool ?? `exit ${c.exitCode}`).trim().slice(0, 300)}`);
+          break;
+        }
+        if (OFFLINE_INSTALL.test(c.output)) {
+          fail(
+            'error',
+            `could not run here: step ${s + 1} "${step.name}" needs a package this computer does not have offline`,
+          );
+          break;
+        }
+        fail('failed', `step ${s + 1} "${step.name}" failed (exit ${c.exitCode})`);
+        break;
+      }
+    } finally {
+      if (services) {
+        try {
+          await services.down();
+        } catch (err) {
+          log(`## the test Postgres could not be removed: ${errText(err)}\n`);
+        }
+      }
+      for (const t of tmps) rmSync(t, { recursive: true, force: true });
     }
-    // job variables, then step variables (the step wins); the test Postgres URL and granted secrets always win
-    const ownJobEnv = ciOwnEnv(job.env);
-    if (ownJobEnv.dropped.length)
-      log(`## left out: ${ownJobEnv.dropped.join(', ')} (managed by the runner)\n`);
-    const jobEnv = { ...i.env(job), ...ownJobEnv.env };
-    const fixedEnv = { ...(services?.env ?? {}), ...secrets.env };
-    const timeoutMs = (job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000;
-    const deadline = now() + timeoutMs;
-    const key = `ci-${i.runId.slice(0, 8)}-${ix}`;
-    for (let s = 0; s < job.steps.length; s++) {
-      const step = job.steps[s] as CiJob['steps'][number];
-      const res = steps[s] as CiStepResult;
-      const stepStart = now();
-      log(`## step ${s + 1}/${job.steps.length} "${step.name}": ${step.run}\n`);
-      const fail = (status: CiStepResult['status'] & CiJobResult['status'], summary: string) => {
-        res.status = status;
-        result.status = status;
-        result.summary = summary;
-        result.failingStep = { index: s, name: step.name, command: step.run };
-      };
-      if (i.signal?.aborted) {
-        res.durationMs = 0;
-        fail('error', 'stopped: the runner stopped');
-        log('## stopped: the runner stopped\n');
-        break;
-      }
-      if (deadline - now() <= 0) {
-        fail('timed_out', `step ${s + 1} "${step.name}" did not start: the job's time limit was used up`);
-        break;
-      }
-      // a step folder is relative to the repository and replaces the job folder
-      const stepCwd = step.workdir ? resolve(i.checkout, step.workdir) : cwd;
-      if (step.workdir && (!isSafeRelativeDir(step.workdir) || !existsSync(stepCwd))) {
-        res.durationMs = 0;
-        fail('error', `could not run here: the working folder ${step.workdir} is not in the repository`);
-        log(`## could not run here: the working folder ${step.workdir} is not in the repository\n`);
-        break;
-      }
-      const ownStepEnv = ciOwnEnv(step.env);
-      if (ownStepEnv.dropped.length)
-        log(`## left out: ${ownStepEnv.dropped.join(', ')} (managed by the runner)\n`);
-      const extraEnv = { ...jobEnv, ...ownStepEnv.env, ...fixedEnv };
-      let l: CheckLaunch;
-      try {
-        l = await i.launch(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], key, {
-          services: services?.forwards ?? [],
-          extraEnv,
-        });
-      } catch (err) {
-        res.durationMs = Math.round(now() - stepStart);
-        fail('error', `could not run here: ${errText(err)}`);
-        log(`## could not run here: ${errText(err)}\n`);
-        break;
-      }
-      if (l.tmp) tmps.add(l.tmp);
-      let c: Awaited<ReturnType<typeof capture>>;
-      try {
-        c = await capture(l, stepCwd, Math.max(1, deadline - now()), i.signal, spawnImpl);
-      } finally {
-        l.forwards?.close();
-      }
-      res.durationMs = Math.max(0, Math.round(now() - stepStart));
-      res.exitCode = c.exitCode;
-      log(c.output.endsWith('\n') || !c.output ? c.output : `${c.output}\n`);
-      if (c.capped) log('## (output cut: the rest was not kept)\n');
-      if (c.spawnError) {
-        fail('error', `could not run here: ${c.spawnError}`);
-        log(`## could not start: ${c.spawnError}\n`);
-        break;
-      }
-      if (c.aborted) {
-        fail('error', 'stopped: the runner stopped');
-        log('## stopped: the runner stopped\n');
-        break;
-      }
-      if (c.timedOut) {
-        fail(
-          'timed_out',
-          `step ${s + 1} "${step.name}" timed out: the job's limit is ${job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT} min`,
-        );
-        log(`## timed out after ${seconds(res.durationMs)}\n`);
-        break;
-      }
-      log(`## exit ${c.exitCode} after ${seconds(res.durationMs)}\n`);
-      if (c.exitCode === 0) {
-        res.status = 'passed';
-        continue;
-      }
-      if (c.exitCode === 126 || c.exitCode === 127 || MISSING_TOOL.test(c.output)) {
-        const tool = stripAnsi(c.output)
-          .split(/\r?\n/)
-          .find((x) => MISSING_TOOL.test(x));
-        fail('error', `could not run here: ${(tool ?? `exit ${c.exitCode}`).trim().slice(0, 300)}`);
-        break;
-      }
-      if (OFFLINE_INSTALL.test(c.output)) {
-        fail(
-          'error',
-          `could not run here: step ${s + 1} "${step.name}" needs a package this computer does not have offline`,
-        );
-        break;
-      }
-      fail('failed', `step ${s + 1} "${step.name}" failed (exit ${c.exitCode})`);
-      break;
-    }
+    return finish();
   } finally {
-    if (services) {
-      try {
-        await services.down();
-      } catch (err) {
-        log(`## the test Postgres could not be removed: ${errText(err)}\n`);
-      }
+    // after finish(): the summary and the tail are masked while the job's own secrets are still known
+    try {
+      services?.release?.();
+    } catch {
+      // a failed release never replaces the result
     }
-    for (const t of tmps) rmSync(t, { recursive: true, force: true });
   }
-  return finish();
 }
