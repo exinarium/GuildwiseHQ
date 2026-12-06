@@ -396,6 +396,20 @@ export const deliveryEvents = [
       commandId: Id,
       by: Id.nullable().default(null),
       deadlineAt: z.string(),
+      /** The run's own time budget (jobs + start-up), counted from when the workstation starts it; null on older runs. */
+      runBudgetMs: z.number().int().nonnegative().nullable().default(null),
+    }),
+  ),
+  /** The workstation took the CI run out of its CI queue and started it: the deadline now counts from here. */
+  defineEvent(
+    'CiRunStarted',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      workstationId: Id,
+      /** Started + the run's own budget; null: an older run without a budget keeps its deadline. */
+      deadlineAt: z.string().nullable().default(null),
     }),
   ),
   /** The answer of a CI run (or the server's own `error` when no answer came in time). Log tails are masked by the runner. */

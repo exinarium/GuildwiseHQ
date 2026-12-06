@@ -2560,6 +2560,12 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
 
 - `maxConcurrentCiRuns` (config.json, default 2, at most `maxConcurrentShifts`): CI runs at once; more wait in order. CI
   runs never take shift slots. Use 1 on a small machine.
+- Deadline: the runner sends `ci.progress { runId, phase: 'started' }` (not acked) when a run leaves its CI queue, and
+  again when a running `ci.run` is redelivered after a reconnect; it announces `ci-run-started:1` with `ci-run:1`. The
+  server's deadline for the run counts from that report (server clock): the jobs' own limits plus 10 minutes. Before it,
+  a run may wait up to 6 hours in the queue (plus the 1 hour the command waits to be picked up) and is then closed as
+  "did not start it in time"; a command never picked up is closed when it expires after 1 hour. An older runner without
+  the report keeps the deadline counted from the request (1 hour + the jobs' limits + 10 minutes).
 - A test Postgres needs Docker (`ceiling.docker`) and `testServicesBridgeImage`. The image is `ciPostgresImages["16"]`
   when set (`postgres@sha256:…`), else the official `postgres:<version>` pulled through the runner's daemon and used by its
   digest (the digest goes into the result). Each job gets its own network and containers, removed after the job.

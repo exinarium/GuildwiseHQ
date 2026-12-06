@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   CI_CHECKS_CAPABILITY,
   CI_RUN_CAPABILITY,
@@ -10,6 +11,7 @@ import {
 } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
+import { holdFailureFacts, sweepManualChecks } from '../src/delivery/ci-manual.ts';
 import { applyCiRunResult } from '../src/delivery/ci-runs.ts';
 import { previewDeployCommit, requestDeployRun } from '../src/delivery/runs.ts';
 import { canAnswerItem } from '../src/queries/desk.ts';
@@ -298,5 +300,122 @@ describe('Run CI now and the fix card', () => {
     expect(again.targets[0].state).toBe('started');
     expect(await ciCommands(finishedEarly!)).toHaveLength(before + 1);
     await finish(finishedEarly!, 'passed');
+  });
+
+  /** Run CI now where the run finishes before the check is recorded and settling it right after fails once. */
+  async function pressWithFailedSettle(): Promise<{ res: any; commit: string }> {
+    const store = ctx().store;
+    const append = store.append.bind(store);
+    let commit: string | null = null;
+    let settleFailed = false;
+    const spy = vi.spyOn(store, 'append').mockImplementation(async (...args: Parameters<typeof append>) => {
+      const req = args[0].find((e) => e.event.type === 'CiManualCheckRequested');
+      if (req && !commit) {
+        commit = (req.event.payload as { commit: string }).commit;
+        await finish(commit, 'passed');
+      }
+      if (!settleFailed && args[0].some((e) => e.event.type === 'CiManualCheckSettled')) {
+        settleFailed = true;
+        throw new Error('append lock timeout');
+      }
+      return append(...args);
+    });
+    try {
+      const res = await ok(runNow(), 202);
+      expect(settleFailed).toBe(true);
+      return { res, commit: commit! };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('a failed settle after the race still answers 202; the next press settles the check and starts fresh', async () => {
+    const { res, commit } = await pressWithFailedSettle();
+    expect(res.alreadyRunning).toBe(false);
+    // the check is recorded but open, although its run finished
+    expect((await status()).ciManual.manualCheck).toMatchObject({ settled: false });
+    const before = (await ciCommands(commit)).length;
+    const again = await ok(runNow(), 202);
+    expect(again.alreadyRunning).toBe(false);
+    expect(again.checkId).not.toBe(res.checkId);
+    expect(again.targets[0].state).toBe('started');
+    expect(await ciCommands(commit)).toHaveLength(before + 1);
+    const old = await q('SELECT settled_at, verdict FROM ci_manual_checks WHERE check_id=$1', [res.checkId]);
+    expect(old[0]).toMatchObject({ verdict: 'passed' });
+    expect((old[0] as any).settled_at).not.toBeNull();
+    await finish(commit, 'passed');
+  });
+
+  it('the minute sweep settles a check whose runs all finished but that was never settled', async () => {
+    const { res } = await pressWithFailedSettle();
+    expect((await status()).ciManual.manualCheck).toMatchObject({ settled: false });
+    expect(await sweepManualChecks(ctx())).toBe(1);
+    const row = await q('SELECT settled_at, verdict FROM ci_manual_checks WHERE check_id=$1', [res.checkId]);
+    expect((row[0] as any).settled_at).not.toBeNull();
+    expect((await status()).ciManual.manualCheck).toMatchObject({ settled: true, verdict: 'passed' });
+    // nothing left to settle: a no-op
+    expect(await sweepManualChecks(ctx())).toBe(0);
+  });
+});
+
+describe('holdFailureFacts', () => {
+  it('judges each repository only by its newest run on the commit', async () => {
+    const X = 'c9'.repeat(20);
+    const Y = 'd0'.repeat(20);
+    const tpl = (
+      await q(`SELECT id FROM ci_runs WHERE project_id=$1 ORDER BY requested_at LIMIT 1`, [d.w.projectId])
+    )[0] as { id: string };
+    const seeded: string[] = [];
+    const seedRun = async (commit: string, status: 'passed' | 'failed', minutesAgo: number) => {
+      const id = randomUUID();
+      seeded.push(id);
+      await q(
+        `INSERT INTO ci_runs SELECT (jsonb_populate_record(NULL::ci_runs, to_jsonb(r) || $2::jsonb)).* FROM ci_runs r WHERE r.id=$1`,
+        [
+          tpl.id,
+          JSON.stringify({
+            id,
+            commit,
+            status,
+            error: null,
+            jobs: [job(status)],
+            requested_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+          }),
+        ],
+      );
+    };
+    // X: failed, then passed. Y: passed, then failed.
+    await seedRun(X, 'failed', 30);
+    await seedRun(X, 'passed', 10);
+    await seedRun(Y, 'passed', 30);
+    await seedRun(Y, 'failed', 10);
+    const holdId = randomUUID();
+    const tplRun = (
+      await q(`SELECT id FROM deploy_runs WHERE project_id=$1 ORDER BY created_at LIMIT 1`, [d.w.projectId])
+    )[0] as { id: string };
+    const repos = [X, Y].map((commit) => ({ repoId: d.w.repoId, repoName, commit, state: 'failed' }));
+    await q(
+      `INSERT INTO deploy_runs SELECT (jsonb_populate_record(NULL::deploy_runs, to_jsonb(r) || $2::jsonb)).* FROM deploy_runs r WHERE r.id=$1`,
+      [
+        tplRun.id,
+        JSON.stringify({
+          id: holdId,
+          // an environment of its own: 'local' already has an open deploy
+          env: 'facts-only',
+          status: 'waiting_ci',
+          trial: false,
+          ci: { repos },
+          created_at: new Date(Date.now() + 3_600_000).toISOString(),
+        }),
+      ],
+    );
+    try {
+      const project = (await q('SELECT * FROM projects WHERE id=$1', [d.w.projectId]))[0] as any;
+      const facts = await holdFailureFacts(ctx().pool, project, 'facts-only', null);
+      expect(facts.repos.map((r) => r.commit)).toEqual([Y]);
+    } finally {
+      await q('DELETE FROM deploy_runs WHERE id=$1', [holdId]);
+      await q('DELETE FROM ci_runs WHERE id = ANY($1::uuid[])', [seeded]);
+    }
   });
 });

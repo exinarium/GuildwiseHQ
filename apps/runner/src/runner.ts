@@ -27,6 +27,7 @@ import {
   CI_CHECKS_CAPABILITY,
   CI_IMPORT_CAPABILITY,
   CI_RUN_CAPABILITY,
+  CI_RUN_STARTED_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -2632,7 +2633,7 @@ export class Runner {
         // Reads CI configuration files at the tip of a working branch, read-only, for an import of CI checks
         CI_IMPORT_CAPABILITY,
         // Runs a repository's approved CI checks on a commit (`ci.run`): Linux only, bubblewrap is the only CI sandbox
-        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY] : []),
+        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY, CI_RUN_STARTED_CAPABILITY] : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
@@ -4325,6 +4326,7 @@ export class Runner {
         return sweepCiServices(dockerApi(socket), instance(), INSTANCE_LABEL);
       },
       maxConcurrent: Math.min(cfg.maxConcurrentCiRuns ?? 2, Math.max(1, cfg.maxConcurrentShifts ?? 4)),
+      send: (type, payload) => void this.client.send(type as never, payload as never),
       log: this.log,
     });
     return ciExec;
