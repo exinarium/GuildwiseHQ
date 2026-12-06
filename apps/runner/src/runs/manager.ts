@@ -1294,10 +1294,18 @@ export class RunManager {
     runId?: string;
     /** A CI step: refuse instead of running outside the sandbox (default false: the handoff checks keep their fallback). */
     requireSandbox?: boolean;
+    /**
+     * CI steps and handoff checks: bwrap itself starts with only PATH, HOME, LANG, LC_ALL and TMPDIR, and the sandbox
+     * environment goes in over fd 3 (`--args 3`: `--clearenv`, `--setenv K V`...), never in the world-readable command line.
+     * Only applies when sandboxed.
+     */
+    minimalHostEnv?: boolean;
   }): Promise<{
     cmd: string;
     args: string[];
     env: Record<string, string>;
+    /** Arguments bwrap reads from fd 3 (`--args 3`): the sandbox environment, kept out of the command line. */
+    fdArgs?: string[];
     sandbox: 'sandboxed' | 'off';
     tmp: string;
     network: 'host' | 'none';
@@ -1364,6 +1372,36 @@ export class RunManager {
     env.NO_COLOR = '1';
     env.FORCE_COLOR = '0';
     if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    if (kind === 'sandboxed' && o.minimalHostEnv) {
+      const fdArgs = ['--clearenv'];
+      for (const [k, v] of Object.entries(env)) {
+        // fd 3 is NUL-separated: a NUL in a name or value would add bwrap options of its own (fail closed, as spawn did)
+        if (k.includes('\0') || k.includes('=') || v.includes('\0')) {
+          forwards?.close();
+          throw new Error(
+            `the environment variable ${JSON.stringify(k.replace(/\0/g, ''))} has a name or value that cannot be passed to the sandbox (NUL byte or "=" in the name)`,
+          );
+        }
+        fdArgs.push('--setenv', k, v);
+      }
+      return {
+        cmd,
+        args: ['--args', '3', ...args],
+        // an allow-list, never a copy of the runner's or the job's environment
+        env: {
+          PATH: this.baseEnv(true).PATH ?? '',
+          HOME: this.deps.realHome ?? homedir(),
+          LANG: 'C.UTF-8',
+          LC_ALL: 'C.UTF-8',
+          TMPDIR: tmp,
+        },
+        fdArgs,
+        sandbox: 'sandboxed',
+        tmp,
+        network,
+        ...(forwards ? { forwards } : {}),
+      };
+    }
     return {
       cmd,
       args,
