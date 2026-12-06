@@ -37,6 +37,7 @@ import {
 import { graphScopeFor } from '../commands/graph.ts';
 import { intakeContext } from '../commands/intake.ts';
 import { grantedMcpServers, orgGrantedMcpServers } from '../commands/mcp-servers.ts';
+import { boardPriorityScale } from '../commands/priority-scale.ts';
 import { vaultForConversation } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
 import { budgetPausedSql } from '../costs/index.ts';
@@ -374,6 +375,10 @@ export class ChatRelay {
       ...(vault ? { vault } : {}),
       ...(graph ? { graph } : {}),
       ...(intake ? { intake } : {}),
+      // The BA drafts cards here: it names priorities by the board's own labels, never by guessed numbers.
+      ...(row.role_key === BA_ROLE_KEY
+        ? { priorityScale: await boardPriorityScale(ctx.pool, row.thread_project_id) }
+        : {}),
     };
     const baseSpec = await agentSpecFor(ctx, row);
     // Read-only is enforced in what is sent, not only in the prompt: the tools, writable paths, commits, browser and

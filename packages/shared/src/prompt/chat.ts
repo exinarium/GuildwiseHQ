@@ -1,4 +1,5 @@
 import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
+import { describePriorityScale, type PriorityScale } from '../cards/priority.ts';
 import { JIRA_SKILL_MD } from '../external/index.ts';
 import type { AgentRuntimeSpec, ChatContext } from '../protocol/runner.ts';
 import { BOARD_REPORT_RULE } from './board-report.ts';
@@ -102,8 +103,21 @@ export function renderChatInstructions(
   if (agent.roleKey === 'ceo' && ctx.ceo) out.push(renderCeoChatSection(ctx.ceo.brief));
   if (agent.roleKey === 'ba' && !intakeChat) out.push(renderDesignSection());
   if (agent.roleKey === 'ba' && !intakeChat) out.push(renderChatCardsSection(ctx));
-  if (ctx.intake && intakeChat) out.push(renderIntakeSection(ctx.intake, opts.jiraSkill));
+  if (ctx.intake && intakeChat) out.push(renderIntakeSection(ctx.intake, opts.jiraSkill, ctx.priorityScale));
   return `${out.join('\n\n')}\n`;
+}
+
+/**
+ * How a drafted card gets its priority and Docs needed: by a label of the board's scale, only when the request says so.
+ * Empty when the server sent no scale (an older server).
+ */
+export function renderDraftPriorityRule(scale: PriorityScale | undefined): string {
+  if (!scale) return '';
+  return [
+    `Priority: use the board's scale, by label: ${describePriorityScale(scale)}.`,
+    '- Set `"priority": "<label>"` only when the request names a priority (for example "Priority: Medium"). If it names none, leave priority out: the card gets the board\'s default.',
+    '- Set `"docsNeeded": true` or `false` when the request says whether docs are needed (for example "Docs needed: yes"); otherwise leave it out. Never guess either.',
+  ].join('\n');
 }
 
 /**
@@ -137,6 +151,8 @@ function renderChatCardsSection(ctx: ChatContext): string {
       'You may write drafts and notes in your scratch directory with the file tools, but you do not need a file to create a card: pass the JSON inline.',
     ].join('\n'),
   );
+  const rule = renderDraftPriorityRule(ctx.priorityScale);
+  if (rule) out.push(rule);
   return out.join('\n\n');
 }
 
@@ -162,7 +178,11 @@ export function renderDesignSection(): string {
 }
 
 /** The BA's intake chat (M7): the ticket, the projects it may map to, the cards created so far and the verbs to use. */
-function renderIntakeSection(intake: NonNullable<ChatContext['intake']>, jiraSkill?: string): string {
+function renderIntakeSection(
+  intake: NonNullable<ChatContext['intake']>,
+  jiraSkill?: string,
+  priorityScale?: PriorityScale,
+): string {
   const out: string[] = ['# Intake'];
   out.push(
     [
@@ -215,6 +235,8 @@ function renderIntakeSection(intake: NonNullable<ChatContext['intake']>, jiraSki
       'Intake is read-only towards external systems: never post, comment on or transition a ticket.',
     ].join('\n'),
   );
+  const rule = renderDraftPriorityRule(priorityScale);
+  if (rule) out.push(`## Priority and Docs needed\n${rule}`);
   out.push('## Jira skill');
   out.push((jiraSkill?.trim() || JIRA_SKILL_MD).trim());
   return out.join('\n\n');

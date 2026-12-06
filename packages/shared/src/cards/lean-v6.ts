@@ -113,6 +113,11 @@ export const CheckEvidenceSchema = z.object({
    */
   environment: z.string().max(200).optional(),
   /**
+   * A unit run that ran out of time with no failing test in its output (`timed_out`), or one the handoff deadline never
+   * reached (`not_run`). Only with `status: 'timeout'` and `kind: 'unit'`. Absent: older runners, or any other result.
+   */
+  unfinished: z.enum(['timed_out', 'not_run']).optional(),
+  /**
    * A unit run whose related selection was too wide: the related run would have selected `wouldSelect` of the suite's
    * `suiteFiles` test files, so only the `ran` directly covering test files ran. Absent: the related run ran as is.
    */
@@ -127,16 +132,71 @@ export const CheckEvidenceSchema = z.object({
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
 
 /**
+ * The blocking results when every one of them is a unit run that did not finish with no failures (it ran out of time with
+ * no failing test, or the deadline never reached it); else null. Only for policy 2 results.
+ */
+export function unfinishedOnly(
+  c: readonly CheckEvidence[] | undefined | null,
+  policy?: number,
+): CheckEvidence[] | null {
+  if (policy === undefined || policy < CHECKS_POLICY) return null;
+  const blocking = (c ?? []).filter((x) => !checkStatusPasses(x.status));
+  if (blocking.length === 0) return null;
+  return blocking.every((x) => x.kind === 'unit' && x.status === 'timeout' && x.unfinished) ? blocking : null;
+}
+
+const quoted = (names: string[]): string =>
+  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/** 'unit apps/server timed out, apps/web and packages/shared not run' */
+export function unfinishedList(c: readonly CheckEvidence[]): string {
+  const bare = (x: CheckEvidence) => x.name.replace(/^unit\s+/i, '');
+  const timed = c.filter((x) => x.unfinished === 'timed_out').map(bare);
+  const notRun = c.filter((x) => x.unfinished === 'not_run').map(bare);
+  const parts: string[] = [];
+  if (timed.length) parts.push(`unit ${quoted(timed)} timed out`);
+  if (notRun.length) parts.push(`${quoted(notRun)} not run`);
+  return parts.join(', ');
+}
+
+/** The names of the unit suites of unfinished results. */
+export const unfinishedSuites = (c: readonly CheckEvidence[] | undefined | null): string[] =>
+  (c ?? []).filter((x) => x.kind === 'unit' && x.status === 'timeout' && x.unfinished).map((x) => x.name);
+
+/** The first refusal of a card's handoff whose checks did not finish and show no failure. */
+export function unfinishedRefusalText(c: readonly CheckEvidence[]): string {
+  return [
+    `Handoff checks not finished (no failures): ${unfinishedList(c)}. No test failed, so this is not a failure in your code.`,
+    'This first time the handoff is refused so the checks can try again: run `aom handoff` again (the checks that passed at this commit are not run again in this shift, so the unfinished ones get the time).',
+    'If they again end with no failures, the handoff is accepted and these suites run in full in Test. A failing test always refuses.',
+    'Nothing was handed on.',
+  ].join('\n');
+}
+
+/** The note on the card when the handoff is accepted with unfinished checks. */
+export function unfinishedAcceptedNote(c: readonly CheckEvidence[]): string {
+  return `Handoff checks not finished (no failures): ${unfinishedList(c)}; the full suites run in Test.`;
+}
+
+/**
  * Why these check results cannot back a handoff (the first refusing check), or null. Policy 2 (this release's runners):
  * everything except `passed`, `deferred` and `regression_only` refuses. Absent policy (older runners): only `failed`.
+ * `allowUnfinished`: results that only did not finish with no failures (`unfinishedOnly`) do not refuse.
  */
 export function checkEvidenceProblem(
   c: readonly CheckEvidence[] | undefined | null,
   policy?: number,
+  opts?: { allowUnfinished?: boolean },
 ): string | null {
   if (policy !== undefined && policy >= CHECKS_POLICY) {
-    const f = c?.find((x) => !checkStatusPasses(x.status));
+    if (opts?.allowUnfinished && unfinishedOnly(c, policy)) return null;
+    // a real problem is named before an unfinished run
+    const f =
+      c?.find((x) => !checkStatusPasses(x.status) && !x.unfinished) ??
+      c?.find((x) => !checkStatusPasses(x.status));
     if (!f) return null;
+    if (f.unfinished)
+      return `the unit tests "${f.name}" (\`${f.command}\`) did not finish (no failures)${f.summary ? `: ${f.summary}` : ''}. Hand off again.`;
     if (f.status === 'error' || f.status === 'timeout')
       return `the check "${f.name}" (\`${f.command}\`) did not produce a verdict (${f.status === 'timeout' ? 'timed out' : 'could not run'}${f.summary ? `: ${f.summary}` : ''}). Fix the cause and hand off again, or ask with \`aom question --topic environment\` when the environment is broken.`;
     const fix = f.fix ? ` Fix: \`${f.fix}\`, commit, then hand off again.` : '';
@@ -149,7 +209,12 @@ export function checkEvidenceProblem(
 }
 
 /** How one check reads to a person. */
-export function checkStatusLabel(status: CheckEvidence['status']): string {
+export function checkStatusLabel(
+  status: CheckEvidence['status'],
+  unfinished?: CheckEvidence['unfinished'],
+): string {
+  if (status === 'timeout' && unfinished)
+    return unfinished === 'not_run' ? 'not run: deadline reached' : 'not finished, no failures';
   switch (status) {
     case 'passed':
       return 'passed';
@@ -187,7 +252,7 @@ export function checkEvidenceRows(
   return (c ?? []).map((x) => ({
     kind: 'check' as const,
     command: x.kind === 'unit' ? `unit tests: ${x.command}` : x.command,
-    status: checkStatusLabel(x.status),
+    status: checkStatusLabel(x.status, x.unfinished),
     result: x.summary,
   }));
 }

@@ -36,6 +36,8 @@ import {
   type ShiftBrief,
   scrubRemoteUrl,
   streamId,
+  unfinishedAcceptedNote,
+  unfinishedSuites,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
   type WorktreeSpec,
@@ -487,7 +489,7 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
 export function checksBrief(
   card: Row,
   project: Row,
-  stage: { worktree?: string; requireBuildEvidence?: boolean },
+  stage: { id?: string; worktree?: string; requireBuildEvidence?: boolean },
   agent: Row,
   policy2: boolean,
 ): Partial<ShiftBrief> {
@@ -507,7 +509,26 @@ export function checksBrief(
     !s.suites.some((x) => x.kind === 'unit' && x.repoId === repo);
   // An older runner (no `checks:2`) cannot run the unit suites of a suite card: it keeps today's behaviour for one release.
   const suiteCard = policy2 && agent.role_key === 'tester' && isSuiteCard(card.card_type, card.origin);
-  const regression = suiteCard ? unitSuites(s, repo) : [];
+  let regression = suiteCard ? unitSuites(s, repo) : [];
+  // GWP-118: the unit suites the builder's handoff did not finish (no failures) run in full in the Test stage, each with
+  // its own timeout. The latest build evidence decides: a later round that finished its checks clears it.
+  let handoffUnfinished: ShiftBrief['handoffUnfinished'];
+  if (policy2 && agent.role_key === 'tester' && stage.id === 'test') {
+    const left = unfinishedSuites(
+      (card.build_evidence as { checks?: CheckEvidence[] } | null | undefined)?.checks,
+    ).map((n) => n.toLowerCase());
+    const mine = unitSuites(s, repo).filter((u) => left.includes(u.name.toLowerCase()));
+    if (mine.length) {
+      regression = [...regression, ...mine.filter((u) => !regression.some((r) => r.name === u.name))];
+      const checks = ((card.build_evidence as { checks?: CheckEvidence[] }).checks ?? []).filter((c) =>
+        mine.some((u) => u.name.toLowerCase() === c.name.toLowerCase()),
+      );
+      handoffUnfinished = {
+        note: unfinishedAcceptedNote(checks).slice(0, 1000),
+        suites: mine.map((u) => u.name.slice(0, 60)),
+      };
+    }
+  }
   return {
     checks: {
       suites: checkSuites(s, repo),
@@ -516,6 +537,7 @@ export function checksBrief(
       ...(detectUnits ? { detectUnits } : {}),
     },
     ...(regression.length ? { regressionUnits: regression } : {}),
+    ...(handoffUnfinished ? { handoffUnfinished } : {}),
   };
 }
 

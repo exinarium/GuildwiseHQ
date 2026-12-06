@@ -1,10 +1,7 @@
-/** Card priority as the manager sees it. The API stays numeric (1 = most urgent … 9); these four levels map to it. */
-export const PRIORITY_LEVELS = [
-  { key: 'urgent', label: 'Urgent', value: 1 },
-  { key: 'high', label: 'High', value: 3 },
-  { key: 'normal', label: 'Normal', value: 5 },
-  { key: 'low', label: 'Low', value: 8 },
-] as const;
+import { CARD_PRIORITY_LEVELS } from '@aom/shared';
+
+/** Card priority as the manager sees it. The API stays numeric (1 = most urgent … 9); the board's levels map to it. */
+export const PRIORITY_LEVELS = CARD_PRIORITY_LEVELS;
 
 export type PriorityKey = (typeof PRIORITY_LEVELS)[number]['key'];
 

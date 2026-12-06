@@ -79,6 +79,7 @@ import {
   type TranscriptRef,
   takesShiftSlot,
   UNLIMITED_SHIFTS,
+  unfinishedOnly,
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
@@ -4944,7 +4945,9 @@ export class ShiftSupervisor {
     }
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
-    if (r.blocking.length) {
+    // Unit runs that only ran out of time with no failing test: the server decides (first time on the card it refuses
+    // and records it, later it accepts with a note), so the runner neither refuses nor keeps a count.
+    if (r.blocking.length && !unfinishedOnly(r.evidence, CHECKS_POLICY)) {
       this.postRefusal(s, r.refusal, r.evidence, headSha);
       return { refused: r.refusal };
     }
@@ -5036,11 +5039,15 @@ export class ShiftSupervisor {
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
         if (!runs) throw new Error('this runner cannot run unit suites');
+        // An ordinary card's whole suites (its handoff did not finish them) get their own per-run test database, so two
+        // testers never share `aom_test`; a suite card keeps the shared one.
+        const runId = s.msg.brief.handoffUnfinished ? checkRunId(s.msg.shiftId, s.startSha ?? '') : undefined;
         const l = await runs.checkLaunch({
           key: `${key}-${k}`,
           worktree: wt.path,
           argv,
           network: 'host',
+          ...(runId ? { runId } : {}),
           testRoot: true,
         });
         tmps.push(l.tmp);

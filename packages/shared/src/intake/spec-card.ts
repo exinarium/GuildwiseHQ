@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { handlesNote, type PackAgentBrief, packAgentSection } from '../capabilities/pack-team.ts';
 import { type StoredNeedsSplitProposal, StoredNeedsSplitProposalSchema } from '../cards/needs-split.ts';
+import {
+  describePriorityScale,
+  PriorityInput,
+  PriorityScaleSchema,
+  priorityName,
+} from '../cards/priority.ts';
+import { IntakeTitleSchema } from '../cards/title.ts';
 import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
@@ -63,7 +70,8 @@ const FieldsSchema = z.record(z.string().min(1).max(60), FieldValueSchema);
 
 /** One card of a split: its own repository and the fields that make it specifiable. */
 export const SpecCardSplitChildSchema = z.object({
-  title: z.string().trim().min(1).max(300),
+  /** A leading "TITLE:" is removed; a title that is empty after that is refused. */
+  title: IntakeTitleSchema,
   /** Default: the parent's card type. */
   cardType: z.string().trim().min(1).max(40).optional(),
   /** The repository by name (or id). */
@@ -72,6 +80,10 @@ export const SpecCardSplitChildSchema = z.object({
   fields: FieldsSchema.default({}),
   /** The children (1 = the first) that must land before this one; only earlier ones. */
   dependsOn: z.array(z.number().int().min(1).max(SPEC_CARD_MAX_SPLIT)).max(SPEC_CARD_MAX_SPLIT).optional(),
+  /** Only when this child differs from the parent: absent, it inherits the parent's Docs needed. */
+  docsNeeded: z.boolean().optional(),
+  /** Only when this child differs from the parent: a label of the board's scale or 1-9; absent, the parent's priority. */
+  priority: PriorityInput.optional(),
 });
 export type SpecCardSplitChild = z.infer<typeof SpecCardSplitChildSchema>;
 
@@ -84,6 +96,10 @@ export const SpecCardDataSchema = z
     fields: FieldsSchema.refine((f) => Object.keys(f).length > 0, 'write at least one field').optional(),
     repo: z.string().trim().min(1).max(200).optional(),
     split: z.array(SpecCardSplitChildSchema).min(2).max(SPEC_CARD_MAX_SPLIT).optional(),
+    /** The card says whether docs are needed: set on the card, and inherited by split children. */
+    docsNeeded: z.boolean().optional(),
+    /** The card names a priority: a label of the board's scale (or 1-9), set on the card and inherited by split children. */
+    priority: PriorityInput.optional(),
   })
   .refine((d) => d.fields || d.repo || d.split, 'write at least one field, or name the repository, or split')
   .refine((d) => !(d.repo && d.split), 'name one repository or split the card, not both');
@@ -110,6 +126,11 @@ export const SpecCardTaskSchema = z.object({
     .array(z.object({ repoId: z.uuid(), name: z.string(), graphKey: z.string(), indexed: z.boolean() }))
     .optional(),
   chooseRepo: z.boolean().optional(),
+  /** The board's priority scale (absent from an older server: the prompt then says nothing about priority). */
+  priorityScale: PriorityScaleSchema.optional(),
+  /** The card's priority and Docs needed now. */
+  priority: z.number().int().optional(),
+  docsNeeded: z.boolean().optional(),
   /** Who does the task: the BA (graph only) or, as the fallback, an architect (reads the repositories). */
   by: z.enum(['ba', 'architect']).optional(),
   /** Needs split: the card is over its size budget and was returned to be split along the architect's seams. */
@@ -178,6 +199,8 @@ export function renderSpecCardInstructions<O extends { id: string; label: string
         '- If the card is too vague to specify, do not guess: report that it cannot be specified, with the one thing the manager must tell you.',
       ].join('\n'),
     );
+  const rule = renderSpecCardPriorityRule(task);
+  if (rule) out.push(rule);
   out.push('# How to report');
   out.push(
     [
@@ -186,6 +209,27 @@ export function renderSpecCardInstructions<O extends { id: string; label: string
     ].join('\n'),
   );
   return `${out.join('\n\n')}\n`;
+}
+
+/**
+ * Docs needed and priority (only when the server sent the board's scale): the card's current values, the scale and when
+ * to report them. Empty for an older server.
+ */
+export function renderSpecCardPriorityRule(task: SpecCardTask): string {
+  if (!task.priorityScale) return '';
+  const now: string[] = [];
+  if (task.priority !== undefined) now.push(`priority ${priorityName(task.priorityScale, task.priority)}`);
+  if (task.docsNeeded !== undefined) now.push(`Docs needed ${task.docsNeeded ? 'yes' : 'no'}`);
+  return [
+    '## Docs needed and priority',
+    now.length ? `The card has ${now.join(' and ')} now.` : '',
+    `The board's priority scale: ${describePriorityScale(task.priorityScale)}.`,
+    '- If the card text says whether docs are needed or names a priority (for example "Docs needed: yes", "Priority: Medium"), report `"docsNeeded": true/false` and `"priority": "<label>"` (a label of the scale) at the top level of the JSON. Split children inherit them.',
+    '- Set `docsNeeded` or `priority` on a split child only when that child really differs from the card.',
+    '- If the card names neither, leave them out: the card keeps what it has. Never guess.',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** The job of a needs-split shift: split an over-budget card along the architect's seams into 2 to 8 cards. */
