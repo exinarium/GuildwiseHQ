@@ -298,7 +298,9 @@ exit 0
       // an earlier version's shared files: removed at the start, never read again
       writeFileSync(join(s.sandbox.configDir, 'CLAUDE.md'), 'stale shared instructions');
       writeFileSync(join(s.sandbox.configDir, 'mcp.json'), '{"mcpServers":{"stale":{}}}');
-      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), { instructionsMarkdown: '# Shift A\n' });
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), {
+        instructionsMarkdown: '# Shift A\n',
+      });
       await s.started('shift-a');
       const aOwn = dirname(s.ownPath('shift-a'));
       const aInstr = join(aOwn, 'instructions.md');

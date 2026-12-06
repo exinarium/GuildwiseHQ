@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type AgentPermissions, OPENCODE_RUNTIME, type ReportedModel, runtimeRoleProblem } from '@aom/shared';
@@ -453,7 +452,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
     for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
       mkdirSync(d, { recursive: true, mode: 0o700 });
     mkdirSync(confDir, { recursive: true, mode: 0o700 });
-    const own = openSessionDir(join(ohome, AOM_SESSIONS_DIR), 'shiftId' in input ? input.shiftId : input.chatId);
+    const own = openSessionDir(
+      join(ohome, AOM_SESSIONS_DIR),
+      'shiftId' in input ? input.shiftId : input.chatId,
+    );
     try {
       return await this.runIn(input, opts, used, all, ohome, confDir, own);
     } catch (err) {

@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { CARD_ATTACHMENTS_DIR, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
@@ -107,7 +107,6 @@ import { detectionRoots } from '../toolchain/registry.ts';
 import { type AccountCredential, type ClaudeAccount, ClaudeAccountRegistry } from './claude-accounts.ts';
 import {
   type ClaudeAuthMonitor,
-  type CredentialPaths,
   harvestAgentCredentials,
   isAuthFailureText,
   loginExpiresAt,
@@ -1582,7 +1581,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * Writes the session's own instructions (0600) and removes the shared `CLAUDE.md` an earlier version left: Claude Code would
    * load it as well (and re-read it after compaction). Returns the file, or undefined when the start carried none.
    */
-  private writeSessionInstructions(dir: string, ownDir: string, markdown: string | undefined): string | undefined {
+  private writeSessionInstructions(
+    dir: string,
+    ownDir: string,
+    markdown: string | undefined,
+  ): string | undefined {
     rmSync(join(dir, 'CLAUDE.md'), { force: true });
     if (markdown === undefined) return undefined;
     const file = join(ownDir, INSTRUCTIONS_FILE);

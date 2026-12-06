@@ -1399,22 +1399,22 @@ export class ChatManager {
         { packScriptsGated: msg.agent.packScriptsGated === true },
       ) ?? [];
     const instructionsMarkdown = `${signIn ? `${signIn}\n` : ''}${graphNote}${capIndex ? `${capIndex}\n\n` : ''}${note ? `${note}\n\n` : ''}${playbookNote(msg.playbookGrants) ? `${playbookNote(msg.playbookGrants)}\n\n` : ''}${renderChatInstructions(
-        msg.agent,
-        msg.context,
-        {
-          jiraSkill: await this.jiraSkill(msg),
-          readFolders: folders,
-          // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
-          ...(work && wt ? { work: { folder: wt } } : {}),
-          ...(!devops && msg.context.vault
-            ? {
-                vault: vaultCtx
-                  ? { projectDoc: vaultCtx.projectDoc, standingOrders: vaultCtx.standingOrders }
-                  : { missing: true },
-              }
-            : {}),
-        },
-      )}`;
+      msg.agent,
+      msg.context,
+      {
+        jiraSkill: await this.jiraSkill(msg),
+        readFolders: folders,
+        // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
+        ...(work && wt ? { work: { folder: wt } } : {}),
+        ...(!devops && msg.context.vault
+          ? {
+              vault: vaultCtx
+                ? { projectDoc: vaultCtx.projectDoc, standingOrders: vaultCtx.standingOrders }
+                : { missing: true },
+            }
+          : {}),
+      },
+    )}`;
     await adapter.writeInstructions(sandbox, instructionsMarkdown);
     const baseEnv = {
       ...sandboxEnv(sandbox, undefined, tc?.env),

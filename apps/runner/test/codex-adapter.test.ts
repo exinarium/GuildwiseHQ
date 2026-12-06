@@ -1430,9 +1430,13 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
       // login and rollouts are links into the shared home, never copies
       expect(lstatSync(join(aHome, 'auth.json')).isSymbolicLink()).toBe(true);
       expect(lstatSync(join(aHome, 'sessions')).isSymbolicLink()).toBe(true);
-      expect(realpathSync(join(aHome, 'sessions'))).toBe(realpathSync(join(codexHomeOf(r.sandbox), 'sessions')));
+      expect(realpathSync(join(aHome, 'sessions'))).toBe(
+        realpathSync(join(codexHomeOf(r.sandbox), 'sessions')),
+      );
       await drain(
-        await r.adapter.startChat(chatInput(r, { instructionsMarkdown: '# Chat B\n' } as Partial<ChatStartInput>)),
+        await r.adapter.startChat(
+          chatInput(r, { instructionsMarkdown: '# Chat B\n' } as Partial<ChatStartInput>),
+        ),
       );
       const bStart = r.fake.calls()[1] as Recorded;
       expect(bStart.env.CODEX_HOME).not.toBe(aHome);
@@ -1491,9 +1495,9 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
     const fresh = j({ tokens: { access_token: 'user-token-2' }, last_refresh: '2026-06-01T00:00:00Z' });
     const r = rig({ mode: { lines: OK_LINES, authTo: fresh, authByRename: true } });
     await drain(await r.adapter.start(shiftInput(r)));
-    expect(JSON.parse(readFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), 'utf8')).tokens.access_token).toBe(
-      'user-token-2',
-    );
+    expect(
+      JSON.parse(readFileSync(join(codexHomeOf(r.sandbox), 'auth.json'), 'utf8')).tokens.access_token,
+    ).toBe('user-token-2');
     expect(JSON.parse(readFileSync(r.login, 'utf8')).tokens.access_token).toBe('user-token-2');
     expect(own(r)).toEqual([]);
   });

@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem } from '@aom/shared';
@@ -27,12 +27,6 @@ import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
-  AOM_SESSIONS_DIR,
-  type OwnSessionDir,
-  openSessionDir,
-  writeFileAtomic,
-} from './claude-session-settings.ts';
-import {
   agentEnv,
   BRANCH_MOVING_DENIED,
   GIT_PUSH_DENIED,
@@ -41,6 +35,12 @@ import {
   shellDeny,
   toolchainReadPaths,
 } from './claude-policy.ts';
+import {
+  AOM_SESSIONS_DIR,
+  type OwnSessionDir,
+  openSessionDir,
+  writeFileAtomic,
+} from './claude-session-settings.ts';
 import { CodexStreamParser, codexUsageLimit, isCodexAuthFailureText } from './codex-stream-parser.ts';
 import {
   BRIDGE_PORT,
@@ -1106,7 +1106,8 @@ export class CodexAdapter implements RuntimeAdapter {
       mkdirSync(join(codexHome, d), { recursive: true, mode: 0o700 });
       symlinkSync(join('..', '..', d), join(own.dir, d));
     }
-    if (this.cfg.authMode !== 'api_key') symlinkSync(join('..', '..', 'auth.json'), join(own.dir, 'auth.json'));
+    if (this.cfg.authMode !== 'api_key')
+      symlinkSync(join('..', '..', 'auth.json'), join(own.dir, 'auth.json'));
     // an earlier version's shared instructions and rules are not read any more (CODEX_HOME is the session's own)
     for (const f of ['AGENTS.md', 'AGENTS.override.md', join('rules', 'aom.rules')])
       rmSync(join(codexHome, f), { force: true });
@@ -1129,7 +1130,10 @@ export class CodexAdapter implements RuntimeAdapter {
     harness: boolean,
   ): { codexHome: string; own: OwnSessionDir; files: ReturnType<CodexAdapter['prepareSessionHome']> } {
     const codexHome = this.prepareHome(input.sandbox, input.grantedSkills);
-    const own = openSessionDir(join(codexHome, AOM_SESSIONS_DIR), 'shiftId' in input ? input.shiftId : input.chatId);
+    const own = openSessionDir(
+      join(codexHome, AOM_SESSIONS_DIR),
+      'shiftId' in input ? input.shiftId : input.chatId,
+    );
     try {
       return {
         codexHome,

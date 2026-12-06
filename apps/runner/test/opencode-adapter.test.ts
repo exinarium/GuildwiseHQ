@@ -287,9 +287,7 @@ describe('the opencode command and configuration', () => {
 
 // ------------------------------------------------------------------------------------------------- the adapter with a fake opencode
 
-function fakeOpencode(
-  mode: { lines?: string[]; exit?: number; stderr?: string; waitFile?: string } = {},
-) {
+function fakeOpencode(mode: { lines?: string[]; exit?: number; stderr?: string; waitFile?: string } = {}) {
   // runner-bare-bin (R3): a fake binary outside the world-writable /tmp
   const dir = binHome();
   const bin = join(dir, 'opencode');
