@@ -157,7 +157,7 @@ describe('the Releases badge in the sidebar', () => {
     expect(badge).toHaveClass('rounded-full', 'bg-accent', 'text-accent-fg', 'tnum');
     const desk = await screen.findByTestId('desk-badge');
     expect(desk).toHaveTextContent(/^2$/);
-    expect(desk).toHaveAttribute('title', '0 blocking, 2 open');
+    expect(desk).toHaveAttribute('title', '2 waiting on you');
     expect(desk).not.toHaveAttribute('aria-label');
     expect(desk.closest('a')).not.toHaveAttribute('aria-label');
   });

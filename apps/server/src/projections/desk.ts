@@ -271,7 +271,8 @@ export const deskProjectors: Record<string, Projector> = {
       `UPDATE desk_items SET status=$2, answer=$3, answer_option=$4, answered_by=$5, answered_at=$6, updated_at=$6,
               body = COALESCE($7, body),
               data = CASE WHEN $8::text IS NULL THEN data
-                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END
+                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END,
+              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -282,9 +283,23 @@ export const deskProjectors: Record<string, Projector> = {
         e.createdAt,
         p.editedBody ?? null,
         p.scope ?? null,
+        p.read === true,
       ],
     );
     await unblock(tx, e, p.deskItemId);
+  },
+
+  // Restore of a dismissed-as-read item: open again, nothing else. The release record stays (a released item comes back
+  // For your information with its note) and no card is blocked again.
+  DeskItemRestored: async (tx, e) => {
+    const p = ev<'DeskItemRestored'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
+              read_dismissed_at=NULL, updated_at=$2
+        WHERE id=$1 AND status='dismissed' AND read_dismissed_at IS NOT NULL`,
+      [p.deskItemId, e.createdAt],
+    );
   },
 
   // M7: a duplicate question is attached to the open one it matches. The cards it blocks wait on the survivor, so

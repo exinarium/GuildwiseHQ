@@ -10,9 +10,11 @@ import {
   HR_DESK_SUBKIND,
   isOrgManager,
   isPhaseDeskSubkind,
+  type MarkDeskItemsReadResponse,
   PLATFORM_APPROVAL_SUBKINDS,
   PR_TIMED_OUT_TWICE_SUBKIND,
   type ResolveDeskItemRequest,
+  type RestoreDeskItemsResponse,
   type ShipReleaseApproval,
   SIZE_EXCEPTION_SUBKIND,
   streamId,
@@ -35,7 +37,8 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
-import { canAnswerItem, DESK_VISIBLE } from '../queries/desk.ts';
+import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '../queries/desk.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
 import { dismissReleaseShipIn, retryReleaseShipIn, startReleaseShipIn } from '../release/ship.ts';
 import {
@@ -318,18 +321,14 @@ export async function resolveDeskItem(
   id: string,
   req: ResolveDeskItemRequest,
 ): Promise<void> {
-  await closeItem(
-    ctx,
-    user,
-    id,
-    req.resolution,
-    req.note,
-    req.editedBody,
-    req.onDuplicate,
-    req.workstationId,
-    req.release,
-    req.scope,
-  );
+  await closeItem(ctx, user, id, req.resolution, {
+    note: req.note,
+    editedBody: req.editedBody,
+    onDuplicate: req.onDuplicate,
+    workstationId: req.workstationId,
+    release: req.release,
+    scope: req.scope,
+  });
 }
 
 export async function dismissDeskItem(
@@ -338,7 +337,36 @@ export async function dismissDeskItem(
   id: string,
   note?: string,
 ): Promise<void> {
-  await closeItem(ctx, user, id, 'dismissed', note);
+  await closeItem(ctx, user, id, 'dismissed', { note });
+}
+
+/** What a close leaves to do after its transaction commits. */
+interface CloseAfter {
+  mergeInto?: { id: string; body: string };
+  workstationToDeliver?: string | undefined;
+  cleanupWorkstations: string[];
+  devops: boolean;
+  devopsAlways: boolean;
+  partial: boolean;
+  phases: boolean;
+  ceoItem?: Row;
+  topicsItem?: Row;
+  packWorkstation?: string | undefined;
+  packAccepted: boolean;
+  packId?: string | undefined;
+  playbookRun?: { requestId: string; accepted: boolean } | undefined;
+}
+
+interface CloseOptions {
+  note?: string | undefined;
+  editedBody?: string | undefined;
+  onDuplicate?: 'merge' | undefined;
+  workstationId?: string | undefined;
+  release?: ShipReleaseApproval | undefined;
+  /** A DevOps switch item: `always` also turns the switch on; other kinds ignore it. */
+  scope?: 'once' | 'always' | undefined;
+  /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
+  read?: boolean | undefined;
 }
 
 async function closeItem(
@@ -346,255 +374,275 @@ async function closeItem(
   user: AuthSession['user'],
   id: string,
   resolution: DeskResolution,
-  note?: string,
-  editedBody?: string,
-  onDuplicate?: 'merge',
-  workstationId?: string,
-  release?: ShipReleaseApproval,
-  /** A DevOps switch item: `always` also turns the switch on; other kinds ignore it. */
-  scope?: 'once' | 'always',
+  opts: CloseOptions = {},
 ) {
-  let mergeInto: { id: string; body: string } | undefined;
-  let workstationToDeliver: string | undefined;
-  let cleanupWorkstations: string[] = [];
-  let devops = false;
-  let devopsAlways = false;
-  let partial = false;
-  let phases = false;
-  let ceoItem: Row | undefined;
-  let topicsItem: Row | undefined;
-  let packWorkstation: string | undefined;
-  let packAccepted = false;
-  let packId: string | undefined;
-  let playbookRun: { requestId: string; accepted: boolean } | undefined;
-  await withAppendTx(ctx.pool, async (tx) => {
+  const after = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
-    // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
-    if (item.subkind === DESK_SUBKIND.workstationHold)
+    return closeLockedItemIn(ctx, tx, user, item, mayAct, resolution, opts);
+  });
+  await afterClose(ctx, user, resolution, opts, after);
+}
+
+/**
+ * Closes a locked item inside the caller's transaction: the per-kind effect of the resolution and one `DeskItemResolved`.
+ * Returns the work to run after the commit (afterClose). A new branch here that gives `dismissed` an effect must be added
+ * to dismissOnlyCloses (queries/desk.ts), or Mark all as read would run it.
+ */
+async function closeLockedItemIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  item: Row,
+  mayAct: boolean,
+  resolution: DeskResolution,
+  opts: CloseOptions,
+): Promise<CloseAfter> {
+  const { note, editedBody, onDuplicate, workstationId, release, scope } = opts;
+  const after: CloseAfter = {
+    cleanupWorkstations: [],
+    devops: false,
+    devopsAlways: false,
+    partial: false,
+    phases: false,
+    packAccepted: false,
+  };
+  // A24: a hold is decided on the workstation (or with a passkey) and closes when the runner stops reporting it.
+  if (item.subkind === DESK_SUBKIND.workstationHold)
+    throw conflict(
+      'decided_on_workstation',
+      'This request is decided on the workstation: refuse it here, approve it with a passkey, or open the approvals page.',
+    );
+  // Acknowledging a "repository not created" alert is not giving up on the request: Retry still works on it while
+  // the request is failed (retryRepoCreateIn enforces that), and the alert is not resolved a second time.
+  const retryClosedAlert =
+    item.status !== 'open' &&
+    item.kind === 'alert' &&
+    (item.subkind === 'repo_create_failed' || item.subkind === 'release_failed') &&
+    resolution === 'approved';
+  if (item.status !== 'open' && !retryClosedAlert)
+    throw conflict('already_resolved', `this item is already ${item.status}`);
+  if (item.kind === 'question' && resolution !== 'dismissed')
+    throw badRequest('wrong_kind', 'questions are answered (POST /api/desk/:id/answer) or dismissed');
+  if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can do this');
+  // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
+  if (item.subkind === 'ceo_recommendation') {
+    if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
+      throw forbidden('only the organization Owner can accept or decline the CEO recommendations');
+    after.ceoItem = item;
+  }
+  // The batch of research topics: only who may review them answers (in a customer organization, the Owner alone).
+  if (item.subkind === TOPICS_DESK_SUBKIND) {
+    if (!(await mayReviewTopics(tx, user.id, item.org_id)))
+      throw forbidden('only the organization Owner can decide what is sent to Guildwise');
+    after.topicsItem = item;
+  }
+  // p3 card 11: a step waiting on a workstation is a notice. Closing it (Dismiss or any other resolution) only resolves the
+  // item: no runner command, no DevOps resolve, so the local hold keeps its state and only the local CLI decides it ("the
+  // server can ask, never choose").
+  if (item.subkind === DESK_SUBKIND.workstationLocalStep) {
+    // notice-only: nothing else happens in this transaction
+  } else if (item.kind === 'approval' && item.subkind === 'devops') {
+    // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
+    if (resolution === 'acknowledged')
+      throw badRequest('wrong_resolution', 'a DevOps approval is approved or rejected');
+    // a shared switch item answers its primary request (data.requestId); others wait on it
+    const req = await one(
+      tx,
+      `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1
+        ORDER BY (id::text = $2) DESC, created_at LIMIT 1`,
+      [item.id, String((item.data as { requestId?: string } | null)?.requestId ?? '')],
+    );
+    if (!req) throw notFound('devops request not found');
+    const r = await resolveDevOpsApprovalIn(
+      ctx,
+      tx,
+      user,
+      req.id,
+      resolution === 'approved' ? 'approved' : 'rejected',
+      note,
+      scope,
+    );
+    after.devops = true;
+    after.devopsAlways = r.always;
+    // G-Q8: one of the two parties said yes; the item stays open for the other.
+    after.partial = !r.final;
+  } else if (item.kind === 'approval' && item.subkind === CEO_PERMISSION_SUBKIND) {
+    // "Authorize this execution": approved = once, rejected = deny; the waiting turn reads the answer on its next poll.
+    if (resolution === 'acknowledged')
+      throw badRequest('wrong_resolution', 'an execution is authorized or denied');
+    await resolveCeoPermissionItem(ctx, tx, user, item, resolution);
+  } else if (item.kind === 'approval' && item.subkind === 'large_merge' && resolution !== 'dismissed') {
+    if (resolution === 'acknowledged')
+      throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
+    after.workstationToDeliver =
+      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+  } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
+    // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
+    await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);
+  } else if (item.kind === 'approval' && PLATFORM_APPROVAL_SUBKINDS.has(item.subkind)) {
+    // Platform team (Lean Team v3): deploy and downtime approvals and stop-loss decisions on the platform organisation's
+    // desk, a grant request on the client organisation's desk.
+    await resolvePlatformApprovalIn(ctx, tx, user, item, resolution, note);
+  } else if (isPhaseDeskSubkind(item.subkind)) {
+    // Phases: confirm a BA proposal, approve or reject the follow-ups, acknowledge the results (any member).
+    await resolvePhaseDeskItemIn(ctx, tx, user, item, resolution, note);
+    after.phases = true;
+  } else if (item.kind === 'approval' && item.subkind === GATE_DESK_SUBKIND) {
+    // S-B1: an agent paused on a gated action; approved lets its next attempt go through (once)
+    await resolveGateItemIn(ctx, tx, user, item, resolution);
+  } else if (item.kind === 'approval' && item.subkind === PACK_ASSIGNMENT_SUBKIND) {
+    // R3a: the member decides whether a pack may be placed on their workstation; approved lets the runner clone it.
+    if (resolution === 'acknowledged')
+      throw badRequest('wrong_resolution', 'a pack is allowed on your workstation or declined');
+    after.packWorkstation = await resolvePackAssignmentIn(ctx, tx, user, item, resolution);
+    after.packAccepted = resolution === 'approved';
+    after.packId = (item.data as { packId?: string } | null)?.packId;
+  } else if (item.kind === 'approval' && item.subkind === PLAYBOOK_WORKSTATION_SUBKIND) {
+    // Q69: the chat person picks one of their workstations for an agent-started playbook, or declines
+    after.playbookRun = await resolvePlaybookRunIn(ctx, tx, user, item, resolution as never, workstationId);
+  } else if (item.kind === 'approval' && item.subkind === 'definition') {
+    // M10: approving makes the role or workflow available; only the owner decides.
+    await resolveDefinitionIn(ctx, tx, user, item, resolution, note);
+  } else if (item.kind === 'approval' && item.subkind === 'outbound') {
+    // M8: only the card's owner decides; an approved draft is posted by their own workstation, exactly as approved.
+    after.workstationToDeliver =
+      (await resolveOutboundIn(ctx, tx, user, item, resolution, note, editedBody)) ?? undefined;
+  } else if (item.kind === 'approval' && item.subkind === 'ship_release') {
+    // Ship release: only the project owner decides; approving records the version, components and notes (nothing is pushed).
+    await resolveShipReleaseIn(ctx, tx, user, item, resolution, release);
+    // Approved: the release commit goes to a workstation in the same transaction (none available: the approval rolls back).
+    if (resolution === 'approved') after.workstationToDeliver = await startReleaseShipIn(ctx, tx, user, item);
+  } else if (item.kind === 'approval' && item.subkind === 'repo_create') {
+    // Approved repository setup: only the project owner decides; their own workstation creates it with their gh login.
+    after.workstationToDeliver =
+      (await resolveRepoCreateIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+  } else if (item.kind === 'alert' && item.subkind === 'release_failed') {
+    // A stopped release: Retry sends the stored command again; Dismiss abandons the release.
+    if (resolution === 'approved') after.workstationToDeliver = await retryReleaseShipIn(ctx, tx, user, item);
+    else if (resolution === 'dismissed')
+      after.cleanupWorkstations = await dismissReleaseShipIn(ctx, tx, user, item);
+  } else if (item.kind === 'alert' && item.subkind === 'repo_create_failed' && resolution === 'approved') {
+    // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
+    // request must still be failed; the same request goes to the owner's workstation again.
+    after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
+  } else if (item.kind === 'escalation' && item.subkind === 'vault_conflict' && resolution !== 'dismissed') {
+    if (resolution !== 'acknowledged')
+      throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');
+    const wv = await one(
+      tx,
+      'SELECT workstation_id, vault_id FROM workstation_vaults WHERE desk_item_id = $1',
+      [item.id],
+    );
+    if (!wv) throw notFound('vault conflict not found');
+    await resolveVaultConflictIn(ctx, tx, user, wv.vault_id, wv.workstation_id);
+    after.workstationToDeliver = wv.workstation_id;
+  }
+  // An approved standing-order proposal (HR, the CEO, a card's answer) becomes a ledger entry in the same transaction as
+  // the approval: a near-duplicate of a live order refuses the approval (409, the item stays open) unless the owner asks
+  // to merge it into that order, so "Approved" always means "it is in the ledger".
+  const orderEvents: AppendInput[] = [];
+  if (
+    item.kind === 'approval' &&
+    item.subkind === HR_DESK_SUBKIND.standingOrder &&
+    resolution === 'approved'
+  ) {
+    const body = (editedBody?.trim() || item.body || '').trim();
+    const projectId: string | undefined = item.project_id ?? undefined;
+    const title =
+      String(item.title)
+        .replace(/^Add a standing order: /, '')
+        .slice(0, 120) || 'Standing order';
+    const live = await rows<{ id: string; title: string; body: string }>(
+      tx,
+      `SELECT id, title, body FROM ledger_entries
+        WHERE org_id=$1 AND scope='standing_order' AND superseded_by IS NULL AND retired_at IS NULL
+          AND (project_id IS NULL OR project_id IS NOT DISTINCT FROM $2::uuid)
+        ORDER BY created_at DESC, id`,
+      [item.org_id, projectId ?? null],
+    );
+    const dup = findNearDuplicate({ title, body }, live);
+    if (dup && onDuplicate !== 'merge')
       throw conflict(
-        'decided_on_workstation',
-        'This request is decided on the workstation: refuse it here, approve it with a passkey, or open the approvals page.',
+        'duplicate_order',
+        `a standing order that says the same already exists: "${dup.title}" (${dup.id}); merge this wording into it, or dismiss this proposal`,
+        { existingId: dup.id, existingTitle: dup.title },
       );
-    // Acknowledging a "repository not created" alert is not giving up on the request: Retry still works on it while
-    // the request is failed (retryRepoCreateIn enforces that), and the alert is not resolved a second time.
-    const retryClosedAlert =
-      item.status !== 'open' &&
-      item.kind === 'alert' &&
-      (item.subkind === 'repo_create_failed' || item.subkind === 'release_failed') &&
-      resolution === 'approved';
-    if (item.status !== 'open' && !retryClosedAlert)
-      throw conflict('already_resolved', `this item is already ${item.status}`);
-    if (item.kind === 'question' && resolution !== 'dismissed')
-      throw badRequest('wrong_kind', 'questions are answered (POST /api/desk/:id/answer) or dismissed');
-    if (!mayAct) throw forbidden('only the card owner (or any manager, per the decision policy) can do this');
-    // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
-    if (item.subkind === 'ceo_recommendation') {
-      if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
-        throw forbidden('only the organization Owner can accept or decline the CEO recommendations');
-      ceoItem = item;
+    if (dup) after.mergeInto = { id: dup.id, body };
+    else {
+      const entryId = randomUUID();
+      const vaultPath = await plannedVaultPath(tx, {
+        scope: 'standing_order',
+        orgId: item.org_id,
+        projectId,
+      });
+      orderEvents.push({
+        streamId: streamId.ledger(entryId),
+        event: {
+          type: 'LedgerEntryAdded',
+          payload: {
+            entryId,
+            scope: 'standing_order',
+            ...(projectId ? { projectId } : {}),
+            title,
+            body,
+            tags: ['hr'],
+            sourceDeskItemId: item.id,
+            ...(vaultPath ? { vaultPath } : {}),
+          },
+        },
+        actor: userActor(user.id),
+        scope: itemScope(item),
+      });
     }
-    // The batch of research topics: only who may review them answers (in a customer organization, the Owner alone).
-    if (item.subkind === TOPICS_DESK_SUBKIND) {
-      if (!(await mayReviewTopics(tx, user.id, item.org_id)))
-        throw forbidden('only the organization Owner can decide what is sent to Guildwise');
-      topicsItem = item;
-    }
-    // p3 card 11: a step waiting on a workstation is a notice. Closing it (Dismiss or any other resolution) only resolves the
-    // item: no runner command, no DevOps resolve, so the local hold keeps its state and only the local CLI decides it ("the
-    // server can ask, never choose").
-    if (item.subkind === DESK_SUBKIND.workstationLocalStep) {
-      // notice-only: nothing else happens in this transaction
-    } else if (item.kind === 'approval' && item.subkind === 'devops') {
-      // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
-      if (resolution === 'acknowledged')
-        throw badRequest('wrong_resolution', 'a DevOps approval is approved or rejected');
-      // a shared switch item answers its primary request (data.requestId); others wait on it
-      const req = await one(
-        tx,
-        `SELECT id FROM devops_requests WHERE approval->>'deskItemId' = $1
-          ORDER BY (id::text = $2) DESC, created_at LIMIT 1`,
-        [item.id, String((item.data as { requestId?: string } | null)?.requestId ?? '')],
-      );
-      if (!req) throw notFound('devops request not found');
-      const r = await resolveDevOpsApprovalIn(
-        ctx,
-        tx,
-        user,
-        req.id,
-        resolution === 'approved' ? 'approved' : 'rejected',
-        note,
-        scope,
-      );
-      devops = true;
-      devopsAlways = r.always;
-      // G-Q8: one of the two parties said yes; the item stays open for the other.
-      partial = !r.final;
-    } else if (item.kind === 'approval' && item.subkind === CEO_PERMISSION_SUBKIND) {
-      // "Authorize this execution": approved = once, rejected = deny; the waiting turn reads the answer on its next poll.
-      if (resolution === 'acknowledged')
-        throw badRequest('wrong_resolution', 'an execution is authorized or denied');
-      await resolveCeoPermissionItem(ctx, tx, user, item, resolution);
-    } else if (item.kind === 'approval' && item.subkind === 'large_merge' && resolution !== 'dismissed') {
-      if (resolution === 'acknowledged')
-        throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
-      workstationToDeliver = (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
-    } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
-      // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
-      await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);
-    } else if (item.kind === 'approval' && PLATFORM_APPROVAL_SUBKINDS.has(item.subkind)) {
-      // Platform team (Lean Team v3): deploy and downtime approvals and stop-loss decisions on the platform organisation's
-      // desk, a grant request on the client organisation's desk.
-      await resolvePlatformApprovalIn(ctx, tx, user, item, resolution, note);
-    } else if (isPhaseDeskSubkind(item.subkind)) {
-      // Phases: confirm a BA proposal, approve or reject the follow-ups, acknowledge the results (any member).
-      await resolvePhaseDeskItemIn(ctx, tx, user, item, resolution, note);
-      phases = true;
-    } else if (item.kind === 'approval' && item.subkind === GATE_DESK_SUBKIND) {
-      // S-B1: an agent paused on a gated action; approved lets its next attempt go through (once)
-      await resolveGateItemIn(ctx, tx, user, item, resolution);
-    } else if (item.kind === 'approval' && item.subkind === PACK_ASSIGNMENT_SUBKIND) {
-      // R3a: the member decides whether a pack may be placed on their workstation; approved lets the runner clone it.
-      if (resolution === 'acknowledged')
-        throw badRequest('wrong_resolution', 'a pack is allowed on your workstation or declined');
-      packWorkstation = await resolvePackAssignmentIn(ctx, tx, user, item, resolution);
-      packAccepted = resolution === 'approved';
-      packId = (item.data as { packId?: string } | null)?.packId;
-    } else if (item.kind === 'approval' && item.subkind === PLAYBOOK_WORKSTATION_SUBKIND) {
-      // Q69: the chat person picks one of their workstations for an agent-started playbook, or declines
-      playbookRun = await resolvePlaybookRunIn(ctx, tx, user, item, resolution as never, workstationId);
-    } else if (item.kind === 'approval' && item.subkind === 'definition') {
-      // M10: approving makes the role or workflow available; only the owner decides.
-      await resolveDefinitionIn(ctx, tx, user, item, resolution, note);
-    } else if (item.kind === 'approval' && item.subkind === 'outbound') {
-      // M8: only the card's owner decides; an approved draft is posted by their own workstation, exactly as approved.
-      workstationToDeliver =
-        (await resolveOutboundIn(ctx, tx, user, item, resolution, note, editedBody)) ?? undefined;
-    } else if (item.kind === 'approval' && item.subkind === 'ship_release') {
-      // Ship release: only the project owner decides; approving records the version, components and notes (nothing is pushed).
-      await resolveShipReleaseIn(ctx, tx, user, item, resolution, release);
-      // Approved: the release commit goes to a workstation in the same transaction (none available: the approval rolls back).
-      if (resolution === 'approved') workstationToDeliver = await startReleaseShipIn(ctx, tx, user, item);
-    } else if (item.kind === 'approval' && item.subkind === 'repo_create') {
-      // Approved repository setup: only the project owner decides; their own workstation creates it with their gh login.
-      workstationToDeliver = (await resolveRepoCreateIn(ctx, tx, user, item, resolution, note)) ?? undefined;
-    } else if (item.kind === 'alert' && item.subkind === 'release_failed') {
-      // A stopped release: Retry sends the stored command again; Dismiss abandons the release.
-      if (resolution === 'approved') workstationToDeliver = await retryReleaseShipIn(ctx, tx, user, item);
-      else if (resolution === 'dismissed')
-        cleanupWorkstations = await dismissReleaseShipIn(ctx, tx, user, item);
-    } else if (item.kind === 'alert' && item.subkind === 'repo_create_failed' && resolution === 'approved') {
-      // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
-      // request must still be failed; the same request goes to the owner's workstation again.
-      workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
-    } else if (
-      item.kind === 'escalation' &&
-      item.subkind === 'vault_conflict' &&
-      resolution !== 'dismissed'
-    ) {
-      if (resolution !== 'acknowledged')
-        throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');
-      const wv = await one(
-        tx,
-        'SELECT workstation_id, vault_id FROM workstation_vaults WHERE desk_item_id = $1',
-        [item.id],
-      );
-      if (!wv) throw notFound('vault conflict not found');
-      await resolveVaultConflictIn(ctx, tx, user, wv.vault_id, wv.workstation_id);
-      workstationToDeliver = wv.workstation_id;
-    }
-    // An approved standing-order proposal (HR, the CEO, a card's answer) becomes a ledger entry in the same transaction as
-    // the approval: a near-duplicate of a live order refuses the approval (409, the item stays open) unless the owner asks
-    // to merge it into that order, so "Approved" always means "it is in the ledger".
-    const orderEvents: AppendInput[] = [];
-    if (
-      item.kind === 'approval' &&
-      item.subkind === HR_DESK_SUBKIND.standingOrder &&
-      resolution === 'approved'
-    ) {
-      const body = (editedBody?.trim() || item.body || '').trim();
-      const projectId: string | undefined = item.project_id ?? undefined;
-      const title =
-        String(item.title)
-          .replace(/^Add a standing order: /, '')
-          .slice(0, 120) || 'Standing order';
-      const live = await rows<{ id: string; title: string; body: string }>(
-        tx,
-        `SELECT id, title, body FROM ledger_entries
-          WHERE org_id=$1 AND scope='standing_order' AND superseded_by IS NULL AND retired_at IS NULL
-            AND (project_id IS NULL OR project_id IS NOT DISTINCT FROM $2::uuid)
-          ORDER BY created_at DESC, id`,
-        [item.org_id, projectId ?? null],
-      );
-      const dup = findNearDuplicate({ title, body }, live);
-      if (dup && onDuplicate !== 'merge')
-        throw conflict(
-          'duplicate_order',
-          `a standing order that says the same already exists: "${dup.title}" (${dup.id}); merge this wording into it, or dismiss this proposal`,
-          { existingId: dup.id, existingTitle: dup.title },
-        );
-      if (dup) mergeInto = { id: dup.id, body };
-      else {
-        const entryId = randomUUID();
-        const vaultPath = await plannedVaultPath(tx, {
-          scope: 'standing_order',
-          orgId: item.org_id,
-          projectId,
-        });
-        orderEvents.push({
-          streamId: streamId.ledger(entryId),
+  }
+  const batchEvents =
+    item.subkind === BATCH_QUESTION_SUBKIND && resolution === 'dismissed'
+      ? await batchDismissedEvents(tx, item)
+      : [];
+  // The owner decided about a "timed out twice" pull request (re-run it elsewhere, or leave it): the reminder stops.
+  if (item.subkind === PR_TIMED_OUT_TWICE_SUBKIND && !retryClosedAlert && !after.partial) {
+    const prReviewId = (item.data as { prReviewId?: string } | null)?.prReviewId;
+    if (prReviewId)
+      await resolveTimedOutTwice(ctx, tx, prReviewId, 'owner_acted', user.id, { skipAlertClose: true });
+  }
+  if (!retryClosedAlert && !after.partial)
+    await ctx.store.append(
+      [
+        ...batchEvents,
+        ...orderEvents,
+        {
+          streamId: streamId.desk(item.id),
           event: {
-            type: 'LedgerEntryAdded',
+            type: 'DeskItemResolved',
             payload: {
-              entryId,
-              scope: 'standing_order',
-              ...(projectId ? { projectId } : {}),
-              title,
-              body,
-              tags: ['hr'],
-              sourceDeskItemId: item.id,
-              ...(vaultPath ? { vaultPath } : {}),
+              deskItemId: item.id,
+              resolution,
+              ...(note ? { note } : {}),
+              ...(editedBody ? { editedBody } : {}),
+              by: { kind: 'user', userId: user.id },
+              ...(opts.read ? { read: true as const } : {}),
+              ...(after.devopsAlways ? { scope: 'always' as const } : {}),
             },
           },
           actor: userActor(user.id),
           scope: itemScope(item),
-        });
-      }
-    }
-    const batchEvents =
-      item.subkind === BATCH_QUESTION_SUBKIND && resolution === 'dismissed'
-        ? await batchDismissedEvents(tx, item)
-        : [];
-    // The owner decided about a "timed out twice" pull request (re-run it elsewhere, or leave it): the reminder stops.
-    if (item.subkind === PR_TIMED_OUT_TWICE_SUBKIND && !retryClosedAlert && !partial) {
-      const prReviewId = (item.data as { prReviewId?: string } | null)?.prReviewId;
-      if (prReviewId)
-        await resolveTimedOutTwice(ctx, tx, prReviewId, 'owner_acted', user.id, { skipAlertClose: true });
-    }
-    if (!retryClosedAlert && !partial)
-      await ctx.store.append(
-        [
-          ...batchEvents,
-          ...orderEvents,
-          {
-            streamId: streamId.desk(item.id),
-            event: {
-              type: 'DeskItemResolved',
-              payload: {
-                deskItemId: item.id,
-                resolution,
-                ...(note ? { note } : {}),
-                ...(editedBody ? { editedBody } : {}),
-                by: { kind: 'user', userId: user.id },
-                ...(devopsAlways ? { scope: 'always' as const } : {}),
-              },
-            },
-            actor: userActor(user.id),
-            scope: itemScope(item),
-          },
-        ],
-        { tx },
-      );
-  });
+        },
+      ],
+      { tx },
+    );
+  return after;
+}
+
+async function afterClose(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  resolution: DeskResolution,
+  opts: CloseOptions,
+  after: CloseAfter,
+): Promise<void> {
+  const { mergeInto, workstationToDeliver, cleanupWorkstations, devops, phases, ceoItem, topicsItem } = after;
+  const { packWorkstation, packAccepted, packId, playbookRun } = after;
+  const { note } = opts;
   // Merge: the existing order takes the new wording (its permissions apply; the earlier wording stays in its history).
   if (mergeInto) await editLedgerEntry(ctx, user, mergeInto.id, { body: mergeInto.body });
   if (devops || phases) ctx.services.dispatcher.trigger();
@@ -618,4 +666,117 @@ async function closeItem(
     await afterAssignmentDecision(ctx, packWorkstation);
     if (packAccepted && packId) await relayAuthoredBundles(ctx, packId);
   }
+}
+
+/**
+ * Locks the requested items within the Desk list's scope (deskScopeSql), in id order, with their attention computed on the
+ * locked row (DESK_WAITING_SQL, the one classification) and the columns authorization needs.
+ */
+async function lockScopedItems(
+  tx: Tx,
+  user: AuthSession['user'],
+  orgId: string | null,
+  ids: string[],
+): Promise<Map<string, Row>> {
+  const locked = await rows(
+    tx,
+    `SELECT d.*, c.owner_user_id AS card_owner, c.decision_policy AS card_policy, c.status AS card_status,
+            ${DESK_WAITING_SQL} AS attention_waiting
+       FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id
+      WHERE d.id = ANY($4::uuid[]) AND ${deskScopeSql}
+      ORDER BY d.id FOR UPDATE OF d`,
+    [user.id, null, orgId, ids],
+  );
+  return new Map(locked.map((r) => [r.id as string, r]));
+}
+
+async function mayActOn(tx: Tx, user: AuthSession['user'], item: Row): Promise<boolean> {
+  const role = item.project_id ? await projectRole(tx, user.id, item.project_id) : null;
+  return canAnswerItem(item, user.id, role, await orgRoleOf(tx, user.id, item.org_id));
+}
+
+const uniqueIds = (ids: string[]) => [...new Set(ids)].sort();
+
+/**
+ * `POST /api/desk/mark-read`: Mark all as read (and the one-click Dismiss of an FYI item). One transaction; each item is
+ * checked again on its locked row: an item Waiting on you when the request runs is never dismissed, whatever the client
+ * sent, and neither is one whose Dismiss would decide something. Each dismissed item gets its own `DeskItemResolved`
+ * (`read: true`) through the same close path as a single Dismiss. Idempotent.
+ */
+export async function markDeskItemsRead(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  orgId: string | null,
+  ids: string[],
+): Promise<MarkDeskItemsReadResponse> {
+  const res: MarkDeskItemsReadResponse = { dismissed: [], alreadyDismissed: [], skipped: [] };
+  const afters = await withAppendTx(ctx.pool, async (tx) => {
+    const locked = await lockScopedItems(tx, user, orgId, ids);
+    const out: CloseAfter[] = [];
+    for (const id of uniqueIds(ids)) {
+      const item = locked.get(id);
+      if (!item) res.skipped.push({ id, reason: 'not_found' });
+      else if (item.status === 'dismissed' && item.read_dismissed_at) res.alreadyDismissed.push(id);
+      else if (item.status !== 'open') res.skipped.push({ id, reason: 'not_open' });
+      else if (item.attention_waiting === true) res.skipped.push({ id, reason: 'waiting' });
+      else if (!dismissOnlyCloses(item)) res.skipped.push({ id, reason: 'needs_decision' });
+      else if (!(await mayActOn(tx, user, item))) res.skipped.push({ id, reason: 'not_allowed' });
+      else {
+        out.push(await closeLockedItemIn(ctx, tx, user, item, true, 'dismissed', { read: true }));
+        res.dismissed.push(id);
+      }
+    }
+    return out;
+  });
+  for (const after of afters) await afterClose(ctx, user, 'dismissed', { read: true }, after);
+  return res;
+}
+
+/**
+ * `POST /api/desk/restore`: puts dismissed-as-read items back on the Desk (one `DeskItemRestored` each). The item keeps its
+ * release record, so it comes back in the section its classification gives it; no card is blocked again. An item whose
+ * subject already has a newer open item is left alone (`superseded`). Idempotent.
+ */
+export async function restoreDeskItems(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  orgId: string | null,
+  ids: string[],
+): Promise<RestoreDeskItemsResponse> {
+  const res: RestoreDeskItemsResponse = { restored: [], alreadyOpen: [], skipped: [] };
+  await withAppendTx(ctx.pool, async (tx) => {
+    const locked = await lockScopedItems(tx, user, orgId, ids);
+    const events: AppendInput[] = [];
+    for (const id of uniqueIds(ids)) {
+      const item = locked.get(id);
+      if (!item) res.skipped.push({ id, reason: 'not_found' });
+      else if (item.status === 'open') res.alreadyOpen.push(id);
+      else if (item.status !== 'dismissed' || !item.read_dismissed_at)
+        res.skipped.push({ id, reason: 'not_restorable' });
+      else if (!(await mayActOn(tx, user, item))) res.skipped.push({ id, reason: 'not_allowed' });
+      else if (
+        item.subject_key &&
+        (await one(
+          tx,
+          `SELECT 1 FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open' AND id<>$3 LIMIT 1`,
+          [item.org_id, item.subject_key, item.id],
+        ))
+      )
+        res.skipped.push({ id, reason: 'superseded' });
+      else {
+        events.push({
+          streamId: streamId.desk(item.id),
+          event: {
+            type: 'DeskItemRestored',
+            payload: { deskItemId: item.id, by: { kind: 'user', userId: user.id } },
+          },
+          actor: userActor(user.id),
+          scope: itemScope(item),
+        });
+        res.restored.push(id);
+      }
+    }
+    if (events.length) await ctx.store.append(events, { tx });
+  });
+  return res;
 }

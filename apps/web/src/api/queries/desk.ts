@@ -5,7 +5,9 @@ import {
   type CorrectCeoDecisionRequest,
   type DeskListResponse,
   DeskListResponseSchema,
+  type MarkDeskItemsReadResponse,
   type ResolveDeskItemRequest,
+  type RestoreDeskItemsResponse,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, qs } from '../client.ts';
@@ -48,6 +50,12 @@ export const useAnswerDeskItem = () =>
 export const useResolveDeskItem = () =>
   useDeskAction((v: { id: string; body: ResolveDeskItemRequest }) => post(`/desk/${v.id}/resolve`, v.body));
 export const useDismissDeskItem = () => useDeskAction((id: string) => post(`/desk/${id}/dismiss`, {}));
+/** Mark all as read (and the one-click Dismiss of an FYI item): one request with the ids shown. */
+export const useMarkDeskItemsRead = () =>
+  useDeskAction((ids: string[]) => post<MarkDeskItemsReadResponse>('/desk/mark-read', { ids }));
+/** Restore (and Undo): dismissed-as-read items back on the Desk. */
+export const useRestoreDeskItems = () =>
+  useDeskAction((ids: string[]) => post<RestoreDeskItemsResponse>('/desk/restore', { ids }));
 
 /** CEO decisions: acknowledge one, acknowledge all, or correct one (the CEO learns from the correction). */
 export const useAcknowledgeCeoDecision = () =>

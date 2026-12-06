@@ -17,6 +17,47 @@ export function sortDeskItems<
   );
 }
 
+/**
+ * The two Desk sections, by the server's `attention` (the web app never classifies items itself). Order is kept; an item
+ * without `attention` counts as waiting.
+ */
+export function splitByAttention<T extends Pick<DeskItemDto, 'attention'>>(
+  items: readonly T[],
+): { waiting: T[]; fyi: T[] } {
+  const waiting: T[] = [];
+  const fyi: T[] = [];
+  for (const i of items) (i.attention === 'fyi' ? fyi : waiting).push(i);
+  return { waiting, fyi };
+}
+
+/** What a waiting item holds, e.g. "Holds GWP-45: merge" or "Holds release 2.4: approve release" (null when none). */
+export function holdsText(item: Pick<DeskItemDto, 'holds'>): string | null {
+  const h = item.holds;
+  if (!h) return null;
+  const { kind, ref } = h.subject;
+  const what =
+    kind === 'card'
+      ? (ref ?? 'a card')
+      : kind === 'release'
+        ? ref
+          ? `release ${ref}`
+          : 'a release'
+        : kind === 'deploy'
+          ? ref
+            ? `deploy ${ref}`
+            : 'a deploy'
+          : kind === 'request'
+            ? 'a request'
+            : null;
+  return what ? `Holds ${what}: ${h.label}` : `Waiting on you: ${h.label}`;
+}
+
+/** The toast after Mark all as read: "3 items marked as read", and how many were left because they need you. */
+export function markedReadText(dismissed: number, skipped: number): string {
+  const base = `${dismissed} ${dismissed === 1 ? 'item' : 'items'} marked as read`;
+  return skipped > 0 ? `${base} (${skipped} left: they need you or a decision)` : base;
+}
+
 /** "Add to ledger as" choices on the answer form. */
 export const LEDGER_CHOICES = [
   { key: 'decision', label: 'Decision (project log)', choice: { scope: 'decision' } },

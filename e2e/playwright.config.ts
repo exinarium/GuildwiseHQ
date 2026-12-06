@@ -42,7 +42,8 @@ const config = defineConfig({
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
-    { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk'] },
+    { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
+    { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk-mark-read'] },
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
