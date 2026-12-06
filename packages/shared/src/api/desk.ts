@@ -368,6 +368,10 @@ export const DeskItemDtoSchema = z.object({
   releasedNote: z.string().nullable().optional(),
   /** Releases, system closes and re-arms of the item, oldest first. */
   attentionTrail: z.array(DeskAttentionStepSchema).optional(),
+  /** Open FYI item that Dismiss (one click) and Mark all as read may close: closing it does nothing else. */
+  markReadable: z.boolean().optional(),
+  /** Closed item that was dismissed as read: Restore puts it back on the Desk. */
+  restorable: z.boolean().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -442,6 +446,41 @@ export const ResolveDeskItemRequestSchema = z.object({
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
 
 export const DismissDeskItemRequestSchema = z.object({ note: z.string().max(2000).optional() });
+
+/** `POST /api/desk/mark-read` and `POST /api/desk/restore`: the items shown (each is checked again on the server). */
+export const DeskIdsRequestSchema = z.object({ ids: z.array(z.uuid()).min(1).max(1000) });
+export type DeskIdsRequest = z.infer<typeof DeskIdsRequestSchema>;
+
+/** Why an item of a mark-read or restore request was left alone. */
+export const DeskSkipReason = z.enum([
+  'waiting',
+  'needs_decision',
+  'not_allowed',
+  'not_open',
+  'not_found',
+  'not_restorable',
+  'superseded',
+]);
+export type DeskSkipReason = z.infer<typeof DeskSkipReason>;
+export const DeskSkipSchema = z.object({ id: z.uuid(), reason: DeskSkipReason });
+export type DeskSkip = z.infer<typeof DeskSkipSchema>;
+
+/** `POST /api/desk/mark-read`: Mark all as read and the one-click Dismiss of an FYI item. */
+export const MarkDeskItemsReadResponseSchema = z.object({
+  /** Closed by this request (Undo restores exactly these). */
+  dismissed: z.array(z.uuid()),
+  alreadyDismissed: z.array(z.uuid()),
+  skipped: z.array(DeskSkipSchema),
+});
+export type MarkDeskItemsReadResponse = z.infer<typeof MarkDeskItemsReadResponseSchema>;
+
+/** `POST /api/desk/restore`: dismissed-as-read items back on the Desk. */
+export const RestoreDeskItemsResponseSchema = z.object({
+  restored: z.array(z.uuid()),
+  alreadyOpen: z.array(z.uuid()),
+  skipped: z.array(DeskSkipSchema),
+});
+export type RestoreDeskItemsResponse = z.infer<typeof RestoreDeskItemsResponseSchema>;
 
 /** `POST /api/desk/:id/ceo-decision/correct` */
 export const CorrectCeoDecisionRequestSchema = z.object({

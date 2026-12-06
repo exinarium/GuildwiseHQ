@@ -87,6 +87,7 @@ export const agentUxProjectors: Record<string, Projector> = {
   QuestionMadeBlocking: (tx, e) =>
     wakeSnoozes(tx, (e.event as EventOf<'QuestionMadeBlocking'>).payload.deskItemId),
   DeskItemRepeated: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'DeskItemRepeated'>).payload.deskItemId),
+  DeskItemRestored: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'DeskItemRestored'>).payload.deskItemId),
   QuestionReopened: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'QuestionReopened'>).payload.deskItemId),
   QuestionMerged: (tx, e) => wakeSnoozes(tx, (e.event as EventOf<'QuestionMerged'>).payload.intoDeskItemId),
 };

@@ -1,5 +1,7 @@
 import {
+  BATCH_QUESTION_SUBKIND,
   CEO_DECISION_SUBKIND,
+  CEO_PERMISSION_SUBKIND,
   canAnswerCardDeskItem,
   canRunCiManually,
   type DeskItemDto,
@@ -11,10 +13,15 @@ import {
   isProjectOwner,
   localCommandOk,
   type OrgRole,
+  PR_TIMED_OUT_TWICE_SUBKIND,
   type ProjectRole,
   RELEASE_SIGNATURE_SUBKIND,
+  SIZE_EXCEPTION_SUBKIND,
   SNOOZE_REFUSED_SUBKINDS,
+  TOPICS_DESK_SUBKIND,
+  UNMAPPED_TICKET_SUBKIND,
   type WaitingOnYou,
+  WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
 import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -128,6 +135,48 @@ export async function waitingOnYouByCard(
     out.set(r.held_card_id, list);
   }
   return out;
+}
+
+/**
+ * The list's scope (alias `d`; `$1` user, `$2` project or null, `$3` the tab's organization): what the person may see,
+ * the project filter, and the tab's organization plus the projects of organizations where the person is only a guest.
+ * Mark all as read and Restore lock their rows within the same scope.
+ */
+export const deskScopeSql = `${DESK_VISIBLE} AND ($2::uuid IS NULL OR d.project_id = $2)
+    AND (d.org_id = $3::uuid OR d.subkind = 'workstation_hold'
+         OR NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = d.org_id AND om.user_id = $1 AND om.status = 'active'))`;
+
+/** Subkinds whose Dismiss does more than close the item (a decision, an abandon, a reject), or that is decided elsewhere. */
+const DISMISS_HAS_EFFECT_SUBKINDS = new Set<string>([
+  'workstation_hold',
+  'workstation_local_step',
+  'release_failed',
+  BATCH_QUESTION_SUBKIND,
+  PR_TIMED_OUT_TWICE_SUBKIND,
+  'manual_qa',
+  'approval_step',
+  CEO_PERMISSION_SUBKIND,
+  'ceo_recommendation',
+  TOPICS_DESK_SUBKIND,
+  SIZE_EXCEPTION_SUBKIND,
+  UNMAPPED_TICKET_SUBKIND,
+  WORKING_BRANCH_SUBKIND,
+]);
+
+/**
+ * Closing this item as dismissed does nothing but close it (no decision, no abandon, no reject): only such items get the
+ * one-click Dismiss and Mark all as read. Keep in step with closeItem (commands/desk.ts): a new branch there that gives
+ * `dismissed` an effect must be listed here. When in doubt, leave it out.
+ */
+export function dismissOnlyCloses(r: Row): boolean {
+  if (r.kind === 'approval') return false;
+  const sub = typeof r.subkind === 'string' ? r.subkind : '';
+  if (DISMISS_HAS_EFFECT_SUBKINDS.has(sub)) return false;
+  if (isPhaseDeskSubkind(sub) || JOURNEY_DESK_SUBKINDS.has(sub)) return false;
+  if (sub === CEO_DECISION_SUBKIND) return false;
+  const data = r.data as { ceoDecision?: unknown } | null | undefined;
+  if (data && typeof data === 'object' && data.ceoDecision) return false;
+  return true;
 }
 
 /** The strings of a stored list, at most `max` of them, each cut to `len` characters. */
@@ -487,6 +536,7 @@ export function toDeskDto(
       : {}),
     canAnswer: r.status === 'open' && canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null),
     ...attentionOf(r),
+    ...readFlagsOf(r, () => canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null)),
     createdAt: iso(r.created_at) as string,
   };
 }
@@ -508,6 +558,14 @@ export function attentionOf(
       note: String(t.note ?? ''),
     })),
   };
+}
+
+/** Whether Dismiss / Mark all as read may close the item, and whether Restore may put it back (set only when true). */
+function readFlagsOf(r: Row, mayAct: () => boolean): Pick<DeskItemDto, 'markReadable' | 'restorable'> {
+  if (r.status === 'open')
+    return r.attention_waiting !== true && dismissOnlyCloses(r) && mayAct() ? { markReadable: true } : {};
+  if (r.status === 'dismissed' && r.read_dismissed_at) return mayAct() ? { restorable: true } : {};
+  return {};
 }
 
 const withDigest = (dto: DeskItemDto, digests: Map<string, DigestItemDto[]>): DeskItemDto =>
@@ -563,9 +621,7 @@ export async function listDesk(
   const openParams = [...params, opts.now ?? new Date()];
   const snoozedParams = [...openParams, [...SNOOZE_REFUSED_SUBKINDS]];
   // The tab's organization, plus the projects of organizations where the user is only a guest.
-  const scope = `${DESK_VISIBLE} AND ($2::uuid IS NULL OR d.project_id = $2)
-    AND (d.org_id = $3::uuid OR d.subkind = 'workstation_hold'
-         OR NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = d.org_id AND om.user_id = $1 AND om.status = 'active'))`;
+  const scope = deskScopeSql;
   // Items the user snoozed: manager-routed open items that may be snoozed at all.
   const snoozedWhere = `${scope} AND d.status = 'open' AND d.routed_to = 'manager'
     AND COALESCE(d.subkind, '') <> ALL($5::text[]) AND ${snoozedForUserSql('$4')}`;

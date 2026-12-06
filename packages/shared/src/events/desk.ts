@@ -161,6 +161,13 @@ export const deskEvents = [
       by: DeskActorSchema,
       /** A DevOps switch item answered "Always": the switch was turned on as well. */
       scope: z.enum(['once', 'always']).optional(),
+      /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
+      read: z.literal(true).optional(),
     }),
+  ),
+  /** A dismissed-as-read item put back on the Desk (Restore, Undo). */
+  defineEvent(
+    'DeskItemRestored',
+    z.object({ deskItemId: Id, by: DeskActorSchema, note: z.string().max(500).optional() }),
   ),
 ] as const;
