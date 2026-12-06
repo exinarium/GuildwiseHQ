@@ -202,9 +202,9 @@ describe('dismissOnlyCloses', () => {
   });
 
   it('is false for a DevOps question, since dismissing it refuses the request', () => {
-    expect(dismissOnlyCloses({ kind: 'question', subkind: null, data: { devopsRequestId: randomUUID() } })).toBe(
-      false,
-    );
+    expect(
+      dismissOnlyCloses({ kind: 'question', subkind: null, data: { devopsRequestId: randomUUID() } }),
+    ).toBe(false);
   });
 
   it('skips a DevOps question and leaves its request waiting for approval', async () => {
@@ -217,7 +217,15 @@ describe('dismissOnlyCloses', () => {
     await q(
       `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind, summary, status, approval, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,'agent','Install the toolchain','needs_approval',$6,$7,$7)`,
-      [requestId, w.owner.id, ws, agent, randomUUID(), JSON.stringify({ deskItemId: id, question: true }), now],
+      [
+        requestId,
+        w.owner.id,
+        ws,
+        agent,
+        randomUUID(),
+        JSON.stringify({ deskItemId: id, question: true }),
+        now,
+      ],
     );
     try {
       expect((await item(id)).markReadable).toBeUndefined();
