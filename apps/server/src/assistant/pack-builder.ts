@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -149,4 +149,46 @@ export function buildTopicChunk(a: Article): string {
 /** `{ 'topics/<slug>.md': text }` for every article. */
 export function buildTopicFiles(root: string = REPO_ROOT): Record<string, string> {
   return Object.fromEntries(readArticles(root).map((a) => [`${a.slug}.md`, buildTopicChunk(a)]));
+}
+
+export interface PackDrift {
+  kind: 'stale' | 'missing' | 'extra';
+  /** Relative to the repository root, with '/' separators. */
+  file: string;
+}
+
+const readOrNull = (f: string): string | null => {
+  try {
+    return readFileSync(f, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+};
+
+/** What the generator would change in `packDir`: empty when the committed pack is up to date. Writes nothing. */
+export function packDrift(
+  root: string = REPO_ROOT,
+  packDir: string = PACK_DIR,
+  live: boolean = OPEN_SOURCE_LIVE,
+): PackDrift[] {
+  const rel = (f: string) => relative(root, f).split('\\').join('/');
+  const out: PackDrift[] = [];
+  const compare = (file: string, want: string) => {
+    const have = readOrNull(file);
+    if (have === null) out.push({ kind: 'missing', file: rel(file) });
+    else if (have !== want) out.push({ kind: 'stale', file: rel(file) });
+  };
+  compare(join(packDir, 'index.md'), buildIndexPack(root, live));
+  const topics = buildTopicFiles(root);
+  const topicsDir = join(packDir, 'topics');
+  for (const [f, text] of Object.entries(topics)) compare(join(topicsDir, f), text);
+  let onDisk: string[] = [];
+  try {
+    onDisk = readdirSync(topicsDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  for (const f of onDisk) if (!(f in topics)) out.push({ kind: 'extra', file: rel(join(topicsDir, f)) });
+  return out.sort((a, b) => a.file.localeCompare(b.file));
 }
