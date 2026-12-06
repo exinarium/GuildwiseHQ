@@ -339,7 +339,7 @@ export class DeployExecutor {
         ? `the script did not finish within ${env.timeoutSec} s`
         : out.exitCode === 0
           ? 'the script finished'
-          : `the script exited with ${out.exitCode}`;
+          : `the script exited with ${out.exitCode}${out.lastAom ? `: ${out.lastAom}` : ''}`.slice(0, 300);
       const done = (
         r: Partial<DeployExecResult> & { outcome: DeployExecResult['outcome'] },
       ): DeployExecResult => ({
@@ -461,10 +461,13 @@ export class DeployExecutor {
     timedOut: boolean;
     tail: string;
     output: string;
+    /** The last `AOM: ` line the script printed (redacted), the reason it gave for stopping. */
+    lastAom?: string;
     deployed?: NonNullable<DeployExecResult['deployed']>;
   }> {
     return new Promise((resolve) => {
       let output = '';
+      let lastAom = '';
       let tail = '';
       let deployed: NonNullable<DeployExecResult['deployed']> | undefined;
       let timedOut = false;
@@ -477,6 +480,7 @@ export class DeployExecutor {
       });
       const line = (raw: string): void => {
         const text = redactSecrets(raw);
+        if (text.startsWith('AOM: ')) lastAom = text.slice(5).trim();
         const m = DEPLOY_LINE.exec(text);
         if (m) {
           try {
@@ -528,7 +532,14 @@ export class DeployExecutor {
         clearTimeout(killer);
         if (buf) line(buf);
         buf = '';
-        resolve({ exitCode, timedOut, tail, output, ...(deployed ? { deployed } : {}) });
+        resolve({
+          exitCode,
+          timedOut,
+          tail,
+          output,
+          ...(lastAom ? { lastAom } : {}),
+          ...(deployed ? { deployed } : {}),
+        });
       };
       child.once('error', (err) => {
         line(`could not start ${o.script}: ${err.message}`);

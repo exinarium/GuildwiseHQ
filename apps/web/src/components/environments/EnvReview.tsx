@@ -101,6 +101,18 @@ export function EnvReview({
             </Callout>
           )}
           <FoundChanges items={preview.changes.filter((c) => c.env === answers.name)} />
+          {(preview.buildCommands?.[answers.name]?.length ?? 0) > 0 && (
+            <div className="rounded-control border border-line p-3 text-sm" data-testid="build-commands">
+              <p className="font-medium text-fg">Build command</p>
+              <p className="text-fg-muted">
+                What each update runs. Values from secrets show as ****: they are filled in on the computer
+                that deploys.
+              </p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs">
+                {preview.buildCommands?.[answers.name]?.map((c) => c.text).join('\n')}
+              </pre>
+            </div>
+          )}
           {otherBlockers.length > 0 && (
             <Callout
               tone="info"

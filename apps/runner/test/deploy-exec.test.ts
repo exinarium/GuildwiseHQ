@@ -133,6 +133,28 @@ describe('deploy.exec (docs/design/ceo-front-door.md 9.5)', () => {
     expect(parseEnvFile('A=1\n# B=2\nexport C="x y"\n')).toEqual({ A: '1', C: 'x y' });
   });
 
+  it('a failing script: the summary names the reason of its last AOM: line, with secrets hidden', async () => {
+    const { w, payload } = await ready();
+    const c = w.commitRecipe((d) => {
+      writeFileSync(
+        join(d, 'scripts', 'local.sh'),
+        '#!/usr/bin/env bash\necho "AOM: an earlier note" >&2\necho "build arg is $P5_ADMIN_PASSWORD"\necho "AOM: step 2, service video-worker: the build failed (key $P5_ADMIN_PASSWORD)" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+    });
+    await w.vaults.syncNow('v1');
+    const hash = readBundleFromDir(join(w.vaults.dir('v1'), FOLDER, 'delivery')).hash;
+    const failed = await w.exec.run(
+      payload({ vaultCommit: c, hash, runId: '019da000-0000-7000-8000-0000000000f9' }),
+    );
+    expect(failed.outcome).toBe('failed');
+    expect(failed.summary).toMatch(
+      /^the script exited with 1: step 2, service video-worker: the build failed \(key .+\)$/,
+    );
+    expect(failed.summary).not.toContain(PASSWORD);
+    expect(failed.logTail).not.toContain(PASSWORD);
+  });
+
   it('a script that exits non-zero, or runs past its deadline, fails with the tail of its log', async () => {
     const { w, payload } = await ready();
     delete w.secrets.P5_ADMIN_PASSWORD; // local.sh then exits 1: "P5_ADMIN_PASSWORD is not set" (via an env file that holds an empty one)

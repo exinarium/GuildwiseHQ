@@ -201,7 +201,9 @@ export interface LintItem {
     | 'hand_edited'
     | 'generator_outdated'
     | 'no_health_check'
-    | 'runner_update_needed';
+    | 'runner_update_needed'
+    | 'unknown_service'
+    | 'secret_not_set';
   message: string;
   env?: string;
   path?: string;

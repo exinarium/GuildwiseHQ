@@ -2,6 +2,7 @@ import type { ProbeReport, planChanges } from '@aom/shared';
 import { FoundChanges } from '../delivery/setup/FoundChanges.tsx';
 import { Button, Callout, Select, TextArea, TextInput } from '../ui.tsx';
 import { type Answers, missingShared, type NativeAnswers, restartWords, type Stack } from './answers.ts';
+import { BuildSettings } from './BuildSettings.tsx';
 import { Choice } from './Choice.tsx';
 
 /** "What we found" for a Docker app: which part is the app, the database, the version setting, the address to check. */
@@ -67,6 +68,7 @@ export function DockerDetails({
             </option>
           ))}
         </Select>
+        <BuildSettings answers={answers} set={set} stack={stack} />
         {server && (
           <Select
             label="How is the version of the app named on the server?"

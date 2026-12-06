@@ -474,6 +474,40 @@ test.describe('Environments: user journeys (mocked world)', () => {
     expect(saved).not.toContain('"imageName":"192.168.1.11"');
   });
 
+  test('18. build settings: a text and a secret build argument and a target are kept by name only', async ({
+    browser,
+  }) => {
+    const page = await openAs(browser, { scenario: 'empty' });
+    await goEnv(page);
+    await tid(page, 'setup-add').click();
+    await tid(page, 'place-choice-Office PC').click();
+    await tid(page, 'stack-choice').click();
+    await tid(page, 'env-next').click();
+    const settings = tid(page, 'build-settings');
+    await expect(settings).toBeVisible();
+    await settings.getByText('Build settings').click();
+    await tid(page, 'build-app-target').fill('runtime');
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').first().fill('RUNNER_RELEASE');
+    await tid(page, 'build-app-arg-value').first().fill('own-key');
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(1).fill('AOM_RUNNER_RELEASE_PUBKEY');
+    await tid(page, 'build-app-arg-kind').nth(1).selectOption('secret');
+    await tid(page, 'build-app-arg-value').nth(1).fill('UAT_RUNNER_PUBKEY');
+    // a bad argument name is refused in the form
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(2).fill('1bad-name');
+    await expect(settings).toContainText('letters, digits and _ only');
+    await tid(page, 'build-app-arg-remove').nth(2).click();
+    await tid(page, 'env-to-review').click();
+    await tid(page, 'review-save').click();
+    await expect(tid(page, 'review-saved')).toBeVisible();
+    const saved = await page.evaluate(() => localStorage.getItem('aom-mock-env') ?? '');
+    expect(saved).toContain('"target":"runtime"');
+    expect(saved).toContain('RUNNER_RELEASE');
+    expect(saved).toContain('"secret":"UAT_RUNNER_PUBKEY"');
+  });
+
   test('10. card test copies: the Test copies card says where they run and what is running; without start steps it says so', async ({
     browser,
   }) => {

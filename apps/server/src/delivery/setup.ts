@@ -1,5 +1,8 @@
 import {
+  type BuildCommandLine,
   blockersFor,
+  buildCommandLines,
+  buildSecretNames,
   type ChangeItem,
   compileSetup,
   DEPLOY_DIRECT_CAPABILITY,
@@ -443,6 +446,32 @@ export async function previewSetup(
     if (why) lint.push({ level: 'error', code: 'runner_update_needed', message: why });
   }
   const reports = await reportsFor(ctx.pool, projectId, c.setup);
+  lint.push(...buildSettingsLint(c.setup, reports));
+  const neededSecrets = c.setup.environments.flatMap((e) =>
+    e.mode === 'guided' ? buildSecretNames(e).map((s) => ({ env: e, secret: s })) : [],
+  );
+  if (neededSecrets.length) {
+    const held = new Set(
+      (
+        await rows(ctx.pool, 'SELECT DISTINCT name FROM deploy_secret_status WHERE project_id=$1', [
+          projectId,
+        ])
+      ).map((r) => r.name as string),
+    );
+    for (const { env, secret } of neededSecrets)
+      if (!held.has(secret))
+        lint.push({
+          level: 'warn',
+          code: 'secret_not_set',
+          env: env.name,
+          message: `${env.name}: a build argument uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
+        });
+  }
+  const buildCommands: Record<string, BuildCommandLine[]> = {};
+  for (const e of c.setup.environments) {
+    const lines = buildCommandLines(e);
+    if (lines.length) buildCommands[e.name] = lines;
+  }
   const changes: ChangeItem[] = planChanges(c.setup, reports);
   const recipe = await loadRecipeRow(ctx.pool, projectId);
   const current = await currentGeneratedHash(recipe);
@@ -476,7 +505,49 @@ export async function previewSetup(
     changes,
     differsFromCurrent: current !== c.hash,
     needsDryRun: guided,
+    buildCommands,
   };
+}
+
+const normComposePath = (p: string) => p.replace(/^~(?=\/)/, '').replace(/^\/home\/[^/]+(?=\/)/, '');
+
+/**
+ * Every service a guided Docker environment rebuilds must be in its compose file. When the probe report of the environment
+ * has read that file, a missing service is an error (the save is refused); when no report knows the file, a warning (the
+ * script checks it again before anything changes).
+ */
+export function buildSettingsLint(
+  setup: DeliverySetup,
+  reports: Record<string, ProbeReport | null>,
+): Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> {
+  const out: Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> = [];
+  for (const e of setup.environments) {
+    if (e.mode !== 'guided' || e.runtime === 'direct' || !e.app.alsoRebuild) continue;
+    const want = normComposePath(e.app.composeFile);
+    const file = (reports[e.name]?.composeFiles ?? []).find(
+      (f) => f.path === e.app.composeFile || normComposePath(f.path) === want,
+    );
+    const names = [e.app.service, ...e.app.alsoRebuild.map((x) => x.service)];
+    if (!file) {
+      out.push({
+        level: 'warn',
+        code: 'unknown_service',
+        env: e.name,
+        message: `${e.name}: could not check that ${names.join(', ')} are in ${e.app.composeFile}; it is checked again before the deploy changes anything.`,
+      });
+      continue;
+    }
+    const known = new Set(file.services.map((s) => s.name));
+    for (const n of names)
+      if (!known.has(n))
+        out.push({
+          level: 'error',
+          code: 'unknown_service',
+          env: e.name,
+          message: `${e.name}: the compose file has no service called ${n}`,
+        });
+  }
+  return out;
 }
 
 /** The hash of the generated files that are in `delivery/` now: recompiled from the stored setup (null when there is none). */
