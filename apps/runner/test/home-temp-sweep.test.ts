@@ -5,20 +5,24 @@ import {
   lutimesSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { tmpdir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ensureHomeTestRoot,
+  legacyCacheRoot,
   makeHomeTemp,
   OWNER_FILE,
   removeHomeTempsOwnedBy,
+  sweepLegacyCacheRoot,
   sweepStaleHomeTemps,
 } from './tmp-root.ts';
 
@@ -121,5 +125,81 @@ describe('removeHomeTempsOwnedBy', () => {
     expect(existsSync(mine)).toBe(false);
     expect(existsSync(other)).toBe(true);
     expect(existsSync(none)).toBe(true);
+  });
+});
+
+describe('sweepLegacyCacheRoot', () => {
+  const age = (p: string, hours: number) => {
+    const t = new Date(Date.now() - hours * H);
+    lutimesSync(p, t, t);
+  };
+
+  it('removes old folders with no or a dead owner and keeps young or live ones', () => {
+    const dead = spawnSync('true').pid as number;
+    const old = child('old');
+    const gone = child('gone', `${dead}\n`);
+    const young = child('young', undefined, 1);
+    const live = child('live', `${process.pid}\n`);
+    age(root, 7);
+    sweepLegacyCacheRoot(root);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(gone)).toBe(false);
+    expect(existsSync(young)).toBe(true);
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(root)).toBe(true);
+  });
+
+  it('removes the root when it ends up empty and was idle for 6 h', () => {
+    child('old');
+    child('older', undefined, 30);
+    age(root, 7);
+    sweepLegacyCacheRoot(root);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it('keeps an empty root that changed recently', () => {
+    child('old');
+    sweepLegacyCacheRoot(root);
+    expect(existsSync(join(root, 'old'))).toBe(false);
+    expect(existsSync(root)).toBe(true);
+  });
+
+  it('does nothing when the root is a symlink, and never touches what is beside the root', () => {
+    const beside = join(base, 'beside');
+    mkdirSync(beside);
+    age(beside, 30);
+    const old = child('old');
+    age(root, 7);
+    const link = join(base, 'rootlink');
+    symlinkSync(root, link);
+    sweepLegacyCacheRoot(link);
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(link)).toBe(true);
+    sweepLegacyCacheRoot(root);
+    expect(existsSync(beside)).toBe(true);
+    expect(existsSync(base)).toBe(true);
+  });
+
+  it('does nothing when the root is missing or a file', () => {
+    expect(() => sweepLegacyCacheRoot(join(base, 'missing'))).not.toThrow();
+    const file = join(base, 'file');
+    writeFileSync(file, 'x');
+    age(file, 7);
+    sweepLegacyCacheRoot(file);
+    expect(readFileSync(file, 'utf8')).toBe('x');
+  });
+
+  // spelled in parts so that this file does not name the old folder itself
+  const OLD = ['aom', 'runner', 'tests'].join('-');
+
+  it('points at the old folder under ~/.cache of the account home', () => {
+    expect(legacyCacheRoot()).toBe(join(userInfo().homedir, '.cache', OLD));
+  });
+
+  it('no test file makes folders in the old cache root any more (only tmp-root.ts names it, to sweep it)', () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => /\.[cm]?[jt]s$/.test(f));
+    const naming = files.filter((f) => readFileSync(join(dir, f), 'utf8').includes(OLD));
+    expect(naming).toEqual(['tmp-root.ts']);
   });
 });

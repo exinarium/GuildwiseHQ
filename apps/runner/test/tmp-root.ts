@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -297,4 +298,31 @@ export function sweepStaleHomeTemps(root: string = homeTestRoot(), now: number =
 /** Teardown and exit handler: removes the children of `root` whose owner pid is `pid` (this run's). Never throws. */
 export function removeHomeTempsOwnedBy(pid: number, root: string = homeTestRoot()): void {
   for (const c of homeChildren(root)) if (c.owner === pid) removeTree(c.dir);
+}
+
+/**
+ * Seven suites used to make their folders in `~/.cache/aom-runner-tests` with no owner file. They now live under
+ * `~/.aom-test`; globalSetup sweeps what older or killed runs left in the old folder with the same rule, then removes the
+ * folder when it is empty and nothing changed in it for 6 h (a run of an older checkout may still use it).
+ */
+export const legacyCacheRoot = (): string => join(userInfo().homedir, '.cache', 'aom-runner-tests');
+
+/** globalSetup: sweeps `root` like `~/.aom-test`, then removes `root` itself when empty and idle for 6 h. Never throws. */
+export function sweepLegacyCacheRoot(root: string = legacyCacheRoot(), now: number = Date.now()): void {
+  let idle = false;
+  try {
+    const st = lstatSync(root);
+    const me = uid();
+    if (!st.isDirectory() || (me !== undefined && st.uid !== me)) return; // a link, a file or not ours: never touched
+    idle = now - st.mtimeMs >= HOME_STALE_MS; // read before the sweep: removing children bumps the mtime
+  } catch {
+    return; // missing
+  }
+  sweepStaleHomeTemps(root, now);
+  if (!idle) return;
+  try {
+    rmdirSync(root); // never recursive: a young or live child keeps it
+  } catch {
+    /* not empty or busy: a later run tries again */
+  }
 }
