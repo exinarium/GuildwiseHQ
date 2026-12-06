@@ -140,14 +140,14 @@ describe('the per-card cap', () => {
 
   it('RoutedE2eChangesSchema caps the entries and the paths of one entry', () => {
     const routed = (paths: string[]) => ({ paths, change: 'x', note: 'n' });
-    expect(RoutedE2eChangesSchema.safeParse(Array(E2E_CHANGES_PER_CARD_MAX).fill(routed([SPEC]))).success).toBe(
-      true,
-    );
+    expect(
+      RoutedE2eChangesSchema.safeParse(Array(E2E_CHANGES_PER_CARD_MAX).fill(routed([SPEC]))).success,
+    ).toBe(true);
     expect(
       RoutedE2eChangesSchema.safeParse(Array(E2E_CHANGES_PER_CARD_MAX + 1).fill(routed([SPEC]))).success,
     ).toBe(false);
-    expect(RoutedE2eChangesSchema.safeParse([routed(Array(E2E_CHANGE_PATHS_MAX + 1).fill(SPEC))]).success).toBe(
-      false,
-    );
+    expect(
+      RoutedE2eChangesSchema.safeParse([routed(Array(E2E_CHANGE_PATHS_MAX + 1).fill(SPEC))]).success,
+    ).toBe(false);
   });
 });
