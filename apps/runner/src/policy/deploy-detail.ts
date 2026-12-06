@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type DeployExecPayload, parseRecipe, RECIPE_FILE } from '@aom/shared';
+import { type DeployExecPayload, OWN_SCRIPT_ENV_NAMES, parseRecipe, RECIPE_FILE } from '@aom/shared';
 import { sha256Hex } from './deploy-pin.ts';
 import { writeFileAtomic } from './store.ts';
 
@@ -14,6 +14,8 @@ import { writeFileAtomic } from './store.ts';
 export interface BundleSnapshot {
   hash: string;
   files: Array<{ path: string; content: string }>;
+  /** The project's own deploy script of the environment: the pinned hash and the hash of the vault file now (null: unreadable). */
+  ownScript?: { path: string; pinned: string; current: string | null };
 }
 
 const MAX_FILE = 20_000;
@@ -94,6 +96,21 @@ export function describeBundle(
       `  smoke          ${env.smoke ?? '-'}`,
       '  env (always set) AOM_DEPLOY_COMMIT, AOM_DEPLOY_CHECKOUT, AOM_DEPLOY_ENV, AOM_DEPLOY_PROJECT_ID, AOM_DEPLOY_TARGET, AOM_DEPLOY_HOST, AOM_DEPLOY_APP_URL, AOM_DEPLOY_DRY_RUN',
     );
+    if (env.ownScript) {
+      const own = bundle.ownScript;
+      out.push(
+        `  own script     vault:${env.ownScript.path}  sha256 ${env.ownScript.sha256}`,
+        `  own script env ${OWN_SCRIPT_ENV_NAMES.join(', ')}${env.secrets.length ? `, ${env.secrets.join(', ')}` : ''}`,
+      );
+      if (!own || own.current === null)
+        out.unshift(
+          `WARNING: the deploy script ${env.ownScript.path} could not be read from the vault; the run will refuse it.`,
+        );
+      else if (own.current !== env.ownScript.sha256)
+        out.unshift(
+          `WARNING: the deploy script ${env.ownScript.path} changed since approval (vault sha256 ${own.current}, approved ${env.ownScript.sha256}); the run will refuse it: approve again.`,
+        );
+    }
   } else out.push(`the recipe has no environment ${p.env}: the run will refuse it`);
   if (previous) {
     const changed: string[] = [];

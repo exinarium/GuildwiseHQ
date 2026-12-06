@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { compileSetup, localAdoptEnv, type RecipeWritePayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { readBundleFromDir } from '../src/delivery/bundle.ts';
 import { listVaultScripts, OwnScriptError, readOwnScript } from '../src/delivery/own-script.ts';
@@ -102,6 +103,69 @@ describe('deploy.exec with the project own deploy script', () => {
     expect(r).toMatchObject({ outcome: 'refused', refused: `script_changed:${OWN_PATH}` });
     expect(r.logTail).not.toContain('evil');
     expect(existsSync(sentinel)).toBe(false);
+  });
+});
+
+describe('the local approval snapshot of an own-script environment', () => {
+  it('adds the vault file as it is now, with the pinned and the current hash', async () => {
+    const { w, payload } = await world();
+    const snap = await w.exec.snapshot(payload());
+    expect(snap.ownScript).toEqual({ path: OWN_PATH, pinned: sha(OWN_TEXT), current: sha(OWN_TEXT) });
+    expect(snap.files).toContainEqual({ path: `vault:${OWN_PATH}`, content: OWN_TEXT });
+  });
+
+  it('a pin the vault file no longer matches shows the current hash', async () => {
+    const { w, payload } = await world({ pinned: 'b'.repeat(64) });
+    const snap = await w.exec.snapshot(payload());
+    expect(snap.ownScript).toEqual({ path: OWN_PATH, pinned: 'b'.repeat(64), current: sha(OWN_TEXT) });
+  });
+});
+
+describe('recipe.write with an own script', () => {
+  const writePayload = (own: Record<string, unknown>): RecipeWritePayload => {
+    const env = localAdoptEnv({
+      name: 'uat',
+      label: 'Test copy',
+      target: 'aom-uat',
+      composeFile: '~/uat/docker-compose.yml',
+      service: 'app',
+      imageName: 'uat-app',
+      appUrl: 'http://localhost:4700',
+    }) as unknown as Record<string, unknown> & { steps: Array<{ kind: string }> };
+    env.steps = env.steps.filter((s) => s.kind === 'db_backup');
+    env.ownScript = own;
+    const c = compileSetup({ environments: [env] });
+    if (!c.ok) throw new Error(c.issues.join('; '));
+    return {
+      projectId: '00000000-0000-4000-8000-000000000001',
+      vault: { vaultId: 'v1', storage: 'git', folder: FOLDER },
+      files: c.files,
+      keep: c.keep,
+      commitMessage: 'delivery setup (guided, own script)',
+      expectedHash: c.hash,
+      setupHash: c.hash,
+    };
+  };
+  const service = (w: Awaited<ReturnType<typeof world>>['w']) =>
+    new DeliveryService({ vaults: w.vaults as never, rpc: async () => ({ ok: true, result: {} }) as never });
+
+  it('writes when the vault file still has the picked hash', async () => {
+    const { w } = await world();
+    const r = await service(w).write(writePayload({ path: OWN_PATH, sha256: sha(OWN_TEXT) }));
+    expect(r.ok, r.ok ? '' : r.error).toBe(true);
+  });
+
+  it('refuses, and writes nothing, when the vault file changed since it was picked or is gone', async () => {
+    const { w } = await world();
+    const before = readFileSync(join(w.vaults.dir('v1'), FOLDER, 'delivery', 'recipe.yaml'), 'utf8');
+    const changed = await service(w).write(writePayload({ path: OWN_PATH, sha256: 'c'.repeat(64) }));
+    expect(changed).toEqual({ ok: false, error: `${OWN_PATH} changed since you picked it: pick it again` });
+    const gone = await service(w).write(writePayload({ path: 'deploy/p5/none.sh', sha256: sha(OWN_TEXT) }));
+    expect(gone).toEqual({
+      ok: false,
+      error: 'the deploy script deploy/p5/none.sh is not in the project vault: pick it again',
+    });
+    expect(readFileSync(join(w.vaults.dir('v1'), FOLDER, 'delivery', 'recipe.yaml'), 'utf8')).toBe(before);
   });
 });
 

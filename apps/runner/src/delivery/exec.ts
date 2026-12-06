@@ -181,14 +181,34 @@ export class DeployExecutor {
   }
 
   /** The recipe bundle as a deploy approval shows it (R18-S): text files, hash. Throws when it cannot be read. */
-  async snapshot(
-    p: DeployExecPayload,
-  ): Promise<{ hash: string; files: Array<{ path: string; content: string }> }> {
+  async snapshot(p: DeployExecPayload): Promise<{
+    hash: string;
+    files: Array<{ path: string; content: string }>;
+    ownScript?: { path: string; pinned: string; current: string | null };
+  }> {
     const b = await this.loadBundle(p);
-    return {
-      hash: b.hash,
-      files: b.files.map((f) => ({ path: f.path, content: f.content.toString('utf8') })),
-    };
+    const files = b.files.map((f) => ({ path: f.path, content: f.content.toString('utf8') }));
+    // the project's own deploy script as it is in the vault now (what the run would check and run), as a pseudo-file
+    const recipe = files.find((f) => f.path === RECIPE_FILE);
+    const parsed = recipe ? parseRecipe(recipe.content) : null;
+    const env = parsed?.ok ? parsed.recipe.environments.find((e) => e.name === p.env) : undefined;
+    if (!env?.ownScript) return { hash: b.hash, files };
+    const pin = env.ownScript;
+    if (p.vault.storage === 'git') await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+    let current: string | null = null;
+    try {
+      const got = await this.deps.vaults.exclusive(p.vault.vaultId, (dir) =>
+        readOwnScript(dir, p.vault, pin.path),
+      );
+      current = got.sha256;
+      files.push({ path: `vault:${pin.path}`, content: got.content.toString('utf8') });
+    } catch (err) {
+      files.push({
+        path: `vault:${pin.path}`,
+        content: `(could not be read: ${err instanceof Error ? err.message : String(err)})`,
+      });
+    }
+    return { hash: b.hash, files, ownScript: { path: pin.path, pinned: pin.sha256, current } };
   }
 
   private async loadBundle(p: DeployExecPayload): Promise<Bundle> {

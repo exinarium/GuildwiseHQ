@@ -55,6 +55,46 @@ describe('deploy approval detail', () => {
     expect(text).toMatch(/WARNING: the recipe in the vault/);
   });
 
+  it('shows the own deploy script: vault path, pinned sha256, its env names and the diff of the vault file', () => {
+    const pin = 'd'.repeat(64);
+    const withOwn = `${recipe('scripts/uat.sh')}    ownScript: { path: deploy/gwp/deploy-uat.sh, sha256: ${pin} }\n`;
+    const before = {
+      hash: 'b'.repeat(64),
+      files: [
+        { path: 'recipe.yaml', content: withOwn },
+        { path: 'vault:deploy/gwp/deploy-uat.sh', content: '#!/bin/bash\ndocker compose up -d\n' },
+      ],
+    };
+    const now = {
+      hash: 'a'.repeat(64),
+      files: [
+        { path: 'recipe.yaml', content: withOwn },
+        { path: 'vault:deploy/gwp/deploy-uat.sh', content: '#!/bin/bash\nmake deploy\n' },
+      ],
+      ownScript: { path: 'deploy/gwp/deploy-uat.sh', pinned: pin, current: pin },
+    };
+    const text = describeBundle(p, now, before);
+    expect(text).toContain(`own script     vault:deploy/gwp/deploy-uat.sh  sha256 ${pin}`);
+    expect(text).toMatch(/own script env AOM_DEPLOY_COMMIT, .*AOM_DEPLOY_OWN_SCRIPT_SHA256, DB_PASSWORD, API_TOKEN/);
+    expect(text).toMatch(/--- vault:deploy\/gwp\/deploy-uat\.sh[\s\S]*\+ make deploy/);
+    expect(text).not.toMatch(/WARNING/);
+  });
+
+  it('warns when the vault file no longer has the pinned hash, or cannot be read', () => {
+    const pin = 'd'.repeat(64);
+    const withOwn = `${recipe('scripts/uat.sh')}    ownScript: { path: deploy/gwp/deploy-uat.sh, sha256: ${pin} }\n`;
+    const snap = (current: string | null) => ({
+      hash: 'a'.repeat(64),
+      files: [{ path: 'recipe.yaml', content: withOwn }],
+      ownScript: { path: 'deploy/gwp/deploy-uat.sh', pinned: pin, current },
+    });
+    const changed = describeBundle(p, snap('e'.repeat(64)), null);
+    expect(changed).toMatch(
+      /^WARNING: the deploy script deploy\/gwp\/deploy-uat\.sh changed since approval \(vault sha256 e{64}, approved d{64}\)/,
+    );
+    expect(describeBundle(p, snap(null), null)).toMatch(/^WARNING: the deploy script .* could not be read/);
+  });
+
   it('lineDiff marks added and removed lines', () => {
     expect(lineDiff('a\nb\nc', 'a\nx\nc')).toEqual(['  a', '- b', '+ x', '  c']);
   });
