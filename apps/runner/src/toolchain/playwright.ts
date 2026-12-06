@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { Executor } from './exec.ts';
@@ -25,6 +25,15 @@ import { versionAtLeast } from './version.ts';
 export const PLAYWRIGHT_BROWSERS_DIR = 'playwright-browsers';
 export const PLAYWRIGHT_TOOL_ID = 'playwright-chromium';
 const MARKER = 'INSTALLATION_COMPLETE';
+/**
+ * Playwright's "host libraries checked" marker. A launch through Playwright's registry (no executablePath) writes it
+ * into the browser folder when it is missing or older than 30 days. Written here, before the folder is moved into
+ * place, it is part of the pinned tree from the start; Playwright's later rewrite (empty, same mode) leaves the tree
+ * hash unchanged.
+ */
+export const PLAYWRIGHT_DEPS_MARKER = 'DEPENDENCIES_VALIDATED';
+/** Every file Playwright itself may write into the browser folder after an install: all written at install time. */
+export const PLAYWRIGHT_MARKERS = [MARKER, PLAYWRIGHT_DEPS_MARKER] as const;
 const LOCK_READ = 16 * 1024 * 1024;
 
 /** The shared browser cache (`PLAYWRIGHT_BROWSERS_PATH`): inside the pinned Guildwise tool folder. */
@@ -240,6 +249,41 @@ export function chromiumBuildFor(version: string, platform: Platform, arch: stri
 export const chromiumInstalled = (browsersPath: string, revision: string): boolean =>
   existsSync(join(browsersPath, `chromium_headless_shell-${revision}`, MARKER));
 
+/** Does a path exist as anything, a dangling link included (lstat, never follows)? */
+function lexists(p: string): boolean {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A complete install that lacks a marker this runner writes at install time (installed by runner 1.10.3/1.10.4). */
+export function chromiumMarkersIncomplete(browsersPath: string, revision: string): boolean {
+  const dir = join(browsersPath, `chromium_headless_shell-${revision}`);
+  return existsSync(join(dir, MARKER)) && PLAYWRIGHT_MARKERS.some((m) => !lexists(join(dir, m)));
+}
+
+/**
+ * Writes the missing marker(s) into a complete install. Only for callers that hold the tool folder's install path
+ * (env.ensure under the ensure lock, which pins afterwards; the CLI inside keepingToolPin). Returns what it wrote.
+ * An incomplete install is left alone, and an existing entry of a marker's name (a link included) is never touched.
+ */
+export function completeChromiumMarkers(browsersPath: string, revision: string): string[] {
+  const dir = join(browsersPath, `chromium_headless_shell-${revision}`);
+  if (!existsSync(join(dir, MARKER))) return [];
+  const wrote: string[] = [];
+  for (const m of PLAYWRIGHT_MARKERS) {
+    const p = join(dir, m);
+    if (lexists(p)) continue;
+    // O_EXCL: never follows a link or overwrites anything; the same default mode the installer's markers get
+    writeFileSync(p, '', { flag: 'wx' });
+    wrote.push(m);
+  }
+  return wrote;
+}
+
 export type RunnerChromiumStatus =
   | { supported: false; reason: string }
   | {
@@ -293,26 +337,46 @@ export const playwrightChromiumUserInstall: UserInstallResolver = async (ctx) =>
         version: b.revision,
         into: { dir, mode: 'replace' },
         present: join(dir, MARKER),
-        markers: [MARKER],
+        markers: [...PLAYWRIGHT_MARKERS],
       },
     ],
   };
 };
 
-/** The runner-side install entry point (the installer's pre-install offer uses it): installs through the guarded path. */
+/**
+ * The runner-side install entry point (setup and `pdf-renderer install`, both inside keepingToolPin): installs through
+ * the guarded path, then fills in the markers an older install of the same build lacks, so the pin taken afterwards
+ * already holds every file Playwright would write into the folder.
+ */
 export async function installPlaywrightChromium(o: {
   version?: string;
   log: (l: string) => void;
   installer?: UserInstaller;
+  /** The tool folder the installer writes into (default: toolchainsRoot()). */
+  root?: string;
+  platform?: Platform;
+  arch?: string;
 }): Promise<UserInstallResult> {
   const installer = o.installer ?? createUserInstaller();
-  const r = await installer.install(
-    PLAYWRIGHT_TOOL_ID,
-    playwrightChromiumUserInstall,
-    o.version ? { playwrightVersion: o.version } : {},
-    o.log,
-  );
-  return r ?? { ok: false, detail: "Playwright's Chromium is not managed by Guildwise on this platform" };
+  const params: Params = o.version ? { playwrightVersion: o.version } : {};
+  const r = await installer.install(PLAYWRIGHT_TOOL_ID, playwrightChromiumUserInstall, params, o.log);
+  if (!r) return { ok: false, detail: "Playwright's Chromium is not managed by Guildwise on this platform" };
+  if (r.ok) {
+    const req = chromiumRequestFor(
+      params,
+      o.platform ?? (process.platform as Platform),
+      o.arch ?? process.arch,
+    );
+    if (req.kind === 'build') {
+      try {
+        const wrote = completeChromiumMarkers(playwrightBrowsersPath(o.root), req.build.revision);
+        if (wrote.length) o.log(`Playwright Chromium: completed the browser folder (${wrote.join(', ')})`);
+      } catch (err) {
+        o.log(`Playwright Chromium: could not complete the browser folder: ${(err as Error).message}`);
+      }
+    }
+  }
+  return r;
 }
 
 // ------------------------------------------------------------------------------------------- libraries
