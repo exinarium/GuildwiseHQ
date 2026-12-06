@@ -79,6 +79,7 @@ export async function closeDeskItemIn(
   by: { userId: string },
   resolution: DeskResolution,
   note?: string,
+  opts?: { scope?: 'once' | 'always' },
 ): Promise<void> {
   if (!deskItemId) return;
   const item = await one(
@@ -98,6 +99,7 @@ export async function closeDeskItemIn(
             resolution,
             ...(note ? { note } : {}),
             by: { kind: 'user', userId: by.userId },
+            ...(opts?.scope ? { scope: opts.scope } : {}),
           },
         },
         actor: userActor(by.userId),

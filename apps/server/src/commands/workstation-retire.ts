@@ -16,9 +16,12 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
 import { sandboxGate } from './agents.ts';
 import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
+import { settleSwitchItemsOn } from './devops.ts';
 import { devopsRetireEvents } from './devops-retire.ts';
 import { assertTargetRuntime, loadSourceWorkstation, prepareAgentMove } from './sharing.ts';
 import { unlinkWorkstationIn } from './workstations.ts';
+
+const RETIRED_NOTE = 'The DevOps engineer was retired; the request failed.';
 
 const ref = (a: Row): RetireAgentRef => ({ id: a.id, name: a.name, roleKey: a.role_key });
 const notKnown = () => notFound('workstation not found in this organization', 'workstation_not_found');
@@ -353,16 +356,20 @@ export async function retireWorkstation(
     if (active) await unlinkWorkstationIn(ctx, tx as Tx, who.userId, workstationId, ws.user_id, 'owner');
     else {
       const left = devops.filter((a) => a.status === 'active' && a.org_id === who.orgId);
-      if (left.length > 0)
+      if (left.length > 0) {
         await ctx.store.append(
           await devopsRetireEvents(tx, {
             agents: left,
             reason: 'workstation_unpaired',
             actor: by.actor,
             by: who.userId,
+            keepSwitchItems: true,
           }),
           { tx },
         );
+        // only the retired engineers' requests leave the shared switch items; the others keep them open
+        await settleSwitchItemsOn(ctx, tx as Tx, workstationId, { userId: who.userId }, RETIRED_NOTE);
+      }
     }
 
     return {
