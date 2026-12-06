@@ -104,3 +104,54 @@ export async function mp4Duration(file: string): Promise<number> {
     await fh.close();
   }
 }
+
+/**
+ * The length of the video and the audio track in seconds, from the `mdhd` headers (no ffprobe in the publisher's
+ * ffmpeg). A track that is not there is null.
+ */
+export async function mp4TrackDurations(
+  file: string,
+): Promise<{ video: number | null; audio: number | null }> {
+  const total = (await stat(file)).size;
+  const fh = await open(file, 'r');
+  try {
+    const read = async (pos: number, len: number): Promise<Buffer> => {
+      const buf = Buffer.alloc(len);
+      const { bytesRead } = await fh.read(buf, 0, len, pos);
+      return buf.subarray(0, bytesRead);
+    };
+    let pos = 0;
+    let moov: Buffer | null = null;
+    for (let n = 0; pos + 8 <= total && n < MAX_TOP_LEVEL_BOXES; n++) {
+      const head = await read(pos, 16);
+      if (head.length < 8) break;
+      let size = head.readUInt32BE(0);
+      const type = head.toString('latin1', 4, 8);
+      let header = 8;
+      if (size === 1) {
+        if (head.length < 16) break;
+        size = Number(head.readBigUInt64BE(8));
+        header = 16;
+      } else if (size === 0) size = total - pos;
+      if (size < header || pos + size > total) break;
+      if (type === 'moov' && size - header <= MAX_MOOV) moov = await read(pos + header, size - header);
+      pos += size;
+    }
+    const out: { video: number | null; audio: number | null } = { video: null, audio: null };
+    if (!moov) return out;
+    for (const trak of children(moov).filter((b) => b.type === 'trak')) {
+      const mdia = children(trak.payload).find((b) => b.type === 'mdia');
+      if (!mdia) continue;
+      const kids = children(mdia.payload);
+      const mdhd = kids.find((b) => b.type === 'mdhd');
+      const hdlr = kids.find((b) => b.type === 'hdlr');
+      const seconds = mdhd ? headerSeconds(mdhd.payload) : null;
+      const handler = hdlr && hdlr.payload.length >= 12 ? hdlr.payload.toString('latin1', 8, 12) : '';
+      if (handler === 'vide') out.video = seconds;
+      else if (handler === 'soun') out.audio = seconds;
+    }
+    return out;
+  } finally {
+    await fh.close();
+  }
+}

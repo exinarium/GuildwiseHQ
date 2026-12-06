@@ -29,7 +29,7 @@ import {
   useToast,
 } from '../ui.tsx';
 import { MetaDiagnosis } from './MetaDiagnosis.tsx';
-import { needsRerender, RerenderNotice } from './RerenderNotice.tsx';
+import { needsRerender, ReelsCopyLine, RerenderNotice } from './RerenderNotice.tsx';
 import { ScheduleStep } from './ScheduleStep.tsx';
 
 const STATUS_LABEL = {
@@ -432,6 +432,7 @@ export function VideoReview({
                 <div className="mt-1">
                   <RerenderNotice
                     share={s}
+                    postId={post.id}
                     loading={renderAgain.isPending}
                     onRerender={() =>
                       renderAgain.mutate(
@@ -442,6 +443,7 @@ export function VideoReview({
                   />
                 </div>
               )}
+              <ReelsCopyLine share={s} />
               {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}
               {safeHref(s.url) && (
                 <>

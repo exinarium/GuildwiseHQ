@@ -333,6 +333,7 @@ function ScheduledPost({
         <RerenderNotice
           key={s.network}
           share={s}
+          postId={post.id}
           loading={rerender.isPending && rerender.variables?.network === s.network}
           onRerender={() => renderAgain(s.network as VideoDestination)}
         />

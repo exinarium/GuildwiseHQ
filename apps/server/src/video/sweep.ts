@@ -20,6 +20,7 @@ import {
   workerOutdated,
   workerOutdatedMessage,
 } from '@aom/shared';
+import type { ReelsCopyResult } from '@aom/video';
 import { appVersion } from '../app-version.ts';
 import { decryptSecret } from '../auth/secrets.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
@@ -47,11 +48,14 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
+import { notifyPlatformDesk } from '../platform-team/desk.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
+  type IgFallback,
   isoOrNull,
   readFileRejection,
+  readIgFallback,
   rejectionReasons,
   sameArtifact,
 } from './file-rejection.ts';
@@ -117,6 +121,8 @@ export interface SweepDeps {
   version?: string | null;
   /** Checks a rendered MP4 against the Reels rules. Defaults to `checkReelsFile` of @aom/video (loaded on first use). */
   reelsCheck?: (file: string) => Promise<ReelsCheck>;
+  /** Makes the strict Reels copy Instagram gets after it refused the original. Defaults to `makeReelsCopy` of @aom/video. */
+  reelsCopy?: (src: string, dest: string) => Promise<ReelsCopyResult>;
 }
 
 const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
@@ -124,8 +130,15 @@ const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
   return checkReelsFile(file);
 };
 
-/** A second try, after Instagram refused a file that meets every Reels rule (the one bounded extra attempt). */
-const FILE_RETRY_MS = 5 * 60_000;
+const defaultReelsCopy = async (src: string, dest: string): Promise<ReelsCopyResult> => {
+  const { makeReelsCopy } = await import('@aom/video');
+  return makeReelsCopy(src, dest);
+};
+
+/** The name of the Reels copy next to the render's MP4. */
+export const REELS_COPY_NAME = 'instagram-reels.mp4';
+/** A Reels copy nobody posted is removed after this long. */
+const REELS_COPY_KEEP_MS = 14 * 86_400_000;
 
 const defaultRender: RenderFn = async (script, opts) => {
   const { renderScript } = await import('./renders.ts');
@@ -853,9 +866,10 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     if (alert) await alertOnce(ctx, network, `A video failed for good: ${message}`, true);
   };
   const reelsCheck = deps.reelsCheck ?? defaultReelsCheck;
+  const reelsCopy = deps.reelsCopy ?? defaultReelsCopy;
   const checked = (
     renderId: string,
-    outcome: 'needs_rerender' | 'one_more_attempt' | 'check_failed' | 'preflight_ok',
+    outcome: 'needs_rerender' | 'one_more_attempt' | 'check_failed' | 'preflight_ok' | 'reels_copy',
     check: ReelsCheck | null,
     note?: string,
   ) =>
@@ -882,7 +896,17 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       },
     ]);
   // what the Instagram branch of the catch needs to know about the file that was sent
-  let ig: { file: string; fp: FileRejection['artifact']; rej: FileRejection | undefined } | undefined;
+  let ig:
+    | {
+        file: string;
+        fp: FileRejection['artifact'];
+        rej: FileRejection | undefined;
+        fb: IgFallback | undefined;
+      }
+    | undefined;
+  // the Instagram file actually sent: the strict Reels copy, or the original (undefined)
+  let sentCopy: IgFallback | undefined;
+  let sendFile: string | undefined;
   try {
     if (Object.keys(state).length === 0 && now.getTime() > deadline)
       return void (await fail(
@@ -910,10 +934,19 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         bytes: statSync(file).size,
       };
       const rej = readFileRejection(detail);
-      ig = { file, fp, rej };
-      if (rej && sameArtifact(rej.artifact, fp)) {
-        // the same file Instagram refused: it is never sent again, however the share got back to pending
-        if (rej.kind !== 'rejected_compliant' || rej.rejections >= 2)
+      const fbAll = readIgFallback(detail);
+      const fb = fbAll && sameArtifact(fbAll.artifact, fp) ? fbAll : undefined;
+      ig = { file, fp, rej, fb };
+      if (fb?.status === 'made') {
+        // Instagram refused the original: it gets the strict Reels copy, and only Instagram
+        const copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+        if (!copy || !existsSync(copy))
+          return void (await fail('the Instagram Reels copy is gone; retry the share', false));
+        sentCopy = fb;
+        sendFile = copy;
+      } else if (rej && sameArtifact(rej.artifact, fp)) {
+        // the same file Instagram refused: it is never sent again, unless it meets every rule and no copy was tried yet
+        if (rej.kind !== 'rejected_compliant' || fb)
           return void (await fail(
             `Instagram refused this video file and it is not sent again; it needs a new render: ${rejectionReasons(rej)}`.slice(
               0,
@@ -971,8 +1004,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       network,
       accountId: ch.account_id,
       credentials,
-      filePath: file,
-      bytes: statSync(file).size,
+      filePath: sendFile ?? file,
+      bytes: statSync(sendFile ?? file).size,
       durationSeconds: Number(render.duration_s ?? 0),
       text: cap.text,
       facets: cap.facets,
@@ -986,6 +1019,17 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       now: () => ctx.clock.now().getTime(),
     });
     delete detail.metaDiagnosis;
+    if (sentCopy && out.done) {
+      // Instagram took the copy: the share records which file it got, and the copy is not needed any more
+      if (sentCopy.file) await rm(join(ctx.config.videoDir, sentCopy.file), { force: true });
+      detail.igFallback = {
+        ...sentCopy,
+        status: 'accepted',
+        file: null,
+        removedAt: now.toISOString(),
+      } satisfies IgFallback;
+      ctx.log.info({ postId: post.id, bytes: sentCopy.bytes }, 'Instagram accepted the Reels copy');
+    }
     if (!out.done) {
       await setShare(`status='pending', error=$4, next_attempt_at=$5, detail=$6::jsonb`, [
         out.note,
@@ -1032,18 +1076,44 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     }
     if (kind === 'file' && ig) {
       // the network refused this very file: the same bytes are never sent again for the same reason
-      const { fp, rej } = ig;
+      const { fp, rej, fb } = ig;
       const base = { artifact: fp, at: now.toISOString(), error: message };
-      if (rej && sameArtifact(rej.artifact, fp)) {
-        // refused a second time although it meets every rule: the end of the bounded extra attempt
-        const second: FileRejection = { ...rej, ...base, rejections: rej.rejections + 1 };
+      const diagnosis = diag ?? null;
+      if (sentCopy) {
+        // refused a second time, now with the copy: both errors are kept and the owner posts it by hand
+        const refused: IgFallback = {
+          ...sentCopy,
+          status: 'refused',
+          copy: { error: message, diagnosis },
+        };
+        const text =
+          `Instagram refused the original and the Reels copy: original: ${refused.original.error}; copy: ${message}`.slice(
+            0,
+            480,
+          );
+        refused.deskItemId = await raiseManualPostItem(ctx, post, render, refused, text);
+        detail.igFallback = refused;
+        return void (await fail(text, true, {
+          kind: 'rejected_compliant',
+          ...base,
+          rejections: 2,
+          error: text,
+          check: rej?.check ?? null,
+        }));
+      }
+      if (fb) {
+        // a copy was tried for this file before (it could not be made): no second transcode
         return void (await fail(
           `Instagram refused this file again although it meets the Reels rules; it is not sent again: ${message}`.slice(
             0,
             480,
           ),
           true,
-          second,
+          {
+            ...(rej ?? { kind: 'rejected_compliant' as const, check: null }),
+            ...base,
+            rejections: (rej?.rejections ?? 0) + 1,
+          },
         ));
       }
       let check: ReelsCheck | null = null;
@@ -1084,18 +1154,56 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         }));
       }
       const rec: FileRejection = { kind: 'rejected_compliant', ...base, rejections: 1, check };
-      await checked(fp.renderId, 'one_more_attempt', check);
+      await checked(fp.renderId, 'reels_copy', check);
       ctx.log.warn(
         { postId: post.id, check },
-        'Instagram rejected a file that meets the Reels rules; one more attempt',
+        'Instagram rejected a file that meets the Reels rules; making the Reels copy',
       );
-      if (now.getTime() + FILE_RETRY_MS > deadline)
+      const original = { error: message, diagnosis: diag ?? null };
+      const copyFile = join(dirname(ig.file), REELS_COPY_NAME);
+      await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
+      let made: ReelsCopyResult | null = null;
+      let why = '';
+      try {
+        made = await reelsCopy(ig.file, copyFile);
+        if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
+      } catch (e) {
+        why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+      }
+      const record = (status: IgFallback['status']): IgFallback => ({
+        artifact: fp,
+        file: made && status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
+        status,
+        at: now.toISOString(),
+        bytes: made?.bytes ?? null,
+        videoKbps: made?.videoKbps ?? null,
+        passes: made?.passes ?? 0,
+        sizeOk: made?.sizeOk ?? false,
+        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
+        warnings: made?.warnings ?? [],
+        check: made?.check ?? null,
+        original,
+      });
+      if (!made || why) {
+        if (made) await rm(copyFile, { force: true });
+        detail.igFallback = record('transcode_failed');
+        const text =
+          `Instagram refused the file and the Reels copy could not be made: ${why} (original: ${message})`.slice(
+            0,
+            480,
+          );
+        return void (await fail(text, true, { ...rec, error: text }));
+      }
+      if (now.getTime() + 60_000 > deadline) {
+        detail.igFallback = record('made');
         return void (await fail(`gave up 6 hours after the slot: ${message}`, true, rec));
+      }
+      detail.igFallback = record('made');
       const { dest: _dropped, ...rest } = detail;
       await setShare(`status='pending', attempts=$4, error=$5, next_attempt_at=$6, detail=$7::jsonb`, [
         (share.attempts as number) + 1,
         message,
-        new Date(now.getTime() + FILE_RETRY_MS),
+        now,
         JSON.stringify({ ...rest, fileRejection: rec }),
       ]);
       return;
@@ -1123,6 +1231,111 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       JSON.stringify({ ...detail, dest: state }),
     ]);
   }
+}
+
+/**
+ * Instagram refused the original and the Reels copy: the owner posts it by hand. A Desk item on the platform desk with the
+ * download of the copy; with no platform team designated, a mail instead. Returns the Desk item id.
+ */
+async function raiseManualPostItem(
+  ctx: Ctx,
+  post: Row,
+  render: Row,
+  fb: IgFallback,
+  text: string,
+): Promise<string | undefined> {
+  const meta = post.meta as VideoPostMeta;
+  const downloadPath = `/api/platform/video/posts/${post.id}/shares/instagram/reels-copy.mp4`;
+  const postPath = '/platform/blog?tab=videos';
+  const size = fb.bytes
+    ? `${(fb.bytes / 1e6).toFixed(1)} MB, ${fb.videoKbps ?? '?'} kbit/s video`
+    : 'size unknown';
+  const body = [
+    `Instagram refused the video "${meta.title}" and the strict Reels copy made from it.`,
+    `Original: ${fb.original.error}`,
+    `Copy (${size}): ${fb.copy?.error ?? ''}`,
+    'Download the copy, post it in the Instagram app, then resolve this item.',
+  ].join('\n\n');
+  const raised = await notifyPlatformDesk(ctx, {
+    subjectKey: `video-ig-manual:${post.id}`,
+    kind: 'alert',
+    subkind: 'video_manual_post',
+    title: `Instagram refused "${meta.title}": post it by hand`,
+    body,
+    data: {
+      postId: post.id,
+      network: 'instagram',
+      title: meta.title,
+      downloadPath,
+      postPath,
+      originalError: fb.original.error,
+      copyError: fb.copy?.error ?? null,
+      bytes: fb.bytes,
+    },
+  }).catch((err: unknown) => {
+    ctx.log.error({ err, postId: post.id }, 'the manual-post Desk item could not be raised');
+    return null;
+  });
+  if (raised) return raised.deskItemId;
+  await alertVideoOnce(
+    ctx,
+    `ig-manual:${post.id}:${render.id}`,
+    'Instagram refused a video: post it by hand',
+    `${text}\n\nDownload the Reels copy (signed in as a super admin): ${ctx.config.publicOrigin}${downloadPath}`,
+  ).catch(() => false);
+  return undefined;
+}
+
+/**
+ * Removes the Reels copies nobody needs any more (the app's volume is read-only, so only the worker deletes): the share was
+ * sent, the Desk item is no longer open, the render is not the post's current one (or is purged), the post is not approved,
+ * or the copy is 14 days old. A copy that is about to be sent (`made`, share pending or posting) stays.
+ */
+export async function cleanupReelsCopies(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now();
+  const list = await rows(
+    ctx.pool,
+    `SELECT s.post_id, s.status, s.detail, p.status AS post_status, p.approved_render_id, p.revision AS post_revision,
+            r.id AS render_id, r.revision AS render_revision, r.purged_at,
+            (SELECT d.status FROM desk_items d WHERE d.id::text = s.detail->'igFallback'->>'deskItemId') AS desk_status
+       FROM social_shares s
+       JOIN video_posts p ON p.id = s.post_id
+       LEFT JOIN video_renders r ON r.id = (s.detail->'igFallback'->'artifact'->>'renderId')::uuid
+      WHERE s.source='video' AND s.network='instagram' AND s.detail->'igFallback'->>'file' IS NOT NULL`,
+    [],
+  );
+  let removed = 0;
+  for (const s of list) {
+    const fb = readIgFallback(s.detail);
+    if (!fb?.file) continue;
+    const live = s.status === 'pending' || s.status === 'posting';
+    if (fb.status === 'made' && live) {
+      const current = s.approved_render_id
+        ? s.approved_render_id === s.render_id
+        : s.render_revision === s.post_revision;
+      if (current && s.post_status === 'approved' && !s.purged_at) continue;
+    }
+    const gone =
+      s.status === 'sent' ||
+      (fb.deskItemId !== undefined && s.desk_status !== 'open') ||
+      !s.render_id ||
+      !!s.purged_at ||
+      s.post_status !== 'approved' ||
+      (s.approved_render_id ? s.approved_render_id !== s.render_id : s.render_revision !== s.post_revision) ||
+      now.getTime() - Date.parse(fb.at) > REELS_COPY_KEEP_MS ||
+      fb.status === 'accepted';
+    if (!gone) continue;
+    const full = artifactPath(ctx, { copy: fb.file }, 'copy');
+    if (full) await rm(full, { force: true });
+    await exec(
+      ctx.pool,
+      `UPDATE social_shares SET detail = jsonb_set(jsonb_set(detail, '{igFallback,file}', 'null'::jsonb), '{igFallback,removedAt}', to_jsonb($2::text))
+        WHERE post_id=$1 AND network='instagram' AND source='video'`,
+      [s.post_id, now.toISOString()],
+    );
+    removed++;
+  }
+  return removed;
 }
 
 /** Claims and posts one due destination share (a slot that has come, a retry that is due). Returns true when it did something. */
@@ -1543,6 +1756,7 @@ export async function videoTick(
     uploaded = await uploadNext(ctx);
     // the slots that have come: up to a handful of destinations per pass (each can take minutes)
     for (let i = 0; i < 5 && (await postNextDestination(ctx, deps)); i++) uploaded = true;
+    await cleanupReelsCopies(ctx).catch((err) => ctx.log.warn({ err }, 'Reels copy cleanup failed'));
     await recheckPublished(ctx).catch((err) => ctx.log.error({ err }, 'video re-check failed'));
     cleaned = await cleanupVideos(ctx).catch((err) => {
       ctx.log.error({ err }, 'video cleanup failed');
