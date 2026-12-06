@@ -1,5 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { hygieneRepo, originReadRef } from '../src/devops/hygiene.ts';
@@ -173,6 +174,38 @@ describe('hygiene: a force-push is told from the runner’s own earlier read', (
 
     expect(result.rewritten).toBeUndefined();
     expect(sh(repo.origin, 'git', ['log', '--format=%s', 'main'])).toContain('mine.txt');
+  });
+});
+
+describe('hygiene: a forged loose object changes no ancestry answer', () => {
+  it("the clone's copy of origin's tip claims the local commit as parent: the local commit is not dropped", async () => {
+    const repo = makeRepo();
+    sh(repo.clone, 'git', ['checkout', '-q', '-b', 'feature/x']);
+    sh(repo.clone, 'git', ['checkout', '-q', 'main']);
+    const mine = commit(repo.clone, 'mine.txt');
+    const other = join(tmp(), 'other');
+    sh(repo.root, 'git', ['clone', '-q', repo.origin, other]);
+    const fresh = commit(other, 'theirs.txt');
+    sh(other, 'git', ['push', '-q', 'origin', 'main']);
+    sh(repo.clone, 'git', ['fetch', '-q', 'origin']);
+    sh(repo.clone, 'git', ['checkout', '-q', 'feature/x']);
+    const tree = sh(repo.clone, 'git', ['rev-parse', `${fresh}^{tree}`]);
+    const file = join(repo.clone, '.git', 'objects', fresh.slice(0, 2), fresh.slice(2));
+    rmSync(file, { force: true });
+    mkdirSync(join(file, '..'), { recursive: true });
+    const body = Buffer.from(
+      `tree ${tree}\nparent ${mine}\nauthor a <a@x> 1 +0000\ncommitter a <a@x> 1 +0000\n\nforged\n`,
+    );
+    writeFileSync(file, deflateSync(Buffer.concat([Buffer.from(`commit ${body.length}\0`), body])));
+    // the shared clone is fooled: the local commit looks contained in origin's tip
+    expect(sh(repo.clone, 'git', ['rev-list', mine, '--not', fresh])).toBe('');
+
+    const { result } = await hygieneRepo(spec(repo));
+
+    // never "behind" (a fast-forward that drops the local commit): a conflict or an error, nothing pushed
+    expect(sh(repo.clone, 'git', ['rev-parse', 'main'])).toBe(mine);
+    expect(result.problem).not.toBeNull();
+    expect(originHead(repo)).toBe(fresh);
   });
 });
 
