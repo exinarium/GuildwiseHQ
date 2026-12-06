@@ -49,9 +49,8 @@ import { sealOrg } from './seal-helpers.ts';
 cleanupTmp();
 
 /** The real bubblewrap can make a box here (Linux, unprivileged user namespaces). */
-const realBwrap =
-  process.platform === 'linux' &&
-  spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true']).status === 0;
+const BWRAP_PROBE = ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true'];
+const realBwrap = process.platform === 'linux' && spawnSync('bwrap', BWRAP_PROBE).status === 0;
 
 // ------------------------------------------------------------------------------------------------- the fake codex
 
