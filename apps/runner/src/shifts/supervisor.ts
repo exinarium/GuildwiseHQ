@@ -4719,6 +4719,7 @@ export class ShiftSupervisor {
                   worktree: wt.path,
                   argv,
                   network: 'none',
+                  minimalHostEnv: true,
                   ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
                 });
                 tmps.push(l.tmp);
@@ -5010,6 +5011,7 @@ export class ShiftSupervisor {
             worktree: wt,
             argv,
             network: 'none',
+            minimalHostEnv: true,
           });
           tmps.push(l.tmp);
           return l;

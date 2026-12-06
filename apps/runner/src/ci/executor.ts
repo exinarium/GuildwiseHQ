@@ -45,6 +45,7 @@ export interface CiExecutorDeps {
     extraEnv: Record<string, string>;
     services: CiServiceForward[];
     requireSandbox: true;
+    minimalHostEnv: true;
   }): Promise<CheckLaunch>;
   /** The job's secrets (ci/secrets.ts with the payload's grants). */
   secretsFor(p: CiRunPayload, job: CiJob): ReturnType<Parameters<typeof runCiJobs>[0]['secretsFor']>;
@@ -265,6 +266,7 @@ export class CiExecutor {
             extraEnv: o.extraEnv,
             services: o.services,
             requireSandbox: true,
+            minimalHostEnv: true,
           }),
         logDir: join(this.deps.logsDir, 'ci', p.runId),
         ...(this.deps.signal ? { signal: this.deps.signal } : {}),

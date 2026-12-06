@@ -37,6 +37,7 @@ function setup(over: Partial<CiExecutorDeps> = {}) {
     checkLaunch: async (o) => {
       spawned.push(o.argv);
       expect(o.requireSandbox).toBe(true);
+      expect(o.minimalHostEnv).toBe(true);
       expect(o.network).toBe('none');
       return { cmd: o.argv[0] as string, args: o.argv.slice(1), env: { PATH: process.env.PATH ?? '' } };
     },

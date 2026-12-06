@@ -86,6 +86,12 @@ describe('CI checks: variables and step folders', () => {
       'PERL5LIB',
       'RUBYLIB',
       'GIT_DIR',
+      'GLIBC_TUNABLES',
+      'GCONV_PATH',
+      'LOCPATH',
+      'MALLOC_ARENA_MAX',
+      'MALLOC_CHECK_',
+      'MALLOC_PERTURB_',
       'AOM_TOKEN',
       'CLAUDE_CONFIG_DIR',
       'ANTHROPIC_API_KEY',
@@ -113,6 +119,10 @@ describe('CI checks: variables and step folders', () => {
         repo: 'r',
         jobs: [{ name: 'j', steps: [{ name: 's', run: 'x' }], ...job }],
       });
+    expect(v({ secrets: ['GLIBC_TUNABLES'] })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('the secret GLIBC_TUNABLES'),
+    });
     expect(v({ secrets: ['LD_PRELOAD'] })).toMatchObject({
       ok: false,
       error: expect.stringContaining('the secret LD_PRELOAD'),

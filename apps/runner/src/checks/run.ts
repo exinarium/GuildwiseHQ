@@ -27,6 +27,8 @@ export interface CheckLaunch {
   cmd: string;
   args: string[];
   env: Record<string, string>;
+  /** Arguments bwrap reads from fd 3 (`--args 3`): the sandbox environment, kept out of the world-readable command line. */
+  fdArgs?: readonly string[];
   sandbox?: 'sandboxed' | 'off';
   /** Private tmp dir to remove afterwards (the caller does). */
   tmp?: string;
@@ -162,8 +164,18 @@ export function capture(
         env: l.env,
         detached: process.platform !== 'win32',
         shell: process.platform === 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: l.fdArgs ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
       });
+      if (l.fdArgs) {
+        const fd3 = child.stdio?.[3] as (NodeJS.WritableStream & { resume?: () => void }) | null | undefined;
+        if (fd3) {
+          // bwrap failed to start or exited early: EPIPE must not crash the runner
+          fd3.on('error', () => {});
+          // a job writing to its inherited fd 3 must never block
+          fd3.resume?.();
+          fd3.end(Buffer.from(l.fdArgs.map((a) => `${a}\0`).join(''), 'utf8'));
+        }
+      }
     } catch (err) {
       resolveP({
         output: '',
