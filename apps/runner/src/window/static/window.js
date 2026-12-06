@@ -395,6 +395,50 @@
       h('span', null, h('span', { text: label }), sub ? h('small', { text: sub }) : null),
     );
   }
+  /**
+   * Per deploy target: pinned publishes must also match the exact version (a new version asks again; a passkey may
+   * approve it). "Every target" covers targets added later too; while it is on, the per-target ticks are shown ticked.
+   */
+  function pinCommitBlock(d) {
+    const all = !!d.pinCommitAll;
+    const targets = d.targets || [];
+    const label = (t) =>
+      t.seen ? `${t.name} (${t.env}, ${t.projectKey})` : `${t.id} (not seen on this computer)`;
+    return h(
+      'div',
+      { id: 'deploy-pin-commit' },
+      h('p', {
+        text: 'Pinned publishes must also match the exact version (a new version asks again; a passkey can approve it):',
+      }),
+      check(
+        'Every target, also new ones',
+        'Safer: every new version asks again.',
+        all,
+        toggle(
+          (on) =>
+            on
+              ? 'Make pinned publishes to every target ask again for every new version?'
+              : 'Let pinned publishes run any new version, unless you tick a target below?',
+          (on) => ({ action: 'deploy.pinCommit', target: '*', on }),
+        ),
+      ),
+      ...targets.map((t) =>
+        check(
+          label(t),
+          all ? "Untick 'Every target' first." : t.seen ? t.id : null,
+          all || t.pinCommit,
+          toggle(
+            (on) =>
+              on
+                ? `Make pinned publishes to ${t.name || t.id} ask again for every new version?`
+                : `Let pinned publishes to ${t.name || t.id} run any new version without asking?`,
+            (on) => ({ action: 'deploy.pinCommit', target: t.id, on }),
+          ),
+          all,
+        ),
+      ),
+    );
+  }
   /** A12: the trust profile. Strict: ask for everything. Standard: the routine jobs listed here run without asking. */
   // A12.4: the repositories whose dependency installs run without asking; one click removes one (narrowing)
   function depsReposBlock(a, note) {
@@ -776,18 +820,7 @@
           (on) => ({ action: 'deploy.mode', mode: on ? 'ask' : 'off' }),
         ),
       ),
-      check(
-        'Pinned publishes must also match the exact version',
-        'Safer: a new version asks again.',
-        a.deploy.pinCommit,
-        toggle(
-          (on) =>
-            on
-              ? 'Make pinned publishes ask again for every new version?'
-              : 'Let pinned publishes run for any new version?',
-          (on) => ({ action: 'deploy.pinCommit', on }),
-        ),
-      ),
+      pinCommitBlock(a.deploy),
       a.deploy.pins
         ? h(
             'div',

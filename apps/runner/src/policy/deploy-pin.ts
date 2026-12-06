@@ -20,7 +20,7 @@ export const sha256Hex = (text: string | Buffer): string => createHash('sha256')
  * settings, command kind). The bundle hash covers every file of the approved recipe: the script, its arguments, the env
  * names and non-secret values, the secret NAMES and the health and smoke settings; the runner recomputes it from the vault
  * and refuses a mismatch before anything runs. Secret values are not in it: a reseal is itself held. `commit` is in the
- * bound hash only (`deployPinCommit`) [rv4-5]. Volatile fields (run id, expiry) are left out, so a redeploy of the same
+ * bound hash only (targets in `deployPinCommitTargets`) [rv4-5]. Volatile fields (run id, expiry) are left out, so a redeploy of the same
  * command matches.
  */
 export function deployPinHashes(p: DeployExecPayload): { base: string; bound: string | null } {

@@ -155,7 +155,7 @@ describe('guildwise-runner setup [R20]', () => {
       runnerUser: { mode: 'dedicated', name: 'guildwise-runner' },
       docker: 'rootless',
       deploy: 'ask',
-      deployPinCommit: false,
+      deployPinCommitTargets: [],
       acceptRootEquivalent: false,
       startupRefusal: true,
       setupDone: true,
@@ -203,7 +203,9 @@ describe('guildwise-runner setup [R20]', () => {
     expect(p.devops).toEqual({ agents: { [ORG_A]: AGENT_A, [ORG_B]: AGENT_B } });
     expect(p.docker).toBe('none');
     expect(p.deploy).toBe('off');
-    expect(p.deployPinCommit).toBe(true);
+    // --deploy-pin-commit binds every deploy target
+    expect(p.deployPinCommitTargets).toEqual(['*']);
+    expect(m.out.join('\n')).toMatch(/pinned to the commit for every target/);
     expect(p.allowUnsignedUpdatesFrom).toEqual(['https://hq.example.com']);
     expect(p.devopsRequests).toBe('ask');
     expect(r.adminCommands).toEqual([]);

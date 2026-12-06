@@ -7,12 +7,13 @@ import { ceilingRootRefusal } from '../box/folder-check.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
 import { resolveDataDir } from '../paths.ts';
 import { groupAuditEntries } from '../policy/approvals.ts';
+import { DeployTargetsSeen, deployTargetRows, type SeenTarget } from '../policy/deploy-targets-seen.ts';
 import { setupPending } from '../policy/gate.ts';
 import * as grants from '../policy/grants.ts';
 import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
-import type { Policy } from '../policy/schema.ts';
+import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
@@ -180,6 +181,15 @@ function dockerText(p: Policy): string {
   }
 }
 
+/** The deploy targets seen on this computer (display only: names for the per-target commit binding). */
+function seenDeployTargets(deps: ApprovalsWindowDeps): SeenTarget[] {
+  try {
+    return deps.deployTargets ? deps.deployTargets() : new DeployTargetsSeen(deps.policy.dir).list();
+  } catch {
+    return [];
+  }
+}
+
 export function buildState(ctx: WindowContext): Record<string, unknown> {
   const { deps } = ctx;
   const read = deps.policy.read();
@@ -312,7 +322,13 @@ export function buildState(ctx: WindowContext): Record<string, unknown> {
         name: r.name,
         allowed: !!p.installScripts[grants.repoScriptsKey(r.url)],
       })),
-      deploy: { mode: p.deploy, pinCommit: p.deployPinCommit, pins: p.deployPins.length },
+      deploy: {
+        mode: p.deploy,
+        pins: p.deployPins.length,
+        // per deploy target: "every target" ("*"), then one row per target seen here or listed (a stale id included)
+        pinCommitAll: p.deployPinCommitTargets.includes(PIN_COMMIT_ALL),
+        targets: deployTargetRows(p, seenDeployTargets(deps)),
+      },
       formatterPins: p.formatterPins,
       vaultRemotes: p.vaultRemotes.map((v) => ({ vaultId: v.vaultId, remote: v.remote })),
       passkeys: {
@@ -449,7 +465,13 @@ export const ChangeSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('repo.scripts'), url: z.string().max(500), allow: z.boolean() }).strict(),
   z.object({ action: z.literal('deploy.mode'), mode: z.enum(['ask', 'off']) }).strict(),
-  z.object({ action: z.literal('deploy.pinCommit'), on: z.boolean() }).strict(),
+  z
+    .object({
+      action: z.literal('deploy.pinCommit'),
+      target: z.union([z.uuid(), z.literal(PIN_COMMIT_ALL)]),
+      on: z.boolean(),
+    })
+    .strict(),
   z.object({ action: z.literal('deploy.unpin'), hash: z.union([Sha, z.literal('all')]) }).strict(),
   z.object({ action: z.literal('formatter.pin'), hash: Sha, add: z.boolean() }).strict(),
   z.object({ action: z.literal('passkey.trust'), credentialId: CredId }).strict(),
@@ -566,7 +588,8 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
         // the pin only after the compare-and-set succeeded: a changed item never adds a pin
         if (c.pin && r.pin) {
           const pin = r.pin;
-          deps.policy.update((p) => grants.deployPinHeld(p, pin));
+          const targetId = grants.heldDeployTargetId(r);
+          deps.policy.update((p) => grants.deployPinHeld(p, pin, targetId));
         }
         // p8 (S1): the folders only after the compare-and-set, from the matched record (its version covers them)
         let remembered: ReturnType<typeof rememberWriteFolders> | undefined;
@@ -732,12 +755,30 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
           (p) => grants.deployMode(p, c.mode),
           (p) => p.deploy,
         );
-      case 'deploy.pinCommit':
+      case 'deploy.pinCommit': {
+        if (c.target === PIN_COMMIT_ALL)
+          return policyChange(
+            `deployPinCommitTargets:${PIN_COMMIT_ALL}`,
+            (p) => grants.deployPinCommitAll(p, c.on),
+            (p) => p.deployPinCommitTargets.includes(PIN_COMMIT_ALL),
+          );
+        const id = c.target.toLowerCase();
+        const cur = deps.policy.get();
+        // turning one on: only a target seen on this computer or already listed (as repo.scripts for offered repositories)
+        if (
+          c.on &&
+          !cur.deployPinCommitTargets.includes(id) &&
+          !seenDeployTargets(deps).some((t) => t.id === id)
+        )
+          return refuse(403, 'This deploy target has not been seen on this computer.');
+        if (!c.on && cur.deployPinCommitTargets.includes(PIN_COMMIT_ALL))
+          return refuse(409, `Every target is bound to its commit. Untick "Every target" first.`);
         return policyChange(
-          'deployPinCommit',
-          (p) => grants.deployPinCommit(p, c.on),
-          (p) => p.deployPinCommit,
+          `deployPinCommitTargets:${id}`,
+          (p) => grants.deployPinCommitTarget(p, id, c.on),
+          (p) => p.deployPinCommitTargets.includes(id),
         );
+      }
       case 'deploy.unpin':
         return policyChange(
           c.hash === 'all' ? 'all deploy pins' : c.hash,

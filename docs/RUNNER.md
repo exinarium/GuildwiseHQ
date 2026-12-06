@@ -929,7 +929,8 @@ Under Standard, an `env.ensure` runs the dependency installs of the listed repos
 | `--with-ytdlp`, `--no-ytdlp` | item 6: install yt-dlp (default yes) or not. Env: `GUILDWISE_WITH_YTDLP=1\|0` |
 | `--with-playwright-browser`, `--no-playwright-browser` | item 11: download the browser for end-to-end tests now (default no). Env: `GUILDWISE_WITH_PLAYWRIGHT_BROWSER=1\|0`; with neither, setup's default applies |
 | `--wsl-distro-name <name>` | Windows: the WSL distribution the Linux installer runs in (letters, digits, `.`, `_`, `-`) |
-| `--deploy`, `--deploy-pin-commit`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
+| `--deploy-pin-commit` | bind pinned redeploys of every deploy target to the commit (`deployPinCommitTargets: ["*"]`); one target: `guildwise-runner deploy pin-commit on --target <id>` |
+| `--deploy`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
 
 Each also reads a `GUILDWISE_*` variable (`GUILDWISE_DOCKER`, `GUILDWISE_SKIP_BASELINE`, ...). Removed in 1.10.0, and refused: `--sudo`, `--sudo-password-stdin`, `--approve-app`, `--docker narrow|group`.
 
@@ -1047,7 +1048,7 @@ guildwise-runner deny <gid>       # refuses every step of the group
 | `devops write-folders list` / `devops write-folders remove <org> <path>` | the folders DevOps always writes (added only by `approve --always-writes`; remove only) |
 | `repo allow-scripts` / `repo deny-scripts` | let a repository's installs run its scripts (needed for Bundler, `dotnet restore`, Gradle, Maven, pip and similar; npm, pnpm, Yarn, Composer with scripts and plugins off, `go mod download` and `cargo fetch` run without it) |
 | `formatter pin` / `formatter unpin` | a release formatter runs only while its config is unchanged since pinned |
-| `deploy mode`, `deploy pin-commit`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to a commit (`deployPinCommit`), otherwise it builds whatever is on the deployed branch |
+| `deploy mode`, `deploy pin-commit <on\|off> [--target <id\|name>]`, `deploy settings`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to its commit per deploy target (`deployPinCommitTargets`: deploy target ids, or `"*"` for every target, also new ones and ones without an id). A new commit for a listed target is held as `deploy.commit_redeploy` (a passkey may approve it); an unlisted target's pinned redeploy builds whatever is on the deployed branch; a changed command always needs the local yes. Without `--target` it sets every target or none; with one it changes only that target (an id is taken as is, a name must match one target seen here) and refuses turning one off while `"*"` is set. `deploy settings` lists the mode, the pins and each target (from `deploy-targets.json` beside the policy, sealed, recorded when a deploy reaches the gate, display only); a listed id that never deployed here, or a removed target, shows as "not seen on this computer" and is otherwise ignored. A policy with the old boolean `deployPinCommit` reads as `["*"]` (true) or `[]` (false); the seal still verifies and the next write stores the list |
 | `updates allow-unsigned` / `updates disallow-unsigned` | whether this runner may install an unsigned update |
 | `passkey list`, `passkey trust`, `passkey remove` | passkeys whose approvals this runner accepts, each bound to the workstation it was offered for; a trusted passkey stays until removed here |
 | `signing add-key --key-id <id> --key-file <path>`, `signing remove-key`, `signing list` | release signing keys (only the path is stored) |

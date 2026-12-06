@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   DeployTargetSigningSchema,
@@ -8,8 +8,17 @@ import {
   SignedReleaseProofSchema,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_POLICY, PolicySchema, parsePolicy } from '../src/policy/schema.ts';
+import { ensurePolicyKey, seal } from '../src/policy/integrity.ts';
+import {
+  DEFAULT_POLICY,
+  migrateLegacyPolicy,
+  PolicySchema,
+  parsePolicy,
+  pinsCommitFor,
+} from '../src/policy/schema.ts';
+import { PolicyStore } from '../src/policy/store.ts';
 import { RELEASE_KEY_ID, releaseKeyIsPlaceholder } from '../src/update/release-key.ts';
+import { cleanupTmp, tmp } from './helpers.ts';
 
 const FIX = join(import.meta.dirname, 'fixtures/minisign');
 const read = (f: string) => readFileSync(join(FIX, f), 'utf8');
@@ -22,7 +31,7 @@ describe('policy.json schema', () => {
       devops: { agents: {} },
       deploy: 'ask',
       deployPins: [],
-      deployPinCommit: false,
+      deployPinCommitTargets: [],
       devopsRequests: 'ask',
       allowUnsignedUpdatesFrom: [],
       docker: 'none',
@@ -83,6 +92,9 @@ describe('policy.json schema', () => {
     expect(p.passkeys[0]?.signCount).toBe(0);
     expect(p.signingKeys[0]?.autoSign).toBe(false);
     expect(p).not.toHaveProperty('grantedByServer');
+    // per-target pinning: the old boolean on binds every deploy target
+    expect(p.deployPinCommitTargets).toEqual(['*']);
+    expect(p).not.toHaveProperty('deployPinCommit');
   });
 
   it('refuses what local policy never allows', () => {
@@ -190,5 +202,77 @@ describe('release key and test fixtures', () => {
     expect(sig.subarray(0, 2).toString()).toBe('ED');
     expect(Buffer.from(sig.subarray(2, 10)).reverse().toString('hex').toUpperCase()).toBe('8399E5B65A3876B0');
     expect(proof.minisig).toContain('trusted comment: guildwise-runner 1.10.0');
+  });
+});
+
+describe('deployPinCommitTargets: per-target pinning to the commit, migrated from the boolean', () => {
+  cleanupTmp();
+  const T1 = '0190a000-0000-7000-8000-0000000000d1';
+  const T2 = '0190a000-0000-7000-8000-0000000000d2';
+
+  it('deployPinCommit true binds every target (also unknown ones and ones without an id)', () => {
+    const p = parsePolicy('{"deployPinCommit":true}');
+    expect(p.deployPinCommitTargets).toEqual(['*']);
+    expect(p).not.toHaveProperty('deployPinCommit');
+    expect(pinsCommitFor(p, T1)).toBe(true);
+    expect(pinsCommitFor(p, T2)).toBe(true);
+    expect(pinsCommitFor(p, null)).toBe(true);
+  });
+
+  it('deployPinCommit false gives an empty list; any other leftover value fails closed (every target)', () => {
+    const off = parsePolicy('{"deployPinCommit":false}');
+    expect(off.deployPinCommitTargets).toEqual([]);
+    expect(off).not.toHaveProperty('deployPinCommit');
+    expect(pinsCommitFor(off, T1)).toBe(false);
+    expect(parsePolicy('{"deployPinCommit":"yes"}').deployPinCommitTargets).toEqual(['*']);
+    // false next to a list keeps the list
+    expect(
+      PolicySchema.parse({ deployPinCommit: false, deployPinCommitTargets: [T1] }).deployPinCommitTargets,
+    ).toEqual([T1]);
+  });
+
+  it('an already migrated policy is left as it is when parsed again', () => {
+    for (const raw of [
+      { deployPinCommit: true },
+      { deployPinCommit: false },
+      { deployPinCommitTargets: [T1] },
+    ]) {
+      const once = PolicySchema.parse(raw);
+      expect(PolicySchema.parse(once)).toEqual(once);
+      expect(PolicySchema.parse(JSON.parse(JSON.stringify(once)))).toEqual(once);
+    }
+    const listed = PolicySchema.parse({ deployPinCommitTargets: [T1] });
+    expect(pinsCommitFor(listed, T1)).toBe(true);
+    expect(pinsCommitFor(listed, T2)).toBe(false);
+    expect(pinsCommitFor(listed, null)).toBe(false);
+    expect(migrateLegacyPolicy(listed)).toBe(listed);
+  });
+
+  it('refuses entries that are neither a target id nor "*"', () => {
+    expect(PolicySchema.safeParse({ deployPinCommitTargets: ['prod'] }).success).toBe(false);
+    expect(
+      PolicySchema.safeParse({ deployPinCommitTargets: Array.from({ length: 201 }, () => T1) }).success,
+    ).toBe(false);
+  });
+
+  it('a policy sealed with the old boolean still verifies; the next write stores the list and seals it again', () => {
+    const dir = tmp();
+    const key = ensurePolicyKey(dir);
+    writeFileSync(
+      join(dir, 'policy.json'),
+      JSON.stringify(seal(key, { setupDone: true, deployPinCommit: true, deployPins: ['a'.repeat(64)] })),
+    );
+    const s = new PolicyStore(dir);
+    const r = s.read();
+    expect(r.error).toBeNull();
+    expect(r.policy.deployPinCommitTargets).toEqual(['*']);
+    expect(r.policy.deployPins).toEqual(['a'.repeat(64)]);
+    s.update((p) => p);
+    const raw = JSON.parse(readFileSync(s.file, 'utf8'));
+    expect(raw).not.toHaveProperty('deployPinCommit');
+    expect(raw.deployPinCommitTargets).toEqual(['*']);
+    const again = new PolicyStore(dir).read();
+    expect(again.error).toBeNull();
+    expect(again.policy.deployPinCommitTargets).toEqual(['*']);
   });
 });
