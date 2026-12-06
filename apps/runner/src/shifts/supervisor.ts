@@ -812,6 +812,29 @@ type ShiftStartedSyncMain = {
   result: 'merged_into_working' | 'merged_into_card' | 'conflict_in_card' | 'skipped_conflict';
 };
 
+/**
+ * The branches the guard protects for a shift: the configured main branch, the project's working branch, the card's
+ * base and (GWP-80) origin's default branch as origin said at the shift start, never the clone's `origin/HEAD`.
+ */
+export function protectedBranchesOf(s: {
+  msg: Pick<ShiftStartMsg, 'prepare' | 'worktree'> & {
+    brief: { project: Pick<ShiftStartMsg['brief']['project'], 'workingBranch'> };
+  };
+  worktree?: { baseBranch: string };
+  originHead?: string | null;
+}): string[] {
+  return [
+    ...new Set(
+      [
+        s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch,
+        s.msg.brief.project.workingBranch,
+        s.worktree?.baseBranch,
+        s.originHead,
+      ].filter((b): b is string => typeof b === 'string' && b.length > 0),
+    ),
+  ];
+}
+
 /** On-disk record of a running shift (`<dataDir>/active-shifts/<shiftId>.json`). */
 interface PersistedShift {
   msg: ShiftStartMsg;
@@ -3695,6 +3718,9 @@ export class ShiftSupervisor {
       s.baseFromOrigin = true;
       return tip;
     }
+    // Only the agent's "Base commit" note and the diff hints use this clone sha. `baseFromOrigin` stays unset, so
+    // nothing trusted reads it: proposeChecks proposes nothing without it, and internalRefViolations (with a remote)
+    // takes `baseSha` only when `baseFromOrigin` is set.
     return (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
   }
 
@@ -3766,17 +3792,7 @@ export class ShiftSupervisor {
       msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
         ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
         : [];
-    const protectedBranches = [
-      ...new Set(
-        [
-          msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch,
-          msg.brief.project.workingBranch,
-          s.worktree?.baseBranch,
-          // GWP-80: origin's default branch as origin said at the shift start, never the clone's origin/HEAD
-          s.originHead,
-        ].filter((b): b is string => typeof b === 'string' && b.length > 0),
-      ),
-    ];
+    const protectedBranches = protectedBranchesOf(s);
     return {
       worktree,
       roleKey: msg.agent.roleKey,
