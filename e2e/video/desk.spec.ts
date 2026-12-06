@@ -331,7 +331,7 @@ test('record the desk video', async ({ browser }) => {
     await expect(page.getByTestId('desk-list')).toBeVisible();
   });
   await narrate('c1-b', async () => {
-    for (const group of ['Heads-up', 'CEO decisions']) {
+    for (const group of ['For your information', 'CEO decisions']) {
       await page
         .getByRole('region', { name: group })
         .evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
