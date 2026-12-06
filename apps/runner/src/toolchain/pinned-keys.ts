@@ -102,24 +102,31 @@ const minisignKey = (o: PinnedOptions) =>
       message: 'publicKey is not a minisign key with this keyId',
     });
 
+const sourcesSchema = (o: PinnedOptions) =>
+  z
+    .array(
+      z.object({ name: z.string().regex(NAME), prefixes: prefixesSchema(o), source: sourceSchema }).strict(),
+    )
+    .max(200)
+    .default([]);
+
 const listSchema = (o: PinnedOptions) =>
   z
     .object({
       version: z.literal(1),
       keys: z.array(z.discriminatedUnion('type', [openpgpKey(o), minisignKey(o)])).max(200),
-      checksumSources: z
-        .array(
-          z
-            .object({ name: z.string().regex(NAME), prefixes: prefixesSchema(o), source: sourceSchema })
-            .strict(),
-        )
-        .max(200)
-        .default([]),
+      checksumSources: sourcesSchema(o),
+      /** Prefixes a two-source fetch (`--mirror`) may read from; trusted for nothing else. */
+      mirrorSources: sourcesSchema(o),
     })
     .strict()
     .superRefine((l, ctx) => {
       const seen = new Set<string>();
-      for (const n of [...l.keys.map((k) => k.name), ...l.checksumSources.map((c) => c.name)]) {
+      for (const n of [
+        ...l.keys.map((k) => k.name),
+        ...l.checksumSources.map((c) => c.name),
+        ...l.mirrorSources.map((c) => c.name),
+      ]) {
         if (seen.has(n)) ctx.addIssue({ code: 'custom', message: `the name ${n} is used twice` });
         seen.add(n);
       }
@@ -132,9 +139,13 @@ export interface ChecksumSource {
   name: string;
   prefixes: string[];
 }
+/** A `mirrorSources` entry: the same shape as a checksum source. */
+export type MirrorSource = ChecksumSource;
 export interface PinnedList {
   keys: PinnedKey[];
   checksumSources: ChecksumSource[];
+  /** Optional in the file (defaults to none); used only by two-source fetches. */
+  mirrorSources?: MirrorSource[];
 }
 
 export type PinnedLoad = { ok: true; list: PinnedList } | { ok: false; reason: string };
@@ -155,7 +166,14 @@ export function parsePinnedList(text: string, o: PinnedOptions = {}): PinnedLoad
         .map((i) => `${i.path.join('.') || 'file'}: ${i.message}`)
         .join('; '),
     };
-  return { ok: true, list: { keys: r.data.keys, checksumSources: r.data.checksumSources } };
+  return {
+    ok: true,
+    list: {
+      keys: r.data.keys,
+      checksumSources: r.data.checksumSources,
+      mirrorSources: r.data.mirrorSources,
+    },
+  };
 }
 
 /** Reads `<vaultDir>/<folder>/trust/pinned-keys.json`: a regular file, no link on the way, at most 256 KiB. */
@@ -244,6 +262,39 @@ export function fetchAllowHosts(list: PinnedList): string[] {
   const base = [...hosts];
   for (const h of impliedHosts(base)) hosts.add(h);
   return [...hosts];
+}
+
+function hostsOf(prefixes: readonly string[]): string[] {
+  const hosts = new Set<string>();
+  for (const p of prefixes) {
+    try {
+      hosts.add(new URL(p).hostname.toLowerCase());
+    } catch {
+      /* the schema checked it */
+    }
+  }
+  return [...hosts];
+}
+
+/**
+ * The hosts a two-source call's proxy may reach: {@link fetchAllowHosts} plus the hosts of the `mirrorSources` prefixes.
+ * Used only for `--mirror` calls, so the signature and checksum modes keep exactly their own allow-list.
+ */
+export function mirrorAllowHosts(list: PinnedList): string[] {
+  const hosts = new Set(fetchAllowHosts(list));
+  const mirror = hostsOf((list.mirrorSources ?? []).flatMap((m) => m.prefixes));
+  for (const h of mirror) hosts.add(h);
+  for (const h of impliedHosts(mirror)) hosts.add(h);
+  return [...hosts];
+}
+
+/** Every prefix of the list: key prefixes, `checksumSources` and `mirrorSources`. The two-source coverage check uses it. */
+export function allPrefixes(list: PinnedList): string[] {
+  return [
+    ...list.keys.flatMap((k) => k.prefixes),
+    ...list.checksumSources.flatMap((c) => c.prefixes),
+    ...(list.mirrorSources ?? []).flatMap((m) => m.prefixes),
+  ];
 }
 
 /** The pinned keys that may sign for `url`, optionally narrowed by `--key` (name, fingerprint or key id). */

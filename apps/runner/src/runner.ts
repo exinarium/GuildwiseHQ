@@ -4503,6 +4503,7 @@ export class Runner {
         ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
         ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
         ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('mirror') ? { mirror: str('mirror') as string } : {}),
         ...(str('out') ? { out: str('out') as string } : {}),
       },
       {

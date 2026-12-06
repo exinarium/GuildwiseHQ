@@ -173,3 +173,91 @@ describe('aom fetch-pinned', () => {
     expect(text).toContain('NOT VERIFIED (download failed): timed out after 300 s');
   });
 });
+
+describe('aom fetch-pinned --mirror (two-source)', () => {
+  const A = 'https://cdn.example.test/builds/x.zip';
+  const B = 'https://storage.example.test/pub/x.zip';
+  const OTHER = 'c'.repeat(64);
+  const AGREE = {
+    ok: true,
+    status: 'sources_agree',
+    exitCode: 0,
+    file: { name: 'x.zip', url: A, size: 7, sha256: HASH },
+    twoSource: {
+      outcome: 'match',
+      sources: [
+        { url: A, finalUrl: A, size: 7, sha256: HASH },
+        { url: B, finalUrl: B, size: 7, sha256: HASH },
+      ],
+    },
+  };
+  const DIFFER = {
+    ok: false,
+    status: 'verification_failed',
+    exitCode: 3,
+    reason: `the two sources differ: ${A} has sha256 ${HASH} (7 bytes), ${B} has sha256 ${OTHER} (8 bytes); neither digest is usable`,
+    file: { name: 'x.zip', url: A },
+    twoSource: {
+      outcome: 'mismatch',
+      sources: [
+        { url: A, finalUrl: A, size: 7, sha256: HASH },
+        { url: B, finalUrl: B, size: 8, sha256: OTHER },
+      ],
+    },
+  };
+
+  it('sends --mirror as mirror, prints the digest and both URLs and exits 0', async () => {
+    const { run, rpcs, out } = await setup(AGREE);
+    expect(await run('fetch-pinned', '--url', A, '--mirror', B)).toBe(0);
+    expect(rpcs).toEqual([{ method: 'fetch.pinned', params: { url: A, mirror: B } }]);
+    const text = out.join('');
+    expect(text).toContain(`url:     ${A}`);
+    expect(text).toContain(`mirror:  ${B}`);
+    expect(text).toContain(`sha256:  ${HASH}`);
+    expect(text).toMatch(/two sources agree/);
+    expect(text).toMatch(/nothing is pinned/);
+  });
+
+  it('a mismatch shows both digests per source, no sha256 result line, and exits 3', async () => {
+    const { run, out } = await setup(DIFFER);
+    expect(await run('fetch-pinned', '--url', A, '--mirror', B)).toBe(3);
+    const text = out.join('');
+    expect(text).toMatch(/NOT VERIFIED \(verification failed\)/);
+    expect(text).toContain(`mirror:  ${B}`);
+    expect(text).toContain(`source:  ${A}  sha256 ${HASH}  (7 bytes)`);
+    expect(text).toContain(`source:  ${B}  sha256 ${OTHER}  (8 bytes)`);
+    expect(text).toMatch(/Neither digest is usable; do not pin either/);
+    expect(text).not.toMatch(/sha256: {2}/);
+  });
+
+  it('a two-source refusal shows the mirror line and no hash', () => {
+    const text = renderFetchPinned({
+      ok: false,
+      status: 'refused',
+      exitCode: 5,
+      reason: 'the hosts are the same',
+      file: { name: 'x.zip', url: A },
+      twoSource: { outcome: 'refused', sources: [{ url: A }, { url: B }] },
+    });
+    expect(text).toContain(`mirror:  ${B}`);
+    expect(text).not.toMatch(/[0-9a-f]{64}/);
+  });
+
+  it('the card note of a match and of a mismatch names both URLs, the digests and the outcome', () => {
+    const agree = fetchNote(AGREE as FetchBody);
+    for (const s of [A, B, HASH]) expect(agree).toContain(s);
+    expect(agree).toMatch(/agree/);
+    expect(agree).toMatch(/Nothing was pinned/);
+    const differ = fetchNote(DIFFER as FetchBody);
+    for (const s of [A, B, HASH, OTHER]) expect(differ).toContain(s);
+    expect(differ).toMatch(/differ/);
+  });
+
+  it('--help describes --mirror and says it never pins', async () => {
+    const { run, out } = await setup(AGREE);
+    await run('--help');
+    const text = out.join('');
+    expect(text).toMatch(/--mirror <URL>/);
+    expect(text).toMatch(/never pins/);
+  });
+});

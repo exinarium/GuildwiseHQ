@@ -5,11 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { gateCommand } from '../src/policy/gate.ts';
 import { DEFAULT_POLICY, PolicySchema } from '../src/policy/schema.ts';
 import {
+  allPrefixes,
   checkFetchUrl,
   covers,
   fetchAllowHosts,
   isTrustPath,
   loadPinnedKeys,
+  mirrorAllowHosts,
   parsePinnedList,
   pickKeys,
   refuseTrustWrites,
@@ -41,6 +43,44 @@ describe('the pinned-key list', () => {
     expect(r.list.keys[0]).toMatchObject({ fingerprint: 'FCF986EA15E6E293A5644F10B4322F04D67658D8' });
     expect(r.list.keys[1]).toMatchObject({ keyId: 'C13A269B72146859' });
     expect(fetchAllowHosts(r.list).sort()).toEqual(['downloads.example.org', 'ffmpeg.org']);
+  });
+
+  it('mirrorSources is optional, parses with the prefix rules, and joins only the two-source allow-list', () => {
+    const none = parsePinnedList(list());
+    expect(none.ok && none.list.mirrorSources).toEqual([]);
+    const MIRROR = {
+      name: 'chrome-for-testing',
+      prefixes: ['https://cdn.example.net/builds/cft/', 'https://storage.example.com/cft-public/'],
+      source: 'two hosts of the same publisher',
+    };
+    const r = parsePinnedList(list({ mirrorSources: [MIRROR] }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.list.mirrorSources).toEqual([MIRROR]);
+    expect(fetchAllowHosts(r.list).sort()).toEqual(['downloads.example.org', 'ffmpeg.org']);
+    expect(mirrorAllowHosts(r.list).sort()).toEqual([
+      'cdn.example.net',
+      'downloads.example.org',
+      'ffmpeg.org',
+      'storage.example.com',
+    ]);
+    expect(allPrefixes(r.list)).toEqual([
+      'https://ffmpeg.org/releases/',
+      'https://downloads.example.org/tool/',
+      ...MIRROR.prefixes,
+    ]);
+    for (const prefixes of [['http://cdn.example.net/x/'], ['https://cdn.example.net/x'], []])
+      expect(parsePinnedList(list({ mirrorSources: [{ name: 'm', prefixes }] })).ok).toBe(false);
+    expect(parsePinnedList(list({ mirrorSources: [{ ...MIRROR, extra: 1 }] })).ok).toBe(false);
+    const dup = parsePinnedList(list({ mirrorSources: [{ ...MIRROR, name: 'ffmpeg-release' }] }));
+    expect(dup.ok).toBe(false);
+    const dup2 = parsePinnedList(
+      list({
+        checksumSources: [{ name: 'same', prefixes: ['https://a.example/x/'] }],
+        mirrorSources: [{ ...MIRROR, name: 'same' }],
+      }),
+    );
+    expect(dup2.ok).toBe(false);
   });
 
   it('refuses the whole list when one entry is bad', () => {
