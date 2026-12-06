@@ -39,12 +39,14 @@ export interface LockHolder {
 }
 
 export class StageLockTimeoutError extends Error {
-  constructor(
-    readonly lockPath: string,
-    readonly holder: LockHolder | null,
-    readonly waitedMs: number,
-  ) {
+  readonly lockPath: string;
+  readonly holder: LockHolder | null;
+  readonly waitedMs: number;
+  constructor(lockPath: string, holder: LockHolder | null, waitedMs: number) {
     super(`timed out waiting for ${lockPath}`);
+    this.lockPath = lockPath;
+    this.holder = holder;
+    this.waitedMs = waitedMs;
   }
 }
 
@@ -63,7 +65,8 @@ const defaults = (): StageLockDeps => ({
   now: Date.now,
   sleep: (ms) =>
     new Promise((r) => {
-      setTimeout(r, ms).unref();
+      // Keep the timer ref'd: a terminal CLI install has nothing else holding the event loop open while it waits.
+      setTimeout(r, ms);
     }),
   isAlive: pidAlive,
   startTime: procStartTime,
