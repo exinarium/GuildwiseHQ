@@ -1,6 +1,12 @@
-import type { E2eChangeEntry } from '@aom/shared';
+import { E2E_CHANGE_PATHS_MAX, E2E_CHANGES_PER_CARD_MAX, type E2eChangeEntry } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { decideE2eRoute, namesPath, type RouteSources, routedNote } from '../src/shifts/e2e-change-route.ts';
+import {
+  decideE2eRoute,
+  namesPath,
+  type RouteSources,
+  routedEntriesProblem,
+  routedNote,
+} from '../src/shifts/e2e-change-route.ts';
 
 const SPEC = 'e2e/combined/specs/d-quiet.spec.ts';
 const GWP57 = `1. Remove the dead policy key.
@@ -101,5 +107,34 @@ describe('decideE2eRoute', () => {
 
   it('no refused paths: nothing to route', () => {
     expect(decideE2eRoute([], src({ requirements: GWP57 })).route).toBe(false);
+  });
+});
+
+describe('routedEntriesProblem (checked before any restore)', () => {
+  const routed = (paths: string[], change = 'drop the key') => ({ paths, change, note: 'n' });
+  const paths = (n: number) => Array.from({ length: n }, (_, i) => `e2e/s${i}.spec.ts`);
+
+  it('accepts an entry with exactly the paths an entry holds, and no entries at all', () => {
+    expect(routedEntriesProblem([routed(paths(E2E_CHANGE_PATHS_MAX))], 0)).toBeNull();
+    expect(routedEntriesProblem([], E2E_CHANGES_PER_CARD_MAX)).toBeNull();
+  });
+
+  it('refuses one path too many, an empty change and a path that is too long', () => {
+    expect(routedEntriesProblem([routed(paths(E2E_CHANGE_PATHS_MAX + 1))], 0)).toMatch(
+      new RegExp(`names ${E2E_CHANGE_PATHS_MAX + 1} paths, more than ${E2E_CHANGE_PATHS_MAX} in one entry`),
+    );
+    expect(routedEntriesProblem([routed([SPEC], ' ')], 0)).toMatch(/is invalid/);
+    expect(routedEntriesProblem([routed([`e2e/${'x'.repeat(300)}.spec.ts`])], 0)).toMatch(/is invalid/);
+  });
+
+  it("refuses entries that would pass the card's cap", () => {
+    expect(routedEntriesProblem([routed([SPEC])], E2E_CHANGES_PER_CARD_MAX - 1)).toBeNull();
+    expect(routedEntriesProblem([routed([SPEC])], E2E_CHANGES_PER_CARD_MAX)).toMatch(
+      new RegExp(`the cap of ${E2E_CHANGES_PER_CARD_MAX}`),
+    );
+    const tooMany = Array.from({ length: E2E_CHANGES_PER_CARD_MAX + 1 }, (_, i) =>
+      routed([`e2e/s${i}.spec.ts`]),
+    );
+    expect(routedEntriesProblem(tooMany, 0)).toMatch(new RegExp(`more than ${E2E_CHANGES_PER_CARD_MAX}`));
   });
 });

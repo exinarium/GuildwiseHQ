@@ -40,6 +40,11 @@ export const codeV6Events = [
       agentId: Id.optional(),
     }),
   ),
+  /** A retest: entries an earlier tester reported as not made are open again for this tester (their results stay in history). */
+  defineEvent(
+    'E2eChangesReopened',
+    z.object({ cardId: Id, entryIds: z.array(Id).min(1).max(200), shiftId: Id.optional() }),
+  ),
   /** The first builder of a group keeps the rest of the group (a hard dispatch clause) until `until`. */
   defineEvent(
     'GroupBuilderAssigned',

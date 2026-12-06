@@ -26,7 +26,7 @@ import { CapabilityMetaSchema } from '../capabilities/parse.ts';
 import {
   E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
-  RoutedE2eChangeSchema,
+  RoutedE2eChangesSchema,
 } from '../cards/e2e-changes.ts';
 import {
   CHANGED_PATHS_MAX,
@@ -2236,7 +2236,7 @@ export const ShiftReportMsgSchema = msg('shift.report', {
    * A runner-composed comment only: "E2E change required" entries for builder spec edits the guard refused and the
    * runner left out of the branch (honoured on `comment` reports only; an agent controls `report`, never this field).
    */
-  e2eChanges: z.array(RoutedE2eChangeSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
+  e2eChanges: RoutedE2eChangesSchema.optional(),
 });
 export const ShiftEndedSchema = msg('shift.ended', {
   shiftId: z.uuid(),

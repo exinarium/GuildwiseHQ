@@ -3516,7 +3516,6 @@ export class ShiftSupervisor {
     return own?.commit ?? undefined;
   }
 
-  /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
   /**
    * `aom e2e-change`: the planner, the architect or a reviewer records a change to an existing E2E spec for the tester.
    * The runner checks the role and each path (E2E test content that exists at the checkout's HEAD; a new spec is the
@@ -3550,6 +3549,7 @@ export class ShiftSupervisor {
     return this.deps.rpc(s.msg.shiftId, 'card.e2e_change', { paths, change: parsed.data.change });
   }
 
+  /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
   private async cardAttachments(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (!this.deps.http || !s.sandbox)
       return { ok: false, error: 'attachments are not available on this runner' };
