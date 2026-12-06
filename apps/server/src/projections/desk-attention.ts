@@ -61,8 +61,7 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
         AND ($1::uuid IS NULL OR d.card_id = $1::uuid OR $1::uuid = ANY(d.affected_card_ids))
         AND ($2::uuid IS NULL OR d.id = $2::uuid)
         AND (NOT $3::boolean OR NOT ${DESK_DECISION_SQL})
-      ORDER BY d.created_at, d.id
-      FOR UPDATE OF d`,
+      ORDER BY d.created_at, d.id`,
     [o.cardId ?? null, o.deskItemId ?? null, o.releaseOnly === true],
   );
   const result: ReleaseResult = { released: [], closed: [] };
@@ -73,11 +72,12 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
     const what = d.card_ref ? `${d.card_ref} ${reason}` : 'The decision was taken elsewhere';
     if (isDecisionItem(d.kind, d.subkind)) {
       const note = `Closed by the system: ${what}; this is no longer needed.`;
-      await exec(
+      const done = await rows(
         tx,
         `UPDATE desk_items SET status='answered', answer_option='acknowledged', answer=$2, answered_at=$3, updated_at=$3,
                 attention_trail = attention_trail || $4::jsonb
-          WHERE id=$1`,
+          WHERE id=$1 AND status='open' AND released_at IS NULL
+          RETURNING id`,
         [
           d.id,
           note,
@@ -87,6 +87,7 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
           ]),
         ],
       );
+      if (done.length === 0) continue; // answered or released meanwhile
       await exec(tx, 'DELETE FROM card_blockers WHERE desk_item_id=$1', [d.id]);
       result.closed.push({ id: d.id, ref: d.card_ref });
     } else {
@@ -99,11 +100,12 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
         source: o.source,
       };
       const note = `${d.card_ref ?? 'The card'} ${reason}, no longer needs you`;
-      await exec(
+      const done = await rows(
         tx,
         `UPDATE desk_items SET released_at=$2, released=$3::jsonb, updated_at=$2,
                 attention_trail = attention_trail || $4::jsonb
-          WHERE id=$1`,
+          WHERE id=$1 AND status='open' AND released_at IS NULL
+          RETURNING id`,
         [
           d.id,
           at,
@@ -113,6 +115,7 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
           ]),
         ],
       );
+      if (done.length === 0) continue; // answered or released meanwhile
       result.released.push({ id: d.id, ref: d.card_ref });
     }
   }
