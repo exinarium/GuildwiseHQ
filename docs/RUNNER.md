@@ -2260,6 +2260,7 @@ One step of Release prep (docs and videos) in one repository (`apps/runner/src/g
 - **analyse** fetches the release branch, the main branch and the tags and reads (writes nothing): commits, merges with card keys, and files by area since the newest release tag merged into the branch (`lastReleaseTagAt`), else since the merge base with main. A branch missing on origin answers `state: skipped`. It deletes kept refs of other runs.
 - **content steps** (handlers in `release-docs-prep-steps.ts`) run in a throwaway worktree and commit locally to `refs/guildwise/docs-prep/<run>/work`. A step must produce byte-identical files when its content is already on the branch.
 - **Project commands run in the sandbox.** Every command a step runs (the PDF guide build, the assistant pack, the videos voice probe, build, Playwright install, recorder and database cleanup) goes through `ctx.exec`, which `release-docs-prep-exec.ts` runs inside the runner's bubblewrap profile (`runs/sandbox.ts`): the step's worktree and scratch folder are writable, plus the shared caches in `<data dir>/cache` (the pnpm store, `ms-playwright` for the browsers and `corepack` for pnpm itself) and a private `/tmp`; the runner's data dir, the machine data dir (other pairings), the credential folders of the home and the session sockets are hidden; the environment is scrubbed of the runner's own and secret variables (videos also gets `AOM_VIDEO_HOME`, bound read-write, and `AOM_FFMPEG`, `AOM_KOKORO_PYTHON`, `AOM_PIPER`, `AOM_E2E_PG_HOSTPORT`); the network is the host's, as for run steps (a cold cache fetches pnpm and packages from `registry.npmjs.org` and Chromium from Playwright's CDN; the recorder uses loopback). It fails closed: without Linux and a working bubblewrap, or on a bubblewrap setup error, the step fails with `release prep step '<step>' ...` and the command is never run unsandboxed. The runner's sandbox mode setting does not apply here. No step may start a process itself (`test/release-docs-prep-sealed.test.ts`); the runner's own git work (worktree, lock, commit, push) is not a project command and runs as before.
+- **The assistant pack step is a safety net.** Cards keep the pack fresh (the writer's regeneration and the "assistant pack" handoff check, see "Handoff checks"), so this step normally changes nothing and reports `regenerated: 0`. It uses the same generator command.
 - **commit / prepare** squashes `work` into one commit on the branch tip (carried over by cherry-pick when the branch moved), as the project identity; no change, no commit. **commit / push** pushes it to `refs/heads/<release branch>` with `pushFastForward` (no force, never main, never a tag) and answers `alreadyPushed` when it is on origin already.
 
 - **videos** (Generate videos, `release-docs-prep-videos.ts`) has phases. **plan** (under the lock) checks the voice and ffmpeg, maps the full `base..head` diff to videos with `e2e/video/screens.json` and compares each selected video's inputs hash with `e2e/video/renders.json` (`up_to_date` videos are not rendered again); a repository without `screens.json` answers `skipped: no videos`. **render** runs **outside the repo lock**: the lock is held only to add its own detached worktree from the work ref and, at the end, to commit the files locally to it. It runs `pnpm install` and `pnpm build`, then `AOM_VIDEO_SLUG=<slug> pnpm --filter @aom/e2e video` per video into a staging `AOM_VIDEO_OUT` with its own `AOM_VIDEO_PORT` and `AOM_VIDEO_DB` (dropped at the end), checks the sidecar voice, copies the four files to `media/videos/` and updates `renders.json`. Rendered files are kept in a render cache in the data dir (`release-prep/videos/<repo>/<slug>/<inputs>/`), so a retry or a redelivered command copies them instead of rendering again. Every failure is named per video.
@@ -2356,6 +2357,16 @@ unit runs under their own 10-minute budget.
   policies (registry metadata) and then fetches tarballs with retries; with no resolver in the sandbox (the `/run/systemd`
   mask hid `/etc/resolv.conf`'s target on systemd-resolved hosts; run steps now get that one file back, see the Service sandbox) every check timed out after 5 minutes. Now such a check
   fails at once ("biome: not found", `ERR_PNPM_NO_OFFLINE_META`) and is reported as a missing tool.
+- **Test temp root in unit runs (GWP-102).** The account home is read-only in the check sandbox, so a suite cannot make
+  its folders under `~/.aom-test` there. Each sandboxed unit run (a builder's handoff unit runs and a suite card's
+  regression unit suites) gets one private folder: `<check tmp>/test-root` on the host (mode 0700, emptied first), bound
+  read-write at `<runner data dir>/check-test-root` inside the box (a mount point in the tmpfs that already masks the
+  data dir, so nothing is created under the home and the path lies outside every tmp root) and passed as `AOM_TEST_TMP`.
+  It is the only writable path a unit run adds; lint, format and typecheck get neither the folder nor the variable, and
+  neither does an unsandboxed run (it uses `~/.aom-test`). The folder goes with the check tmp when the run ends, pass or
+  fail; at start the runner removes `aom-check-*` dirs a crashed runner left under the agent temp root after 24 h
+  (`removeStaleCheckTmps`). With a symlinked data dir there is no tmpfs to mount it in: the runner logs a warning once
+  and the run gets no test root.
 - **Test services in unit runs (GWP-248).** A builder's handoff unit runs reach the local test services the project
   declared in Project settings > Local test services (see "Local test services (GWP-41)"), and nothing else. The route
   does not use any proxy: for each declared service that `decideCheckServices` (`sandbox/test-services.ts`) allows (a
@@ -2404,7 +2415,23 @@ unit runs under their own 10-minute budget.
   could not start; budget used up; output incomplete with no findings; a non-zero exit naming no file). The refusal names
   the check, its command, the last 20 output lines for an error or timeout, the fix command, the log path, and what to do:
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
-  no confirmed check of a kind is unaffected. Error and timeout results are never cached; other results are cached per head.
+  no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
+- **Assistant pack (GWP-120).** The assistant knowledge pack (`apps/server/src/assistant/pack`: `index.md` and `topics/*.md`) is
+  generated from the in-app help articles (`apps/web/src/help/articles/`), `docs/assistant/topics/`,
+  `docs/assistant/product-facts.md` and the generator itself (`pack-builder.ts`, `scripts/build-assistant-pack.ts`). A built-in
+  check named "assistant pack" runs first, only when the repository has the generator and the card diff touches one of those
+  inputs or the pack; with no confirmed suites it still runs, and on any other diff it does not exist (no evidence, no cost).
+  It runs `pnpm --filter @aom/server assistant:pack --check` through the same sandbox launch as the other checks: the
+  generator compares and writes nothing, prints one `assistant-pack: stale|missing|extra <file>` line per pack file that
+  differs and exits 1. Those marker lines decide the verdict: `failed` names the stale files and the fix (`pnpm --filter
+  @aom/server assistant:pack`, never edit the pack by hand, commit the result); a hand edit of a topic file fails the same
+  way. A non-zero exit with no marker line (a missing tool, a crash) is an `error` worded as an environment problem, never
+  "stale". A tester's stale-pack finding is owed by the builder and still blocks. It never runs the server unit suite.
+  At a writer's handoff (the docs stage) the runner first runs the generator when the same trigger applies, and commits only
+  the changed pack files (`Regenerate the assistant knowledge pack`, with the shift's identity and sign-off); no diff, no commit;
+  no trigger, no run; a change outside the pack refuses the handoff; a generator that cannot run is only a progress line (the
+  check then reports it). The writer brief asks the writer to run the generator before committing, so the pack normally lands
+  in the docs commit.
 - **Files the role may not edit.** Each finding's paths are classified with the guard's own scope (`guard.ts` `mayEdit`).
   A builder's findings only in E2E test content are `deferred`, owed by the tester: stored, shown to the reviewers, not
   blocking. Only when every finding was seen and matched to a file: an incomplete output (cut by the tool, a recursive run
@@ -2416,6 +2443,17 @@ unit runs under their own 10-minute budget.
   argument of its own; one argument per file, a name starting with `-` given as `./-name`) gets the card's changed paths that exist at the head and lie in the suite's folder (the deepest folder wins), relative to it; more
   than 200 runs the whole suite. A failing test file, a timeout or an error refuses. A suite without `handoffCmd` is
   `regression_only` ("not run at handoff: runs at regression") and does not block. Testers never get unit suites.
+- **Narrowed related runs.** Before a unit suite's handoff run (not a whole-suite run), the runner scans the suite
+  folder's JS/TS files for relative imports (no test runs, no tool launch; it gives up after 20,000 files or 5 seconds
+  and the run stays as is) and estimates how many test files `related` would select: the test files that reach a changed
+  file through imports, plus changed test files (all of them for `package.json` / `vitest.config.*` /
+  `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
+  test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
+  `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
+  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
+  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
+  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a
@@ -4168,6 +4206,20 @@ Run the test suite (uses the in-process fake server):
 ```sh
 pnpm --filter @aom/runner test
 ```
+
+Where the runner suite puts its temp folders (`apps/runner/test/tmp-root.ts`):
+
+- `tmpdir()` folders go under a per-run `aom-vt*` root in the system temp dir, one folder per test file, removed when the
+  file and the run end.
+- Folders that must lie outside every tmp root (binary homes, ceiling roots, box homes: the bare-binary rule refuses a
+  binary under `/tmp`, the system tmp, the agent tmp root and the runner data dir) go under the test root:
+  `$AOM_TEST_TMP` when it is set to an absolute path, else `~/.aom-test`. The runner's check sandbox sets
+  `AOM_TEST_TMP` for handoff and regression unit runs (see "Handoff checks", "Test temp root in unit runs"); a developer
+  machine, CI and a tester shift leave it unset and use `~/.aom-test`. A developer can point it at any absolute folder
+  outside the tmp roots.
+- Each such folder has an owner pid file and is removed after its file and the run; a killed run's folders are swept
+  after 6 h. The old `~/.cache/aom-runner-tests` folder is swept only when `AOM_TEST_TMP` is unset, so a sandboxed run
+  never touches the account home.
 
 ### Smoke test (real Claude)
 

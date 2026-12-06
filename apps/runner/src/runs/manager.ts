@@ -54,12 +54,14 @@ import { FileFollower, rotateIfBig, tailLines } from './logs.ts';
 import { PortAllocator, type PortRange } from './ports.ts';
 import { pidAlive, procStartTime, sameProcess, signalGroup, stopGroup } from './proc.ts';
 import {
+  checkTestRootInside,
   gitDirOf,
   SERVICE_HOME,
   ServiceLauncher,
   sandboxCommand,
   scopeCommand,
   scrubEnv,
+  TEST_ROOT_ENV,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
@@ -228,6 +230,7 @@ export class RunManager {
   private readonly launcher: ServiceLauncher;
   private readonly restarting = new Set<string>();
   private netnsWarned = false;
+  private testRootWarned = false;
   private readonly sandboxWarned = new Set<string>();
 
   constructor(private readonly deps: RunManagerDeps) {
@@ -1314,6 +1317,11 @@ export class RunManager {
      * Accepted for older callers; there is no way to turn it off.
      */
     minimalHostEnv?: true;
+    /**
+     * A unit run: one private writable folder outside every tmp root (`<tmp>/test-root`, bound at
+     * `<runner root>/check-test-root`), passed as `AOM_TEST_TMP`. Only when sandboxed; it goes with `tmp`.
+     */
+    testRoot?: boolean;
   }): Promise<{
     cmd: string;
     args: string[];
@@ -1322,6 +1330,8 @@ export class RunManager {
     fdArgs?: string[];
     sandbox: 'sandboxed' | 'off';
     tmp: string;
+    /** The unit run's test root as the command sees it (`AOM_TEST_TMP`), when it got one. */
+    testRoot?: string;
     network: 'host' | 'none';
     /** The service forwarders of this run (close them after it). */
     forwards?: ServiceForwards;
@@ -1336,7 +1346,23 @@ export class RunManager {
     let args = argv.slice(1);
     let network: 'host' | 'none' = 'host';
     let forwards: ServiceForwards | undefined;
+    let testRoot: { host: string; inside: string } | undefined;
     if (kind === 'sandboxed') {
+      const realHome = this.deps.realHome ?? homedir();
+      if (o.testRoot) {
+        const inside = checkTestRootInside({ runnerRoot: this.deps.paths.root, realHome });
+        if (inside) {
+          const host = join(tmp, 'test-root');
+          rmSync(host, { recursive: true, force: true }); // a reused key starts empty
+          mkdirSync(host, { mode: 0o700 });
+          testRoot = { host, inside };
+        } else if (!this.testRootWarned) {
+          this.testRootWarned = true;
+          this.deps.log.warn(
+            'the runner data dir is not a plain directory: unit runs get no private test root (AOM_TEST_TMP) in the check sandbox',
+          );
+        }
+      }
       const cacheRoot = sharedCacheRoot(this.deps.paths);
       await ensureSharedCaches(cacheRoot);
       if ((o.network ?? 'none') === 'none') {
@@ -1362,13 +1388,14 @@ export class RunManager {
         const c = sandboxCommand(
           {
             runnerRoot: this.deps.paths.root,
-            realHome: this.deps.realHome ?? homedir(),
+            realHome,
             worktrees: [o.worktree],
             cacheRoot,
             runTmp: tmp,
             gitDirs: gitDirOf(o.worktree),
             userSecrets: false,
             network,
+            ...(testRoot ? { testRoot } : {}),
           },
           argv,
         );
@@ -1386,6 +1413,9 @@ export class RunManager {
     env.NO_COLOR = '1';
     env.FORCE_COLOR = '0';
     if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    if (testRoot) env[TEST_ROOT_ENV] = testRoot.inside;
+    else delete env[TEST_ROOT_ENV];
+    const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
     if (kind === 'sandboxed') {
       let fdArgs: string[];
       try {
@@ -1401,6 +1431,7 @@ export class RunManager {
         fdArgs,
         sandbox: 'sandboxed',
         tmp,
+        ...testRootOut,
         network,
         ...(forwards ? { forwards } : {}),
       };
@@ -1411,6 +1442,7 @@ export class RunManager {
       env,
       sandbox: 'off',
       tmp,
+      ...testRootOut,
       network,
       ...(forwards ? { forwards } : {}),
     };

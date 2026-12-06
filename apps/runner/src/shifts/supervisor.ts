@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
@@ -16,6 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
+  ASSISTANT_PACK_GENERATOR_PATH,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
@@ -108,9 +110,10 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { runHandoffChecks } from '../checks/run.ts';
+import { capture, runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -246,7 +249,7 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
-import { sealBranch } from '../git/sign-off.ts';
+import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { redactGitError } from '../git/submodule-fill.ts';
 import {
@@ -4755,7 +4758,9 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (wt && (cb.detect || cb.detectUnits)) void this.proposeChecks(s, cb);
     const units = msg.agent.roleKey === 'builder' ? (cb.units ?? []) : [];
-    if (cb.suites.length === 0 && units.length === 0) return { attach, summary: '' };
+    // the built-in assistant pack check can apply with no confirmed suites (docs/RUNNER.md "Handoff checks")
+    const packPossible = !!wt && !!s.startSha && existsSync(join(wt.path, ASSISTANT_PACK_GENERATOR_PATH));
+    if (cb.suites.length === 0 && units.length === 0 && !packPossible) return { attach, summary: '' };
     if (!wt || !s.startSha)
       return {
         refused:
@@ -4780,11 +4785,15 @@ export class ShiftSupervisor {
       const ac = await this.leftoversCommit(s, 'report');
       if (ac.refused) return { refused: refusedReport(ac.refused) };
     }
-    const headSha =
+    let headSha =
       typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
-    const changedPaths = Array.isArray(attach.changedPaths)
+    let changedPaths = Array.isArray(attach.changedPaths)
       ? (attach.changedPaths as string[])
       : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+    let att = attach;
+    let packNote = '';
+    if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+      return { attach, summary: '' };
     s.checksRunning = true;
     s.checkAbort ??= new AbortController();
     s.checkCache ??= new Map();
@@ -4794,6 +4803,76 @@ export class ShiftSupervisor {
       // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
       await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, HANDOFF_WORK_BUDGET_MS));
       const runs = this.deps.runs;
+      if (
+        runs &&
+        msg.agent.roleKey === 'writer' &&
+        data !== 'buildHandoff' &&
+        data !== 'diffStats' &&
+        msg.agent.permissions.mayCommit
+      ) {
+        // The docs stage: the pack follows the help articles (the writer normally ran the generator itself)
+        const gen = await regenerateAssistantPack({
+          worktree: wt.path,
+          changedPaths,
+          launch: async (argv) => {
+            const l = await runs.checkLaunch({
+              key: `${msg.shiftId.slice(0, 8)}-pack`,
+              worktree: wt.path,
+              argv,
+              network: 'none',
+              minimalHostEnv: true,
+            });
+            tmps.push(l.tmp);
+            return l;
+          },
+          run: (l) =>
+            capture(
+              l,
+              wt.path,
+              Math.min(2 * 60_000, Math.max(1000, HANDOFF_WORK_BUDGET_MS - (Date.now() - startedAt))),
+              s.checkAbort?.signal,
+              nodeSpawn,
+            ),
+          commit: async (files) => {
+            const base = ticketOf(msg);
+            let message = base
+              ? `${base}: Regenerate the assistant knowledge pack`
+              : 'Regenerate the assistant knowledge pack';
+            if (this.signOffOn(s)) {
+              const id = identityOfEnv(s.env);
+              if (id) message = addSignOff(message, id);
+            }
+            await git(wt.path, ['add', '-A', '--', ...files], { env: s.env });
+            const c = await git(wt.path, ['commit', '--no-verify', '-m', message, '--', ...files], {
+              env: s.env,
+            });
+            if (c.exitCode !== 0)
+              throw new Error(`could not commit the regenerated pack: ${c.stderr.trim()}`);
+          },
+        });
+        if ('refused' in gen) return { refused: gen.refused };
+        if (gen.ran && !gen.ok)
+          this.addProgress(
+            s,
+            'status',
+            `the assistant pack could not be regenerated: ${gen.reason}`.slice(0, 300),
+          );
+        if (gen.ran && gen.ok && gen.files.length) {
+          this.addProgress(
+            s,
+            'status',
+            `regenerated the assistant knowledge pack (${gen.files.length} files)`,
+          );
+          packNote = ` assistant pack regenerated (${gen.files.length} files).`;
+          headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+          changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+          att = {
+            ...att,
+            headSha,
+            ...(Array.isArray(att.changedPaths) ? { changedPaths } : {}),
+          };
+        }
+      }
       const gi = this.guardInput(s, wt.path, s.startSha);
       const role = msg.agent.roleKey;
       // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
@@ -4849,7 +4928,9 @@ export class ShiftSupervisor {
                   argv,
                   network: 'none',
                   minimalHostEnv: true,
-                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
+                  ...(opts.unit
+                    ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                    : {}),
                 });
                 tmps.push(l.tmp);
                 return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
@@ -4869,12 +4950,12 @@ export class ShiftSupervisor {
     }
     return {
       attach: {
-        ...attach,
-        headSha: attach.headSha ?? headSha,
+        ...att,
+        headSha: att.headSha ?? headSha,
         checks: r.evidence,
         checksPolicy: CHECKS_POLICY,
       },
-      summary: r.summary,
+      summary: `${r.summary}${packNote}`.trim(),
     };
   }
 
@@ -4955,7 +5036,13 @@ export class ShiftSupervisor {
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
         if (!runs) throw new Error('this runner cannot run unit suites');
-        const l = await runs.checkLaunch({ key: `${key}-${k}`, worktree: wt.path, argv, network: 'host' });
+        const l = await runs.checkLaunch({
+          key: `${key}-${k}`,
+          worktree: wt.path,
+          argv,
+          network: 'host',
+          testRoot: true,
+        });
         tmps.push(l.tmp);
         return l;
       },

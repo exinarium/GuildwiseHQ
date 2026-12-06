@@ -15,15 +15,22 @@ import {
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TEST_ROOT_ENV as RUNNER_TEST_ROOT_ENV } from '../src/runs/sandbox.ts';
 import {
   ensureHomeTestRoot,
+  HOME_TEST_DIR,
+  homeTestRoot,
   legacyCacheRoot,
   makeHomeTemp,
   OWNER_FILE,
   removeHomeTempsOwnedBy,
+  runOwnerPid,
+  sandboxTestRoot,
   sweepLegacyCacheRoot,
   sweepStaleHomeTemps,
+  sweepTestRoots,
+  TEST_ROOT_ENV,
 } from './tmp-root.ts';
 
 const H = 3600_000;
@@ -200,6 +207,76 @@ describe('sweepLegacyCacheRoot', () => {
     const dir = dirname(fileURLToPath(import.meta.url));
     const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => /\.[cm]?[jt]s$/.test(f));
     const naming = files.filter((f) => readFileSync(join(dir, f), 'utf8').includes(OLD));
+    expect(naming).toEqual(['tmp-root.ts']);
+  });
+});
+
+describe('the test root: $AOM_TEST_TMP, else the home default', () => {
+  // spelled in parts so that this file does not name the home default itself
+  const HOME_DIR = ['.aom', 'test'].join('-');
+  const homeDefault = () => join(userInfo().homedir, HOME_DIR);
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('an absolute value is the root (trailing slashes dropped); unset, empty and relative values give the default', () => {
+    expect(homeTestRoot({ [TEST_ROOT_ENV]: '/x/y/' })).toBe('/x/y');
+    expect(sandboxTestRoot({ [TEST_ROOT_ENV]: '/x/y' })).toBe('/x/y');
+    for (const env of [
+      {},
+      { [TEST_ROOT_ENV]: '' },
+      { [TEST_ROOT_ENV]: 'rel/dir' },
+      { [TEST_ROOT_ENV]: '/' },
+    ]) {
+      expect(sandboxTestRoot(env)).toBeUndefined();
+      expect(homeTestRoot(env)).toBe(homeDefault());
+    }
+    expect(HOME_TEST_DIR).toBe(HOME_DIR);
+  });
+
+  it('the variable is the one the runner sets in the check sandbox', () => {
+    expect(TEST_ROOT_ENV).toBe(RUNNER_TEST_ROOT_ENV);
+  });
+
+  it('with the variable set, makeHomeTemp, the owner sweep and the stale sweep act under it, never in the home', () => {
+    const sandboxRoot = join(base, 'sandbox-root');
+    vi.stubEnv(TEST_ROOT_ENV, sandboxRoot);
+    expect(homeTestRoot()).toBe(sandboxRoot);
+    const d = makeHomeTemp('x-');
+    expect(d.startsWith(join(sandboxRoot, 'x-'))).toBe(true);
+    expect(statSync(sandboxRoot).mode & 0o777).toBe(0o700);
+    expect(Number(readFileSync(join(d, OWNER_FILE), 'utf8'))).toBe(runOwnerPid());
+    removeHomeTempsOwnedBy(runOwnerPid());
+    expect(existsSync(d)).toBe(false);
+    const stale = join(sandboxRoot, 'stale');
+    mkdirSync(stale);
+    const t = new Date(Date.now() - 7 * H);
+    lutimesSync(stale, t, t);
+    sweepStaleHomeTemps();
+    expect(existsSync(stale)).toBe(false);
+  });
+
+  it('sweepTestRoots: the legacy folder is swept only when the variable is unset', () => {
+    const legacy = join(base, 'legacy');
+    mkdirSync(legacy);
+    const oldLegacy = join(legacy, 'old');
+    mkdirSync(oldLegacy);
+    const t = new Date(Date.now() - 7 * H);
+    lutimesSync(oldLegacy, t, t);
+    const oldRoot = child('old-root');
+
+    sweepTestRoots({ [TEST_ROOT_ENV]: root }, legacy);
+    expect(existsSync(oldRoot)).toBe(false);
+    expect(existsSync(oldLegacy)).toBe(true);
+
+    // unset: the legacy folder goes through the same sweep (root given, so the real home is never touched)
+    sweepTestRoots({}, legacy, root);
+    expect(existsSync(oldLegacy)).toBe(false);
+  });
+
+  it('no test file names the home default (only tmp-root.ts chooses the root)', () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => /\.[cm]?[jt]s$/.test(f));
+    const naming = files.filter((f) => readFileSync(join(dir, f), 'utf8').includes(HOME_DIR));
     expect(naming).toEqual(['tmp-root.ts']);
   });
 });

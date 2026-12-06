@@ -22,7 +22,8 @@ const list = (v: unknown): string[] =>
  */
 function checkEvidenceLines(c: CheckEvidence): string[] {
   const head = `- ${c.kind === 'unit' ? 'unit tests' : 'check'} ${c.name}: \`${c.command}\``;
-  if (c.status === 'passed') return [`${head} passed (measured by the runner)`];
+  if (c.status === 'passed')
+    return [`${head} passed (measured by the runner)${c.narrowed && c.summary ? `: ${c.summary}` : ''}`];
   if (c.status === 'regression_only') return [`${head} not run at handoff: runs at regression`];
   if (c.status === 'error' || c.status === 'timeout')
     return [

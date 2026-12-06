@@ -1,7 +1,13 @@
 import { homedir } from 'node:os';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
-import { buildClaudeCommand, sessionEnv } from '../src/adapters/claude-code.ts';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildClaudeChatCommand,
+  buildClaudeCommand,
+  instructionArgs,
+  SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION,
+  sessionEnv,
+} from '../src/adapters/claude-code.ts';
 import {
   buildDevopsChatSettings,
   buildShiftSettings,
@@ -90,6 +96,7 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
       launchSettings: '/own/settings.json',
       mcpFile: '/own/mcp.json',
       instructionsFile: '/own/instructions.md',
+      cliVersion: '2.1.332',
     });
     const at = (f: string) => cmd.args[cmd.args.indexOf(f) + 1];
     expect(at('--mcp-config')).toBe('/own/mcp.json');
@@ -100,6 +107,77 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
     const plain = buildClaudeCommand(input(), ClaudeRuntimeConfigSchema.parse({}));
     expect(plain.args).not.toContain('--append-system-prompt-file');
     expect(plain.args).not.toContain('--system-prompt-snapshot');
+  });
+
+  describe('--system-prompt-snapshot gated on the detected CLI version', () => {
+    const files = (cliVersion?: string) => ({
+      launchSettings: '/own/settings.json',
+      mcpFile: '/own/mcp.json',
+      instructionsFile: '/own/instructions.md',
+      ...(cliVersion !== undefined ? { cliVersion } : {}),
+    });
+    const chatInput = () => ({ ...input(), chatId: 'c1', message: 'hello', readOnly: false }) as never;
+    const builders = {
+      shift: (v?: string) => buildClaudeCommand(input(), ClaudeRuntimeConfigSchema.parse({}), files(v)).args,
+      chat: (v?: string) =>
+        buildClaudeChatCommand(chatInput(), ClaudeRuntimeConfigSchema.parse({}), files(v)).args,
+    };
+    const run = ['--append-system-prompt-file', '/own/instructions.md', '--system-prompt-snapshot', 'off'];
+
+    it('names the version that introduced the flag', () => {
+      expect(SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION).toBe('2.1.267');
+    });
+
+    for (const [name, build] of Object.entries(builders)) {
+      for (const v of ['2.1.267', '2.1.332', '3.0.0']) {
+        it(`${name}: ${v} gets both flags together, right after --settings`, () => {
+          const args = build(v);
+          const i = args.indexOf('--append-system-prompt-file');
+          expect(args.slice(i, i + run.length)).toEqual(run);
+          expect(args.slice(i - 2, i)).toEqual(['--settings', '/own/settings.json']);
+          expect(args.filter((a) => a === '--append-system-prompt-file')).toHaveLength(1);
+          expect(args.filter((a) => a === '--system-prompt-snapshot')).toHaveLength(1);
+        });
+      }
+      for (const v of ['2.1.266', '2.1.257', '2.1']) {
+        it(`${name}: ${v} keeps the instructions file and gets no snapshot flag`, () => {
+          const args = build(v);
+          expect(args.filter((a) => a === '--append-system-prompt-file')).toHaveLength(1);
+          expect(args[args.indexOf('--append-system-prompt-file') + 1]).toBe('/own/instructions.md');
+          expect(args).not.toContain('--system-prompt-snapshot');
+        });
+      }
+      it(`${name}: an undetected version gets no snapshot flag and a warning`, () => {
+        const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+          const args = build(undefined);
+          expect(args[args.indexOf('--append-system-prompt-file') + 1]).toBe('/own/instructions.md');
+          expect(args).not.toContain('--system-prompt-snapshot');
+          expect(write).toHaveBeenCalledWith(expect.stringContaining('--system-prompt-snapshot'));
+        } finally {
+          write.mockRestore();
+        }
+      });
+    }
+
+    it('warns once when the version is unknown, and not at all without a file or below the gate', () => {
+      const warn = vi.fn();
+      expect(instructionArgs('/own/instructions.md', undefined, warn)).toEqual([
+        '--append-system-prompt-file',
+        '/own/instructions.md',
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toContain('--system-prompt-snapshot');
+      expect(warn.mock.calls[0]?.[0]).toContain(SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION);
+      const quiet = vi.fn();
+      expect(instructionArgs(undefined, undefined, quiet)).toEqual([]);
+      expect(instructionArgs(undefined, '2.1.332', quiet)).toEqual([]);
+      expect(instructionArgs('/own/instructions.md', '2.1.200', quiet)).toEqual([
+        '--append-system-prompt-file',
+        '/own/instructions.md',
+      ]);
+      expect(quiet).not.toHaveBeenCalled();
+    });
   });
 
   it('omits --effort when unset and adds --resume for chat', () => {

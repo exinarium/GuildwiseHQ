@@ -1,26 +1,12 @@
 import { existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { ASSISTANT_PACK_DIR, ASSISTANT_PACK_GENERATOR_PATH, NO_ASSISTANT_PACK_NOTE } from '@aom/shared';
-import { git } from './git.ts';
+import { join } from 'node:path';
+import { ASSISTANT_PACK_ARGV, ASSISTANT_PACK_GENERATOR_PATH, NO_ASSISTANT_PACK_NOTE } from '@aom/shared';
+import { changedPaths, outsidePack } from '../checks/assistant-pack.ts';
 import type { DocsPrepStepHandler } from './release-docs-prep-steps.ts';
 
 const tail = (s: string, n = 20): string => s.trim().split('\n').slice(-n).join('\n');
 
-/**
- * Paths changed in the worktree (untracked files one by one). Read with `-z`, so a path with spaces or unusual characters
- * comes unquoted; a rename entry is followed by its old path, which is skipped.
- */
-export async function changedPaths(wt: string): Promise<string[]> {
-  const fields = (await git(wt, ['status', '--porcelain', '-z', '-uall'])).stdout.split('\0');
-  const out: string[] = [];
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i] as string;
-    if (f.length < 4) continue;
-    out.push(f.slice(3));
-    if (f[0] === 'R' || f[0] === 'C') i++;
-  }
-  return out;
-}
+export { changedPaths };
 
 /**
  * Release prep step 'assistant-pack': regenerates the assistant knowledge pack (`pnpm --filter @aom/server
@@ -38,7 +24,7 @@ export const assistantPackStep: DocsPrepStepHandler = async (ctx) => {
     return { ok: true, files: [], state: 'skipped', note: NO_ASSISTANT_PACK_NOTE };
   const steps: Array<[string, string[], number]> = [
     ['corepack', ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'], 10 * 60_000],
-    ['corepack', ['pnpm', '--filter', '@aom/server', 'assistant:pack'], 5 * 60_000],
+    ['corepack', [...ASSISTANT_PACK_ARGV], 5 * 60_000],
   ];
   for (const [cmd, args, timeoutMs] of steps) {
     const r = await ctx.exec(cmd, args, { cwd: wt, timeoutMs });
@@ -49,7 +35,7 @@ export const assistantPackStep: DocsPrepStepHandler = async (ctx) => {
       };
   }
   const changed = await changedPaths(wt);
-  const outside = changed.filter((p) => relative(ASSISTANT_PACK_DIR, p).startsWith('..'));
+  const outside = outsidePack(changed);
   if (outside.length > 0)
     return { ok: false, error: `regenerating the assistant knowledge pack changed ${outside.join(', ')}` };
   return { ok: true, files: changed, report: { regenerated: changed.length } };
