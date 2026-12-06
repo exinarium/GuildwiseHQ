@@ -1164,12 +1164,19 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
       let made: ReelsCopyResult | null = null;
       let why = '';
+      // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
+      const beat = setInterval(() => {
+        void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
+      }, 30_000);
       try {
         made = await reelsCopy(ig.file, copyFile);
         if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
       } catch (e) {
         why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+      } finally {
+        clearInterval(beat);
       }
+      await beatHeartbeat(ctx, 'publish', { busy: 'post' });
       const record = (status: IgFallback['status']): IgFallback => ({
         artifact: fp,
         file: made && status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,

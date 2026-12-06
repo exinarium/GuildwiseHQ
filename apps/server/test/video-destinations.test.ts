@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,11 +18,18 @@ import {
   type VideoDestinationClient,
 } from '../src/video/destinations.ts';
 import { signedMediaUrl } from '../src/video/media-url.ts';
-import { cleanupVideos, type RenderFn, videoTick, videoWatch } from '../src/video/sweep.ts';
+import {
+  cleanupReelsCopies,
+  cleanupVideos,
+  type RenderFn,
+  videoTick,
+  videoWatch,
+} from '../src/video/sweep.ts';
 import type { YouTubeClient } from '../src/video/youtube.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { CaptureMailer } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
 import { ok } from './helpers/world.ts';
 
 type Step = 'ok' | 'auth' | 'retry' | 'final' | 'processing' | 'igtransient' | 'igfile';
@@ -51,12 +59,26 @@ class FakeDestinations implements VideoDestinationClient {
     if (step === 'auth') throw new DestinationError('auth', 'HTTP 401: token expired');
     if (step === 'retry') throw new DestinationError('retry', 'HTTP 503: try later');
     if (step === 'final') throw new DestinationError('final', 'HTTP 400: the video is not acceptable');
-    if (step === 'igfile')
-      throw new DestinationError(
+    if (step === 'igfile') {
+      const e = new DestinationError(
         'file',
         'Instagram upload: HTTP 400: ProcessingFailedError',
         'ig_processing_failed',
       );
+      e.diagnosis = {
+        at: '2026-12-06T08:40:00.000Z',
+        stage: 'upload',
+        httpStatus: 400,
+        errorType: 'ProcessingFailedError',
+        errorCode: null,
+        message: 'Request processing failed',
+        debugInfo: { retriable: false },
+        fbtraceId: `trace-${this.payloads.filter((x) => x.network === p.network).length}`,
+        body: null,
+        container: { id: 'c-1', statusCode: null, status: null },
+      };
+      throw e;
+    }
     if (step === 'igtransient')
       throw new DestinationError(
         'retry',
@@ -749,8 +771,14 @@ describe('errors', () => {
     expect(f?.error).toMatch(/refused the original and the Reels copy: original: .*; copy: /);
     expect(f?.detail?.igFallback).toMatchObject({
       status: 'refused',
-      original: { error: expect.stringContaining('ProcessingFailedError') },
-      copy: { error: expect.stringContaining('ProcessingFailedError') },
+      original: {
+        error: expect.stringContaining('ProcessingFailedError'),
+        diagnosis: { fbtraceId: 'trace-1', errorType: 'ProcessingFailedError' },
+      },
+      copy: {
+        error: expect.stringContaining('ProcessingFailedError'),
+        diagnosis: { fbtraceId: 'trace-2', errorType: 'ProcessingFailedError' },
+      },
     });
     expect(mail.sent.some((m) => /by hand/.test(JSON.stringify(m)))).toBe(true);
     const dl = await api('GET', `/api/platform/video/posts/${p.id}/shares/instagram/reels-copy.mp4`);
@@ -762,6 +790,123 @@ describe('errors', () => {
     await q(`UPDATE video_posts SET status='rejected' WHERE id=$1`, [p.id]);
     await tick();
     expect(existsSync(igFiles()[1] as string)).toBe(false);
+  });
+
+  describe('with a platform team designated', () => {
+    beforeAll(async () => {
+      const owner = await t.userSession(`plt-${randomUUID().slice(0, 8)}@example.test`, 'admin');
+      const proj = await ok<any>(
+        api('POST', '/api/projects', { key: 'PLT', name: 'Platform' }, owner.cookie),
+        201,
+      );
+      await designatePlatformTeam(t, owner.id, proj.project.id);
+    });
+    afterAll(async () => {
+      await clearPlatformTeam(t);
+    });
+    const refuseBoth = async (ref: string) => {
+      reels.next = passedCheck;
+      dest.script.instagram = Array(10).fill('igfile');
+      const { p } = await setup(ref, ['instagram']);
+      for (let i = 0; i < 3; i++) await tick();
+      return p;
+    };
+    const deskItems = (id: string) =>
+      q(`SELECT * FROM desk_items WHERE subject_key=$1`, [`video-ig-manual:${id}`]) as Promise<
+        Array<Record<string, any>>
+      >;
+
+    it('a refused copy raises one Desk item with the download, and stores it on the share', async () => {
+      const p = await refuseBoth('ig-desk');
+      const items = await deskItems(p.id);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ subkind: 'video_manual_post', status: 'open' });
+      expect(items[0]?.data).toMatchObject({
+        postId: p.id,
+        network: 'instagram',
+        downloadPath: `/api/platform/video/posts/${p.id}/shares/instagram/reels-copy.mp4`,
+      });
+      expect(JSON.stringify(items[0])).not.toContain('instagram-secret-token');
+      const f = await share(p.id, 'instagram');
+      expect(f?.detail?.igFallback?.deskItemId).toBe(items[0]?.id);
+      expect(f?.detail?.igFallback?.file).toMatch(/instagram-reels\.mp4$/);
+      expect(mail.sent.some((m) => /by hand/.test(JSON.stringify(m)))).toBe(false);
+    });
+
+    it('the copy is removed once the Desk item is resolved, and kept while it is open', async () => {
+      const p = await refuseBoth('ig-desk-clean');
+      const file = (await share(p.id, 'instagram'))?.detail?.igFallback?.file as string;
+      const full = join(videoDir, file);
+      expect(existsSync(full)).toBe(true);
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(0);
+      expect(existsSync(full)).toBe(true);
+      await q(`UPDATE desk_items SET status='dismissed' WHERE subject_key=$1`, [`video-ig-manual:${p.id}`]);
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(1);
+      expect(existsSync(full)).toBe(false);
+      expect((await share(p.id, 'instagram'))?.detail?.igFallback).toMatchObject({ file: null });
+      const dl = await api('GET', `/api/platform/video/posts/${p.id}/shares/instagram/reels-copy.mp4`);
+      expect(dl.status).toBe(404);
+    });
+  });
+
+  describe('cleanupReelsCopies', () => {
+    /** A share holding a copy on disk, in the given state. */
+    const withCopy = async (ref: string, status: string, fbStatus: string) => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'igfile'];
+      const { p } = await setup(ref, ['instagram']);
+      const f = await share(p.id, 'instagram');
+      const file = f?.detail?.igFallback?.file as string;
+      expect(existsSync(join(videoDir, file))).toBe(true);
+      await q(
+        `UPDATE social_shares SET status=$2, detail = jsonb_set(detail, '{igFallback,status}', to_jsonb($3::text))
+          WHERE post_id=$1 AND network='instagram'`,
+        [p.id, status, fbStatus],
+      );
+      return { p, full: join(videoDir, file) };
+    };
+
+    it('removes the copy of a sent share', async () => {
+      const { full } = await withCopy('ig-clean-sent', 'sent', 'made');
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(1);
+      expect(existsSync(full)).toBe(false);
+    });
+
+    it('keeps a copy that is about to be sent (pending, made), and removes it when the post is superseded or purged', async () => {
+      const { p, full } = await withCopy('ig-clean-pending', 'pending', 'made');
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(0);
+      expect(existsSync(full)).toBe(true);
+      await q(`UPDATE video_renders SET purged_at=now() WHERE post_id=$1`, [p.id]);
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(1);
+      expect(existsSync(full)).toBe(false);
+    });
+
+    it("removes the copy when the render is no longer the post's current one", async () => {
+      const { p, full } = await withCopy('ig-clean-superseded', 'pending', 'made');
+      await q(`UPDATE video_posts SET revision = revision + 1, approved_render_id = NULL WHERE id=$1`, [
+        p.id,
+      ]);
+      expect(await cleanupReelsCopies(t.app.ctx)).toBe(1);
+      expect(existsSync(full)).toBe(false);
+    });
+  });
+
+  describe('the Reels copy download', () => {
+    it('is a video/mp4 for a super admin, 404 once the file is gone, and refused to anyone else', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = Array(10).fill('igfile');
+      const { p } = await setup('ig-dl', ['instagram']);
+      for (let i = 0; i < 3; i++) await tick();
+      const url = `/api/platform/video/posts/${p.id}/shares/instagram/reels-copy.mp4`;
+      const dl = await api('GET', url);
+      expect(dl.status).toBe(200);
+      expect(String(dl.headers['content-type'] ?? '')).toMatch(/video\/mp4/);
+      expect([401, 403, 404]).toContain((await t.req('GET', url)).status);
+      const other = await t.userSession(`dl-${randomUUID().slice(0, 8)}@example.test`, 'admin');
+      expect([401, 403, 404]).toContain((await api('GET', url, undefined, other.cookie)).status);
+      rmSync(join(videoDir, (await share(p.id, 'instagram'))?.detail?.igFallback?.file), { force: true });
+      expect((await api('GET', url)).status).toBe(404);
+    });
   });
 
   it('no Reels copy for any other error', async () => {
