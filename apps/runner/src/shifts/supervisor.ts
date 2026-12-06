@@ -782,6 +782,8 @@ interface ActiveShift {
     headSha: string;
     startedAt: number;
     totalMs: number;
+    /** `git status --porcelain` when the run started: a change to it while the checks ran voids the result. */
+    status: string;
     promise: Promise<RunChecksResult>;
     waiting?: boolean;
   };
@@ -4832,6 +4834,7 @@ export class ShiftSupervisor {
       const startSha = s.startSha;
       const abort = s.checkAbort;
       const tmps: string[] = [];
+      const startStatus = await gitOk(wt.path, ['status', '--porcelain']);
       const task = (async () => {
         try {
           // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
@@ -4909,7 +4912,13 @@ export class ShiftSupervisor {
       })();
       // a run nobody waits for any more must not become an unhandled rejection
       task.catch(() => undefined);
-      flight = s.checksInFlight = { headSha, startedAt: Date.now(), totalMs, promise: task };
+      flight = s.checksInFlight = {
+        headSha,
+        startedAt: Date.now(),
+        totalMs,
+        status: startStatus,
+        promise: task,
+      };
     }
     const running = flight;
     const headSha = running.headSha;
@@ -4933,6 +4942,11 @@ export class ShiftSupervisor {
     const r = waited;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
+    if ((await gitOk(wt.path, ['status', '--porcelain'])) !== running.status)
+      return {
+        refused:
+          'files in the worktree changed while the checks ran, so the result may not match the committed work: commit or undo those changes, then run `aom handoff` again',
+      };
     if (r.blocking.length) {
       this.postRefusal(s, r.refusal, r.evidence, headSha);
       return { refused: r.refusal };

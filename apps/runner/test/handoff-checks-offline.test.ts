@@ -577,6 +577,20 @@ describe('unit tests at a builder handoff', () => {
     expect(later.summary).toContain('not run at handoff (runs at regression)');
   }, 20_000);
 
+  it("a unit suite's own handoff limit ends it even when the total budget has time left", async () => {
+    const t0 = Date.now();
+    const r = await runHandoffChecks({
+      ...base(worktree()),
+      suites: [],
+      totalBudgetMs: 20 * 60_000,
+      handoffBudgetMs: 20 * 60_000,
+      units: [{ ...unitRun('sleep 20'), handoffTimeoutMin: 0.02 }],
+    });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(r.evidence[0]).toMatchObject({ kind: 'unit', status: 'timeout' });
+    expect(r.evidence[0]?.summary).not.toContain('handoff budget ran out');
+  }, 20_000);
+
   it('the checks and the unit runs together stay inside the total budget', async () => {
     const t0 = Date.now();
     const r = await runHandoffChecks({

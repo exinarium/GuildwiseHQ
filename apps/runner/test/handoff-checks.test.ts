@@ -160,7 +160,7 @@ describe('checks at aom handoff', () => {
         posts.push(await post());
       },
       {},
-      { handoffCallWaitMs: 1000 },
+      { handoffCallWaitMs: 2000 },
     );
     expect(posts[0]?.json.accepted).toBe(false);
     expect(posts[0]?.json.error).toContain('the handoff checks are still running');
@@ -168,6 +168,26 @@ describe('checks at aom handoff', () => {
     expect(posts[1]?.json.accepted).toBe(true);
     expect(outcomes()).toHaveLength(1);
     expect(comments()).toHaveLength(0);
+  }, 60_000);
+
+  it('files changed in the worktree while the checks ran refuse the joining call', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const posts: Post[] = [];
+    await run(
+      { suites: [slow], detect: false },
+      async (wt, post) => {
+        commit(wt, 'a.txt', 'ok\n', 'change');
+        posts.push(await post());
+        writeFileSync(join(wt, 'half-edited.txt'), 'x\n');
+        posts.push(await post());
+      },
+      {},
+      { handoffCallWaitMs: 2000 },
+    );
+    expect(posts[0]?.json.error).toContain('the handoff checks are still running');
+    expect(posts[1]?.json.accepted).toBe(false);
+    expect(posts[1]?.json.error).toContain('changed while the checks ran');
+    expect(outcomes()).toHaveLength(0);
   }, 60_000);
 
   it('a call at another commit while the checks run is refused naming the running commit', async () => {
