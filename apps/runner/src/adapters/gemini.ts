@@ -861,8 +861,10 @@ export class GeminiAdapter implements RuntimeAdapter {
       warn: this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)),
     });
     rmSync(join(ghome, '.agents'), { recursive: true, force: true });
+    // The login copy is shared by the agent's sessions: a key session leaves it alone. Its auth type comes from its own
+    // settings layer (GEMINI_CLI_SYSTEM_DEFAULTS_PATH) and GEMINI_API_KEY; its egress cannot reach the OAuth hosts, and its
+    // shell does not see the login files (hiddenFromShell).
     const loginFiles = LOGIN_FILES.map((n) => join(dir, n));
-    if (sel.via === 'key') for (const f of loginFiles) rmSync(f, { force: true });
     return { ghome, policyFile, loginFiles, defaultsFile, instructionsFile, lease };
   }
 
@@ -1087,6 +1089,8 @@ export class GeminiAdapter implements RuntimeAdapter {
     if (this.host.extraArgs?.length)
       cmd.args.splice(cmd.args.indexOf('--admin-policy'), 0, ...this.host.extraArgs);
     const loginPaths = LOGIN_FILES.map((n) => join(dotGemini(ghome), n));
+    // A key session never reads the login copy, but its tokens are still redacted from anything it logs.
+    if (sel.via === 'key') for (const p of loginPaths) if (existsSync(p)) registerGeminiLoginSecrets(p);
     const testServices = harnessTestServices(input, opts.roleKey, opts.chat);
     const launch: HarnessLaunch = {
       cliHosts: [
@@ -1116,7 +1120,8 @@ export class GeminiAdapter implements RuntimeAdapter {
         own.dir,
         ...(home.instructionsFile ? [home.instructionsFile] : []),
       ]),
-      hiddenFromShell: sel.via === 'login' ? loginPaths.filter((p) => existsSync(dirname(p))) : [],
+      // Both modes: a key session leaves the agent's login copy in place, so its shell must not see it either.
+      hiddenFromShell: loginPaths.filter((p) => existsSync(dirname(p))),
       unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
