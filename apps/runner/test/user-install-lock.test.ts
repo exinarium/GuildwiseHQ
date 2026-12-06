@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  unlinkSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs';
@@ -355,5 +356,42 @@ describe('staging lock per tool and version', () => {
       },
     );
     expect(existsSync(lock)).toBe(false);
+  }, 30_000);
+
+  it('cross-process: a waiting process with the real default sleep keeps running until the lock is released', async () => {
+    const stage = tmp('aom-lock-stage-');
+    const lock = stageLockPath(stage, 't', '1');
+    // held by this (live) process
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'parent' }));
+    const mod = new URL('../src/toolchain/stage-lock.ts', import.meta.url).href;
+    const code = `import(process.argv[1]).then(async (m) => {
+      await m.withStageLock({ stage: process.argv[2], tool: 't', version: '1' }, { pollMinMs: 20, pollMaxMs: 50, noticeEveryMs: 0 },
+        (l) => console.log(l), async () => { console.log('ran'); });
+      console.log('done');
+    });`;
+    const child = spawn(process.execPath, ['-e', code, mod, stage], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    let exitCode: number | null = null;
+    const exited = new Promise<void>((r) =>
+      child.once('exit', (c) => {
+        exitCode = c;
+        r();
+      }),
+    );
+    const sawWaiting = new Promise<void>((r) =>
+      child.stdout.on('data', (b) => {
+        out += b;
+        if (out.includes('waiting for another install')) r();
+      }),
+    );
+    await sawWaiting;
+    // the child must still be alive while it waits
+    await new Promise((r) => setTimeout(r, 500));
+    expect(exitCode).toBeNull();
+    unlinkSync(lock);
+    await exited;
+    expect(exitCode).toBe(0);
+    expect(out).toContain('ran');
+    expect(out).toContain('done');
   }, 30_000);
 });
