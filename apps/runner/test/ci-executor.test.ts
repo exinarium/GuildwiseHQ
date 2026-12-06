@@ -222,4 +222,39 @@ describe('CiExecutor', () => {
     expect(r.outcome).toBe('failed');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('CI sweep failed: timed out'));
   });
+
+  it('reports the start when a run leaves the CI queue, and again on a redelivery while it runs', async () => {
+    const releases: Array<() => void> = [];
+    const sent: Array<{ runId: string; phase: string }> = [];
+    const exec = new CiExecutor({
+      ...setup().deps,
+      launcher: {
+        sandboxAvailable: () => new Promise<boolean>((r) => releases.push(() => r(false))),
+      },
+      maxConcurrent: 1,
+      send: (type, p) => {
+        expect(type).toBe('ci.progress');
+        sent.push(p);
+      },
+    });
+    const a = payload();
+    const b = payload();
+    const runs = [exec.run(a), exec.run(b)];
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    // b waits in the queue: only a started
+    expect(sent).toEqual([{ runId: a.runId, phase: 'started' }]);
+    // a redelivery of a (a reconnect) repeats its start; one of b, still queued, does not
+    void exec.run(a);
+    void exec.run(b);
+    expect(sent).toEqual([
+      { runId: a.runId, phase: 'started' },
+      { runId: a.runId, phase: 'started' },
+    ]);
+    releases[0]?.();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(sent.at(-1)).toEqual({ runId: b.runId, phase: 'started' });
+    releases[1]?.();
+    await Promise.all(runs);
+    expect(sent).toHaveLength(3);
+  });
 });

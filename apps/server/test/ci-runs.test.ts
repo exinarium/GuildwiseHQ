@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CI_CHECKS_CAPABILITY,
   CI_RUN_CAPABILITY,
+  CI_RUN_STARTED_CAPABILITY,
   type CiDefinition,
   type CiInspectResult,
   type CiJobResult,
@@ -12,7 +13,11 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { observeCi } from '../src/delivery/ci-checks.ts';
 import {
+  applyCiRunProgress,
   applyCiRunResult,
+  CI_RUN_DELIVERY_MS,
+  CI_RUN_QUEUE_MS,
+  CI_RUN_SLACK_MS,
   latestCiResult,
   requestCiRun,
   requestCiRuns,
@@ -328,5 +333,104 @@ describe('the routes', () => {
     expect(r.status).toBe(200);
     expect(r.body.length).toBe(3);
     expect(r.body[0].commit).toBe('d'.repeat(40));
+  });
+});
+
+describe('the deadline counts from when the workstation starts the run', () => {
+  const MIN = 60_000;
+  // the hosting definition: two jobs at the 30-minute default, plus 10 minutes of start-up
+  const BUDGET = 2 * 30 * MIN + CI_RUN_SLACK_MS;
+  const clock = () => d.w.t.clock;
+  const setCaps = (caps: string[]) =>
+    q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      ['ceo:1', 'delivery:1', CI_CHECKS_CAPABILITY, CI_RUN_CAPABILITY, ...caps],
+    ]);
+  /** The test clock runs in real time (with an offset): times agree to within a few seconds. */
+  const near = (at: unknown, ms: number) =>
+    expect(Math.abs(new Date(at as string).getTime() - ms)).toBeLessThan(5_000);
+  const runRow = async (id: string) => (await q('SELECT * FROM ci_runs WHERE id=$1', [id]))[0] as any;
+  const start = async (commit: string, cmdStatus: 'sent' | 'pending' = 'sent') => {
+    const a = await ask(hostId, commit, true);
+    expect(a.kind).toBe('started');
+    const id = (a as { run: { id: string } }).run.id;
+    await q(`UPDATE runner_commands SET status=$2 WHERE id=(SELECT command_id FROM ci_runs WHERE id=$1)`, [
+      id,
+      cmdStatus,
+    ]);
+    return id;
+  };
+
+  afterAll(async () => {
+    clock().setOffset(0);
+    await setCaps([]);
+  });
+
+  it('a run that waited in the queue past the old deadline is not timed out; one past start + budget is', async () => {
+    await setCaps([CI_RUN_STARTED_CAPABILITY]);
+    const t0 = clock().now().getTime();
+    const id = await start('e'.repeat(40));
+    const r0 = await runRow(id);
+    expect(Number(r0.run_budget_ms)).toBe(BUDGET);
+    expect(r0.started_at).toBeNull();
+    near(r0.deadline_at, t0 + CI_RUN_DELIVERY_MS + BUDGET + CI_RUN_QUEUE_MS);
+    // waiting in the runner's CI queue longer than the old deadline (delivery + budget)
+    clock().advance(CI_RUN_DELIVERY_MS + BUDGET + MIN);
+    await sweepStaleCiRuns(ctx());
+    expect((await runRow(id)).status).toBe('running');
+    // the runner takes it out of its queue: the deadline is now start + budget, on the server clock
+    const started = clock().now().getTime();
+    await applyCiRunProgress(ctx(), d.w.workstationId, { runId: id, phase: 'started' });
+    const r1 = await runRow(id);
+    near(r1.started_at, started);
+    near(r1.deadline_at, started + BUDGET);
+    const deadline = new Date(r1.deadline_at).getTime();
+    // a second report does not move it again
+    clock().advance(5 * MIN);
+    await applyCiRunProgress(ctx(), d.w.workstationId, { runId: id, phase: 'started' });
+    expect(new Date((await runRow(id)).deadline_at).getTime()).toBe(deadline);
+    // within the budget after the start: still running
+    clock().advance(BUDGET - 6 * MIN);
+    await sweepStaleCiRuns(ctx());
+    expect((await runRow(id)).status).toBe('running');
+    // past it: closed
+    clock().advance(2 * MIN);
+    await sweepStaleCiRuns(ctx());
+    const r2 = await runRow(id);
+    expect(r2.status).toBe('error');
+    expect(r2.error).toMatch(/^no answer from .* in time$/);
+  });
+
+  it('a picked-up run that never leaves the queue is closed after the queue deadline', async () => {
+    const id = await start('f'.repeat(40));
+    clock().advance(CI_RUN_DELIVERY_MS + BUDGET + CI_RUN_QUEUE_MS - MIN);
+    await sweepStaleCiRuns(ctx());
+    expect((await runRow(id)).status).toBe('running');
+    clock().advance(2 * MIN);
+    await sweepStaleCiRuns(ctx());
+    const r = await runRow(id);
+    expect(r.status).toBe('error');
+    expect(r.error).toMatch(/did not start it in time/);
+  });
+
+  it('a command nobody picks up still closes when it expires', async () => {
+    const id = await start('1'.repeat(40), 'pending');
+    clock().advance(CI_RUN_DELIVERY_MS + MIN);
+    await sweepStaleCiRuns(ctx());
+    const r = await runRow(id);
+    expect(r.status).toBe('error');
+    expect(r.error).toMatch(/never picked it up$/);
+  });
+
+  it('a runner that does not report its start keeps the deadline counted from the request', async () => {
+    await setCaps([]);
+    const t0 = clock().now().getTime();
+    const id = await start('2'.repeat(40));
+    near((await runRow(id)).deadline_at, t0 + CI_RUN_DELIVERY_MS + BUDGET);
+    clock().advance(CI_RUN_DELIVERY_MS + BUDGET + MIN);
+    await sweepStaleCiRuns(ctx());
+    const r = await runRow(id);
+    expect(r.status).toBe('error');
+    expect(r.error).toMatch(/^no answer from .* in time$/);
   });
 });
