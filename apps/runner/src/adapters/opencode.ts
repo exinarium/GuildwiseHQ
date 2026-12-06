@@ -12,6 +12,12 @@ import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import { selfCommand } from '../shims.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
+import {
+  AOM_SESSIONS_DIR,
+  type OwnSessionDir,
+  openSessionDir,
+  writeFileAtomic,
+} from './claude-session-settings.ts';
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
 import {
@@ -383,12 +389,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
     };
   }
 
-  /** `AGENTS.md` in the agent's private config folder: opencode's global instructions. The text is the shared renderer's, verbatim. */
-  async writeInstructions(sandbox: Pick<SandboxInfo, 'configDir'>, markdown: string): Promise<void> {
-    const dir = join(opencodeHomeOf(sandbox), 'config', 'opencode');
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(join(dir, 'AGENTS.md'), markdown);
-  }
+  /**
+   * GWP-77: instructions travel with the start input (`instructionsMarkdown`) into the session's own `AGENTS.md`, named first
+   * in the inline config's `instructions`; nothing shared is written, so an overlapping session never sees them.
+   */
+  async writeInstructions(_sandbox: Pick<SandboxInfo, 'configDir'>, _markdown: string): Promise<void> {}
 
   // -------------------------------------------------------------------------------------------- session
 
@@ -448,10 +453,44 @@ export class OpencodeAdapter implements RuntimeAdapter {
     for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
       mkdirSync(d, { recursive: true, mode: 0o700 });
     mkdirSync(confDir, { recursive: true, mode: 0o700 });
+    const own = openSessionDir(join(ohome, AOM_SESSIONS_DIR), 'shiftId' in input ? input.shiftId : input.chatId);
+    try {
+      return await this.runIn(input, opts, used, all, ohome, confDir, own);
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
+  }
+
+  private async runIn(
+    input: ShiftStartInput | ChatStartInput,
+    opts: {
+      prompt: string;
+      chat: boolean;
+      readOnlyCwd: boolean;
+      mayCommit: boolean;
+      perms: AgentPermissions;
+      roleKey: string;
+    },
+    used: ProviderConfig,
+    all: ProviderConfig[],
+    ohome: string,
+    confDir: string,
+    own: OwnSessionDir,
+  ): Promise<RuntimeSession> {
     // the granted skills, exactly: nothing from the owner or an earlier shift
     materializeSkills(join(confDir, 'skills'), input.grantedSkills ?? [], ohome);
     rmSync(join(confDir, 'skill'), { recursive: true, force: true });
+    // GWP-77: the session's own global instructions; an earlier version's shared file would be read by every session
+    rmSync(join(confDir, 'AGENTS.md'), { force: true });
+    let ownAgents: string | undefined;
+    // (no text, no file: an empty AGENTS.md added nothing before either)
+    if (input.instructionsMarkdown) {
+      ownAgents = join(own.dir, 'AGENTS.md');
+      writeFileAtomic(ownAgents, input.instructionsMarkdown);
+    }
     const repoAgents = join(input.cwd, 'AGENTS.md');
+    const instructions = [...(ownAgents ? [ownAgents] : []), ...(existsSync(repoAgents) ? [repoAgents] : [])];
     const configContent = {
       $schema: 'https://opencode.ai/config.json',
       enabled_providers: all.map((p) => p.id),
@@ -460,8 +499,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
       autoupdate: false,
       share: 'disabled',
       permission: opencodePermission({ perms: opts.perms, roleKey: opts.roleKey, chat: opts.chat }),
-      // the repository's own AGENTS.md is read as the other runtimes read theirs (its opencode.json and `.opencode/` are not)
-      ...(existsSync(repoAgents) ? { instructions: [repoAgents] } : {}),
+      // the session's own instructions first (as the global file was), then the repository's own AGENTS.md, read as the other
+      // runtimes read theirs (its opencode.json and `.opencode/` are not)
+      ...(instructions.length ? { instructions } : {}),
     };
     const cmd = buildOpencodeCommand(
       {
@@ -511,6 +551,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
           ...(script ? [dirname(script)] : []),
           ...opencodeInstallDirs(this.cfg.bin),
           ...(('addDirs' in input ? input.addDirs : []) ?? []),
+          // GWP-77: the session's own files, a read-only bind inside the writable home
+          own.dir,
         ],
         readDirs: input.readDirs ?? [],
         gitDirs: gitCommonDirs(input.cwd),
@@ -547,7 +589,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
         opencodeUsageLimit(parser.usageLimitText ?? '', this.host.now?.()) ??
         opencodeUsageLimit(stderr, this.host.now?.()),
       onExit: async () => {
-        await harness.cleanup();
+        try {
+          await harness.cleanup();
+        } finally {
+          own.remove();
+        }
       },
     });
   }
