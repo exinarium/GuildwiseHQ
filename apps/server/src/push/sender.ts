@@ -71,8 +71,8 @@ export async function subscriptionsOf(ctx: Ctx, userId: string): Promise<SubRow[
 }
 
 /**
- * Open desk items the person sees: the number on the app icon. The same filter as the Desk's open count (routed to the
- * manager, not snoozed, no legacy CEO decision), across every organization of the person.
+ * Desk items Waiting on you that the person sees: the number on the app icon. The same filter as the Desk's open count
+ * (routed to the manager, not snoozed, no legacy CEO decision, DESK_WAITING_SQL), across every organization of the person.
  */
 export async function badgeCountFor(ctx: Ctx, userId: string): Promise<number> {
   const r = await one<{ n: string }>(

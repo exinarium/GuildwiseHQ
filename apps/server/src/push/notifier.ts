@@ -11,6 +11,7 @@ import {
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { boardTime, discoveryTime } from '../sessions/time.ts';
 import { pushActionsFor } from './desk-actions.ts';
 import { inQuietHours, loadPreferences } from './prefs.ts';
@@ -138,15 +139,23 @@ const NOT_A_DECISION = new Set<string>([
   'floor_report',
 ]);
 
-async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise<void> {
+/**
+ * A Desk item was created, escalated, or waits on the person again. Only items Waiting on you (DESK_WAITING_SQL, the one
+ * classification) raise a decision push; For your information items never do. Runner alerts and filed platform bugs are
+ * categories the person opted into: they keep their normal-priority notice. `again` marks a re-armed item (its own
+ * notification state, so the 24-hour dedupe does not swallow it).
+ */
+async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = false): Promise<void> {
   const d = await one(
     ctx.pool,
     `SELECT d.id, d.org_id, d.project_id, d.kind, d.subkind, d.blocking, d.title, d.body, d.addressee_user_id,
-            d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref, c.owner_user_id AS card_owner
+            d.subject_key, d.status, d.triage, d.data, d.routed_to, c.ref AS card_ref, c.owner_user_id AS card_owner,
+            ${DESK_WAITING_SQL} AS waiting
        FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id WHERE d.id=$1`,
     [deskItemId],
   );
   if (!d || d.status !== 'open' || d.triage === 'pending') return;
+  const openState = again ? `waiting:${e.seq}` : 'open';
   const actorUserId = e.actor.kind === 'user' ? e.actor.id : null;
   const url = `/desk#desk-item-${d.id}`;
   const base = {
@@ -168,6 +177,7 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise
     return;
   }
   if (sub === PLATFORM_DESK_SUBKIND.deployApproval || sub === PLATFORM_DESK_SUBKIND.downtimeApproval) {
+    if (!d.waiting) return;
     await notifyUsers(ctx, await orgManagers(ctx, d.org_id), {
       ...base,
       category: 'platform_deploys',
@@ -178,6 +188,7 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise
     return;
   }
   if (sub === DESK_SUBKIND.workstationHold) {
+    if (!d.waiting) return;
     // A24: one push per new hold (the item is created once; an update emits no DeskItemCreated). No action buttons.
     const holdRowId = (d.data as { holdRowId?: string } | null)?.holdRowId ?? d.id;
     await notifyUsers(ctx, d.addressee_user_id ? [d.addressee_user_id as string] : [], {
@@ -205,9 +216,8 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise
   // A question still with an agent (peer, BA, CEO) is not on the manager's desk yet: the person hears of it when it is
   // escalated to the desk (QuestionEscalated), not now. Approvals and other kinds are always the manager's.
   if (d.kind === 'question' && d.routed_to !== 'manager') return;
-  // A decision for me: a blocking item, or a question or approval put to a person.
-  const decision = d.blocking || d.kind === 'question' || d.kind === 'approval';
-  if (!decision) return;
+  // A decision for me: only an item Waiting on you.
+  if (!d.waiting) return;
   let who: string[] = [];
   if (d.addressee_user_id) who = [d.addressee_user_id];
   else if (d.card_owner) who = [d.card_owner];
@@ -235,11 +245,22 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string): Promise
     body: isQuestion ? d.title : d.body || d.title,
     category: 'desk_blocking',
     subject: d.id,
-    state: 'open',
-    priority: d.blocking ? 'blocking' : 'normal',
+    state: openState,
+    priority: 'blocking',
     // S-B1: Approve / Reject (or the quick options of a question) on the notification itself
     actionsFor: (userId) => pushActionsFor(ctx, userId, d.id),
   });
+}
+
+/** A merged question re-armed its released survivor (a `waiting_again` trail entry of this event): push it once. */
+async function onMergedQuestion(ctx: Ctx, e: StoredEvent, intoId: string): Promise<void> {
+  const rearmed = await one(
+    ctx.pool,
+    `SELECT 1 FROM desk_items d, jsonb_array_elements(d.attention_trail) t
+      WHERE d.id = $1 AND t->>'kind' = 'waiting_again' AND t->>'eventSeq' = $2`,
+    [intoId, e.seq.toString()],
+  );
+  if (rearmed) await onDeskItem(ctx, e, intoId, true);
 }
 
 /**
@@ -328,6 +349,8 @@ export function registerPushNotifier(ctx: Ctx): PushService {
       case 'QuestionRaised':
       case 'QuestionEscalated':
         return onDeskItem(ctx, e, (ev.payload as { deskItemId: string }).deskItemId);
+      case 'QuestionMerged':
+        return onMergedQuestion(ctx, e, (ev.payload as { intoDeskItemId: string }).intoDeskItemId);
       case 'ApprovalRequested': {
         const p = ev.payload as { cardId: string; approverUserId: string; sha?: string; deskItemId: string };
         const c = await one(ctx.pool, 'SELECT ref, title, org_id FROM cards WHERE id=$1', [p.cardId]);

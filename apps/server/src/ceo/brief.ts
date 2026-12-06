@@ -13,6 +13,7 @@ import {
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { trainingScores } from './commands.ts';
 import { buildFloorDigest } from './digest.ts';
 import { relevantMemories } from './memory.ts';
@@ -361,6 +362,8 @@ export async function buildOwnerContext(
   await closeSupersededNotices(ctx, ceo.orgId).catch(() => 0);
   const NEEDS_OWNER = `(kind IN ('question','approval','escalation') OR blocking)
         AND COALESCE(subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')`;
+  const WAITING_ON_OWNER = `${DESK_WAITING_SQL}
+        AND COALESCE(d.subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')`;
   const closed = since
     ? await rows(
         ctx.pool,
@@ -375,18 +378,32 @@ export async function buildOwnerContext(
     closed.length > 0 ||
     !!(await one(
       ctx.pool,
-      `SELECT 1 FROM desk_items WHERE org_id=$1 AND status='open' AND created_at > $2 AND ${NEEDS_OWNER} LIMIT 1`,
+      `SELECT 1 FROM desk_items d WHERE d.org_id=$1 AND d.status='open'
+          AND ((d.created_at > $2 AND ${WAITING_ON_OWNER}) OR d.released_at > $2) LIMIT 1`,
       [ceo.orgId, since],
     ));
+  // Only items Waiting on you need the owner (DESK_WAITING_SQL, the one classification); the rest is a count.
   const desk = changed
     ? await rows(
         ctx.pool,
-        `SELECT id, kind, subkind, title, blocking FROM desk_items
-          WHERE org_id=$1 AND status='open' AND ${NEEDS_OWNER}
-          ORDER BY blocking DESC, created_at DESC LIMIT ${since ? 30 : 8}`,
+        `SELECT d.id, d.kind, d.subkind, d.title, d.blocking FROM desk_items d
+          WHERE d.org_id=$1 AND ${WAITING_ON_OWNER}
+          ORDER BY d.blocking DESC, d.created_at DESC LIMIT ${since ? 30 : 8}`,
         [ceo.orgId],
       )
     : [];
+  const fyi = changed
+    ? Number(
+        (
+          await one<{ n: number }>(
+            ctx.pool,
+            `SELECT count(*)::int AS n FROM desk_items d
+              WHERE d.org_id=$1 AND d.status='open' AND d.routed_to='manager' AND NOT ${DESK_WAITING_SQL}`,
+            [ceo.orgId],
+          )
+        )?.n ?? 0,
+      )
+    : 0;
   if (since && changed)
     parts.push(
       renderCeoData(
@@ -394,7 +411,7 @@ export async function buildOwnerContext(
         desk
           .map(
             (d) =>
-              `${d.blocking ? '[blocking] ' : ''}${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
+              `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
           )
           .join('\n') || 'none',
       ),
@@ -406,10 +423,14 @@ export async function buildOwnerContext(
         desk
           .map(
             (d) =>
-              `${d.blocking ? '[blocking] ' : ''}${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
+              `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
           )
           .join('\n'),
       ),
+    );
+  if (fyi > 0)
+    parts.push(
+      `For your information: ${fyi} open Desk item${fyi === 1 ? '' : 's'} that do not need the owner (alerts, notes, items whose card moved on).`,
     );
   if (closed.length)
     parts.push(

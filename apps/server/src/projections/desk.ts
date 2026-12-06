@@ -2,6 +2,7 @@ import { DESK_SUBKIND, type EventOf, type EventType } from '@aom/shared';
 import { exec, one, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
+import { rearmMergedQuestion } from './desk-attention.ts';
 import { mutateCard } from './util.ts';
 
 const ev = <T extends EventType>(e: StoredEvent): EventOf<T> => e.event as EventOf<T>;
@@ -315,15 +316,31 @@ export const deskProjectors: Record<string, Projector> = {
       [p.deskItemId, p.intoDeskItemId],
     );
     await exec(tx, 'DELETE FROM card_blockers WHERE desk_item_id=$1', [p.deskItemId]);
+    // A released survivor waits on you again when the duplicate parks a card that is still live.
+    await rearmMergedQuestion(tx, e, p.intoDeskItemId, dup.blocking, dup.affected_card_ids);
   },
 
   // A cancelled card no longer needs its questions answered.
   CardCancelled: async (tx, e) => {
     const p = ev<'CardCancelled'>(e).payload;
+    const ref = (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
     await exec(
       tx,
-      `UPDATE desk_items SET status='superseded', updated_at=$2 WHERE card_id=$1 AND status='open' AND kind='question'`,
-      [p.cardId, e.createdAt],
+      `UPDATE desk_items SET status='superseded', updated_at=$2, attention_trail = attention_trail || $3::jsonb
+        WHERE card_id=$1 AND status='open' AND kind='question'`,
+      [
+        p.cardId,
+        e.createdAt,
+        JSON.stringify([
+          {
+            at: new Date(e.createdAt).toISOString(),
+            kind: 'closed',
+            note: `${ref} cancelled, no longer needs you`,
+            cardId: p.cardId,
+            eventSeq: e.seq.toString(),
+          },
+        ]),
+      ],
     );
     await exec(tx, 'DELETE FROM card_blockers WHERE card_id=$1', [p.cardId]);
   },
