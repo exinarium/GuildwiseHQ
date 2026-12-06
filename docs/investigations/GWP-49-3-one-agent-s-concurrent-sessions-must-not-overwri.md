@@ -301,6 +301,22 @@ shell script that dumps its argv, `ensureSandbox`, `runnerPaths(tmp)`.
 2. The Gemini adapter (`gemini.ts:787`) writes the agent's shared `settings.json` at every start, which is the same pattern.
    Check the Codex and OpenCode adapters the same way.
 
+Status (GWP-77, checked against Claude Code 2.1.332): follow-ups 1 and 2 are done.
+
+- Read-at-launch (option b) does not hold for Claude Code. `CLAUDE.md` is re-read from disk after compaction (the
+  `InstructionsLoaded` load reason `compact`), and skill folders are watched and hot-reloaded. So the instructions now travel per
+  process: `--append-system-prompt-file <own>/instructions.md` with `--system-prompt-snapshot off` (both flags exist in
+  2.1.332's `claude --help`), and the shared `CLAUDE.md` is no longer written (a leftover is removed at each start). The text
+  moved from the user-memory reminder into the appended system prompt; it is byte-identical.
+- `mcp.json` is written into the session's own folder and passed with `--mcp-config` (option a).
+- Gemini: the auth type and the instruction file names go into a per-session settings layer
+  (`GEMINI_CLI_SYSTEM_DEFAULTS_PATH`), the instructions into `~/.gemini/GEMINI.aom-<key>.md`, the policy into the session's own
+  folder. Codex: a per-session `CODEX_HOME` (`codex/aom-sessions/<key>`) with relative links to `auth.json`, `sessions` and
+  `archived_sessions`. opencode: the session's own `AGENTS.md`, named first in the inline config's `instructions`.
+- `sweepSessionDirs` (called as `sweepSessionSettings` at runner start and stop) removes dead per-session folders of all four
+  adapters and dead `GEMINI.aom-<key>.md` files, never following a link.
+- Still shared: the skills folders of every adapter (the union-of-live-sessions lease of the GWP-77 design, D3, is not built yet).
+
 ## Sources
 
 - Claude Code settings: precedence, "Lists merge instead of overriding", "When edits take effect" (hot reload of

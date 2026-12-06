@@ -411,7 +411,10 @@ export interface RuntimeAdapter {
    * start here, or null. A runtime without it never runs a DevOps request inside the box (it is held: fail closed).
    */
   boxMissing?(): string | null;
-  /** Where this runtime reads its instructions (Claude Code: `<configDir>/CLAUDE.md`). */
+  /**
+   * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
+   * input (`instructionsMarkdown`) instead and implement this as a no-op.
+   */
   writeInstructions(
     sandbox: Pick<Sandbox, 'home' | 'configDir' | 'scratch' | 'tmp' | 'cacheRoot'>,
     markdown: string,

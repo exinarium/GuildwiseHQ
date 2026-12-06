@@ -1147,7 +1147,7 @@ export class ChatManager {
         viewerOfChat(msg),
       ) ?? '';
     // A runtime with tools and no shell (the direct-model runtime) gets the same turn rendered for tools, with the call; the
-    // others read `CLAUDE.md` from their config dir.
+    // others get the rendered text with the start input (`instructionsMarkdown`), written into the session's own folder.
     const direct = adapter.instructionStyle === 'tools';
     // Delegation (R3b): the session's grants. A Claude Code turn also gets them as native subagents.
     const subagents =
