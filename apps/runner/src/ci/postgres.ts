@@ -9,7 +9,7 @@ import {
   type TestRecipe,
   type TestServicesPlan,
 } from '../box/test-services.ts';
-import { registerSecret } from '../secrets/redact.ts';
+import { redactSecrets, registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import type { CiJobServices } from './run-jobs.ts';
 
 /**
@@ -159,7 +159,10 @@ export async function ciPostgresUp(d: CiPostgresDeps, job: CiJob, ix: number): P
     }
   } catch (err) {
     await teardown().catch(() => undefined);
-    throw err;
+    // mask the error text while the password is still known, then drop it: this job never gets a release
+    const masked = new Error(redactSecrets(err instanceof Error ? err.message : String(err)));
+    unregisterSecret(password);
+    throw masked;
   }
   const url = `postgres://postgres:${password}@127.0.0.1:${hostPort}/${pg.database}`;
   return {
@@ -174,19 +177,32 @@ export async function ciPostgresUp(d: CiPostgresDeps, job: CiJob, ix: number): P
     forwards: [{ name: 'postgres', host: '127.0.0.1', port: hostPort }],
     report: [{ kind: 'postgres', version: pg.version, image }],
     down: teardown,
+    release: () => unregisterSecret(password),
   };
 }
 
-/** At start: remove the CI services a crash left behind (labelled with this instance, project label `ci…`). */
+/** The project label of a CI job's services: exactly what ciServiceKey makes (the run id is a uuid). */
+export const CI_SERVICE_KEY = /^ci[0-9a-f]{8}j\d+$/;
+/** The name of a CI job's port bridge (`gw-<instance[0..8]>-<ci key>-bridge`; Docker names start with `/`). */
+const CI_BRIDGE_NAME = /^\/gw-([0-9a-f]{8})-ci[0-9a-f]{8}j\d+-bridge$/;
+
+/**
+ * At start: remove the CI services a crash left behind. Only this runner's own (labelled with this instance) and only a
+ * CI job's: a service whose project label is a CI key, or a CI job's port bridge (it has no project label) by its name.
+ */
 export async function sweepCiServices(api: Api, instance: string, label: string): Promise<number> {
   const filters = encodeURIComponent(JSON.stringify({ label: [`${label}=${instance}`] }));
+  const isCiBridge = (c: { Labels?: Record<string, string>; Names?: string[] }) =>
+    c.Labels?.['guildwise.role'] === 'port-bridge' &&
+    (c.Names ?? []).some((n) => CI_BRIDGE_NAME.exec(n)?.[1] === instance.slice(0, 8));
   let removed = 0;
   const cs = await api('GET', `/containers/json?all=true&filters=${filters}`);
   for (const c of (Array.isArray(cs.json) ? cs.json : []) as Array<{
     Id: string;
+    Names?: string[];
     Labels?: Record<string, string>;
   }>) {
-    if (!c.Labels?.['guildwise.project']?.startsWith('ci')) continue;
+    if (!CI_SERVICE_KEY.test(c.Labels?.['guildwise.project'] ?? '') && !isCiBridge(c)) continue;
     await api('DELETE', `/containers/${c.Id}?force=true`).catch(() => undefined);
     removed++;
   }
@@ -195,7 +211,7 @@ export async function sweepCiServices(api: Api, instance: string, label: string)
     Id: string;
     Labels?: Record<string, string>;
   }>) {
-    if (!n.Labels?.['guildwise.project']?.startsWith('ci')) continue;
+    if (!CI_SERVICE_KEY.test(n.Labels?.['guildwise.project'] ?? '')) continue;
     await api('DELETE', `/networks/${n.Id}`).catch(() => undefined);
   }
   return removed;

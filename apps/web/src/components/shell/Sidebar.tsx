@@ -60,10 +60,10 @@ function DeskPill({ counts, collapsed }: { counts: DeskCounts; collapsed: boolea
   return (
     <CountPill
       count={counts.open}
-      tone={counts.blocking > 0 ? 'danger' : 'accent'}
+      tone={counts.open > 0 ? 'danger' : 'accent'}
       collapsed={collapsed}
       testId="desk-badge"
-      title={`${counts.blocking} blocking, ${counts.open} open`}
+      title={`${counts.open} waiting on you`}
     />
   );
 }

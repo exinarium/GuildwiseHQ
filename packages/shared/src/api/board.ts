@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CardStatus, CardType, RiskTier } from '../cards/types.ts';
 import { Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
+import { DeskHoldAction } from './desk.ts';
 
 /**
  * Could any agent ever take this card's current stage? `blocked`: nobody hired could (hire one); `waiting`: agents
@@ -45,6 +46,15 @@ export const CardBudgetSchema = z.object({
   canEdit: z.boolean(),
 });
 export type CardBudget = z.infer<typeof CardBudgetSchema>;
+
+/** One open Desk item that waits on the viewer ("Waiting on you") and holds this card. */
+export const WaitingOnYouSchema = z.object({
+  deskItemId: z.uuid(),
+  action: DeskHoldAction,
+  /** The human label of the action: "approve design", "merge", "answer question", "test", ... */
+  label: z.string(),
+});
+export type WaitingOnYou = z.infer<typeof WaitingOnYouSchema>;
 
 export const BoardCardSchema = z.object({
   id: z.uuid(),
@@ -114,6 +124,8 @@ export const BoardCardSchema = z.object({
   designHeld: z.object({ waitingFor: z.array(z.string()) }).optional(),
   /** Present on a `blocked` card: the reason, so the card can say it. */
   blockedReason: BlockedReasonSchema.nullable().optional(),
+  /** Open Desk items waiting on the viewer that hold this card, in Desk order. The server always sends it (empty when none). */
+  waitingOnYou: z.array(WaitingOnYouSchema).optional(),
   /** Open hygiene findings on this card's repository (absent when none). */
   hygiene: z.array(CardHygieneSchema).optional(),
   /** Absent unless the project's budget is at the warning level or beyond. */

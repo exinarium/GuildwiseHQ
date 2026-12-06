@@ -23,9 +23,11 @@ import { hostAllowed, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { minisigKeyId, verifyMinisignFile } from '../update/minisign.ts';
 import { PgpTool } from './pgp-verify.ts';
 import {
+  allPrefixes,
   checkFetchUrl,
   covers,
   fetchAllowHosts,
+  mirrorAllowHosts,
   type PinnedKey,
   type PinnedList,
   type PinnedLoad,
@@ -37,7 +39,9 @@ import {
  * `aom fetch-pinned`: the runner downloads one upstream file outside the shift's sandbox, through its own per-call egress proxy
  * (the allow-list is built only from the project's pinned-key list), checks it against a pinned signing key or the publisher's
  * checksum file, and reports its SHA-256. The file is only streamed, hashed and handed to `gpgv`/`node:crypto`: it is never
- * unpacked, executed or passed to an interpreter. No SHA-256 is reported on any failure.
+ * unpacked, executed or passed to an interpreter. No SHA-256 is reported on any failure (except a two-source mismatch, which
+ * shows both differing digests as not usable). Two-source mode (`--mirror`) reports a digest that two listed hosts agree on;
+ * it verifies nothing against a publisher key and pins nothing.
  */
 
 export type FetchStatus = 'verification_failed' | 'download_failed' | 'refused';
@@ -65,6 +69,8 @@ export interface FetchRequest {
   checksums?: string;
   checksumsSig?: string;
   name?: string;
+  /** Two-source mode: the same file on a second listed host. */
+  mirror?: string;
   out?: string;
   maxBytes?: number;
   timeoutMs?: number;
@@ -93,6 +99,15 @@ export type FetchBody =
       out?: string;
     }
   | {
+      ok: true;
+      /** Never 'verified': two hosts agreeing is not a publisher check, and nothing is pinned or marked verified. */
+      status: 'sources_agree';
+      exitCode: 0;
+      file: { name: string; url: string; size: number; sha256: string };
+      twoSource: TwoSource;
+      out?: string;
+    }
+  | {
       ok: false;
       status: FetchStatus;
       exitCode: 3 | 4 | 5;
@@ -100,7 +115,22 @@ export type FetchBody =
       file: { name: string; url: string };
       key?: KeyRef;
       deskHint?: string;
+      /** Two-source calls only. Digests appear only for a mismatch (both, labelled not usable). */
+      twoSource?: TwoSource;
     };
+
+/** One source of a two-source fetch. `size` and `sha256` are set only for a match or a mismatch. */
+export interface SourceDigest {
+  url: string;
+  finalUrl?: string;
+  size?: number;
+  sha256?: string;
+}
+
+export interface TwoSource {
+  outcome: 'match' | 'mismatch' | 'refused' | 'failed';
+  sources: [SourceDigest, SourceDigest];
+}
 
 export interface FetchContext {
   list: PinnedLoad;
@@ -437,7 +467,12 @@ function dirOf(url: string): string {
   }
 }
 
-function failBody(err: PinnedFetchError, file: { name: string; url: string }, key?: KeyRef): FetchBody {
+function failBody(
+  err: PinnedFetchError,
+  file: { name: string; url: string },
+  key?: KeyRef,
+  twoSource?: TwoSource,
+): FetchBody {
   const status: FetchStatus =
     err.kind === 'refused' ? 'refused' : err.kind === 'verify' ? 'verification_failed' : 'download_failed';
   return {
@@ -448,7 +483,26 @@ function failBody(err: PinnedFetchError, file: { name: string; url: string }, ke
     file,
     ...(key ? { key } : {}),
     ...(err.deskHint ? { deskHint: err.deskHint } : {}),
+    ...(twoSource ? { twoSource } : {}),
   };
+}
+
+/** The lower-case host name of a URL without a trailing dot ('' when it does not parse). */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/** A URL in its shown form (origin and path), or a shortened raw text when it does not parse. */
+function urlShown(url: string): string {
+  try {
+    return shown(new URL(url));
+  } catch {
+    return String(url).slice(0, 500);
+  }
 }
 
 /** Sweeps quarantine folders a crashed call left behind (older than one hour). */
@@ -512,6 +566,7 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
   let quarantine: string | undefined;
   let proxy: { close(): Promise<void> } | undefined;
   let budget: Budget | undefined;
+  let mismatch: [SourceDigest, SourceDigest] | undefined;
   try {
     if (running >= MAX_CONCURRENT || runningShifts.has(ctx.shiftKey))
       throw new PinnedFetchError('download', 'another fetch is running; try again when it ends');
@@ -524,7 +579,14 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     // ---- the request
     if (!req.url)
       throw refusal('usage: aom fetch-pinned --url <https file URL> (--sig <URL> | --checksums <URL>)');
-    const mode = req.sig ? 'signature' : req.checksums ? 'checksum' : undefined;
+    if (req.mirror) {
+      if (req.sig || req.checksums)
+        throw refusal(
+          'give exactly one of --sig (a detached signature), --checksums (a publisher checksum file) or --mirror (the same file on a second host)',
+        );
+      if (req.key || req.checksumsSig) throw refusal('--key and --checksums-sig are not used with --mirror');
+    }
+    const mode = req.sig ? 'signature' : req.checksums ? 'checksum' : req.mirror ? 'two-source' : undefined;
     if (!mode || (req.sig && req.checksums))
       throw refusal(
         'give exactly one of --sig (a detached signature) or --checksums (a publisher checksum file)',
@@ -532,7 +594,7 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     if (req.checksumsSig && !req.checksums) throw refusal('--checksums-sig needs --checksums');
     if (req.name !== undefined && (!req.checksums || req.name === '' || /[/\\]/.test(req.name)))
       throw refusal('--name is the file name inside the checksum file');
-    const urls = [req.url, req.sig, req.checksums, req.checksumsSig].filter(
+    const urls = [req.url, req.sig, req.checksums, req.checksumsSig, req.mirror || undefined].filter(
       (u): u is string => typeof u === 'string',
     );
     for (const u of urls) {
@@ -573,6 +635,27 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
         key.type === 'openpgp'
           ? { name: key.name, fingerprint: key.fingerprint }
           : { name: key.name, keyId: key.keyId };
+    } else if (mode === 'two-source') {
+      const mirror = req.mirror as string;
+      const hostA = hostOf(req.url);
+      const hostB = hostOf(mirror);
+      if (hostA === hostB)
+        throw refusal(
+          `--url and --mirror are on the same host ${hostA}; two-source needs two different hosts`,
+        );
+      const allowed = mirrorAllowHosts(list);
+      const prefixes = allPrefixes(list);
+      for (const u of [req.url, mirror]) {
+        if (!prefixes.some((p) => covers(p, u, po)) || !hostAllowed(hostOf(u), allowed))
+          throw refusal(
+            `${shown(new URL(u))} is not under a prefix of the project's pinned-key list`,
+            `Raise a Desk question (\`aom question --topic dependency\`) asking the owner to list ${dirOf(u)} under mirrorSources in the project's pinned-key list (trust/pinned-keys.json in the project vault). You cannot add it yourself.`,
+          );
+      }
+      if (fileName(req.url) !== fileName(mirror))
+        throw refusal(
+          `--url and --mirror must name the same file (${fileName(req.url)} and ${fileName(mirror)})`,
+        );
     } else {
       const src = list.checksumSources.find(
         (c) =>
@@ -602,7 +685,7 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     const q = quarantine;
     mkdirSync(join(q, 'gnupg'), { mode: 0o700 });
     const socketPath = join(q, 'egress.sock');
-    const allowedFetchHosts = fetchAllowHosts(list);
+    const allowedFetchHosts = mode === 'two-source' ? mirrorAllowHosts(list) : fetchAllowHosts(list);
     proxy = await (d.startProxy ?? startEgressProxy)({
       socketPath,
       allowedHosts: allowedFetchHosts,
@@ -627,6 +710,38 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
         ...(d.maxRedirects ? { maxRedirects: d.maxRedirects } : {}),
       });
     const maxBytes = ctx.limits.maxBytes;
+
+    // ---- two-source: the same file from two listed hosts, one after the other under the one budget
+    if (mode === 'two-source') {
+      const mirror = req.mirror as string;
+      const redirects = d.maxRedirects ? { maxRedirects: d.maxRedirects } : {};
+      const a = await proxiedDownload(req.url, join(q, 'file.bin'), { ...hop, maxBytes, ...redirects });
+      const b = await proxiedDownload(mirror, join(q, 'mirror.bin'), { ...hop, maxBytes, ...redirects });
+      const finalA = hostOf(a.finalUrl);
+      const finalB = hostOf(b.finalUrl);
+      if (finalA === finalB)
+        throw refusal(`both downloads ended at ${finalA} (a redirect); that is one source, not two`);
+      const sources: [SourceDigest, SourceDigest] = [
+        { url: shown(new URL(req.url)), finalUrl: a.finalUrl, size: a.size, sha256: a.sha256 },
+        { url: shown(new URL(mirror)), finalUrl: b.finalUrl, size: b.size, sha256: b.sha256 },
+      ];
+      if (a.sha256 !== b.sha256 || a.size !== b.size) {
+        mismatch = sources;
+        throw new PinnedFetchError(
+          'verify',
+          `the two sources differ: ${sources[0].url} has sha256 ${a.sha256} (${a.size} bytes), ${sources[1].url} has sha256 ${b.sha256} (${b.size} bytes); neither digest is usable`,
+        );
+      }
+      if (target) await copyOutDone(a.path, target);
+      return {
+        ok: true,
+        status: 'sources_agree',
+        exitCode: 0,
+        file: { name, url: req.url, size: a.size, sha256: a.sha256 },
+        twoSource: { outcome: 'match', sources },
+        ...(target ? { out: target } : {}),
+      };
+    }
 
     // ---- the file
     const file = await proxiedDownload(req.url, join(q, 'file.bin'), {
@@ -703,15 +818,22 @@ export async function fetchPinned(req: FetchRequest, ctx: FetchContext): Promise
     };
     return body;
   } catch (err) {
-    if (err instanceof PinnedFetchError) return failBody(err, fileRef, keyRef);
-    return failBody(
-      new PinnedFetchError(
-        'download',
-        `unexpected error: ${err instanceof Error ? err.message : String(err)}`,
-      ),
-      fileRef,
-      keyRef,
-    );
+    const e =
+      err instanceof PinnedFetchError
+        ? err
+        : new PinnedFetchError(
+            'download',
+            `unexpected error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+    const twoSource: TwoSource | undefined = req.mirror
+      ? mismatch
+        ? { outcome: 'mismatch', sources: mismatch }
+        : {
+            outcome: e.kind === 'refused' ? 'refused' : 'failed',
+            sources: [{ url: urlShown(req.url) }, { url: urlShown(req.mirror) }],
+          }
+      : undefined;
+    return failBody(e, fileRef, keyRef, twoSource);
   } finally {
     budget?.stop();
     await proxy?.close().catch(() => undefined);
@@ -793,6 +915,16 @@ export function mayFetchPinned(msg: {
 
 /** The card note and the log line of one call: where a pin in a Dockerfile or lock file came from. */
 export function fetchNote(body: FetchBody): string {
+  if (body.status === 'sources_agree') {
+    const [a, b] = body.twoSource.sources;
+    return `Two-source fetch of ${body.file.name}: ${a.url} and ${b.url} agree (final hosts ${hostOf(a.finalUrl ?? a.url)}, ${hostOf(b.finalUrl ?? b.url)}), sha256 ${body.file.sha256}, ${body.file.size} bytes. Nothing was pinned: a person approves the pin in this thread.`;
+  }
+  if (!body.ok && body.twoSource) {
+    const [a, b] = body.twoSource.sources;
+    if (body.twoSource.outcome === 'mismatch')
+      return `Two-source fetch of ${body.file.name} FAILED (the sources differ): ${a.url} sha256 ${a.sha256} (${a.size} bytes); ${b.url} sha256 ${b.sha256} (${b.size} bytes). Neither digest is usable.`;
+    return `Two-source fetch of ${a.url} and ${b.url} FAILED (${body.status.replace('_', ' ')}): ${body.reason}`;
+  }
   const key = body.ok ? body.verification.key : body.key;
   const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : '';
   if (!body.ok) return `Fetch of ${body.file.url} FAILED (${body.status.replace('_', ' ')}): ${body.reason}`;

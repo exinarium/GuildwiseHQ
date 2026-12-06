@@ -190,8 +190,8 @@ export class FakeRunner {
   rejected(shiftId: string, reason: string, extra: Record<string, unknown> = {}) {
     return this.send('shift.rejected', { shiftId, reason, ...extra });
   }
-  started(shiftId: string, worktree?: Record<string, unknown>) {
-    return this.send('shift.started', { shiftId, ...(worktree ? { worktree } : {}) });
+  started(shiftId: string, worktree?: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+    return this.send('shift.started', { shiftId, ...(worktree ? { worktree } : {}), ...extra });
   }
   report(shiftId: string, report: Record<string, unknown>, extra: Record<string, unknown> = {}) {
     const reportId = randomUUID();

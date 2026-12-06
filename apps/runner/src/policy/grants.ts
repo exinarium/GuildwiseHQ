@@ -1,7 +1,7 @@
-import { normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
+import { DeployExecPayloadSchema, normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
 import type { HeldRecord } from './held.ts';
 import type { PasskeyOfferRecord } from './passkey-store.ts';
-import { type Policy, WRITE_FOLDERS_MAX } from './schema.ts';
+import { PIN_COMMIT_ALL, type Policy, pinsCommitFor, WRITE_FOLDERS_MAX } from './schema.ts';
 
 /**
  * The pure operations on the local policy (easy-runner-setup): each takes a policy and returns the changed copy. The CLI
@@ -152,18 +152,49 @@ export function deployMode(p: Policy, mode: 'ask' | 'off'): Policy {
   return { ...p, deploy: mode };
 }
 
-export function deployPinCommit(p: Policy, on: boolean): Policy {
-  return { ...p, deployPinCommit: on };
+/** `deploy pin-commit on|off` without a target: pins of every deploy target (also new ones) bind the commit, or none. */
+export function deployPinCommitAll(p: Policy, on: boolean): Policy {
+  return { ...p, deployPinCommitTargets: on ? [PIN_COMMIT_ALL] : [] };
+}
+
+export const PIN_COMMIT_ALL_IS_ON =
+  'every deploy target is bound to its commit. Turn that off first (`guildwise-runner deploy pin-commit off`, or untick "Every target" on Approvals on this computer), then turn it on for the targets you want';
+
+/**
+ * One deploy target's pins bind the commit (`on`) or not. Only that id changes. Turning one off while every target is
+ * bound (`"*"`) is refused rather than silently rewriting the others.
+ */
+export function deployPinCommitTarget(p: Policy, targetId: string, on: boolean): Policy {
+  if (!UUID_RE.test(targetId)) throw new Error('a deploy target id is a UUID');
+  const id = targetId.toLowerCase();
+  const cur = p.deployPinCommitTargets;
+  if (!on && cur.includes(PIN_COMMIT_ALL)) throw new Error(PIN_COMMIT_ALL_IS_ON);
+  const next = on ? [...new Set([...cur, id])] : cur.filter((t) => t !== id);
+  return { ...p, deployPinCommitTargets: next };
 }
 
 export function deployUnpin(p: Policy, hashOrAll: string): Policy {
   return { ...p, deployPins: hashOrAll === 'all' ? [] : p.deployPins.filter((h) => h !== hashOrAll) };
 }
 
-/** `approve --pin`: the held deploy's whole-command hash, and with `deployPinCommit` the commit-bound one. */
-export function deployPinHeld(p: Policy, pin: NonNullable<HeldRecord['pin']>): Policy {
-  const add = [pin.base, ...(p.deployPinCommit && pin.bound ? [pin.bound] : [])];
+/**
+ * `approve --pin`: the held deploy's whole-command hash, and the commit-bound one when this deploy target's pins bind
+ * the commit (`deployPinCommitTargets`).
+ */
+export function deployPinHeld(
+  p: Policy,
+  pin: NonNullable<HeldRecord['pin']>,
+  targetId: string | null,
+): Policy {
+  const add = [pin.base, ...(pinsCommitFor(p, targetId) && pin.bound ? [pin.bound] : [])];
   return { ...p, deployPins: [...new Set([...p.deployPins, ...add])] };
+}
+
+/** The deploy target id of a held deploy (from the payload it replays), or null. */
+export function heldDeployTargetId(r: Pick<HeldRecord, 'replay'>): string | null {
+  const body = (r.replay as { body?: { payload?: unknown } } | undefined)?.body;
+  const parsed = DeployExecPayloadSchema.safeParse(body?.payload);
+  return parsed.success ? parsed.data.target.id : null;
 }
 
 export function unsignedOrigin(p: Policy, origin: string, allow: boolean): Policy {

@@ -10,6 +10,8 @@ import { SECRET_NAME } from './recipe.ts';
 
 /** Announced by a Linux runner that can run CI checks (bubblewrap is the only sandbox a CI step may use). */
 export const CI_RUN_CAPABILITY = 'ci-run:1';
+/** Announced with `ci-run:1` by a runner that reports `ci.progress started` when a CI run leaves its CI queue. */
+export const CI_RUN_STARTED_CAPABILITY = 'ci-run-started:1';
 /** A job without `timeoutMin`. */
 export const CI_JOB_TIMEOUT_MIN_DEFAULT = 30;
 export const CI_LOG_TAIL_LINES = 200;

@@ -26,7 +26,7 @@ import { CapabilityMetaSchema } from '../capabilities/parse.ts';
 import {
   E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
-  RoutedE2eChangeSchema,
+  RoutedE2eChangesSchema,
 } from '../cards/e2e-changes.ts';
 import {
   CHANGED_PATHS_MAX,
@@ -59,6 +59,7 @@ import {
   CiInspectPayloadSchema,
   CiWritePayloadSchema,
   DeployExecPayloadSchema,
+  DeployScriptsPayloadSchema,
   DeploySecretSetPayloadSchema,
   RecipeInspectPayloadSchema,
   RecipeWritePayloadSchema,
@@ -1546,6 +1547,7 @@ export const RunnerCommandNameSchema = z.enum([
   'graph.update',
   'graph.org',
   'recipe.inspect',
+  'deploy.scripts',
   'deploy.exec',
   'deploy.secret.set',
   'deploy.probe',
@@ -1711,6 +1713,8 @@ export const CommandPayloadSchemas = {
   'graph.org': GraphOrgPayloadSchema,
   /** Delivery recipes (docs/design/ceo-front-door.md section 9): inspect `delivery/` of a project vault, run an approved deploy, keep a sealed secret. */
   'recipe.inspect': RecipeInspectPayloadSchema,
+  /** The project's own deploy script: list the vault's script files, or read one (read-only). */
+  'deploy.scripts': DeployScriptsPayloadSchema,
   'deploy.exec': DeployExecPayloadSchema,
   'deploy.secret.set': DeploySecretSetPayloadSchema,
   /** Guided deploy setup (docs/design/deploy-run-ux-design.md): a read-only probe of Docker / a server, and writing the generated `delivery/` files. */
@@ -2082,9 +2086,19 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
    */
   guardViolations: z.array(GuardViolation).max(50).optional(),
 });
+export const ApprovalDiffSchema = z.object({
+  from: z.string().min(7).max(64),
+  to: z.string().min(7).max(64),
+  paths: z.array(z.string().max(500)).max(CHANGED_PATHS_MAX),
+  truncated: z.boolean().optional(),
+  error: z.string().max(500).optional(),
+});
+export type ApprovalDiffWire = z.infer<typeof ApprovalDiffSchema>;
 export const ShiftStartedSchema = msg('shift.started', {
   shiftId: z.uuid(),
   runtimeSessionId: z.string().optional(),
+  /** The paths changed between `prepare.approvalDiffFrom` and the shift's start commit (absent: not asked, or an older runner). */
+  approvalDiff: ApprovalDiffSchema.optional(),
   worktree: z
     .object({
       path: z.string(),
@@ -2236,7 +2250,7 @@ export const ShiftReportMsgSchema = msg('shift.report', {
    * A runner-composed comment only: "E2E change required" entries for builder spec edits the guard refused and the
    * runner left out of the branch (honoured on `comment` reports only; an agent controls `report`, never this field).
    */
-  e2eChanges: z.array(RoutedE2eChangeSchema).max(E2E_CHANGES_PER_CARD_MAX).optional(),
+  e2eChanges: RoutedE2eChangesSchema.optional(),
 });
 export const ShiftEndedSchema = msg('shift.ended', {
   shiftId: z.uuid(),
@@ -2429,6 +2443,11 @@ export const DeployProgressSchema = msg('deploy.progress', {
   phase: z.enum(['started', 'health', 'smoke']),
   detail: z.string().max(300).optional(),
 });
+/**
+ * A CI run left the runner's CI queue and starts now (`ci-run-started:1`). Best effort and not acked: the terminal
+ * answer is the durable `command.result` of `ci.run`.
+ */
+export const CiProgressSchema = msg('ci.progress', { runId: z.uuid(), phase: z.enum(['started']) });
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -2502,6 +2521,11 @@ export const ShiftStartSchema = msg('shift.start', {
      * working branch and pushes it (falling back to the card branch on a conflict or a protected working branch).
      */
     syncMain: z.object({ mainBranch: z.string().optional(), workingBranch: z.string() }).optional(),
+    /** lean team: the commit the owner approved; the runner reports the paths changed since it in `shift.started.approvalDiff`. */
+    approvalDiffFrom: z
+      .string()
+      .regex(/^[0-9a-f]{7,64}$/)
+      .optional(),
   }),
   /** The organization the shift belongs to (the runner resolves the organization source folder with it). */
   orgId: z.uuid().optional(),
@@ -3006,6 +3030,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   VaultStatusSchema,
   VaultConflictSchema,
   DeployProgressSchema,
+  CiProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,

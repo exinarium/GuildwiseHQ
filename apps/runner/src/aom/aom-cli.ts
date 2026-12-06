@@ -197,12 +197,39 @@ interface FetchPinnedBody {
     checksumUrl?: string;
   };
   out?: string;
+  /** Two-source calls (`--mirror`) only. */
+  twoSource?: {
+    outcome: string;
+    sources: { url: string; finalUrl?: string; size?: number; sha256?: string }[];
+  };
 }
 
-/** The plain-text answer of `aom fetch-pinned`: a failure never prints a hash. */
+/**
+ * The plain-text answer of `aom fetch-pinned`: a failure never prints a result hash. A two-source mismatch lists both
+ * differing digests per source, labelled as not usable, and prints no `sha256:` result line.
+ */
 export function renderFetchPinned(r: FetchPinnedBody): string {
-  if (!r.ok)
-    return `${r.file.name}\n  url:     ${r.file.url}\n  NOT VERIFIED (${r.status.replace('_', ' ')}): ${r.reason ?? ''}\n${r.deskHint ? `  ${r.deskHint}\n` : ''}`;
+  const mirror = r.twoSource?.sources[1]?.url;
+  const mirrorLine = mirror ? `  mirror:  ${mirror}\n` : '';
+  if (!r.ok) {
+    const head = `${r.file.name}\n  url:     ${r.file.url}\n${mirrorLine}  NOT VERIFIED (${r.status.replace('_', ' ')}): ${r.reason ?? ''}\n${r.deskHint ? `  ${r.deskHint}\n` : ''}`;
+    if (r.twoSource?.outcome !== 'mismatch') return head;
+    const lines = r.twoSource.sources.map(
+      (s) => `  source:  ${s.url}  sha256 ${s.sha256 ?? '?'}  (${s.size ?? '?'} bytes)\n`,
+    );
+    return `${head}${lines.join('')}  Neither digest is usable; do not pin either.\n`;
+  }
+  if (r.status === 'sources_agree')
+    return [
+      r.file.name,
+      `  url:     ${r.file.url}`,
+      ...(mirror ? [`  mirror:  ${mirror}`] : []),
+      `  size:    ${r.file.size} bytes`,
+      `  sha256:  ${r.file.sha256}`,
+      '  check:   two sources agree (no publisher signature or checksum; nothing is pinned, a person approves the pin in the card thread)',
+      ...(r.out ? [`  out:     ${r.out}`] : []),
+      '',
+    ].join('\n');
   const v = r.verification;
   const key = v?.key ? `, key ${v.key.name} ${v.key.fingerprint ?? v.key.keyId ?? ''}`.trimEnd() : '';
   const how = v?.format ? ` (${v.format === 'openpgp' ? 'OpenPGP' : 'minisign'}${key})` : '';
@@ -2661,7 +2688,7 @@ const VERBS: Record<string, Verb> = {
    */
   'fetch-pinned': async (ctx, p) => {
     const usage =
-      'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]]) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
+      'usage: aom fetch-pinned --url <https file URL> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file name>] [--checksums-sig <URL> [--key <name|fingerprint>]] | --mirror <the same file on a second host>) [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]';
     const url = one(p, 'url');
     if (!url || p.positionals.length > 0) throw new UsageError(usage);
     const num = (key: string, scale: number): number | undefined => {
@@ -2678,6 +2705,7 @@ const VERBS: Record<string, Verb> = {
       ...(one(p, 'checksums') ? { checksums: one(p, 'checksums') } : {}),
       ...(one(p, 'checksums-sig') ? { checksumsSig: one(p, 'checksums-sig') } : {}),
       ...(one(p, 'name') !== undefined ? { name: one(p, 'name') } : {}),
+      ...(one(p, 'mirror') ? { mirror: one(p, 'mirror') } : {}),
       ...(one(p, 'out') ? { out: one(p, 'out') } : {}),
       ...(num('max-size', 1024 * 1024) ? { maxBytes: num('max-size', 1024 * 1024) } : {}),
       ...(num('timeout', 1000) ? { timeoutMs: num('timeout', 1000) } : {}),
@@ -3163,7 +3191,7 @@ export const USAGE = `usage: aom <verb> [options]
   toolchain list | add <name> --bin <dir>... [--read <dir>]... [--env KEY=VALUE]... | remove <name>   tools sandboxed agents may use; DevOps engineer: register what you installed so agents get it on PATH
   devops-outside --needs "<what>" --why "<why>" [--write <full path>]...  DevOps engineer inside the box: ask the owner once to run this request outside it (ends the session)
   toolchain ensure <tool>                     DevOps engineer inside the box: download one tool the project needs (checksum-verified)
-  fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>]) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash
+  fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <name|fingerprint>] | --checksums <SHA256SUMS URL> [--name <file>] [--checksums-sig <URL>] | --mirror <URL>) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]   builder and DevOps: the runner downloads an upstream file outside your sandbox, checks it against the project's pinned keys or the publisher's checksums and prints its verified SHA-256. Exit 0 verified, 3 check failed, 4 download failed, 5 refused (an unknown key: raise a Desk question naming its fingerprint). Never ask the owner for a hash. --mirror: for upstreams with no signature or checksum file, the same file from a second listed host; prints the SHA-256 only when both agree. It proves the two hosts agree (not who published it) and never pins: a person approves the pin in the card thread
   backlog suggest --title "<title>" [--description "<what and why>"] [--priority critical|high|normal|low] [--tag <t>]... [--project KEY]   a follow-up you found that is outside this card goes on the project backlog as a suggestion (never on the board); the owner decides
   ceo backlog add|list|update|send ...   CEO agent only: the project backlog (see your instructions)
   ceo snapshot | show | search | act <action> ... | recommend | notify | task | memory | review-reply | devops | draft-cards | correction | job | order | dir | done | report   CEO agent only: manage the organisation within the policy (see your instructions)

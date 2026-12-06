@@ -1,5 +1,14 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { cx } from './cx.ts';
 
 type ToastTone = 'success' | 'error' | 'info';
@@ -48,6 +57,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     },
     [dismiss],
   );
+
+  // a toast that is still timing out when the provider goes away must not update it afterwards
+  useEffect(() => {
+    const all = timers.current;
+    return () => {
+      for (const t of all.values()) clearTimeout(t);
+      all.clear();
+    };
+  }, []);
 
   const api = useMemo<ToastApi>(
     () => ({

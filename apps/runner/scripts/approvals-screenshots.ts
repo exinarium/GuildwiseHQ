@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nullLogger } from '../src/log.ts';
+import { DeployTargetsSeen } from '../src/policy/deploy-targets-seen.ts';
 import { HeldStore } from '../src/policy/held.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { PolicyStore } from '../src/policy/store.ts';
@@ -40,6 +41,9 @@ const freePort = () =>
     });
   });
 
+const TARGET_PROD = '0190a000-0000-7000-8000-00000000a001';
+const TARGET_TEST = '0190a000-0000-7000-8000-00000000a002';
+
 async function startFixture(instance: 'uat' | 'prod') {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), `aom-window-shots-${instance}-`));
@@ -51,6 +55,19 @@ async function startFixture(instance: 'uat' | 'prod') {
     docker: 'rootless',
     runnerUser: { mode: 'dedicated', name: user },
     devops: { agents: { [ORG_LAW]: AGENT_DANA } },
+    // per deploy target: the production site is pinned to its commit, the test site is not
+    deployPinCommitTargets: [TARGET_PROD],
+  });
+  const seen = new DeployTargetsSeen(dir);
+  seen.record({
+    env: 'test',
+    projectKey: 'ACME',
+    target: { id: TARGET_TEST, name: 'Test site', kind: 'docker', host: null, appUrl: null },
+  });
+  seen.record({
+    env: 'production',
+    projectKey: 'ACME',
+    target: { id: TARGET_PROD, name: 'clients.acmelaw.example', kind: 'docker', host: null, appUrl: null },
   });
   const held = new HeldStore(dir);
   const now = Date.now();

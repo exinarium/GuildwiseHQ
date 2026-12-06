@@ -1,12 +1,14 @@
 import { basename } from 'node:path';
 import { isSafeGitRef, type RepoOpenPrPayload, type RepoOpenPrResult } from '@aom/shared';
 import type { PrCreator } from './gh.ts';
-import { ambiguousMainMessage, git, hasRemote, resolveDefaultBranch, revParse } from './git.ts';
+import { git, hasRemote, OriginReadError, type OriginRefs, originRefs, revParse } from './git.ts';
 import {
   fetchOrigin,
   gitIn,
   hasCommitIn,
   ingest,
+  type MergeRepo,
+  originRefsIn,
   originTipInOrWhy,
   originTipStrictIn,
   pushFrom,
@@ -30,33 +32,56 @@ export interface ResolvedReleaseBase {
   base: string;
   /** Git auth arguments and environment for the forge of origin. */
   a: { args: string[]; env: Record<string, string> };
+  /** origin's tip of the base (ls-remote); null when not read (base given, nothing else asked) or origin lacks it */
+  baseTip: string | null;
+  /** origin's tips of the branches asked (empty when no read was made) */
+  tips: Map<string, string | null>;
 }
 
 /**
- * The main branch of a repository, resolved as the release PR does: the configured one, else the repository's default
- * branch. Shared by the release PR and the release facts read.
+ * The main branch of a repository, resolved as the release PR does: the configured one, else origin's default branch
+ * read from origin itself (`ls-remote --symref`). Never from the shared clone's `origin/HEAD` and never writes a ref of
+ * the clone. Shared by the release PR, the release facts read and the publish.
+ *
+ * With `p.base` set and nothing in `also`, no network call is made and `tips` is empty. Otherwise ONE `ls-remote
+ * --symref origin HEAD refs/heads/<base?> refs/heads/<also...>` (in `opts.mr` when given) also answers origin's tip of
+ * the base (`baseTip`) and of each `also` branch (`tips`). When origin cannot be asked it fails, with no fallback.
  */
 export async function resolveReleaseBase(
   repoPath: string,
   p: { base?: string | undefined; forge?: RepoOpenPrPayload['forge'] },
   auth: GitAuth | undefined,
   what: string,
+  opts: { mr?: MergeRepo; also?: string[] } = {},
 ): Promise<ResolvedReleaseBase | { ok: false; error: string }> {
   const remote = await hasRemote(repoPath);
   if (!remote) return { ok: false, error: `${what}: the repository has no origin remote` };
   const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
   const a = auth && url ? await auth(url, p.forge) : { args: [], env: {} };
-  const found = p.base ? null : await resolveDefaultBranch(repoPath, auth ? { auth } : {});
-  if (found && !found.branch && found.ambiguous.length > 1)
-    return { ok: false, error: ambiguousMainMessage(basename(repoPath), found.ambiguous) };
-  const base = p.base ?? found?.branch;
+  const also = opts.also ?? [];
+  if (p.base && also.length === 0) return { ok: true, base: p.base, a, baseTip: null, tips: new Map() };
+  const repo = basename(repoPath);
+  const asked = [...(p.base ? [p.base] : []), ...also.filter((b) => b !== p.base)];
+  let refs: OriginRefs;
+  try {
+    refs = opts.mr ? await originRefsIn(opts.mr, asked, a) : await originRefs(repoPath, asked, a);
+  } catch (err) {
+    const reason = err instanceof OriginReadError ? err.reason : errMsg(err).slice(0, 300);
+    return {
+      ok: false,
+      error: p.base
+        ? `${what}: origin of ${repo} could not be asked for ${asked.map((b) => `refs/heads/${b}`).join(', ')} (${reason})`
+        : `${what}: origin of ${repo} could not be asked for its default branch (${reason}). Set the main branch in the project settings.`,
+    };
+  }
+  const base = p.base ?? refs.head?.branch;
   if (!base)
     return {
       ok: false,
-      error:
-        'the main branch cannot be told (the repository has several branches and no default). Set the main branch in the project settings.',
+      error: `${what}: origin of ${repo} names no default branch. Set the main branch in the project settings.`,
     };
-  return { ok: true, base, a };
+  const baseTip = p.base ? (refs.tips.get(p.base) ?? null) : (refs.head?.sha ?? null);
+  return { ok: true, base, a, baseTip, tips: refs.tips };
 }
 
 /**

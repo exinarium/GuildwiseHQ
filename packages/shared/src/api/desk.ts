@@ -20,6 +20,42 @@ export const DeskLedgerChoiceSchema = z.object({
 });
 export type DeskLedgerChoice = z.infer<typeof DeskLedgerChoiceSchema>;
 
+/** Waiting on you, or For your information. */
+export const DeskAttention = z.enum(['waiting', 'fyi']);
+export type DeskAttention = z.infer<typeof DeskAttention>;
+
+/** The action a Waiting on you item asks of the owner. */
+export const DeskHoldAction = z.enum([
+  'approve_design',
+  'merge',
+  'answer_question',
+  'approve_deploy',
+  'approve_release',
+  'other',
+]);
+export type DeskHoldAction = z.infer<typeof DeskHoldAction>;
+
+/** What a Waiting on you item holds: the action, a human label ("approve design") and its subject. */
+export const DeskHoldSchema = z.object({
+  action: DeskHoldAction,
+  label: z.string(),
+  subject: z.object({
+    kind: z.enum(['card', 'deploy', 'release', 'request', 'other']),
+    id: z.string().nullable(),
+    /** The card ref, the release version, ... */
+    ref: z.string().nullable(),
+  }),
+});
+export type DeskHold = z.infer<typeof DeskHoldSchema>;
+
+/** One entry of an item's attention trail: released to FYI, closed by the system, or waiting again. */
+export const DeskAttentionStepSchema = z.object({
+  at: IsoTime,
+  kind: z.enum(['released', 'closed', 'waiting_again']),
+  note: z.string(),
+});
+export type DeskAttentionStep = z.infer<typeof DeskAttentionStepSchema>;
+
 export const DeskItemDtoSchema = z.object({
   id: z.uuid(),
   kind: DeskItemKind,
@@ -324,6 +360,18 @@ export const DeskItemDtoSchema = z.object({
       snoozedUntil: IsoTime.nullable(),
     })
     .optional(),
+  /** Waiting on you (something cannot move until you act) or For your information. Set on every item by the server. */
+  attention: DeskAttention.optional(),
+  /** What a waiting item holds: the action you must take and its subject. Null for FYI items. */
+  holds: DeskHoldSchema.nullable().optional(),
+  /** Why an item stopped waiting on you, e.g. "GWP-45 merged at 01:57, no longer needs you" (org time zone). */
+  releasedNote: z.string().nullable().optional(),
+  /** Releases, system closes and re-arms of the item, oldest first. */
+  attentionTrail: z.array(DeskAttentionStepSchema).optional(),
+  /** Open FYI item that Dismiss (one click) and Mark all as read may close: closing it does nothing else. */
+  markReadable: z.boolean().optional(),
+  /** Closed item that was dismissed as read: Restore puts it back on the Desk. */
+  restorable: z.boolean().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -349,6 +397,10 @@ export const DeskListResponseSchema = z.object({
     workstationHolds: z.number().int().optional(),
     /** Open items you have snoozed (left out when none): hidden from the list and from the counts above until they come back. */
     snoozed: z.number().int().optional(),
+    /** Open items Waiting on you (the same number as `open` and the app badge). */
+    waiting: z.number().int().optional(),
+    /** Open items For your information (not part of `open`). */
+    fyi: z.number().int().optional(),
   }),
 });
 export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;
@@ -385,10 +437,50 @@ export const ResolveDeskItemRequestSchema = z.object({
   workstationId: z.uuid().optional(),
   /** Approving a Ship release item: the version, component levels and notes the owner chose. */
   release: ShipReleaseApprovalSchema.optional(),
+  /**
+   * A DevOps switch item: `always` also turns the switch on (the same as `POST /api/devops/requests/:id/resolve`);
+   * ignored for other items.
+   */
+  scope: z.enum(['once', 'always']).optional(),
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
 
 export const DismissDeskItemRequestSchema = z.object({ note: z.string().max(2000).optional() });
+
+/** `POST /api/desk/mark-read` and `POST /api/desk/restore`: the items shown (each is checked again on the server). */
+export const DeskIdsRequestSchema = z.object({ ids: z.array(z.uuid()).min(1).max(1000) });
+export type DeskIdsRequest = z.infer<typeof DeskIdsRequestSchema>;
+
+/** Why an item of a mark-read or restore request was left alone. */
+export const DeskSkipReason = z.enum([
+  'waiting',
+  'needs_decision',
+  'not_allowed',
+  'not_open',
+  'not_found',
+  'not_restorable',
+  'superseded',
+]);
+export type DeskSkipReason = z.infer<typeof DeskSkipReason>;
+export const DeskSkipSchema = z.object({ id: z.uuid(), reason: DeskSkipReason });
+export type DeskSkip = z.infer<typeof DeskSkipSchema>;
+
+/** `POST /api/desk/mark-read`: Mark all as read and the one-click Dismiss of an FYI item. */
+export const MarkDeskItemsReadResponseSchema = z.object({
+  /** Closed by this request (Undo restores exactly these). */
+  dismissed: z.array(z.uuid()),
+  alreadyDismissed: z.array(z.uuid()),
+  skipped: z.array(DeskSkipSchema),
+});
+export type MarkDeskItemsReadResponse = z.infer<typeof MarkDeskItemsReadResponseSchema>;
+
+/** `POST /api/desk/restore`: dismissed-as-read items back on the Desk. */
+export const RestoreDeskItemsResponseSchema = z.object({
+  restored: z.array(z.uuid()),
+  alreadyOpen: z.array(z.uuid()),
+  skipped: z.array(DeskSkipSchema),
+});
+export type RestoreDeskItemsResponse = z.infer<typeof RestoreDeskItemsResponseSchema>;
 
 /** `POST /api/desk/:id/ceo-decision/correct` */
 export const CorrectCeoDecisionRequestSchema = z.object({

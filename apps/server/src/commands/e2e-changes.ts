@@ -56,6 +56,19 @@ export function resolveE2eChange(
   });
 }
 
+/** Projection of E2eChangesReopened: the listed entries closed as not made are open again; `why` stays (history). */
+export function reopenE2eChanges(
+  list: readonly E2eChangeEntry[],
+  entryIds: readonly string[],
+): E2eChangeEntry[] {
+  const ids = new Set(entryIds);
+  return list.map((e) => (ids.has(e.id) && e.status === 'not_made' ? { ...e, status: 'open' as const } : e));
+}
+
+/** Why a card at the cap takes no new entry (counted on the stored entries, whatever their status). */
+const capMessage = (card: Row, stored: number): string =>
+  `${card.ref} already holds ${stored} E2E changes, the most a card holds (${E2E_CHANGES_PER_CARD_MAX})`;
+
 const entryLine = (n: number, e: { paths: string[]; change: string }): string =>
   `E2E change required (${n}): ${e.paths.join(', ')} — ${e.change}. The tester makes it in the Test stage.`;
 
@@ -125,15 +138,11 @@ export async function cardE2eChangeRpc(
       return;
     }
     const list = e2eChangesOf(card);
-    const open = openE2eChanges(list);
-    if (open.length >= E2E_CHANGES_PER_CARD_MAX) {
-      result = [
-        false,
-        undefined,
-        `${card.ref} already has ${open.length} open E2E changes (the most a card holds)`,
-      ];
+    if (list.length >= E2E_CHANGES_PER_CARD_MAX) {
+      result = [false, undefined, `${capMessage(card, list.length)}: this one was not recorded`];
       return;
     }
+    const open = openE2eChanges(list);
     const entry = newEntry(input, agent.role_key as E2eChangeSource, agent.id);
     if (appendE2eChange(list, entry).length === list.length) {
       result = [true, { message: `This E2E change is already recorded on ${card.ref}.` }];
@@ -153,8 +162,8 @@ export async function cardE2eChangeRpc(
 
 /**
  * The entries of a runner-composed comment (a refused builder spec edit the runner left out of the branch): one
- * E2eChangeRequired each, source `refused_builder_handoff`. Paths outside the E2E globs, duplicates and entries past the
- * cap are dropped.
+ * E2eChangeRequired each, source `refused_builder_handoff`. Paths outside the E2E globs and duplicates are dropped; an
+ * entry past the card's cap (stored entries, whatever their status) is refused with a thread line, never dropped silently.
  */
 export function routedE2eChangeEvents(
   card: Row,
@@ -164,16 +173,58 @@ export function routedE2eChangeEvents(
 ): AppendInput[] {
   let list = e2eChangesOf(card);
   const out: AppendInput[] = [];
+  const refused: RoutedE2eChange[] = [];
   for (const raw of entries) {
     if (pathProblem(raw.paths, e2eGlobs)) continue;
-    if (openE2eChanges(list).length >= E2E_CHANGES_PER_CARD_MAX) break;
     const entry = newEntry(raw, 'refused_builder_handoff', builderAgentId);
     const next = appendE2eChange(list, entry);
     if (next.length === list.length) continue;
+    if (list.length >= E2E_CHANGES_PER_CARD_MAX) {
+      refused.push(raw);
+      continue;
+    }
     list = next;
     out.push(requiredEvents(card, entry, undefined));
   }
+  if (refused.length > 0)
+    out.push(
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `E2E change for ${refused.flatMap((r) => r.paths).join(', ')} was not recorded: ${capMessage(card, list.length)}.`.slice(
+          0,
+          4000,
+        ),
+      ),
+    );
   return out;
+}
+
+/**
+ * A tester claims a card in the Test stage (a retest once an earlier round reported): every entry closed as not made is
+ * open again, so this tester is asked about it. Entries resolved as made stay closed. Empty when there is none.
+ */
+export function e2eRetestEvents(card: Row, shiftId: string): AppendInput[] {
+  const list = e2eChangesOf(card);
+  const ids = list.filter((e) => e.status === 'not_made').map((e) => e.id);
+  if (ids.length === 0) return [];
+  const after = openE2eChanges(reopenE2eChanges(list, ids));
+  const nums = ids.map((id) => after.findIndex((e) => e.id === id) + 1).join(', ');
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: { type: 'E2eChangesReopened', payload: { cardId: card.id, entryIds: ids, shiftId } },
+      actor: SYSTEM_ACTOR,
+      scope: projectScope(card.org_id, card.project_id),
+    } as AppendInput,
+    cardMessage(
+      card,
+      { kind: 'system' },
+      'system',
+      `Retest: E2E change ${nums} was not made in an earlier test round and is open again for this tester.`,
+    ),
+  ];
 }
 
 /** A tester's per-entry results (TestEvidence.e2eChanges, filled by the runner): E2eChangeResolved plus a thread line. */

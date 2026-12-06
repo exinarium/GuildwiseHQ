@@ -40,6 +40,11 @@ export const codeV6Events = [
       agentId: Id.optional(),
     }),
   ),
+  /** A retest: entries an earlier tester reported as not made are open again for this tester (their results stay in history). */
+  defineEvent(
+    'E2eChangesReopened',
+    z.object({ cardId: Id, entryIds: z.array(Id).min(1).max(200), shiftId: Id.optional() }),
+  ),
   /** The first builder of a group keeps the rest of the group (a hard dispatch clause) until `until`. */
   defineEvent(
     'GroupBuilderAssigned',
@@ -58,6 +63,18 @@ export const codeV6Events = [
       source: z.enum(['shift_start', 'rebase', 'bugfix', 'conflict', 'docs']),
       /** The commit it was at before (a clean rebase carries the build evidence and approvals over to `sha`). */
       from: z.string().min(7).max(64).optional(),
+      /** The owner's approval at this head move: kept (only non-code paths changed since the approved commit) or not, and why. */
+      ownerApproval: z
+        .object({
+          kept: z.boolean(),
+          /** The approved commit compared against. */
+          from: z.string().min(7).max(64),
+          paths: z.array(z.string().max(500)).max(50).optional(),
+          pathCount: z.number().int().nonnegative().optional(),
+          codePaths: z.array(z.string().max(500)).max(50).optional(),
+          reason: z.string().max(500).optional(),
+        })
+        .optional(),
     }),
   ),
   /** A review shift found the branch at another commit than the build evidence: back to Build with fresh evidence due. */
@@ -82,7 +99,15 @@ export const codeV6Events = [
   /** The owner's approval is for another commit than the branch is at now: the card returns to the approval step. */
   defineEvent(
     'OwnerApprovalLapsed',
-    z.object({ cardId: Id, approvedSha: z.string(), actualSha: z.string(), fromStage: Stage }),
+    z.object({
+      cardId: Id,
+      approvedSha: z.string(),
+      actualSha: z.string(),
+      fromStage: Stage,
+      /** The code paths that changed since the approved commit, or why the changes could not be judged. */
+      codePaths: z.array(z.string().max(500)).max(50).optional(),
+      reason: z.string().max(500).optional(),
+    }),
   ),
   /** The server-run Test deploy stage finished: the environment is healthy at the reviewed commit, or none applies. */
   defineEvent(

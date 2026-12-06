@@ -9,6 +9,7 @@ import {
   RUN_PID_ENV,
   removeHomeTempsOwnedBy,
   removeTree,
+  sweepLegacyCacheRoot,
   sweepStaleHomeTemps,
   sweepStaleRoots,
   useTmp,
@@ -28,6 +29,8 @@ export default function setup(): () => Promise<void> {
   useTmp(root);
   // folders in the home (~/.aom-test) of runs that were killed; then this run's own parent and owner pid
   sweepStaleHomeTemps();
+  // and the old cache folder (legacyCacheRoot), used without owner files by suites of older checkouts
+  sweepLegacyCacheRoot();
   try {
     ensureHomeTestRoot();
   } catch (e) {

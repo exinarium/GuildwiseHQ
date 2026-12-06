@@ -14,6 +14,7 @@ import {
   isLeanTeamWorkflow,
   isSafeGitRef,
   ownerApprovalSwitchesOf,
+  pathListText,
   replaceInternalRef,
   type StoredCompletionAction,
   streamId,
@@ -121,18 +122,32 @@ export async function hasOwnerApprovalStep(db: Queryable, card: Row): Promise<bo
 export async function ownerApprovalLapse(
   db: Queryable,
   card: Row,
-): Promise<{ approvedSha: string; actualSha: string } | null> {
+): Promise<{ approvedSha: string; actualSha: string; codePaths?: string[]; reason?: string } | null> {
   if (card.owner_approval_required !== true || !card.head_sha || !card.owner_approved_sha) return null;
   if (card.owner_approved_sha === card.head_sha) return null;
   if (!(await hasOwnerApprovalStep(db, card))) return null;
-  return { approvedSha: card.owner_approved_sha as string, actualSha: card.head_sha as string };
+  const cause = (card.approval as { lapseCause?: Record<string, unknown> } | null)?.lapseCause;
+  const known = cause && cause.from === card.owner_approved_sha && cause.to === card.head_sha;
+  return {
+    approvedSha: card.owner_approved_sha as string,
+    actualSha: card.head_sha as string,
+    ...(known && Array.isArray(cause.codePaths) && cause.codePaths.length > 0
+      ? { codePaths: cause.codePaths as string[] }
+      : {}),
+    ...(known && typeof cause.reason === 'string' ? { reason: cause.reason } : {}),
+  };
 }
 
 /** The events that send a card whose approval lapsed back to the approval step (the caller appends them). */
 export function ownerApprovalLapsedEvents(
   card: Row,
-  lapse: { approvedSha: string; actualSha: string },
+  lapse: { approvedSha: string; actualSha: string; codePaths?: string[]; reason?: string },
 ): AppendInput[] {
+  const why = lapse.codePaths?.length
+    ? ` Code changed: ${pathListText(lapse.codePaths)}.`
+    : lapse.reason
+      ? ` The changes could not be judged, so the approval lapsed: ${lapse.reason}.`
+      : '';
   return [
     {
       streamId: streamId.card(card.id),
@@ -143,6 +158,8 @@ export function ownerApprovalLapsedEvents(
           approvedSha: lapse.approvedSha,
           actualSha: lapse.actualSha,
           fromStage: card.stage,
+          ...(lapse.codePaths?.length ? { codePaths: lapse.codePaths.slice(0, 50) } : {}),
+          ...(lapse.reason ? { reason: lapse.reason.slice(0, 500) } : {}),
         },
       },
       actor: SYSTEM_ACTOR,
@@ -152,7 +169,7 @@ export function ownerApprovalLapsedEvents(
       card,
       { kind: 'system' },
       'system',
-      `The owner approved ${lapse.approvedSha.slice(0, 10)} but ${card.ref} is at ${lapse.actualSha.slice(0, 10)} now: the approval no longer counts and nothing was merged. The card is back at the owner approval for the new commit.`,
+      `The owner approved ${lapse.approvedSha.slice(0, 10)} but ${card.ref} is at ${lapse.actualSha.slice(0, 10)} now: the approval no longer counts and nothing was merged. The card is back at the owner approval for the new commit.${why}`,
     ),
   ];
 }
@@ -415,6 +432,7 @@ export async function resolveLargeMergeIn(
             action,
             error: `Merge not approved${note ? `: ${note}` : ''}`,
             conflictedFiles: [],
+            deskItemId: item.id,
           },
         },
         actor: userActor(user.id),

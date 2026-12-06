@@ -131,4 +131,67 @@ describe('fetch.pinned at the supervisor', () => {
     expect(String(t.rpcs[0]?.params.note)).toContain(`sha256 ${HASH}`);
     expect(t.submitted).toEqual([]);
   });
+
+  const A = 'https://cdn.example.test/builds/x.zip';
+  const B = 'https://storage.example.test/pub/x.zip';
+  const OTHER = 'c'.repeat(64);
+  const AGREE: FetchBody = {
+    ok: true,
+    status: 'sources_agree',
+    exitCode: 0,
+    file: { name: 'x.zip', url: A, size: 7, sha256: HASH },
+    twoSource: {
+      outcome: 'match',
+      sources: [
+        { url: A, finalUrl: A, size: 7, sha256: HASH },
+        { url: B, finalUrl: B, size: 7, sha256: HASH },
+      ],
+    },
+  };
+  const DIFFER: FetchBody = {
+    ok: false,
+    status: 'verification_failed',
+    exitCode: 3,
+    reason: 'the two sources differ; neither digest is usable',
+    file: { name: 'x.zip', url: A },
+    twoSource: {
+      outcome: 'mismatch',
+      sources: [
+        { url: A, finalUrl: A, size: 7, sha256: HASH },
+        { url: B, finalUrl: B, size: 8, sha256: OTHER },
+      ],
+    },
+  };
+
+  it('a two-source match is logged with the mirror and noted on the card with both URLs and the digest', async () => {
+    const t = setup(AGREE);
+    await t.handler('card', 'builder').rpc({ method: 'fetch.pinned', params: { url: A, mirror: B } });
+    expect(t.fetched).toEqual([{ url: A, mirror: B }]);
+    const [line, ...rest] = t.logLines();
+    expect(rest).toEqual([]);
+    expect(line).toMatchObject({
+      status: 'sources_agree',
+      url: A,
+      mirror: B,
+      sha256: HASH,
+      twoSource: AGREE.twoSource,
+    });
+    expect(line?.signature).toBeUndefined();
+    expect(line?.key).toBeUndefined();
+    expect(t.submitted).toHaveLength(1);
+    const note = String(t.submitted[0]?.note);
+    for (const s of [A, B, HASH]) expect(note).toContain(s);
+    expect(note).toMatch(/agree/);
+  });
+
+  it('a two-source mismatch is logged with both digests and noted on the card with the outcome', async () => {
+    const t = setup(DIFFER);
+    await t.handler('card', 'builder').rpc({ method: 'fetch.pinned', params: { url: A, mirror: B } });
+    const [line] = t.logLines();
+    expect(line).toMatchObject({ status: 'verification_failed', mirror: B, twoSource: DIFFER.twoSource });
+    expect(line?.sha256).toBeUndefined();
+    const note = String(t.submitted[0]?.note);
+    for (const s of [A, B, HASH, OTHER]) expect(note).toContain(s);
+    expect(note).toMatch(/differ/);
+  });
 });

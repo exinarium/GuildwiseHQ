@@ -10,7 +10,10 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { parseCommandLine } from '@aom/shared';
-import { git } from '../git/git.ts';
+import { type GitResult, git } from '../git/git.ts';
+
+/** Runs a read-only git command somewhere (a worktree, or the runner's private merge repository). */
+export type RefReader = (args: string[]) => Promise<GitResult>;
 
 /**
  * Proposes `check` suites from what a repository declares: the CI workflow, the package.json scripts and the config of
@@ -275,8 +278,10 @@ export async function detectChecksFromRef(
   worktree: string,
   ref: string,
   relDir = '.',
+  /** Where the reads run (default: git in `worktree`); the check proposal reads in the private merge repository. */
+  run: RefReader = (args) => git(worktree, args),
 ): Promise<CheckProposal[]> {
-  const list = await git(worktree, ['ls-tree', '-r', '--name-only', '-z', ref]);
+  const list = await run(['ls-tree', '-r', '--name-only', '-z', ref]);
   if (list.exitCode !== 0) return [];
   const dir = relDir === '.' || relDir === '' ? '' : relDir.replace(/\/+$/, '');
   const wanted = list.stdout.split('\0').filter((f) => {
@@ -296,7 +301,7 @@ export async function detectChecksFromRef(
         writeFileSync(out, '');
         continue;
       }
-      const blob = await git(worktree, ['show', `${ref}:${f}`]);
+      const blob = await run(['show', `${ref}:${f}`]);
       if (blob.exitCode === 0) writeFileSync(out, blob.stdout);
     }
     return detectChecks(tmp, relDir);
@@ -325,8 +330,13 @@ const UNIT_SCRIPTS = ['test:unit', 'test'];
  * (`--findRelatedTests`). The root package is left out when the repository has other packages (its test script usually
  * runs them all). Never executes anything; proposals wait unconfirmed.
  */
-export async function detectUnitSuitesFromRef(worktree: string, ref: string): Promise<UnitProposal[]> {
-  const list = await git(worktree, ['ls-tree', '-r', '--name-only', '-z', ref]);
+export async function detectUnitSuitesFromRef(
+  worktree: string,
+  ref: string,
+  /** Where the reads run (default: git in `worktree`). */
+  run: RefReader = (args) => git(worktree, args),
+): Promise<UnitProposal[]> {
+  const list = await run(['ls-tree', '-r', '--name-only', '-z', ref]);
   if (list.exitCode !== 0) return [];
   const files = list.stdout.split('\0').filter(Boolean);
   const pkgs = files
@@ -340,7 +350,7 @@ export async function detectUnitSuitesFromRef(worktree: string, ref: string): Pr
     if (out.length >= UNIT_PROPOSALS_MAX) break;
     const dir = posix.dirname(f);
     if (dir === '.' && pkgs.length > 1) continue;
-    const blob = await git(worktree, ['show', `${ref}:${f}`]);
+    const blob = await run(['show', `${ref}:${f}`]);
     if (blob.exitCode !== 0) continue;
     let scripts: Record<string, string> = {};
     try {

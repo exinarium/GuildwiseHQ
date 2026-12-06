@@ -367,7 +367,8 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   await page.goto('/p/TST/board');
   const tile = page.getByTestId('column-Finalize').getByTestId(`card-tile-${ref}`);
   await expect(tile).toBeVisible();
-  await expect(tile.getByTestId('waiting-badge')).toHaveText('Awaiting your approval');
+  await expect(tile.getByTestId('waiting-badge')).toHaveText('Awaiting merge approval');
+  await expect(tile.getByTestId('waiting-on-you')).toContainText('Waiting on you: merge');
   await expect(page.getByTestId('column-Test (waiting on bug)').getByTestId(`card-tile-${ref}`)).toHaveCount(
     0,
   );

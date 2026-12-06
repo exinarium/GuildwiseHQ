@@ -114,7 +114,11 @@ export function useUnsnoozeDeskItem() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => post<{ unsnoozed: boolean }>(`/desk/${id}/unsnooze`, {}),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['desk'] }),
+    onSuccess: () => {
+      // A snoozed item leaves the badge, so it also leaves the board's Waiting on you marker.
+      void qc.invalidateQueries({ queryKey: ['desk'] });
+      void qc.invalidateQueries({ queryKey: ['board'] });
+    },
   });
 }
 
@@ -123,6 +127,10 @@ export function useSnoozeDeskItem() {
   return useMutation({
     mutationFn: (v: { id: string; days: number }) =>
       post<{ snoozedUntil: string }>(`/desk/${v.id}/snooze`, { days: v.days }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['desk'] }),
+    onSuccess: () => {
+      // A snoozed item leaves the badge, so it also leaves the board's Waiting on you marker.
+      void qc.invalidateQueries({ queryKey: ['desk'] });
+      void qc.invalidateQueries({ queryKey: ['board'] });
+    },
   });
 }

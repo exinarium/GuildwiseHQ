@@ -242,8 +242,10 @@ export async function runPrReview(
     if (!deps.adapter.startChat)
       return fail(elapsed(), 'runtime_unavailable', `${payload.runtime} cannot run a review`, false);
     await mkdir(run.sandbox.configDir, { recursive: true });
-    if (deps.adapter.instructionStyle !== 'tools')
-      await deps.adapter.writeInstructions(run.sandbox, renderReviewerInstructions());
+    const reviewerInstructions =
+      deps.adapter.instructionStyle !== 'tools' ? renderReviewerInstructions() : undefined;
+    if (reviewerInstructions !== undefined)
+      await deps.adapter.writeInstructions(run.sandbox, reviewerInstructions);
     phase = 'review';
     const logFile = join(deps.paths.shiftLogs, `pr-review-${payload.runId}.jsonl`);
     session = await deps.adapter.startChat({
@@ -256,6 +258,7 @@ export async function runPrReview(
       }),
       cwd: run.checkout,
       sandbox: run.sandbox,
+      ...(reviewerInstructions !== undefined ? { instructionsMarkdown: reviewerInstructions } : {}),
       // the sandbox's own variables only: no IPC url, no shift token, no git host token
       env: sandboxEnv(run.sandbox),
       readOnly: true,

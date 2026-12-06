@@ -42,7 +42,8 @@ const config = defineConfig({
     { name: 'pairing', testMatch: 'pairing.spec.ts', dependencies: ['auth'] },
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
-    { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk'] },
+    { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
+    { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk-mark-read'] },
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
@@ -78,6 +79,9 @@ const config = defineConfig({
     // Import CI checks from GitHub Actions: its own user, mock runner and two local origins (one without workflows). The API
     // part needs no browser; the review screen part does.
     { name: 'ci-import', testMatch: 'ci-import.spec.ts' },
+    // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
+    // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
+    { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
     // Business mode: its own user and paired mock workstation (no runner process); needs only the shared stack.
     { name: 'business-mode', testMatch: 'business-mode.spec.ts', dependencies: ['auth'] },
     { name: 'industry-bundles', testMatch: 'industry-bundles.spec.ts', dependencies: ['auth'] },

@@ -2,6 +2,7 @@ import { DESK_SUBKIND, type EventOf, type EventType } from '@aom/shared';
 import { exec, one, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
+import { rearmMergedQuestion } from './desk-attention.ts';
 import { mutateCard } from './util.ts';
 
 const ev = <T extends EventType>(e: StoredEvent): EventOf<T> => e.event as EventOf<T>;
@@ -222,6 +223,17 @@ export const deskProjectors: Record<string, Projector> = {
     );
   },
 
+  // A shared item's count worked out again from what is still attached: it sets the count (it may go down), it is no
+  // new raise (last_repeated_at stays, snoozes stay asleep)
+  DeskItemRecounted: async (tx, e) => {
+    const p = ev<'DeskItemRecounted'>(e).payload;
+    await exec(tx, `UPDATE desk_items SET repeat_count=$2, updated_at=$3 WHERE id=$1 AND status='open'`, [
+      p.deskItemId,
+      p.count,
+      e.createdAt,
+    ]);
+  },
+
   DeskItemUpdated: async (tx, e) => {
     const p = ev<'DeskItemUpdated'>(e).payload;
     await exec(
@@ -257,7 +269,10 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status=$2, answer=$3, answer_option=$4, answered_by=$5, answered_at=$6, updated_at=$6,
-              body = COALESCE($7, body)
+              body = COALESCE($7, body),
+              data = CASE WHEN $8::text IS NULL THEN data
+                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END,
+              read_dismissed_at = CASE WHEN $2 = 'dismissed' AND $9::boolean THEN $6::timestamptz ELSE NULL END
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -267,9 +282,24 @@ export const deskProjectors: Record<string, Projector> = {
         p.by.userId ?? null,
         e.createdAt,
         p.editedBody ?? null,
+        p.scope ?? null,
+        p.read === true,
       ],
     );
     await unblock(tx, e, p.deskItemId);
+  },
+
+  // Restore of a dismissed-as-read item: open again, nothing else. The release record stays (a released item comes back
+  // For your information with its note) and no card is blocked again.
+  DeskItemRestored: async (tx, e) => {
+    const p = ev<'DeskItemRestored'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE desk_items SET status='open', answer=NULL, answer_option=NULL, answered_by=NULL, answered_at=NULL,
+              read_dismissed_at=NULL, updated_at=$2
+        WHERE id=$1 AND status='dismissed' AND read_dismissed_at IS NOT NULL`,
+      [p.deskItemId, e.createdAt],
+    );
   },
 
   // M7: a duplicate question is attached to the open one it matches. The cards it blocks wait on the survivor, so
@@ -301,15 +331,32 @@ export const deskProjectors: Record<string, Projector> = {
       [p.deskItemId, p.intoDeskItemId],
     );
     await exec(tx, 'DELETE FROM card_blockers WHERE desk_item_id=$1', [p.deskItemId]);
+    // A released survivor waits on you again when the duplicate parks a card that is still live.
+    await rearmMergedQuestion(tx, e, p.intoDeskItemId, dup.blocking, dup.affected_card_ids);
   },
 
   // A cancelled card no longer needs its questions answered.
   CardCancelled: async (tx, e) => {
     const p = ev<'CardCancelled'>(e).payload;
+    const ref =
+      (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
     await exec(
       tx,
-      `UPDATE desk_items SET status='superseded', updated_at=$2 WHERE card_id=$1 AND status='open' AND kind='question'`,
-      [p.cardId, e.createdAt],
+      `UPDATE desk_items SET status='superseded', updated_at=$2, attention_trail = attention_trail || $3::jsonb
+        WHERE card_id=$1 AND status='open' AND kind='question'`,
+      [
+        p.cardId,
+        e.createdAt,
+        JSON.stringify([
+          {
+            at: new Date(e.createdAt).toISOString(),
+            kind: 'closed',
+            note: `${ref} cancelled, no longer needs you`,
+            cardId: p.cardId,
+            eventSeq: e.seq.toString(),
+          },
+        ]),
+      ],
     );
     await exec(tx, 'DELETE FROM card_blockers WHERE card_id=$1', [p.cardId]);
   },

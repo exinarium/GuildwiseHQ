@@ -100,7 +100,7 @@ describe('the desk: CEO decisions', () => {
     expect(within(first).getByTestId('item-card')).toHaveTextContent('P4-12');
     // the normal item is not mixed into the section, and the decisions are not counted as waiting
     expect(within(section).queryByText('Tabs or spaces?')).toBeNull();
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 open');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting on you');
   });
 
   it('shows a question the CEO resolved as one item with the decision on it, to acknowledge, and no second card', async () => {
@@ -132,7 +132,7 @@ describe('the desk: CEO decisions', () => {
     expect(within(card).getByTestId('ceo-decision-decided')).toHaveTextContent('moved to review');
     // exactly one card for it on the desk, and it is not counted as waiting on the owner
     expect(screen.getAllByTestId(`desk-item-${U(90)}`)).toHaveLength(1);
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 open');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting on you');
     await userEvent.click(await within(card).findByTestId('ceo-decision-ack'));
     await waitFor(() =>
       expect(calls.some((c) => c.url === `/api/desk/${U(90)}/ceo-decision/acknowledge`)).toBe(true),
@@ -143,7 +143,7 @@ describe('the desk: CEO decisions', () => {
     show('owner', [decision(1)]);
     expect(await screen.findByTestId('ceo-decisions')).toBeInTheDocument();
     expect(screen.queryByTestId('desk-empty')).toBeNull();
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('0 open');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('0 waiting on you');
   });
 
   it('acknowledges one decision', async () => {

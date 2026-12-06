@@ -1,4 +1,4 @@
-import { blockersFor, type planChanges, type SetupPreviewDto } from '@aom/shared';
+import { blockersFor, type OwnScriptPreview, type planChanges, type SetupPreviewDto } from '@aom/shared';
 import { FoundChanges } from '../delivery/setup/FoundChanges.tsx';
 import { Button, Callout, ErrorBox, Spinner } from '../ui.tsx';
 import { type Answers, plainLint, restartWords, whenText } from './answers.ts';
@@ -101,6 +101,21 @@ export function EnvReview({
             </Callout>
           )}
           <FoundChanges items={preview.changes.filter((c) => c.env === answers.name)} />
+          {(preview.buildCommands?.[answers.name]?.length ?? 0) > 0 && (
+            <div className="rounded-control border border-line p-3 text-sm" data-testid="build-commands">
+              <p className="font-medium text-fg">Build command</p>
+              <p className="text-fg-muted">
+                What each update runs. Values from secrets show as ****: they are filled in on the computer
+                that deploys.
+              </p>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs">
+                {preview.buildCommands?.[answers.name]?.map((c) => c.text).join('\n')}
+              </pre>
+            </div>
+          )}
+          {preview.ownScripts?.[answers.name] && (
+            <OwnScriptPreviewBlock preview={preview.ownScripts[answers.name] as OwnScriptPreview} />
+          )}
           {otherBlockers.length > 0 && (
             <Callout
               tone="info"
@@ -215,5 +230,31 @@ export function EnvReview({
         </p>
       )}
     </section>
+  );
+}
+
+/** "Your own script": what each update runs, with the variable names (secrets as NAME=****; values never reach here). */
+export function OwnScriptPreviewBlock({ preview }: { preview: OwnScriptPreview }) {
+  return (
+    <div className="rounded-control border border-line p-3 text-sm" data-testid="own-script-preview">
+      <p className="font-medium text-fg">Your own script</p>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-fg-muted">Vault file</dt>
+        <dd className="break-all font-mono">{preview.path}</dd>
+        <dt className="text-fg-muted">sha256</dt>
+        <dd className="break-all font-mono">{preview.sha256}</dd>
+        <dt className="text-fg-muted">Command</dt>
+        <dd className="break-all font-mono">{preview.command}</dd>
+        <dt className="text-fg-muted">Runs in</dt>
+        <dd>{preview.cwd}</dd>
+        <dt className="text-fg-muted">Put back on failure</dt>
+        <dd className="font-mono">{preview.rollbackServices.join(', ')}</dd>
+      </dl>
+      <p className="mt-2 text-fg-muted">Environment variables (values from secrets show as ****):</p>
+      <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs">
+        {preview.env.join('\n')}
+      </pre>
+      <p className="mt-1 text-fg-muted">A try never runs your script: it only checks everything around it.</p>
+    </div>
   );
 }

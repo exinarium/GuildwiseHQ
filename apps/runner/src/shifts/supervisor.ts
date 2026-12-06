@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
   type BriefAttachment,
@@ -108,7 +108,7 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
-import { detectChecksFromRef, detectUnitSuitesFromRef } from '../checks/detect.ts';
+import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
@@ -190,6 +190,7 @@ import {
 } from '../devops/requests.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
+import { approvalDiff } from '../git/approval-diff.ts';
 import {
   architectFetch,
   architectMergeMain,
@@ -203,7 +204,16 @@ import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
-import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
+import {
+  git,
+  gitOk,
+  hasCommit,
+  hasRemote,
+  originAuth,
+  originBranchNames,
+  originRefs,
+  revParse,
+} from '../git/git.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -215,6 +225,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, withMergeRepo } from '../git/merge-repo.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -695,6 +706,8 @@ interface ActiveShift {
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
+  /** lean team: the paths changed since the commit the owner approved (reported on shift.started). */
+  approvalDiff?: Awaited<ReturnType<typeof approvalDiff>>;
   branchesAtStart: BranchSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
@@ -741,6 +754,13 @@ interface ActiveShift {
   baseTips: string[];
   /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
   baseSha?: string;
+  /** GWP-80: `baseSha` was read from origin (Rule B), not from the clone's `origin/<base>` (the check proposal needs it). */
+  baseFromOrigin?: boolean;
+  /**
+   * GWP-80: origin's default branch from the ls-remote of the shift start (the guard protects it; never the clone's
+   * `origin/HEAD`). null: origin names none; absent: it could not be read.
+   */
+  originHead?: string | null;
   /** Fingerprints of the paths already dirty at the shift start: unchanged ones are not this shift's doing (guard). */
   dirtyAtStart?: DirtySnapshot;
   /** Refusals of the leftovers commit already noted on the card this shift (reason and tree): one note each. */
@@ -795,6 +815,29 @@ type ShiftStartedSyncMain = {
   result: 'merged_into_working' | 'merged_into_card' | 'conflict_in_card' | 'skipped_conflict';
 };
 
+/**
+ * The branches the guard protects for a shift: the configured main branch, the project's working branch, the card's
+ * base and (GWP-80) origin's default branch as origin said at the shift start, never the clone's `origin/HEAD`.
+ */
+export function protectedBranchesOf(s: {
+  msg: Pick<ShiftStartMsg, 'prepare' | 'worktree'> & {
+    brief: { project: Pick<ShiftStartMsg['brief']['project'], 'workingBranch'> };
+  };
+  worktree?: { baseBranch: string };
+  originHead?: string | null;
+}): string[] {
+  return [
+    ...new Set(
+      [
+        s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch,
+        s.msg.brief.project.workingBranch,
+        s.worktree?.baseBranch,
+        s.originHead,
+      ].filter((b): b is string => typeof b === 'string' && b.length > 0),
+    ),
+  ];
+}
+
 /** On-disk record of a running shift (`<dataDir>/active-shifts/<shiftId>.json`). */
 interface PersistedShift {
   msg: ShiftStartMsg;
@@ -804,6 +847,8 @@ interface PersistedShift {
   mainShas?: string[];
   baseTips?: string[];
   baseSha?: string;
+  baseFromOrigin?: boolean;
+  originHead?: string | null;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -1001,6 +1046,8 @@ export class ShiftSupervisor {
       mainShas?: string[];
       baseTips?: string[];
       baseSha?: string;
+      baseFromOrigin?: boolean;
+      originHead?: string | null;
       dirtyAtStart?: DirtySnapshot;
     },
     opts: {
@@ -1062,6 +1109,8 @@ export class ShiftSupervisor {
       mainShas: resume?.mainShas ? [...resume.mainShas] : [],
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
       ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
+      ...(resume?.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(resume && resume.originHead !== undefined ? { originHead: resume.originHead } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
@@ -1163,6 +1212,8 @@ export class ShiftSupervisor {
             ...(rec.mainShas ? { mainShas: rec.mainShas } : {}),
             ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
             ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
+            ...(rec.baseFromOrigin ? { baseFromOrigin: true } : {}),
+            ...(rec.originHead !== undefined ? { originHead: rec.originHead } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
@@ -1207,6 +1258,8 @@ export class ShiftSupervisor {
         ...(s.mainShas.length ? { mainShas: s.mainShas } : {}),
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
         ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+        ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+        ...(s.originHead !== undefined ? { originHead: s.originHead } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
@@ -1916,16 +1969,20 @@ export class ShiftSupervisor {
         );
       }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
+      const approvedFrom = msg.prepare.approvalDiffFrom;
+      if (approvedFrom && approvedFrom !== s.startSha)
+        s.approvalDiff = await approvalDiff(cwd, approvedFrom, s.startSha);
       s.startedAtMs = Date.now();
       // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
       if (!s.baseSha) {
-        const sha = await this.startBaseSha(s, preShift.base);
+        const sha = await this.startBaseSha(s, preShift);
         if (sha) s.baseSha = sha;
         else
           this.log.warn(
             `${msg.brief.card.ref}: origin's ${s.worktree.baseBranch} is not known here: no base commit for the agent`,
           );
       }
+      this.noteUnknownOriginHead(s);
       this.log.info(
         `${msg.brief.card.ref} shift ${msg.shiftId}: head ${s.startSha.slice(0, 7)} at start, base ${s.baseSha?.slice(0, 7) ?? 'unknown'}`,
       );
@@ -2448,6 +2505,7 @@ export class ShiftSupervisor {
     if (!s.startedSent)
       this.deps.transport.send('shift.started', {
         shiftId: msg.shiftId,
+        ...(s.approvalDiff ? { approvalDiff: s.approvalDiff } : {}),
         ...(s.worktree
           ? {
               worktree: {
@@ -3079,9 +3137,11 @@ export class ShiftSupervisor {
     const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
     const body = await this.deps.fetchPinned(msg, params, { outDirs });
     const url = body.file.url;
-    const key = body.ok ? body.verification.key : body.key;
+    const verification = body.ok && body.status === 'verified' ? body.verification : undefined;
+    const key = body.ok ? verification?.key : body.key;
     const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : 'no key';
     const note = fetchNote(body);
+    const twoSource = body.status === 'sources_agree' || !body.ok ? body.twoSource : undefined;
     try {
       appendFileSync(
         join(this.deps.paths.logs, 'fetch-pinned.jsonl'),
@@ -3090,7 +3150,8 @@ export class ShiftSupervisor {
           shiftId: msg.shiftId,
           card: msg.kind === 'devops' ? undefined : msg.brief?.card?.ref,
           url,
-          signature: body.ok ? (body.verification.signatureUrl ?? body.verification.checksumUrl) : undefined,
+          signature: verification ? (verification.signatureUrl ?? verification.checksumUrl) : undefined,
+          ...(twoSource ? { mirror: twoSource.sources[1].url, twoSource } : {}),
           key: key ? keyText : undefined,
           status: body.status,
           sha256: body.ok ? body.file.sha256 : undefined,
@@ -3465,7 +3526,6 @@ export class ShiftSupervisor {
     return own?.commit ?? undefined;
   }
 
-  /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
   /**
    * `aom e2e-change`: the planner, the architect or a reviewer records a change to an existing E2E spec for the tester.
    * The runner checks the role and each path (E2E test content that exists at the checkout's HEAD; a new spec is the
@@ -3499,6 +3559,7 @@ export class ShiftSupervisor {
     return this.deps.rpc(s.msg.shiftId, 'card.e2e_change', { paths, change: parsed.data.change });
   }
 
+  /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
   private async cardAttachments(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (!this.deps.http || !s.sandbox)
       return { ok: false, error: 'attachments are not available on this runner' };
@@ -3637,17 +3698,63 @@ export class ShiftSupervisor {
 
   /**
    * gate-fixes-4 S1: the card's base sha for a new shift: the pre-shift rebase's Rule B sha, else origin's tip from
-   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog.
+   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog. GWP-80: the same
+   * ls-remote (`--symref HEAD`) also gives origin's default branch (`s.originHead`, which the guard protects), and
+   * `s.baseFromOrigin` records whether the sha came from origin (the clone fallback is not trusted for check proposals).
    */
-  private async startBaseSha(s: ActiveShift, fromRebase?: string): Promise<string | undefined> {
+  private async startBaseSha(
+    s: ActiveShift,
+    preShift: { base?: string; originHead?: string | null } = {},
+  ): Promise<string | undefined> {
     const wt = s.worktree;
     if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
-    if (fromRebase) return fromRebase;
+    if (preShift.base) {
+      s.baseFromOrigin = true;
+      if (preShift.originHead !== undefined) s.originHead = preShift.originHead;
+      return preShift.base;
+    }
     if (!(await hasRemote(wt.path))) return undefined;
     const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
     const a = auth ? await originAuth(wt.path, auth) : undefined;
-    const sha = await ruleBTip(wt.path, wt.baseBranch, a ?? undefined);
-    return sha ?? (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+    let tip: string | null = null;
+    try {
+      const refs = await originRefs(wt.path, [wt.baseBranch], a ?? undefined);
+      s.originHead = refs.head?.branch ?? null;
+      tip = refs.tips.get(wt.baseBranch) ?? null;
+    } catch (err) {
+      this.originHeadWhy = err instanceof Error ? err.message : String(err);
+    }
+    if (tip && (await hasCommit(wt.path, tip))) {
+      s.baseFromOrigin = true;
+      return tip;
+    }
+    // Only the agent's "Base commit" note and the diff hints use this clone sha. `baseFromOrigin` stays unset, so
+    // nothing trusted reads it: proposeChecks proposes nothing without it, and internalRefViolations (with a remote)
+    // takes `baseSha` only when `baseFromOrigin` is set.
+    return (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+  }
+
+  /** Why origin's default branch could not be read at the last shift start (for the note below). */
+  private originHeadWhy: string | null = null;
+
+  /**
+   * GWP-80 fail closed: without a configured main branch and without origin's default branch (unreadable, or a shift
+   * resumed from an older record) the guard protects only the working and base branch; main is then judged by
+   * provenance. Said once at the start, on the card and in the log.
+   */
+  private noteUnknownOriginHead(s: ActiveShift): void {
+    const wt = s.worktree;
+    if (!wt || s.originHead !== undefined) return;
+    if (s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch) return;
+    const guarded = [...new Set([s.msg.brief.project.workingBranch, wt.baseBranch].filter(Boolean))].join(
+      ', ',
+    );
+    const why = this.originHeadWhy ?? 'not read at the shift start';
+    this.originHeadWhy = null;
+    const repoName = s.msg.worktree?.remoteUrlNormalized?.split('/').pop() ?? basename(wt.path);
+    const note = `origin's default branch of ${repoName} could not be read (${why}): the guard protects ${guarded}; set the main branch in the project settings`;
+    this.log.warn(`${s.msg.brief.card.ref}: ${note}`);
+    this.addProgress(s, 'status', `note: ${note}`);
   }
 
   /** Records the tips of the card's base and working branch (local and origin/): merges of them are base content. */
@@ -3695,15 +3802,7 @@ export class ShiftSupervisor {
       msg.agent.roleKey === 'architect' && inv && inv.location === 'repo'
         ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
         : [];
-    const protectedBranches = [
-      ...new Set(
-        [
-          msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch,
-          msg.brief.project.workingBranch,
-          s.worktree?.baseBranch,
-        ].filter((b): b is string => typeof b === 'string' && b.length > 0),
-      ),
-    ];
+    const protectedBranches = protectedBranchesOf(s);
     return {
       worktree,
       roleKey: msg.agent.roleKey,
@@ -3723,6 +3822,7 @@ export class ShiftSupervisor {
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+      ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
         // review 9-1: the owner sees it on the card's activity too, not only in the runner log
@@ -4596,12 +4696,41 @@ export class ShiftSupervisor {
   private async proposeChecks(s: ActiveShift, cb: NonNullable<ShiftBrief['checks']>): Promise<void> {
     try {
       if (!s.worktree) return;
-      const base = await baseRef(s.worktree.path, s.worktree.baseBranch);
+      const wt = s.worktree;
       const projectPath = s.msg.brief.project.projectPath ?? '.';
-      const suites = [
-        ...(cb.detect ? await detectChecksFromRef(s.worktree.path, base, projectPath) : []),
-        ...(cb.detectUnits ? await detectUnitSuitesFromRef(s.worktree.path, base) : []),
-      ].slice(0, 10);
+      const detect = (ref: string, run?: RefReader) =>
+        Promise.all([
+          cb.detect ? detectChecksFromRef(wt.path, ref, projectPath, run) : [],
+          cb.detectUnits ? detectUnitSuitesFromRef(wt.path, ref, run) : [],
+        ]).then(([c, u]) => [...c, ...u]);
+      let found: Awaited<ReturnType<typeof detect>>;
+      if (await hasRemote(wt.path)) {
+        // GWP-80: only origin's base as read from origin at the shift start, and its tree read in the runner's private
+        // merge repository (never the clone's `origin/<base>` or its object store, which sessions can write)
+        const sha = s.baseFromOrigin ? s.baseSha : undefined;
+        const clone = sha ? await cloneRootOf(wt.path) : null;
+        if (!sha || !clone) {
+          this.log.warn(
+            `check proposal for ${s.msg.brief.card.ref}: origin's ${wt.baseBranch} of ${basename(clone ?? wt.path)} was not read from origin at shift start: no checks proposed`,
+          );
+          return;
+        }
+        const inMr = await withMergeRepo(clone, async (mr) => {
+          if (!(await hasCommitIn(mr, sha))) {
+            const got = await ingest(mr, sha, { what: `origin's ${wt.baseBranch}` });
+            if (!got.ok) return { error: got.reason };
+          }
+          return { suites: await detect(sha, (args) => gitIn(mr, args)) };
+        });
+        if ('error' in inMr) {
+          this.log.warn(
+            `check proposal for ${s.msg.brief.card.ref}: origin's ${wt.baseBranch} (${sha.slice(0, 10)}) could not be read into the runner's merge repository: ${inMr.error}; no checks proposed`,
+          );
+          return;
+        }
+        found = inMr.suites;
+      } else found = await detect(await baseRef(wt.path, wt.baseBranch));
+      const suites = found.slice(0, 10);
       if (suites.length === 0) return;
       const r = await this.deps.rpc(s.msg.shiftId, 'env.suites.propose', { suites });
       if (!r.ok) this.log.warn(`check proposal for shift ${s.msg.shiftId} refused: ${r.error ?? 'unknown'}`);
@@ -4719,6 +4848,7 @@ export class ShiftSupervisor {
                   worktree: wt.path,
                   argv,
                   network: 'none',
+                  minimalHostEnv: true,
                   ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
                 });
                 tmps.push(l.tmp);
@@ -5010,6 +5140,7 @@ export class ShiftSupervisor {
             worktree: wt,
             argv,
             network: 'none',
+            minimalHostEnv: true,
           });
           tmps.push(l.tmp);
           return l;

@@ -13,7 +13,7 @@ import {
 } from '@aom/shared';
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
 import { localCommand, runnerCli } from './local-command.ts';
-import type { Policy } from './schema.ts';
+import { type Policy, pinsCommitFor } from './schema.ts';
 import {
   beyondKind,
   depsAllowedFor,
@@ -207,20 +207,21 @@ export function gateDeploy(policy: Policy, payload: unknown): GateDecision {
   if (policy.deploy === 'off')
     return { action: 'refuse', reason: 'deploys are off on this workstation (policy.json deploy: "off")' };
   const hashes = deployPinHashes(p);
-  const pinned = policy.deployPinCommit
+  // Per deploy target: a listed target's pin also binds the commit; an unlisted one redeploys any commit.
+  const bind = pinsCommitFor(policy, p.target.id);
+  const pinned = bind
     ? !!hashes.bound && policy.deployPins.includes(hashes.bound)
     : policy.deployPins.includes(hashes.base);
   const pending = setupPending(policy);
   if (pinned && !pending) return { action: 'run' };
-  // A pinned command that changed only its commit (deployPinCommit on): the routine kind a passkey may approve (R22).
-  const commitOnly =
-    policy.deployPinCommit && !!hashes.bound && policy.deployPins.includes(hashes.base) && !pinned;
+  // A pinned command that changed only its commit (target bound to its commit): the routine kind a passkey may approve (R22).
+  const commitOnly = bind && !!hashes.bound && policy.deployPins.includes(hashes.base) && !pinned;
   return {
     action: 'hold',
     kind: commitOnly ? 'deploy.commit_redeploy' : 'deploy.exec',
     summary: `deploy ${p.env} -> ${p.target.name}${p.commit ? ` at ${p.commit.slice(0, 12)}` : ''}${p.dryRun ? ' (dry run)' : p.trial ? ' (trial)' : ''}${commitOnly ? ' (pinned, new commit)' : ''}`,
     detail: describeDeploy(p, hashes),
-    commandHash: policy.deployPinCommit && hashes.bound ? hashes.bound : hashes.base,
+    commandHash: bind && hashes.bound ? hashes.bound : hashes.base,
     pin: hashes,
     ...(pending ? { note: SETUP_PENDING_NOTE } : {}),
   };

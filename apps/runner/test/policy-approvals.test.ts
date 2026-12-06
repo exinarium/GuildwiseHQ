@@ -6,11 +6,14 @@ import { Approvals } from '../src/policy/approvals.ts';
 import {
   approve,
   deny,
+  deploySettings,
+  deploySettingsShow,
   devopsGrant,
   devopsList,
   devopsRequests,
   type PolicyCliDeps,
   passkeyTrust,
+  resolveDeployTarget,
   signingAddKey,
 } from '../src/policy/cli.ts';
 import { gateCommand } from '../src/policy/gate.ts';
@@ -68,6 +71,24 @@ function env(o: { setupDone?: boolean; answer?: string } = {}) {
   });
   return { dir, store, held, cli, out, approvals, sent, executed, refused };
 }
+
+/** A deploy.exec payload for the given target (what a held deploy replays). */
+const deployPayload = (targetId: string) => ({
+  runId: '0190a000-0000-7000-8000-0000000000aa',
+  orgId: ORG,
+  projectId: '0190a000-0000-7000-8000-000000000003',
+  projectKey: 'GWP',
+  vault: { vaultId: 'v1', storage: 'local', folder: 'gwp' },
+  vaultCommit: null,
+  hash: 'a'.repeat(64),
+  env: 'production',
+  target: { id: targetId, name: 'prod', kind: 'docker', host: 'box', appUrl: null },
+  commit: 'c'.repeat(40),
+  repo: null,
+  trial: false,
+  dryRun: false,
+  expiresAt: '2030-01-01T00:00:00.000Z',
+});
 
 const recipeWrite = {
   projectId: 'p1',
@@ -157,9 +178,9 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     expect(t.held.get(r.id)?.state).toBe('held');
   });
 
-  it('approve --pin writes the whole-command pin (and the commit-bound one with deployPinCommit)', async () => {
+  it('approve --pin writes the whole-command pin (and the commit-bound one when every target is bound)', async () => {
     const t = env();
-    t.store.update((p) => ({ ...p, deployPinCommit: true }));
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: ['*'] }));
     const r = t.approvals.hold({
       decision: {
         action: 'hold',
@@ -173,6 +194,127 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     });
     await approve(t.cli, r.id, { pin: true });
     expect(t.store.get().deployPins).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+  });
+
+  it('approve --pin honours the deploy target: a listed target adds the commit-bound pin, an unlisted one does not', async () => {
+    const LISTED = '0190a000-0000-7000-8000-0000000000d1';
+    const UNLISTED = '0190a000-0000-7000-8000-0000000000d2';
+    const t = env();
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [LISTED] }));
+    const hold = (targetId: string, n: string) =>
+      t.approvals.hold({
+        decision: {
+          action: 'hold',
+          kind: 'deploy.exec',
+          summary: 'deploy',
+          detail: 'deploy',
+          commandHash: n.repeat(64),
+          pin: { base: n.repeat(64), bound: `${n}0`.repeat(32) },
+        },
+        replay: {
+          type: 'command',
+          body: { commandId: n, command: 'deploy.exec', payload: deployPayload(targetId) },
+        },
+      });
+    const a = hold(LISTED, 'a');
+    await approve(t.cli, a.id, { pin: true });
+    expect(t.out.join('\n')).toMatch(/AT THIS COMMIT/);
+    expect(t.store.get().deployPins).toEqual(['a'.repeat(64), 'a0'.repeat(32)]);
+    t.out.length = 0;
+    const b = hold(UNLISTED, 'b');
+    await approve(t.cli, b.id, { pin: true });
+    expect(t.out.join('\n')).toContain(`deploy pin-commit on --target ${UNLISTED}`);
+    expect(t.store.get().deployPins).toEqual(['a'.repeat(64), 'a0'.repeat(32), 'b'.repeat(64)]);
+  });
+});
+
+describe('`deploy pin-commit on|off [--target]` and `deploy settings`', () => {
+  const T1 = '0190a000-0000-7000-8000-0000000000d1';
+  const T2 = '0190a000-0000-7000-8000-0000000000d2';
+  const STALE = '0190a000-0000-7000-8000-0000000000d3';
+  const seen = [
+    {
+      id: T1,
+      name: 'Production',
+      kind: 'docker',
+      env: 'production',
+      projectKey: 'GWP',
+      seenAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: T2,
+      name: 'Test site',
+      kind: 'docker',
+      env: 'test',
+      projectKey: 'GWP',
+      seenAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+  const cliWithTargets = () => {
+    const t = env();
+    return { ...t, cli: { ...t.cli, deployTargets: () => seen } };
+  };
+
+  it('on and off for one target change only that target', () => {
+    const t = cliWithTargets();
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [T2] }));
+    deploySettings(t.cli, 'pin-commit', 'on', { target: T1 });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T2, T1]);
+    deploySettings(t.cli, 'pin-commit', 'off', { target: T1 });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T2]);
+    deploySettings(t.cli, 'pin-commit', 'off', { target: T2 });
+    expect(t.store.get().deployPinCommitTargets).toEqual([]);
+  });
+
+  it('a target is named by its id (also one not seen yet) or by the name of exactly one seen target', () => {
+    const t = cliWithTargets();
+    deploySettings(t.cli, 'pin-commit', 'on', { target: 'production' });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T1]);
+    deploySettings(t.cli, 'pin-commit', 'on', { target: STALE.toUpperCase() });
+    expect(t.store.get().deployPinCommitTargets).toEqual([T1, STALE]);
+    expect(t.out.join('\n')).toMatch(/not been seen on this computer yet/);
+    expect(() => deploySettings(t.cli, 'pin-commit', 'on', { target: 'staging' })).toThrow(
+      /no deploy target called/,
+    );
+    expect(() =>
+      resolveDeployTarget('Same', [
+        { ...seen[0], name: 'Same' } as (typeof seen)[number],
+        { ...seen[1], name: 'same' } as (typeof seen)[number],
+      ]),
+    ).toThrow(/several deploy targets/);
+  });
+
+  it('without a target: every target or none; one target cannot be turned off while every target is on', () => {
+    const t = cliWithTargets();
+    deploySettings(t.cli, 'pin-commit', 'on');
+    expect(t.store.get().deployPinCommitTargets).toEqual(['*']);
+    expect(() => deploySettings(t.cli, 'pin-commit', 'off', { target: T1 })).toThrow(/Turn that off first/);
+    expect(t.store.get().deployPinCommitTargets).toEqual(['*']);
+    deploySettings(t.cli, 'pin-commit', 'off');
+    expect(t.store.get().deployPinCommitTargets).toEqual([]);
+    expect(() => deploySettings(t.cli, 'pin-commit', 'maybe')).toThrow(/use: deploy pin-commit/);
+  });
+
+  it('`deploy settings` shows each target and whether it is pinned to the commit (a stale id marked)', () => {
+    const t = cliWithTargets();
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: [T1, STALE], deployPins: ['a'.repeat(64)] }));
+    const rows = deploySettingsShow(t.cli);
+    expect(rows.map((r) => [r.id, r.pinCommit, r.seen])).toEqual([
+      [T1, true, true],
+      [T2, false, true],
+      [STALE, true, false],
+    ]);
+    const text = t.out.join('\n');
+    expect(text).toMatch(/pins\s+1 pinned deploys/);
+    expect(text).toMatch(new RegExp(`on \\s+${T1}\\s+Production \\(production, GWP\\)`));
+    expect(text).toMatch(new RegExp(`off\\s+${T2}\\s+Test site`));
+    expect(text).toMatch(new RegExp(`on \\s+${STALE}\\s+\\(not seen on this computer\\)`));
+    expect(text).not.toMatch(/every deploy target/);
+    t.out.length = 0;
+    t.store.update((p) => ({ ...p, deployPinCommitTargets: ['*'] }));
+    deploySettingsShow(t.cli);
+    expect(t.out.join('\n')).toMatch(/every deploy target \(also new ones\)/);
+    expect(t.out.join('\n')).toMatch(new RegExp(`on \\s+${T2}`));
   });
 });
 

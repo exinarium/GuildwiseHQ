@@ -4,6 +4,7 @@ import {
   AgentPermissionsSchema,
   type AgentRuntimeSpec,
   allowedOutcomes,
+  briefE2eChanges,
   CHECKS_MAX,
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
@@ -552,14 +553,14 @@ async function checksForRunner(ctx: Ctx, agent: Row, checks: CheckEvidence[]): P
 
 const REVIEW_SIDE = new Set(['pre_review', 'review', 'merge_review']);
 
+/** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
+const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
+
 /**
  * lean team context, role-scoped by stage: the Card Brief (as written), the group, the build evidence and the high-risk paths
  * for the review side and the tester, a merge review's resolution, the card's changed paths for the tester's area E2E and
  * the open cards of the project for the planner. Absent for a card that has none of it (the older workflows).
  */
-/** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
-const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
-
 async function leanBrief(
   ctx: Ctx,
   card: Row,
@@ -570,7 +571,7 @@ async function leanBrief(
   const out: Partial<ShiftBrief> = {};
   if (card.card_brief) out.cardBrief = card.card_brief;
   if (E2E_CHANGE_STAGES.has(stageId)) {
-    const e2eChanges = e2eChangesOf(card);
+    const e2eChanges = briefE2eChanges(e2eChangesOf(card));
     if (e2eChanges.length > 0) out.e2eChanges = e2eChanges;
   }
   if (card.group_id) {
@@ -822,6 +823,16 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   const graph = await graphScopeFor(ctx, brief.project.id, brief.card.id);
   const resume = await affinityResume(ctx, claim, brief);
   const testServices = await testServicesFor(ctx, agent, brief.project.id);
+  // lean team: the runner reports the paths changed since the commit the owner approved
+  const approval = await one(
+    ctx.pool,
+    'SELECT owner_approval_required, owner_approved_sha FROM cards WHERE id=$1',
+    [brief.card.id],
+  );
+  const approvalDiffFrom =
+    approval?.owner_approval_required === true && /^[0-9a-f]{7,64}$/.test(approval.owner_approved_sha ?? '')
+      ? (approval.owner_approved_sha as string)
+      : undefined;
   return {
     shiftId: claim.shiftId,
     claimId: claim.claimId,
@@ -829,7 +840,11 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     agent: withCardModel(await agentSpecFor(ctx, agent), await cardModelOverride(ctx, brief.card.id)),
     brief,
     worktree,
-    prepare: { rebase: claim.rebase, ...(claim.syncMain ? { syncMain: claim.syncMain } : {}) },
+    prepare: {
+      rebase: claim.rebase,
+      ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
+      ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
+    },
     orgId: agent.org_id,
     maxShiftMinutes: claim.maxShiftMinutes,
     ...accountOf(shift),

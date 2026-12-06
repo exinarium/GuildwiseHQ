@@ -1,5 +1,10 @@
 import type { EventOf, EventType } from '@aom/shared';
-import { appendE2eChange, e2eChangesOf, resolveE2eChange } from '../commands/e2e-changes.ts';
+import {
+  appendE2eChange,
+  e2eChangesOf,
+  reopenE2eChanges,
+  resolveE2eChange,
+} from '../commands/e2e-changes.ts';
 import { exec, one } from '../db/sql.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { mutateCard } from './util.ts';
@@ -48,6 +53,17 @@ export const codeV6Projectors: Record<string, Projector> = {
     ]);
   },
 
+  E2eChangesReopened: async (tx, e) => {
+    const p = ev<'E2eChangesReopened'>(e).payload;
+    const card = await one(tx, 'SELECT e2e_changes FROM cards WHERE id=$1', [p.cardId]);
+    if (!card) return;
+    await exec(tx, 'UPDATE cards SET e2e_changes=$2::jsonb, updated_at=$3 WHERE id=$1', [
+      p.cardId,
+      JSON.stringify(reopenE2eChanges(e2eChangesOf(card), p.entryIds)),
+      e.createdAt,
+    ]);
+  },
+
   GroupBuilderAssigned: async (tx, e) => {
     const p = ev<'GroupBuilderAssigned'>(e).payload;
     await exec(
@@ -79,14 +95,30 @@ export const codeV6Projectors: Record<string, Projector> = {
     // A clean rebase, a conflict that only merged and a documentation commit keep what was bound to the old commit.
     const carries = p.source === 'rebase' || p.source === 'conflict' || p.source === 'docs';
     const carry = carries && !!from;
+    // Events recorded with the owner's decision (changed paths) follow it; older events follow the source.
+    const oa = p.ownerApproval;
+    const ownerCarry = oa ? oa.kept : carry;
+    const ownerFrom = oa ? oa.from : from;
+    const cause =
+      oa && !oa.kept
+        ? JSON.stringify({
+            lapseCause: {
+              from: oa.from,
+              to: p.sha,
+              ...(oa.codePaths?.length ? { codePaths: oa.codePaths } : {}),
+              ...(oa.reason ? { reason: oa.reason } : {}),
+            },
+          })
+        : null;
     await exec(
       tx,
       `UPDATE cards SET head_sha=$2,
               build_evidence = CASE WHEN $3::boolean AND build_evidence->>'sha' = $4::text THEN build_evidence || jsonb_build_object('sha', $2::text, 'rebasedFrom', $4::text) ELSE build_evidence END,
-              owner_approved_sha = CASE WHEN $3::boolean AND owner_approved_sha = $4 THEN $2 ELSE owner_approved_sha END,
+              owner_approved_sha = CASE WHEN $6::boolean AND owner_approved_sha = $7::text THEN $2 ELSE owner_approved_sha END,
+              approval = CASE WHEN $8::text IS NOT NULL THEN COALESCE(approval, '{}'::jsonb) || $8::jsonb ELSE approval END,
               updated_at=$5
         WHERE id=$1`,
-      [p.cardId, p.sha, !!carry, from, e.createdAt],
+      [p.cardId, p.sha, !!carry, from, e.createdAt, !!ownerCarry && !!ownerFrom, ownerFrom, cause],
     );
   },
 
@@ -136,8 +168,19 @@ export const codeV6Projectors: Record<string, Projector> = {
                 claim_id=NULL, claimed_by_agent_id=NULL, claim_workstation_id=NULL, claim_shift_id=NULL,
                 claimed_at=NULL, lease_expires_at=NULL,
                 approval = COALESCE(approval, '{}'::jsonb) || jsonb_build_object('state', 'lapsed')
+                  || jsonb_build_object('lapse', $4::jsonb)
           WHERE id=$1`,
-        [p.cardId, e.createdAt, p.actualSha],
+        [
+          p.cardId,
+          e.createdAt,
+          p.actualSha,
+          JSON.stringify({
+            approvedSha: p.approvedSha,
+            actualSha: p.actualSha,
+            ...(p.codePaths?.length ? { codePaths: p.codePaths } : {}),
+            ...(p.reason ? { reason: p.reason } : {}),
+          }),
+        ],
       ),
     );
   },

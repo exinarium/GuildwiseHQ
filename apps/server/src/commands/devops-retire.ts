@@ -65,7 +65,8 @@ export function failDevopsRequestEvents(
     );
     const ap = r.approval as { deskItemId?: string; blockedBy?: string } | null;
     const deskItemId = ap?.deskItemId;
-    // A switch item can be shared by other waiting requests: the caller releases it (releaseSwitchItem) instead.
+    // A switch item can be shared by other waiting requests: the caller settles it after the append instead
+    // (releaseSwitchItem for one request, settleSwitchItemsOn for a workstation).
     if (deskItemId && !(opts.keepSwitchItems && ap?.blockedBy))
       events.push({
         streamId: streamId.desk(deskItemId),
@@ -97,6 +98,8 @@ export async function devopsRetireEvents(
       shiftIds?: ReadonlySet<string>;
       requestIds?: ReadonlySet<string>;
     };
+    /** Leave shared switch items open; the caller runs settleSwitchItemsOn after its append. */
+    keepSwitchItems?: boolean;
   },
 ): Promise<AppendInput[]> {
   const events: AppendInput[] = [];
@@ -151,7 +154,9 @@ export async function devopsRetireEvents(
       )
     ).filter((r) => !opts.skip?.requestIds?.has(r.id));
     events.push(
-      ...failDevopsRequestEvents(requests, why, 'The DevOps engineer was retired; the request failed.'),
+      ...failDevopsRequestEvents(requests, why, 'The DevOps engineer was retired; the request failed.', {
+        keepSwitchItems: opts.keepSwitchItems === true,
+      }),
     );
     events.push({
       streamId: streamId.agent(a.id),

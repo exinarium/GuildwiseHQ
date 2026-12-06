@@ -90,11 +90,16 @@ export function resolveRelativeSubmoduleUrl(originRaw: string, rel: string): str
 export async function readSubmodules(
   worktree: string,
   originUrl: string,
-  opts: { at?: string } = {},
+  opts: {
+    at?: string;
+    /** Where the read runs (default: git in `worktree`); the release facts read in the private merge repository. */
+    run?: (args: string[]) => Promise<{ stdout: string; exitCode: number }>;
+  } = {},
 ): Promise<Array<{ name: string; path: string; url: string; normalized: string }>> {
   // `at`: read the file of that commit (no checkout) instead of the working tree's.
   const source = opts.at ? ['--blob', `${opts.at}:.gitmodules`] : ['--file', '.gitmodules'];
-  const r = await git(worktree, ['config', ...source, '--list', '-z']);
+  const args = ['config', ...source, '--list', '-z'];
+  const r = opts.run ? await opts.run(args) : await git(worktree, args);
   if (r.exitCode !== 0) return [];
   const byName = new Map<string, { path?: string; url?: string }>();
   for (const entry of r.stdout.split('\0')) {

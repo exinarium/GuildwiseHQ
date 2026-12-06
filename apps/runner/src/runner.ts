@@ -27,6 +27,7 @@ import {
   CI_CHECKS_CAPABILITY,
   CI_IMPORT_CAPABILITY,
   CI_RUN_CAPABILITY,
+  CI_RUN_STARTED_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -38,6 +39,7 @@ import {
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
+  DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   DEVOPS_PARK_FEATURE,
@@ -153,11 +155,13 @@ import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
+import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
 import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
 import {
+  dockerApi,
   downTestServices,
   parseRecipe,
   planTestServices,
@@ -187,8 +191,15 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { CiExecutor } from './ci/executor.ts';
-import { ciPostgresUp } from './ci/postgres.ts';
-import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
+import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
+import {
+  CiSecretApprovals,
+  type CiSecretRelease,
+  ciJobSecrets,
+  ciSecretHeldIn,
+  ciSecretReleaseOf,
+  ciSecretSameSlot,
+} from './ci/secrets.ts';
 import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
@@ -296,6 +307,7 @@ import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
+import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
@@ -756,6 +768,8 @@ export class Runner {
     return this.cliText;
   }
   private readonly narrowing: NarrowingStore;
+  /** The deploy targets seen at the gate (display only: names for the per-target commit binding). */
+  private readonly deployTargetsSeen: DeployTargetsSeen;
   private readonly artefacts: ArtefactIndex;
   private readonly approvedBundles: ApprovedBundles;
   /** Deploy commands whose approval text is being read before they are held (a re-delivery is not held twice). */
@@ -802,6 +816,7 @@ export class Runner {
         },
       });
     this.narrowing = new NarrowingStore(pdir);
+    this.deployTargetsSeen = new DeployTargetsSeen(pdir);
     this.artefacts = new ArtefactIndex(pdir);
     this.approvedBundles = new ApprovedBundles(pdir);
     this.refusedReason = opts.startupRefused ?? null;
@@ -1966,6 +1981,8 @@ export class Runner {
     this.vaults.start();
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
+    // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
+    void this.ciExec.prepare();
     this.client.start();
     this.approvals.start();
     this.sync.start(this.opts.syncIntervalMs);
@@ -2617,7 +2634,7 @@ export class Runner {
         // Reads CI configuration files at the tip of a working branch, read-only, for an import of CI checks
         CI_IMPORT_CAPABILITY,
         // Runs a repository's approved CI checks on a commit (`ci.run`): Linux only, bubblewrap is the only CI sandbox
-        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY] : []),
+        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY, CI_RUN_STARTED_CAPABILITY] : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
@@ -2628,6 +2645,8 @@ export class Runner {
         DEPLOY_SETUP_V2_CAPABILITY,
         // Apps that run directly on the machine (systemd, pm2, a command): probe and release scripts
         DEPLOY_DIRECT_CAPABILITY,
+        // The project's own deploy script from the vault: checked against its pinned hash right before a deploy
+        DEPLOY_OWN_SCRIPT_CAPABILITY,
         // Guided connect, dedicated deploy keys and server preparation (design v2)
         ...(platform() === 'win32'
           ? []
@@ -3402,6 +3421,11 @@ export class Runner {
       for (const r of repos as Array<{ repoId?: unknown; remoteUrlNormalized?: unknown }>)
         this.learnRepo(r.repoId, r.remoteUrlNormalized);
     this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
+    // display only, before the decision: a target whose first deploy is held already gets its own toggle
+    if (command === 'deploy.exec') {
+      const dp = DeployExecPayloadSchema.safeParse(payload);
+      if (dp.success) this.deployTargetsSeen.record(dp.data);
+    }
     const policy = this.authority.policy();
     const d = gateCommand(policy, command, payload, {
       remoteOf: (id) => this.remoteOfRepo(id),
@@ -4257,7 +4281,17 @@ export class Runner {
             grants: p.grants,
             approvals: new CiSecretApprovals(this.opts.policyDir ?? policyDir()),
             valuesFor: (names) => this.deploySecrets.valuesFor(p.projectId, names).values,
-            hold: (h) =>
+            isHeld: (key) => ciSecretHeldIn(this.approvals.list(), key),
+            hold: (h) => {
+              // a newer CI checks version replaces the older waiting release of the same slot (approving the old
+              // one later would overwrite the release of the newer version)
+              const older = (r: Parameters<typeof ciSecretReleaseOf>[0]) => {
+                const b = ciSecretReleaseOf(r);
+                return !!b && ciSecretSameSlot(b, h.replay.body) && b.sha256 !== h.replay.body.sha256;
+              };
+              if (this.approvals.list().some((r) => r.state === 'held' && older(r)))
+                this.approvals.withdraw(older, 'replaced by a newer version of the CI checks');
+              // no requestKey or commandId here: those paths belong to DevOps requests and server commands
               this.approvals.hold({
                 decision: {
                   action: 'hold',
@@ -4267,7 +4301,8 @@ export class Runner {
                   commandHash: h.commandHash,
                 },
                 replay: h.replay,
-              }),
+              });
+            },
           },
           job,
         ),
@@ -4286,7 +4321,15 @@ export class Runner {
           ix,
         );
       },
+      sweep: async () => {
+        const policy = this.authority.policy();
+        const socket = daemonSocket(policy, process.getuid?.() ?? null);
+        // Docker off here: nothing of ours can be left over, and no access to look
+        if (!socket || !policy.ceiling.docker) return 0;
+        return sweepCiServices(dockerApi(socket), instance(), INSTANCE_LABEL);
+      },
       maxConcurrent: Math.min(cfg.maxConcurrentCiRuns ?? 2, Math.max(1, cfg.maxConcurrentShifts ?? 4)),
+      send: (type, payload) => void this.client.send(type as never, payload as never),
       log: this.log,
     });
     return ciExec;
@@ -4465,6 +4508,7 @@ export class Runner {
         ...(str('checksums') ? { checksums: str('checksums') as string } : {}),
         ...(str('checksumsSig') ? { checksumsSig: str('checksumsSig') as string } : {}),
         ...(str('name') !== undefined ? { name: str('name') as string } : {}),
+        ...(str('mirror') ? { mirror: str('mirror') as string } : {}),
         ...(str('out') ? { out: str('out') as string } : {}),
       },
       {
@@ -5155,6 +5199,9 @@ export class Runner {
       } else if (command === 'recipe.inspect') {
         // What `delivery/` of the project vault holds, with its hash; a failure is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.inspect(CommandPayloadSchemas['recipe.inspect'].parse(payload)));
+      } else if (command === 'deploy.scripts') {
+        // Read-only: the vault's script files for the own deploy script picker (a failure is an answer).
+        done(true, await this.delivery.scripts(CommandPayloadSchemas['deploy.scripts'].parse(payload)));
       } else if (command === 'recipe.write') {
         // Writes the generated delivery/ files into the project vault; a refusal is an answer (ok:true, result.ok:false).
         done(true, await this.delivery.write(CommandPayloadSchemas['recipe.write'].parse(payload)));

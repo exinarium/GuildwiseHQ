@@ -876,6 +876,14 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
 
+#### Staging lock
+
+Every download is staged in `~/.local/share/guildwise/toolchains.stage/`, next to the toolchains folder. Before a tool version is downloaded, the installer creates `toolchains.stage/<tool>-<version>.lock`. It holds the installing process's pid, host, start time and a token. A second process (the terminal `pdf-renderer install`, `extras install`, setup, or a runner for another pairing) that wants the same tool and version waits. It logs `waiting for another install (pid …)` once a minute, and when the lock is released it checks again and reports `already installed (by another install)` instead of downloading a second time. Different tools, and different versions of one tool, never wait for each other.
+
+A lock whose pid is no longer running, whose pid now belongs to a different process, or whose content cannot be read is stale: the next install removes it and goes ahead at once. A lock held by a running process is never removed. The wait lasts at most 30 minutes, after which the install fails with a message naming the tool, version, lock file and pid, and the lock is left in place.
+
+A lock left behind (for example after the machine lost power during an install) normally clears itself on the next install. If an install reports the time limit, check the pid with `ps -p <pid>`. If it is not a Guildwise install, remove the `.lock` file and run the install again. Files ending in `.lock.reap` or `.tmp` in that folder can be removed the same way when no install is running.
+
 ### Trust profile (Standard / Strict)
 
 `trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
@@ -929,7 +937,8 @@ Under Standard, an `env.ensure` runs the dependency installs of the listed repos
 | `--with-ytdlp`, `--no-ytdlp` | item 6: install yt-dlp (default yes) or not. Env: `GUILDWISE_WITH_YTDLP=1\|0` |
 | `--with-playwright-browser`, `--no-playwright-browser` | item 11: download the browser for end-to-end tests now (default no). Env: `GUILDWISE_WITH_PLAYWRIGHT_BROWSER=1\|0`; with neither, setup's default applies |
 | `--wsl-distro-name <name>` | Windows: the WSL distribution the Linux installer runs in (letters, digits, `.`, `_`, `-`) |
-| `--deploy`, `--deploy-pin-commit`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
+| `--deploy-pin-commit` | bind pinned redeploys of every deploy target to the commit (`deployPinCommitTargets: ["*"]`); one target: `guildwise-runner deploy pin-commit on --target <id>` |
+| `--deploy`, `--allow-unsigned-from`, `--from-file`, `--ca-file`, `--instance`, `--legacy`, `--choose-folders` | as before |
 
 Each also reads a `GUILDWISE_*` variable (`GUILDWISE_DOCKER`, `GUILDWISE_SKIP_BASELINE`, ...). Removed in 1.10.0, and refused: `--sudo`, `--sudo-password-stdin`, `--approve-app`, `--docker narrow|group`.
 
@@ -1047,7 +1056,7 @@ guildwise-runner deny <gid>       # refuses every step of the group
 | `devops write-folders list` / `devops write-folders remove <org> <path>` | the folders DevOps always writes (added only by `approve --always-writes`; remove only) |
 | `repo allow-scripts` / `repo deny-scripts` | let a repository's installs run its scripts (needed for Bundler, `dotnet restore`, Gradle, Maven, pip and similar; npm, pnpm, Yarn, Composer with scripts and plugins off, `go mod download` and `cargo fetch` run without it) |
 | `formatter pin` / `formatter unpin` | a release formatter runs only while its config is unchanged since pinned |
-| `deploy mode`, `deploy pin-commit`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to a commit (`deployPinCommit`), otherwise it builds whatever is on the deployed branch |
+| `deploy mode`, `deploy pin-commit <on\|off> [--target <id\|name>]`, `deploy settings`, `deploy unpin` | deploy approval mode; `pin-commit` binds an unattended redeploy to its commit per deploy target (`deployPinCommitTargets`: deploy target ids, or `"*"` for every target, also new ones and ones without an id). A new commit for a listed target is held as `deploy.commit_redeploy` (a passkey may approve it); an unlisted target's pinned redeploy builds whatever is on the deployed branch; a changed command always needs the local yes. Without `--target` it sets every target or none; with one it changes only that target (an id is taken as is, a name must match one target seen here) and refuses turning one off while `"*"` is set. `deploy settings` lists the mode, the pins and each target (from `deploy-targets.json` beside the policy, sealed, recorded when a deploy reaches the gate, display only); a listed id that never deployed here, or a removed target, shows as "not seen on this computer" and is otherwise ignored. A policy with the old boolean `deployPinCommit` reads as `["*"]` (true) or `[]` (false); the seal still verifies and the next write stores the list |
 | `updates allow-unsigned` / `updates disallow-unsigned` | whether this runner may install an unsigned update |
 | `passkey list`, `passkey trust`, `passkey remove` | passkeys whose approvals this runner accepts, each bound to the workstation it was offered for; a trusted passkey stays until removed here |
 | `signing add-key --key-id <id> --key-file <path>`, `signing remove-key`, `signing list` | release signing keys (only the path is stored) |
@@ -1351,6 +1360,7 @@ The runner process (outside the agent sandbox, so the network allowlist does not
 ```sh
 aom fetch-pinned --url <https file> --sig <.asc|.sig|.minisig URL> [--key <name|fingerprint|key id>]
 aom fetch-pinned --url <https file> --checksums <SHA256SUMS or .sha256 URL> [--name <file name in that list>] [--checksums-sig <URL> [--key <...>]]
+aom fetch-pinned --url <https file> --mirror <the same file on a second host>
     [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]
 ```
 See "Pinned upstream files (`aom fetch-pinned`)" below.
@@ -1373,6 +1383,7 @@ fingerprint it needs) or a check fails.
 ```sh
 aom fetch-pinned --url https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz --sig https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz.asc
 aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--checksums-sig <URL>]
+aom fetch-pinned --url <file on host A> --mirror <the same file on host B>
 ```
 
 - **Signature mode** (`--sig`): `.asc`, `.sig` or `.gpg` is OpenPGP, `.minisig` is minisign. The key must be in the project's
@@ -1382,12 +1393,30 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
   BSD `SHA256 (<name>) = <hash>`, or a bare `<name>.sha256` file). With `--checksums-sig` the checksum file's signature is
   checked with a pinned key first. Without it, the checksum file and the file must both lie under a `checksumSources` prefix
   of the list, and the trust is that of HTTPS to the publisher.
+- **Two-source mode** (`--mirror`): only for upstreams that publish neither a signature nor a checksum file (Chrome for
+  Testing and its Playwright mirror, for example). `--url` and `--mirror` name the same file on two different hosts. Both URLs
+  must lie under a prefix of the pinned-key list (normally a `mirrorSources` entry, see below), the hosts must differ and the
+  file names must match; all of this is checked before anything is downloaded. The runner downloads both, one after the
+  other, through the call's proxy with the same size and time limits, and prints the SHA-256 and both URLs only when both
+  files are identical. If a redirect makes both downloads end on one host, the call is refused: that is one source, not two.
+  - What it proves: two independent hosts serve identical bytes, so a single compromised or corrupted host is caught. What it
+    does not prove: who published the file. Both hosts can carry the same bad file if the publisher's own pipeline was
+    compromised, and two hosts of one operator are not two operators.
+  - It never pins: no lockfile, pin or toolchain entry is written, and nothing is marked verified (the status is
+    `sources_agree`, never `verified`). The digest goes into a pin only after a person (the owner) approves it in the card
+    thread.
+  - Exit `0` the sources agree; `3` the sources differ (both digests are shown, labelled as not usable; no result digest);
+    `4` a download failed (no digest at all); `5` refused (a URL outside the list, the same host twice, different file names,
+    `--mirror` together with `--sig`, `--checksums`, `--checksums-sig` or `--key`, or both downloads ending on one host).
+  - `--sig`, `--checksums` and a request with none of the three modes behave exactly as before; the mirror hosts join the
+    call's proxy allow-list only for two-source calls.
 - **Result and exit codes**: the file name, URL, size, SHA-256, the check (`signature verified` with the key name and
   fingerprint, or `checksum matched` with the checksum-file URL) and, with `--json`, the shape below. Exit `0` verified; `3`
   verification failed (tampered file, another key, key material that is not the pinned fingerprint, a bad or missing
   checksum entry, an expired or revoked key); `4` download failed (DNS, TLS, HTTP status, size limit, timeout); `5` refused by
   the trust rules (not https, a redirect to http, a host or URL no pinned key covers, an unknown key, a missing or invalid
-  list, gpg missing). A failure never prints a SHA-256.
+  list, gpg missing). A failure never prints a SHA-256, except a two-source mismatch, which shows both differing digests
+  labelled as not usable.
   ```json
   { "ok": true, "status": "verified", "exitCode": 0,
     "file": { "name": "…", "url": "…", "size": 123, "sha256": "<64 hex>" },
@@ -1396,6 +1425,17 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
     "out": "…" }
   ```
   A failure is `{ "ok": false, "status": "verification_failed|download_failed|refused", "exitCode": 3|4|5, "reason": "…", "file": { "name", "url" }, "deskHint"?: "…" }`.
+  A two-source match is
+  ```json
+  { "ok": true, "status": "sources_agree", "exitCode": 0,
+    "file": { "name": "…", "url": "<url A>", "size": 123, "sha256": "<64 hex>" },
+    "twoSource": { "outcome": "match", "sources": [
+      { "url": "<url A>", "finalUrl": "…", "size": 123, "sha256": "<64 hex>" },
+      { "url": "<url B>", "finalUrl": "…", "size": 123, "sha256": "<64 hex>" } ] },
+    "out": "…" }
+  ```
+  and a two-source failure carries `"twoSource": { "outcome": "mismatch|refused|failed", "sources": [...] }`, where `size`
+  and `sha256` appear only for a mismatch.
 - **Network**: for each call the runner starts its own egress proxy on a Unix socket in a private folder under its data dir
   (`fetch-quarantine/q-*`). Its allow-list holds only the hosts of the pinned list's prefixes and key URLs (plus the GitHub
   asset hosts for `github.com`), port 443 only, public addresses only. The shift's own sandbox allow-list is not touched.
@@ -1410,7 +1450,8 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
   never unpacked, executed or handed to an interpreter or package manager. `--out <path>` copies it to a new file (mode 0644,
   never an existing file or a link) in the shift's own scratch or temp folder.
 - **Log**: every call is posted as a note on the card (the URL, the key, the result, the SHA-256) and appended to
-  `logs/fetch-pinned.jsonl`, so a reviewer can see where a pin came from.
+  `logs/fetch-pinned.jsonl`, so a reviewer can see where a pin came from. The note and log line of a two-source call carry
+  both URLs, both digests (on a match or a mismatch) and the outcome, as the audit trail for later re-pins.
 - **Host tools**: OpenPGP checks use the host's `gpg` and `gpgv` from `/usr/bin`, `/usr/local/bin` or `/opt/homebrew/bin`
   (Linux: `apt install gnupg gpgv`; macOS: `brew install gnupg`), in a throwaway home folder and, on Linux, in a bubblewrap
   box without a network. `guildwise-runner doctor` warns when they are missing; the OpenPGP checks are then refused, never
@@ -1444,9 +1485,20 @@ skipped quietly.
       "prefixes": ["https://downloads.example.org/tool/"]
     }
   ],
-  "checksumSources": [{ "name": "nodejs-dist", "prefixes": ["https://nodejs.org/dist/"] }]
+  "checksumSources": [{ "name": "nodejs-dist", "prefixes": ["https://nodejs.org/dist/"] }],
+  "mirrorSources": [
+    {
+      "name": "example-mirrors",
+      "prefixes": ["https://downloads.example.org/builds/", "https://mirror.example.net/builds/"]
+    }
+  ]
 }
 ```
+
+`mirrorSources` (optional) lists prefixes a two-source fetch (`--mirror`) may read from; they are trusted for nothing else
+(the signature and checksum modes do not use them). Add this section only after every runner of the project is updated:
+a runner older than two-source support refuses a list with a section it does not know, which stops every `aom fetch-pinned`
+call of the project.
 
 Rules: `name` is unique (`a-z0-9._-`). An OpenPGP key has its full fingerprint (40 or 64 hex digits) and exactly one of
 `keyArmored` (the ASCII-armoured public key) or `keyUrl` (https); a key fetched from a URL is used only when the file holds
@@ -2508,13 +2560,28 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
 
 - `maxConcurrentCiRuns` (config.json, default 2, at most `maxConcurrentShifts`): CI runs at once; more wait in order. CI
   runs never take shift slots. Use 1 on a small machine.
+- Deadline: the runner sends `ci.progress { runId, phase: 'started' }` (not acked) when a run leaves its CI queue, and
+  again when a running `ci.run` is redelivered after a reconnect; it announces `ci-run-started:1` with `ci-run:1`. The
+  server's deadline for the run counts from that report (server clock): the jobs' own limits plus 10 minutes. Before it,
+  a run may wait up to 6 hours in the queue (plus the 1 hour the command waits to be picked up) and is then closed as
+  "did not start it in time"; a command never picked up is closed when it expires after 1 hour. An older runner without
+  the report keeps the deadline counted from the request (1 hour + the jobs' limits + 10 minutes).
 - A test Postgres needs Docker (`ceiling.docker`) and `testServicesBridgeImage`. The image is `ciPostgresImages["16"]`
   when set (`postgres@sha256:…`), else the official `postgres:<version>` pulled through the runner's daemon and used by its
-  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job. Containers
-  left by a runner crash are not removed automatically yet.
+  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job.
+- Crash leftovers: at start the runner removes the CI job containers, port bridges and networks that a stopped or
+  crashed run left behind. Only its own: labelled `guildwise.runner=<this runner's instance>` and named after a CI job
+  (project label `ci<8 hex>j<n>`, bridge `gw-<instance>-ci<8 hex>j<n>-bridge`); recipe test services and other containers
+  are never touched. CI runs wait until that sweep has finished, at most 30 s. A failure is logged and does not stop the
+  runner.
+- The job's database password is masked in its logs and result while the job runs, and dropped from the mask list
+  when the job ends (what was written stays masked).
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
+  A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it
+  waits do not ask again (they report "waiting for your yes"), and a newer CI checks version replaces the older waiting
+  item. A denied or expired item is asked again by the next run.
 
 ### Local test services
 

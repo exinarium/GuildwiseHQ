@@ -36,6 +36,7 @@ import {
   SetupDryRunRequestSchema,
   StopGuidedRequestSchema,
   UseProposalRequestSchema,
+  VaultScriptsRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -108,8 +109,10 @@ import {
   projectOwnerOrThrow,
   publishSetup,
   requestSetupDryRun,
+  requestVaultScripts,
   saveSetupDraft,
   useDeployProposal,
+  vaultScriptsResult,
 } from '../delivery/setup.ts';
 import { conflict, forbidden, HttpError } from '../errors.ts';
 import { typed } from './util.ts';
@@ -327,6 +330,27 @@ export function deliveryRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         return requestSetupDryRun(ctx, s.user, req.params.id, req.body.env);
+      },
+    );
+
+    /** The own deploy script picker: list the project vault's script files (or read one), answered by the vault's computer. */
+    app.post(
+      '/api/projects/:id/delivery/setup/vault-scripts',
+      { schema: { params: IdParamsSchema, body: VaultScriptsRequestSchema } },
+      async (req, reply) => {
+        const s = await requireUser(ctx, req);
+        const r = await requestVaultScripts(ctx, s.user, req.params.id, req.body.path);
+        reply.code(202);
+        return r;
+      },
+    );
+
+    app.get(
+      '/api/projects/:id/delivery/setup/vault-scripts/:commandId',
+      { schema: { params: z.object({ id: z.uuid(), commandId: z.uuid() }) } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return vaultScriptsResult(ctx, s.user, req.params.id, req.params.commandId);
       },
     );
 

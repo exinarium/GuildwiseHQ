@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   type DeployExecPayload,
   type DeployExecResult,
@@ -20,6 +20,7 @@ import { redactSecrets, registerSecret } from '../secrets/redact.ts';
 import { type Bundle, BundleError, exportBundle, readBundleAtCommit, readBundleFromDir } from './bundle.ts';
 import { detachedCheckout } from './checkout.ts';
 import type { DeployKeys } from './deploy-keys.ts';
+import { OwnScriptError, readOwnScript } from './own-script.ts';
 
 /**
  * Runs an approved deploy (docs/design/ceo-front-door.md 9.5). Everything here is deterministic code: no model, no prompt.
@@ -180,14 +181,34 @@ export class DeployExecutor {
   }
 
   /** The recipe bundle as a deploy approval shows it (R18-S): text files, hash. Throws when it cannot be read. */
-  async snapshot(
-    p: DeployExecPayload,
-  ): Promise<{ hash: string; files: Array<{ path: string; content: string }> }> {
+  async snapshot(p: DeployExecPayload): Promise<{
+    hash: string;
+    files: Array<{ path: string; content: string }>;
+    ownScript?: { path: string; pinned: string; current: string | null };
+  }> {
     const b = await this.loadBundle(p);
-    return {
-      hash: b.hash,
-      files: b.files.map((f) => ({ path: f.path, content: f.content.toString('utf8') })),
-    };
+    const files = b.files.map((f) => ({ path: f.path, content: f.content.toString('utf8') }));
+    // the project's own deploy script as it is in the vault now (what the run would check and run), as a pseudo-file
+    const recipe = files.find((f) => f.path === RECIPE_FILE);
+    const parsed = recipe ? parseRecipe(recipe.content) : null;
+    const env = parsed?.ok ? parsed.recipe.environments.find((e) => e.name === p.env) : undefined;
+    if (!env?.ownScript) return { hash: b.hash, files };
+    const pin = env.ownScript;
+    if (p.vault.storage === 'git') await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+    let current: string | null = null;
+    try {
+      const got = await this.deps.vaults.exclusive(p.vault.vaultId, (dir) =>
+        readOwnScript(dir, p.vault, pin.path),
+      );
+      current = got.sha256;
+      files.push({ path: `vault:${pin.path}`, content: got.content.toString('utf8') });
+    } catch (err) {
+      files.push({
+        path: `vault:${pin.path}`,
+        content: `(could not be read: ${err instanceof Error ? err.message : String(err)})`,
+      });
+    }
+    return { hash: b.hash, files, ownScript: { path: pin.path, pinned: pin.sha256, current } };
   }
 
   private async loadBundle(p: DeployExecPayload): Promise<Bundle> {
@@ -284,6 +305,35 @@ export class DeployExecutor {
     if (!env.targets.some((t) => t.toLowerCase() === p.target.name.toLowerCase()))
       return refused('target_not_in_recipe', { hash: bundle.hash });
 
+    // 1b. the project's own deploy script: re-read from the vault and hashed HERE, before anything else happens; the
+    // bytes that were hashed are what runs
+    let own: { file: string; sha256: string } | undefined;
+    if (env.ownScript) {
+      const pin = env.ownScript;
+      if (p.vault.storage === 'git') await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+      let got: { content: Buffer; sha256: string };
+      try {
+        got = await this.deps.vaults.exclusive(p.vault.vaultId, (dir) =>
+          readOwnScript(dir, p.vault, pin.path),
+        );
+      } catch (err) {
+        const code =
+          err instanceof OwnScriptError && err.code === 'missing' ? 'script_missing' : 'script_unreadable';
+        return refused(`${code}:${pin.path}`, { hash: bundle.hash });
+      }
+      if (got.sha256 !== pin.sha256)
+        return refused(`script_changed:${pin.path}`, {
+          hash: bundle.hash,
+          summary: `refused: script changed since approval, approve again (${pin.path})`.slice(0, 300),
+        });
+      const ownDir = join(work, 'own-script');
+      mkdirSync(ownDir, { recursive: true, mode: 0o700 });
+      const ownFile = join(ownDir, basename(pin.path));
+      writeFileSync(ownFile, got.content, { mode: 0o700 });
+      chmodSync(ownFile, 0o700);
+      own = { file: ownFile, sha256: got.sha256 };
+    }
+
     // 2. secrets by name (a missing one refuses the run and names it)
     const sec = this.secretsFor(p, env);
     if ('missing' in sec) return refused(`missing_secret:${sec.missing}`, { hash: bundle.hash });
@@ -329,7 +379,7 @@ export class DeployExecutor {
         script: join(recipeDir, env.script),
         args: env.args.map((a) => expandTemplate(a, vars)),
         cwd: checkout?.path ?? recipeDir,
-        env: this.scriptEnv(p, env, vars, sec.values, commit),
+        env: this.scriptEnv(p, env, vars, sec.values, commit, own),
         timeoutSec: env.timeoutSec,
         // a script with an http health check may be rolling back when the time is up: give it time to finish the rollback
         killGraceSec: killGraceSec(env.health.kind),
@@ -339,7 +389,7 @@ export class DeployExecutor {
         ? `the script did not finish within ${env.timeoutSec} s`
         : out.exitCode === 0
           ? 'the script finished'
-          : `the script exited with ${out.exitCode}`;
+          : `the script exited with ${out.exitCode}${out.lastAom ? `: ${out.lastAom}` : ''}`.slice(0, 300);
       const done = (
         r: Partial<DeployExecResult> & { outcome: DeployExecResult['outcome'] },
       ): DeployExecResult => ({
@@ -377,7 +427,7 @@ export class DeployExecutor {
           script: join(recipeDir, env.smoke),
           args: [],
           cwd: checkout?.path ?? recipeDir,
-          env: this.scriptEnv(p, env, vars, sec.values, commit),
+          env: this.scriptEnv(p, env, vars, sec.values, commit, own),
           timeoutSec: Math.min(env.timeoutSec, 900),
           logFile,
         });
@@ -411,6 +461,7 @@ export class DeployExecutor {
     vars: Partial<Record<RecipeTemplateVar, string>>,
     secrets: Record<string, string>,
     commit: string,
+    ownScript?: { file: string; sha256: string },
   ): NodeJS.ProcessEnv {
     const base: NodeJS.ProcessEnv = {};
     // The user's own environment, minus the runner's own settings (a script gets no runner credentials).
@@ -434,6 +485,10 @@ export class DeployExecutor {
         AOM_DEPLOY_DRY_RUN: p.dryRun ? '1' : '0',
         ...(env.envFile ? { AOM_DEPLOY_ENV_FILE: expandHome(env.envFile, this.deps.home) } : {}),
         ...secrets,
+        // the verified copy of the own deploy script (after the secrets, so no secret can point it elsewhere)
+        ...(ownScript
+          ? { AOM_DEPLOY_OWN_SCRIPT: ownScript.file, AOM_DEPLOY_OWN_SCRIPT_SHA256: ownScript.sha256 }
+          : {}),
         // R30: a target that requires a signed runner builds the image in own-key mode with the target's key (after the
         // secrets, so no secret can name another key)
         ...(p.signing
@@ -461,10 +516,13 @@ export class DeployExecutor {
     timedOut: boolean;
     tail: string;
     output: string;
+    /** The last `AOM: ` line the script printed (redacted), the reason it gave for stopping. */
+    lastAom?: string;
     deployed?: NonNullable<DeployExecResult['deployed']>;
   }> {
     return new Promise((resolve) => {
       let output = '';
+      let lastAom = '';
       let tail = '';
       let deployed: NonNullable<DeployExecResult['deployed']> | undefined;
       let timedOut = false;
@@ -477,6 +535,7 @@ export class DeployExecutor {
       });
       const line = (raw: string): void => {
         const text = redactSecrets(raw);
+        if (text.startsWith('AOM: ')) lastAom = text.slice(5).trim();
         const m = DEPLOY_LINE.exec(text);
         if (m) {
           try {
@@ -528,7 +587,14 @@ export class DeployExecutor {
         clearTimeout(killer);
         if (buf) line(buf);
         buf = '';
-        resolve({ exitCode, timedOut, tail, output, ...(deployed ? { deployed } : {}) });
+        resolve({
+          exitCode,
+          timedOut,
+          tail,
+          output,
+          ...(lastAom ? { lastAom } : {}),
+          ...(deployed ? { deployed } : {}),
+        });
       };
       child.once('error', (err) => {
         line(`could not start ${o.script}: ${err.message}`);

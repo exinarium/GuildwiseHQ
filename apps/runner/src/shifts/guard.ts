@@ -21,7 +21,7 @@ import {
   withoutSandboxStubs,
 } from '../adapters/sandbox-placeholders.ts';
 import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
-import { currentBranch, git } from '../git/git.ts';
+import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
 import { baseTarget } from '../git/rebase.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
@@ -130,6 +130,8 @@ export interface GuardInput {
    */
   /** gate-fixes-4 Rework 3: origin's tip of the card's base when the shift started (the card's own work is measured from it). */
   baseSha?: string;
+  /** GWP-80: `baseSha` was read from origin (ls-remote), not from the clone's `origin/<base>`. */
+  baseFromOrigin?: boolean;
   /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
   onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
@@ -774,14 +776,23 @@ export async function internalRefViolations(input: GuardInput): Promise<GuardVio
   const clientRef = input.clientRef;
   if (!cardRef || !clientRef || !guardsInternalRef({ ref: clientRef, isClientRef: true }, cardRef)) return [];
   const out: GuardViolation[] = [];
-  const base = input.baseBranch ? await baseTarget(input.worktree, input.baseBranch) : null;
-  const commits = await commitsWithInternalRef(
-    input.worktree,
-    ['HEAD', '--not', input.startSha, ...(base ? [base] : [])],
-    cardRef,
-  );
+  // GWP-80: with a remote the boundary is trusted shas only (the start, origin's base read at the start, the recorded
+  // base tips), never the clone's `origin/<base>`, which a session can point at HEAD to hide its commits
+  const remote = await hasRemote(input.worktree);
+  const trustedBase = input.baseFromOrigin && input.baseSha ? input.baseSha : null;
+  const base = remote
+    ? trustedBase
+    : input.baseBranch
+      ? await baseTarget(input.worktree, input.baseBranch)
+      : null;
+  const boundary = remote
+    ? [...new Set([input.startSha, ...(trustedBase ? [trustedBase] : []), ...(input.baseTipShas ?? [])])]
+    : [input.startSha, ...(base ? [base] : [])];
+  const commits = await commitsWithInternalRef(input.worktree, ['HEAD', '--not', ...boundary], cardRef);
   if (commits.length > 0) {
-    const mergeBase = base ? `$(git merge-base HEAD ${base})` : '<the commit before your first one>';
+    // the hint only (the boundary above decides): origin's base sha when known, else the base by name
+    const hintBase = base ?? (remote && input.baseBranch ? `origin/${input.baseBranch}` : null);
+    const mergeBase = hintBase ? `$(git merge-base HEAD ${hintBase})` : '<the commit before your first one>';
     out.push({
       rule: 'internal_ref_in_commits',
       detail: `Commit messages on this card must use ${clientRef}, not ${cardRef}: ${describeCommits(commits)}. Reword them (the branch is not pushed): the last one with git commit --amend -m "${clientRef}: ..."; older ones with git reset --soft ${mergeBase} and one new commit`,
@@ -907,10 +918,9 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
   const now = await snapshotBranches(input.worktree);
   const siblings = await siblingWorktreeBranches(input.worktree);
   const protectedSet = new Set(input.protectedBranches ?? []);
+  // GWP-80: origin's default branch comes in `protectedBranches` (read from origin at the shift start); the clone's
+  // origin/HEAD is never read here (sessions can write it)
   if (input.baseBranch) protectedSet.add(input.baseBranch);
-  const head = await git(input.worktree, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
-  if (head.exitCode === 0 && head.stdout.trim())
-    protectedSet.add(head.stdout.trim().replace(/^origin\//, ''));
   const ownRef = input.cardRef?.toUpperCase();
   const ownTicket =
     input.cardRef && input.ownTicketBranchPart

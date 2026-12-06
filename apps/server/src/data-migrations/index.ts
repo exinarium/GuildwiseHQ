@@ -9,6 +9,7 @@ import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 import { migrateDelegationExplicit } from './delegation-explicit.ts';
 import { migrateDeployRemovedComputers } from './deploy-removed-computers.ts';
 import { migrateDesignHeldStatus } from './design-held-status.ts';
+import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
 import { migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
@@ -63,6 +64,11 @@ export {
   type DesignHeldStatusReport,
   migrateDesignHeldStatus,
 } from './design-held-status.ts';
+export {
+  DESK_ATTENTION_RELEASE_MIGRATION,
+  type DeskAttentionReleaseReport,
+  migrateDeskAttentionRelease,
+} from './desk-attention-release.ts';
 export {
   GRAPH_BACKFILL_MIGRATION,
   type GraphBackfillReport,
@@ -172,6 +178,7 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   { name: 'orphaned-devops-2026-11', run: (env) => migrateOrphanedDevops(env) },
   { name: 'missing-devops-2026-11', run: (env) => migrateMissingDevops(env) },
   { name: 'two-factor-reseal-2026-11', run: (env) => migrateTwoFactorReseal(env) },
+  { name: 'desk-attention-release-2026-12', run: (env) => migrateDeskAttentionRelease(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {

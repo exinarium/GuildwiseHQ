@@ -1,8 +1,15 @@
 import type { CiJob } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { LABEL } from '../src/box/docker-proxy.ts';
 import type { TestServicesPlan } from '../src/box/test-services.ts';
-import { type CiPostgresDeps, ciPostgresUp, ciServiceKey, resolvePostgresImage } from '../src/ci/postgres.ts';
-import { unregisterSecret } from '../src/secrets/redact.ts';
+import {
+  type CiPostgresDeps,
+  ciPostgresUp,
+  ciServiceKey,
+  resolvePostgresImage,
+  sweepCiServices,
+} from '../src/ci/postgres.ts';
+import { redact, registeredSecretCount, unregisterSecret } from '../src/secrets/redact.ts';
 
 const RUN = '0b6c9c3e-6e2b-4a8f-9a6e-1f0f3b2a1c11';
 const BRIDGE = `guildwise/bridge@sha256:${'b'.repeat(64)}`;
@@ -112,5 +119,122 @@ describe('resolvePostgresImage', () => {
 
   it('refuses a configured image that is not a digest', async () => {
     await expect(resolvePostgresImage(vi.fn(), '16', { '16': 'postgres:16' })).rejects.toThrow(/digest/);
+  });
+});
+
+describe('the job password in the redact set', () => {
+  it('is masked while the job runs and dropped by release, back to the size before', async () => {
+    const before = registeredSecretCount();
+    const s = await ciPostgresUp(deps().d, job, 0);
+    const pw = s.env.PGPASSWORD as string;
+    expect(redact(`x ${pw} y`)).toBe('x *** y');
+    expect(registeredSecretCount()).toBe(before + 1);
+    s.release?.();
+    expect(redact(pw)).toBe(pw);
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('a failed start masks the error first, then drops the password', async () => {
+    const before = registeredSecretCount();
+    let seen = '';
+    const { d } = deps({
+      run: async (_s, p) => {
+        seen = String(
+          ((p.services[0]?.body.Env ?? []) as string[]).find((e) => e.startsWith('POSTGRES_PASSWORD=')),
+        );
+        throw new Error(`create failed: ${seen}`);
+      },
+    });
+    const err = await ciPostgresUp(d, job, 0).catch((e: Error) => e);
+    const pw = seen.slice('POSTGRES_PASSWORD='.length);
+    expect(pw.length).toBeGreaterThan(10);
+    expect((err as Error).message).toBe('create failed: POSTGRES_PASSWORD=***');
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('a readiness timeout drops the password too', async () => {
+    const before = registeredSecretCount();
+    const api = vi.fn(async (method: string, path: string) => {
+      if (method === 'POST' && path.endsWith('/exec')) return { status: 201, json: { Id: 'e1' } };
+      if (path === '/exec/e1/json') return { status: 200, json: { ExitCode: 2 } };
+      return { status: 200, json: {} };
+    });
+    await expect(ciPostgresUp(deps({ api, readyTimeoutMs: 0 }).d, job, 0)).rejects.toThrow(/not ready/);
+    expect(registeredSecretCount()).toBe(before);
+  });
+});
+
+describe('sweepCiServices', () => {
+  const INSTANCE = '0123456789abcdef';
+  const ciKey = ciServiceKey(RUN, 1);
+  function docker() {
+    const deleted: string[] = [];
+    const paths: string[] = [];
+    const api = vi.fn(async (method: string, path: string) => {
+      paths.push(path);
+      if (method === 'DELETE') {
+        deleted.push(path.split('?')[0] as string);
+        return { status: 204, json: null };
+      }
+      if (path.startsWith('/containers/json'))
+        return {
+          status: 200,
+          json: [
+            {
+              Id: 'svc',
+              Names: [`/gw-01234567-${ciKey}-postgres`],
+              Labels: { [LABEL]: INSTANCE, 'guildwise.project': ciKey },
+            },
+            {
+              Id: 'bridge',
+              Names: [`/gw-01234567-${ciKey}-bridge`],
+              Labels: { [LABEL]: INSTANCE, 'guildwise.role': 'port-bridge' },
+            },
+            {
+              Id: 'cicd',
+              Names: ['/gw-01234567-cicd-postgres'],
+              Labels: { [LABEL]: INSTANCE, 'guildwise.project': 'cicd' },
+            },
+            { Id: 'citools', Labels: { [LABEL]: INSTANCE, 'guildwise.project': 'ci-tools' } },
+            {
+              Id: 'recipe-bridge',
+              Names: ['/gw-01234567-acme-bridge'],
+              Labels: { [LABEL]: INSTANCE, 'guildwise.role': 'port-bridge' },
+            },
+            {
+              Id: 'other-instance-bridge',
+              Names: [`/gw-ffffffff-${ciKey}-bridge`],
+              Labels: { [LABEL]: INSTANCE, 'guildwise.role': 'port-bridge' },
+            },
+          ],
+        };
+      if (path.startsWith('/networks'))
+        return {
+          status: 200,
+          json: [
+            { Id: 'ci-net', Labels: { [LABEL]: INSTANCE, 'guildwise.project': ciKey } },
+            { Id: 'cicd-net', Labels: { [LABEL]: INSTANCE, 'guildwise.project': 'cicd' } },
+          ],
+        };
+      return { status: 200, json: {} };
+    });
+    return { api, deleted, paths };
+  }
+
+  it("removes only this instance's CI services, its CI bridge and its CI network", async () => {
+    const { api, deleted, paths } = docker();
+    const n = await sweepCiServices(api, INSTANCE, LABEL);
+    expect(n).toBe(2);
+    expect(deleted).toEqual(['/containers/svc', '/containers/bridge', '/networks/ci-net']);
+    const filter = JSON.parse(decodeURIComponent((paths[0] as string).split('filters=')[1] as string));
+    expect(filter).toEqual({ label: [`guildwise.runner=${INSTANCE}`] });
+  });
+
+  it('a failed delete does not stop the sweep', async () => {
+    const { api } = docker();
+    const failing = vi.fn(async (method: string, path: string) =>
+      method === 'DELETE' ? Promise.reject(new Error('busy')) : api(method, path),
+    );
+    expect(await sweepCiServices(failing, INSTANCE, LABEL)).toBe(2);
   });
 });

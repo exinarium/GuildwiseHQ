@@ -85,6 +85,23 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
     ]);
   });
 
+  it('points at the session own MCP file and instructions (snapshot off), and names no shared file then', () => {
+    const cmd = buildClaudeCommand(input(), ClaudeRuntimeConfigSchema.parse({}), {
+      launchSettings: '/own/settings.json',
+      mcpFile: '/own/mcp.json',
+      instructionsFile: '/own/instructions.md',
+    });
+    const at = (f: string) => cmd.args[cmd.args.indexOf(f) + 1];
+    expect(at('--mcp-config')).toBe('/own/mcp.json');
+    expect(at('--append-system-prompt-file')).toBe('/own/instructions.md');
+    expect(at('--system-prompt-snapshot')).toBe('off');
+    expect(cmd.args.filter((a) => a === '--append-system-prompt-file')).toHaveLength(1);
+    // without a file: no flag (box sessions and owner turns keep their own way)
+    const plain = buildClaudeCommand(input(), ClaudeRuntimeConfigSchema.parse({}));
+    expect(plain.args).not.toContain('--append-system-prompt-file');
+    expect(plain.args).not.toContain('--system-prompt-snapshot');
+  });
+
   it('omits --effort when unset and adds --resume for chat', () => {
     const base = input();
     const cmd = buildClaudeCommand(

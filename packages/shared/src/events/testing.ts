@@ -232,6 +232,8 @@ export const testingEvents = [
       action: StoredCompletionAction,
       error: z.string(),
       conflictedFiles: z.array(z.string()).default([]),
+      /** The merge approval the owner refused on the Desk (its resolution follows in the same batch). */
+      deskItemId: Id.optional(),
     }),
   ),
 ] as const;

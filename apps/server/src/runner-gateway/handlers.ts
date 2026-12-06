@@ -158,7 +158,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
-import { applyCiRunResult } from '../delivery/ci-runs.ts';
+import { applyCiRunProgress, applyCiRunResult } from '../delivery/ci-runs.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
@@ -579,6 +579,9 @@ export class RunnerHandlers {
       case 'deploy.progress':
         await applyDeployProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'ci.progress':
+        await applyCiRunProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
@@ -822,7 +825,7 @@ export class RunnerHandlers {
       // Terminal: the outcome (up to date, found, paused, disabled, failed) is stored for the Workstations page.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyUpdateCheckResult(this.ctx, conn.workstationId, msg.ok, msg.result, msg.error);
-    } else if (cmd?.type === 'runner.diagnostics') {
+    } else if (cmd?.type === 'runner.diagnostics' || cmd?.type === 'deploy.scripts') {
       // Terminal: the CEO's call is waiting on the row. The answer is kept on it until read (operational data, never an event).
       if (msg.ok && msg.result !== undefined)
         await exec(this.ctx.pool, `UPDATE runner_commands SET result=$2::jsonb WHERE id=$1`, [

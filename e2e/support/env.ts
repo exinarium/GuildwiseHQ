@@ -158,6 +158,8 @@ export const CIIMPORTER = {
   name: 'E2E CiImporter',
   password: 'ciimporter-password-12345',
 };
+/** CI gate spec: an owner of a two-repository project (a hosting repository with a core submodule) and a scripted CI workstation. */
+export const CIGATE = { email: 'cigate@e2e.test', name: 'E2E CiGate', password: 'cigate-password-12345' };
 /** Deploy-setup spec (v1b): an owner who adopts a throwaway Docker Compose stack through the guided wizard. */
 export const DEPLOYER = {
   email: 'deployer@e2e.test',

@@ -45,26 +45,45 @@ export interface CiExecutorDeps {
     extraEnv: Record<string, string>;
     services: CiServiceForward[];
     requireSandbox: true;
+    minimalHostEnv: true;
   }): Promise<CheckLaunch>;
   /** The job's secrets (ci/secrets.ts with the payload's grants). */
   secretsFor(p: CiRunPayload, job: CiJob): ReturnType<Parameters<typeof runCiJobs>[0]['secretsFor']>;
   /** The job's services (ci/postgres.ts). */
   servicesUp(p: CiRunPayload, job: CiJob, ix: number): Promise<CiJobServices>;
   maxConcurrent: number;
+  /** Best effort, not acked: `ci.progress started` when a run leaves the CI queue (the server's deadline counts from it). */
+  send?(type: 'ci.progress', payload: { runId: string; phase: 'started' }): void;
   log?: Logger;
   signal?: AbortSignal;
   /** Tests swap these. */
   checkout?: typeof detachedCheckout;
   now?: () => number;
+  /** At start: removes the CI services a crashed run left behind (resolves to how many containers went). */
+  sweep?: () => Promise<number>;
+  /** Cap on the sweep, so a hanging Docker daemon never holds CI runs back (default 30 s). */
+  sweepTimeoutMs?: number;
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)} s`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
 
 export class CiExecutor {
   private readonly log: Logger;
   private readonly inflight = new Map<string, Promise<CiRunResult>>();
   private running = 0;
   private readonly waiting: Array<() => void> = [];
+  private ready?: Promise<void>;
+  /** Runs that left the queue (their start was reported). */
+  private readonly started = new Set<string>();
 
   constructor(private readonly deps: CiExecutorDeps) {
     this.log = deps.log ?? nullLogger;
@@ -87,7 +106,11 @@ export class CiExecutor {
   /** `ci.run`, idempotent per run id: a redelivery waits for, or reads, the first answer. */
   run(p: CiRunPayload): Promise<CiRunResult> {
     const prior = this.inflight.get(p.runId);
-    if (prior) return prior;
+    if (prior) {
+      // a redelivery (a reconnect): the start report may have gone with the old connection
+      if (this.started.has(p.runId)) this.reportStarted(p.runId);
+      return prior;
+    }
     const resultFile = join(this.dir(p.runId), 'result.json');
     if (existsSync(resultFile)) {
       try {
@@ -103,12 +126,32 @@ export class CiExecutor {
     const t = this.queued(() => this.execute(p))
       .catch((err) => this.runError(p, `the CI runner failed: ${errText(err)}`))
       .then((r) => this.save(p, r))
-      .finally(() => this.inflight.delete(p.runId));
+      .finally(() => {
+        this.inflight.delete(p.runId);
+        this.started.delete(p.runId);
+      });
     this.inflight.set(p.runId, t);
     return t;
   }
 
+  /** Runs the start-up sweep once; every run waits for it. A failure or a timeout is logged and runs go on. */
+  prepare(): Promise<void> {
+    this.ready ??= (async () => {
+      const sweep = this.deps.sweep;
+      if (!sweep) return;
+      try {
+        const n = await withTimeout(sweep(), this.deps.sweepTimeoutMs ?? 30_000);
+        if (n) this.log.info(`CI sweep: removed ${n} container(s) a stopped CI run left behind`);
+      } catch (err) {
+        this.log.warn(`CI sweep failed: ${errText(err)}`);
+      }
+    })();
+    return this.ready;
+  }
+
   private async queued<T>(fn: () => Promise<T>): Promise<T> {
+    // no run executes before the start-up sweep has settled
+    await this.prepare();
     const max = Math.max(1, this.deps.maxConcurrent);
     if (this.running >= max) await new Promise<void>((r) => this.waiting.push(r));
     this.running++;
@@ -172,7 +215,18 @@ export class CiExecutor {
     return v.ok ? v.definition : `the CI checks file cannot be read: ${v.error}`;
   }
 
+  private reportStarted(runId: string): void {
+    try {
+      this.deps.send?.('ci.progress', { runId, phase: 'started' });
+    } catch {
+      // best effort: the run's queue deadline still holds
+    }
+  }
+
   private async execute(p: CiRunPayload): Promise<CiRunResult> {
+    // 0. the run took a CI slot: from here the server counts its deadline
+    this.started.add(p.runId);
+    this.reportStarted(p.runId);
     const now = this.deps.now ?? Date.now;
     const t0 = now();
     const took = () => Math.max(0, Math.round(now() - t0));
@@ -234,6 +288,7 @@ export class CiExecutor {
             extraEnv: o.extraEnv,
             services: o.services,
             requireSandbox: true,
+            minimalHostEnv: true,
           }),
         logDir: join(this.deps.logsDir, 'ci', p.runId),
         ...(this.deps.signal ? { signal: this.deps.signal } : {}),

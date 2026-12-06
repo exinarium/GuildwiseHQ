@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { cardBranchName, getStage, MAIN_ACCOUNT, MENTION_WORK_HOLD_MS, streamId } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { e2eRetestEvents } from '../commands/e2e-changes.ts';
 import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from '../commands/stop-loss.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable } from '../db/sql.ts';
@@ -302,6 +303,8 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
               ),
             ]
           : []),
+        // A retest: entries an earlier tester reported as not made are open again for this tester.
+        ...(card.stage === 'test' && a.role_key === 'tester' ? e2eRetestEvents(card, shiftId) : []),
       ],
       { tx },
     );

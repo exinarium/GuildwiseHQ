@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,9 +15,14 @@ import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
 import {
   AGENT_WIDE_CLAUDE_SETTINGS,
+  AOM_SESSIONS_DIR,
+  geminiInstructionsName,
+  isLiveSessionDir,
   isLiveSessionSettings,
   openOwnSessionDir,
+  openSessionDir,
   SESSION_SETTINGS_DIR,
+  sweepSessionDirs,
   sweepSessionSettings,
   writeAgentWideSettings,
 } from '../src/adapters/claude-session-settings.ts';
@@ -93,6 +99,52 @@ describe('the per-session settings folders', () => {
     // a missing agents folder is not an error
     expect(sweepSessionSettings(join(root, 'nope'))).toBe(0);
   });
+
+  it('the sweep covers the Gemini, Codex and opencode session folders, never a live one and never a link target', () => {
+    const root = tmp();
+    const agents = join(root, 'agents');
+    const dead = (home: string, name: string) => {
+      const d = join(agents, 'a1', home, AOM_SESSIONS_DIR, name);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, 'settings.json'), '{}');
+      return d;
+    };
+    const deadDirs = [
+      dead('gemini', 'g.deadbeef'),
+      dead('gemini-acct-k', 'g2.deadbeef'),
+      dead('codex', 'c.deadbeef'),
+      dead('codex-acct-k', 'c2.deadbeef'),
+      dead('opencode', 'o.deadbeef'),
+    ];
+    // a dead Codex session home links to the shared login and rollouts
+    const codexHome = join(agents, 'a1', 'codex');
+    writeFileSync(join(codexHome, 'auth.json'), 'login');
+    mkdirSync(join(codexHome, 'sessions'));
+    writeFileSync(join(codexHome, 'sessions', 'rollout.jsonl'), 'r');
+    symlinkSync(join('..', '..', 'auth.json'), join(deadDirs[2] as string, 'auth.json'));
+    symlinkSync(join('..', '..', 'sessions'), join(deadDirs[2] as string, 'sessions'));
+    // Gemini's per-session instructions: dead one goes, the live session's stays
+    const dotGemini = join(agents, 'a1', 'gemini', '.gemini');
+    mkdirSync(dotGemini, { recursive: true });
+    writeFileSync(join(dotGemini, geminiInstructionsName('g.deadbeef')), 'dead');
+    const liveG = openSessionDir(join(agents, 'a1', 'gemini', AOM_SESSIONS_DIR), 'live-g');
+    writeFileSync(join(dotGemini, geminiInstructionsName(liveG.key)), 'live');
+    writeFileSync(join(dotGemini, 'settings.json'), '{}');
+    const liveC = openSessionDir(join(codexHome, AOM_SESSIONS_DIR), 'live-c');
+    const liveO = openSessionDir(join(agents, 'a1', 'opencode', AOM_SESSIONS_DIR), 'live-o');
+    expect(isLiveSessionDir(liveC.dir)).toBe(true);
+    expect(sweepSessionDirs(agents)).toBe(deadDirs.length + 1);
+    for (const d of deadDirs) expect(existsSync(d)).toBe(false);
+    expect(existsSync(join(dotGemini, geminiInstructionsName('g.deadbeef')))).toBe(false);
+    for (const l of [liveG, liveC, liveO]) expect(existsSync(l.dir)).toBe(true);
+    expect(readFileSync(join(dotGemini, geminiInstructionsName(liveG.key)), 'utf8')).toBe('live');
+    expect(existsSync(join(dotGemini, 'settings.json'))).toBe(true);
+    // the link targets survive
+    expect(readFileSync(join(codexHome, 'auth.json'), 'utf8')).toBe('login');
+    expect(readFileSync(join(codexHome, 'sessions', 'rollout.jsonl'), 'utf8')).toBe('r');
+    for (const l of [liveG, liveC, liveO]) l.remove();
+    expect(sweepSessionDirs(agents)).toBe(1); // the live Gemini session's instructions file, now dead
+  });
 });
 
 describe('two sessions of one agent that run at the same time', () => {
@@ -154,7 +206,7 @@ exit 0
         agent: agent('builder'),
         ...over,
       } as never);
-    const chat = (tag: string, cwd: string, readDir: string) =>
+    const chat = (tag: string, cwd: string, readDir: string, over: object = {}) =>
       adapter.startChat({
         chatId: tag,
         orgId: 'o1',
@@ -165,6 +217,7 @@ exit 0
         env: {},
         readOnly: true,
         agent: agent('reviewer'),
+        ...over,
       } as never);
     const release = (tag: string) => writeFileSync(join(t, `release-${tag}`), '');
     const started = (tag: string) => waitUntil(() => existsSync(join(t, `started-${tag}`)));
@@ -238,6 +291,47 @@ exit 0
     }
   });
 
+  it('a chat started during a shift keeps the shift own instructions and MCP file; no shared CLAUDE.md or mcp.json', async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      // an earlier version's shared files: removed at the start, never read again
+      writeFileSync(join(s.sandbox.configDir, 'CLAUDE.md'), 'stale shared instructions');
+      writeFileSync(join(s.sandbox.configDir, 'mcp.json'), '{"mcpServers":{"stale":{}}}');
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), {
+        instructionsMarkdown: '# Shift A\n',
+      });
+      await s.started('shift-a');
+      const aOwn = dirname(s.ownPath('shift-a'));
+      const aInstr = join(aOwn, 'instructions.md');
+      const aMcp = join(aOwn, 'mcp.json');
+      // byte-equal to the text the start carried, private like the settings
+      expect(readFileSync(aInstr, 'utf8')).toBe('# Shift A\n');
+      expect(statSync(aInstr).mode & 0o777).toBe(0o600);
+      expect(existsSync(join(s.sandbox.configDir, 'CLAUDE.md'))).toBe(false);
+      const aMcpText = readFileSync(aMcp, 'utf8');
+      const b = await s.chat('chat-b', s.wt('P4-2'), s.wt('R-two'), { instructionsMarkdown: '# Chat B\n' });
+      await s.started('chat-b');
+      const bOwn = dirname(s.ownPath('chat-b'));
+      expect(bOwn).not.toBe(aOwn);
+      expect(readFileSync(join(bOwn, 'instructions.md'), 'utf8')).toBe('# Chat B\n');
+      // the chat ends first: the shift's files are byte-identical and still there, the chat's are gone
+      s.release('chat-b');
+      await s.drain(b);
+      expect(existsSync(bOwn)).toBe(false);
+      expect(readFileSync(aInstr, 'utf8')).toBe('# Shift A\n');
+      expect(readFileSync(aMcp, 'utf8')).toBe(aMcpText);
+      // the per-session files lie under the config dir (its Edit deny and shell masks cover them)
+      for (const f of [aInstr, aMcp]) expect(f.startsWith(`${s.sessionsDir}/`)).toBe(true);
+      expect(existsSync(join(s.sandbox.configDir, 'CLAUDE.md'))).toBe(false);
+      s.release('shift-a');
+      await s.drain(a);
+      expect(readdirSync(s.sessionsDir)).toEqual([]);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
   it('two shifts of one agent get different files, and different --agents files when subagents are granted', async () => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
@@ -297,6 +391,98 @@ exit 0
       expect(s.shared()).toEqual(AGENT_WIDE_CLAUDE_SETTINGS);
       s.release('shift-a');
       await s.drain(a);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; each keeps only its own grant', async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      const skill = (name: string, body = 'body') => ({
+        name,
+        files: { 'SKILL.md': `---\nname: ${name}\ndescription: d\n---\n${body}\n` },
+      });
+      const skillsDir = join(s.sandbox.configDir, 'skills');
+      const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+      const text = (n: string) => readFileSync(join(skillsDir, n, 'SKILL.md'), 'utf8');
+      const guard = (tag: string) =>
+        JSON.parse(readFileSync(join(s.t, `own-${tag}`, 'skill-guard.json'), 'utf8')).allowed;
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), {
+        grantedSkills: [skill('sa'), skill('same')],
+      });
+      await s.started('shift-a');
+      const saText = text('sa');
+      const sameText = text('same');
+      // the chat grants its own skill and the same name with other content
+      const b = await s.chat('chat-b', s.wt('P4-2'), s.wt('R-two'), {
+        grantedSkills: [skill('sb'), skill('same', 'other')],
+      });
+      await s.started('chat-b');
+      expect(names()).toEqual(['sa', 'same', 'sb']);
+      expect(text('sa')).toBe(saText);
+      expect(text('same')).toBe(sameText);
+      // each session's guard allows only what it got: the conflicting skill is refused to the chat
+      expect(guard('shift-a')).toEqual(['sa', 'same']);
+      expect(guard('chat-b')).toEqual(['sb']);
+      // the chat ends first: only its skill goes
+      s.release('chat-b');
+      await s.drain(b);
+      expect(names()).toEqual(['sa', 'same']);
+      expect(text('sa')).toBe(saText);
+      expect(text('same')).toBe(sameText);
+      // a chat that is stopped, and one whose start fails, leave the shift's skills too
+      const c = await s.chat('chat-c', s.wt('P4-3'), s.wt('R-three'), { grantedSkills: [skill('sc')] });
+      await s.started('chat-c');
+      expect(names()).toEqual(['sa', 'same', 'sc']);
+      await c.stop('test');
+      await s.drain(c);
+      expect(names()).toEqual(['sa', 'same']);
+      const link = (s.adapter as any).linkCredentials;
+      (s.adapter as any).linkCredentials = () => {
+        throw new Error('no credentials');
+      };
+      await expect(
+        s.chat('chat-d', s.wt('P4-3'), s.wt('R-three'), { grantedSkills: [skill('sd')] }),
+      ).rejects.toThrow('no credentials');
+      (s.adapter as any).linkCredentials = link;
+      expect(names()).toEqual(['sa', 'same']);
+      s.release('shift-a');
+      await s.drain(a);
+      expect(names()).toEqual([]);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
+  it('skills a crashed session held go at the next start; a live session skills stay', async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+      const skillsDir = join(s.sandbox.configDir, 'skills');
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), { grantedSkills: [skill('live')] });
+      await s.started('shift-a');
+      // left by a session of a runner that crashed: its folder and manifest, and its skill in the shared folder
+      const dead = join(s.sessionsDir, 'crashed.0000aaaa');
+      mkdirSync(dead, { recursive: true });
+      writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+      mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+      writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+      // the sweep (runner start) removes the dead folder, the next start its skill
+      expect(sweepSessionDirs(s.paths.agents)).toBe(1);
+      const b = await s.chat('chat-b', s.wt('P4-2'), s.wt('R-two'), { grantedSkills: [skill('next')] });
+      await s.started('chat-b');
+      expect(readdirSync(skillsDir).sort()).toEqual(['live', 'next']);
+      for (const [tag, run] of [
+        ['chat-b', b],
+        ['shift-a', a],
+      ] as const) {
+        s.release(tag);
+        await s.drain(run);
+      }
+      expect(existsSync(skillsDir)).toBe(false);
     } finally {
       delete process.env.AOM_CLAUDE_SMOKE;
     }

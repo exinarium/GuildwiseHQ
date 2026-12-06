@@ -13,6 +13,7 @@ import {
   type ProbeService,
   parseCommandLine,
   parseImageRef,
+  type ServiceBuild,
   type SetupEnv,
   sshShipEnv,
   type UpdateMethod,
@@ -412,6 +413,119 @@ export interface Answers {
   secrets: string[];
   /** A command that updates the database with the new version before the app is restarted (empty: none). */
   migrateCmd: string;
+  /** Build settings of the app service (absent or empty: built as before). */
+  appBuild?: BuildAnswers;
+  /** Other services rebuilt from the approved version and restarted with the app. */
+  alsoRebuild?: AlsoRebuildAnswers[];
+  /** How each update runs: Guildwise's steps (default) or the project's own deploy script from the vault. */
+  updateBy?: 'generated' | 'own';
+  /** The own deploy script, when `updateBy` is `own`. */
+  ownScript?: OwnScriptAnswers;
+}
+
+export interface OwnScriptAnswers {
+  path: string;
+  sha256: string;
+  /** Fixed arguments, separated by spaces. */
+  args: string;
+  /** Other compose services the script updates (put back with the app when the update fails). */
+  services: string[];
+}
+
+/**
+ * An environment that runs the project's own deploy script: Guildwise's steps are replaced by the script (the database
+ * backup stays), and no build settings apply. Switching back to Guildwise's steps rebuilds the environment from the answers.
+ */
+function withOwnScript(env: SetupEnv, own: OwnScriptAnswers): SetupEnv {
+  const backup = env.steps.filter((s) => s.kind === 'db_backup');
+  const { build: _b, alsoRebuild: _r, ...app } = env.app;
+  return {
+    ...env,
+    app,
+    steps: backup,
+    ownScript: {
+      path: own.path,
+      sha256: own.sha256,
+      args: own.args.split(/\s+/).filter(Boolean),
+      services: own.services.filter((x) => x && x !== env.app.service),
+    },
+  };
+}
+
+/** One build argument as typed: a plain value, or the name of a deploy secret (the value is set under Secrets). */
+export interface BuildArgAnswer {
+  name: string;
+  kind: 'text' | 'secret';
+  value: string;
+}
+export interface BuildAnswers {
+  target: string;
+  args: BuildArgAnswer[];
+}
+export interface AlsoRebuildAnswers {
+  service: string;
+  imageName: string;
+  build: BuildAnswers;
+}
+
+export const emptyBuild = (): BuildAnswers => ({ target: '', args: [] });
+
+/** The stored build settings of the answers: absent when nothing is set (an empty value never reaches setup.json). */
+export function buildOf(b: BuildAnswers | undefined): ServiceBuild | undefined {
+  if (!b) return undefined;
+  const args = b.args
+    .filter((x) => x.name.trim())
+    .map((x) =>
+      x.kind === 'secret'
+        ? { name: x.name.trim(), secret: x.value.trim() }
+        : { name: x.name.trim(), value: x.value },
+    );
+  const target = b.target.trim();
+  if (!args.length && !target) return undefined;
+  return { ...(args.length ? { args } : {}), ...(target ? { target } : {}) };
+}
+
+export function buildAnswersOf(b: ServiceBuild | undefined): BuildAnswers {
+  return {
+    target: b?.target ?? '',
+    args: (b?.args ?? []).map((x) =>
+      'secret' in x
+        ? { name: x.name, kind: 'secret', value: x.secret }
+        : { name: x.name, kind: 'text', value: x.value },
+    ),
+  };
+}
+
+/** The image name of another rebuilt service: `<app image>-<service>`, cleaned like an image name. */
+export function guessExtraImage(appImage: string, service: string): string {
+  return `${appImage || 'app'}-${service}`
+    .toLowerCase()
+    .replace(/[^a-z0-9._/-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '');
+}
+
+/** The app's build settings and the other services, on a Docker environment's app (only what is set). */
+function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
+  const build = buildOf(a.appBuild);
+  const extra = (a.alsoRebuild ?? [])
+    .filter((x) => x.service)
+    .map((x) => {
+      const b = buildOf(x.build);
+      return {
+        service: x.service,
+        imageName: x.imageName || guessExtraImage(a.imageName, x.service),
+        ...(b ? { build: b } : {}),
+      };
+    });
+  if (!build && !extra.length) return env;
+  return {
+    ...env,
+    app: {
+      ...env.app,
+      ...(build ? { build } : {}),
+      ...(extra.length && a.hosting !== 'ssh' ? { alsoRebuild: extra } : {}),
+    },
+  };
 }
 
 export const emptyAnswers = (role: Purpose, label?: string, taken: string[] = []): Answers => {
@@ -534,8 +648,12 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   }
   // turning the safety nets off is a developer's decision (advanced view); the wizard keeps the gate the template made
   const base: SetupEnv['gate'] = live && !a.requireTestFirst ? 'none' : env.gate;
+  const shaped =
+    a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
+      ? withOwnScript(env, a.ownScript)
+      : withBuildSettings(env, a);
   return {
-    ...env,
+    ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
     trigger: [a.trigger],
     gate: withCiRequirement(base, a.requireCi),
@@ -690,6 +808,27 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
       const s = env.steps.find((x) => x.kind === 'compose_run');
       return s?.kind === 'compose_run' ? formatCommandLine(s.argv) : '';
     })(),
+    ...(env.ownScript
+      ? {
+          updateBy: 'own' as const,
+          ownScript: {
+            path: env.ownScript.path,
+            sha256: env.ownScript.sha256,
+            args: env.ownScript.args.join(' '),
+            services: env.ownScript.services,
+          },
+        }
+      : {}),
+    ...(env.app.build ? { appBuild: buildAnswersOf(env.app.build) } : {}),
+    ...(env.app.alsoRebuild
+      ? {
+          alsoRebuild: env.app.alsoRebuild.map((x) => ({
+            service: x.service,
+            imageName: x.imageName,
+            build: buildAnswersOf(x.build),
+          })),
+        }
+      : {}),
   };
 }
 

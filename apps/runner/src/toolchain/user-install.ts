@@ -22,6 +22,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { type Executor, realExecutor } from './exec.ts';
+import { type StageLockDeps, StageLockTimeoutError, withStageLock } from './stage-lock.ts';
 import type { Params, Platform } from './types.ts';
 
 /**
@@ -135,6 +136,8 @@ export interface UserInstallDeps {
     /** gate-fixes-3: folders no step may name at all (`<tcRoot>/devops`: the DevOps tools, never written by a recipe). */
     exclude?: readonly string[];
   };
+  /** The staging lock's clock, wait and pid check (tests); real defaults when absent. */
+  stageLock?: Partial<StageLockDeps>;
 }
 
 /**
@@ -321,6 +324,15 @@ function mergeInto(src: string, dest: string): void {
 
 const tail = (s: string): string => s.trim().split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 400);
 
+function lockTimeoutMessage(a: Archive, e: StageLockTimeoutError): string {
+  const h = e.holder;
+  const pid = h
+    ? `pid ${h.pid}${h.host ? ` on ${h.host}` : ''}${h.startedAt ? `, since ${h.startedAt}` : ''}`
+    : 'pid unknown';
+  const pidText = h ? `pid ${h.pid}` : 'the holder';
+  return `another install of ${a.tool} ${a.version} is still running (${pid}): gave up after ${Math.round(e.waitedMs / 60_000)} min waiting for ${e.lockPath}. The lock was left in place; if ${pidText} is not a Guildwise install, remove ${e.lockPath} and try again.`;
+}
+
 async function installArchive(
   a: Archive,
   root: string,
@@ -346,59 +358,72 @@ async function installArchive(
     // tool-pin-lib S2: downloaded and unpacked next to the tool folder (same filesystem, so the rename stays atomic)
     const tmp = stageDir(root);
     mkdirSync(tmp, { recursive: true, mode: 0o700 });
-    const file = join(tmp, `${a.tool}-${a.version}-${basename(new URL(a.url).pathname)}`);
-    rmSync(file, { force: true });
-    log(`  downloading ${a.url}`);
-    await deps.download(a.url, file);
-    const got = await fileDigest(file, a.checksum.algo);
-    if (got !== a.checksum.hex.toLowerCase()) {
-      rmSync(file, { force: true });
-      throw new UserInstallError(
-        `checksum mismatch: refused (${a.url}: ${a.checksum.algo} ${got}, expected ${a.checksum.hex.toLowerCase()})`,
-      );
-    }
-    log(`  ${a.checksum.algo} verified`);
-    const partial = join(tmp, `${a.tool}-${a.version}.partial`);
-    rmSync(partial, { recursive: true, force: true });
-    mkdirSync(partial, { recursive: true, mode: 0o755 });
     try {
-      if (a.format === 'file') {
-        const name = a.fileName ?? basename(file);
-        copyFileSync(file, join(partial, name));
-        chmodSync(join(partial, name), 0o755);
-      } else {
-        const r =
-          a.format === 'tar'
-            ? await deps.exec.run('/usr/bin/tar', ['-xf', file, '-C', partial], { timeoutMs: 20 * 60_000 })
-            : await deps.exec.run('/usr/bin/unzip', ['-q', '-o', file, '-d', partial], {
-                timeoutMs: 20 * 60_000,
-              });
-        if (r.exitCode !== 0)
-          throw new UserInstallError(`unpacking ${basename(file)} failed: ${tail(r.stderr || r.stdout)}`);
-      }
-      let content = partial;
-      if (a.strip) {
-        const entries = readdirSync(partial);
-        const only = entries.length === 1 && entries[0] ? join(partial, entries[0]) : null;
-        if (!only || !statSync(only).isDirectory())
-          throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
-        content = only;
-      }
-      for (const m of a.markers ?? []) {
-        if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);
-        writeFileSync(join(content, m), '');
-      }
-      if (a.into?.mode === 'merge') mergeInto(content, dest);
-      else {
-        mkdirSync(dirname(dest), { recursive: true });
-        rmSync(dest, { recursive: true, force: true });
-        renameSync(content, dest);
-      }
-    } finally {
-      rmSync(partial, { recursive: true, force: true });
-      rmSync(file, { force: true });
+      await withStageLock({ stage: tmp, tool: a.tool, version: a.version }, deps.stageLock, log, async () => {
+        if (existsSync(present)) {
+          log(`  ${a.tool} ${a.version}: already installed (by another install)`);
+          return;
+        }
+        const file = join(tmp, `${a.tool}-${a.version}-${basename(new URL(a.url).pathname)}`);
+        rmSync(file, { force: true });
+        log(`  downloading ${a.url}`);
+        await deps.download(a.url, file);
+        const got = await fileDigest(file, a.checksum.algo);
+        if (got !== a.checksum.hex.toLowerCase()) {
+          rmSync(file, { force: true });
+          throw new UserInstallError(
+            `checksum mismatch: refused (${a.url}: ${a.checksum.algo} ${got}, expected ${a.checksum.hex.toLowerCase()})`,
+          );
+        }
+        log(`  ${a.checksum.algo} verified`);
+        const partial = join(tmp, `${a.tool}-${a.version}.partial`);
+        rmSync(partial, { recursive: true, force: true });
+        mkdirSync(partial, { recursive: true, mode: 0o755 });
+        try {
+          if (a.format === 'file') {
+            const name = a.fileName ?? basename(file);
+            copyFileSync(file, join(partial, name));
+            chmodSync(join(partial, name), 0o755);
+          } else {
+            const r =
+              a.format === 'tar'
+                ? await deps.exec.run('/usr/bin/tar', ['-xf', file, '-C', partial], {
+                    timeoutMs: 20 * 60_000,
+                  })
+                : await deps.exec.run('/usr/bin/unzip', ['-q', '-o', file, '-d', partial], {
+                    timeoutMs: 20 * 60_000,
+                  });
+            if (r.exitCode !== 0)
+              throw new UserInstallError(`unpacking ${basename(file)} failed: ${tail(r.stderr || r.stdout)}`);
+          }
+          let content = partial;
+          if (a.strip) {
+            const entries = readdirSync(partial);
+            const only = entries.length === 1 && entries[0] ? join(partial, entries[0]) : null;
+            if (!only || !statSync(only).isDirectory())
+              throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
+            content = only;
+          }
+          for (const m of a.markers ?? []) {
+            if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);
+            writeFileSync(join(content, m), '');
+          }
+          if (a.into?.mode === 'merge') mergeInto(content, dest);
+          else {
+            mkdirSync(dirname(dest), { recursive: true });
+            rmSync(dest, { recursive: true, force: true });
+            renameSync(content, dest);
+          }
+        } finally {
+          rmSync(partial, { recursive: true, force: true });
+          rmSync(file, { force: true });
+        }
+        log(`  ${a.tool} ${a.version}: installed in ${dest}`);
+      });
+    } catch (err) {
+      if (err instanceof StageLockTimeoutError) throw new UserInstallError(lockTimeoutMessage(a, err));
+      throw err;
     }
-    log(`  ${a.tool} ${a.version}: installed in ${dest}`);
   }
   for (const [name, rel] of Object.entries(a.bins ?? {})) {
     const target = join(dest, rel);

@@ -2,11 +2,14 @@ import {
   AcknowledgeAllCeoDecisionsResponseSchema,
   AnswerDeskItemRequestSchema,
   CorrectCeoDecisionRequestSchema,
+  DeskIdsRequestSchema,
   DeskItemParamsSchema,
   DeskQuerySchema,
   DismissDeskItemRequestSchema,
+  MarkDeskItemsReadResponseSchema,
   PLATFORM_DESK_SUBKIND,
   ResolveDeskItemRequestSchema,
+  RestoreDeskItemsResponseSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -15,7 +18,13 @@ import { requestedOrgId, resolveOrgId } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { acknowledgeAllCeoDecisions, acknowledgeCeoDecision, correctCeoDecision } from '../ceo/decisions.ts';
-import { answerDeskItem, dismissDeskItem, resolveDeskItem } from '../commands/desk.ts';
+import {
+  answerDeskItem,
+  dismissDeskItem,
+  markDeskItemsRead,
+  resolveDeskItem,
+  restoreDeskItems,
+} from '../commands/desk.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
@@ -108,6 +117,28 @@ export function deskRoutes(ctx: Ctx) {
         await requireStepUpToApprove(ctx, s, preview.deskItemId, 'approved');
       return applyDeskAction(ctx, s.user, req.params.token);
     });
+
+    // Mark all as read (and the one-click Dismiss of an FYI item): the ids shown; the server skips what is waiting.
+    app.post(
+      '/api/desk/mark-read',
+      { schema: { body: DeskIdsRequestSchema, response: { 200: MarkDeskItemsReadResponseSchema } } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const orgId = await resolveOrgId(ctx, s, requestedOrgId(req));
+        return markDeskItemsRead(ctx, s.user, orgId, req.body.ids);
+      },
+    );
+
+    // Restore (and Undo): dismissed-as-read items back on the Desk.
+    app.post(
+      '/api/desk/restore',
+      { schema: { body: DeskIdsRequestSchema, response: { 200: RestoreDeskItemsResponseSchema } } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        const orgId = await resolveOrgId(ctx, s, requestedOrgId(req));
+        return restoreDeskItems(ctx, s.user, orgId, req.body.ids);
+      },
+    );
 
     app.post(
       '/api/desk/:id/answer',

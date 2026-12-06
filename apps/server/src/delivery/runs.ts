@@ -14,6 +14,7 @@ import {
   type GateEvidence,
   MOVE_OPEN_STATES,
   maskText,
+  ownScriptRefusalText,
   type Recipe,
   type RecipeEnv,
   streamId,
@@ -1434,6 +1435,11 @@ export async function applyDeployProgress(
   ]);
 }
 
+/** The stored summary of a run the runner refused (`refused` is its code, like `script_changed:<path>`). */
+export function deployRefusalSummary(refused: string): string {
+  return `refused: ${ownScriptRefusalText(refused) ?? refused}`;
+}
+
 /** `command.result` of `deploy.exec`: a refusal or a failed deploy is an answer; the run's final state and the audit follow. */
 export async function applyDeployResult(
   ctx: Ctx,
@@ -1458,7 +1464,7 @@ export async function applyDeployResult(
   const outcome = r.outcome;
   const summary =
     r.refused && outcome === 'refused'
-      ? `refused: ${r.refused}`
+      ? deployRefusalSummary(r.refused)
       : (r.summary || (outcome === 'succeeded' ? 'deployed' : 'the deploy failed')).slice(0, 500);
   await ctx.store.append([
     {
@@ -1504,6 +1510,18 @@ export async function applyDeployResult(
       subjectKey: `deploy_secret:${run.project_id}:${r.refused}`,
       title: `${project?.key}: ${run.env} needs the secret ${r.refused.slice('missing_secret:'.length)}`,
       body: `The deploy was refused because the workstation does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the runner and never reaches Guildwise).`,
+    }).catch(() => undefined);
+  // A changed or removed own deploy script: nothing ran, and an after-merge test site would fail on every merge unseen.
+  const ownRefusal =
+    outcome === 'refused' && r.refused ? /^script_(changed|missing):(.+)$/.exec(r.refused) : null;
+  if (ownRefusal)
+    await raiseDeskNotice(ctx, {
+      orgId: run.org_id,
+      projectId: run.project_id,
+      subkind: 'deploy_script_changed',
+      subjectKey: `deploy_script:${run.project_id}:${run.env}:${ownRefusal[2]}`,
+      title: `${project?.key}: ${run.env} deploy script changed since approval`,
+      body: `Nothing ran. Open Environments, review the new version of ${ownRefusal[2]} and approve it again.`,
     }).catch(() => undefined);
   if (!run.trial)
     await enqueueWake(

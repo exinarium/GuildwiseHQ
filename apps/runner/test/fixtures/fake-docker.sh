@@ -16,7 +16,7 @@ if [ "$1" = compose ]; then
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      -p|-f) shift 2 ;;
+      -p|-f|--profile) shift 2 ;;
       *) break ;;
     esac
   done
@@ -32,7 +32,13 @@ if [ "$1" = compose ]; then
       # a server with only the old docker-compose program: `docker compose` is not there, `docker-compose` (via the wrapper) is
       if [ -f "$FAKE_ROOT/v1only" ] && [ -z "${FAKE_VIA_V1:-}" ] && [ "$side" = remote ]; then echo "docker: 'compose' is not a docker command." >&2; exit 1; fi
       echo 2.40.0 ;;
-    config) if [ "${2:-}" = --services ]; then printf 'postgres\napp\nmailpit\n'; fi ;;
+    config) if [ "${2:-}" = --services ]; then printf 'postgres\napp\nmailpit\n'; [ -f "$FAKE_ROOT/has-worker" ] && echo video-worker; fi ;;
+    build)
+      # the build arguments reach compose through the environment only
+      env | grep '^AOM_BA_' | sort >> "$FAKE_ROOT/build-env.log"
+      echo "build $2" >> "$FAKE_ROOT/build.log"
+      [ -f "$FAKE_ROOT/build-fails-$2" ] && { echo "failed to solve: target stage not found" >&2; exit 17; }
+      exit 0 ;;
     ps) [ "${2:-}" = -q ] && { case "$3" in app) [ -f "$S/running" ] && echo cid-app ;; postgres) echo cid-pg ;; esac; } ;;
     exec)
       # like the real thing, `exec -T` reads standard input: anything it finds there is gone

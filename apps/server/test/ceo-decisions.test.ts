@@ -163,7 +163,11 @@ describe('CEO decisions on the desk', () => {
     expect(dto.status).toBe('answered');
     const decisionItems = list.items.filter((i: any) => i.ceoDecision && !i.ceoDecision.reviewed).length;
     expect(list.counts.ceoDecisions ?? 0).toBe(decisionItems);
-    expect(list.counts.open).toBe(list.items.filter((i: any) => i.status === 'open').length);
+    // counts.open is the Waiting on you count: open items that still wait on the owner
+    expect(list.counts.open).toBe(
+      list.items.filter((i: any) => i.status === 'open' && i.attention === 'waiting').length,
+    );
+    expect(dto.attention).toBe('fyi');
   });
 
   it('are not tools for the CEO itself: it cannot triage or acknowledge its own decisions', async () => {

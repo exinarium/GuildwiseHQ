@@ -331,7 +331,23 @@ describe('an approval step asks the approver on the desk', () => {
     expect(PROJECTION_TABLES).toContain('cards');
     expect((await row(card.id)).approval).toEqual(before);
   });
+
+  it('the send back and the approval stay the approver answers on their Desk items, with no system close', async () => {
+    const items = await q(
+      `SELECT * FROM desk_items WHERE card_id=$1 AND subkind='approval_step' ORDER BY created_at`,
+      [card.id],
+    );
+    expect(items.map((i) => [i.status, i.answer_option, i.answer, i.answered_by])).toEqual([
+      ['answered', 'rejected', 'Missing the empty state', w.owner.id],
+      ['answered', 'approved', 'Good now', w.owner.id],
+    ]);
+    for (const i of items) expect(trailKinds(i)).not.toContain('closed');
+  });
 });
+
+const trailKinds = (i: any) => ((i.attention_trail ?? []) as Array<{ kind: string }>).map((t) => t.kind);
+const qaItem = async (cardId: string) =>
+  (await q(`SELECT * FROM desk_items WHERE card_id=$1 AND subkind='manual_qa'`, [cardId]))[0] as any;
 
 describe('who is asked', () => {
   it('a named member gets the item and may approve; the Owner and Admins may act for them', async () => {
@@ -406,6 +422,32 @@ describe('a QA step in a custom workflow', () => {
     const res = await act(w.owner.cookie, card.id, 'qa/pass', { note: 'Works' });
     expect(res.status).toBe(200);
     expect(await row(card.id)).toMatchObject({ stage: 'fin', status: 'done' });
+    const qa = await qaItem(card.id);
+    expect(qa).toMatchObject({
+      status: 'answered',
+      answer: 'Works',
+      answer_option: 'approved',
+      answered_by: w.owner.id,
+    });
+    expect(trailKinds(qa)).not.toContain('closed');
+  });
+
+  it('a skip ends the card and keeps the tester answer on the Desk item, with no system close', async () => {
+    await clearQueue();
+    const card = await newCard('qa-custom');
+    await doWork();
+    await tick();
+    expect(await row(card.id)).toMatchObject({ stage: 'check', status: 'waiting' });
+    expect((await act(w.owner.cookie, card.id, 'qa/skip', { reason: 'No device' })).status).toBe(200);
+    expect(await row(card.id)).toMatchObject({ stage: 'fin', status: 'done' });
+    const qa = await qaItem(card.id);
+    expect(qa).toMatchObject({
+      status: 'answered',
+      answer: 'No device',
+      answer_option: 'acknowledged',
+      answered_by: w.owner.id,
+    });
+    expect(trailKinds(qa)).not.toContain('closed');
   });
 
   it('a send back goes to the step the route names', async () => {

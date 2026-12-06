@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { VaultFolderSchema } from '../safe.ts';
+import { VaultScriptPathSchema } from './own-script.ts';
 import { SECRET_NAME } from './recipe.ts';
 
 /**
@@ -62,6 +63,48 @@ export const RecipeInspectResultSchema = z.union([
   z.object({ ok: z.literal(false), error: z.string().max(500) }),
 ]);
 export type RecipeInspectResult = z.infer<typeof RecipeInspectResultSchema>;
+
+/**
+ * `deploy.scripts` (read-only): the script files of the project vault an environment can run as its own deploy script,
+ * and, with `path`, that one file with its content (omitted when the secret scan flags it or it is not text).
+ */
+export const DeployScriptsPayloadSchema = z.object({
+  projectId: z.uuid(),
+  vault: DeployVaultRefSchema,
+  path: VaultScriptPathSchema.optional(),
+});
+export type DeployScriptsPayload = z.infer<typeof DeployScriptsPayloadSchema>;
+
+export const VaultScriptInfoSchema = z.object({
+  path: z.string().max(300),
+  size: z.number().int().min(0),
+  sha256: z.string().length(64),
+  executable: z.boolean(),
+  /** The file starts with `#!`. */
+  shebang: z.boolean(),
+  /** What kind of secret the file seems to hold (never the secret). */
+  secret: z.string().max(80).nullable(),
+});
+export type VaultScriptInfo = z.infer<typeof VaultScriptInfoSchema>;
+
+export const DeployScriptsResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    vaultCommit: z.string().nullable(),
+    files: z.array(VaultScriptInfoSchema).max(300),
+    file: z
+      .object({
+        path: z.string().max(300),
+        sha256: z.string().length(64),
+        content: z.string().max(262_144).optional(),
+      })
+      .optional(),
+    /** Why `path` could not be read (missing, a link, too big). */
+    fileError: z.string().max(300).optional(),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().max(500) }),
+]);
+export type DeployScriptsResult = z.infer<typeof DeployScriptsResultSchema>;
 
 /**
  * `recipe.write` (guided deploy setup): replace `<folder>/delivery/` of the project vault with generated files in one commit.

@@ -707,6 +707,39 @@ describe('the workstation refuses or fails: answers, never retries', () => {
     expect(n!.title).toContain('P5_PROD_DEPLOY_KEY');
   });
 
+  it('a changed own deploy script: the refusal says approve again, and it is a desk notice', async () => {
+    const res = await ask('production', { requester: ownerReq(), commit: COMMIT, targets: ['p5-prod'] });
+    const id = res.runs[0]!.runId;
+    await until(async () => execs().some((c) => (c.payload as { runId: string }).runId === id), 4000, 'exec');
+    const cmd = execs().find((c) => (c.payload as { runId: string }).runId === id)!;
+    r.send('command.result', {
+      commandId: cmd.commandId,
+      ok: true,
+      result: {
+        outcome: 'refused',
+        refused: 'script_changed:deploy/p5/deploy-prod.sh',
+        logTail: '',
+        durationMs: 0,
+      },
+    });
+    await until(async () => (await run(id)).status === 'refused', 4000, 'refused');
+    expect((await run(id)).summary).toBe(
+      'refused: script changed since approval, approve again (deploy/p5/deploy-prod.sh)',
+    );
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM desk_items WHERE subkind='deploy_script_changed' AND status='open'`)).length >
+        0,
+      4000,
+      'desk notice',
+    );
+    const [n] = await q(
+      `SELECT title, body FROM desk_items WHERE subkind='deploy_script_changed' AND status='open'`,
+    );
+    expect(n!.title).toContain('production deploy script changed since approval');
+    expect(n!.body).toContain('review the new version of deploy/p5/deploy-prod.sh and approve it again');
+  });
+
   it('a failed deploy keeps its tail and wakes the CEO urgently', async () => {
     await mergeLanded(d, 'b'.repeat(40));
     const res = await ask('local', { requester: trigger, commit: 'b'.repeat(40) });

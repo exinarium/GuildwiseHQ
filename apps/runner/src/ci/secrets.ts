@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CiJob } from '@aom/shared';
@@ -23,6 +24,46 @@ export interface CiSecretRelease {
 
 const keyOf = (r: Pick<CiSecretRelease, 'projectId' | 'path' | 'job' | 'secret'>) =>
   `${r.projectId}\0${r.path}\0${r.job}\0${r.secret}`;
+
+/** True when two releases are for the same secret of the same job in the same CI file (any CI checks version). */
+export const ciSecretSameSlot = (
+  a: Pick<CiSecretRelease, 'projectId' | 'path' | 'job' | 'secret'>,
+  b: Pick<CiSecretRelease, 'projectId' | 'path' | 'job' | 'secret'>,
+) => keyOf(a) === keyOf(b);
+
+/** The identity of a release request: project, CI file, job, secret and the CI checks version (never the value). */
+export const ciSecretHoldKey = (r: CiSecretRelease): string =>
+  `ci.secret:${createHash('sha256')
+    .update(`${keyOf(r)}\0${r.sha256}`)
+    .digest('hex')
+    .slice(0, 32)}`;
+
+/** The release a held record asks for, if it is a CI secret release (read from its replay body). */
+export function ciSecretReleaseOf(r: {
+  kind: string;
+  replay?: { type: string; body: unknown };
+}): CiSecretRelease | undefined {
+  if (r.kind !== CI_SECRET_RELEASE_KIND || r.replay?.type !== 'ci.secret') return undefined;
+  const b = r.replay.body as Partial<CiSecretRelease> | null;
+  if (!b || [b.projectId, b.path, b.job, b.secret, b.sha256].some((v) => typeof v !== 'string'))
+    return undefined;
+  return b as CiSecretRelease;
+}
+
+/** The identity of a held record, if it is a CI secret release. */
+export function ciSecretHoldKeyOf(r: {
+  kind: string;
+  replay?: { type: string; body: unknown };
+}): string | undefined {
+  const release = ciSecretReleaseOf(r);
+  return release ? ciSecretHoldKey(release) : undefined;
+}
+
+/** True when a release with this identity already waits for a yes. */
+export const ciSecretHeldIn = (
+  list: ReadonlyArray<{ state: string; kind: string; replay?: { type: string; body: unknown } }>,
+  key: string,
+) => list.some((r) => r.state === 'held' && ciSecretHoldKeyOf(r) === key);
 
 type Store = Record<string, { sha256: string }>;
 
@@ -65,6 +106,8 @@ export interface CiSecretHold {
   detail: string;
   commandHash: string;
   replay: { type: 'ci.secret'; body: CiSecretRelease };
+  /** The release's identity (ciSecretHoldKey): one waiting item per secret, job, CI file and CI checks version. */
+  requestKey: string;
 }
 
 export interface CiSecretsDeps {
@@ -79,6 +122,8 @@ export interface CiSecretsDeps {
   valuesFor: (names: string[]) => Promise<Record<string, string>> | Record<string, string>;
   /** Raises the passkey-approvable hold for a granted secret not yet released here. */
   hold: (h: CiSecretHold) => void;
+  /** A release with this identity already waits for a yes (then no other hold is raised). */
+  isHeld: (requestKey: string) => boolean;
 }
 
 /** The secrets of one job: only granted, locally released and stored values; anything else is reported, never supplied. */
@@ -94,17 +139,21 @@ export async function ciJobSecrets(d: CiSecretsDeps, job: CiJob): Promise<CiJobS
     }
     const release = { projectId: d.projectId, path: d.path, job: job.name, secret, sha256: d.sha256 };
     if (d.approvals.get(release) !== d.sha256) {
-      d.hold({
-        kind: CI_SECRET_RELEASE_KIND,
-        summary:
-          `give ${secret} to CI job "${job.name}" of ${d.repoName} (exactly this CI checks version)`.slice(
-            0,
-            300,
-          ),
-        detail: `CI checks ${d.path} of ${d.repoName}\n  sha256 ${d.sha256}\n  job ${job.name}\n  secret ${secret}\n\nApproving gives this stored secret to this one job of exactly this CI checks version, masked in its logs. Any change to the CI checks asks again.`,
-        commandHash: d.sha256,
-        replay: { type: 'ci.secret', body: release },
-      });
+      // the check and the hold run in one synchronous turn: two runs at once cannot both raise one
+      const requestKey = ciSecretHoldKey(release);
+      if (!d.isHeld(requestKey))
+        d.hold({
+          kind: CI_SECRET_RELEASE_KIND,
+          summary:
+            `give ${secret} to CI job "${job.name}" of ${d.repoName} (exactly this CI checks version)`.slice(
+              0,
+              300,
+            ),
+          detail: `CI checks ${d.path} of ${d.repoName}\n  sha256 ${d.sha256}\n  job ${job.name}\n  secret ${secret}\n\nApproving gives this stored secret to this one job of exactly this CI checks version, masked in its logs. Any change to the CI checks asks again.`,
+          commandHash: d.sha256,
+          replay: { type: 'ci.secret', body: release },
+          requestKey,
+        });
       report.push({ name: secret, supplied: false, reason: `waiting for your yes on ${d.computer}` });
       blocked.push(`waiting for your yes on ${d.computer} to give ${secret} to this job (Desk, passkey)`);
       continue;

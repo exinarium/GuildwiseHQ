@@ -334,6 +334,24 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
   expect(((await mail.json()) as { messages?: unknown[] }).messages ?? []).toHaveLength(0);
 });
 
+test('GWP-97: every open item has attention; waiting items say what they hold; counts.open is the waiting count', async () => {
+  const body = await (await api.get('/api/desk')).json();
+  const items = body.items as Array<{
+    attention?: string;
+    holds?: { label: string } | null;
+    releasedNote?: string | null;
+  }>;
+  expect(items.length).toBeGreaterThan(0);
+  for (const i of items) expect(['waiting', 'fyi']).toContain(i.attention);
+  const waiting = items.filter((i) => i.attention === 'waiting');
+  expect(body.counts.open).toBe(waiting.length);
+  expect(body.counts.waiting).toBe(waiting.length);
+  for (const w of waiting) expect(w.holds?.label).toBeTruthy();
+  // waiting items sort before FYI items
+  const firstFyi = items.findIndex((i) => i.attention === 'fyi');
+  if (firstFyi >= 0) expect(items.slice(firstFyi).every((i) => i.attention === 'fyi')).toBe(true);
+});
+
 test('cleanup: answer what is left so the next spec starts from an idle fleet', async () => {
   // Questions only: a floor report (a heads-up) may be on the desk too, and it takes no answer.
   const items = (

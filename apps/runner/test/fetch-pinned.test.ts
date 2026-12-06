@@ -24,6 +24,7 @@ import {
   type FetchBody,
   type FetchDeps,
   type FetchRequest,
+  fetchNote,
   fetchPinned,
   strictChecksum,
   sweepQuarantine,
@@ -93,7 +94,7 @@ function pki(dir: string): { ca: string; key: string; cert: string } {
   ]);
   writeFileSync(
     join(dir, 'ext.cnf'),
-    'subjectAltName=DNS:files.test,DNS:evil.test,DNS:keys.test,DNS:github.com,DNS:objects.githubusercontent.com\n',
+    'subjectAltName=DNS:files.test,DNS:evil.test,DNS:keys.test,DNS:github.com,DNS:objects.githubusercontent.com,DNS:mirror.test\n',
   );
   run([
     'x509',
@@ -772,5 +773,189 @@ baseDescribe('the file is only stored, never run', () => {
     mkdirSync(fresh);
     sweepQuarantine(quarantineRoot, Date.now() + 2 * 3600_000);
     expect(readdirSync(quarantineRoot)).toEqual([]);
+  });
+});
+
+baseDescribe('two-source (--mirror)', () => {
+  const same = Buffer.from('the same bytes on both hosts\n');
+  const other = Buffer.from('different bytes on the mirror\n');
+  const mirror = () => `https://mirror.test:${port}`;
+  const evil = () => `https://evil.test:${port}`;
+  const list = () =>
+    listOf(keyEntries(), {
+      mirrorSources: [{ name: 'mirror', prefixes: [`${base()}/two/`, `${mirror()}/two/`] }],
+    });
+  const two = (r: FetchRequest, o: Parameters<typeof run>[1] = {}) => run(r, { list: list(), ...o });
+
+  const mismatch = (b: FetchBody) => {
+    expect(b.ok).toBe(false);
+    if (b.ok) throw new Error('expected a failure');
+    expect(b).toMatchObject({ status: 'verification_failed', exitCode: 3 });
+    expect(b).not.toHaveProperty('file.sha256');
+    expect(b.twoSource?.outcome).toBe('mismatch');
+    return b;
+  };
+
+  beforeAll(() => {
+    route('/two/same/x.zip', same);
+    route('/two/a/y.zip', same);
+    route('/two/b/y.zip', other);
+    route('/two/big/x.zip', Buffer.alloc(5000, 1));
+    route('/two/hang/x.zip', '', { hang: true });
+    route('/two/redir/x.zip', '', { status: 302, headers: { location: `${mirror()}/two/same/x.zip` } });
+    route('/plain/to-mirror.bin', '', {
+      status: 302,
+      headers: { location: `${mirror()}/two/same/to-mirror.bin` },
+    });
+    route('/two/same/to-mirror.bin', same);
+    route('/plain/SUMS', `${sha256(same)}  to-mirror.bin\n`);
+  });
+
+  it('prints the SHA-256 and both URLs when the two hosts serve the same bytes, and notes both on the card', async () => {
+    const a = `${base()}/two/same/x.zip`;
+    const b = `${mirror()}/two/same/x.zip`;
+    const body = await two({ url: a, mirror: b });
+    expect(body).toMatchObject({
+      ok: true,
+      status: 'sources_agree',
+      exitCode: 0,
+      file: { name: 'x.zip', url: a, size: same.length, sha256: sha256(same) },
+      twoSource: {
+        outcome: 'match',
+        sources: [
+          { url: a, finalUrl: a, size: same.length, sha256: sha256(same) },
+          { url: b, finalUrl: b, size: same.length, sha256: sha256(same) },
+        ],
+      },
+    });
+    expect(body).not.toHaveProperty('verification');
+    const note = fetchNote(body);
+    expect(note).toContain(a);
+    expect(note).toContain(b);
+    expect(note).toContain(sha256(same));
+    expect(note).toMatch(/agree/);
+    expect(note).toMatch(/Nothing was pinned/);
+  });
+
+  it('refuses with both digests and no result digest when the hosts serve different bytes', async () => {
+    const a = `${base()}/two/a/y.zip`;
+    const b = `${mirror()}/two/b/y.zip`;
+    const out = join(outDir, `mismatch-${++n}.zip`);
+    const body = mismatch(await two({ url: a, mirror: b, out }));
+    expect(body.reason).toContain(sha256(same));
+    expect(body.reason).toContain(sha256(other));
+    expect(body.reason).toMatch(/neither digest is usable/);
+    expect(body.twoSource?.sources).toEqual([
+      { url: a, finalUrl: a, size: same.length, sha256: sha256(same) },
+      { url: b, finalUrl: b, size: other.length, sha256: sha256(other) },
+    ]);
+    expect(existsSync(out)).toBe(false);
+    const note = fetchNote(body);
+    expect(note).toMatch(/differ/);
+    for (const s of [a, b, sha256(same), sha256(other)]) expect(note).toContain(s);
+  });
+
+  it('refuses before any download when either host is outside the list', async () => {
+    for (const r of [
+      { url: `${evil()}/two/same/x.zip`, mirror: `${mirror()}/two/same/x.zip` },
+      { url: `${base()}/two/same/x.zip`, mirror: `${evil()}/two/same/x.zip` },
+      { url: `${base()}/elsewhere/x.zip`, mirror: `${mirror()}/two/same/x.zip` },
+    ]) {
+      seen.length = 0;
+      const b = failed(await two(r));
+      expect(b).toMatchObject({ status: 'refused', exitCode: 5, twoSource: { outcome: 'refused' } });
+      expect(b.reason).toMatch(/not under a prefix/);
+      expect(b.deskHint).toMatch(/mirrorSources/);
+      expect(seen).toHaveLength(0);
+      expect(fetchNote(b)).toContain(r.url);
+      expect(fetchNote(b)).toContain(r.mirror);
+    }
+  });
+
+  it('refuses two URLs on the same host', async () => {
+    seen.length = 0;
+    const b = failed(await two({ url: `${base()}/two/same/x.zip`, mirror: `${base()}/two/a/x.zip` }));
+    expect(b).toMatchObject({ status: 'refused', exitCode: 5 });
+    expect(b.reason).toMatch(/same host/);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('refuses two different file names, and --mirror together with another mode or --key', async () => {
+    const a = `${base()}/two/same/x.zip`;
+    const b = `${mirror()}/two/a/y.zip`;
+    seen.length = 0;
+    expect(failed(await two({ url: a, mirror: b })).reason).toMatch(/same file/);
+    const m = `${mirror()}/two/same/x.zip`;
+    for (const r of [
+      { url: a, mirror: m, sig: `${base()}/two/same/x.zip.minisig` },
+      { url: a, mirror: m, checksums: `${base()}/plain/SUMS` },
+      { url: a, mirror: m, key: 'fixture-mini' },
+      { url: a, mirror: m, checksumsSig: `${base()}/plain/SUMS.asc` },
+    ]) {
+      expect(failed(await two(r))).toMatchObject({ status: 'refused', exitCode: 5 });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it('a 404, an over-size file or a timeout on one source fails the call with no digest', async () => {
+    const a = `${base()}/two/same/x.zip`;
+    const nf = failed(await two({ url: a, mirror: `${mirror()}/two/none/x.zip` }));
+    expect(nf).toMatchObject({ status: 'download_failed', exitCode: 4, twoSource: { outcome: 'failed' } });
+    expect(nf.reason).toMatch(/404/);
+    const big = failed(await two({ url: a, mirror: `${mirror()}/two/big/x.zip` }, { maxBytes: 1000 }));
+    expect(big).toMatchObject({ status: 'download_failed', exitCode: 4 });
+    expect(big.reason).toMatch(/size limit/);
+    const slow = failed(await two({ url: a, mirror: `${mirror()}/two/hang/x.zip` }, { timeoutMs: 1200 }));
+    expect(slow).toMatchObject({ status: 'download_failed', exitCode: 4 });
+    expect(slow.reason).toMatch(/timed out/);
+    for (const b of [nf, big, slow]) expect(b.twoSource?.sources.every((s) => !s.sha256)).toBe(true);
+  });
+
+  it('refuses when a redirect makes both downloads end on one host', async () => {
+    const b = failed(await two({ url: `${base()}/two/redir/x.zip`, mirror: `${mirror()}/two/same/x.zip` }));
+    expect(b).toMatchObject({ status: 'refused', exitCode: 5 });
+    expect(b.reason).toMatch(/one source, not two/);
+  });
+
+  it('changes no pin, lockfile or registry state, and copies only a match to --out', async () => {
+    const state = join(work, `state-${++n}`);
+    mkdirSync(state);
+    writeFileSync(join(state, 'toolchains.json'), '{"tools":[]}\n');
+    writeFileSync(join(state, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    const snap = () => ({
+      state: readdirSync(state).map((f) => [f, readFileSync(join(state, f), 'utf8')]),
+      quarantine: existsSync(quarantineRoot) ? readdirSync(quarantineRoot) : [],
+      out: readdirSync(outDir).sort(),
+    });
+    const before = snap();
+    const copy = `agree-${n}.zip`;
+    const target = join(outDir, copy);
+    const b = await two({
+      url: `${base()}/two/same/x.zip`,
+      mirror: `${mirror()}/two/same/x.zip`,
+      out: target,
+    });
+    expect(b).toMatchObject({ ok: true, status: 'sources_agree', out: target });
+    expect(readFileSync(target)).toEqual(same);
+    expect(statSync(target).mode & 0o777).toBe(0o644 & ~process.umask());
+    const after = snap();
+    expect(after.state).toEqual(before.state);
+    expect(after.quarantine).toEqual([]);
+    expect(after.out.filter((f) => f !== copy)).toEqual(before.out);
+  });
+
+  it('keeps the existing modes as they were: the old allow-list, and a bare request is still refused', async () => {
+    seen.length = 0;
+    const b = failed(await two({ url: `${base()}/plain/to-mirror.bin`, checksums: `${base()}/plain/SUMS` }));
+    expect(b).toMatchObject({ status: 'refused', exitCode: 5 });
+    expect(b.reason).toMatch(/mirror\.test is not allowed/);
+    expect(b).not.toHaveProperty('twoSource');
+    expect(seen.some((s) => s.host.startsWith('mirror.test'))).toBe(false);
+    const bare = failed(await two({ url: `${base()}/two/same/x.zip` }));
+    expect(bare).toMatchObject({ status: 'refused', exitCode: 5 });
+    expect(bare.reason).toBe(
+      'give exactly one of --sig (a detached signature) or --checksums (a publisher checksum file)',
+    );
+    expect(bare).not.toHaveProperty('twoSource');
   });
 });

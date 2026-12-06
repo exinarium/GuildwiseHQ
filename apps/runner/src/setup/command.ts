@@ -112,7 +112,10 @@ export function registerSetupCommand(program: Command): void {
       'a re-run only: accept changing the Docker mode this computer already has to rootless or none',
     )
     .option('--deploy <mode>', 'ask|off')
-    .option('--deploy-pin-commit', 'bind approved redeploys to the commit')
+    .option(
+      '--deploy-pin-commit',
+      'bind approved redeploys of every deploy target to the commit (one target: `deploy pin-commit on --target <id>`)',
+    )
     .option(
       '--allow-unsigned-from <origin>',
       'accept unsigned runner updates from this exact origin (test machines only; repeatable)',

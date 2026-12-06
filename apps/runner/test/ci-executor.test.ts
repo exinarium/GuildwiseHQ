@@ -37,6 +37,7 @@ function setup(over: Partial<CiExecutorDeps> = {}) {
     checkLaunch: async (o) => {
       spawned.push(o.argv);
       expect(o.requireSandbox).toBe(true);
+      expect(o.minimalHostEnv).toBe(true);
       expect(o.network).toBe('none');
       return { cmd: o.argv[0] as string, args: o.argv.slice(1), env: { PATH: process.env.PATH ?? '' } };
     },
@@ -155,5 +156,105 @@ describe('CiExecutor', () => {
     await Promise.all(runs);
     expect(peak).toBe(2);
     expect(exec.inFlight()).toBe(0);
+  });
+
+  it('sweeps once before the first run, even with two runs at once', async () => {
+    const order: string[] = [];
+    let finish: (n: number) => void = () => {};
+    const sweep = vi.fn(
+      () =>
+        new Promise<number>((r) => {
+          order.push('sweep');
+          finish = (n) => {
+            order.push('swept');
+            r(n);
+          };
+        }),
+    );
+    const info = vi.fn();
+    const { deps, checkout } = setup({
+      sweep,
+      launcher: {
+        sandboxAvailable: async () => {
+          order.push('run');
+          return true;
+        },
+      },
+      log: { info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const exec = new CiExecutor(deps);
+    const runs = [exec.run(payload()), exec.run(payload())];
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['sweep']);
+    expect(checkout).not.toHaveBeenCalled();
+    finish(3);
+    await Promise.all(runs);
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['sweep', 'swept', 'run', 'run']);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('removed 3 container(s)'));
+    await exec.run(payload());
+    expect(sweep).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed sweep is logged and the run still goes on', async () => {
+    const warn = vi.fn();
+    const { deps } = setup({
+      sweep: async () => {
+        throw new Error('daemon gone');
+      },
+      log: { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const exec = new CiExecutor(deps);
+    await expect(exec.prepare()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('CI sweep failed: daemon gone');
+    const r = await exec.run(payload());
+    expect(r.jobs.map((j) => j.status)).toEqual(['passed', 'failed']);
+  });
+
+  it('a sweep that hangs is cut off and the run still goes on', async () => {
+    const warn = vi.fn();
+    const { deps } = setup({
+      sweep: () => new Promise<number>(() => {}),
+      sweepTimeoutMs: 10,
+      log: { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const r = await new CiExecutor(deps).run(payload());
+    expect(r.outcome).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('CI sweep failed: timed out'));
+  });
+
+  it('reports the start when a run leaves the CI queue, and again on a redelivery while it runs', async () => {
+    const releases: Array<() => void> = [];
+    const sent: Array<{ runId: string; phase: string }> = [];
+    const exec = new CiExecutor({
+      ...setup().deps,
+      launcher: {
+        sandboxAvailable: () => new Promise<boolean>((r) => releases.push(() => r(false))),
+      },
+      maxConcurrent: 1,
+      send: (type, p) => {
+        expect(type).toBe('ci.progress');
+        sent.push(p);
+      },
+    });
+    const a = payload();
+    const b = payload();
+    const runs = [exec.run(a), exec.run(b)];
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    // b waits in the queue: only a started
+    expect(sent).toEqual([{ runId: a.runId, phase: 'started' }]);
+    // a redelivery of a (a reconnect) repeats its start; one of b, still queued, does not
+    void exec.run(a);
+    void exec.run(b);
+    expect(sent).toEqual([
+      { runId: a.runId, phase: 'started' },
+      { runId: a.runId, phase: 'started' },
+    ]);
+    releases[0]?.();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(sent.at(-1)).toEqual({ runId: b.runId, phase: 'started' });
+    releases[1]?.();
+    await Promise.all(runs);
+    expect(sent).toHaveLength(3);
   });
 });

@@ -11,6 +11,7 @@ export * from './gate.ts';
 export * from './gate-text.ts';
 export * from './image-ref.ts';
 export * from './move.ts';
+export * from './own-script.ts';
 export * from './probe.ts';
 export * from './protocol.ts';
 export * from './recipe.ts';

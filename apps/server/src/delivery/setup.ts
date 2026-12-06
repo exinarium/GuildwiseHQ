@@ -1,14 +1,21 @@
 import {
+  type BuildCommandLine,
   blockersFor,
+  buildCommandLines,
+  buildSecretNames,
   type ChangeItem,
   compileSetup,
   DEPLOY_DIRECT_CAPABILITY,
+  DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
   type DeliverySetup,
   DeliverySetupSchema,
+  DeployScriptsResultSchema,
   findSecret,
   type LintItem,
+  ownScriptPathProblem,
+  ownScriptPreview,
   type ProbeReport,
   type ProposalMergeInfo,
   type PublishSetupRequest,
@@ -25,6 +32,8 @@ import {
   type SetupTargetDto,
   type SetupWorkstationDto,
   streamId,
+  VaultScriptPathSchema,
+  type VaultScriptsStatusDto,
   withoutCiFiles,
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
@@ -363,6 +372,23 @@ export function needsDirect(setup: DeliverySetup): boolean {
   return setup.environments.some((e) => e.mode === 'guided' && e.runtime === 'direct');
 }
 
+/** Does this setup have an environment that runs the project's own deploy script (capability `deploy-own-script:1`)? */
+export function needsOwnScript(setup: DeliverySetup): boolean {
+  return setup.environments.some((e) => e.mode === 'guided' && !!e.ownScript);
+}
+
+export async function ownScriptBlockedReason(db: Queryable, workstationId: string): Promise<string | null> {
+  const w = await one(
+    db,
+    `SELECT w.name, c.capabilities FROM workstations w LEFT JOIN workstation_capabilities c ON c.workstation_id = w.id WHERE w.id=$1`,
+    [workstationId],
+  );
+  if (!w) return null;
+  return (w.capabilities ?? []).includes(DEPLOY_OWN_SCRIPT_CAPABILITY)
+    ? null
+    : `Guildwise on ${w.name} needs an update to run your own deploy script.`;
+}
+
 /** Why a computer cannot write the newer update methods (null: it can). */
 export async function v2BlockedReason(db: Queryable, workstationId: string): Promise<string | null> {
   const w = await one(
@@ -433,16 +459,54 @@ export async function previewSetup(
         env: e.name,
         message: `${e.name}: there is no address to check after an update, so a broken update is not noticed and nothing is rolled back automatically. Add the address of the site.`,
       });
-  if (needsV2(c.setup) || needsDirect(c.setup)) {
+  if (needsOwnScript(c.setup)) {
+    const vault = await projectVault(ctx.pool, projectId);
+    for (const e of c.setup.environments) {
+      const problem = e.ownScript && vault ? ownScriptPathProblem(e.ownScript.path, vault.folder) : null;
+      if (problem) lint.push({ level: 'error', code: 'own_script_path', env: e.name, message: problem });
+    }
+  }
+  if (needsV2(c.setup) || needsDirect(c.setup) || needsOwnScript(c.setup)) {
     const vault = await projectVault(ctx.pool, projectId);
     const wsId = vault ? await workstationForVault(ctx.pool, projectId, vault, p.org_id) : null;
     const why = wsId
       ? ((needsV2(c.setup) ? await v2BlockedReason(ctx.pool, wsId) : null) ??
-        (needsDirect(c.setup) ? await directBlockedReason(ctx.pool, wsId) : null))
+        (needsDirect(c.setup) ? await directBlockedReason(ctx.pool, wsId) : null) ??
+        (needsOwnScript(c.setup) ? await ownScriptBlockedReason(ctx.pool, wsId) : null))
       : null;
     if (why) lint.push({ level: 'error', code: 'runner_update_needed', message: why });
   }
   const reports = await reportsFor(ctx.pool, projectId, c.setup);
+  lint.push(...buildSettingsLint(c.setup, reports));
+  const neededSecrets = c.setup.environments.flatMap((e) =>
+    e.mode === 'guided' ? buildSecretNames(e).map((s) => ({ env: e, secret: s })) : [],
+  );
+  if (neededSecrets.length) {
+    const held = new Set(
+      (
+        await rows(ctx.pool, 'SELECT DISTINCT name FROM deploy_secret_status WHERE project_id=$1', [
+          projectId,
+        ])
+      ).map((r) => r.name as string),
+    );
+    for (const { env, secret } of neededSecrets)
+      if (!held.has(secret))
+        lint.push({
+          level: 'warn',
+          code: 'secret_not_set',
+          env: env.name,
+          message: `${env.name}: a build argument uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
+        });
+  }
+  const buildCommands: Record<string, BuildCommandLine[]> = {};
+  for (const e of c.setup.environments) {
+    const lines = buildCommandLines(e);
+    if (lines.length) buildCommands[e.name] = lines;
+  }
+  const ownScripts: NonNullable<SetupPreviewDto['ownScripts']> = {};
+  for (const e of c.setup.environments)
+    if (e.mode === 'guided' && e.ownScript)
+      ownScripts[e.name] = ownScriptPreview(e.ownScript, e.app.service, e.secrets);
   const changes: ChangeItem[] = planChanges(c.setup, reports);
   const recipe = await loadRecipeRow(ctx.pool, projectId);
   const current = await currentGeneratedHash(recipe);
@@ -476,7 +540,50 @@ export async function previewSetup(
     changes,
     differsFromCurrent: current !== c.hash,
     needsDryRun: guided,
+    buildCommands,
+    ...(Object.keys(ownScripts).length ? { ownScripts } : {}),
   };
+}
+
+const normComposePath = (p: string) => p.replace(/^~(?=\/)/, '').replace(/^\/home\/[^/]+(?=\/)/, '');
+
+/**
+ * Every service a guided Docker environment rebuilds must be in its compose file. When the probe report of the environment
+ * has read that file, a missing service is an error (the save is refused); when no report knows the file, a warning (the
+ * script checks it again before anything changes).
+ */
+export function buildSettingsLint(
+  setup: DeliverySetup,
+  reports: Record<string, ProbeReport | null>,
+): Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> {
+  const out: Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> = [];
+  for (const e of setup.environments) {
+    if (e.mode !== 'guided' || e.runtime === 'direct' || !e.app.alsoRebuild) continue;
+    const want = normComposePath(e.app.composeFile);
+    const file = (reports[e.name]?.composeFiles ?? []).find(
+      (f) => f.path === e.app.composeFile || normComposePath(f.path) === want,
+    );
+    const names = [e.app.service, ...e.app.alsoRebuild.map((x) => x.service)];
+    if (!file) {
+      out.push({
+        level: 'warn',
+        code: 'unknown_service',
+        env: e.name,
+        message: `${e.name}: could not check that ${names.join(', ')} are in ${e.app.composeFile}; it is checked again before the deploy changes anything.`,
+      });
+      continue;
+    }
+    const known = new Set(file.services.map((s) => s.name));
+    for (const n of names)
+      if (!known.has(n))
+        out.push({
+          level: 'error',
+          code: 'unknown_service',
+          env: e.name,
+          message: `${e.name}: the compose file has no service called ${n}`,
+        });
+  }
+  return out;
 }
 
 /** The hash of the generated files that are in `delivery/` now: recompiled from the stored setup (null when there is none). */
@@ -515,6 +622,76 @@ async function verifiedOnlyEnv(
   const b = others(storedSetup);
   return a.length === b.length && a.every((x, i) => x === b[i]) ? onlyEnv : undefined;
 }
+
+const VAULT_SCRIPTS_TTL_MS = 5 * 60_000;
+
+/**
+ * The own deploy script picker: asks the computer that holds the project vault for its script files (`deploy.scripts`,
+ * read-only), and with `path` for that one file with its content. Project owner only; the answer is polled by id.
+ */
+export async function requestVaultScripts(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  path?: string,
+): Promise<{ commandId: string }> {
+  const p = await projectOwnerOrThrow(ctx, user, projectId);
+  const vault = await projectVault(ctx.pool, projectId);
+  if (!vault) throw conflict('no_vault', NO_PROJECT_VAULT);
+  if (path !== undefined) {
+    const problem = VaultScriptPathSchema.safeParse(path).success
+      ? ownScriptPathProblem(path, vault.folder)
+      : 'a file inside the project vault (no leading /, no .., no hidden folders)';
+    if (problem) throw badRequest('bad_path', problem);
+  }
+  const wsId = await workstationForVault(ctx.pool, projectId, vault, p.org_id);
+  if (!wsId) throw conflict('no_workstation', 'no computer of the project can read the project files');
+  const why = await ownScriptBlockedReason(ctx.pool, wsId);
+  if (why) throw conflict('runner_outdated', why);
+  const commandId = await enqueueRunnerCommand(
+    ctx.pool,
+    wsId,
+    'deploy.scripts',
+    {
+      projectId,
+      vault: { vaultId: vault.vaultId, storage: vault.storage, folder: vault.folder },
+      ...(path !== undefined ? { path } : {}),
+    },
+    new Date(ctx.clock.now().getTime() + VAULT_SCRIPTS_TTL_MS),
+  );
+  void Promise.resolve(ctx.services.gateway.deliverPending(wsId)).catch(() => undefined);
+  return { commandId };
+}
+
+/** The answer of `requestVaultScripts` (pending until the computer answers). */
+export async function vaultScriptsResult(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  projectId: string,
+  commandId: string,
+): Promise<VaultScriptsStatusDto> {
+  await projectOwnerOrThrow(ctx, user, projectId);
+  const r = await one(
+    ctx.pool,
+    `SELECT status, result, expires_at FROM runner_commands
+      WHERE id=$1 AND type='deploy.scripts' AND payload->>'projectId' = $2`,
+    [commandId, projectId],
+  );
+  if (!r) throw notFound('not_found', 'no such listing (it expires after five minutes)');
+  if (r.status === 'failed') return { commandId, status: 'failed', result: null };
+  if (r.status === 'done') {
+    const parsed = DeployScriptsResultSchema.safeParse(r.result);
+    return { commandId, status: 'done', result: parsed.success ? parsed.data : null };
+  }
+  if (r.expires_at && new Date(r.expires_at as string).getTime() < ctx.clock.now().getTime())
+    return { commandId, status: 'expired', result: null };
+  return { commandId, status: 'pending', result: null };
+}
+
+const ownScriptNote = (setup: DeliverySetup): string => {
+  const paths = [...new Set(setup.environments.flatMap((e) => (e.ownScript ? [e.ownScript.path] : [])))];
+  return paths.length ? `, own script ${paths.join(', ')}` : '';
+};
 
 export async function publishSetup(
   ctx: Ctx,
@@ -571,7 +748,8 @@ export async function publishSetup(
     // an older runner would delete delivery/ci/ (the CI checks) with the recipe folder
     (await ciGuardReason(ctx.pool, projectId, wsId)) ??
     (needsV2(c.setup) ? await v2BlockedReason(ctx.pool, wsId) : null) ??
-    (needsDirect(c.setup) ? await directBlockedReason(ctx.pool, wsId) : null);
+    (needsDirect(c.setup) ? await directBlockedReason(ctx.pool, wsId) : null) ??
+    (needsOwnScript(c.setup) ? await ownScriptBlockedReason(ctx.pool, wsId) : null);
   if (blocked)
     throw conflict(blocked.includes('update') ? 'runner_outdated' : 'workstation_offline', blocked);
   const payload: RecipeWritePayload = {
@@ -579,7 +757,7 @@ export async function publishSetup(
     vault: { vaultId: vault.vaultId, storage: vault.storage, folder: vault.folder },
     files: c.files,
     keep: preview.keep,
-    commitMessage: `delivery setup for ${p.key} (guided, ${c.setup.generator})`,
+    commitMessage: `delivery setup for ${p.key} (guided, ${c.setup.generator}${ownScriptNote(c.setup)})`,
     expectedHash: c.hash,
     setupHash: c.hash,
   };
@@ -696,6 +874,8 @@ export async function requestSetupDryRun(
   const handWritten =
     !parsedSetup.success ||
     envDef?.mode === 'custom' ||
+    // the wrapper never runs an own script in a trial, but the script is still the customer's: Owner only
+    !!envDef?.ownScript ||
     ((recipe?.hand_edited ?? []) as string[]).includes(env);
   if (handWritten && role !== 'owner')
     throw forbidden(

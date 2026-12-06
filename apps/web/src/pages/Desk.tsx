@@ -24,7 +24,14 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useOverrideBudget } from '../api/queries/costs.ts';
-import { useAnswerDeskItem, useDesk, useDismissDeskItem, useResolveDeskItem } from '../api/queries/desk.ts';
+import {
+  useAnswerDeskItem,
+  useDesk,
+  useDismissDeskItem,
+  useMarkDeskItemsRead,
+  useResolveDeskItem,
+  useRestoreDeskItems,
+} from '../api/queries/desk.ts';
 import { useResolveDevOpsApproval } from '../api/queries/devops.ts';
 import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
 import { BaNote, FloorReport } from '../components/BaNote.tsx';
@@ -85,9 +92,12 @@ import {
   choiceFor,
   defaultOption,
   deskKindLabel,
+  holdsText,
   LEDGER_CHOICES,
   type LedgerChoiceKey,
+  markedReadText,
   sortDeskItems,
+  splitByAttention,
 } from '../lib/desk.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
@@ -107,7 +117,7 @@ type FilterKey =
   | 'snoozed';
 const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => boolean }> = [
   { key: 'all', label: 'All', test: () => true },
-  { key: 'blocking', label: 'Blocking', test: (i) => i.blocking },
+  { key: 'blocking', label: 'Blocking', test: (i) => i.attention === 'waiting' },
   { key: 'questions', label: 'Questions', test: (i) => i.kind === 'question' || i.kind === 'escalation' },
   {
     key: 'approvals',
@@ -119,13 +129,6 @@ const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => 
   { key: 'ceoDecisions', label: 'CEO decisions', test: isCeoDecision },
   // The items you snoozed are not in the list at all: this chip opens their own view.
   { key: 'snoozed', label: 'Snoozed', test: () => false },
-];
-
-const GROUPS: Array<{ id: string; label: string; test: (i: DeskItemDto) => boolean }> = [
-  { id: 'first', label: 'Needs you first', test: (i) => i.urgent || i.pinned },
-  { id: 'blocking', label: 'Blocking work', test: (i) => i.blocking },
-  { id: 'decisions', label: 'Decisions', test: (i) => i.kind !== 'alert' && i.kind !== 'rating' },
-  { id: 'notices', label: 'Heads-up', test: () => true },
 ];
 
 const KIND_ICON: Record<string, LucideIcon> = {
@@ -150,6 +153,10 @@ function DeskSkeleton() {
   );
 }
 
+/** The item is about this card: its own card, or one of the cards it holds. */
+const isAboutCard = (i: { card?: { id: string } | null; affectedCardIds: string[] }, cardId: string) =>
+  i.card?.id === cardId || i.affectedCardIds.includes(cardId);
+
 export function Desk() {
   const t = useOrgTerms();
   const me = useMe();
@@ -169,10 +176,23 @@ export function Desk() {
 
   // CEO decisions are for review, not decisions waiting on you: they have their own section.
   const decisions = useMemo(() => (open.data?.items ?? []).filter(isCeoDecision), [open.data]);
+  // `?card=<id>` (from a board card with several items waiting): only the items about that card.
+  const cardId = params.get('card');
   const items = useMemo(
-    () => sortDeskItems((open.data?.items ?? []).filter((i) => !isCeoDecision(i))),
-    [open.data],
+    () =>
+      sortDeskItems(
+        (open.data?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
+      ),
+    [open.data, cardId],
   );
+  const cardRef = cardId
+    ? ((open.data?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
+    : null;
+  const clearCard = () => {
+    const next = new URLSearchParams(params);
+    next.delete('card');
+    setParams(next, { replace: true, preventScrollReset: true });
+  };
   const onlyDecisions = filterKey === 'ceoDecisions';
   const onlySnoozed = filterKey === 'snoozed';
   const snoozedView = useDesk({ status: 'open', snoozed: true, enabled: onlySnoozed });
@@ -211,6 +231,8 @@ export function Desk() {
       </div>
     );
   const counts = open.data?.counts ?? { open: 0, blocking: 0, urgent: 0 };
+  const waitingCount = counts.waiting ?? counts.open;
+  const fyiCount = counts.fyi ?? 0;
   // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also list the closed items (the CEO
   // closes what it handles, an acknowledged decision is closed), so their counts take those in too.
   const closedCount = (f: (typeof FILTERS)[number]) =>
@@ -220,14 +242,14 @@ export function Desk() {
     f.key === 'snoozed'
       ? snoozedCount
       : (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
-  // group the (already ordered) items; the h2 order inside `desk-list` stays the API order
-  const grouped =
-    sort === 'priority'
-      ? GROUPS.map((g, gi) => ({
-          ...g,
-          items: shown.filter((i) => GROUPS.findIndex((x) => x.test(i)) === gi),
-        })).filter((g) => g.items.length > 0)
-      : [{ id: 'all', label: sort === 'oldest' ? 'Oldest first' : 'Newest first', items: shown }];
+  // the two sections, by the server's classification only; each keeps the order of `shown`
+  const sections = splitByAttention(shown);
+  const showSections = items.length > 0 && !onlyDecisions && !onlySnoozed;
+  const renderItem = (item: DeskItemDto) => (
+    <li key={item.id}>
+      {mobile ? <DeskCard item={item} onOpen={() => setOpenId(item.id)} /> : <DeskItem item={item} />}
+    </li>
+  );
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -235,7 +257,7 @@ export function Desk() {
         title="Your desk"
         sub={
           <span data-testid="desk-counts">
-            {counts.open} open · {counts.blocking} blocking
+            {waitingCount} waiting on you · {fyiCount} for your information
           </span>
         }
         actions={
@@ -284,10 +306,13 @@ export function Desk() {
                 pressed={filterKey === f.key}
                 count={count(f)}
                 onClick={() =>
-                  setParams(f.key === 'all' ? {} : { filter: f.key }, {
-                    replace: true,
-                    preventScrollReset: true,
-                  })
+                  setParams(
+                    {
+                      ...(f.key === 'all' ? {} : { filter: f.key }),
+                      ...(cardId ? { card: cardId } : {}),
+                    },
+                    { replace: true, preventScrollReset: true },
+                  )
                 }
               >
                 {f.label}
@@ -309,6 +334,14 @@ export function Desk() {
         </div>
       )}
 
+      {cardId && (
+        <div data-testid="desk-card-filter" className="mb-4 flex items-center gap-2 text-sm text-muted">
+          <span className="rounded-full bg-sunken px-3 py-1 font-medium text-fg">Only {cardRef}</span>
+          <Button size="sm" data-testid="desk-card-filter-clear" onClick={clearCard}>
+            Show all items
+          </Button>
+        </div>
+      )}
       {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
         <EmptyState
           data-testid="desk-empty"
@@ -328,31 +361,56 @@ export function Desk() {
         />
       )}
       <div data-testid="desk-list" className="flex flex-col gap-6">
-        {grouped.map((g) => (
-          <section key={g.id} aria-label={g.label}>
-            <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted">
-              {g.label}
-              <span className="tnum rounded-full bg-sunken px-2 text-xs font-medium">{g.items.length}</span>
-            </h3>
-            <ol className="flex flex-col gap-3" aria-label={`${g.label} items`}>
-              {g.items.map((item) => (
-                <li key={item.id}>
-                  {mobile ? (
-                    <DeskCard item={item} onOpen={() => setOpenId(item.id)} />
-                  ) : (
-                    <DeskItem item={item} />
-                  )}
-                </li>
-              ))}
+        {showSections && (shown.length > 0 || filterKey === 'all') && (
+          <section aria-labelledby="desk-waiting-heading" data-testid="desk-waiting">
+            <h2
+              id="desk-waiting-heading"
+              className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted"
+            >
+              Waiting on you
+              <span
+                className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                data-testid="desk-waiting-count"
+              >
+                {sections.waiting.length}
+              </span>
+            </h2>
+            {sections.waiting.length === 0 ? (
+              <p className="text-sm text-muted" data-testid="desk-waiting-empty">
+                {filterKey === 'all' ? 'Nothing is waiting on you' : 'No waiting items match this filter'}
+              </p>
+            ) : (
+              <ol className="flex flex-col gap-3" aria-label="Waiting on you items">
+                {sections.waiting.map(renderItem)}
+              </ol>
+            )}
+          </section>
+        )}
+        {showSections && sections.fyi.length > 0 && (
+          <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
+            <div className="mb-2 flex items-center gap-2">
+              <h2 id="desk-fyi-heading" className="flex items-center gap-2 text-sm font-semibold text-muted">
+                For your information
+                <span
+                  className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                  data-testid="desk-fyi-count"
+                >
+                  {sections.fyi.length}
+                </span>
+              </h2>
+              <MarkAllReadButton items={sections.fyi} />
+            </div>
+            <ol className="flex flex-col gap-3" aria-label="For your information items">
+              {sections.fyi.map(renderItem)}
             </ol>
           </section>
-        ))}
+        )}
       </div>
 
       {onlySnoozed && <SnoozedList list={snoozedView} />}
 
       {(filterKey === 'all' || onlyDecisions) && (
-        <div className={cx(grouped.length > 0 && 'mt-6')}>
+        <div className={cx(showSections && shown.length > 0 && 'mt-6')}>
           <CeoDecisionsSection items={decisions} mobile={mobile} onOpen={setOpenId} />
         </div>
       )}
@@ -376,7 +434,9 @@ export function Desk() {
                   <Panel padding="compact">
                     <p className="text-base font-medium text-fg">{i.title}</p>
                     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
-                      <span>{i.status}</span>
+                      <span data-testid="desk-closed-status">
+                        {i.status === 'dismissed' ? 'Dismissed' : i.status}
+                      </span>
                       {i.answeredByName && (
                         <span className="inline-flex items-center gap-1.5" data-testid="answered-by">
                           by
@@ -397,6 +457,7 @@ export function Desk() {
                     {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
                     <CeoAnswered item={i} />
                     <EscalationTrail item={i} />
+                    {i.restorable && <RestoreButton item={i} />}
                   </Panel>
                 )}
               </li>
@@ -484,13 +545,13 @@ export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: numbe
       onClick={onOpen}
       className={cx(
         'flex min-h-14 w-full items-center gap-3 rounded-card border border-line border-l-[3px] bg-surface p-3 text-left shadow-sm active:bg-sunken',
-        item.urgent ? 'border-l-danger-fill' : item.blocking ? 'border-l-warning-fill' : 'border-l-line',
+        item.urgent ? 'border-l-danger-fill' : isWaiting(item) ? 'border-l-warning-fill' : 'border-l-line',
       )}
     >
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-1.5">
           {item.urgent && <Badge tone="red">Urgent</Badge>}
-          {item.blocking && <Badge tone="amber">Blocking</Badge>}
+          {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
           <Badge tone="violet" icon={<Icon aria-hidden="true" />}>
             {deskKindLabel(item, t.reword)}
           </Badge>
@@ -503,6 +564,7 @@ export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: numbe
           {item.card && <span className="font-mono">{item.card.ref}</span>}
           <span className="tnum">{ageLabel(item.createdAt, now)} ago</span>
         </span>
+        <AttentionLine item={item} />
       </span>
       <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-subtle" />
     </button>
@@ -541,7 +603,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         'rounded-card border border-line border-l-[3px] bg-surface p-4 shadow-sm sm:p-5',
         bare &&
           'max-md:-mx-4 max-md:-my-3 max-md:rounded-none max-md:border-0 max-md:border-l-[3px] max-md:shadow-none',
-        item.urgent ? 'border-l-danger-fill' : item.blocking ? 'border-l-warning-fill' : 'border-l-line',
+        item.urgent ? 'border-l-danger-fill' : isWaiting(item) ? 'border-l-warning-fill' : 'border-l-line',
       )}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -553,7 +615,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         <Badge tone="violet" icon={<Icon aria-hidden="true" />}>
           <span data-testid="desk-kind">{deskKindLabel(item, t.reword)}</span>
         </Badge>
-        {item.blocking && <Badge tone="amber">Blocking</Badge>}
+        {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
         {(item.repeatCount ?? 1) > 1 && (
           <Badge tone="neutral" title="The same thing was raised again while this item was open">
             <span data-testid="repeat-count">x{item.repeatCount}</span>
@@ -567,7 +629,9 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           asked {ageLabel(item.createdAt, now)} ago
         </span>
         <SnoozeSelect item={item} />
+        {item.markReadable && <ReadDismissButton item={item} />}
       </div>
+      <AttentionLine item={item} />
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {item.askedBy.agentName && (
@@ -867,23 +931,141 @@ export function dismissText(item: DeskItemDto): {
       };
 }
 
+/**
+ * An open item the server put in Waiting on you (the Blocking badge, the "Holds" line). The server sets `attention` on every
+ * item; only a DTO without it falls back to the stored `blocking`.
+ */
+const isWaiting = (item: DeskItemDto) =>
+  item.status === 'open' && (item.attention ? item.attention === 'waiting' : item.blocking);
+
+/** Under the item header: what a waiting item holds, or why a released item no longer needs you. */
+function AttentionLine({ item }: { item: DeskItemDto }) {
+  const holds = isWaiting(item) ? holdsText(item) : null;
+  if (holds)
+    return (
+      <span className="mt-1 block text-sm font-medium text-warning-soft-fg" data-testid="desk-holds">
+        {holds}
+      </span>
+    );
+  if (item.attention === 'fyi' && item.releasedNote)
+    return (
+      <span className="mt-1 block text-sm text-muted" data-testid="desk-released-note">
+        {item.releasedNote}
+      </span>
+    );
+  return null;
+}
+
+/** One-click Dismiss of an FYI item that closing does nothing else to (the server says so): Undo restores it. */
+function ReadDismissButton({ item }: { item: DeskItemDto }) {
+  const markRead = useMarkDeskItemsRead();
+  const restore = useRestoreDeskItems();
+  const toast = useToast();
+  return (
+    <Button
+      variant="ghost"
+      className="max-sm:border max-sm:border-control"
+      data-testid="desk-dismiss-read"
+      aria-label={`Dismiss ${item.title}`}
+      disabled={markRead.isPending}
+      onClick={() =>
+        markRead.mutate([item.id], {
+          onSuccess: (res) =>
+            res.dismissed.length > 0
+              ? toast.success('Dismissed', { label: 'Undo', onClick: () => restore.mutate(res.dismissed) })
+              : toast.info('This item needs you now, so it stays on your desk'),
+          onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not dismiss this item'),
+        })
+      }
+    >
+      Dismiss
+    </Button>
+  );
+}
+
+/** Mark all as read: one request with every FYI item shown that may be dismissed; Undo restores the batch. */
+function MarkAllReadButton({ items }: { items: DeskItemDto[] }) {
+  const markRead = useMarkDeskItemsRead();
+  const restore = useRestoreDeskItems();
+  const toast = useToast();
+  const ids = items.filter((i) => i.markReadable).map((i) => i.id);
+  return (
+    <Button
+      variant="ghost"
+      className="ml-auto max-sm:border max-sm:border-control"
+      data-testid="desk-mark-all-read"
+      disabled={ids.length === 0 || markRead.isPending}
+      onClick={() =>
+        markRead.mutate(ids, {
+          onSuccess: (res) => {
+            const n = res.dismissed.length;
+            if (n === 0) return toast.info('Nothing to mark as read');
+            toast.success(markedReadText(n, res.skipped.length), {
+              label: 'Undo',
+              onClick: () => restore.mutate(res.dismissed),
+            });
+          },
+          onError: (err) =>
+            toast.error(err instanceof Error ? err.message : 'Could not mark the items as read'),
+        })
+      }
+    >
+      Mark all as read
+    </Button>
+  );
+}
+
+/** Restore a dismissed-as-read item from History: it goes back to the section its classification gives it. */
+function RestoreButton({ item }: { item: DeskItemDto }) {
+  const restore = useRestoreDeskItems();
+  const toast = useToast();
+  return (
+    <Button
+      variant="ghost"
+      className="mt-2"
+      data-testid={`desk-restore-${item.id}`}
+      aria-label={`Restore ${item.title}`}
+      disabled={restore.isPending}
+      onClick={() =>
+        restore.mutate([item.id], {
+          onSuccess: (res) =>
+            res.restored.length > 0
+              ? toast.success('Restored')
+              : res.skipped.some((x) => x.reason === 'superseded')
+                ? toast.info('A newer item about the same thing is already on your desk')
+                : toast.info('This item cannot be restored'),
+          onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not restore this item'),
+        })
+      }
+    >
+      Restore
+    </Button>
+  );
+}
+
 function DismissButton({ item }: { item: DeskItemDto }) {
   const dismiss = useDismissDeskItem();
   const toast = useToast();
   const [ask, setAsk] = useState(false);
   const text = dismissText(item);
+  // An FYI item that closing does nothing else to has the one-click Dismiss in its header instead.
+  if (item.markReadable) return null;
+  // A waiting item is never just dismissed: a question can be declined (the asker is told); anything else has its own actions.
+  const waiting = isWaiting(item);
+  if (waiting && item.kind !== 'question' && item.kind !== 'escalation') return null;
+  const label = waiting ? 'Decline' : 'Dismiss';
   return (
     <>
       {/* A phone has no hover to hint at a bare text button: Dismiss gets an outline there. */}
       <Button variant="ghost" className="max-sm:border max-sm:border-control" onClick={() => setAsk(true)}>
-        Dismiss
+        {label}
       </Button>
       <ConfirmDialog
         open={ask}
         onOpenChange={setAsk}
         title={text.title}
         description={text.description}
-        confirmLabel="Dismiss"
+        confirmLabel={label}
         cancelLabel="Keep"
         pending={dismiss.isPending}
         onConfirm={() =>

@@ -164,6 +164,30 @@ describe('the key a target trusts', () => {
     expect(row!.signing).toMatchObject({ required: true, keyId: TEST_KEY_ID });
     expect(await q(`SELECT 1 FROM events WHERE type='DeployTargetSigningSet'`)).toHaveLength(1);
   });
+
+  it('saving the key without an artefact keeps a custom path; an explicit artefact replaces it', async () => {
+    const put = async (signing: Record<string, unknown>) => {
+      await freshStepUp();
+      return ok(call('PUT', `/api/deploy-targets/${target()}/signing`, { signing }));
+    };
+    const stored = async () =>
+      ((await q('SELECT signing FROM deploy_targets WHERE id=$1', [target()]))[0]!.signing as any).artefact;
+    await put({ required: true, publicKey: TEST_PUB, artefact: 'dist/release.json' });
+    expect(await stored()).toBe('dist/release.json');
+    await put({ required: true, publicKey: TEST_PUB });
+    expect(await stored()).toBe('dist/release.json');
+    await put({ required: true, publicKey: TEST_PUB, artefact: 'out/manifest.json' });
+    expect(await stored()).toBe('out/manifest.json');
+    // back to the default for the tests that follow: removing signing, then a first save with no artefact
+    await ok(
+      (async () => {
+        await freshStepUp();
+        return call('PUT', `/api/deploy-targets/${target()}/signing`, { signing: null });
+      })(),
+    );
+    await put({ required: true, publicKey: TEST_PUB });
+    expect(await stored()).toBe('release/manifest.json');
+  });
 });
 
 describe('a deploy to a required target waits for the signature', () => {

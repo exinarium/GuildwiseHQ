@@ -1,18 +1,9 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { BUILTIN_ROLES, uuidv7 } from '@aom/shared';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { probeDevopsBox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import type { ShiftStartInput } from '../src/adapters/types.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
@@ -21,7 +12,7 @@ import { approve, defaultCliDeps, devopsRevoke, writeFoldersRemove } from '../sr
 import { type HeldRecord, HeldStore, heldVersion } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { applyChange, type WindowContext } from '../src/window/api.ts';
-import { binHome } from './bin-home.ts';
+import { binHome, homeTemp } from './bin-home.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -42,19 +33,18 @@ afterEach(async () => {
 
 const ORG = '0190a000-0000-7000-8000-000000000001';
 const ORG_B = '0190a000-0000-7000-8000-000000000002';
-const made: string[] = [];
-/** Outside /tmp: the box treats /tmp as its own. */
+/**
+ * Outside every temp root: each box has its own tmpfs at /tmp and the guard treats /tmp as the session's own, so a folder
+ * there would hide the write to the real disk. Under ~/.aom-test (0700 parent, owner pid file, removed after the file,
+ * swept after a killed run). Mode 0755: not an access need (the parent is 0700, the box runs as the same uid and the
+ * runner only refuses folders writable by others); `p8-home-` is the home the real box sees, kept shaped like a real home
+ * as before.
+ */
 function nonTmp(prefix: string): string {
-  const base = join(userInfo().homedir, '.cache', 'aom-runner-tests');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  const d = realpathSync(mkdtempSync(join(base, prefix)));
+  const d = realpathSync(homeTemp(prefix));
   chmodSync(d, 0o755);
-  made.push(d);
   return d;
 }
-afterAll(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
-});
 
 class BoxScripted extends ScriptedAdapter {
   boxMissing(): string | null {

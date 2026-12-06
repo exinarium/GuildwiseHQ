@@ -18,7 +18,7 @@ The board shows one column per stage (for a Code project: Spec, To do, Rework, I
 - **Risk tier**: shown only when it is **large** (a small risk tier is the quiet default).
 - **Rework** badge with the round number: how many times review sent the card back.
 - **Backing off** badge when the card is being held back after failed shifts (see below).
-- **Badges** for the workflow it runs on (for example Research), its phase, **Blocked**, or a waiting reason such as **waiting on bug**, **Awaiting your approval**, **Finalizing**, **waiting on DevOps** or **waiting for sub-workflow**. A card made by a sub-workflow step of another card says **Started by** that card.
+- **Badges** for the workflow it runs on (for example Research), its phase, **Blocked**, or a waiting reason such as **waiting on bug**, **Awaiting merge approval**, **Finalizing**, **waiting on DevOps** or **waiting for sub-workflow**. A card that waits on you also shows **Waiting on you: <action>** (for example merge or answer question), linked to the Desk item. A card made by a sub-workflow step of another card says **Started by** that card.
 - **Warning banners** under the card, written out in words, each with a link that fixes it when there is one:
   - **Blocked: the question** that holds the card, with a link to your desk.
   - **Repository problem** (for example a conflict while updating, or a failed login) on the card's repository, linking to the project's repository settings. See [repository hygiene](/help/devops-and-hygiene#hygiene).
