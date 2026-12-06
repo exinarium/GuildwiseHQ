@@ -85,7 +85,7 @@ The model does not change: one shared item per (workstation, switch, folder), a 
 ### 4. Runner suites
 
 There is no code change. The tests need a real sandbox (bwrap and the policy files), which the agent sandbox cannot
-nest. The run is requested from DevOps on this workstation (see "Point 4" below).
+nest. CI's "Runner tests" job runs them (see "Point 4" below).
 
 ## Options
 
@@ -300,13 +300,27 @@ read model if the Desk history wants to show "Always allowed" later, but showing
 | 2. Retire one of two engineers | `keepSwitchItems` + `settleSwitchItemsOn` | Second org serving the workstation with its own DevOps engineer (setup as in `workstation-serving.test.ts`). Request b from that org. Point b's `approval.deskItemId` at a's item with SQL and dismiss b's own item. Call `devopsRetireEvents(… keepSwitchItems:true)` + append + `settleSwitchItemsOn` for the second engineer (or the serving-off route). Then: the item stays open, `data.requestId` is a, the count is 1, b is failed. Then retire or cancel a → the item closes. Variant: the retired engineer's request was the primary → the item is handed to the remaining request. |
 | 3. Always through the generic resolve | `scope` in `ResolveDeskItemRequest`, `always` from `resolveDevOpsApprovalIn`, `answeredDeskItemId` in resume | a + b on one item; `POST /api/desk/:id/resolve {resolution:'approved', scope:'always'}` (step-up as the existing approve tests do). Expect: the switch (`allowedPaths` holds `/srv/app`), a and b `queued`, no open switch items, the item `answer_option='approved'`, `answered_by=owner`, `data.resolvedScope='always'`, exactly one `DeskItemResolved` for the item with `scope:'always'`. Extend the existing dedicated "Always allow on the primary" test with the same item assertions, so both paths are compared. Push action: `approve` on a switch item still means once (one assertion, if it fits). |
 | 4. Existing tests | — | Run per file: `devops-switch-shared`, `devops-blocked-switch`, `devops-cancel`, `devops-not-needed`, `devops-two-party`, `env-questions`, `gate-fixes-3-devops-desk`, `gate-fixes-5-devops-desk`, `desk-snooze`, `desk-notification-actions`, `workstation-retire`, `workstation-serving`, `workstation-unpair-devops`, `org-removal-devops`, `desk-rebuild`, `rebuild`; packages/shared tests (event and API schema change). |
-| 5. Runner suites outside the sandbox | DevOps run | See below. |
+| 5. Runner suites outside the sandbox | CI "Runner tests" job | See below. |
 
 ## Point 4: the runner suites
 
-Asked of this workstation's DevOps engineer during design. The request: at the card branch commit, run
-`pnpm --filter @aom/runner exec vitest run test/devops-ceiling-steps.test.ts test/quiet-approvals-runner.test.ts`
-(or the package's equivalent test command) outside the agent sandbox, and post the commit, command, pass/fail counts and
-log on the card. The builder checks that the result is on the card before handing off. If it fails because of the
-product, file a separate bug card (`aom backlog suggest`, priority normal) and link it on this card. Do not fix it here.
-These runner files do not change in this card, so any later card commit gives the same result.
+A DevOps job is not available to this team (`aom devops` refuses it). CI is the route instead. The "Runner tests" job
+in `.github/workflows/ci.yml:119-155` runs `pnpm --filter @aom/runner test` on ubuntu-24.04. That job installs
+bubblewrap and socat and lifts the user-namespace restriction, so it runs the real sandbox outside the agent sandbox,
+and both files are part of it. This card does not change `apps/runner` (neither the code nor the tests), so a CI run of
+any commit from base `e9f645bb` onwards is valid evidence: the card's pull request or merge run, or the latest `main` run
+that holds the same runner files.
+
+Record on the card:
+- the commit;
+- the CI run link;
+- the command: `pnpm --filter @aom/runner test`, which takes in
+  `test/devops-ceiling-steps.test.ts` and `test/quiet-approvals-runner.test.ts`;
+- the pass/fail/skip counts for those two files, from the job log;
+- any failures.
+
+The owner was asked for this on the card (a non-blocking question), because no agent role here can reach CI or a host
+sandbox. For a manual run on a workstation host, the equivalent command is
+`pnpm --filter @aom/runner exec vitest run test/devops-ceiling-steps.test.ts test/quiet-approvals-runner.test.ts`.
+If a failure comes from the product, file it as a separate bug (`aom backlog suggest`) and link it here. Do not fix it
+in this card, and do not change the tests or the sandbox.
