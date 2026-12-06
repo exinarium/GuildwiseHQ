@@ -101,7 +101,7 @@ describe('a forged refs/remotes/* does not turn a foreign move into a sync', () 
     expect((await other(t.input()))[0]?.detail).toContain(`${OTHER} (commits made in this worktree)`);
   });
 
-  it("a failed start read is named in the refusal", async () => {
+  it('a failed start read is named in the refusal', async () => {
     const t = await card();
     const mine = t.sessionCommit('m.txt');
     sh(t.repo.clone, 'git', ['update-ref', 'refs/heads/main', mine]);
@@ -145,9 +145,9 @@ describe('a forged loose object does not change an ancestry answer', () => {
     const answer = await withTrustedHistory(t.wt, (h) => h.isAncestor(mine, fresh)).catch(
       (e: Error) => e.message,
     );
-    expect(answer === false || /could not be read into the runner's private repository/.test(String(answer))).toBe(
-      true,
-    );
+    expect(
+      answer === false || /could not be read into the runner's private repository/.test(String(answer)),
+    ).toBe(true);
   });
 });
 
@@ -176,7 +176,15 @@ describe('netChangedFromBase reads the trusted base, not a forged origin/<base>'
 describe('origin-seen registry', () => {
   it('keeps only runner-noted tips, per clone, shared by its worktrees', async () => {
     const t = await card();
-    await noteOriginTips(t.repo.clone, [['main', t.main], ['bad name..', t.main], ['x', 'not-a-sha']], 'push');
+    await noteOriginTips(
+      t.repo.clone,
+      [
+        ['main', t.main],
+        ['bad name..', t.main],
+        ['x', 'not-a-sha'],
+      ],
+      'push',
+    );
     expect(await originTipsSeen(t.wt)).toEqual([t.main]);
     expect(await originTipsSeen(t.wt, { branches: ['other'] })).toEqual([]);
     expect(await originTipsSeen(t.wt, { sinceMs: Date.now() + 60_000 })).toEqual([]);

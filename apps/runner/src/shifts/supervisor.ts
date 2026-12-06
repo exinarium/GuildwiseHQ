@@ -213,8 +213,8 @@ import {
   gitOk,
   hasCommit,
   hasRemote,
-  originAuth,
   OriginReadError,
+  originAuth,
   originBranchNames,
   originRefs,
   redactOriginReason,
@@ -231,14 +231,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
-import {
-  cloneRootOf,
-  gitIn,
-  hasCommitIn,
-  ingest,
-  originRefsIn,
-  withMergeRepo,
-} from '../git/merge-repo.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
@@ -3789,7 +3782,9 @@ export class ShiftSupervisor {
     if ('error' in read) {
       const err = read.error;
       const reason =
-        err instanceof OriginReadError ? err.reason : redactOriginReason(err instanceof Error ? err.message : String(err));
+        err instanceof OriginReadError
+          ? err.reason
+          : redactOriginReason(err instanceof Error ? err.message : String(err));
       s.originReadError = { repo, branch: wt.baseBranch, reason };
       s.originHeadWhy = err instanceof Error ? err.message : String(err);
       return undefined;
@@ -5795,7 +5790,7 @@ export class ShiftSupervisor {
         }
         let accepted: { from: string; to: string; links: RunnerMove[] } | undefined;
         let violations = await runGuard({
-          ...await this.guardInput(s, s.worktree.path, s.startSha),
+          ...(await this.guardInput(s, s.worktree.path, s.startSha)),
           onRunnerMoveAccepted: (m) => {
             accepted = m;
           },

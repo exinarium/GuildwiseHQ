@@ -37,8 +37,8 @@ import {
 } from '../git/merge-repo.ts';
 import { noteOriginTips, originTipsSeen } from '../git/origin-seen.ts';
 import { latestTip, markTipPushed, recordTip, ruleA } from '../git/pushable-tips.ts';
-import { withTrustedHistory } from '../git/trusted-history.ts';
 import { changedFiles } from '../git/sweep.ts';
+import { withTrustedHistory } from '../git/trusted-history.ts';
 import { type ChangeStateLookup, cleanFinishedCards } from './branch-cleanup.ts';
 import { migrateSavedWorkBranches, saveCommitsStash, saveUncommittedWork } from './saved-work.ts';
 import { mayDeleteLocal } from './tidy-up-rules.ts';
@@ -155,12 +155,7 @@ async function checkedOut(repo: Repo): Promise<Set<string>> {
  * re-hashed on the way in), never in the shared clone's object store. When it cannot be answered there the hygiene run
  * is marked as an error and the answer is no (fail closed: nothing is moved forward or pushed on it).
  */
-async function isAncestor(
-  repo: Repo,
-  res: HygieneRepoResult,
-  a: string,
-  b: string,
-): Promise<boolean> {
+async function isAncestor(repo: Repo, res: HygieneRepoResult, a: string, b: string): Promise<boolean> {
   try {
     return await withTrustedHistory(repo.path, (h) => h.isAncestor(a, b));
   } catch (err) {
@@ -519,11 +514,7 @@ export async function hygieneRepo(
     }
     if (originHas === null) {
       res.uncommitted = dirty;
-      mark(
-        res,
-        'error',
-        `origin of ${basename(spec.localPath)} could not be read for ${wb}: ${unreadWhy}`,
-      );
+      mark(res, 'error', `origin of ${basename(spec.localPath)} could not be read for ${wb}: ${unreadWhy}`);
       return done();
     }
   }

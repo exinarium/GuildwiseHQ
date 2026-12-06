@@ -23,8 +23,8 @@ import {
 import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
 import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
-import { type TrustedHistory, withTrustedHistory } from '../git/trusted-history.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
+import { type TrustedHistory, withTrustedHistory } from '../git/trusted-history.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
