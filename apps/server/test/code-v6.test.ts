@@ -538,6 +538,66 @@ describe('the owner approval after the review', () => {
       expect(desk.map((d) => String(d.doing)).join('\n')).toContain(path);
     });
 
+    /** Approved, tested, then the head moves to SHA2 by the given source; returns the card. */
+    async function movedBy(source: 'rebase' | 'docs' | 'conflict', diff: Record<string, unknown>) {
+      await team();
+      await q('UPDATE projects SET e2e_globs=$1 WHERE id=$2', [['e2e/**'], w.projectId]);
+      const card = await cardAtOwnerApproval();
+      await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+      await dispatcher().run();
+      await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+      if (source === 'rebase') {
+        await p.runAt('Tess', testPass(), {}, SHA2, { rebased: true, approvalDiff: diff });
+      } else {
+        await p.runAt('Tess', testPass(), {}, SHA1);
+        await w.hire('Wren', 'writer', 'junior');
+        await q('UPDATE cards SET stage=$2 WHERE id=$1', [
+          card.id,
+          source === 'docs' ? 'docs' : 'merge_review',
+        ]);
+        dispatcher().cooldown.clear();
+        await dispatcher().run();
+        const report =
+          source === 'docs'
+            ? { kind: 'outcome', outcomeId: 'done', note: 'docs', data: {} }
+            : verdict('approve');
+        await p.runAt(source === 'docs' ? 'Wren' : 'Rex', report, {}, SHA2, { approvalDiff: diff });
+      }
+      const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+      expect(observed.at(-1)).toMatchObject({ sha: SHA2, source });
+      return card;
+    }
+
+    it.each(['rebase', 'docs', 'conflict'] as const)(
+      'a %s head move with only non-code paths keeps the approval, with one thread line',
+      async (source) => {
+        const card = await movedBy(source, diffOf(['docs/a.md', 'e2e/x.spec.ts']));
+        expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA2);
+        const lines = (await messages(card.id)).filter((m) => m.startsWith('Owner approval kept'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('docs/a.md, e2e/x.spec.ts');
+        expect(await lapsedOf(card.id)).toHaveLength(0);
+      },
+    );
+
+    it.each(['rebase', 'docs', 'conflict'] as const)(
+      'a %s head move that brings a product file lapses the approval and names the file',
+      async (source) => {
+        const card = await movedBy(source, diffOf(['docs/a.md', 'apps/server/src/other-card.ts']));
+        expect((await cardRow(card.id)).owner_approved_sha).toBe(SHA1);
+        expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
+        const observed = (await eventsOfType('CardHeadObserved')).filter((e) => e.cardId === card.id);
+        expect(observed.at(-1)?.ownerApproval).toMatchObject({
+          kept: false,
+          codePaths: ['apps/server/src/other-card.ts'],
+        });
+        if (source === 'conflict') return; // the merge review moves on to the test deploy; the pin stays at the old commit
+        const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+        expect(out.state).toBe('awaiting_approval');
+        expect(await lapsedOf(card.id)).toMatchObject([{ codePaths: ['apps/server/src/other-card.ts'] }]);
+      },
+    );
+
     it.each([
       ['the runner did not report the paths', undefined, /did not report the changed paths/],
       ['git could not read them', diffOf([], { error: 'bad object' }), /could not be read: bad object/],
