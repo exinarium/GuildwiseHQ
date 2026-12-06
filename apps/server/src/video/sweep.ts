@@ -985,6 +985,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       now: () => ctx.clock.now().getTime(),
     });
+    delete detail.metaDiagnosis;
     if (!out.done) {
       await setShare(`status='pending', error=$4, next_attempt_at=$5, detail=$6::jsonb`, [
         out.note,
@@ -1011,6 +1012,14 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
   } catch (err) {
     const kind = err instanceof DestinationError ? err.kind : 'retry';
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 480);
+    const diag = err instanceof DestinationError ? err.diagnosis : undefined;
+    if (diag) {
+      detail.metaDiagnosis = diag;
+      ctx.log.warn(
+        { postId: post.id, network, kind, code: (err as DestinationError).code, diagnosis: diag },
+        'Meta refused the video',
+      );
+    } else delete detail.metaDiagnosis;
     if (kind === 'auth') {
       // not the video's fault: pause the channel, keep the share waiting for the reconnect
       await exec(ctx.pool, `UPDATE social_channels SET status='needs_reconnect' WHERE network=$1`, [network]);

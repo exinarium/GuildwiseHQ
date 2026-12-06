@@ -28,6 +28,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { MetaDiagnosis } from './MetaDiagnosis.tsx';
 import { needsRerender, RerenderNotice } from './RerenderNotice.tsx';
 import { ScheduleStep } from './ScheduleStep.tsx';
 
@@ -441,6 +442,7 @@ export function VideoReview({
                   />
                 </div>
               )}
+              {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}
               {safeHref(s.url) && (
                 <>
                   {' '}
