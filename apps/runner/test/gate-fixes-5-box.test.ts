@@ -3,38 +3,29 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { probeDevopsBox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
-import { binHome } from './bin-home.ts';
+import { binHome, homeTemp } from './bin-home.ts';
 
 /**
  * The test homes live OUTSIDE /tmp: every box has a writable tmpfs at /tmp and the guard treats /tmp as the session's own,
- * so a home under /tmp would hide exactly what is tested here (a write that needs the real disk).
+ * so a home under /tmp would hide exactly what is tested here (a write that needs the real disk). They live under
+ * ~/.aom-test (0700 parent, owner pid file, removed after the file, swept after a killed run). `outerRun` makes the home
+ * and its ceiling roots 0755: not an access need (the parent is 0700, the box runs as the same uid and the runner only
+ * refuses folders writable by others); it keeps the home and roots the box sees shaped like a real home, as before.
  */
-const homes: string[] = [];
 function nonTmpHome(): string {
-  const base = join(userInfo().homedir, '.cache', 'aom-runner-tests');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  const d = mkdtempSync(join(base, 'gf5-home-'));
-  homes.push(d);
-  return d;
+  return homeTemp('gf5-home-');
 }
-afterAll(() => {
-  for (const d of homes.splice(0))
-    rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
-});
 
 /**
  * gate-fixes-5 (F1) with the real bubblewrap through ClaudeCodeAdapter: an approved write outside the box lands on the real

@@ -1,14 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { homedir, tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
 import { uuidv7 } from '@aom/shared';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { ShiftStartInput } from '../src/adapters/types.ts';
 import { type GrantContext, grantPrecheck } from '../src/box/folder-check.ts';
 import { classifyCommand, type GuardConfig, grantFolder } from '../src/devops/guard.ts';
 import { FileAuthority } from '../src/policy/authority.ts';
 import { approve, defaultCliDeps } from '../src/policy/cli.ts';
 import { PolicyStore } from '../src/policy/store.ts';
+import { homeTemp } from './bin-home.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { tmp } from './helpers.ts';
 import { type Ctl, ScriptedAdapter } from './scripted-adapter.ts';
@@ -28,19 +27,14 @@ afterEach(async () => {
 
 const ORG = '0190a000-0000-7000-8000-000000000001';
 
-/** The ceiling root lives outside /tmp: the guard treats /tmp as the session's own folder. */
-const roots: string[] = [];
+/**
+ * The ceiling root lives outside every temp root: the guard treats /tmp as the session's own folder. It lives under
+ * ~/.aom-test (0700 parent, owner pid file, removed after the file, swept after a killed run). Mode 0700: no box or other
+ * process reads it (the runner here is scripted); it used to be 0755 for no access reason.
+ */
 function ceilingRoot(): string {
-  const base = join(userInfo().homedir, '.cache', 'aom-runner-tests');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
-  const d = mkdtempSync(join(base, 'gf5-root-'));
-  chmodSync(d, 0o755);
-  roots.push(d);
-  return d;
+  return homeTemp('gf5-root-');
 }
-afterAll(() => {
-  for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
-});
 
 let ROOT = '';
 
