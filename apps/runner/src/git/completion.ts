@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   clientChangeTitle,
   type FinalizeExecutePayload,
@@ -40,6 +40,7 @@ import {
   casLocalRef,
   commitMerge,
   fetchOrigin,
+  gitIn,
   ingest,
   isAncestorIn,
   type MergeRepo,
@@ -51,7 +52,7 @@ import {
   withMergeRepo,
 } from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
-import { baseTarget, RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
+import { RebaseConflictError, RebaseError, rebaseOntoBase } from './rebase.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { sealBranch } from './sign-off.ts';
 import { ensureWorktree } from './worktrees.ts';
@@ -239,7 +240,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
 
   // An intake card's commits must name its client ticket, never its internal ref. Checked before the rebase, so nothing
   // has changed, been pushed, merged or opened when the card goes back to the builder.
-  const refused = await internalRefPreflight(p, wt);
+  const refused = await internalRefPreflight(input, wt);
   if (refused) return refused;
 
   try {
@@ -367,10 +368,29 @@ async function openChangePath(input: CompletionInput, wt: string, sha: string): 
  * For an intake card (`isClientRef`, a work ref other than the card ref): the card's commits not yet on the working
  * branch whose message names the internal ref. Any found: a refusal listing them; none (or a non-intake card): null.
  */
-async function internalRefPreflight(p: FinalizeExecutePayload, wt: string): Promise<FinalizeResult | null> {
+async function internalRefPreflight(input: CompletionInput, wt: string): Promise<FinalizeResult | null> {
+  const p = input.payload;
   if (!p.isClientRef || !p.workRef || !guardsInternalRef({ ref: p.workRef, isClientRef: true }, p.ref))
     return null;
-  const commits = await commitsWithInternalRef(wt, `${await baseTarget(wt, p.baseBranch)}..HEAD`, p.ref);
+  // GWP-108: the range starts at origin's tip of the base (the same read as the landing check), never the clone's
+  // `origin/<base>`; the messages are read in the private repository from re-hashed commits
+  const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
+  const read = await withMergeRepo(input.repoPath, async (mr) => {
+    const base = await baseSha(input, mr, p.baseBranch);
+    if (!('sha' in base)) return { why: base.why };
+    const got = await ingest(mr, head, { what: 'the card branch' });
+    if (!got.ok) return { why: got.reason };
+    return {
+      commits: await commitsWithInternalRef(wt, `${base.sha}..${head}`, p.ref, (args) => gitIn(mr, args)),
+    };
+  });
+  if ('why' in read)
+    return {
+      ok: false,
+      action: p.action,
+      error: `origin of ${basename(input.repoPath)} could not be read for ${p.baseBranch}, so the commit messages could not be checked: ${read.why}. Nothing was landed`,
+    };
+  const commits = read.commits;
   if (!commits.length) return null;
   return {
     ok: false,
