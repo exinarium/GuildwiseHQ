@@ -27,7 +27,7 @@ import {
   requireCommitIdentity,
 } from './identity.ts';
 import { integrationBranchName, sweepIntegrationLeftovers } from './integration.ts';
-import { commitsWithInternalRef, describeCommits } from './internal-ref.ts';
+import { commitsWithInternalRef, describeCommits, type InternalRefCommit } from './internal-ref.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import {
   baseMissingOnOrigin,
@@ -217,10 +217,14 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
           : `the card branch is at ${head.slice(0, 10)}, but this runner last recorded ${rec.sha.slice(0, 10)}: it was changed outside this card's shifts`,
       };
   }
+  // origin's tip of the base as the check below read it (one fetch, one ls-remote); the internal-ref check reuses it
+  let baseRead: BaseRead;
   // gate-fixes-4 F1 (Rule D): the reviewed head may not carry a commit that exists only on this clone's local base
   // branch (not on origin); finalize never drops one, the card goes back to Build (the `headMoved` route) instead
   {
-    const local = await localOnlyAtFinalize(input, wt, head);
+    const atFinalize = await localOnlyAtFinalize(input, wt, head);
+    baseRead = atFinalize.base;
+    const local = atFinalize.local;
     if (local.length)
       return {
         ok: false,
@@ -240,7 +244,7 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
 
   // An intake card's commits must name its client ticket, never its internal ref. Checked before the rebase, so nothing
   // has changed, been pushed, merged or opened when the card goes back to the builder.
-  const refused = await internalRefPreflight(input, wt);
+  const refused = await internalRefPreflight(input, wt, baseRead);
   if (refused) return refused;
 
   try {
@@ -310,21 +314,42 @@ export async function executeCompletion(input: CompletionInput): Promise<Finaliz
 }
 
 /**
+ * origin's tip of the base as finalize read it (ls-remote, Rule B), or the local base branch when the clone has no
+ * remote; `why` when it could not be read. Never the clone's `refs/remotes/origin/<base>`.
+ */
+type BaseRead = { sha: string } | { why: string };
+
+/**
  * gate-fixes-4 F1: the commits of `head` only on this clone's local base branch, against origin's tip (Rule B, fetched
- * first). Origin that cannot be asked gives none here: the rebase that follows asks again and fails closed.
+ * first). Origin that cannot be asked gives none here: the rebase that follows asks again and fails closed. The tip it
+ * read is returned too (GWP-108: the internal-ref check reuses it instead of asking origin again).
  */
 async function localOnlyAtFinalize(
   input: CompletionInput,
   wt: string,
   head: string,
-): Promise<LocalOnlyCommit[]> {
+): Promise<{ local: LocalOnlyCommit[]; base: BaseRead }> {
   const { payload: p } = input;
-  if (!(await hasRemote(wt))) return [];
+  if (!(await hasRemote(wt))) {
+    const sha = await revParse(wt, `refs/heads/${p.baseBranch}`);
+    return { local: [], base: sha ? { sha } : { why: `base branch ${p.baseBranch} not found` } };
+  }
   const a = await originAuth(wt, p.postAs ? input.auth : undefined);
   if (a) await git(wt, [...a.args, 'fetch', '--', 'origin', p.baseBranch], { env: a.env });
-  const sha = await originTip(wt, p.baseBranch, a ?? undefined).catch(() => null);
-  if (!sha || !(await hasCommit(wt, sha))) return [];
-  return localOnlyCommits(wt, head, sha, [p.baseBranch]);
+  let sha: string | null;
+  try {
+    sha = await originTip(wt, p.baseBranch, a ?? undefined);
+  } catch (err) {
+    return { local: [], base: { why: firstLine(errMsg(err)) } };
+  }
+  if (!sha) return { local: [], base: { why: baseMissingOnOrigin(p.baseBranch) } };
+  if (!(await hasCommit(wt, sha)))
+    return { local: [], base: { why: `origin's tip ${sha.slice(0, 10)} of ${p.baseBranch} was not fetched` } };
+  return { local: await localOnlyCommits(wt, head, sha, [p.baseBranch]), base: { sha } };
+}
+
+function firstLine(s: string): string {
+  return maskHomeIn(maskSecrets(s.split('\n').find((l) => l.trim()) ?? s), homedir()).trim();
 }
 
 /** Pushes the card branch and opens its pull request (an app that cannot mint throws AppIdentityError). */
@@ -368,22 +393,29 @@ async function openChangePath(input: CompletionInput, wt: string, sha: string): 
  * For an intake card (`isClientRef`, a work ref other than the card ref): the card's commits not yet on the working
  * branch whose message names the internal ref. Any found: a refusal listing them; none (or a non-intake card): null.
  */
-async function internalRefPreflight(input: CompletionInput, wt: string): Promise<FinalizeResult | null> {
+async function internalRefPreflight(
+  input: CompletionInput,
+  wt: string,
+  base: BaseRead,
+): Promise<FinalizeResult | null> {
   const p = input.payload;
   if (!p.isClientRef || !p.workRef || !guardsInternalRef({ ref: p.workRef, isClientRef: true }, p.ref))
     return null;
-  // GWP-108: the range starts at origin's tip of the base (the same read as the landing check), never the clone's
-  // `origin/<base>`; the messages are read in the private repository from re-hashed commits
+  // GWP-108: the range starts at origin's tip of the base as finalize already read it (no second network read), never
+  // the clone's `origin/<base>`; the messages are read in the private repository from re-hashed commits
   const head = (await git(wt, ['rev-parse', 'HEAD'])).stdout.trim();
-  const read = await withMergeRepo(input.repoPath, async (mr) => {
-    const base = await baseSha(input, mr, p.baseBranch);
-    if (!('sha' in base)) return { why: base.why };
-    const got = await ingest(mr, head, { what: 'the card branch' });
-    if (!got.ok) return { why: got.reason };
-    return {
-      commits: await commitsWithInternalRef(wt, `${base.sha}..${head}`, p.ref, (args) => gitIn(mr, args)),
-    };
-  });
+  const read: { why: string } | { commits: InternalRefCommit[] } =
+    'why' in base
+      ? base
+      : await withMergeRepo(input.repoPath, async (mr) => {
+          const b = await ingest(mr, base.sha, { what: `origin's ${p.baseBranch}` });
+          if (!b.ok) return { why: b.reason };
+          const got = await ingest(mr, head, { what: 'the card branch' });
+          if (!got.ok) return { why: got.reason };
+          return {
+            commits: await commitsWithInternalRef(wt, `${base.sha}..${head}`, p.ref, (args) => gitIn(mr, args)),
+          };
+        });
   if ('why' in read)
     return {
       ok: false,
