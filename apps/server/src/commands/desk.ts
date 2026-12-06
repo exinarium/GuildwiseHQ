@@ -328,6 +328,7 @@ export async function resolveDeskItem(
     req.onDuplicate,
     req.workstationId,
     req.release,
+    req.scope,
   );
 }
 
@@ -350,11 +351,14 @@ async function closeItem(
   onDuplicate?: 'merge',
   workstationId?: string,
   release?: ShipReleaseApproval,
+  /** A DevOps switch item: `always` also turns the switch on; other kinds ignore it. */
+  scope?: 'once' | 'always',
 ) {
   let mergeInto: { id: string; body: string } | undefined;
   let workstationToDeliver: string | undefined;
   let cleanupWorkstations: string[] = [];
   let devops = false;
+  let devopsAlways = false;
   let partial = false;
   let phases = false;
   let ceoItem: Row | undefined;
@@ -419,8 +423,10 @@ async function closeItem(
         req.id,
         resolution === 'approved' ? 'approved' : 'rejected',
         note,
+        scope,
       );
       devops = true;
+      devopsAlways = r.always;
       // G-Q8: one of the two parties said yes; the item stays open for the other.
       partial = !r.final;
     } else if (item.kind === 'approval' && item.subkind === CEO_PERMISSION_SUBKIND) {
@@ -579,6 +585,7 @@ async function closeItem(
                 ...(note ? { note } : {}),
                 ...(editedBody ? { editedBody } : {}),
                 by: { kind: 'user', userId: user.id },
+                ...(devopsAlways ? { scope: 'always' as const } : {}),
               },
             },
             actor: userActor(user.id),

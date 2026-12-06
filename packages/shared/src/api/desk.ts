@@ -385,6 +385,11 @@ export const ResolveDeskItemRequestSchema = z.object({
   workstationId: z.uuid().optional(),
   /** Approving a Ship release item: the version, component levels and notes the owner chose. */
   release: ShipReleaseApprovalSchema.optional(),
+  /**
+   * A DevOps switch item: `always` also turns the switch on (the same as `POST /api/devops/requests/:id/resolve`);
+   * ignored for other items.
+   */
+  scope: z.enum(['once', 'always']).optional(),
 });
 export type ResolveDeskItemRequest = z.infer<typeof ResolveDeskItemRequestSchema>;
 

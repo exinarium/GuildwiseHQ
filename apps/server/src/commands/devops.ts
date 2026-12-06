@@ -722,7 +722,7 @@ export async function resumeBlockedDevopsIn(
   tx: Tx,
   workstationId: string,
   access: DevOpsAccess,
-  exceptRequestId?: string,
+  opts: { exceptRequestId?: string; answeredDeskItemId?: string } = {},
 ): Promise<void> {
   const waiting = await rows(
     tx,
@@ -733,8 +733,10 @@ export async function resumeBlockedDevopsIn(
       FOR UPDATE OF r`,
     [workstationId],
   );
+  // the items the resumed requests leave, settled once every resume is applied (a request that did not resume keeps it)
+  const left = new Map<string, { wsUserId: string; note: string }>();
   for (const r of waiting) {
-    if (r.id === exceptRequestId) continue;
+    if (r.id === opts.exceptRequestId) continue;
     const ap = r.approval as { deskItemId: string; blockedBy: DevopsSwitch; alwaysPath?: string };
     // gate-fixes-5: a paths request resumes only when ITS folder is allowed now, never because another one is
     if (!devopsSwitchOn(access, ap.blockedBy, ap.alwaysPath)) continue;
@@ -756,7 +758,13 @@ export async function resumeBlockedDevopsIn(
       ],
       { tx },
     );
-    await closeDeskItemIn(ctx, tx, ap.deskItemId, { userId: r.ws_user_id as string }, 'acknowledged', note);
+    if (ap.deskItemId && !left.has(ap.deskItemId))
+      left.set(ap.deskItemId, { wsUserId: r.ws_user_id as string, note });
+  }
+  for (const [deskItemId, { wsUserId, note }] of left) {
+    // the item being answered is closed by its answerer, once, with the answer
+    if (deskItemId === opts.answeredDeskItemId) continue;
+    await settleSwitchItem(ctx, tx, deskItemId, { userId: wsUserId }, note);
   }
 }
 
@@ -856,16 +864,110 @@ export function switchSubjectKey(
   return `devops_switch:${workstationId}:${sw}:${folder}`;
 }
 
+/** The requests attached to the switch item `$1` (its primary included): waiting on a switch, not answered. */
+const ATTACHED = `r.approval->>'deskItemId' = $1 AND r.status='needs_approval'
+  AND r.approval->>'blockedBy' IS NOT NULL AND r.approval->>'resolution' IS NULL`;
+
 /** The requests that wait on this switch item, oldest first, apart from `exceptRequestId`. */
 async function requestsOnItem(tx: Tx, deskItemId: string, exceptRequestId: string): Promise<Row[]> {
   return rows(
     tx,
     `SELECT r.* FROM devops_requests r
-      WHERE r.approval->>'deskItemId' = $1 AND r.id <> $2 AND r.status='needs_approval'
-        AND r.approval->>'blockedBy' IS NOT NULL AND r.approval->>'resolution' IS NULL
+      WHERE ${ATTACHED} AND r.id <> $2
       ORDER BY r.created_at, r.id FOR UPDATE OF r`,
     [deskItemId, exceptRequestId],
   );
+}
+
+/**
+ * Works a switch item's count out again from the requests still attached (its primary included), minus `leaving`
+ * (requests whose leave is not applied yet). Up: DeskItemRepeated; down: DeskItemRecounted; never below 1. Returns the
+ * number attached (0: the caller closes the item).
+ */
+export async function recountSwitchItem(
+  ctx: Ctx,
+  tx: Tx,
+  deskItemId: string,
+  leaving: readonly string[] = [],
+): Promise<number> {
+  const item = await one(
+    tx,
+    `SELECT org_id, repeat_count, data FROM desk_items WHERE id=$1 AND status='open' FOR UPDATE`,
+    [deskItemId],
+  );
+  if (!(item?.data as { devopsSwitch?: string } | null | undefined)?.devopsSwitch) return 0;
+  const counted = await one(
+    tx,
+    `SELECT count(*)::int AS n FROM devops_requests r WHERE ${ATTACHED} AND NOT (r.id::text = ANY($2::text[]))`,
+    [deskItemId, [...leaving]],
+  );
+  const n = Number(counted?.n ?? 0);
+  const current = Number(item?.repeat_count ?? 1);
+  if (n === 0 || n === current) return n;
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.desk(deskItemId),
+        event:
+          n > current
+            ? { type: 'DeskItemRepeated' as const, payload: { deskItemId, count: n } }
+            : { type: 'DeskItemRecounted' as const, payload: { deskItemId, count: n } },
+        actor: SYSTEM_ACTOR,
+        scope: orgScope(item?.org_id as string),
+      },
+    ],
+    { tx },
+  );
+  return n;
+}
+
+/**
+ * Requests left a switch item without answering it (resumed, failed, withdrawn, retired): recount; nobody left: close;
+ * the primary left: hand the item to the oldest waiting request, then close; else keep it open with the new count.
+ */
+export async function settleSwitchItem(
+  ctx: Ctx,
+  tx: Tx,
+  deskItemId: string,
+  by: { userId: string },
+  note: string,
+  leaving: readonly string[] = [],
+): Promise<'closed' | 'kept'> {
+  const item = await one(tx, `SELECT data FROM desk_items WHERE id=$1 AND status='open'`, [deskItemId]);
+  if (!item) return 'closed';
+  const primary = (item.data as { requestId?: string } | null)?.requestId;
+  const n = await recountSwitchItem(ctx, tx, deskItemId, leaving);
+  if (n === 0) {
+    await closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
+    return 'closed';
+  }
+  const primaryStays =
+    !!primary &&
+    !leaving.includes(primary) &&
+    !!(await one(tx, `SELECT 1 FROM devops_requests r WHERE ${ATTACHED} AND r.id=$2`, [deskItemId, primary]));
+  if (primaryStays) return 'kept';
+  await handOverSwitchItem(ctx, tx, deskItemId, primary ?? '');
+  await closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
+  return 'closed';
+}
+
+/** After requests of this workstation were failed (retire, unpair, serving off): settle each of its open switch items. */
+export async function settleSwitchItemsOn(
+  ctx: Ctx,
+  tx: Tx,
+  workstationId: string,
+  by: { userId: string },
+  note: string,
+): Promise<void> {
+  const items = await rows(
+    tx,
+    `SELECT id FROM desk_items
+      WHERE status='open' AND kind='approval' AND subkind='devops'
+        AND data->>'workstationId' = $1 AND data ? 'devopsSwitch'
+      ORDER BY created_at, id`,
+    [workstationId],
+  );
+  for (const it of items) await settleSwitchItem(ctx, tx, it.id as string, by, note);
 }
 
 /**
@@ -949,14 +1051,8 @@ export async function handOverSwitchItem(
     actor: SYSTEM_ACTOR,
     scope: orgScope(w.org_id as string),
   }));
-  if (waiting.length > 1)
-    events.push({
-      streamId: streamId.desk(newId),
-      event: { type: 'DeskItemRepeated', payload: { deskItemId: newId, count: waiting.length } },
-      actor: SYSTEM_ACTOR,
-      scope: orgScope(old.org_id as string),
-    });
   await ctx.store.append(events, { tx });
+  await recountSwitchItem(ctx, tx, newId);
   return newId;
 }
 
@@ -976,7 +1072,11 @@ export async function switchItemOnLeave(
   if (!data?.devopsSwitch) return 'close';
   const others = await requestsOnItem(tx, deskItemId, requestId);
   if (!others.length) return 'close';
-  if (data.requestId !== requestId) return 'keep';
+  if (data.requestId !== requestId) {
+    // the leave itself is appended by the caller afterwards, so it is counted out here
+    await recountSwitchItem(ctx, tx, deskItemId, [requestId]);
+    return 'keep';
+  }
   await handOverSwitchItem(ctx, tx, deskItemId, requestId);
   return 'close';
 }
@@ -996,13 +1096,7 @@ export async function releaseSwitchItem(
   const r = await one(tx, 'SELECT approval FROM devops_requests WHERE id=$1', [requestId]);
   const deskItemId = (r?.approval as { deskItemId?: string } | null)?.deskItemId;
   if (!deskItemId) return;
-  const item = await one(tx, `SELECT data FROM desk_items WHERE id=$1 AND status='open'`, [deskItemId]);
-  if (!item) return;
-  const others = await requestsOnItem(tx, deskItemId, requestId);
-  if (!others.length) return closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
-  if ((item.data as { requestId?: string } | null)?.requestId !== requestId) return;
-  await handOverSwitchItem(ctx, tx, deskItemId, requestId);
-  await closeDeskItemIn(ctx, tx, deskItemId, by, 'acknowledged', note);
+  await settleSwitchItem(ctx, tx, deskItemId, by, note, [requestId]);
 }
 
 // ---------------------------------------------------------------------------------------- approval
@@ -1025,7 +1119,16 @@ export async function resolveDevOpsApproval(
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const r = await resolveDevOpsApprovalIn(ctx, tx, user, requestId, resolution, note, scope);
-    if (r.final) await closeDeskItemIn(ctx, tx, r.deskItemId, { userId: user.id }, resolution, note);
+    if (r.final)
+      await closeDeskItemIn(
+        ctx,
+        tx,
+        r.deskItemId,
+        { userId: user.id },
+        resolution,
+        note,
+        r.always ? { scope: 'always' } : undefined,
+      );
   });
   ctx.services.dispatcher.trigger();
 }
@@ -1042,7 +1145,7 @@ export async function resolveDevOpsApprovalIn(
   resolution: 'approved' | 'rejected',
   note?: string,
   scope?: 'once' | 'always',
-): Promise<{ deskItemId: string; final: boolean }> {
+): Promise<{ deskItemId: string; final: boolean; always: boolean }> {
   const r = await one(
     tx,
     `SELECT r.*, w.user_id AS ws_user_id FROM devops_requests r JOIN workstations w ON w.id = r.workstation_id
@@ -1124,7 +1227,7 @@ export async function resolveDevOpsApprovalIn(
         ],
         { tx },
       );
-      return { deskItemId: ap.deskItemId, final: false };
+      return { deskItemId: ap.deskItemId, final: false, always: false };
     }
   }
   // T10: "Always allow": the switch goes on for this workstation only when every required approver chose it (G-Q8): a
@@ -1133,6 +1236,8 @@ export async function resolveDevOpsApprovalIn(
   const earlierOnce =
     (ap.managerApproved === true && !isManager && apAlways.managerAlways !== true) ||
     (ap.workstationUserAgreed === true && !isWsUser && apAlways.workstationUserAlways !== true);
+  // true only when the switch goes on in this answer ("Always" took effect)
+  let always = false;
   if (resolution === 'approved' && scope === 'always' && blockedBy && !earlierOnce) {
     const wsRow = await one(tx, 'SELECT devops_access FROM workstations WHERE id=$1 FOR UPDATE', [
       r.workstation_id,
@@ -1163,7 +1268,11 @@ export async function resolveDevOpsApprovalIn(
     );
     await afterAccessChangedIn(ctx, tx, r.workstation_id, access);
     // A12.3: the other requests that wait on the switch just turned on go on too (the answered one is approved below)
-    await resumeBlockedDevopsIn(ctx, tx, r.workstation_id, access, requestId);
+    await resumeBlockedDevopsIn(ctx, tx, r.workstation_id, access, {
+      exceptRequestId: requestId,
+      answeredDeskItemId: ap.deskItemId,
+    });
+    always = true;
   }
   await ctx.store.append(
     [
@@ -1184,7 +1293,7 @@ export async function resolveDevOpsApprovalIn(
   );
   // A12.3: the answered request was the primary of a shared switch item: the next one gets its own item
   if (blockedBy) await handOverSwitchItem(ctx, tx, ap.deskItemId, requestId);
-  return { deskItemId: ap.deskItemId, final: true };
+  return { deskItemId: ap.deskItemId, final: true, always };
 }
 
 // ------------------------------------------------------------------------- reports of a DevOps shift
@@ -1415,21 +1524,8 @@ export async function applyDevopsReport(
       // A12.3: one item per (workstation, switch, folder); a later request for the same thing attaches to it
       const subjectKey = switchSubjectKey(ws.id, sw, { alwaysPath, grantFolder, requestId: req.id });
       const openItem = await openItemForSubject(tx, req.org_id, subjectKey);
-      let attachedTo = 0;
-      if (openItem) {
-        attachedTo = Number(openItem.repeat_count) + 1;
-        await ctx.store.append(
-          [
-            {
-              streamId: streamId.desk(openItem.id),
-              event: { type: 'DeskItemRepeated', payload: { deskItemId: openItem.id, count: attachedTo } },
-              actor: SYSTEM_ACTOR,
-              scope: orgScope(req.org_id),
-            },
-          ],
-          { tx },
-        );
-      }
+      // the other requests already waiting on the open item (for the thread text; the count is worked out after attach)
+      const others = openItem ? (await requestsOnItem(tx, openItem.id as string, req.id)).length : 0;
       const { deskItemId } = openItem
         ? { deskItemId: openItem.id as string }
         : await raiseDeskItem(ctx, tx, {
@@ -1488,8 +1584,8 @@ export async function applyDevopsReport(
             req.org_id,
             agent,
             'question',
-            attachedTo
-              ? `Waits for "${DEVOPS_SWITCH_LABEL[sw]}" on ${String(wsRow?.name ?? 'this workstation')}, like ${attachedTo - 1} other request(s); one Desk item covers them all.\n\n${data.data.reason}`
+            openItem
+              ? `Waits for "${DEVOPS_SWITCH_LABEL[sw]}" on ${String(wsRow?.name ?? 'this workstation')}, like ${others} other request(s); one Desk item covers them all.\n\n${data.data.reason}`
               : `${text.title}\n\n${data.data.reason}`,
             {
               deskItemId,
@@ -1499,6 +1595,7 @@ export async function applyDevopsReport(
         ],
         { tx },
       );
+      if (openItem) await recountSwitchItem(ctx, tx, openItem.id as string);
       return { accepted: true };
     }
     const { deskItemId } = await raiseDeskItem(ctx, tx, {

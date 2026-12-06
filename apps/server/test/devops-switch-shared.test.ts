@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { DESK_SUBKIND } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { releaseSwitchItem, switchSubjectKey } from '../src/commands/devops.ts';
+import { userActor } from '../src/commands/common.ts';
+import { releaseSwitchItem, settleSwitchItemsOn, switchSubjectKey } from '../src/commands/devops.ts';
+import { devopsRetireEvents } from '../src/commands/devops-retire.ts';
 import { environmentQuestionAnswered } from '../src/commands/env-questions.ts';
+import type { Row } from '../src/db/sql.ts';
 import { withAppendTx } from '../src/db/tx.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -334,5 +338,230 @@ describe("hand-over takes the next request's own offer", () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.data).toMatchObject({ requestId: b, allowOnce: false });
     expect((items[0]!.data as any).exactCommand).toBeUndefined();
+  });
+});
+
+// ------------------------------------------------------------------ the count, retire and Always (GWP-29 leftovers)
+
+const itemRow = async (id: string) =>
+  (await q('SELECT status, repeat_count, answer_option, answered_by, data FROM desk_items WHERE id=$1', [id]))[0]!;
+/** The Desk DTO's count: "<n> more requests wait" is repeatCount - 1; no repeatCount means no line. */
+const dtoCount = async (id: string) => {
+  const res = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
+  const dto = (res.items as any[]).find((i) => i.id === id);
+  expect(dto, 'the item is on the Desk').toBeTruthy();
+  return dto.repeatCount as number | undefined;
+};
+const releaseIt = (id: string) =>
+  withAppendTx(w.t.app.ctx.pool, (tx) =>
+    releaseSwitchItem(w.t.app.ctx, tx, id, { userId: w.owner.id }, 'finished'),
+  );
+
+describe('the count of a shared item follows the requests still attached', () => {
+  it('attach three, cancel one, finish one: count and text follow, never below one', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const c = await blockedRequest('clone c', pathsAsk('/srv/app', 'git clone z /srv/app/c'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    expect(Number((await itemRow(item)).repeat_count)).toBe(3);
+    expect(await dtoCount(item)).toBe(3); // "2 more requests wait"
+    const thread = await q(
+      `SELECT payload->>'body' AS body FROM events WHERE type='ThreadMessagePosted' AND payload::text LIKE $1
+        ORDER BY seq`,
+      ['%one Desk item covers them all%'],
+    );
+    // b and c (the latest two; events from earlier cases stay in the table)
+    expect(thread.slice(-2).map((t) => /like (\d+) other/.exec(String(t.body))?.[1])).toEqual(['1', '2']);
+
+    // cancel c: down to 2, by a recount (not a raise)
+    await post(`/api/devops/requests/${c}/cancel`, { source: 'desk' });
+    expect(await statusOf(c)).toBe('cancelled');
+    expect((await itemRow(item)).status).toBe('open');
+    expect(Number((await itemRow(item)).repeat_count)).toBe(2);
+    expect(await dtoCount(item)).toBe(2); // "1 more request waits"
+    const recounted = await q(`SELECT payload FROM events WHERE type='DeskItemRecounted' AND payload->>'deskItemId'=$1`, [
+      item,
+    ]);
+    expect(recounted.map((e) => e.payload.count)).toEqual([2]);
+
+    // b finishes (fails) and leaves: down to 1, and the Desk shows no "more requests" line
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [b]);
+    await releaseIt(b);
+    expect((await itemRow(item)).status).toBe('open');
+    expect(Number((await itemRow(item)).repeat_count)).toBe(1);
+    expect(await dtoCount(item)).toBeUndefined();
+    expect((await itemRow(item)).data).toMatchObject({ requestId: a });
+
+    // the same leave again changes nothing, and the last one leaving closes the item (never 0 while open)
+    await releaseIt(b);
+    expect(Number((await itemRow(item)).repeat_count)).toBe(1);
+    await post(`/api/devops/requests/${a}/cancel`, { source: 'desk' });
+    expect((await itemRow(item)).status).not.toBe('open');
+    expect(Number((await itemRow(item)).repeat_count)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the item handed over counts the requests that moved to it', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    await blockedRequest('clone c', pathsAsk('/srv/app', 'git clone z /srv/app/c'));
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'once' });
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(Number(items[0]!.repeat_count)).toBe(2);
+    // the new item's primary leaves: the next item holds one request
+    await post(`/api/devops/requests/${(items[0]!.data as any).requestId}/cancel`, { source: 'desk' });
+    const next = await openSwitchItems();
+    expect(next).toHaveLength(1);
+    expect(Number(next[0]!.repeat_count)).toBe(1);
+  });
+});
+
+describe('retiring one of two DevOps engineers on one workstation', () => {
+  /**
+   * Today one engineer serves one organization on a workstation, so the second engineer (of another organization) and
+   * its request on the same switch item are built with SQL.
+   */
+  async function secondEngineerOn(requestId: string): Promise<Row> {
+    const other = randomUUID();
+    await q(
+      `INSERT INTO users (id, email, display_name, password_hash, kind, status, created_at)
+       VALUES ($1, $2, 'Other', 'x', 'user', 'active', now())`,
+      [other, `devops-other-${other}@example.test`],
+    );
+    await q(
+      `INSERT INTO organizations (id, name, owner_user_id, status, status_changed_at, plan, created_via, created_at)
+       VALUES ($1, 'Other org', $1, 'active', now(), 'free', 'cli', now())`,
+      [other],
+    );
+    const first = (
+      await q(`SELECT devops_agent_id FROM devops_requests WHERE id=$1`, [requestId])
+    )[0]!.devops_agent_id as string;
+    const id = randomUUID();
+    await q(
+      `INSERT INTO agents
+       SELECT (jsonb_populate_record(a, jsonb_build_object('id', $2::text, 'org_id', $3::text, 'name', 'Second DevOps'))).*
+         FROM agents a WHERE a.id=$1`,
+      [first, id, other],
+    );
+    await q(`UPDATE devops_requests SET devops_agent_id=$2 WHERE id=$1`, [requestId, id]);
+    return (await q('SELECT id, org_id, name, workstation_id FROM agents WHERE id=$1', [id]))[0]!;
+  }
+  const retire = (agent: Row) =>
+    withAppendTx(w.t.app.ctx.pool, async (tx) => {
+      const ctx = w.t.app.ctx;
+      await ctx.store.append(
+        await devopsRetireEvents(tx, {
+          agents: [agent],
+          reason: 'serving_off',
+          actor: userActor(w.owner.id),
+          by: w.owner.id,
+          keepSwitchItems: true,
+        }),
+        { tx },
+      );
+      await settleSwitchItemsOn(ctx, tx, w.workstationId, { userId: w.owner.id }, 'retired');
+    });
+
+  it('the item stays open for the other engineer’s request; the last one leaving closes it', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    const second = await secondEngineerOn(b);
+    expect(Number((await itemRow(item)).repeat_count)).toBe(2);
+
+    await retire(second);
+    expect(await statusOf(b)).toBe('failed');
+    expect(await statusOf(a)).toBe('needs_approval');
+    const row = await itemRow(item);
+    expect(row.status).toBe('open');
+    expect(row.data).toMatchObject({ requestId: a });
+    expect(Number(row.repeat_count)).toBe(1);
+    const attached = await q(
+      `SELECT id FROM devops_requests WHERE approval->>'deskItemId'=$1 AND status='needs_approval'`,
+      [item],
+    );
+    expect(attached.map((x) => x.id)).toEqual([a]);
+
+    // the last attached request finishing closes it
+    await q(`UPDATE devops_requests SET status='failed' WHERE id=$1`, [a]);
+    await releaseIt(a);
+    expect((await itemRow(item)).status).not.toBe('open');
+    expect(await openSwitchItems()).toHaveLength(0);
+  });
+
+  it('the retired engineer’s request was the primary: the item goes to the remaining request', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const old = (await approvalOf(a)).deskItemId as string;
+    await retire(await secondEngineerOn(a));
+    expect(await statusOf(a)).toBe('failed');
+    expect((await itemRow(old)).status).not.toBe('open');
+    const items = await openSwitchItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.data).toMatchObject({ requestId: b });
+    expect(Number(items[0]!.repeat_count)).toBe(1);
+    expect((await approvalOf(b)).deskItemId).toBe(items[0]!.id);
+  });
+});
+
+describe('Always on a shared item through the Desk resolve', () => {
+  const endState = async (item: string, ids: string[]) => {
+    const access = (await q('SELECT devops_access FROM workstations WHERE id=$1', [w.workstationId]))[0]!
+      .devops_access;
+    const resolved = await q(
+      `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
+      [item],
+    );
+    const row = await itemRow(item);
+    return {
+      allowedPaths: access.allowedPaths,
+      statuses: await Promise.all(ids.map(statusOf)),
+      open: (await openSwitchItems()).length,
+      answerOption: row.answer_option,
+      answeredBy: row.answered_by,
+      resolvedScope: (row.data as any)?.resolvedScope,
+      resolved: resolved.map((e) => ({ resolution: e.payload.resolution, scope: e.payload.scope })),
+    };
+  };
+  const expected = {
+    allowedPaths: ['/srv/app'],
+    statuses: ['queued', 'queued'],
+    open: 0,
+    answerOption: 'approved',
+    resolvedScope: 'always',
+    resolved: [{ resolution: 'approved', scope: 'always' }],
+  };
+
+  it('records Always (not acknowledged) and ends as the dedicated resolve does', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    await post(`/api/desk/${item}/resolve`, { resolution: 'approved', scope: 'always' });
+    expect(await endState(item, [a, b])).toEqual({ ...expected, answeredBy: w.owner.id });
+    // the answered request is approved; the other one is back in the queue, not approved
+    expect((await approvalOf(a)).resolution).toBe('approved');
+    expect((await approvalOf(b)).resolution ?? null).toBeNull();
+  });
+
+  it('the dedicated DevOps resolve ends the same way', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    await post(`/api/devops/requests/${a}/resolve`, { resolution: 'approved', scope: 'always' });
+    expect(await endState(item, [a, b])).toEqual({ ...expected, answeredBy: w.owner.id });
+    expect((await approvalOf(a)).resolution).toBe('approved');
+    expect((await approvalOf(b)).resolution ?? null).toBeNull();
+  });
+
+  it('a Desk approve without a scope stays Allow once', async () => {
+    const a = await blockedRequest('clone a', pathsAsk('/srv/app', 'git clone x /srv/app/a'));
+    const b = await blockedRequest('clone b', pathsAsk('/srv/app', 'git clone y /srv/app/b'));
+    const item = (await approvalOf(a)).deskItemId as string;
+    await post(`/api/desk/${item}/resolve`, { resolution: 'approved' });
+    const state = await endState(item, [a, b]);
+    expect(state.allowedPaths).toEqual([]);
+    expect(state.statuses).toEqual(['queued', 'needs_approval']);
+    expect(state.resolvedScope).toBeUndefined();
+    expect(state.resolved).toEqual([{ resolution: 'approved', scope: undefined }]);
   });
 });

@@ -26,7 +26,7 @@ import {
 } from '../runner-gateway/shift-limit.ts';
 import { pairingRelease } from '../runner-gateway/signed-sweep.ts';
 import { cardMessage, orgScope, runnerActor, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
-import { devopsHireEvents as devopsHireEventsNew } from './devops.ts';
+import { devopsHireEvents as devopsHireEventsNew, settleSwitchItemsOn } from './devops.ts';
 import { devopsRetireEvents, failDevopsRequestEvents } from './devops-retire.ts';
 import { sendQuietly } from './platform-settings.ts';
 import { setupOffersFor } from './setup-offers.ts';
@@ -476,7 +476,9 @@ export async function unlinkWorkstationIn(
       [id],
     );
     events.push(
-      ...failDevopsRequestEvents(requests, why, 'The workstation was unpaired; the request failed.'),
+      ...failDevopsRequestEvents(requests, why, 'The workstation was unpaired; the request failed.', {
+        keepSwitchItems: true,
+      }),
     );
     // The DevOps engineers of this workstation go with it, in the same append (history is kept: a soft retire).
     const devops = await rows(
@@ -496,11 +498,14 @@ export async function unlinkWorkstationIn(
           shiftIds: new Set(open.map((s) => s.id as string)),
           requestIds: new Set(requests.map((r) => r.id as string)),
         },
+        keepSwitchItems: true,
       })),
     );
     // The places this computer deployed keep pointing at it for the record; they are marked so the Owner chooses another one.
     events.push(...(await computerRemovedEvents(tx, { workstationId: id, now: ctx.clock.now() })));
     await ctx.store.append(events, { tx });
+    // every request of the workstation failed above: its switch items close through the one leave rule
+    await settleSwitchItemsOn(ctx, tx, id, { userId: user.id }, 'The workstation was unpaired; the request failed.');
     await exec(
       tx,
       `UPDATE runner_commands SET status='failed', last_error='workstation unpaired' WHERE workstation_id=$1 AND status IN ('pending','sent')`,

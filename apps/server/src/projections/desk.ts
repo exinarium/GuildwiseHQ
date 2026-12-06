@@ -222,6 +222,17 @@ export const deskProjectors: Record<string, Projector> = {
     );
   },
 
+  // A shared item's count worked out again from what is still attached: it sets the count (it may go down), it is no
+  // new raise (last_repeated_at stays, snoozes stay asleep)
+  DeskItemRecounted: async (tx, e) => {
+    const p = ev<'DeskItemRecounted'>(e).payload;
+    await exec(tx, `UPDATE desk_items SET repeat_count=$2, updated_at=$3 WHERE id=$1 AND status='open'`, [
+      p.deskItemId,
+      p.count,
+      e.createdAt,
+    ]);
+  },
+
   DeskItemUpdated: async (tx, e) => {
     const p = ev<'DeskItemUpdated'>(e).payload;
     await exec(
@@ -257,7 +268,9 @@ export const deskProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE desk_items SET status=$2, answer=$3, answer_option=$4, answered_by=$5, answered_at=$6, updated_at=$6,
-              body = COALESCE($7, body)
+              body = COALESCE($7, body),
+              data = CASE WHEN $8::text IS NULL THEN data
+                          ELSE COALESCE(data, '{}'::jsonb) || jsonb_build_object('resolvedScope', $8::text) END
         WHERE id=$1`,
       [
         p.deskItemId,
@@ -267,6 +280,7 @@ export const deskProjectors: Record<string, Projector> = {
         p.by.userId ?? null,
         e.createdAt,
         p.editedBody ?? null,
+        p.scope ?? null,
       ],
     );
     await unblock(tx, e, p.deskItemId);

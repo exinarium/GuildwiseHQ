@@ -139,6 +139,8 @@ export const deskEvents = [
     'DeskItemRepeated',
     z.object({ deskItemId: Id, count: z.number().int().min(2), note: z.string().max(500).optional() }),
   ),
+  /** A shared item's count worked out again from what is still attached (it may go down; never below 1 while open). */
+  defineEvent('DeskItemRecounted', z.object({ deskItemId: Id, count: z.number().int().min(1) })),
   /** An open notice now says something else (the same subject, newer facts): title, body and data replaced. */
   defineEvent(
     'DeskItemUpdated',
@@ -157,6 +159,8 @@ export const deskEvents = [
       note: z.string().optional(),
       editedBody: z.string().optional(),
       by: DeskActorSchema,
+      /** A DevOps switch item answered "Always": the switch was turned on as well. */
+      scope: z.enum(['once', 'always']).optional(),
     }),
   ),
 ] as const;

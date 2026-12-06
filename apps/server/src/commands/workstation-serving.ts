@@ -7,7 +7,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cardMessage, orgScope, projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
-import { devopsHireEvent } from './devops.ts';
+import { devopsHireEvent, settleSwitchItemsOn } from './devops.ts';
 import { devopsRetireEvents, releaseClaimsOfAgentEvents } from './devops-retire.ts';
 import { requestStopIn } from './runs.ts';
 import { deliver } from './workstation-setup.ts';
@@ -345,9 +345,18 @@ export async function setWorkstationServing(
         actor,
         by: user.id,
         skip: { cardIds: releasedCards },
+        keepSwitchItems: true,
       })),
     );
     await ctx.store.append(events, { tx });
+    // only this organization's requests leave the shared switch items; any other request keeps its item open
+    await settleSwitchItemsOn(
+      ctx,
+      tx,
+      workstationId,
+      { userId: user.id },
+      'The DevOps engineer was retired; the request failed.',
+    );
     return { changed: true, stoppedRuns: stopped.length };
   });
   if (stopped.length) {
