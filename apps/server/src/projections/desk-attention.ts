@@ -21,7 +21,21 @@ export interface ReleaseOptions {
   deskItemId?: string | undefined;
   /** Leave decision items alone (an item just raised: its decision may be recorded by the next event of the batch). */
   releaseOnly?: boolean | undefined;
+  /**
+   * Leave this item alone: the event decides it in place (QaPassed, QaSkipped, a refused merge approval), and the same
+   * batch resolves it with the person's answer.
+   */
+  decidedItemId?: string | undefined;
 }
+
+/**
+ * An approval step whose card already recorded the decision of this very item (ApprovalDecided): the approve or send
+ * back resolves the item in the same batch, after StageCompleted moved the card on, so the system must not close it
+ * first (alias `d`).
+ */
+const APPROVAL_DECIDED_IN_PLACE_SQL = `(COALESCE(d.subkind, '') = 'approval_step' AND EXISTS (
+    SELECT 1 FROM cards ac WHERE ac.id = d.card_id AND ac.approval->>'deskItemId' = d.id::text
+       AND ac.approval->>'state' IN ('approved','sent_back')))`;
 
 export interface ReleaseResult {
   released: Array<{ id: string; ref: string | null }>;
@@ -61,8 +75,10 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
         AND ($1::uuid IS NULL OR d.card_id = $1::uuid OR $1::uuid = ANY(d.affected_card_ids))
         AND ($2::uuid IS NULL OR d.id = $2::uuid)
         AND (NOT $3::boolean OR NOT ${DESK_DECISION_SQL})
+        AND ($4::uuid IS NULL OR d.id <> $4::uuid)
+        AND ($5::text <> 'event' OR NOT ${APPROVAL_DECIDED_IN_PLACE_SQL})
       ORDER BY d.created_at, d.id`,
-    [o.cardId ?? null, o.deskItemId ?? null, o.releaseOnly === true],
+    [o.cardId ?? null, o.deskItemId ?? null, o.releaseOnly === true, o.decidedItemId ?? null, o.source],
   );
   const result: ReleaseResult = { released: [], closed: [] };
   for (const d of stale) {
@@ -140,7 +156,9 @@ export async function releaseDeskHolds(tx: Queryable, e: StoredEvent): Promise<v
     return;
   }
   if (typeof p.cardId !== 'string') return;
-  await releaseStaleHolds(tx, { ...base, cardId: p.cardId });
+  // A card event that names a Desk item is that item's own path (its resolution follows in the same batch).
+  const decidedItemId = typeof p.deskItemId === 'string' ? p.deskItemId : undefined;
+  await releaseStaleHolds(tx, { ...base, cardId: p.cardId, decidedItemId });
 }
 
 /**
