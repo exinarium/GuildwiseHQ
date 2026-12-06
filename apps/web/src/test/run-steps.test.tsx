@@ -503,7 +503,10 @@ describe('RunStepsCard', () => {
     await user.click(await screen.findByTestId('run-test-keep'));
     await user.click(await screen.findByTestId('run-test-button'));
     expect(await screen.findByTestId('run-test-ok')).toHaveTextContent('30 min without use');
-    expect(calls.find((c) => c.url.endsWith('/run-plan/test'))?.body).toEqual({ workstationId: WS, keep: true });
+    expect(calls.find((c) => c.url.endsWith('/run-plan/test'))?.body).toEqual({
+      workstationId: WS,
+      keep: true,
+    });
     view.unmount();
     expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(52)}/panel-closed`)).toBe(true);
   });

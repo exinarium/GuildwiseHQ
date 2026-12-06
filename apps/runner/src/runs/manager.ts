@@ -2144,9 +2144,11 @@ export class RunManager {
     if (pid) {
       // The whole group, until it is empty; a group that is no longer ours (a reused pid) is never signalled, while the
       // stragglers of a leader that has gone still are (ownGroup).
-      const { survivors } = await stopGroup(pid, svc.startTime ?? null, this.timing.stopGraceMs).catch(() => ({
-        survivors: [] as number[],
-      }));
+      const { survivors } = await stopGroup(pid, svc.startTime ?? null, this.timing.stopGraceMs).catch(
+        () => ({
+          survivors: [] as number[],
+        }),
+      );
       if (survivors.length > 0) {
         svc.lastError = `${survivors.length} process${survivors.length === 1 ? '' : 'es'} did not stop (${survivors.slice(0, 5).join(', ')})`;
         this.deps.log.warn(`run ${env.envId}: service ${svc.def.name}: ${svc.lastError}`);

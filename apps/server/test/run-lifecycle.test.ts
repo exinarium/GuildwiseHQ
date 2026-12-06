@@ -41,9 +41,19 @@ async function testEnvFor(cardId: string, extra: Record<string, unknown> = {}) {
     `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
         branch_key, created_at, updated_at, expires_at, healthy_at)
      VALUES ($1,$2,$3,$4,'test',$5,'[]'::jsonb,'{}','healthy',$6,$7,$7,$8,$7)`,
-    [id, org, w.projectId, w.workstationId, cardId, `k-${id}`, new Date(now()), new Date(now() + 4 * 3600_000)],
+    [
+      id,
+      org,
+      w.projectId,
+      w.workstationId,
+      cardId,
+      `k-${id}`,
+      new Date(now()),
+      new Date(now() + 4 * 3600_000),
+    ],
   );
-  for (const [k, v] of Object.entries(extra)) await q(`UPDATE run_environments SET ${k}=$2 WHERE id=$1`, [id, v]);
+  for (const [k, v] of Object.entries(extra))
+    await q(`UPDATE run_environments SET ${k}=$2 WHERE id=$1`, [id, v]);
   return id;
 }
 
@@ -92,7 +102,8 @@ describe('manual environments', () => {
     let row = await envRow(env.id);
     expect(new Date(row.expires_at).getTime() - now()).toBeCloseTo(DEFAULT_RUN_IDLE_MINUTES * 60_000, -4);
     expect(
-      (await q(`SELECT 1 FROM runner_commands WHERE type='run.extend' AND payload->>'envId'=$1`, [env.id])).length,
+      (await q(`SELECT 1 FROM runner_commands WHERE type='run.extend' AND payload->>'envId'=$1`, [env.id]))
+        .length,
     ).toBe(1);
 
     // a touch 10 minutes later moves the deadline
@@ -183,7 +194,10 @@ describe('manual environments', () => {
     await status(a.environment.id, 'healthy');
     await status(b.environment.id, 'healthy');
     // the cap (2) is reached; one of them is past its idle deadline
-    await q('UPDATE run_environments SET expires_at=$2 WHERE id=$1', [a.environment.id, new Date(now() - 1000)]);
+    await q('UPDATE run_environments SET expires_at=$2 WHERE id=$1', [
+      a.environment.id,
+      new Date(now() - 1000),
+    ]);
     const c = await start({ sources: [{ repoId: w.repoId, branch: 'new' }] });
     expect(c.environment.state).toBe('requested');
     const row = await envRow(a.environment.id);
@@ -222,7 +236,11 @@ describe('card test environments', () => {
     if (!(await atTest(card.id))) return;
     const agent = (await q('SELECT id FROM agents LIMIT 1'))[0];
     if (!agent) return;
-    await q(`UPDATE cards SET claim_id=$2, claimed_by_agent_id=$3 WHERE id=$1`, [card.id, randomUUID(), agent.id]);
+    await q(`UPDATE cards SET claim_id=$2, claimed_by_agent_id=$3 WHERE id=$1`, [
+      card.id,
+      randomUUID(),
+      agent.id,
+    ]);
     const id = await testEnvFor(card.id, { expires_at: new Date(now() - 1000) });
     expect((await pastPurpose(w.t.app.ctx, w.t.app.ctx.pool, {})).find((d) => d.id === id)).toBeUndefined();
     await expireRuns(w.t.app.ctx);
@@ -230,7 +248,8 @@ describe('card test environments', () => {
     expect(row.stop_requested_at).toBeNull();
     expect(new Date(row.expires_at).getTime()).toBeGreaterThan(now());
     expect(
-      (await q(`SELECT 1 FROM runner_commands WHERE type='run.extend' AND payload->>'envId'=$1`, [id])).length,
+      (await q(`SELECT 1 FROM runner_commands WHERE type='run.extend' AND payload->>'envId'=$1`, [id]))
+        .length,
     ).toBe(1);
     const dto = (await call('GET', `/api/runs/${id}`)).environment;
     expect(dto.inUse).toBe(true);

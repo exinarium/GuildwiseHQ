@@ -10,7 +10,9 @@ const NO_FAMILY = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 function canBind(port: number, host: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const s = createServer();
-    s.once('error', (err: NodeJS.ErrnoException) => resolve(host.includes(':') && NO_FAMILY.has(err.code ?? '')));
+    s.once('error', (err: NodeJS.ErrnoException) =>
+      resolve(host.includes(':') && NO_FAMILY.has(err.code ?? '')),
+    );
     s.listen({ port, host, exclusive: true, ...(host === '::' ? { ipv6Only: true } : {}) }, () =>
       s.close(() => resolve(true)),
     );
@@ -135,7 +137,10 @@ export interface CheckPortsOpts {
  * The ports of `ports` that are still held. Retries briefly (a socket close can lag the process exit), then names the
  * holder of each port that is still taken. Only reads port state: it never kills what holds a port.
  */
-export async function checkPortsFree(ports: readonly number[], opts: CheckPortsOpts = {}): Promise<PortHeld[]> {
+export async function checkPortsFree(
+  ports: readonly number[],
+  opts: CheckPortsOpts = {},
+): Promise<PortHeld[]> {
   const attempts = Math.max(1, opts.attempts ?? 5);
   const delay = opts.delayMs ?? 500;
   const isFree = opts.isFree ?? isPortFree;
@@ -159,7 +164,14 @@ export async function checkPortsFree(ports: readonly number[], opts: CheckPortsO
 export function heldPortsText(held: readonly PortHeld[]): string {
   return held
     .map((h) => {
-      const who = h.command && h.pid ? `${h.command} (pid ${h.pid})` : h.command ? h.command : h.pid ? `pid ${h.pid}` : '';
+      const who =
+        h.command && h.pid
+          ? `${h.command} (pid ${h.pid})`
+          : h.command
+            ? h.command
+            : h.pid
+              ? `pid ${h.pid}`
+              : '';
       return `port ${h.port} is still held${who ? ` by ${who}` : ''}`;
     })
     .join('; ');

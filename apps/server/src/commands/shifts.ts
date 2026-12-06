@@ -1981,7 +1981,7 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
         null,
         plan.events,
       )),
-    );    // No verdict: the test environment this shift used is over (not when the same agent picks the card up again at once).
+    ); // No verdict: the test environment this shift used is over (not when the same agent picks the card up again at once).
     if (!handoff && !keep && (await stageEnvironmentOf(tx, card)) === 'project') {
       const nudge = await endTestEnvironmentForShiftIn(ctx, tx, card);
       if (nudge) deliver(ctx, [nudge]);

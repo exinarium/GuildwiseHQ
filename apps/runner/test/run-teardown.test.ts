@@ -7,7 +7,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runnerPaths } from '../src/paths.ts';
 import { RunManager, type RunManagerDeps } from '../src/runs/manager.ts';
 import { checkPortsFree, heldPortsText, isPortFree, type PortHeld } from '../src/runs/ports.ts';
-import { type GroupProbe, groupMembers, ownGroup, pidAlive, signalGroup, stopGroup } from '../src/runs/proc.ts';
+import {
+  type GroupProbe,
+  groupMembers,
+  ownGroup,
+  pidAlive,
+  signalGroup,
+  stopGroup,
+} from '../src/runs/proc.ts';
 import { ServiceLauncher } from '../src/runs/sandbox.ts';
 import { cleanupTmp, makeRepo, sh, tmp, waitUntil } from './helpers.ts';
 
@@ -46,40 +53,46 @@ function spawnTree(root: string, opts: { leaderExitsOnTerm?: boolean; childIgnor
 }
 
 describe('process group stop', () => {
-  it.runIf(linux)('kills the whole group, grandchildren included, and leaves an outside process alone', async () => {
-    const root = tmp();
-    const { leader, pidFile } = spawnTree(root);
-    // an unrelated process in its own session: never signalled
-    const outsider = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    spawned.push(outsider);
-    await waitUntil(() => existsSync(pidFile), 5000, 'the grandchild');
-    const grand = Number(readFileSync(pidFile, 'utf8'));
-    expect(groupMembers(leader)).toEqual(expect.arrayContaining([leader, grand]));
+  it.runIf(linux)(
+    'kills the whole group, grandchildren included, and leaves an outside process alone',
+    async () => {
+      const root = tmp();
+      const { leader, pidFile } = spawnTree(root);
+      // an unrelated process in its own session: never signalled
+      const outsider = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      spawned.push(outsider);
+      await waitUntil(() => existsSync(pidFile), 5000, 'the grandchild');
+      const grand = Number(readFileSync(pidFile, 'utf8'));
+      expect(groupMembers(leader)).toEqual(expect.arrayContaining([leader, grand]));
 
-    const r = await stopGroup(leader, null, 2000);
+      const r = await stopGroup(leader, null, 2000);
 
-    expect(r.survivors).toEqual([]);
-    expect(groupMembers(leader)).toEqual([]);
-    expect(gone(grand)).toBe(true);
-    expect(pidAlive(outsider.pid as number)).toBe(true);
-  });
+      expect(r.survivors).toEqual([]);
+      expect(groupMembers(leader)).toEqual([]);
+      expect(gone(grand)).toBe(true);
+      expect(pidAlive(outsider.pid as number)).toBe(true);
+    },
+  );
 
-  it.runIf(linux)('waits until the group is empty when the leader exits first and a child ignores SIGTERM', async () => {
-    const root = tmp();
-    const { leader, pidFile } = spawnTree(root, { leaderExitsOnTerm: true, childIgnoresTerm: true });
-    await waitUntil(() => existsSync(pidFile), 5000, 'the grandchild');
-    const grand = Number(readFileSync(pidFile, 'utf8'));
+  it.runIf(linux)(
+    'waits until the group is empty when the leader exits first and a child ignores SIGTERM',
+    async () => {
+      const root = tmp();
+      const { leader, pidFile } = spawnTree(root, { leaderExitsOnTerm: true, childIgnoresTerm: true });
+      await waitUntil(() => existsSync(pidFile), 5000, 'the grandchild');
+      const grand = Number(readFileSync(pidFile, 'utf8'));
 
-    const started = Date.now();
-    const r = await stopGroup(leader, null, 500);
+      const started = Date.now();
+      const r = await stopGroup(leader, null, 500);
 
-    expect(r.survivors).toEqual([]);
-    expect(gone(grand)).toBe(true); // the SIGKILL to the group reached it
-    expect(Date.now() - started).toBeGreaterThanOrEqual(400); // it waited for the group, not for the leader
-  });
+      expect(r.survivors).toEqual([]);
+      expect(gone(grand)).toBe(true); // the SIGKILL to the group reached it
+      expect(Date.now() - started).toBeGreaterThanOrEqual(400); // it waited for the group, not for the leader
+    },
+  );
 
   it('never signals a recycled leader pid (another start time)', async () => {
     const signals: Array<[number, string]> = [];
@@ -155,7 +168,11 @@ describe('port check after stop', () => {
   });
 
   it('an unknown holder still names the port', async () => {
-    const held = await checkPortsFree([9], { attempts: 1, isFree: async () => false, holder: async () => null });
+    const held = await checkPortsFree([9], {
+      attempts: 1,
+      isFree: async () => false,
+      holder: async () => null,
+    });
     expect(held).toEqual([{ port: 9 }]);
     expect(heldPortsText(held)).toBe('port 9 is still held');
   });
@@ -229,7 +246,9 @@ function setup(over: Partial<RunManagerDeps> = {}) {
     projectName: 'Toy',
     purpose: 'manual' as const,
     requestId,
-    sources: [{ repoId: randomUUID(), name: 'toy', remoteUrlNormalized: repo.remoteNormalized, branch: 'main' }],
+    sources: [
+      { repoId: randomUUID(), name: 'toy', remoteUrlNormalized: repo.remoteNormalized, branch: 'main' },
+    ],
     services: [],
     portRange: { from: rangeBase, to: rangeBase + 400 },
     ttlAt: new Date(Date.now() + 3600_000).toISOString(),
@@ -318,7 +337,9 @@ describe('teardown with the port check', () => {
     expect(lastStatus(t.sent, t.envId)!.state).toBe('failed');
     held = [];
     // make the re-check due without waiting 30 s
-    const env = (t.mgr as unknown as { envs: Map<string, { stopProblem?: { checkedAt: number } }> }).envs.get(t.envId);
+    const env = (t.mgr as unknown as { envs: Map<string, { stopProblem?: { checkedAt: number } }> }).envs.get(
+      t.envId,
+    );
     if (env?.stopProblem) env.stopProblem.checkedAt = 0;
     await (t.mgr as unknown as { tick(): Promise<void> }).tick();
     expect(lastStatus(t.sent, t.envId)!.state).toBe('stopped');

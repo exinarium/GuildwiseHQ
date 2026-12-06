@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   cardBranchName,
   DEFAULT_MAX_RUN_ENVIRONMENTS,
-  DEFAULT_RUN_PORT_RANGE,
   DEFAULT_RUN_IDLE_MINUTES,
+  DEFAULT_RUN_PORT_RANGE,
   type DevopsRun,
   type ExtendRunRequest,
   expandEnvId,
@@ -28,9 +28,9 @@ import {
   type RunStopCause,
   RunStopProblemSchema,
   runEndReasonFor,
-  stopCauseText,
   type SetRunSettingsRequest,
   type StartRunRequest,
+  stopCauseText,
   streamId,
   validateRunPlan,
   validateRunSettings,
@@ -812,7 +812,10 @@ export async function requestStopIn(
     ],
     { tx },
   );
-  await enqueueRunnerCommand(tx, r.workstation_id, 'run.stop', { envId: r.id, reason: runEndReasonFor(cause) });
+  await enqueueRunnerCommand(tx, r.workstation_id, 'run.stop', {
+    envId: r.id,
+    reason: runEndReasonFor(cause),
+  });
   // A DevOps request that has not started yet has nothing left to do.
   if (r.devops_request_id) {
     const req = await one(tx, 'SELECT status, thread_id, org_id FROM devops_requests WHERE id=$1', [
@@ -1177,12 +1180,11 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         return true;
       }
       if (msg.state === 'failed' && msg.stopProblem) {
-        await exec(tx, 'UPDATE run_environments SET stop_problem=$2::jsonb, last_error=$3, updated_at=$4 WHERE id=$1', [
-          r.id,
-          JSON.stringify(msg.stopProblem),
-          msg.error ?? r.last_error,
-          now,
-        ]);
+        await exec(
+          tx,
+          'UPDATE run_environments SET stop_problem=$2::jsonb, last_error=$3, updated_at=$4 WHERE id=$1',
+          [r.id, JSON.stringify(msg.stopProblem), msg.error ?? r.last_error, now],
+        );
         return true;
       }
       return false;
@@ -1234,7 +1236,11 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
       const rs = RunSettingsSchema.parse(r.project_run_settings ?? {});
       const cap = new Date(r.created_at).getTime() + rs.ttlHours * 3600_000;
       const next = new Date(Math.min(now.getTime() + idleMsOf(rs), cap));
-      await exec(tx, 'UPDATE run_environments SET expires_at=$2, touched_at=$3 WHERE id=$1', [r.id, next, now]);
+      await exec(tx, 'UPDATE run_environments SET expires_at=$2, touched_at=$3 WHERE id=$1', [
+        r.id,
+        next,
+        now,
+      ]);
       await enqueueRunnerCommand(tx, workstationId, 'run.extend', { envId: r.id, ttlAt: next.toISOString() });
       tryVerdict = true; // deliver
     }
@@ -1456,8 +1462,15 @@ export async function expireRuns(ctx: Ctx): Promise<{ stopped: string[] }> {
         const cur = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 FOR UPDATE', [id]);
         if (!cur || cur.stop_requested_at || !isLiveRunState(cur.state)) return;
         const next = new Date(now.getTime() + TEST_ENV_KEEP_MS);
-        await exec(tx, 'UPDATE run_environments SET expires_at=$2, updated_at=$3 WHERE id=$1', [cur.id, next, now]);
-        await enqueueRunnerCommand(tx, cur.workstation_id, 'run.extend', { envId: cur.id, ttlAt: next.toISOString() });
+        await exec(tx, 'UPDATE run_environments SET expires_at=$2, updated_at=$3 WHERE id=$1', [
+          cur.id,
+          next,
+          now,
+        ]);
+        await enqueueRunnerCommand(tx, cur.workstation_id, 'run.extend', {
+          envId: cur.id,
+          ttlAt: next.toISOString(),
+        });
         wss.add(cur.workstation_id);
       });
     } catch (err) {
@@ -1643,7 +1656,10 @@ export async function touchRun(ctx: Ctx, user: AuthSession['user'], id: string):
       next,
       now,
     ]);
-    await enqueueRunnerCommand(tx, r.workstation_id, 'run.extend', { envId: r.id, ttlAt: next.toISOString() });
+    await enqueueRunnerCommand(tx, r.workstation_id, 'run.extend', {
+      envId: r.id,
+      ttlAt: next.toISOString(),
+    });
     return r.workstation_id as string;
   });
   if (wsId) {
@@ -1654,7 +1670,11 @@ export async function touchRun(ctx: Ctx, user: AuthSession['user'], id: string):
 }
 
 /** The panel of a try was closed: the try is stopped (only tries; a branch run or a test copy is never stopped by this). */
-export async function closeRunPanel(ctx: Ctx, user: AuthSession['user'], id: string): Promise<{ stopped: boolean }> {
+export async function closeRunPanel(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  id: string,
+): Promise<{ stopped: boolean }> {
   const wsId = await withAppendTx(ctx.pool, async (tx) => {
     const r = await loadEnv(tx, user.id, id, true);
     if (r.purpose !== 'manual' || !['try', 'try_keep'].includes(r.origin ?? '')) return null;
