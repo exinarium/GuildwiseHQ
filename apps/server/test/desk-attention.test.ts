@@ -3,8 +3,8 @@ import { streamId } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withTx } from '../src/db/tx.ts';
 import { releaseStaleHolds } from '../src/projections/desk-attention.ts';
-import { releaseNote } from '../src/queries/desk-attention.ts';
 import { badgeCountFor } from '../src/push/sender.ts';
+import { releaseNote } from '../src/queries/desk-attention.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { seed } from './helpers/seed.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
@@ -147,7 +147,11 @@ describe('Desk attention: classification', () => {
   });
 
   it('a decision item with no card (a deploy approval) is waiting while open', async () => {
-    const id = await createItem({ kind: 'approval', subkind: 'platform_deploy_approval', data: { deployId: 'd-1' } });
+    const id = await createItem({
+      kind: 'approval',
+      subkind: 'platform_deploy_approval',
+      data: { deployId: 'd-1' },
+    });
     const i = await item(id);
     expect(i.attention).toBe('waiting');
     expect(i.holds).toMatchObject({ action: 'approve_deploy', subject: { kind: 'deploy', id: 'd-1' } });
@@ -175,12 +179,20 @@ describe('Desk attention: automatic release', () => {
     expect(i.releasedNote).toBe(expected);
     expect(i.releasedNote).toMatch(new RegExp(`^${card.ref} merged at \\d{2}:\\d{2}, no longer needs you$`));
     expect(i.attentionTrail).toHaveLength(1);
-    expect(i.attentionTrail[0]).toMatchObject({ kind: 'released', note: `${card.ref} merged, no longer needs you` });
+    expect(i.attentionTrail[0]).toMatchObject({
+      kind: 'released',
+      note: `${card.ref} merged, no longer needs you`,
+    });
   });
 
   it('cancelling a card releases a blocking escalation and records why its questions closed', async () => {
     const card = await w.card();
-    const esc = await createItem({ kind: 'escalation', blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+    const esc = await createItem({
+      kind: 'escalation',
+      blocking: true,
+      cardId: card.id,
+      affectedCardIds: [card.id],
+    });
     const question = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
     await cancel(card.id);
     const e = await item(esc);
@@ -236,7 +248,9 @@ describe('Desk attention: badge', () => {
     const badge = await badgeCountFor(w.t.app.ctx, w.owner.id);
     expect(list.counts.open).toBe(1);
     expect(list.counts.waiting).toBe(1);
-    expect(badge).toBe(list.items.filter((i: any) => i.status === 'open' && i.attention === 'waiting').length);
+    expect(badge).toBe(
+      list.items.filter((i: any) => i.status === 'open' && i.attention === 'waiting').length,
+    );
     expect(badge).toBe(1);
   });
 });
@@ -246,7 +260,12 @@ describe('Desk attention: backfill', () => {
     const card = await w.card();
     const other = await w.card();
     const question = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
-    const merge = await createItem({ kind: 'approval', subkind: 'large_merge', cardId: other.id, affectedCardIds: [other.id] });
+    const merge = await createItem({
+      kind: 'approval',
+      subkind: 'large_merge',
+      cardId: other.id,
+      affectedCardIds: [other.id],
+    });
     // Settled before the release existed: written past the projector.
     await q(`UPDATE cards SET status='done', finalized_at=$2 WHERE id = ANY($1::uuid[])`, [
       [card.id, other.id],

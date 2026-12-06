@@ -168,7 +168,9 @@ export async function rearmMergedQuestion(
     [
       intoId,
       e.createdAt,
-      JSON.stringify([{ at: new Date(e.createdAt).toISOString(), kind: 'waiting_again', note, eventSeq: e.seq.toString() }]),
+      JSON.stringify([
+        { at: new Date(e.createdAt).toISOString(), kind: 'waiting_again', note, eventSeq: e.seq.toString() },
+      ]),
     ],
   );
   return true;

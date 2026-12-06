@@ -85,7 +85,8 @@ export function briefingMail(opts: {
     body.push(heading(`Waiting on you: ${d.waiting.count}${parts.length ? ` (${parts.join(', ')})` : ''}`));
     body.push(list(d.waiting.items, d.waiting.count));
   }
-  if ((d.fyi?.count ?? 0) > 0) body.push(`${plural(d.fyi?.count ?? 0, 'item')} for your information on your Desk.`);
+  if ((d.fyi?.count ?? 0) > 0)
+    body.push(`${plural(d.fyi?.count ?? 0, 'item')} for your information on your Desk.`);
   if (d.blocked.count > 0) {
     body.push(heading(`Blocked: ${d.blocked.count}`));
     body.push(list(d.blocked.items, d.blocked.count));

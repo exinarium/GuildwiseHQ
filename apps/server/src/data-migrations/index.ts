@@ -8,8 +8,8 @@ import { migrateCeoModels } from './ceo-models.ts';
 import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 import { migrateDelegationExplicit } from './delegation-explicit.ts';
 import { migrateDeployRemovedComputers } from './deploy-removed-computers.ts';
-import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateDesignHeldStatus } from './design-held-status.ts';
+import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
 import { migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
@@ -60,15 +60,15 @@ export {
   migrateDeployRemovedComputers,
 } from './deploy-removed-computers.ts';
 export {
-  DESK_ATTENTION_RELEASE_MIGRATION,
-  type DeskAttentionReleaseReport,
-  migrateDeskAttentionRelease,
-} from './desk-attention-release.ts';
-export {
   DESIGN_HELD_STATUS_MIGRATION,
   type DesignHeldStatusReport,
   migrateDesignHeldStatus,
 } from './design-held-status.ts';
+export {
+  DESK_ATTENTION_RELEASE_MIGRATION,
+  type DeskAttentionReleaseReport,
+  migrateDeskAttentionRelease,
+} from './desk-attention-release.ts';
 export {
   GRAPH_BACKFILL_MIGRATION,
   type GraphBackfillReport,

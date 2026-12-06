@@ -370,7 +370,7 @@ export const DeskItemDtoSchema = z.object({
   attentionTrail: z.array(DeskAttentionStepSchema).optional(),
   createdAt: IsoTime,
 });
-export type DeskItemDto =z.infer<typeof DeskItemDtoSchema>;
+export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
 
 export const DeskQuerySchema = z.object({
   projectId: z.uuid().optional(),

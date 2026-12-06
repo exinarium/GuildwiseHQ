@@ -108,7 +108,8 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 
 export function holdOf(r: Row): DeskHold {
   const { action, label } = actionOf(r);
   const data = (r.data ?? {}) as Record<string, unknown>;
-  const firstCard = r.card_id ?? (Array.isArray(r.affected_card_ids) ? (r.affected_card_ids[0] ?? null) : null);
+  const firstCard =
+    r.card_id ?? (Array.isArray(r.affected_card_ids) ? (r.affected_card_ids[0] ?? null) : null);
   if (firstCard) {
     const ref = r.card_id ? (r.card_ref ?? str(data.cardRef)) : str(data.cardRef);
     return { action, label, subject: { kind: 'card', id: firstCard, ref: ref ?? null } };
@@ -143,13 +144,22 @@ function safeZone(tz: string | null | undefined): string {
 }
 
 const dayKey = (d: Date, tz: string) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
 
 /**
  * "GWP-45 merged at 01:57, no longer needs you", the time in the org's time zone; "... merged on 5 Dec at 01:57, ..." when
  * it was not today there. Formatted when read, so it always follows the org's current time zone.
  */
-export function releaseNote(rel: DeskRelease, timezone: string | null | undefined, now: Date = new Date()): string {
+export function releaseNote(
+  rel: DeskRelease,
+  timezone: string | null | undefined,
+  now: Date = new Date(),
+): string {
   const tz = safeZone(timezone);
   const at = new Date(rel.at);
   const hhmm = new Intl.DateTimeFormat('en-GB', {

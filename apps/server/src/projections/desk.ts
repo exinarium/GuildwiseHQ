@@ -323,7 +323,8 @@ export const deskProjectors: Record<string, Projector> = {
   // A cancelled card no longer needs its questions answered.
   CardCancelled: async (tx, e) => {
     const p = ev<'CardCancelled'>(e).payload;
-    const ref = (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
+    const ref =
+      (await one<{ ref: string }>(tx, 'SELECT ref FROM cards WHERE id=$1', [p.cardId]))?.ref ?? 'The card';
     await exec(
       tx,
       `UPDATE desk_items SET status='superseded', updated_at=$2, attention_trail = attention_trail || $3::jsonb

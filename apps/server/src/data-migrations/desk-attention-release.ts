@@ -19,7 +19,8 @@ export async function migrateDeskAttentionRelease(
   env: DataMigrationEnv,
 ): Promise<DeskAttentionReleaseReport | null> {
   const { pool, clock, log } = env;
-  const done = () => one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [DESK_ATTENTION_RELEASE_MIGRATION]);
+  const done = () =>
+    one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [DESK_ATTENTION_RELEASE_MIGRATION]);
   if (await done()) return null;
   const lock = await pool.connect();
   try {

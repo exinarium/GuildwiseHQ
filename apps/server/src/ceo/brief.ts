@@ -410,8 +410,7 @@ export async function buildOwnerContext(
         'Desk items that need the owner now (replaces the earlier list)',
         desk
           .map(
-            (d) =>
-              `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
+            (d) => `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
           )
           .join('\n') || 'none',
       ),
@@ -422,8 +421,7 @@ export async function buildOwnerContext(
         'Desk items that need the owner (titles written by agents)',
         desk
           .map(
-            (d) =>
-              `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
+            (d) => `[waiting] ${d.kind}${d.subkind ? `:${d.subkind}` : ''} ${String(d.title).slice(0, 140)}`,
           )
           .join('\n'),
       ),
