@@ -16,8 +16,8 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
 import { sandboxGate } from './agents.ts';
 import { cardMessage, orgScope, projectScope, userActor } from './common.ts';
-import { devopsRetireEvents } from './devops-retire.ts';
 import { settleSwitchItemsOn } from './devops.ts';
+import { devopsRetireEvents } from './devops-retire.ts';
 import { assertTargetRuntime, loadSourceWorkstation, prepareAgentMove } from './sharing.ts';
 import { unlinkWorkstationIn } from './workstations.ts';
 

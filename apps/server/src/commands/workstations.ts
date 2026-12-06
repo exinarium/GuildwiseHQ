@@ -505,7 +505,13 @@ export async function unlinkWorkstationIn(
     events.push(...(await computerRemovedEvents(tx, { workstationId: id, now: ctx.clock.now() })));
     await ctx.store.append(events, { tx });
     // every request of the workstation failed above: its switch items close through the one leave rule
-    await settleSwitchItemsOn(ctx, tx, id, { userId: user.id }, 'The workstation was unpaired; the request failed.');
+    await settleSwitchItemsOn(
+      ctx,
+      tx,
+      id,
+      { userId: user.id },
+      'The workstation was unpaired; the request failed.',
+    );
     await exec(
       tx,
       `UPDATE runner_commands SET status='failed', last_error='workstation unpaired' WHERE workstation_id=$1 AND status IN ('pending','sent')`,

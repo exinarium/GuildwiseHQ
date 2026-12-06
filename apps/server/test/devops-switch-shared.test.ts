@@ -344,7 +344,9 @@ describe("hand-over takes the next request's own offer", () => {
 // ------------------------------------------------------------------ the count, retire and Always (GWP-29 leftovers)
 
 const itemRow = async (id: string) =>
-  (await q('SELECT status, repeat_count, answer_option, answered_by, data FROM desk_items WHERE id=$1', [id]))[0]!;
+  (
+    await q('SELECT status, repeat_count, answer_option, answered_by, data FROM desk_items WHERE id=$1', [id])
+  )[0]!;
 /** The Desk DTO's count: "<n> more requests wait" is repeatCount - 1; no repeatCount means no line. */
 const dtoCount = async (id: string) => {
   const res = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
@@ -379,9 +381,10 @@ describe('the count of a shared item follows the requests still attached', () =>
     expect((await itemRow(item)).status).toBe('open');
     expect(Number((await itemRow(item)).repeat_count)).toBe(2);
     expect(await dtoCount(item)).toBe(2); // "1 more request waits"
-    const recounted = await q(`SELECT payload FROM events WHERE type='DeskItemRecounted' AND payload->>'deskItemId'=$1`, [
-      item,
-    ]);
+    const recounted = await q(
+      `SELECT payload FROM events WHERE type='DeskItemRecounted' AND payload->>'deskItemId'=$1`,
+      [item],
+    );
     expect(recounted.map((e) => e.payload.count)).toEqual([2]);
 
     // b finishes (fails) and leaves: down to 1, and the Desk shows no "more requests" line
@@ -433,9 +436,8 @@ describe('retiring one of two DevOps engineers on one workstation', () => {
        VALUES ($1, 'Other org', $1, 'active', now(), 'free', 'cli', now())`,
       [other],
     );
-    const first = (
-      await q(`SELECT devops_agent_id FROM devops_requests WHERE id=$1`, [requestId])
-    )[0]!.devops_agent_id as string;
+    const first = (await q(`SELECT devops_agent_id FROM devops_requests WHERE id=$1`, [requestId]))[0]!
+      .devops_agent_id as string;
     const id = randomUUID();
     await q(
       `INSERT INTO agents
