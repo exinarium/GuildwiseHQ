@@ -174,6 +174,67 @@ export const DirectAppSchema = z.object({
 });
 export type DirectApp = z.infer<typeof DirectAppSchema>;
 
+// ------------------------------------------------------------------------------ build settings of a compose service
+
+/** A Docker build argument name (a shell and Dockerfile identifier). */
+export const BuildArgNameSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z_][A-Za-z0-9_]{0,127}$/,
+    'a build argument name has letters, digits and _ and does not start with a digit',
+  );
+
+/**
+ * A build argument: plain text, or the NAME of a deploy secret that the deploying computer resolves when the deploy runs. A
+ * secret is only ever stored as its name: the value never enters setup.json, the scripts or the preview.
+ */
+export const BuildArgSchema = z.union([
+  z
+    .object({
+      name: BuildArgNameSchema,
+      value: z
+        .string()
+        .max(1000)
+        .refine((v) => !/[\0\r\n]/.test(v), 'a build argument is one line'),
+    })
+    .strict(),
+  z
+    .object({
+      name: BuildArgNameSchema,
+      secret: z.string().regex(SECRET_NAME, 'a secret name is UPPER_SNAKE_CASE'),
+    })
+    .strict(),
+]);
+export type BuildArg = z.infer<typeof BuildArgSchema>;
+export const isSecretArg = (a: BuildArg): a is Extract<BuildArg, { secret: string }> => 'secret' in a;
+
+export const BuildTargetSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/,
+    'a build target is the name of a Dockerfile stage (letters, digits, . _ -)',
+  );
+
+/** Build settings of one service. Both keys are optional with no default, and an argument list is never empty. */
+export const ServiceBuildSchema = z
+  .object({
+    args: z.array(BuildArgSchema).min(1).max(30).optional(),
+    target: BuildTargetSchema.optional(),
+  })
+  .strict();
+export type ServiceBuild = z.infer<typeof ServiceBuildSchema>;
+
+/** Another service of the same compose file that is rebuilt from the approved version and restarted with the app. */
+export const AlsoRebuildSchema = z
+  .object({
+    service: ServiceNameSchema,
+    /** Its own image name, so its versions and rollback are separate. */
+    imageName: ImageNameSchema,
+    build: ServiceBuildSchema.optional(),
+  })
+  .strict();
+export type AlsoRebuild = z.infer<typeof AlsoRebuildSchema>;
+
 export const SetupAppSchema = z.object({
   /** The compose file of the app: local (`~/...` allowed) or an absolute path on the server. */
   composeFile: LocalPathSchema,
@@ -197,6 +258,10 @@ export const SetupAppSchema = z.object({
    */
   imageKeep: z.number().int().min(1).max(50).default(5),
   appUrl: SetupUrlSchema.optional(),
+  /** Build settings of the app service. Absent: built as before (the approved version as the context, nothing else). */
+  build: ServiceBuildSchema.optional(),
+  /** Other services of the same compose file that are rebuilt from the approved version and restarted with the app. */
+  alsoRebuild: z.array(AlsoRebuildSchema).min(1).max(8).optional(),
 });
 export type SetupApp = z.infer<typeof SetupAppSchema>;
 
@@ -443,10 +508,16 @@ export function validateEnvShape(
   },
 ): string[] {
   if (e.mode === 'custom') return [];
-  if (e.runtime === 'direct') return validateDirectShape(e);
+  if (e.runtime === 'direct')
+    return [
+      ...validateDirectShape(e),
+      ...(e.app.build || e.app.alsoRebuild
+        ? ['Build settings belong to an app that runs in Docker.']
+        : []),
+    ];
   if (e.direct)
     return ['Settings for an app that runs directly belong to an environment that runs directly.'];
-  const out: string[] = [];
+  const out: string[] = validateBuildShape(e);
   const kinds = e.steps.map((s) => s.kind);
   for (const k of kinds)
     if (!ALLOWED[e.hosting].includes(k))
@@ -532,6 +603,58 @@ export function validateEnvShape(
   return out;
 }
 
+/** Plain-words problems with the build settings (arguments, target, other services) of a Docker environment. */
+function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): string[] {
+  const out: string[] = [];
+  const a = e.app;
+  const builds: Array<{ service: string; build?: ServiceBuild }> = [
+    { service: a.service, build: a.build },
+    ...(a.alsoRebuild ?? []),
+  ];
+  for (const b of builds) {
+    const names = (b.build?.args ?? []).map((x) => x.name);
+    const dup = names.find((n, i) => names.indexOf(n) !== i);
+    if (dup) out.push(`The build argument ${dup} of "${b.service}" is listed twice.`);
+  }
+  const extra = a.alsoRebuild ?? [];
+  const dbServices = e.steps.flatMap((s) => (s.kind === 'db_backup' ? [s.service] : []));
+  extra.forEach((x, i) => {
+    if (x.service === a.service)
+      out.push(`"${x.service}" is the app itself: it is always rebuilt, so it does not belong in the other parts.`);
+    else if (extra.findIndex((y) => y.service === x.service) !== i)
+      out.push(`"${x.service}" is listed twice in the other parts to rebuild.`);
+    if (dbServices.includes(x.service))
+      out.push(`"${x.service}" runs the database: it is backed up, never rebuilt.`);
+    if (x.imageName === a.imageName)
+      out.push(`"${x.service}" needs its own image name (not the app's ${a.imageName}).`);
+    else if (extra.findIndex((y) => y.imageName === x.imageName) !== i)
+      out.push(`The image name ${x.imageName} is used by two parts.`);
+  });
+  if (e.hosting === 'ssh') {
+    if (a.alsoRebuild)
+      out.push('Rebuilding more than one part is available for apps on this computer, not yet on a server.');
+    if (a.build && !e.steps.some((s) => s.kind === 'build_image_local'))
+      out.push(
+        updateMethodOf(e) === 'build_on_server'
+          ? 'Build settings on a server need the image to be built on this computer (a secret cannot be sent to the server safely): build here, or remove the build settings.'
+          : 'Build settings need a step that builds the image on this computer.',
+      );
+  }
+  return out;
+}
+
+/** The deploy secrets that build arguments name, in order, without repeats. */
+export function buildSecretNames(env: Pick<SetupEnv, 'app'>): string[] {
+  const all = [env.app.build, ...(env.app.alsoRebuild ?? []).map((x) => x.build)].flatMap((b) =>
+    (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])),
+  );
+  return [...new Set(all)];
+}
+
+/** Does this environment use build settings (arguments, a target or other services)? Absent: the scripts are as before. */
+export const hasBuildSettings = (env: Pick<SetupEnv, 'app'>): boolean =>
+  !!env.app.build || !!env.app.alsoRebuild;
+
 export type SetupParse = { ok: true; setup: DeliverySetup } | { ok: false; error: string };
 
 export function parseSetup(raw: unknown): SetupParse {
@@ -589,6 +712,8 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
     case 'build_image_server':
       return `The server builds the new image from those files (only "${env.app.service}" is built).`;
     case 'compose_up_local':
+      if (env.app.alsoRebuild)
+        return `Rebuild ${[env.app.service, ...env.app.alsoRebuild.map((x) => x.service)].map((x) => `"${x}"`).join(', ')} on this computer from the approved version, then restart only those (nothing else is stopped). If a build fails, nothing is switched.`;
       return `Rebuild and restart only "${env.app.service}" on this computer, from the approved version (nothing else is stopped).`;
     case 'compose_up_remote':
       return `Restart only "${env.app.service}" on the server (nothing else is stopped).`;
