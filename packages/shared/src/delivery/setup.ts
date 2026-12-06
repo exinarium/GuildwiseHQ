@@ -511,9 +511,7 @@ export function validateEnvShape(
   if (e.runtime === 'direct')
     return [
       ...validateDirectShape(e),
-      ...(e.app.build || e.app.alsoRebuild
-        ? ['Build settings belong to an app that runs in Docker.']
-        : []),
+      ...(e.app.build || e.app.alsoRebuild ? ['Build settings belong to an app that runs in Docker.'] : []),
     ];
   if (e.direct)
     return ['Settings for an app that runs directly belong to an environment that runs directly.'];
@@ -620,7 +618,9 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
   const dbServices = e.steps.flatMap((s) => (s.kind === 'db_backup' ? [s.service] : []));
   extra.forEach((x, i) => {
     if (x.service === a.service)
-      out.push(`"${x.service}" is the app itself: it is always rebuilt, so it does not belong in the other parts.`);
+      out.push(
+        `"${x.service}" is the app itself: it is always rebuilt, so it does not belong in the other parts.`,
+      );
     else if (extra.findIndex((y) => y.service === x.service) !== i)
       out.push(`"${x.service}" is listed twice in the other parts to rebuild.`);
     if (dbServices.includes(x.service))

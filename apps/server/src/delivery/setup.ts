@@ -1,6 +1,6 @@
 import {
-  blockersFor,
   type BuildCommandLine,
+  blockersFor,
   buildCommandLines,
   buildSecretNames,
   type ChangeItem,
@@ -453,7 +453,9 @@ export async function previewSetup(
   if (neededSecrets.length) {
     const held = new Set(
       (
-        await rows(ctx.pool, 'SELECT DISTINCT name FROM deploy_secret_status WHERE project_id=$1', [projectId])
+        await rows(ctx.pool, 'SELECT DISTINCT name FROM deploy_secret_status WHERE project_id=$1', [
+          projectId,
+        ])
       ).map((r) => r.name as string),
     );
     for (const { env, secret } of neededSecrets)

@@ -199,10 +199,7 @@ interface BuildUnit {
 
 function buildUnits(env: SetupEnv): BuildUnit[] {
   const a = env.app;
-  const all = [
-    { service: a.service, imageName: a.imageName, build: a.build },
-    ...(a.alsoRebuild ?? []),
-  ];
+  const all = [{ service: a.service, imageName: a.imageName, build: a.build }, ...(a.alsoRebuild ?? [])];
   return all.map((x, i) => {
     const sfx = i === 0 ? '' : `_${i + 1}`;
     return {
@@ -242,10 +239,17 @@ function argsShown(b: ServiceBuild | undefined): BuildCommandLine['args'] {
   );
 }
 
-function commandText(service: string, command: string, target: string | null, args: BuildCommandLine['args']) {
+function commandText(
+  service: string,
+  command: string,
+  target: string | null,
+  args: BuildCommandLine['args'],
+) {
   const details = [
     target ? `target ${target}` : 'no target',
-    args.length ? `build arguments ${args.map((x) => `${x.name}=${x.shown}`).join(' ')}` : 'no build arguments',
+    args.length
+      ? `build arguments ${args.map((x) => `${x.name}=${x.shown}`).join(' ')}`
+      : 'no build arguments',
   ].join('; ');
   return `build ${service}: ${command} (${details})`;
 }
@@ -282,7 +286,13 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
     ];
   }
   if (kinds.includes('build_image_server'))
-    return [line(a.service, `docker compose -f ${a.composeFile} -f <build override> build ${a.service} (on the server)`, undefined)];
+    return [
+      line(
+        a.service,
+        `docker compose -f ${a.composeFile} -f <build override> build ${a.service} (on the server)`,
+        undefined,
+      ),
+    ];
   return [];
 }
 
@@ -305,7 +315,9 @@ function secretChecks(u: BuildUnit, stepNo: number): string[] {
 function overrideWriter(units: BuildUnit[]): string[] {
   const exports = units.flatMap((u) =>
     (u.build?.args ?? []).map((x, j) =>
-      isSecretArg(x) ? sh`  export ${baVar(u, j)}="@{${x.secret}:-}"` : `  export ${baVar(u, j)}=${shq(x.value)}`,
+      isSecretArg(x)
+        ? sh`  export ${baVar(u, j)}="@{${x.secret}:-}"`
+        : `  export ${baVar(u, j)}=${shq(x.value)}`,
     ),
   );
   const body = units.flatMap((u) => [
@@ -401,7 +413,9 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
       ? [
           '# every part to rebuild must be in the compose file (also the ones whose profile is off)',
           `svc_known() { { dc --profile '*' config --services 2>/dev/null || dc config --services; } | grep -x -- "$1" >/dev/null; }`,
-          ...extra.map((u) => `svc_known "$${u.svc}" || die "the compose file has no service called $${u.svc}"`),
+          ...extra.map(
+            (u) => `svc_known "$${u.svc}" || die "the compose file has no service called $${u.svc}"`,
+          ),
         ]
       : []),
     '',
@@ -534,7 +548,9 @@ function localGuardMany(env: SetupEnv): string[] {
           '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
           '    fi',
         ]
-      : [`    say ${shq(`automatic rollback is switched off; ${svcNames(units)} may be running the new version`)}`]),
+      : [
+          `    say ${shq(`automatic rollback is switched off; ${svcNames(units)} may be running the new version`)}`,
+        ]),
     '  fi',
     '  rm -rf -- "$WORK"',
     '  if [ "$rc" -eq 0 ] && [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then rc=1; fi',
@@ -550,7 +566,11 @@ function localStep(s: DeployStep, i: number, env: SetupEnv): string[] {
   const a = env.app;
   const custom = hasBuildSettings(env);
   if (custom && s.kind === 'compose_up_local') return composeUpCustom(i, env);
-  if (custom && s.kind === 'compose_run' && buildUnits(env).some((u) => u.service === (s.service ?? a.service)))
+  if (
+    custom &&
+    s.kind === 'compose_run' &&
+    buildUnits(env).some((u) => u.service === (s.service ?? a.service))
+  )
     return composeRunCustom(s, i, env);
   switch (s.kind) {
     case 'db_backup':
@@ -630,7 +650,11 @@ function localStep(s: DeployStep, i: number, env: SetupEnv): string[] {
 }
 
 /** compose_run with build settings: the command runs in an image built with the same override as the restart. */
-function composeRunCustom(s: Extract<DeployStep, { kind: 'compose_run' }>, i: number, env: SetupEnv): string[] {
+function composeRunCustom(
+  s: Extract<DeployStep, { kind: 'compose_run' }>,
+  i: number,
+  env: SetupEnv,
+): string[] {
   const stepNo = i + 1;
   const runService = s.service ?? env.app.service;
   const units = buildUnits(env);
@@ -1109,13 +1133,15 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         sh`case "$CHECKOUT" in /*) ;; *) die "AOM_DEPLOY_CHECKOUT must be a full path" ;; esac`,
         'if docker image inspect "$TAG" >/dev/null 2>&1; then',
         '  say "image $TAG already exists here"',
-        ...(env.app.build ? sshBuildCustom(i, env) : [
-        'elif [ "$DRY_RUN" = 1 ]; then',
-        '  would "build $TAG from the approved version"',
-        'else',
-        '  docker build -t "$TAG" "$CHECKOUT"',
-        'fi',
-        ]),
+        ...(env.app.build
+          ? sshBuildCustom(i, env)
+          : [
+              'elif [ "$DRY_RUN" = 1 ]; then',
+              '  would "build $TAG from the approved version"',
+              'else',
+              '  docker build -t "$TAG" "$CHECKOUT"',
+              'fi',
+            ]),
       ];
     case 'ship_image_ssh':
       return [

@@ -78,7 +78,9 @@ describe('BuildSettings', () => {
     expect(screen.queryByTestId('also-rebuild-postgres')).toBeNull();
     fireEvent.change(screen.getByTestId('build-app-target'), { target: { value: 'runtime' } });
     fireEvent.click(screen.getByTestId('build-app-arg-add'));
-    fireEvent.change(screen.getByTestId('build-app-arg-name'), { target: { value: 'AOM_RUNNER_RELEASE_PUBKEY' } });
+    fireEvent.change(screen.getByTestId('build-app-arg-name'), {
+      target: { value: 'AOM_RUNNER_RELEASE_PUBKEY' },
+    });
     fireEvent.change(screen.getByTestId('build-app-arg-kind'), { target: { value: 'secret' } });
     fireEvent.change(screen.getByTestId('build-app-arg-value'), { target: { value: 'UAT_RUNNER_PUBKEY' } });
     fireEvent.click(screen.getByTestId('also-rebuild-video-worker'));

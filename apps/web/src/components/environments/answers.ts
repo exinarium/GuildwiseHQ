@@ -443,7 +443,9 @@ export function buildOf(b: BuildAnswers | undefined): ServiceBuild | undefined {
   const args = b.args
     .filter((x) => x.name.trim())
     .map((x) =>
-      x.kind === 'secret' ? { name: x.name.trim(), secret: x.value.trim() } : { name: x.name.trim(), value: x.value },
+      x.kind === 'secret'
+        ? { name: x.name.trim(), secret: x.value.trim() }
+        : { name: x.name.trim(), value: x.value },
     );
   const target = b.target.trim();
   if (!args.length && !target) return undefined;
@@ -454,7 +456,9 @@ export function buildAnswersOf(b: ServiceBuild | undefined): BuildAnswers {
   return {
     target: b?.target ?? '',
     args: (b?.args ?? []).map((x) =>
-      'secret' in x ? { name: x.name, kind: 'secret', value: x.secret } : { name: x.name, kind: 'text', value: x.value },
+      'secret' in x
+        ? { name: x.name, kind: 'secret', value: x.secret }
+        : { name: x.name, kind: 'text', value: x.value },
     ),
   };
 }
@@ -474,12 +478,20 @@ function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
     .filter((x) => x.service)
     .map((x) => {
       const b = buildOf(x.build);
-      return { service: x.service, imageName: x.imageName || guessExtraImage(a.imageName, x.service), ...(b ? { build: b } : {}) };
+      return {
+        service: x.service,
+        imageName: x.imageName || guessExtraImage(a.imageName, x.service),
+        ...(b ? { build: b } : {}),
+      };
     });
   if (!build && !extra.length) return env;
   return {
     ...env,
-    app: { ...env.app, ...(build ? { build } : {}), ...(extra.length && a.hosting !== 'ssh' ? { alsoRebuild: extra } : {}) },
+    app: {
+      ...env.app,
+      ...(build ? { build } : {}),
+      ...(extra.length && a.hosting !== 'ssh' ? { alsoRebuild: extra } : {}),
+    },
   };
 }
 

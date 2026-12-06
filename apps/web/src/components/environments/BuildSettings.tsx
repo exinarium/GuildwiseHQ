@@ -37,7 +37,10 @@ function BuildEditor({
         hint="The stage of the Dockerfile to build. Empty: the one your compose file names."
         autoCapitalize="none"
         spellCheck={false}
-        error={errorOf(!value.target.trim() || BuildTargetSchema.safeParse(value.target.trim()).success, 'letters, digits and . _ - only')}
+        error={errorOf(
+          !value.target.trim() || BuildTargetSchema.safeParse(value.target.trim()).success,
+          'letters, digits and . _ - only',
+        )}
         onChange={(e) => onChange({ ...value, target: e.target.value })}
         data-testid={`${testId}-target`}
       />
@@ -51,7 +54,10 @@ function BuildEditor({
             placeholder="RUNNER_RELEASE"
             autoCapitalize="none"
             spellCheck={false}
-            error={errorOf(!a.name || BuildArgNameSchema.safeParse(a.name).success, 'letters, digits and _ only')}
+            error={errorOf(
+              !a.name || BuildArgNameSchema.safeParse(a.name).success,
+              'letters, digits and _ only',
+            )}
             onChange={(e) => setArg(i, { name: e.target.value.trim() })}
             data-testid={`${testId}-arg-name`}
           />
@@ -77,7 +83,9 @@ function BuildEditor({
                 ? errorOf(!a.value || SECRET_RE.test(a.value), 'UPPER_SNAKE_CASE')
                 : errorOf(!/[\r\n]/.test(a.value), 'one line')
             }
-            onChange={(e) => setArg(i, { value: a.kind === 'secret' ? e.target.value.trim() : e.target.value })}
+            onChange={(e) =>
+              setArg(i, { value: a.kind === 'secret' ? e.target.value.trim() : e.target.value })
+            }
             data-testid={`${testId}-arg-value`}
           />
           <Button
@@ -91,8 +99,8 @@ function BuildEditor({
       ))}
       {value.args.some((a) => a.kind === 'secret') && (
         <p className="text-sm text-fg-muted">
-          A secret is stored only by its name. Set its value under Secrets after saving: the computer that deploys
-          fills it in, and it shows as **** in the preview, the dry run and the deploy log.
+          A secret is stored only by its name. Set its value under Secrets after saving: the computer that
+          deploys fills it in, and it shows as **** in the preview, the dry run and the deploy log.
         </p>
       )}
       <div>
@@ -157,7 +165,11 @@ export function BuildSettings({
                           e.target.checked
                             ? [
                                 ...extra,
-                                { service: name, imageName: guessExtraImage(answers.imageName, name), build: emptyBuild() },
+                                {
+                                  service: name,
+                                  imageName: guessExtraImage(answers.imageName, name),
+                                  build: emptyBuild(),
+                                },
                               ]
                             : extra.filter((x) => x.service !== name),
                         )
@@ -174,13 +186,19 @@ export function BuildSettings({
                         autoCapitalize="none"
                         spellCheck={false}
                         onChange={(e) =>
-                          setExtra(extra.map((x) => (x.service === name ? { ...x, imageName: e.target.value.trim() } : x)))
+                          setExtra(
+                            extra.map((x) =>
+                              x.service === name ? { ...x, imageName: e.target.value.trim() } : x,
+                            ),
+                          )
                         }
                         data-testid={`also-rebuild-${name}-image`}
                       />
                       <BuildEditor
                         value={picked.build}
-                        onChange={(b) => setExtra(extra.map((x) => (x.service === name ? { ...x, build: b } : x)))}
+                        onChange={(b) =>
+                          setExtra(extra.map((x) => (x.service === name ? { ...x, build: b } : x)))
+                        }
                         allowSecret={allowSecret}
                         testId={`build-${name}`}
                       />

@@ -29,7 +29,9 @@ const CLOUD = {
       { name: 'AOM_RUNNER_RELEASE_PUBKEY', secret: 'UAT_RUNNER_PUBKEY' },
     ],
   },
-  alsoRebuild: [{ service: 'video-worker', imageName: 'aom-uat-video-worker', build: { target: 'video-worker' } }],
+  alsoRebuild: [
+    { service: 'video-worker', imageName: 'aom-uat-video-worker', build: { target: 'video-worker' } },
+  ],
 };
 
 const compile = (input: unknown) => {
@@ -71,10 +73,21 @@ describe('build settings: the model', () => {
   });
 
   it('refuses a duplicate argument, the app as another part, the database part and a shared image name', () => {
-    expect(issues(withBuild({ build: { args: [{ name: 'A', value: '1' }, { name: 'A', value: '2' }] } })).join()).toMatch(
-      /A of "app" is listed twice/,
+    expect(
+      issues(
+        withBuild({
+          build: {
+            args: [
+              { name: 'A', value: '1' },
+              { name: 'A', value: '2' },
+            ],
+          },
+        }),
+      ).join(),
+    ).toMatch(/A of "app" is listed twice/);
+    expect(issues(withBuild({ alsoRebuild: [{ service: 'app', imageName: 'x' }] })).join()).toMatch(
+      /the app itself/,
     );
-    expect(issues(withBuild({ alsoRebuild: [{ service: 'app', imageName: 'x' }] })).join()).toMatch(/the app itself/);
     expect(issues(withBuild({ alsoRebuild: [{ service: 'postgres', imageName: 'x' }] })).join()).toMatch(
       /runs the database/,
     );
@@ -93,8 +106,24 @@ describe('build settings: the model', () => {
   it('buildSecretNames lists the secrets of every part once, in order', () => {
     const env = {
       app: {
-        build: { args: [{ name: 'A', secret: 'S1' }, { name: 'B', value: 'x' }] },
-        alsoRebuild: [{ service: 'w', imageName: 'w', build: { args: [{ name: 'C', secret: 'S2' }, { name: 'D', secret: 'S1' }] } }],
+        build: {
+          args: [
+            { name: 'A', secret: 'S1' },
+            { name: 'B', value: 'x' },
+          ],
+        },
+        alsoRebuild: [
+          {
+            service: 'w',
+            imageName: 'w',
+            build: {
+              args: [
+                { name: 'C', secret: 'S2' },
+                { name: 'D', secret: 'S1' },
+              ],
+            },
+          },
+        ],
       },
     } as unknown as Parameters<typeof buildSecretNames>[0];
     expect(buildSecretNames(env)).toEqual(['S1', 'S2']);
@@ -108,7 +137,10 @@ describe('build settings: the compiled files', () => {
   it('the recipe names the secret, so the deploying computer resolves it and hides it in the log', () => {
     const recipe = parseRecipe(fileOf(r, 'recipe.yaml'));
     expect(recipe.ok).toBe(true);
-    if (recipe.ok) expect(recipe.recipe.environments.find((e) => e.name === 'uat')?.secrets).toEqual(['UAT_RUNNER_PUBKEY']);
+    if (recipe.ok)
+      expect(recipe.recipe.environments.find((e) => e.name === 'uat')?.secrets).toEqual([
+        'UAT_RUNNER_PUBKEY',
+      ]);
   });
 
   it('the script passes bash -n', () => {
@@ -130,7 +162,9 @@ describe('build settings: the compiled files', () => {
     expect(b1).toBeGreaterThan(0);
     expect(b1 < b2 && b2 < sw && sw < up).toBe(true);
     expect(script).toContain('step 2, service video-worker: the build failed (target video-worker)');
-    expect(script).toContain('step 2, service app: the build argument AOM_RUNNER_RELEASE_PUBKEY needs the secret UAT_RUNNER_PUBKEY');
+    expect(script).toContain(
+      'step 2, service app: the build argument AOM_RUNNER_RELEASE_PUBKEY needs the secret UAT_RUNNER_PUBKEY',
+    );
   });
 
   it('the dry run prints the masked build commands', () => {
@@ -158,7 +192,9 @@ describe('build settings: the compiled files', () => {
 
   it('a server that builds here passes the arguments by name only', () => {
     const s = fileOf(compile(withBuild({}, { build: CLOUD.build })), 'scripts/production.sh');
-    expect(s).toContain(`docker build -t "$TAG" --target 'runtime' --build-arg RUNNER_RELEASE --build-arg AOM_RUNNER_RELEASE_PUBKEY "$CHECKOUT"`);
+    expect(s).toContain(
+      `docker build -t "$TAG" --target 'runtime' --build-arg RUNNER_RELEASE --build-arg AOM_RUNNER_RELEASE_PUBKEY "$CHECKOUT"`,
+    );
     expect(s).toContain('export AOM_RUNNER_RELEASE_PUBKEY="${UAT_RUNNER_PUBKEY:-}"');
     expect(spawnSync('bash', ['-n'], { input: s }).status).toBe(0);
   });
