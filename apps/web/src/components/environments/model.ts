@@ -328,6 +328,20 @@ function withServerState(info: CardInfo, status: EnvStatusDto, place: PlaceVm | 
                         : 'update'
                       : null;
   const state: CardState = st === 'unhealthy' ? 'failed' : st;
+  // the own deploy script changed or went away: approving would still pin the old hash, so the way on is to review it
+  if (status.ownScript?.problem)
+    return {
+      ...info,
+      state,
+      chip: { label: 'Script changed', tone: 'amber' },
+      sentence: status.stateText,
+      action: 'review',
+      strip: {
+        saved: status.savedState ? status.savedState !== 'none' : info.strip.saved,
+        tried: status.triedState ? status.triedState === 'tried' : info.strip.tried,
+        approved: false,
+      },
+    };
   return {
     ...info,
     state,
@@ -500,6 +514,7 @@ export const updateMethod = (env: SetupEnv): UpdateMethod => updateMethodOf(env)
 
 /** "Updates the existing app by copying it from your computer" / "Starts with your start steps". */
 export function howItStarts(env: SetupEnv, hasPlan: boolean): string {
+  if (env.ownScript) return `Updates with your own script ${env.ownScript.path}.`;
   if (env.hosting === 'ssh') return `Updates the existing app: ${METHOD_TEXT[updateMethodOf(env)].short}.`;
   if (env.app.composeFile) return `Updates the app that is already running (${env.app.service}).`;
   return hasPlan ? 'Starts with your start steps.' : 'Starts a new copy.';

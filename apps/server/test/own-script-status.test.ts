@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { ownScriptStatus } from '../src/delivery/environments.ts';
+
+const PATH = 'deploy/gwp/deploy-uat.sh';
+const SHA = 'a'.repeat(64);
+const recipe = (over: Record<string, unknown> = {}) => ({
+  parsed: { environments: [{ name: 'uat', ownScript: { path: PATH, sha256: SHA } }, { name: 'live' }] },
+  lint: [],
+  approved_at: '2026-12-01T10:00:00Z',
+  ...over,
+});
+const refused = (summary: string, at = '2026-12-02T10:00:00Z') => ({
+  env: 'uat',
+  status: 'refused',
+  summary,
+  created_at: at,
+});
+
+describe('ownScriptStatus', () => {
+  it('no pinned script: null; a pinned script with nothing wrong: no problem', () => {
+    expect(ownScriptStatus(recipe(), 'live', [])).toBeNull();
+    expect(ownScriptStatus(recipe(), 'uat', [])).toEqual({ path: PATH, sha256: SHA, problem: null });
+  });
+
+  it('the inspect lint says changed or missing', () => {
+    const r = recipe({ lint: [{ code: 'own_script_changed', env: 'uat' }] });
+    expect(ownScriptStatus(r, 'uat', [])?.problem).toBe('changed');
+    const m = recipe({ lint: [{ code: 'own_script_missing', env: 'uat' }] });
+    expect(ownScriptStatus(m, 'uat', [])?.problem).toBe('missing');
+  });
+
+  it('the last deploy was refused for a changed script after the approval; an older refusal does not count', () => {
+    const text = `refused: script changed since approval, approve again (${PATH})`;
+    expect(ownScriptStatus(recipe(), 'uat', [refused(text)])?.problem).toBe('changed');
+    expect(ownScriptStatus(recipe(), 'uat', [refused(text, '2026-11-30T10:00:00Z')])?.problem).toBeNull();
+    const gone = `refused: the deploy script ${PATH} is not in the vault any more: pick it again and approve`;
+    expect(ownScriptStatus(recipe(), 'uat', [refused(gone)])?.problem).toBe('missing');
+    const ok = { env: 'uat', status: 'succeeded', summary: 'deployed', created_at: '2026-12-03T10:00:00Z' };
+    expect(ownScriptStatus(recipe(), 'uat', [ok, refused(text)])?.problem).toBeNull();
+  });
+});

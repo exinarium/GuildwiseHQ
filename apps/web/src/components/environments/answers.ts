@@ -417,6 +417,39 @@ export interface Answers {
   appBuild?: BuildAnswers;
   /** Other services rebuilt from the approved version and restarted with the app. */
   alsoRebuild?: AlsoRebuildAnswers[];
+  /** How each update runs: Guildwise's steps (default) or the project's own deploy script from the vault. */
+  updateBy?: 'generated' | 'own';
+  /** The own deploy script, when `updateBy` is `own`. */
+  ownScript?: OwnScriptAnswers;
+}
+
+export interface OwnScriptAnswers {
+  path: string;
+  sha256: string;
+  /** Fixed arguments, separated by spaces. */
+  args: string;
+  /** Other compose services the script updates (put back with the app when the update fails). */
+  services: string[];
+}
+
+/**
+ * An environment that runs the project's own deploy script: Guildwise's steps are replaced by the script (the database
+ * backup stays), and no build settings apply. Switching back to Guildwise's steps rebuilds the environment from the answers.
+ */
+function withOwnScript(env: SetupEnv, own: OwnScriptAnswers): SetupEnv {
+  const backup = env.steps.filter((s) => s.kind === 'db_backup');
+  const { build: _b, alsoRebuild: _r, ...app } = env.app;
+  return {
+    ...env,
+    app,
+    steps: backup,
+    ownScript: {
+      path: own.path,
+      sha256: own.sha256,
+      args: own.args.split(/\s+/).filter(Boolean),
+      services: own.services.filter((x) => x && x !== env.app.service),
+    },
+  };
 }
 
 /** One build argument as typed: a plain value, or the name of a deploy secret (the value is set under Secrets). */
@@ -615,8 +648,12 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   }
   // turning the safety nets off is a developer's decision (advanced view); the wizard keeps the gate the template made
   const base: SetupEnv['gate'] = live && !a.requireTestFirst ? 'none' : env.gate;
+  const shaped =
+    a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
+      ? withOwnScript(env, a.ownScript)
+      : withBuildSettings(env, a);
   return {
-    ...withBuildSettings(env, a),
+    ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
     trigger: [a.trigger],
     gate: withCiRequirement(base, a.requireCi),
@@ -771,6 +808,17 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
       const s = env.steps.find((x) => x.kind === 'compose_run');
       return s?.kind === 'compose_run' ? formatCommandLine(s.argv) : '';
     })(),
+    ...(env.ownScript
+      ? {
+          updateBy: 'own' as const,
+          ownScript: {
+            path: env.ownScript.path,
+            sha256: env.ownScript.sha256,
+            args: env.ownScript.args.join(' '),
+            services: env.ownScript.services,
+          },
+        }
+      : {}),
     ...(env.app.build ? { appBuild: buildAnswersOf(env.app.build) } : {}),
     ...(env.app.alsoRebuild
       ? {

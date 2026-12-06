@@ -831,6 +831,7 @@ export function EnvironmentDialog({
             />
           ) : (
             <DockerDetails
+              projectId={projectId}
               answers={answers}
               set={set}
               stack={chosenStack}

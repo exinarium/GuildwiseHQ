@@ -4,6 +4,7 @@ import { Button, Callout, Select, TextArea, TextInput } from '../ui.tsx';
 import { type Answers, missingShared, type NativeAnswers, restartWords, type Stack } from './answers.ts';
 import { BuildSettings } from './BuildSettings.tsx';
 import { Choice } from './Choice.tsx';
+import { OwnScriptPicker } from './OwnScriptPicker.tsx';
 
 /** "What we found" for a Docker app: which part is the app, the database, the version setting, the address to check. */
 export function DockerDetails({
@@ -15,7 +16,10 @@ export function DockerDetails({
   onCheckUrl,
   checking,
   healthOptions = [],
+  projectId,
 }: {
+  /** Set: the "How does each update run?" choice is offered (this computer only). */
+  projectId?: string | undefined;
   answers: Answers;
   set: (p: Partial<Answers>) => void;
   stack: Stack | undefined;
@@ -68,7 +72,40 @@ export function DockerDetails({
             </option>
           ))}
         </Select>
-        <BuildSettings answers={answers} set={set} stack={stack} />
+        {projectId && !server && (
+          <fieldset className="flex flex-col gap-2" data-testid="update-how">
+            <legend className="mb-1 text-sm font-medium text-fg">How does each update run?</legend>
+            <Choice
+              name="update-how"
+              checked={answers.updateBy !== 'own'}
+              onSelect={() => set({ updateBy: 'generated' })}
+              title="Guildwise's steps"
+              testId="update-generated"
+            >
+              Guildwise builds and restarts your app, checks it and puts the previous version back if it fails.
+            </Choice>
+            <Choice
+              name="update-how"
+              checked={answers.updateBy === 'own'}
+              onSelect={() => set({ updateBy: 'own' })}
+              title="Use my own deploy script"
+              testId="update-own-script"
+            >
+              A script from the project vault does the update. It is approved by its content hash: a change needs a new
+              approval. Guildwise still checks the site and puts the previous version back if it fails.
+            </Choice>
+            {answers.updateBy === 'own' && (
+              <OwnScriptPicker
+                projectId={projectId}
+                value={answers.ownScript}
+                onChange={(ownScript) => set({ ownScript })}
+                appService={answers.appService}
+                stack={stack}
+              />
+            )}
+          </fieldset>
+        )}
+        {answers.updateBy !== 'own' && <BuildSettings answers={answers} set={set} stack={stack} />}
         {server && (
           <Select
             label="How is the version of the app named on the server?"
@@ -107,6 +144,7 @@ export function DockerDetails({
           onChange={(e) => set({ appUrl: e.target.value.trim() })}
           data-testid="details-appurl"
         />
+        {answers.updateBy !== 'own' && (
         <TextInput
           label="Database updates before the app restarts (optional)"
           value={answers.migrateCmd}
@@ -121,6 +159,7 @@ export function DockerDetails({
           spellCheck={false}
           data-testid="details-migrate"
         />
+        )}
       </div>
     </section>
   );

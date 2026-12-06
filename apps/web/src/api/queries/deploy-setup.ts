@@ -5,9 +5,11 @@ import type {
   SetupPreviewDto,
   SetupScanRequest,
   SetupStateDto,
+  VaultScriptsStatusDto,
 } from '@aom/shared';
 import { SETUP_GENERATOR } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { get, post, put } from '../client.ts';
 
 /**
@@ -124,3 +126,35 @@ export const useStartDeployScan = (projectId: string) => {
     onSuccess: () => qc.invalidateQueries({ queryKey: setupKey(projectId) }),
   });
 };
+
+/**
+ * The own deploy script picker: asks the computer that holds the project vault for its script files (with `path`, also
+ * that file's content), then polls the answer every 1.5 s for up to a minute. `refresh` asks again ("Check again").
+ */
+export function useVaultScripts(projectId: string | undefined, path?: string) {
+  const [round, setRound] = useState(0);
+  const start = useQuery({
+    enabled: !!projectId,
+    queryKey: ['vault-scripts-start', projectId ?? '', path ?? '', round],
+    queryFn: () =>
+      post<{ commandId: string }>(`/projects/${projectId}/delivery/setup/vault-scripts`, path ? { path } : {}),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  const commandId = start.data?.commandId;
+  const result = useQuery({
+    enabled: !!projectId && !!commandId,
+    queryKey: ['vault-scripts', projectId ?? '', commandId ?? ''],
+    queryFn: () =>
+      get<VaultScriptsStatusDto>(`/projects/${projectId}/delivery/setup/vault-scripts/${commandId}`),
+    refetchInterval: (q) =>
+      q.state.data?.status === 'pending' && q.state.dataUpdateCount < 40 ? 1500 : false,
+  });
+  return {
+    loading: start.isLoading || (!!commandId && (result.isLoading || result.data?.status === 'pending')),
+    error: start.error ?? result.error ?? null,
+    status: result.data?.status ?? null,
+    result: result.data?.result ?? null,
+    refresh: () => setRound((r) => r + 1),
+  };
+}
