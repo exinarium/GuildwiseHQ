@@ -29,6 +29,7 @@ import {
   testRunPlan,
 } from '../commands/run-plans.ts';
 import {
+  closeRunPanel,
   dismissRun,
   extendRun,
   getRun,
@@ -39,6 +40,7 @@ import {
   setRunSettings,
   startRun,
   stopRun,
+  touchRun,
 } from '../commands/runs.ts';
 import { answerProposal, listProposals, resolveProposal, startScan } from '../commands/setup-proposals.ts';
 import { setTargetSecret, targetSecretStatuses } from '../commands/target-secrets.ts';
@@ -80,6 +82,20 @@ export function runRoutes(ctx: Ctx) {
       const environment = await stopRun(ctx, s.user, req.params.id);
       reply.code(202);
       return { environment };
+    });
+
+    // An open panel keeps a manual environment alive (the idle deadline moves; never past the longest run).
+    app.post('/api/runs/:id/touch', { schema: { params: IdParamsSchema } }, async (req) => {
+      const s = await requireUser(ctx, req);
+      return { environment: await touchRun(ctx, s.user, req.params.id) };
+    });
+
+    // The panel of a try was closed: the try stops (anything else is left alone).
+    app.post('/api/runs/:id/panel-closed', { schema: { params: IdParamsSchema } }, async (req, reply) => {
+      const s = await requireUser(ctx, req);
+      const r = await closeRunPanel(ctx, s.user, req.params.id);
+      reply.code(202);
+      return r;
     });
 
     app.post(

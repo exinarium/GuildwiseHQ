@@ -9,6 +9,7 @@ import type {
   RunPurpose,
   RunService,
   RunServiceState,
+  RunStopProblem,
 } from '@aom/shared';
 
 /** What the runner keeps of a run environment, in `<data dir>/runs/<envId>/state.json` (survives a runner restart). */
@@ -111,6 +112,8 @@ export interface EnvState {
   rebaseConflictFiles?: string[];
   /** A test environment whose card branch could not be rebased for a reason other than a conflict (git's error). */
   rebaseError?: RebaseErrorInfo;
+  /** The services were stopped but these ports are still held: reported as failed, never as stopped, until they free. */
+  stopProblem?: RunStopProblem;
 }
 
 export const LIVE_ENV_STATES: readonly RunEnvState[] = [

@@ -18,6 +18,7 @@ import {
   TargetSecretsResponseSchema,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { getActiveOrgId } from '../../lib/activeOrg.ts';
 import { encryptForRunner } from '../../lib/runner-seal.ts';
 import { get, post, put, qs } from '../client.ts';
 
@@ -75,6 +76,30 @@ export const useStartRun = () =>
     async (v: StartRunRequest) => (await post<{ environment: RunEnvironmentDto }>('/runs', v)).environment,
   );
 export const useStopRun = () => useRunAction((id: string) => post(`/runs/${id}/stop`, {}));
+
+/** An open panel keeps a manual environment alive (its idle deadline moves; never past the longest run). */
+export const useTouchRun = () => useRunAction((id: string) => post(`/runs/${id}/touch`, {}));
+
+/**
+ * The panel of a try was closed: the try stops. `keepalive` so it also goes out while the page unloads (sendBeacon
+ * cannot send the organization header).
+ */
+export function closeRunPanel(id: string): void {
+  const headers: Record<string, string> = { accept: 'application/json', 'content-type': 'application/json' };
+  const org = getActiveOrgId();
+  if (org) headers['x-aom-org'] = org;
+  try {
+    void fetch(`/api/runs/${id}/panel-closed`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: '{}',
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // best effort: the idle timeout stops it anyway
+  }
+}
 export const useExtendRun = () =>
   useRunAction((v: { id: string } & ExtendRunRequest) =>
     post(`/runs/${v.id}/extend`, v.hours ? { hours: v.hours } : {}),
@@ -110,6 +135,7 @@ export function useRunSettings(projectId: string | undefined) {
         repos: d.repos ?? [],
         settings: {
           ttlHours: d.settings?.ttlHours ?? 8,
+          idleMinutes: d.settings?.idleMinutes ?? 30,
           allowDocker: d.settings?.allowDocker ?? false,
           services: d.settings?.services ?? [],
           buildGuides: d.settings?.buildGuides ?? [],

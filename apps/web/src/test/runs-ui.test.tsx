@@ -735,3 +735,65 @@ describe('run and test settings', () => {
     expect(screen.getByText(/Only the project owner changes these/)).toBeInTheDocument();
   });
 });
+
+describe('environment lifecycle on the panel', () => {
+  it('shows the purpose, the idle line of a manual environment, and keeps it alive while the panel is open', async () => {
+    wrap(<RunPanel env={env({ origin: 'branch', idleMinutes: 30, canTouch: true }) as never} />);
+    expect(screen.getByTestId('run-kind')).toHaveTextContent('Test copy · manual');
+    expect(screen.getByTestId('run-expiry')).toHaveTextContent(/Stops after 30 min without use, at .* \(in /);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(50)}/touch`)).toBe(true),
+    );
+  });
+
+  it('a card test copy names its card and says it is kept while the tester works on it', () => {
+    wrap(<RunPanel env={env({ purpose: 'test', cardRef: 'GWP-77', inUse: true }) as never} />);
+    expect(screen.getByTestId('run-kind')).toHaveTextContent('Test copy for GWP-77');
+    expect(screen.getByTestId('run-expiry')).toHaveTextContent('Kept while the tester works on it.');
+    // a test copy is never kept alive by a panel
+    expect(calls.some((c) => c.url.endsWith('/touch'))).toBe(false);
+  });
+
+  it('could not stop: names the port and its holder, and Stop again stops it once more', async () => {
+    const user = userEvent.setup();
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'stopped',
+            stopCause: 'stopped_by_owner',
+            canStop: true,
+            stopProblem: { ports: [{ port: 5173, pid: 1234, command: 'node' }], checkedAt: 1 },
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stop-problem')).toHaveTextContent(
+      'Could not stop: port 5173 is still held by node (pid 1234).',
+    );
+    expect(screen.queryByTestId('run-stopped')).toBeNull();
+    await user.click(screen.getByTestId('run-stop-again'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(50)}/stop`)).toBe(true),
+    );
+  });
+
+  it('a stopped environment says why in plain words', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'stopped',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'verdict',
+            stopCause: 'card_left_test',
+            canStop: false,
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(the card left Test)');
+  });
+});
