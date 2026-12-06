@@ -110,11 +110,12 @@ describe('minimal host environment of the bwrap process', () => {
 
   it('checkLaunch refuses a NUL byte in a value, and a NUL or "=" in a name (no bwrap option injection over fd 3)', async () => {
     const mgr = sandboxed();
-    for (const extraEnv of [
-      { FOO: 'x\0--bind\0/home\0/h\0--chmod\0777\0/h' },
-      { 'A\0--bind': 'v' },
+    const cases: Record<string, string>[] = [
+      { FOO: 'x\x00--bind\x00/home\x00/h\x00--chmod\x00777\x00/h' },
+      { 'A\x00--bind': 'v' },
       { 'A=B': 'v' },
-    ])
+    ];
+    for (const extraEnv of cases)
       await expect(
         mgr.checkLaunch({ key: 'k', worktree: tmp(), argv: ['true'], extraEnv, minimalHostEnv: true }),
       ).rejects.toThrow(/cannot be passed to the sandbox/);
@@ -135,7 +136,7 @@ describe('minimal host environment of the bwrap process', () => {
             name: 'j',
             services: [],
             secrets: [],
-            env: { FOO: 'x\0--bind\0/home\0/h' },
+            env: { FOO: 'x\x00--bind\x00/home\x00/h' },
             steps: [{ name: 's', run: 'true' }],
           },
         ],
