@@ -190,3 +190,47 @@ describe('workRefGuardInput: clientRef', () => {
     });
   });
 });
+
+describe("guard: internal ref with a forged origin/<base> in the clone", () => {
+  it('a forged origin/main at HEAD does not hide the commit naming the internal ref', async () => {
+    const { repo, path, guard } = await setup();
+    commit(path, 'b.ts', 'toy-1: add b');
+    // a session points the clone's origin/main at its own HEAD: the old --not boundary would hide the commit
+    sh(repo.clone, 'git', ['update-ref', 'refs/remotes/origin/main', sh(path, 'git', ['rev-parse', 'HEAD'])]);
+    expect(internal(await guard()).map((v) => v.rule)).toEqual(['internal_ref_in_commits']);
+  });
+
+  it("origin's base read at the shift start bounds the range and names the fix", async () => {
+    const { repo, path, guard, startSha } = await setup({});
+    commit(path, 'b.ts', 'toy-1: add b');
+    sh(repo.clone, 'git', ['update-ref', 'refs/remotes/origin/main', sh(path, 'git', ['rev-parse', 'HEAD'])]);
+    const vs = internal(
+      await runGuard({
+        ...(await guardInputOf(path, startSha)),
+        baseSha: startSha,
+        baseFromOrigin: true,
+      }),
+    );
+    expect(vs.map((v) => v.rule)).toEqual(['internal_ref_in_commits']);
+    expect(vs[0]!.detail).toContain(`git reset --soft $(git merge-base HEAD ${startSha})`);
+    void guard;
+  });
+});
+
+async function guardInputOf(path: string, startSha: string): Promise<GuardInput> {
+  return {
+    worktree: path,
+    roleKey: 'builder',
+    permissions: role('builder').permissions,
+    branchName: 'aom/ABC-1-add-thing',
+    startSha,
+    branchesAtStart: {},
+    e2eGlobs: ['e2e/**'],
+    baseBranch: 'main',
+    cardRef: 'TOY-1',
+    projectKey: 'TOY',
+    ownTicketBranchPart: 'ABC-1',
+    clientRef: 'ABC-1',
+    startedAtMs: Date.now() - 1000,
+  };
+}

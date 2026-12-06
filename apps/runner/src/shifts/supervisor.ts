@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
   type BriefAttachment,
@@ -108,7 +108,7 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
-import { detectChecksFromRef, detectUnitSuitesFromRef } from '../checks/detect.ts';
+import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
@@ -203,7 +203,17 @@ import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
 import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
-import { git, gitOk, hasRemote, originAuth, originBranchNames, revParse, ruleBTip } from '../git/git.ts';
+import {
+  git,
+  gitOk,
+  hasCommit,
+  hasRemote,
+  originAuth,
+  originBranchNames,
+  originRefs,
+  revParse,
+} from '../git/git.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, withMergeRepo } from '../git/merge-repo.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -741,6 +751,13 @@ interface ActiveShift {
   baseTips: string[];
   /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
   baseSha?: string;
+  /** GWP-80: `baseSha` was read from origin (Rule B), not from the clone's `origin/<base>` (the check proposal needs it). */
+  baseFromOrigin?: boolean;
+  /**
+   * GWP-80: origin's default branch from the ls-remote of the shift start (the guard protects it; never the clone's
+   * `origin/HEAD`). null: origin names none; absent: it could not be read.
+   */
+  originHead?: string | null;
   /** Fingerprints of the paths already dirty at the shift start: unchanged ones are not this shift's doing (guard). */
   dirtyAtStart?: DirtySnapshot;
   /** Refusals of the leftovers commit already noted on the card this shift (reason and tree): one note each. */
@@ -804,6 +821,8 @@ interface PersistedShift {
   mainShas?: string[];
   baseTips?: string[];
   baseSha?: string;
+  baseFromOrigin?: boolean;
+  originHead?: string | null;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -1001,6 +1020,8 @@ export class ShiftSupervisor {
       mainShas?: string[];
       baseTips?: string[];
       baseSha?: string;
+      baseFromOrigin?: boolean;
+      originHead?: string | null;
       dirtyAtStart?: DirtySnapshot;
     },
     opts: {
@@ -1062,6 +1083,8 @@ export class ShiftSupervisor {
       mainShas: resume?.mainShas ? [...resume.mainShas] : [],
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
       ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
+      ...(resume?.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(resume && resume.originHead !== undefined ? { originHead: resume.originHead } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
@@ -1163,6 +1186,8 @@ export class ShiftSupervisor {
             ...(rec.mainShas ? { mainShas: rec.mainShas } : {}),
             ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
             ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
+            ...(rec.baseFromOrigin ? { baseFromOrigin: true } : {}),
+            ...(rec.originHead !== undefined ? { originHead: rec.originHead } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
@@ -1207,6 +1232,8 @@ export class ShiftSupervisor {
         ...(s.mainShas.length ? { mainShas: s.mainShas } : {}),
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
         ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+        ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+        ...(s.originHead !== undefined ? { originHead: s.originHead } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
@@ -1919,13 +1946,14 @@ export class ShiftSupervisor {
       s.startedAtMs = Date.now();
       // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
       if (!s.baseSha) {
-        const sha = await this.startBaseSha(s, preShift.base);
+        const sha = await this.startBaseSha(s, preShift);
         if (sha) s.baseSha = sha;
         else
           this.log.warn(
             `${msg.brief.card.ref}: origin's ${s.worktree.baseBranch} is not known here: no base commit for the agent`,
           );
       }
+      this.noteUnknownOriginHead(s);
       this.log.info(
         `${msg.brief.card.ref} shift ${msg.shiftId}: head ${s.startSha.slice(0, 7)} at start, base ${s.baseSha?.slice(0, 7) ?? 'unknown'}`,
       );
@@ -3637,17 +3665,58 @@ export class ShiftSupervisor {
 
   /**
    * gate-fixes-4 S1: the card's base sha for a new shift: the pre-shift rebase's Rule B sha, else origin's tip from
-   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog.
+   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog. GWP-80: the same
+   * ls-remote (`--symref HEAD`) also gives origin's default branch (`s.originHead`, which the guard protects), and
+   * `s.baseFromOrigin` records whether the sha came from origin (the clone fallback is not trusted for check proposals).
    */
-  private async startBaseSha(s: ActiveShift, fromRebase?: string): Promise<string | undefined> {
+  private async startBaseSha(
+    s: ActiveShift,
+    preShift: { base?: string; originHead?: string | null } = {},
+  ): Promise<string | undefined> {
     const wt = s.worktree;
     if (!wt || !isSafeGitRef(wt.baseBranch)) return undefined;
-    if (fromRebase) return fromRebase;
+    if (preShift.base) {
+      s.baseFromOrigin = true;
+      if (preShift.originHead !== undefined) s.originHead = preShift.originHead;
+      return preShift.base;
+    }
     if (!(await hasRemote(wt.path))) return undefined;
     const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
     const a = auth ? await originAuth(wt.path, auth) : undefined;
-    const sha = await ruleBTip(wt.path, wt.baseBranch, a ?? undefined);
-    return sha ?? (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+    let tip: string | null = null;
+    try {
+      const refs = await originRefs(wt.path, [wt.baseBranch], a ?? undefined);
+      s.originHead = refs.head?.branch ?? null;
+      tip = refs.tips.get(wt.baseBranch) ?? null;
+    } catch (err) {
+      this.originHeadWhy = err instanceof Error ? err.message : String(err);
+    }
+    if (tip && (await hasCommit(wt.path, tip))) {
+      s.baseFromOrigin = true;
+      return tip;
+    }
+    return (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+  }
+
+  /** Why origin's default branch could not be read at the last shift start (for the note below). */
+  private originHeadWhy: string | null = null;
+
+  /**
+   * GWP-80 fail closed: without a configured main branch and without origin's default branch (unreadable, or a shift
+   * resumed from an older record) the guard protects only the working and base branch; main is then judged by
+   * provenance. Said once at the start, on the card and in the log.
+   */
+  private noteUnknownOriginHead(s: ActiveShift): void {
+    const wt = s.worktree;
+    if (!wt || s.originHead !== undefined) return;
+    if (s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch) return;
+    const guarded = [...new Set([s.msg.brief.project.workingBranch, wt.baseBranch].filter(Boolean))].join(', ');
+    const why = this.originHeadWhy ?? 'not read at the shift start';
+    this.originHeadWhy = null;
+    const repoName = s.msg.worktree?.remoteUrlNormalized?.split('/').pop() ?? basename(wt.path);
+    const note = `origin's default branch of ${repoName} could not be read (${why}): the guard protects ${guarded}; set the main branch in the project settings`;
+    this.log.warn(`${s.msg.brief.card.ref}: ${note}`);
+    this.addProgress(s, 'status', `note: ${note}`);
   }
 
   /** Records the tips of the card's base and working branch (local and origin/): merges of them are base content. */
@@ -3701,6 +3770,8 @@ export class ShiftSupervisor {
           msg.prepare.syncMain?.mainBranch ?? msg.worktree?.mainBranch,
           msg.brief.project.workingBranch,
           s.worktree?.baseBranch,
+          // GWP-80: origin's default branch as origin said at the shift start, never the clone's origin/HEAD
+          s.originHead,
         ].filter((b): b is string => typeof b === 'string' && b.length > 0),
       ),
     ];
@@ -3723,6 +3794,7 @@ export class ShiftSupervisor {
       ...(s.startedAtMs ? { startedAtMs: s.startedAtMs } : {}),
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
+      ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
         // review 9-1: the owner sees it on the card's activity too, not only in the runner log
@@ -4596,12 +4668,41 @@ export class ShiftSupervisor {
   private async proposeChecks(s: ActiveShift, cb: NonNullable<ShiftBrief['checks']>): Promise<void> {
     try {
       if (!s.worktree) return;
-      const base = await baseRef(s.worktree.path, s.worktree.baseBranch);
+      const wt = s.worktree;
       const projectPath = s.msg.brief.project.projectPath ?? '.';
-      const suites = [
-        ...(cb.detect ? await detectChecksFromRef(s.worktree.path, base, projectPath) : []),
-        ...(cb.detectUnits ? await detectUnitSuitesFromRef(s.worktree.path, base) : []),
-      ].slice(0, 10);
+      const detect = (ref: string, run?: RefReader) =>
+        Promise.all([
+          cb.detect ? detectChecksFromRef(wt.path, ref, projectPath, run) : [],
+          cb.detectUnits ? detectUnitSuitesFromRef(wt.path, ref, run) : [],
+        ]).then(([c, u]) => [...c, ...u]);
+      let found: Awaited<ReturnType<typeof detect>>;
+      if (await hasRemote(wt.path)) {
+        // GWP-80: only origin's base as read from origin at the shift start, and its tree read in the runner's private
+        // merge repository (never the clone's `origin/<base>` or its object store, which sessions can write)
+        const sha = s.baseFromOrigin ? s.baseSha : undefined;
+        const clone = sha ? await cloneRootOf(wt.path) : null;
+        if (!sha || !clone) {
+          this.log.warn(
+            `check proposal for ${s.msg.brief.card.ref}: origin's ${wt.baseBranch} of ${basename(clone ?? wt.path)} was not read from origin at shift start: no checks proposed`,
+          );
+          return;
+        }
+        const inMr = await withMergeRepo(clone, async (mr) => {
+          if (!(await hasCommitIn(mr, sha))) {
+            const got = await ingest(mr, sha, { what: `origin's ${wt.baseBranch}` });
+            if (!got.ok) return { error: got.reason };
+          }
+          return { suites: await detect(sha, (args) => gitIn(mr, args)) };
+        });
+        if ('error' in inMr) {
+          this.log.warn(
+            `check proposal for ${s.msg.brief.card.ref}: origin's ${wt.baseBranch} (${sha.slice(0, 10)}) could not be read into the runner's merge repository: ${inMr.error}; no checks proposed`,
+          );
+          return;
+        }
+        found = inMr.suites;
+      } else found = await detect(await baseRef(wt.path, wt.baseBranch));
+      const suites = found.slice(0, 10);
       if (suites.length === 0) return;
       const r = await this.deps.rpc(s.msg.shiftId, 'env.suites.propose', { suites });
       if (!r.ok) this.log.warn(`check proposal for shift ${s.msg.shiftId} refused: ${r.error ?? 'unknown'}`);

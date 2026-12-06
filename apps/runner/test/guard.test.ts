@@ -717,3 +717,55 @@ describe('gate-fixes-4 Rework 3: read-only roles and a rework shift with no new 
     expect(t.warns).toEqual([]);
   });
 });
+
+describe("the guard never reads the clone's origin/HEAD", () => {
+  const commitIn = (cwd: string, file: string, msg: string) => {
+    writeFileSync(join(cwd, file), file);
+    sh(cwd, 'git', ['add', '-A']);
+    sh(cwd, 'git', ['commit', '-qm', msg]);
+  };
+  async function shiftOn(protectedBranches: string[]) {
+    const t = await setup('builder');
+    const startSha = sh(t.path, 'git', ['rev-parse', 'HEAD']);
+    const branchesAtStart = await snapshotBranches(t.path);
+    const guard = async () =>
+      (
+        await runGuard({
+          worktree: t.path,
+          roleKey: 'builder',
+          permissions: role('builder').permissions,
+          branchName: 'aom/toy-1-x',
+          startSha,
+          branchesAtStart,
+          e2eGlobs: ['e2e/**'],
+          baseBranch: 'main',
+          protectedBranches,
+          startedAtMs: Date.now() - 1000,
+        })
+      ).filter((v) => v.rule === 'commits_on_other_branch');
+    return { ...t, guard };
+  }
+
+  it('a forged origin/HEAD at a branch this shift committed on does not turn the refusal into a warning', async () => {
+    const t = await shiftOn(['main']);
+    commitIn(t.path, 'card.txt', 'card work');
+    // the shift commits on a non-card branch of its own making
+    sh(t.path, 'git', ['checkout', '-qb', 'scratch']);
+    commitIn(t.path, 'scratch.txt', 'scratch work');
+    sh(t.path, 'git', ['checkout', '-q', 'aom/toy-1-x']);
+    const genuine = await t.guard();
+    expect(genuine.map((v) => v.rule)).toEqual(['commits_on_other_branch']);
+    sh(t.repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/scratch']);
+    expect(await t.guard()).toEqual(genuine);
+  });
+
+  it('a forged origin/HEAD at a card branch keeps main and the working branch protected', async () => {
+    const t = await shiftOn(['main', 'develop']);
+    sh(t.repo.clone, 'git', ['branch', 'develop', 'main']);
+    sh(t.repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/aom/toy-1-x']);
+    commitIn(t.repo.clone, 'MAIN.md', 'commit on main');
+    const onMain = await t.guard();
+    expect(onMain.map((v) => v.rule)).toEqual(['commits_on_other_branch']);
+    expect(onMain[0]?.detail).toContain('main');
+  });
+});

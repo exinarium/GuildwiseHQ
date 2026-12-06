@@ -32,6 +32,7 @@ import {
   hasCommitIn,
   ingest,
   type MergeRepo,
+  originRefsIn,
   originTipStrictIn,
   signingArgs,
   withMergeRepo,
@@ -183,7 +184,8 @@ export interface RebaseOpts {
    */
   dropLocalOnly?: boolean;
   /** Filled in: `base` = the Rule B sha used (only when it is origin's tip), `dropped` after a successful move. */
-  report?: { base?: string; dropped?: LocalOnlyCommit[] };
+  /** `originHead`: origin's default branch from the same ls-remote (null: origin names none). */
+  report?: { base?: string; dropped?: LocalOnlyCommit[]; originHead?: string | null };
   /**
    * "Sign off commits (DCO)" is on for the repository: the commits the rebase or merge leaves on the branch (rewritten
    * ones, a merge commit) all carry the committer's `Signed-off-by`, added before the branch moves (one rule, sign-off.ts).
@@ -274,14 +276,17 @@ async function rebaseInPrivate(
   let ruleBSha: string | null = null;
   if (remote) {
     if (a) await fetchOrigin(mr, [baseBranch], a);
-    const ruleB = await originTipStrictIn(mr, baseBranch, a ?? undefined).catch((err: unknown) => {
+    // one ls-remote also answers origin's default branch (GWP-80: the guard protects it, never the clone's origin/HEAD)
+    const fromOrigin = await originRefsIn(mr, [baseBranch], a ?? undefined).catch((err: unknown) => {
       throw new RebaseError({
         baseRef: `origin/${baseBranch}`,
-        command: `git ls-remote origin refs/heads/${baseBranch}`,
+        command: `git ls-remote --symref origin HEAD refs/heads/${baseBranch}`,
         exitCode: err instanceof GitError ? err.result.exitCode : 128,
         stderr: err instanceof Error ? err.message.slice(0, REBASE_ERROR_STDERR_MAX) : String(err),
       });
     });
+    if (opts.report) opts.report.originHead = fromOrigin.head?.branch ?? null;
+    const ruleB = fromOrigin.tips.get(baseBranch) ?? null;
     if (ruleB && !(await hasCommitIn(mr, ruleB)))
       throw new RebaseError({
         baseRef: `origin/${baseBranch}`,
