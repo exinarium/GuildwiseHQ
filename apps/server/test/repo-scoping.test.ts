@@ -598,3 +598,146 @@ describe('review fixes', () => {
     expect(JSON.stringify(res.body)).toContain('create a new one in the right repository');
   });
 });
+
+describe('Docs needed and priority on a split', () => {
+  beforeAll(async () => {
+    await q(`UPDATE ba_tasks SET status='cancelled' WHERE status='queued'`);
+  });
+
+  it('the task carries the board scale and the card values; every child inherits them and the title prefix goes', async () => {
+    const made = await findRepoCard('Docs and priority carry over');
+    const parent = made.card.id;
+    await q('UPDATE cards SET priority=3, docs_needed=true WHERE id=$1', [parent]);
+    const start = await dispatch('ba');
+    const task = start.baTask.specCard;
+    expect(task.priorityScale.levels.map((l: any) => [l.label, l.value])).toEqual([
+      ['Urgent', 1],
+      ['High', 3],
+      ['Normal', 5],
+      ['Low', 8],
+    ]);
+    expect(task.priorityScale.default).toBe(5);
+    expect(task).toMatchObject({ priority: 3, docsNeeded: true });
+    const sent = await report(start, {
+      split: [
+        { title: 'TITLE: Fix login', repo: 'api', fields: fieldsFor(start, 'api') },
+        { title: 'Fix TITLE: parsing', repo: 'web', fields: fieldsFor(start, 'web') },
+      ],
+    });
+    expect(sent.accepted, JSON.stringify(sent)).toBe(true);
+    const kids = await q('SELECT * FROM cards WHERE parent_card_id=$1 ORDER BY number', [parent]);
+    expect(kids.map((k) => [k.title, k.priority, k.docs_needed])).toEqual([
+      ['Fix login', 3, true],
+      ['Fix TITLE: parsing', 3, true],
+    ]);
+    r.ended(start.shiftId, 'reported');
+  });
+
+  it('the report sets them for every child; a child that sets its own keeps it', async () => {
+    const made = await findRepoCard('Docs needed: yes / Priority: Medium');
+    const parent = made.card.id;
+    const start = await dispatch('ba');
+    const sent = await report(start, {
+      docsNeeded: true,
+      priority: 'Medium',
+      split: [
+        { title: 'Inherits', repo: 'api', fields: fieldsFor(start, 'api') },
+        {
+          title: 'Overrides',
+          repo: 'web',
+          fields: fieldsFor(start, 'web'),
+          priority: 'Low',
+          docsNeeded: false,
+        },
+      ],
+    });
+    expect(sent.accepted, JSON.stringify(sent)).toBe(true);
+    const kids = await q('SELECT * FROM cards WHERE parent_card_id=$1 ORDER BY number', [parent]);
+    // on this board Medium is Normal (5)
+    expect(kids.map((k) => [k.title, k.priority, k.docs_needed])).toEqual([
+      ['Inherits', 5, true],
+      ['Overrides', 8, false],
+    ]);
+    r.ended(start.shiftId, 'reported');
+  });
+
+  it('a priority that is not on the scale is refused and nothing is written', async () => {
+    const made = await findRepoCard('Off the scale');
+    const parent = made.card.id;
+    const start = await dispatch('ba');
+    const top = await report(start, {
+      priority: 'Whenever',
+      split: [
+        { title: 'A', repo: 'api', fields: fieldsFor(start, 'api') },
+        { title: 'B', repo: 'web', fields: fieldsFor(start, 'web') },
+      ],
+    });
+    expect(top.accepted).toBe(false);
+    expect(top.error).toContain("not on the board's priority scale");
+    const child = await report(start, {
+      split: [
+        { title: 'A', repo: 'api', fields: fieldsFor(start, 'api') },
+        { title: 'B', repo: 'web', fields: fieldsFor(start, 'web'), priority: 'soon' },
+      ],
+    });
+    expect(child.accepted).toBe(false);
+    expect(child.error).toContain('child 2');
+    expect(await q('SELECT 1 FROM cards WHERE parent_card_id=$1', [parent])).toHaveLength(0);
+    expect((await cardRow(parent)).status).toBe('draft');
+    // end the task cleanly so it is not dispatched again to the next test
+    expect((await reportFail(start, 'cannot tell')).accepted).toBe(true);
+    r.ended(start.shiftId, 'reported');
+  });
+
+  it('a single-card report sets Docs needed and the priority on the card', async () => {
+    const made = await findRepoCard('One repository, docs and priority');
+    const start = await dispatch('ba');
+    expect(start.baTask.specCard.cardId).toBe(made.card.id);
+    const sent = await report(start, {
+      repo: 'web',
+      fields: fieldsFor(start, 'web'),
+      docsNeeded: true,
+      priority: 'High',
+    });
+    expect(sent.accepted, JSON.stringify(sent)).toBe(true);
+    expect(await cardRow(made.card.id)).toMatchObject({
+      repo_id: repoIds.web,
+      priority: 3,
+      docs_needed: true,
+    });
+    r.ended(start.shiftId, 'reported');
+  });
+
+  it("the CEO intake strips a leading TITLE: from the card's title", async () => {
+    const ceoShift = await startCeoShift(w, r);
+    const res = (
+      await act(
+        r,
+        ceoShift.shiftId,
+        'intake',
+        { project: 'TOY', text: `TITLE: Fix login\n${text}` },
+        { key: 'title-1' },
+      )
+    ).result;
+    expect(res.status, JSON.stringify(res)).toBe('executed');
+    expect((await cardRow(res.result.cardId)).title).toBe('Fix login');
+    await q(`UPDATE ba_tasks SET status='cancelled' WHERE status='queued'`);
+  });
+
+  it('a manual card keeps a TITLE: prefix as written', async () => {
+    const res = await ok<any>(
+      w.t.req('POST', '/api/cards', {
+        cookie: w.owner.cookie,
+        body: {
+          projectId: w.projectId,
+          title: 'TITLE: kept as written',
+          cardType: 'feature',
+          repoId: repoIds.api,
+          fields: { context: text },
+        },
+      }),
+      201,
+    );
+    expect((await cardRow(res.card.id)).title).toBe('TITLE: kept as written');
+  });
+});
