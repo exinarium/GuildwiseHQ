@@ -350,6 +350,7 @@ import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
 import {
   removeOrphanAgentTmps,
+  removeStaleCheckTmps,
   sandboxFor,
   sharedCacheRoot,
   sweepAgentTmps,
@@ -1963,6 +1964,12 @@ export class Runner {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
+    // check tmp dirs (and unit runs' test roots) a crashed runner left behind
+    await removeStaleCheckTmps()
+      .then((n) => {
+        if (n) this.log.info(`temp sweep: removed ${n} check temp dir(s) left by an earlier runner`);
+      })
+      .catch((err) => this.log.warn(`check temp sweep failed: ${String(err)}`));
     // install caches of worktrees that are gone (`aom devops install`)
     await sweepInstallCaches(installCacheRoot(this.paths))
       .then((n) => {

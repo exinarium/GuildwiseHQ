@@ -4849,7 +4849,9 @@ export class ShiftSupervisor {
                   argv,
                   network: 'none',
                   minimalHostEnv: true,
-                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
+                  ...(opts.unit
+                    ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                    : {}),
                 });
                 tmps.push(l.tmp);
                 return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
@@ -4955,7 +4957,13 @@ export class ShiftSupervisor {
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
         if (!runs) throw new Error('this runner cannot run unit suites');
-        const l = await runs.checkLaunch({ key: `${key}-${k}`, worktree: wt.path, argv, network: 'host' });
+        const l = await runs.checkLaunch({
+          key: `${key}-${k}`,
+          worktree: wt.path,
+          argv,
+          network: 'host',
+          testRoot: true,
+        });
         tmps.push(l.tmp);
         return l;
       },

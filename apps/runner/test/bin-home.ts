@@ -3,7 +3,7 @@ import { makeHomeTemp, removeTree } from './tmp-root.ts';
 
 /**
  * Home temp folders (runner-bare-bin S1): fake runtime binaries live outside every temp root (the box refuses a binary
- * under `/tmp`, the system tmp, the agent tmp root or the runner data root): a mode 0700 folder under `~/.aom-test`.
+ * under `/tmp`, the system tmp, the agent tmp root or the runner data root): a mode 0700 folder under the test root (`homeTestRoot()` in tmp-root.ts).
  */
 const made = new Set<string>();
 
@@ -14,7 +14,7 @@ afterAll(() => {
   made.clear();
 });
 
-/** A 0700 folder under `~/.aom-test`, removed after the file. Call it inside a test or hook, never at module load. */
+/** A 0700 folder under the test root, removed after the file. Call it inside a test or hook, never at module load. */
 export function homeTemp(prefix: string): string {
   const d = makeHomeTemp(prefix);
   made.add(d);
