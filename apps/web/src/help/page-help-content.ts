@@ -1558,7 +1558,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'desk#answering',
-    tips: ['Press g then d to go to the desk', 'Waiting on you comes first; For your information is below it'],
+    tips: [
+      'Press g then d to go to the desk',
+      'Waiting on you comes first; For your information is below it',
+    ],
   },
   '/help': {
     title: 'Help',

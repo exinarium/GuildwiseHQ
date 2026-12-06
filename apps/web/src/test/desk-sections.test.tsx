@@ -142,7 +142,12 @@ describe('Desk sections', () => {
 
   it('History shows a dismissed item as Dismissed with Restore', async () => {
     const user = userEvent.setup();
-    const gone = fyi(5, { status: 'dismissed', markReadable: undefined, restorable: true, title: 'Read one' });
+    const gone = fyi(5, {
+      status: 'dismissed',
+      markReadable: undefined,
+      restorable: true,
+      title: 'Read one',
+    });
     const calls = show([waiting], [gone]);
     await user.click(await screen.findByText(/Answered and closed/));
     const row = screen.getByTestId(`desk-closed-${U(15)}`);
@@ -161,7 +166,11 @@ describe('desk helpers', () => {
     expect(splitByAttention([a, b, c])).toEqual({ waiting: [b, c], fyi: [a] });
   });
   it('holdsText names the card, release or deploy', () => {
-    const h = (kind: 'card' | 'release' | 'deploy' | 'request' | 'other', ref: string | null, label: string) => ({
+    const h = (
+      kind: 'card' | 'release' | 'deploy' | 'request' | 'other',
+      ref: string | null,
+      label: string,
+    ) => ({
       holds: { action: 'other' as const, label, subject: { kind, id: null, ref } },
     });
     expect(holdsText(h('card', 'GWP-45', 'merge'))).toBe('Holds GWP-45: merge');

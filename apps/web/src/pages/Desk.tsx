@@ -368,7 +368,10 @@ export function Desk() {
               className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted"
             >
               Waiting on you
-              <span className="tnum rounded-full bg-sunken px-2 text-xs font-medium" data-testid="desk-waiting-count">
+              <span
+                className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                data-testid="desk-waiting-count"
+              >
                 {sections.waiting.length}
               </span>
             </h2>
@@ -388,7 +391,10 @@ export function Desk() {
             <div className="mb-2 flex items-center gap-2">
               <h2 id="desk-fyi-heading" className="flex items-center gap-2 text-sm font-semibold text-muted">
                 For your information
-                <span className="tnum rounded-full bg-sunken px-2 text-xs font-medium" data-testid="desk-fyi-count">
+                <span
+                  className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                  data-testid="desk-fyi-count"
+                >
                   {sections.fyi.length}
                 </span>
               </h2>
@@ -428,7 +434,9 @@ export function Desk() {
                   <Panel padding="compact">
                     <p className="text-base font-medium text-fg">{i.title}</p>
                     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
-                      <span data-testid="desk-closed-status">{i.status === 'dismissed' ? 'Dismissed' : i.status}</span>
+                      <span data-testid="desk-closed-status">
+                        {i.status === 'dismissed' ? 'Dismissed' : i.status}
+                      </span>
                       {i.answeredByName && (
                         <span className="inline-flex items-center gap-1.5" data-testid="answered-by">
                           by
@@ -997,7 +1005,8 @@ function MarkAllReadButton({ items }: { items: DeskItemDto[] }) {
               onClick: () => restore.mutate(res.dismissed),
             });
           },
-          onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not mark the items as read'),
+          onError: (err) =>
+            toast.error(err instanceof Error ? err.message : 'Could not mark the items as read'),
         })
       }
     >

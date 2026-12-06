@@ -143,7 +143,11 @@ describe('POST /api/desk/mark-read', () => {
     const mine = await createItem();
     const outsider = await w.t.userSession(uniqueEmail('outsider'));
     const res = await markRead([mine], outsider.cookie);
-    expect(res).toEqual({ dismissed: [], alreadyDismissed: [], skipped: [{ id: mine, reason: 'not_found' }] });
+    expect(res).toEqual({
+      dismissed: [],
+      alreadyDismissed: [],
+      skipped: [{ id: mine, reason: 'not_found' }],
+    });
     expect((await row(mine)).status).toBe('open');
   });
 
@@ -234,7 +238,12 @@ describe('POST /api/desk/restore', () => {
         streamId: streamId.card(card.id),
         event: {
           type: 'CardFinalized',
-          payload: { cardId: card.id, action: 'merge', resultRef: { mergeCommit: 'abc1234' }, toStage: 'done' },
+          payload: {
+            cardId: card.id,
+            action: 'merge',
+            resultRef: { mergeCommit: 'abc1234' },
+            toStage: 'done',
+          },
         },
         actor: system,
         scope: scope(),

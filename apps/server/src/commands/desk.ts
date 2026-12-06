@@ -37,8 +37,8 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
-import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '../queries/desk.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
 import { dismissReleaseShipIn, retryReleaseShipIn, startReleaseShipIn } from '../release/ship.ts';
 import {
@@ -474,7 +474,8 @@ async function closeLockedItemIn(
   } else if (item.kind === 'approval' && item.subkind === 'large_merge' && resolution !== 'dismissed') {
     if (resolution === 'acknowledged')
       throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
-    after.workstationToDeliver = (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+    after.workstationToDeliver =
+      (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
   } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
     // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
     await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);
@@ -513,7 +514,8 @@ async function closeLockedItemIn(
     if (resolution === 'approved') after.workstationToDeliver = await startReleaseShipIn(ctx, tx, user, item);
   } else if (item.kind === 'approval' && item.subkind === 'repo_create') {
     // Approved repository setup: only the project owner decides; their own workstation creates it with their gh login.
-    after.workstationToDeliver = (await resolveRepoCreateIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+    after.workstationToDeliver =
+      (await resolveRepoCreateIn(ctx, tx, user, item, resolution, note)) ?? undefined;
   } else if (item.kind === 'alert' && item.subkind === 'release_failed') {
     // A stopped release: Retry sends the stored command again; Dismiss abandons the release.
     if (resolution === 'approved') after.workstationToDeliver = await retryReleaseShipIn(ctx, tx, user, item);
@@ -523,11 +525,7 @@ async function closeLockedItemIn(
     // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
     // request must still be failed; the same request goes to the owner's workstation again.
     after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
-  } else if (
-    item.kind === 'escalation' &&
-    item.subkind === 'vault_conflict' &&
-    resolution !== 'dismissed'
-  ) {
+  } else if (item.kind === 'escalation' && item.subkind === 'vault_conflict' && resolution !== 'dismissed') {
     if (resolution !== 'acknowledged')
       throw badRequest('wrong_resolution', 'a vault conflict is acknowledged once you have resolved it');
     const wv = await one(
@@ -768,7 +766,10 @@ export async function restoreDeskItems(
       else {
         events.push({
           streamId: streamId.desk(item.id),
-          event: { type: 'DeskItemRestored', payload: { deskItemId: item.id, by: { kind: 'user', userId: user.id } } },
+          event: {
+            type: 'DeskItemRestored',
+            payload: { deskItemId: item.id, by: { kind: 'user', userId: user.id } },
+          },
           actor: userActor(user.id),
           scope: itemScope(item),
         });
