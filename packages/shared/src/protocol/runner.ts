@@ -35,6 +35,7 @@ import {
   DiffUploadSchema,
   E2eAreaMapSchema,
 } from '../cards/lean-v6.ts';
+import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
@@ -777,6 +778,8 @@ export const ChatContextSchema = z.object({
   localReadRepos: z.array(LocalReadRepoSchema).optional(),
   /** M7: set for the BA's intake chat (project list, mapping state, cards created so far). */
   intake: IntakeContextSchema.optional(),
+  /** The board's priority scale, for a BA chat that drafts cards (absent from an older server: no scale is shown). */
+  priorityScale: PriorityScaleSchema.optional(),
   /** Plugin MCP servers the project's Owner granted (names only; the runner holds the configuration). */
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */
