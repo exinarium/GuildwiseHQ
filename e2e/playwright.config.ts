@@ -78,6 +78,9 @@ const config = defineConfig({
     // Import CI checks from GitHub Actions: its own user, mock runner and two local origins (one without workflows). The API
     // part needs no browser; the review screen part does.
     { name: 'ci-import', testMatch: 'ci-import.spec.ts' },
+    // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
+    // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
+    { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
     // Business mode: its own user and paired mock workstation (no runner process); needs only the shared stack.
     { name: 'business-mode', testMatch: 'business-mode.spec.ts', dependencies: ['auth'] },
     { name: 'industry-bundles', testMatch: 'industry-bundles.spec.ts', dependencies: ['auth'] },
