@@ -137,7 +137,10 @@ export function useVaultScripts(projectId: string | undefined, path?: string) {
     enabled: !!projectId,
     queryKey: ['vault-scripts-start', projectId ?? '', path ?? '', round],
     queryFn: () =>
-      post<{ commandId: string }>(`/projects/${projectId}/delivery/setup/vault-scripts`, path ? { path } : {}),
+      post<{ commandId: string }>(
+        `/projects/${projectId}/delivery/setup/vault-scripts`,
+        path ? { path } : {},
+      ),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });

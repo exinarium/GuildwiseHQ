@@ -1194,7 +1194,9 @@ export function ownScriptStatus(
   env: string,
   runs: Array<{ env: string; status: string; summary?: unknown; created_at: unknown }>,
 ): EnvironmentStatusDto['ownScript'] {
-  const parsed = recipe?.parsed as { environments?: Array<{ name: string; ownScript?: { path: string; sha256: string } }> } | null;
+  const parsed = recipe?.parsed as {
+    environments?: Array<{ name: string; ownScript?: { path: string; sha256: string } }>;
+  } | null;
   const pin = parsed?.environments?.find((e) => e.name === env)?.ownScript;
   if (!pin) return null;
   const lint = (Array.isArray(recipe?.lint) ? recipe.lint : []) as Array<{ code?: string; env?: string }>;
@@ -1202,10 +1204,16 @@ export function ownScriptStatus(
     (l) => l.env === env && (l.code === 'own_script_changed' || l.code === 'own_script_missing'),
   );
   if (fromLint)
-    return { path: pin.path, sha256: pin.sha256, problem: fromLint.code === 'own_script_missing' ? 'missing' : 'changed' };
+    return {
+      path: pin.path,
+      sha256: pin.sha256,
+      problem: fromLint.code === 'own_script_missing' ? 'missing' : 'changed',
+    };
   const approvedAt = recipe?.approved_at ? new Date(recipe.approved_at as string).getTime() : 0;
   const lastDone = runs.find(
-    (r) => r.env === env && !['requested', 'queued', 'running', 'waiting_release', 'waiting_ci', 'cancelled'].includes(r.status),
+    (r) =>
+      r.env === env &&
+      !['requested', 'queued', 'running', 'waiting_release', 'waiting_ci', 'cancelled'].includes(r.status),
   );
   // the summary of a refused run is `refused: <ownScriptRefusalText>`
   const summary = lastDone?.status === 'refused' ? String(lastDone.summary ?? '') : '';

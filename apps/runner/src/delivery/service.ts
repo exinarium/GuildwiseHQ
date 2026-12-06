@@ -10,11 +10,11 @@ import {
   type CiWritePayload,
   type CiWriteResult,
   ciFileHash,
-  type DeployScriptsPayload,
-  type DeployScriptsResult,
   ciFilePath,
   DELIVERY_DIR,
   DeployProbeParamsSchema,
+  type DeployScriptsPayload,
+  type DeployScriptsResult,
   findSecret,
   type IpcRpcResponse,
   isCiPath,
@@ -89,17 +89,19 @@ export class DeliveryService {
   /** What `<folder>/delivery/` of the project vault holds, with its content hash. Never throws: a failure is an answer. */
   async inspect(p: RecipeInspectPayload): Promise<RecipeInspectResult> {
     try {
-      return await this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
-        if (p.vault.storage === 'local')
-          return inspectBundle(
-            readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
-            null,
-          );
-        const commit = p.commit ?? (await headCommit(dir));
-        if (!commit)
-          return inspectBundle({ files: [], hash: readBundleFromDir(join(dir, '.aom-none')).hash }, null);
-        return inspectBundle(await readBundleAtCommit(dir, p.vault.folder, commit), commit);
-      }).then((r) => this.withOwnScriptLint(p, r));
+      return await this.deps.vaults
+        .exclusive(p.vault.vaultId, async (dir) => {
+          if (p.vault.storage === 'local')
+            return inspectBundle(
+              readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
+              null,
+            );
+          const commit = p.commit ?? (await headCommit(dir));
+          if (!commit)
+            return inspectBundle({ files: [], hash: readBundleFromDir(join(dir, '.aom-none')).hash }, null);
+          return inspectBundle(await readBundleAtCommit(dir, p.vault.folder, commit), commit);
+        })
+        .then((r) => this.withOwnScriptLint(p, r));
     } catch (err) {
       this.log.warn(`recipe.inspect failed: ${err instanceof Error ? err.message : String(err)}`);
       return {
@@ -115,7 +117,10 @@ export class DeliveryService {
   }
 
   /** Adds the own-script lint (missing, changed, no `#!`, a secret) for each environment that pins a vault script. */
-  private async withOwnScriptLint(p: RecipeInspectPayload, r: RecipeInspectResult): Promise<RecipeInspectResult> {
+  private async withOwnScriptLint(
+    p: RecipeInspectPayload,
+    r: RecipeInspectResult,
+  ): Promise<RecipeInspectResult> {
     if (!r.ok || !r.recipe) return r;
     const recipe = r.recipe as Recipe;
     const paths = [...new Set(recipe.environments.flatMap((e) => (e.ownScript ? [e.ownScript.path] : [])))];
@@ -167,7 +172,10 @@ export class DeliveryService {
             ok: true as const,
             vaultCommit,
             files,
-            fileError: (err instanceof OwnScriptError ? err.message : 'could not read the file').slice(0, 300),
+            fileError: (err instanceof OwnScriptError ? err.message : 'could not read the file').slice(
+              0,
+              300,
+            ),
           };
         }
       });

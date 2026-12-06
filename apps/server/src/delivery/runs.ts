@@ -1507,7 +1507,8 @@ export async function applyDeployResult(
       body: `The deploy was refused because the workstation does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the runner and never reaches Guildwise).`,
     }).catch(() => undefined);
   // A changed or removed own deploy script: nothing ran, and an after-merge test site would fail on every merge unseen.
-  const ownRefusal = outcome === 'refused' && r.refused ? /^script_(changed|missing):(.+)$/.exec(r.refused) : null;
+  const ownRefusal =
+    outcome === 'refused' && r.refused ? /^script_(changed|missing):(.+)$/.exec(r.refused) : null;
   if (ownRefusal)
     await raiseDeskNotice(ctx, {
       orgId: run.org_id,

@@ -129,7 +129,10 @@ function describe(path: string, content: Buffer, executable: boolean): VaultScri
 }
 
 async function listAtHead(dir: string, folder: string): Promise<VaultScriptInfo[]> {
-  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-r', '-z', '-l', 'HEAD']), { cwd: dir, ...gitOpts });
+  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-r', '-z', '-l', 'HEAD']), {
+    cwd: dir,
+    ...gitOpts,
+  });
   if (ls.exitCode !== 0) return [];
   const out: VaultScriptInfo[] = [];
   for (const rec of String(ls.stdout).split('\0')) {

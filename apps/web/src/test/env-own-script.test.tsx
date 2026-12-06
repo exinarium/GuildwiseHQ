@@ -24,7 +24,12 @@ const base = (): Answers => ({
 const own = (): Answers => ({
   ...base(),
   updateBy: 'own',
-  ownScript: { path: 'deploy/gwp/deploy-uat.sh', sha256: SHA, args: '--env  uat', services: ['video-worker'] },
+  ownScript: {
+    path: 'deploy/gwp/deploy-uat.sh',
+    sha256: SHA,
+    args: '--env  uat',
+    services: ['video-worker'],
+  },
   appBuild: { target: 'runtime', args: [] },
   migrateCmd: 'npm run migrate',
 });
@@ -96,7 +101,10 @@ describe('the own script preview and card', () => {
   it('a changed script shows "Script changed" and leads to review, not to approve', () => {
     const env = buildEnv(own());
     const info = cardInfo({
-      s: { current: { setup: { environments: [env] }, dryRunMissing: [], handEdited: [] }, targets: [] } as never,
+      s: {
+        current: { setup: { environments: [env] }, dryRunMissing: [], handEdited: [] },
+        targets: [],
+      } as never,
       env,
       draft: false,
       place: undefined,

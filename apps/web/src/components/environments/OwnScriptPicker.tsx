@@ -58,12 +58,14 @@ export function OwnScriptPicker({
       )}
       {list.result && !list.result.ok && <Callout tone="danger">{list.result.error}</Callout>}
       {(list.status === 'failed' || list.status === 'expired') && (
-        <Callout tone="warning">The computer that holds the project vault did not answer. Press Check again.</Callout>
+        <Callout tone="warning">
+          The computer that holds the project vault did not answer. Press Check again.
+        </Callout>
       )}
       {list.result?.ok && files.length === 0 && (
         <p className="text-sm text-muted" data-testid="own-script-empty">
-          No scripts in the project vault yet. Add one to the vault (for example deploy/&lt;key&gt;/deploy-uat.sh), then
-          press Check again.
+          No scripts in the project vault yet. Add one to the vault (for example
+          deploy/&lt;key&gt;/deploy-uat.sh), then press Check again.
         </p>
       )}
       {files.length > 0 && (
@@ -99,8 +101,9 @@ export function OwnScriptPicker({
       {changed && value && current && (
         <Callout tone="warning" data-testid="own-script-changed">
           <p>
-            Changed since approval: {value.path} was approved with sha256 {value.sha256.slice(0, 12)}, the vault now
-            holds {current.sha256.slice(0, 12)}. Review the new version, then use it and approve again.
+            Changed since approval: {value.path} was approved with sha256 {value.sha256.slice(0, 12)}, the
+            vault now holds {current.sha256.slice(0, 12)}. Review the new version, then use it and approve
+            again.
           </p>
           <Button size="sm" onClick={() => pick(current)} data-testid="own-script-use-new">
             Use this version
@@ -163,8 +166,8 @@ export function OwnScriptPicker({
             ))}
           </fieldset>
           <p className="text-xs text-muted">
-            Only these services are put back when the script fails or the site does not become healthy. Files, volumes
-            and the database are not rolled back.
+            Only these services are put back when the script fails or the site does not become healthy. Files,
+            volumes and the database are not rolled back.
           </p>
         </div>
       )}

@@ -82,7 +82,8 @@ export function DockerDetails({
               title="Guildwise's steps"
               testId="update-generated"
             >
-              Guildwise builds and restarts your app, checks it and puts the previous version back if it fails.
+              Guildwise builds and restarts your app, checks it and puts the previous version back if it
+              fails.
             </Choice>
             <Choice
               name="update-how"
@@ -91,8 +92,9 @@ export function DockerDetails({
               title="Use my own deploy script"
               testId="update-own-script"
             >
-              A script from the project vault does the update. It is approved by its content hash: a change needs a new
-              approval. Guildwise still checks the site and puts the previous version back if it fails.
+              A script from the project vault does the update. It is approved by its content hash: a change
+              needs a new approval. Guildwise still checks the site and puts the previous version back if it
+              fails.
             </Choice>
             {answers.updateBy === 'own' && (
               <OwnScriptPicker
@@ -145,20 +147,20 @@ export function DockerDetails({
           data-testid="details-appurl"
         />
         {answers.updateBy !== 'own' && (
-        <TextInput
-          label="Database updates before the app restarts (optional)"
-          value={answers.migrateCmd}
-          placeholder="npm run migrate"
-          hint={
-            answers.migrateCmd.trim() && !answers.dbService
-              ? 'Choose the database part above first: it is backed up before this runs.'
-              : 'A command your app uses to update its database for the new version. It runs after the backup and before the restart. If it fails, the app is not restarted. The database is never rolled back automatically.'
-          }
-          onChange={(e) => set({ migrateCmd: e.target.value })}
-          autoCapitalize="none"
-          spellCheck={false}
-          data-testid="details-migrate"
-        />
+          <TextInput
+            label="Database updates before the app restarts (optional)"
+            value={answers.migrateCmd}
+            placeholder="npm run migrate"
+            hint={
+              answers.migrateCmd.trim() && !answers.dbService
+                ? 'Choose the database part above first: it is backed up before this runs.'
+                : 'A command your app uses to update its database for the new version. It runs after the backup and before the restart. If it fails, the app is not restarted. The database is never rolled back automatically.'
+            }
+            onChange={(e) => set({ migrateCmd: e.target.value })}
+            autoCapitalize="none"
+            spellCheck={false}
+            data-testid="details-migrate"
+          />
         )}
       </div>
     </section>

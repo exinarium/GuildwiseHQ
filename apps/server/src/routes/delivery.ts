@@ -34,9 +34,9 @@ import {
   SetGateBindingRequestSchema,
   SetGatePresetRequestSchema,
   SetupDryRunRequestSchema,
-  VaultScriptsRequestSchema,
   StopGuidedRequestSchema,
   UseProposalRequestSchema,
+  VaultScriptsRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
