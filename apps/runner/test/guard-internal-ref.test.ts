@@ -191,7 +191,7 @@ describe('workRefGuardInput: clientRef', () => {
   });
 });
 
-describe("guard: internal ref with a forged origin/<base> in the clone", () => {
+describe('guard: internal ref with a forged origin/<base> in the clone', () => {
   it('a forged origin/main at HEAD does not hide the commit naming the internal ref', async () => {
     const { repo, path, guard } = await setup();
     commit(path, 'b.ts', 'toy-1: add b');

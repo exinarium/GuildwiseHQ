@@ -780,7 +780,11 @@ export async function internalRefViolations(input: GuardInput): Promise<GuardVio
   // base tips), never the clone's `origin/<base>`, which a session can point at HEAD to hide its commits
   const remote = await hasRemote(input.worktree);
   const trustedBase = input.baseFromOrigin && input.baseSha ? input.baseSha : null;
-  const base = remote ? trustedBase : input.baseBranch ? await baseTarget(input.worktree, input.baseBranch) : null;
+  const base = remote
+    ? trustedBase
+    : input.baseBranch
+      ? await baseTarget(input.worktree, input.baseBranch)
+      : null;
   const boundary = remote
     ? [...new Set([input.startSha, ...(trustedBase ? [trustedBase] : []), ...(input.baseTipShas ?? [])])]
     : [input.startSha, ...(base ? [base] : [])];

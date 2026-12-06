@@ -101,7 +101,7 @@ describe('resolveReleaseBase with forged clone refs', () => {
     );
   });
 
-  it("fails with a clear error when origin cannot be asked and no main branch is set (no clone fallback)", async () => {
+  it('fails with a clear error when origin cannot be asked and no main branch is set (no clone fallback)', async () => {
     const repo = makeRepo();
     sh(repo.clone, 'git', ['remote', 'set-url', 'origin', join(repo.root, 'gone.git')]);
     sh(repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
@@ -136,12 +136,20 @@ describe('readReleaseFacts with forged clone refs', () => {
   /** main with v1.3.0, develop with work and a submodule pinned at `pin`. */
   function superRepo(pointedOrigin: string, pin: string) {
     const repo = makeRepo();
-    commit(repo.clone, 'apps/runner/src/version.ts', "export const RUNNER_VERSION = '0.1.62';\n", 'feat: runner');
+    commit(
+      repo.clone,
+      'apps/runner/src/version.ts',
+      "export const RUNNER_VERSION = '0.1.62';\n",
+      'feat: runner',
+    );
     sh(repo.clone, 'git', ['tag', '-a', 'v1.3.0', '-m', '1.3.0']);
     sh(repo.clone, 'git', ['push', 'origin', 'main', '--tags']);
     sh(repo.clone, 'git', ['checkout', '-b', 'develop']);
     commit(repo.clone, 'apps/runner/src/a.ts', 'a', 'feat(runner): a');
-    writeFileSync(join(repo.clone, '.gitmodules'), `[submodule "core"]\n\tpath = core\n\turl = ${pointedOrigin}\n`);
+    writeFileSync(
+      join(repo.clone, '.gitmodules'),
+      `[submodule "core"]\n\tpath = core\n\turl = ${pointedOrigin}\n`,
+    );
     sh(repo.clone, 'git', ['add', '.gitmodules']);
     sh(repo.clone, 'git', ['update-index', '--add', '--cacheinfo', `160000,${pin},core`]);
     sh(repo.clone, 'git', ['commit', '-m', 'chore: pin core']);
@@ -155,7 +163,9 @@ describe('readReleaseFacts with forged clone refs', () => {
     const read = () =>
       readReleaseFacts({
         payload: payload(sup, {
-          projectRepos: [{ repoId: POINTED_ID, name: 'pointed', remoteUrlNormalized: p.repo.remoteNormalized }],
+          projectRepos: [
+            { repoId: POINTED_ID, name: 'pointed', remoteUrlNormalized: p.repo.remoteNormalized },
+          ],
         }),
         repoPath: sup.clone,
         findRepo: async (n) => (n === p.repo.remoteNormalized ? { localPath: p.repo.clone } : undefined),
@@ -200,6 +210,8 @@ describe('readReleaseFacts with forged clone refs', () => {
     sh(repo.clone, 'git', ['remote', 'set-url', 'origin', join(repo.root, 'gone.git')]);
     const r = await readReleaseFacts({ payload: payload(repo, { base: 'main' }), repoPath: repo.clone });
     expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/origin of toy could not be asked for refs\/heads\/main, refs\/heads\/develop \(.+\)/);
+    expect(r.error).toMatch(
+      /origin of toy could not be asked for refs\/heads\/main, refs\/heads\/develop \(.+\)/,
+    );
   });
 });

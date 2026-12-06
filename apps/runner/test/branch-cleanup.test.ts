@@ -460,7 +460,8 @@ describe('finished card cleanup never reads the clone remote-tracking refs', () 
     sh(repo.clone, 'git', ['push', 'origin', 'main']);
     sh(repo.clone, 'git', ['branch', 'aom/toy-2-b', 'aom/toy-1-a']);
     ledgerOf(repo.clone).record(repo.remoteNormalized, 'aom/toy-2-b', 'created', 'x');
-    const heads = () => sh(repo.clone, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads']);
+    const heads = () =>
+      sh(repo.clone, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads']);
     const before = heads();
     setGitAfterHook((args, _cwd, res) => {
       if (args.includes('ls-remote') && args.includes('--symref')) {

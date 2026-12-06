@@ -3,8 +3,8 @@ import { isSafeGitRef, normalizeRemoteUrl } from '@aom/shared';
 import { execa } from 'execa';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
-import { clearLockStub } from './config-lock.ts';
 import { redactSecrets } from '../redact.ts';
+import { clearLockStub } from './config-lock.ts';
 import { GIT_HARDEN_ENV, gitlinkExcludes, gitPointerProblem, hardenedGitArgs } from './harden.ts';
 
 export interface GitResult {
@@ -306,9 +306,7 @@ const SAFE_BRANCH = { test: (name: string): boolean => isSafeGitRef(name) };
 
 /** A git error text without userinfo in urls or secrets, first line, bounded. */
 export const redactOriginReason = (s: string): string =>
-  redactSecrets(
-    (s.trim().split('\n')[0] ?? '').replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@'),
-  )
+  redactSecrets((s.trim().split('\n')[0] ?? '').replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@'))
     .trim()
     .slice(0, 300);
 
@@ -333,7 +331,11 @@ export async function originRefs(
   const refsText = ['HEAD', ...asked].join(' ');
   const r = await git(cwd, args, { env: { ...(auth?.env ?? {}), ...(env ?? {}) }, timeoutMs: 120_000 });
   if (r.exitCode !== 0)
-    throw new OriginReadError(repo, refsText, redactOriginReason(r.stderr) || `git exited with ${r.exitCode}`);
+    throw new OriginReadError(
+      repo,
+      refsText,
+      redactOriginReason(r.stderr) || `git exited with ${r.exitCode}`,
+    );
   const tips = new Map<string, string | null>();
   if (branches !== 'all') for (const b of branches) tips.set(b, null);
   let headSha: string | null = null;

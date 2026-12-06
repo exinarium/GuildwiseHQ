@@ -213,7 +213,6 @@ import {
   originRefs,
   revParse,
 } from '../git/git.ts';
-import { cloneRootOf, gitIn, hasCommitIn, ingest, withMergeRepo } from '../git/merge-repo.ts';
 import {
   AppIdentityError,
   type AppTokenProbe,
@@ -225,6 +224,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, withMergeRepo } from '../git/merge-repo.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -3710,7 +3710,9 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (!wt || s.originHead !== undefined) return;
     if (s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch) return;
-    const guarded = [...new Set([s.msg.brief.project.workingBranch, wt.baseBranch].filter(Boolean))].join(', ');
+    const guarded = [...new Set([s.msg.brief.project.workingBranch, wt.baseBranch].filter(Boolean))].join(
+      ', ',
+    );
     const why = this.originHeadWhy ?? 'not read at the shift start';
     this.originHeadWhy = null;
     const repoName = s.msg.worktree?.remoteUrlNormalized?.split('/').pop() ?? basename(wt.path);

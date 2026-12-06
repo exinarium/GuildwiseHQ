@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import {
   type ComponentFacts,
   type ComponentRule,
@@ -11,7 +12,6 @@ import {
   type RepoReleaseFactsPayload,
   type RepoReleaseFactsResult,
 } from '@aom/shared';
-import { basename } from 'node:path';
 import { type GitOptions, type GitResult, git, revParse } from './git.ts';
 import {
   fetchOrigin,
