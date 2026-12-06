@@ -156,4 +156,69 @@ describe('CiExecutor', () => {
     expect(peak).toBe(2);
     expect(exec.inFlight()).toBe(0);
   });
+
+  it('sweeps once before the first run, even with two runs at once', async () => {
+    const order: string[] = [];
+    let finish: (n: number) => void = () => {};
+    const sweep = vi.fn(
+      () =>
+        new Promise<number>((r) => {
+          order.push('sweep');
+          finish = (n) => {
+            order.push('swept');
+            r(n);
+          };
+        }),
+    );
+    const info = vi.fn();
+    const { deps, checkout } = setup({
+      sweep,
+      launcher: {
+        sandboxAvailable: async () => {
+          order.push('run');
+          return true;
+        },
+      },
+      log: { info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const exec = new CiExecutor(deps);
+    const runs = [exec.run(payload()), exec.run(payload())];
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['sweep']);
+    expect(checkout).not.toHaveBeenCalled();
+    finish(3);
+    await Promise.all(runs);
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['sweep', 'swept', 'run', 'run']);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('removed 3 container(s)'));
+    await exec.run(payload());
+    expect(sweep).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed sweep is logged and the run still goes on', async () => {
+    const warn = vi.fn();
+    const { deps } = setup({
+      sweep: async () => {
+        throw new Error('daemon gone');
+      },
+      log: { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const exec = new CiExecutor(deps);
+    await expect(exec.prepare()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('CI sweep failed: daemon gone');
+    const r = await exec.run(payload());
+    expect(r.jobs.map((j) => j.status)).toEqual(['passed', 'failed']);
+  });
+
+  it('a sweep that hangs is cut off and the run still goes on', async () => {
+    const warn = vi.fn();
+    const { deps } = setup({
+      sweep: () => new Promise<number>(() => {}),
+      sweepTimeoutMs: 10,
+      log: { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as unknown as CiExecutorDeps['log'],
+    });
+    const r = await new CiExecutor(deps).run(payload());
+    expect(r.outcome).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('CI sweep failed: timed out'));
+  });
 });

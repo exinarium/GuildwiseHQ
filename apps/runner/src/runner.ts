@@ -153,11 +153,13 @@ import { AppTokenBroker } from './apps/broker.ts';
 import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
+import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { checkFolder, underRoot } from './box/folder-check.ts';
 import { configureDevopsWritten, grantFolders, inGrantFolder } from './box/grant-record.ts';
 import { recipeSha256 } from './box/recipe-approval.ts';
 import {
+  dockerApi,
   downTestServices,
   parseRecipe,
   planTestServices,
@@ -187,8 +189,15 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { CiExecutor } from './ci/executor.ts';
-import { ciPostgresUp } from './ci/postgres.ts';
-import { CiSecretApprovals, type CiSecretRelease, ciJobSecrets } from './ci/secrets.ts';
+import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
+import {
+  CiSecretApprovals,
+  type CiSecretRelease,
+  ciJobSecrets,
+  ciSecretHeldIn,
+  ciSecretReleaseOf,
+  ciSecretSameSlot,
+} from './ci/secrets.ts';
 import { loadConfig, type RunnerConfig, saveConfig } from './config.ts';
 import { type BackoffOptions, RunnerClient, toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
 import { Outbox } from './connection/outbox.ts';
@@ -1970,6 +1979,8 @@ export class Runner {
     this.vaults.start();
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
+    // CI services a crash left behind go before the first ci.run can arrive; every run waits for this sweep
+    void this.ciExec.prepare();
     this.client.start();
     this.approvals.start();
     this.sync.start(this.opts.syncIntervalMs);
@@ -4266,7 +4277,17 @@ export class Runner {
             grants: p.grants,
             approvals: new CiSecretApprovals(this.opts.policyDir ?? policyDir()),
             valuesFor: (names) => this.deploySecrets.valuesFor(p.projectId, names).values,
-            hold: (h) =>
+            isHeld: (key) => ciSecretHeldIn(this.approvals.list(), key),
+            hold: (h) => {
+              // a newer CI checks version replaces the older waiting release of the same slot (approving the old
+              // one later would overwrite the release of the newer version)
+              const older = (r: Parameters<typeof ciSecretReleaseOf>[0]) => {
+                const b = ciSecretReleaseOf(r);
+                return !!b && ciSecretSameSlot(b, h.replay.body) && b.sha256 !== h.replay.body.sha256;
+              };
+              if (this.approvals.list().some((r) => r.state === 'held' && older(r)))
+                this.approvals.withdraw(older, 'replaced by a newer version of the CI checks');
+              // no requestKey or commandId here: those paths belong to DevOps requests and server commands
               this.approvals.hold({
                 decision: {
                   action: 'hold',
@@ -4276,7 +4297,8 @@ export class Runner {
                   commandHash: h.commandHash,
                 },
                 replay: h.replay,
-              }),
+              });
+            },
           },
           job,
         ),
@@ -4294,6 +4316,13 @@ export class Runner {
           job,
           ix,
         );
+      },
+      sweep: async () => {
+        const policy = this.authority.policy();
+        const socket = daemonSocket(policy, process.getuid?.() ?? null);
+        // Docker off here: nothing of ours can be left over, and no access to look
+        if (!socket || !policy.ceiling.docker) return 0;
+        return sweepCiServices(dockerApi(socket), instance(), INSTANCE_LABEL);
       },
       maxConcurrent: Math.min(cfg.maxConcurrentCiRuns ?? 2, Math.max(1, cfg.maxConcurrentShifts ?? 4)),
       log: this.log,

@@ -5,7 +5,7 @@ import type { CiDefinition, CiJob } from '@aom/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckLaunch } from '../src/checks/run.ts';
 import { type CiJobsInput, ciLogTail, runCiJobs } from '../src/ci/run-jobs.ts';
-import { registerSecret, unregisterSecret } from '../src/secrets/redact.ts';
+import { redact, registeredSecretCount, registerSecret, unregisterSecret } from '../src/secrets/redact.ts';
 
 const RUN = '0b6c9c3e-6e2b-4a8f-9a6e-1f0f3b2a1c11';
 
@@ -377,5 +377,133 @@ describe('ciLogTail', () => {
 
   it('strips ANSI colours', () => {
     expect(ciLogTail('\u001b[31mred\u001b[0m')).toEqual(['red']);
+  });
+});
+
+describe('the job password is dropped when the job ends', () => {
+  const PW = 'job-password-0123456789';
+  const pgJob = (steps: Array<[string, string]>) =>
+    job('db', steps, {
+      services: [{ kind: 'postgres', version: '16', database: 'app', urlEnv: 'DATABASE_URL' }],
+    });
+  function withServices(over: Partial<CiJobsInput> = {}) {
+    const events: string[] = [];
+    const release = vi.fn(() => {
+      events.push('release');
+      unregisterSecret(PW);
+    });
+    const services: CiJobsInput['services'] = {
+      up: async () => {
+        registerSecret(PW);
+        return {
+          env: { PGPASSWORD: PW },
+          forwards: [],
+          report: [],
+          down: async () => {
+            events.push('down');
+          },
+          release,
+        };
+      },
+    };
+    return { release, events, services, over };
+  }
+
+  it('a passing job: registered during the job, released after down, size back to before', async () => {
+    const before = registeredSecretCount();
+    const { release, events, services } = withServices();
+    let during = '';
+    const i = input([pgJob([['Echo', 'echo "$PGPASSWORD"']])], { services });
+    const r = await runCiJobs({
+      ...i,
+      launch: async (argv, key, o) => {
+        during = redact(PW);
+        return i.launch(argv, key, o);
+      },
+    });
+    expect(r[0]?.status).toBe('passed');
+    expect(during).toBe('***');
+    expect(r[0]?.logTail).toContain('***');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['down', 'release']);
+    expect(redact(PW)).toBe(PW);
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('a failing step: released once', async () => {
+    const before = registeredSecretCount();
+    const { release, services } = withServices();
+    const r = await runCiJobs(input([pgJob([['Fail', 'exit 4']])], { services }));
+    expect(r[0]?.status).toBe('failed');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('an aborted job: released once', async () => {
+    const before = registeredSecretCount();
+    const ac = new AbortController();
+    const { release, services } = withServices();
+    const r = await runCiJobs(
+      input([pgJob([['Echo', 'echo hi']])], {
+        signal: ac.signal,
+        services: {
+          up: async (j, ix) => {
+            const s = await services.up(j, ix);
+            ac.abort();
+            return s;
+          },
+        },
+      }),
+    );
+    expect(r[0]?.summary).toBe('stopped: the runner stopped');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('a timed-out job: released once', async () => {
+    const before = registeredSecretCount();
+    const { release, services } = withServices();
+    let calls = 0;
+    // started, the deadline, the step start: then the time limit is used up
+    const now = () => (++calls > 3 ? 10 * 60 * 60_000 : 0);
+    const r = await runCiJobs(input([pgJob([['Echo', 'echo hi']])], { services, now }));
+    expect(r[0]?.status).toBe('timed_out');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(registeredSecretCount()).toBe(before);
+  });
+
+  it('the summary is masked before the password is dropped', async () => {
+    const { release, services } = withServices();
+    const r = await runCiJobs(
+      input([pgJob([['Echo', 'echo hi']])], {
+        services,
+        launch: async () => {
+          throw new Error(`launch refused: ${PW}`);
+        },
+      }),
+    );
+    expect(r[0]?.status).toBe('error');
+    expect(r[0]?.summary).not.toContain(PW);
+    expect(r[0]?.summary).toContain('***');
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('a release that throws does not replace the result', async () => {
+    const r = await runCiJobs(
+      input([pgJob([['Echo', 'echo hi']])], {
+        services: {
+          up: async () => ({
+            env: {},
+            forwards: [],
+            report: [],
+            down: async () => {},
+            release: () => {
+              throw new Error('boom');
+            },
+          }),
+        },
+      }),
+    );
+    expect(r[0]?.status).toBe('passed');
   });
 });

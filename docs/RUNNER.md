@@ -2511,11 +2511,20 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
   runs never take shift slots. Use 1 on a small machine.
 - A test Postgres needs Docker (`ceiling.docker`) and `testServicesBridgeImage`. The image is `ciPostgresImages["16"]`
   when set (`postgres@sha256:…`), else the official `postgres:<version>` pulled through the runner's daemon and used by its
-  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job. Containers
-  left by a runner crash are not removed automatically yet.
+  digest (the digest goes into the result). Each job gets its own network and containers, removed after the job.
+- Crash leftovers: at start the runner removes the CI job containers, port bridges and networks that a stopped or
+  crashed run left behind. Only its own: labelled `guildwise.runner=<this runner's instance>` and named after a CI job
+  (project label `ci<8 hex>j<n>`, bridge `gw-<instance>-ci<8 hex>j<n>-bridge`); recipe test services and other containers
+  are never touched. CI runs wait until that sweep has finished, at most 30 s. A failure is logged and does not stop the
+  runner.
+- The job's database password is masked in its logs and result while the job runs, and dropped from the mask list
+  when the job ends (what was written stays masked).
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
+  A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it
+  waits do not ask again (they report "waiting for your yes"), and a newer CI checks version replaces the older waiting
+  item. A denied or expired item is asked again by the next run.
 
 ### Local test services
 

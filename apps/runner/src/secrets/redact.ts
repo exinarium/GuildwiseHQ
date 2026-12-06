@@ -13,6 +13,9 @@ export function unregisterSecret(secret: string): void {
   secrets.delete(secret);
 }
 
+/** How many secrets are registered now (read-only; for checks that a job dropped its own). */
+export const registeredSecretCount = (): number => secrets.size;
+
 export function redact(text: string): string {
   if (secrets.size === 0 || !text) return text;
   let out = text;
