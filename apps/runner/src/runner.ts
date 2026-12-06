@@ -38,6 +38,7 @@ import {
   DEPLOY_COMMIT_PROBE_SUBMODULES_CAPABILITY,
   DEPLOY_CONNECT_CAPABILITY,
   DEPLOY_DIRECT_CAPABILITY,
+  DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_MOVE_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   DEPLOY_SETUP_V2_CAPABILITY,
@@ -2644,6 +2645,8 @@ export class Runner {
         DEPLOY_SETUP_V2_CAPABILITY,
         // Apps that run directly on the machine (systemd, pm2, a command): probe and release scripts
         DEPLOY_DIRECT_CAPABILITY,
+        // The project's own deploy script from the vault: checked against its pinned hash right before a deploy
+        DEPLOY_OWN_SCRIPT_CAPABILITY,
         // Guided connect, dedicated deploy keys and server preparation (design v2)
         ...(platform() === 'win32'
           ? []
