@@ -942,7 +942,9 @@ describe("the project's own deploy script", () => {
     const p = await call('POST', `${base()}/delivery/setup/preview`, {
       setup: ownSetup({ path: `${d.folder}/delivery/scripts/x.sh` }),
     });
-    expect(p.lint).toContainEqual(expect.objectContaining({ level: 'error', code: 'own_script_path', env: 'uat' }));
+    expect(p.lint).toContainEqual(
+      expect.objectContaining({ level: 'error', code: 'own_script_path', env: 'uat' }),
+    );
   });
 
   it('a runner without deploy-own-script:1: the preview says it needs an update and the publish is refused', async () => {
@@ -954,7 +956,10 @@ describe("the project's own deploy script", () => {
       }),
     );
     const c = compiled(ownSetup());
-    const pub = await req('POST', `${base()}/delivery/setup/publish`, { setup: ownSetup(), setupHash: c.hash });
+    const pub = await req('POST', `${base()}/delivery/setup/publish`, {
+      setup: ownSetup(),
+      setupHash: c.hash,
+    });
     expect(pub.status).toBe(409);
     expect(pub.body.error.code).toBe('runner_outdated');
     expect(commands('recipe.write')).toHaveLength(0);
@@ -975,7 +980,11 @@ describe("the project's own deploy script", () => {
     const started = await call('POST', `${base()}/delivery/setup/vault-scripts`, { path: OWN_PATH }, 202);
     const cmd = await sinceCommands('deploy.scripts', 1);
     expect(cmd.commandId).toBe(started.commandId);
-    expect(cmd.payload).toMatchObject({ projectId: d.w.projectId, path: OWN_PATH, vault: { folder: d.folder } });
+    expect(cmd.payload).toMatchObject({
+      projectId: d.w.projectId,
+      path: OWN_PATH,
+      vault: { folder: d.folder },
+    });
     const pending = await call('GET', `${base()}/delivery/setup/vault-scripts/${started.commandId}`);
     expect(pending.status).toBe('pending');
     const listing = {

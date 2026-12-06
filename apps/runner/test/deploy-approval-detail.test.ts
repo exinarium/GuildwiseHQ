@@ -75,7 +75,9 @@ describe('deploy approval detail', () => {
     };
     const text = describeBundle(p, now, before);
     expect(text).toContain(`own script     vault:deploy/gwp/deploy-uat.sh  sha256 ${pin}`);
-    expect(text).toMatch(/own script env AOM_DEPLOY_COMMIT, .*AOM_DEPLOY_OWN_SCRIPT_SHA256, DB_PASSWORD, API_TOKEN/);
+    expect(text).toMatch(
+      /own script env AOM_DEPLOY_COMMIT, .*AOM_DEPLOY_OWN_SCRIPT_SHA256, DB_PASSWORD, API_TOKEN/,
+    );
     expect(text).toMatch(/--- vault:deploy\/gwp\/deploy-uat\.sh[\s\S]*\+ make deploy/);
     expect(text).not.toMatch(/WARNING/);
   });

@@ -733,7 +733,9 @@ describe('the workstation refuses or fails: answers, never retries', () => {
       4000,
       'desk notice',
     );
-    const [n] = await q(`SELECT title, body FROM desk_items WHERE subkind='deploy_script_changed' AND status='open'`);
+    const [n] = await q(
+      `SELECT title, body FROM desk_items WHERE subkind='deploy_script_changed' AND status='open'`,
+    );
     expect(n!.title).toContain('production deploy script changed since approval');
     expect(n!.body).toContain('review the new version of deploy/p5/deploy-prod.sh and approve it again');
   });

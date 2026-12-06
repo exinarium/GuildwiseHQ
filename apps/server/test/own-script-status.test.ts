@@ -44,17 +44,20 @@ describe('ownScriptStatus', () => {
     expect(deployRefusalSummary(`script_changed:${PATH}`)).toBe(
       `refused: script changed since approval, approve again (${PATH})`,
     );
-    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_changed:${PATH}`))])?.problem).toBe(
-      'changed',
-    );
-    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_missing:${PATH}`))])?.problem).toBe(
-      'missing',
-    );
+    expect(
+      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_changed:${PATH}`))])?.problem,
+    ).toBe('changed');
+    expect(
+      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_missing:${PATH}`))])?.problem,
+    ).toBe('missing');
     // another script's refusal, or another refusal, is not this environment's problem
     expect(
-      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('script_changed:deploy/other.sh'))])?.problem,
+      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('script_changed:deploy/other.sh'))])
+        ?.problem,
     ).toBeNull();
-    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('missing_secret:X'))])?.problem).toBeNull();
+    expect(
+      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('missing_secret:X'))])?.problem,
+    ).toBeNull();
     expect(deployRefusalSummary('hash_mismatch')).toBe('refused: hash_mismatch');
   });
 });
