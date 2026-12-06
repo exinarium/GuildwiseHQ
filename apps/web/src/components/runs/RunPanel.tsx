@@ -4,6 +4,8 @@ import {
   type RunEnvState,
   type RunServiceState,
   runDockerLine,
+  stopCauseText,
+  stopProblemText,
 } from '@aom/shared';
 import { ArrowUpFromLine, ExternalLink, RefreshCw, RotateCw, Square, Timer, X } from 'lucide-react';
 import { useState } from 'react';
@@ -17,6 +19,14 @@ import {
 } from '../../api/queries/runs.ts';
 import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
 import { RunLogs } from './RunLogs.tsx';
+import { useRunKeepAlive } from './useRunKeepAlive.ts';
+
+/** What the environment is for: a card's test copy, a try of the run steps, or a manual run. */
+export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' | 'origin'>): string {
+  if (env.purpose === 'test') return env.cardRef ? `Test copy for ${env.cardRef}` : 'Test copy';
+  if (env.origin === 'try' || env.origin === 'try_keep') return 'Test copy · try of the run steps';
+  return 'Test copy · manual';
+}
 
 type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 
@@ -82,6 +92,8 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const ports = env.servicesStatus.flatMap((s) => s.ports.map((p) => p.port));
+  useRunKeepAlive(env);
+  const problem = env.stopProblem && env.stopProblem.ports.length > 0 ? env.stopProblem : null;
 
   return (
     <Panel
@@ -89,7 +101,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
       title={
         <span className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold tracking-wide text-muted uppercase" data-testid="run-kind">
-            Test copy
+            {purposeLabel(env)}
           </span>
           <span>
             {showProject ? `${env.projectKey} · ` : ''}
@@ -351,15 +363,48 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
           </p>
         )}
 
-        {live && env.expiresAt && (
+        {live && env.inUse ? (
           <p className="text-xs text-muted" data-testid="run-expiry">
-            Stops by itself at {clock(env.expiresAt)} ({untilText(env.expiresAt)}).
+            Kept while the tester works on it.
           </p>
+        ) : (
+          live &&
+          env.expiresAt && (
+            <p className="text-xs text-muted" data-testid="run-expiry">
+              {env.purpose === 'manual' && env.idleMinutes && env.healthyAt
+                ? `Stops after ${env.idleMinutes} min without use, at ${clock(env.expiresAt)} (${untilText(env.expiresAt)}).`
+                : `Stops by itself at ${clock(env.expiresAt)} (${untilText(env.expiresAt)}).`}
+            </p>
+          )
         )}
-        {!live && env.stoppedAt && (
-          <p className="text-xs text-muted">
+        {problem && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 p-2 text-sm text-danger"
+            data-testid="run-stop-problem"
+          >
+            <span className="flex-1">Could not stop: {stopProblemText(problem)}.</span>
+            {env.canStop && (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={stop.isPending}
+                onClick={() => stop.mutate(env.id)}
+                data-testid="run-stop-again"
+              >
+                <Square aria-hidden="true" className="size-4" />
+                Stop again
+              </Button>
+            )}
+          </div>
+        )}
+        {!live && !problem && env.stoppedAt && (
+          <p className="text-xs text-muted" data-testid="run-stopped">
             {env.state === 'failed' ? 'Failed' : 'Stopped'} {untilText(env.stoppedAt)}
-            {env.stopReason && env.stopReason !== 'stopped' ? ` (${env.stopReason})` : ''}.
+            {env.stopCause || (env.stopReason && env.stopReason !== 'stopped')
+              ? ` (${stopCauseText(env.stopCause, env.stopReason, { idleMinutes: env.idleMinutes })})`
+              : ''}
+            .
           </p>
         )}
         {live && remote && ports.length > 0 && (

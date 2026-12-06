@@ -458,6 +458,56 @@ describe('RunStepsCard', () => {
     expect(calls.find((c) => c.url.endsWith('/run-plan/test'))?.body).toEqual({ workstationId: WS });
   });
 
+  it('a try stops at its verdict: the panel says the steps worked and that it was stopped to free its ports', async () => {
+    const user = userEvent.setup();
+    serve(overview({ projectPlan: version() }));
+    const env = {
+      id: ID(51),
+      state: 'stopped',
+      origin: 'try',
+      healthyAt: new Date().toISOString(),
+      stopCause: 'verdict',
+      workstationName: 'Office PC',
+      canStop: false,
+      servicesStatus: [],
+      failureReason: null,
+      lastError: null,
+    };
+    routes[`POST /api/projects/${PROJECT}/run-plan/test`] = () => json({ environment: env }, 201);
+    routes[`GET /api/runs/${ID(51)}`] = () => json({ environment: env });
+    wrap(<RunStepsCard projectId={PROJECT} canEdit />);
+    await user.click(await screen.findByTestId('run-test-button'));
+    expect(await screen.findByTestId('run-test-ok')).toHaveTextContent(
+      'It was stopped again to free its ports.',
+    );
+  });
+
+  it('Keep it running sends keep, and closing the panel stops the running try', async () => {
+    const user = userEvent.setup();
+    serve(overview({ projectPlan: version() }));
+    const env = {
+      id: ID(52),
+      state: 'healthy',
+      origin: 'try_keep',
+      idleMinutes: 30,
+      canTouch: true,
+      workstationName: 'Office PC',
+      canStop: true,
+      servicesStatus: [],
+      failureReason: null,
+      lastError: null,
+    };
+    routes[`POST /api/projects/${PROJECT}/run-plan/test`] = () => json({ environment: env }, 201);
+    routes[`GET /api/runs/${ID(52)}`] = () => json({ environment: env });
+    const view = wrap(<RunStepsCard projectId={PROJECT} canEdit />);
+    await user.click(await screen.findByTestId('run-test-keep'));
+    await user.click(await screen.findByTestId('run-test-button'));
+    expect(await screen.findByTestId('run-test-ok')).toHaveTextContent('30 min without use');
+    expect(calls.find((c) => c.url.endsWith('/run-plan/test'))?.body).toEqual({ workstationId: WS, keep: true });
+    view.unmount();
+    expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(52)}/panel-closed`)).toBe(true);
+  });
+
   it('a failed test says what went wrong', async () => {
     const user = userEvent.setup();
     serve(overview({ projectPlan: version() }));

@@ -83,11 +83,45 @@ Only the DevOps agent of the environment's workstation may call `aom run step|se
 `requested -> preparing (worktrees, rebase for test environments, setup steps) -> starting (services in `after` order, each waits for health) -> healthy -> stopping -> stopped`, plus `failed` and `degraded` (a service exited after being healthy; it is restarted at most 3 times with backoff, then the environment goes to `failed`).
 
 - **Supervision** (`apps/runner/src/runs/manager.ts`): each service is spawned with `setsid` in its own process group. Logs go to `<data dir>/runs/<envId>/<service>.log` (rotated at 20 MB, 2 files). State goes to `runs/<envId>/state.json` (PIDs with process start times).
-- **Stop**: run `stopCmd` if given, then SIGTERM to the process group, SIGKILL after 10 s.
+- **Stop**: run `stopCmd` if given, then SIGTERM to the process group, SIGKILL after 10 s. The stop waits until the whole group is empty (not only the leader: `pnpm dev` exits before its `vite` child), then checks the ports; see 3.4.1.
 - **Runner restart** (update #1, crash; systemd kills the cgroup): on start the runner re-adopts processes that are still alive (pid and start time match). Otherwise the environment is reported `stopped (runner restarted)`. Phase 3: automatic restart of manual environments from the plan.
 - **Cleanup**: on stop the run worktrees of a test environment are removed. A manual environment's worktrees are kept 24 h for fast restarts (incremental builds). `worktrees.sweep` extends to `run-*` folders whose environment the server reports as not live (same conservative rules: no answer means no delete; uncommitted changes are reported, not deleted).
 - **Remote access**: URLs are localhost on the workstation. If the browser is on another machine (cloud workstation), the panel shows an `ssh -L <port>:localhost:<port>` hint. Tunnels are out of scope.
 - **Chat and notifications**: start, healthy (with URLs), failed (with the log tail) and stopped are posted to the DevOps request's thread, plus a notification to the starter. Test environments post a card note.
+
+#### 3.4.1 Teardown triggers and idle timeout
+
+Every environment is torn down as soon as its purpose is served. The server records the detailed cause in
+`run_environments.stop_cause` (the first cause wins, so several triggers firing together send one `run.stop`) and sends
+the runner one of its existing end reasons (no new value goes on the wire):
+
+| Cause | When | `run.stop` reason |
+|---|---|---|
+| `verdict` | a card's tester recorded the verdict; a try of the run steps became healthy (unless **Keep it running** was ticked); the keep-for-inspection window after a failed verdict ended | `verdict` |
+| `card_left_test` | the card is done or cancelled, or moved to a stage without the project environment (sent back, owner move) | `verdict` |
+| `shift_ended` | the tester's shift ended without a verdict (crash, timeout, stop, blocking question) and nobody claimed the card since | `stopped` |
+| `not_ready` | the environment did not become ready (the runner did not pick it up, the replay did not finish, the DevOps engineer finished without making it ready, the tester found it unusable) | `failed` |
+| `idle` | a manual environment nobody used for the idle timeout | `ttl` |
+| `panel_closed` | the panel of a try was closed (or the page left) | `stopped` |
+| `stopped_by_owner` | **Stop** | `stopped` |
+| `swept` | stopped before a new environment of the project started on that workstation, because it was past its purpose | `ttl` |
+| `ttl` | a test copy reached its time limit with nobody working on it | `ttl` |
+
+- **Idle timeout** (`RunSettings.idleMinutes`, default 30): until a manual environment is healthy the longest run
+  (`ttlHours`, default 8) applies, so a DevOps engineer bringing it up is not cut off. From healthy on, `expires_at` is
+  the idle deadline. An open, visible panel sends `POST /api/runs/:id/touch` every 5 minutes, which moves the deadline to
+  now + the idle timeout but never past `created_at + ttlHours`; the runner gets `run.extend`. **Extend** still adds hours.
+- **In use**: a test copy whose card is claimed by a tester and has no verdict is never stopped by a timeout; its expiry
+  is moved (with `run.extend`, so the runner's own safety net does not fire either).
+- **One definition** (`pastPurpose` in `apps/server/src/commands/runs.ts`) drives the scheduler's expiry, the test
+  environment sweep and the **sweep before start** in `startRun` and `startTestRunIn`. The cap ignores environments that
+  are already being stopped, and the runner waits for the environments it is stopping before it checks its own cap.
+- **Port check**: after every service is stopped, the runner checks (read-only: bind and close on 127.0.0.1, 0.0.0.0,
+  ::1 and ::) that each port the environment's services were given is free, retrying briefly. Only then is the
+  environment `stopped`. If a port is still held, it is reported `failed` with an optional `stopProblem` (the port, and
+  the pid and command of the holder when `/proc` or `lsof` can tell). The UI shows **Could not stop** with **Stop again**;
+  the runner re-checks every 30 s and reports `stopped` when the ports free. Nothing outside the environment's own process
+  group is ever signalled: a group whose leader pid was reused is left alone.
 
 ### 3.5 Who runs what (owner choice honoured)
 | Situation | Runs it |
