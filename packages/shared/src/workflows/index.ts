@@ -23,6 +23,7 @@ export {
 export * from './ids.ts';
 export * from './legacy.ts';
 export * from './movable.ts';
+export * from './non-code-paths.ts';
 export * from './resolve.ts';
 export * from './schema.ts';
 export * from './simulate.ts';

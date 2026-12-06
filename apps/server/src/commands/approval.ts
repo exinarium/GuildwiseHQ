@@ -18,6 +18,7 @@ import {
   isProjectOwner,
   OWNER_APPROVAL_REASON_TEXT,
   type OwnerApprovalReason,
+  pathListText,
   resolveOutcome,
   type Stage,
   streamId,
@@ -162,8 +163,28 @@ function designGateDesk(card: Row): { doing: string; design: Record<string, unkn
   };
 }
 
+/** The earlier approval lapsed (the card came back to the approval step): which code paths, or why it could not be judged. */
+function lapseOf(card: Row): { text: string; data: { codePaths?: string[]; reason?: string } } | undefined {
+  const a = card.approval as {
+    state?: string;
+    lapse?: { approvedSha?: string; codePaths?: string[]; reason?: string };
+  } | null;
+  const l = a?.state === 'lapsed' ? a.lapse : undefined;
+  if (!l) return undefined;
+  const sha = (l.approvedSha ?? '').slice(0, 8);
+  if (l.codePaths?.length)
+    return {
+      text: `The earlier approval of ${sha} lapsed: code changed (${pathListText(l.codePaths)}).`,
+      data: { codePaths: l.codePaths },
+    };
+  if (l.reason)
+    return { text: `The earlier approval of ${sha} lapsed: ${l.reason}.`, data: { reason: l.reason } };
+  return undefined;
+}
+
 function deskQuestion(card: Row, stage: Stage, approverUserId: string, deskItemId: string): AppendInput {
   const gate = stage.id === DESIGN_GATE_STAGE ? designGateDesk(card) : null;
+  const lapse = gate ? undefined : lapseOf(card);
   return {
     streamId: streamId.desk(deskItemId),
     event: {
@@ -173,7 +194,9 @@ function deskQuestion(card: Row, stage: Stage, approverUserId: string, deskItemI
         cardId: card.id,
         projectId: card.project_id,
         askedBy: { kind: 'system' },
-        doing: gate?.doing ?? `${card.ref} is waiting for your approval at "${stage.label}".`,
+        doing:
+          gate?.doing ??
+          `${card.ref} is waiting for your approval at "${stage.label}".${lapse ? ` ${lapse.text}` : ''}`,
         question: gate
           ? `Approve the design of ${card.ref}: ${card.title}`
           : `Approve ${card.ref}: ${card.title}`,
@@ -191,6 +214,7 @@ function deskQuestion(card: Row, stage: Stage, approverUserId: string, deskItemI
           cardRef: card.ref,
           stageId: stage.id,
           ...(gate ? { design: gate.design } : {}),
+          ...(lapse ? { lapse: lapse.data } : {}),
         },
       },
     },

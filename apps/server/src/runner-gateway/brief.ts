@@ -823,6 +823,16 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   const graph = await graphScopeFor(ctx, brief.project.id, brief.card.id);
   const resume = await affinityResume(ctx, claim, brief);
   const testServices = await testServicesFor(ctx, agent, brief.project.id);
+  // lean team: the runner reports the paths changed since the commit the owner approved
+  const approval = await one(
+    ctx.pool,
+    'SELECT owner_approval_required, owner_approved_sha FROM cards WHERE id=$1',
+    [brief.card.id],
+  );
+  const approvalDiffFrom =
+    approval?.owner_approval_required === true && /^[0-9a-f]{7,64}$/.test(approval.owner_approved_sha ?? '')
+      ? (approval.owner_approved_sha as string)
+      : undefined;
   return {
     shiftId: claim.shiftId,
     claimId: claim.claimId,
@@ -830,7 +840,11 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     agent: withCardModel(await agentSpecFor(ctx, agent), await cardModelOverride(ctx, brief.card.id)),
     brief,
     worktree,
-    prepare: { rebase: claim.rebase, ...(claim.syncMain ? { syncMain: claim.syncMain } : {}) },
+    prepare: {
+      rebase: claim.rebase,
+      ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
+      ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
+    },
     orgId: agent.org_id,
     maxShiftMinutes: claim.maxShiftMinutes,
     ...accountOf(shift),

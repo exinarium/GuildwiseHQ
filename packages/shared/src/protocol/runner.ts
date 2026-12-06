@@ -2082,9 +2082,19 @@ export const ShiftRejectedSchema = msg('shift.rejected', {
    */
   guardViolations: z.array(GuardViolation).max(50).optional(),
 });
+export const ApprovalDiffSchema = z.object({
+  from: z.string().min(7).max(64),
+  to: z.string().min(7).max(64),
+  paths: z.array(z.string().max(500)).max(CHANGED_PATHS_MAX),
+  truncated: z.boolean().optional(),
+  error: z.string().max(500).optional(),
+});
+export type ApprovalDiffWire = z.infer<typeof ApprovalDiffSchema>;
 export const ShiftStartedSchema = msg('shift.started', {
   shiftId: z.uuid(),
   runtimeSessionId: z.string().optional(),
+  /** The paths changed between `prepare.approvalDiffFrom` and the shift's start commit (absent: not asked, or an older runner). */
+  approvalDiff: ApprovalDiffSchema.optional(),
   worktree: z
     .object({
       path: z.string(),
@@ -2502,6 +2512,11 @@ export const ShiftStartSchema = msg('shift.start', {
      * working branch and pushes it (falling back to the card branch on a conflict or a protected working branch).
      */
     syncMain: z.object({ mainBranch: z.string().optional(), workingBranch: z.string() }).optional(),
+    /** lean team: the commit the owner approved; the runner reports the paths changed since it in `shift.started.approvalDiff`. */
+    approvalDiffFrom: z
+      .string()
+      .regex(/^[0-9a-f]{7,64}$/)
+      .optional(),
   }),
   /** The organization the shift belongs to (the runner resolves the organization source folder with it). */
   orgId: z.uuid().optional(),

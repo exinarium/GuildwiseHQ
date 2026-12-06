@@ -33,6 +33,7 @@ import {
   ownerApprovalDecision,
   ownerApprovalSwitchesOf,
   parseTargetLine,
+  pathListText,
   type RunnerToServerOf,
   requiredMissing,
   resolveOutcome,
@@ -87,6 +88,7 @@ import { buildDigestEvents } from './feeds.ts';
 import { handoffRefusalEvents, runnerHasChecksPolicy } from './handoff-checks.ts';
 import { workingBranchQuestionEvents } from './hygiene.ts';
 import { loopBreakerPlan, rejectionBackoffEvents } from './loop-breaker.ts';
+import { approvalCarry } from './owner-approval-carry.ts';
 import { qaStepsEvents } from './qa.ts';
 import { QA_STEPS_STAGE } from './qa-flow.ts';
 import { affinityEvent } from './question-flow.ts';
@@ -1210,7 +1212,7 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
         actor: runnerActor(ws.id),
         scope: card ? projectScope(card.org_id, card.project_id) : orgScope(s.org_id),
       },
-      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree) : []),
+      ...(card && msg.worktree ? await leanHeadEvents(tx, ws, card, s, msg.worktree, msg.approvalDiff) : []),
     ],
     { tx },
   );
@@ -1229,19 +1231,73 @@ async function leanHeadEvents(
   card: Row,
   s: Row,
   wt: NonNullable<RunnerToServerOf<'shift.started'>['worktree']>,
+  approvalDiff?: RunnerToServerOf<'shift.started'>['approvalDiff'],
 ): Promise<AppendInput[]> {
   const known = card.head_sha as string | null;
   if (!known || known === wt.headSha) return [];
   const scope = projectScope(card.org_id, card.project_id);
-  const observed = (source: 'rebase' | 'docs' | 'bugfix' | 'shift_start' | 'conflict'): AppendInput => ({
-    streamId: streamId.card(card.id),
-    event: { type: 'CardHeadObserved', payload: { cardId: card.id, sha: wt.headSha, source, from: known } },
-    actor: runnerActor(ws.id),
-    scope,
-  });
-  if (wt.rebased) return [observed('rebase')];
+  // The owner's approval follows the changed paths, not the source: only tests, docs, changelog and what's-new keep it.
+  const approvedSha = card.owner_approved_sha as string | null;
+  const carry =
+    card.owner_approval_required === true && approvedSha && approvedSha !== wt.headSha
+      ? approvalCarry({
+          approvedSha,
+          headSha: wt.headSha,
+          diff: approvalDiff,
+          e2eGlobs:
+            ((await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]))?.e2e_globs as
+              | string[]
+              | undefined) ?? [],
+        })
+      : undefined;
+  const observed = (source: 'rebase' | 'docs' | 'bugfix' | 'shift_start' | 'conflict'): AppendInput[] => [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'CardHeadObserved',
+        payload: {
+          cardId: card.id,
+          sha: wt.headSha,
+          source,
+          from: known,
+          ...(carry
+            ? {
+                ownerApproval: carry.kept
+                  ? {
+                      kept: true,
+                      from: carry.from,
+                      paths: carry.paths.slice(0, 50),
+                      pathCount: carry.paths.length,
+                    }
+                  : {
+                      kept: false,
+                      from: carry.from,
+                      codePaths: carry.codePaths.slice(0, 50),
+                      ...(carry.reason ? { reason: carry.reason } : {}),
+                    },
+              }
+            : {}),
+        },
+      },
+      actor: runnerActor(ws.id),
+      scope,
+    },
+    ...(carry?.kept
+      ? [
+          cardMessage(
+            card,
+            { kind: 'system' },
+            'system',
+            carry.paths.length > 0
+              ? `Owner approval kept: only tests/docs changed since ${carry.from.slice(0, 8)}: ${pathListText(carry.paths)}`
+              : `Owner approval kept: no file changed since ${carry.from.slice(0, 8)} (the commit was rewritten)`,
+          ),
+        ]
+      : []),
+  ];
+  if (wt.rebased) return observed('rebase');
   // A merge review reads the commit DevOps resolved a conflict to: the branch moved on purpose, the approvals follow.
-  if (card.stage === 'merge_review') return [observed('conflict')];
+  if (card.stage === 'merge_review') return observed('conflict');
   if (REVIEW_STAGES.has(card.stage) && card.build_evidence) {
     const text = `The review of ${card.ref} found the card branch at ${wt.headSha.slice(0, 10)} but the build evidence is for ${known.slice(0, 10)}: the code changed after the builder's evidence. The card goes back to Build; the builder runs the build and the unit tests again and hands off.`;
     return [
@@ -1258,9 +1314,9 @@ async function leanHeadEvents(
       ...(await releaseClaimEvents(tx, card, 'runner_rejected', null, 'rejected')),
     ];
   }
-  if (card.stage === 'docs') return [observed('docs')];
-  if (card.stage === 'build' || card.stage === 'investigate') return [observed('shift_start')];
-  return [observed('bugfix')];
+  if (card.stage === 'docs') return observed('docs');
+  if (card.stage === 'build' || card.stage === 'investigate') return observed('shift_start');
+  return observed('bugfix');
 }
 
 /**
