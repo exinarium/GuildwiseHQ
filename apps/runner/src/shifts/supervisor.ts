@@ -3137,9 +3137,11 @@ export class ShiftSupervisor {
     const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
     const body = await this.deps.fetchPinned(msg, params, { outDirs });
     const url = body.file.url;
-    const key = body.ok ? body.verification.key : body.key;
+    const verification = body.ok && body.status === 'verified' ? body.verification : undefined;
+    const key = body.ok ? verification?.key : body.key;
     const keyText = key ? `${key.name} (${key.fingerprint ?? key.keyId ?? ''})` : 'no key';
     const note = fetchNote(body);
+    const twoSource = body.status === 'sources_agree' || !body.ok ? body.twoSource : undefined;
     try {
       appendFileSync(
         join(this.deps.paths.logs, 'fetch-pinned.jsonl'),
@@ -3148,7 +3150,8 @@ export class ShiftSupervisor {
           shiftId: msg.shiftId,
           card: msg.kind === 'devops' ? undefined : msg.brief?.card?.ref,
           url,
-          signature: body.ok ? (body.verification.signatureUrl ?? body.verification.checksumUrl) : undefined,
+          signature: verification ? (verification.signatureUrl ?? verification.checksumUrl) : undefined,
+          ...(twoSource ? { mirror: twoSource.sources[1].url, twoSource } : {}),
           key: key ? keyText : undefined,
           status: body.status,
           sha256: body.ok ? body.file.sha256 : undefined,

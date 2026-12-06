@@ -1360,6 +1360,7 @@ The runner process (outside the agent sandbox, so the network allowlist does not
 ```sh
 aom fetch-pinned --url <https file> --sig <.asc|.sig|.minisig URL> [--key <name|fingerprint|key id>]
 aom fetch-pinned --url <https file> --checksums <SHA256SUMS or .sha256 URL> [--name <file name in that list>] [--checksums-sig <URL> [--key <...>]]
+aom fetch-pinned --url <https file> --mirror <the same file on a second host>
     [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]
 ```
 See "Pinned upstream files (`aom fetch-pinned`)" below.
@@ -1382,6 +1383,7 @@ fingerprint it needs) or a check fails.
 ```sh
 aom fetch-pinned --url https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz --sig https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz.asc
 aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--checksums-sig <URL>]
+aom fetch-pinned --url <file on host A> --mirror <the same file on host B>
 ```
 
 - **Signature mode** (`--sig`): `.asc`, `.sig` or `.gpg` is OpenPGP, `.minisig` is minisign. The key must be in the project's
@@ -1391,12 +1393,30 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
   BSD `SHA256 (<name>) = <hash>`, or a bare `<name>.sha256` file). With `--checksums-sig` the checksum file's signature is
   checked with a pinned key first. Without it, the checksum file and the file must both lie under a `checksumSources` prefix
   of the list, and the trust is that of HTTPS to the publisher.
+- **Two-source mode** (`--mirror`): only for upstreams that publish neither a signature nor a checksum file (Chrome for
+  Testing and its Playwright mirror, for example). `--url` and `--mirror` name the same file on two different hosts. Both URLs
+  must lie under a prefix of the pinned-key list (normally a `mirrorSources` entry, see below), the hosts must differ and the
+  file names must match; all of this is checked before anything is downloaded. The runner downloads both, one after the
+  other, through the call's proxy with the same size and time limits, and prints the SHA-256 and both URLs only when both
+  files are identical. If a redirect makes both downloads end on one host, the call is refused: that is one source, not two.
+  - What it proves: two independent hosts serve identical bytes, so a single compromised or corrupted host is caught. What it
+    does not prove: who published the file. Both hosts can carry the same bad file if the publisher's own pipeline was
+    compromised, and two hosts of one operator are not two operators.
+  - It never pins: no lockfile, pin or toolchain entry is written, and nothing is marked verified (the status is
+    `sources_agree`, never `verified`). The digest goes into a pin only after a person (the owner) approves it in the card
+    thread.
+  - Exit `0` the sources agree; `3` the sources differ (both digests are shown, labelled as not usable; no result digest);
+    `4` a download failed (no digest at all); `5` refused (a URL outside the list, the same host twice, different file names,
+    `--mirror` together with `--sig`, `--checksums`, `--checksums-sig` or `--key`, or both downloads ending on one host).
+  - `--sig`, `--checksums` and a request with none of the three modes behave exactly as before; the mirror hosts join the
+    call's proxy allow-list only for two-source calls.
 - **Result and exit codes**: the file name, URL, size, SHA-256, the check (`signature verified` with the key name and
   fingerprint, or `checksum matched` with the checksum-file URL) and, with `--json`, the shape below. Exit `0` verified; `3`
   verification failed (tampered file, another key, key material that is not the pinned fingerprint, a bad or missing
   checksum entry, an expired or revoked key); `4` download failed (DNS, TLS, HTTP status, size limit, timeout); `5` refused by
   the trust rules (not https, a redirect to http, a host or URL no pinned key covers, an unknown key, a missing or invalid
-  list, gpg missing). A failure never prints a SHA-256.
+  list, gpg missing). A failure never prints a SHA-256, except a two-source mismatch, which shows both differing digests
+  labelled as not usable.
   ```json
   { "ok": true, "status": "verified", "exitCode": 0,
     "file": { "name": "…", "url": "…", "size": 123, "sha256": "<64 hex>" },
@@ -1405,6 +1425,17 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
     "out": "…" }
   ```
   A failure is `{ "ok": false, "status": "verification_failed|download_failed|refused", "exitCode": 3|4|5, "reason": "…", "file": { "name", "url" }, "deskHint"?: "…" }`.
+  A two-source match is
+  ```json
+  { "ok": true, "status": "sources_agree", "exitCode": 0,
+    "file": { "name": "…", "url": "<url A>", "size": 123, "sha256": "<64 hex>" },
+    "twoSource": { "outcome": "match", "sources": [
+      { "url": "<url A>", "finalUrl": "…", "size": 123, "sha256": "<64 hex>" },
+      { "url": "<url B>", "finalUrl": "…", "size": 123, "sha256": "<64 hex>" } ] },
+    "out": "…" }
+  ```
+  and a two-source failure carries `"twoSource": { "outcome": "mismatch|refused|failed", "sources": [...] }`, where `size`
+  and `sha256` appear only for a mismatch.
 - **Network**: for each call the runner starts its own egress proxy on a Unix socket in a private folder under its data dir
   (`fetch-quarantine/q-*`). Its allow-list holds only the hosts of the pinned list's prefixes and key URLs (plus the GitHub
   asset hosts for `github.com`), port 443 only, public addresses only. The shift's own sandbox allow-list is not touched.
@@ -1419,7 +1450,8 @@ aom fetch-pinned --url <file> --checksums <SHA256SUMS URL> [--name <entry>] [--c
   never unpacked, executed or handed to an interpreter or package manager. `--out <path>` copies it to a new file (mode 0644,
   never an existing file or a link) in the shift's own scratch or temp folder.
 - **Log**: every call is posted as a note on the card (the URL, the key, the result, the SHA-256) and appended to
-  `logs/fetch-pinned.jsonl`, so a reviewer can see where a pin came from.
+  `logs/fetch-pinned.jsonl`, so a reviewer can see where a pin came from. The note and log line of a two-source call carry
+  both URLs, both digests (on a match or a mismatch) and the outcome, as the audit trail for later re-pins.
 - **Host tools**: OpenPGP checks use the host's `gpg` and `gpgv` from `/usr/bin`, `/usr/local/bin` or `/opt/homebrew/bin`
   (Linux: `apt install gnupg gpgv`; macOS: `brew install gnupg`), in a throwaway home folder and, on Linux, in a bubblewrap
   box without a network. `guildwise-runner doctor` warns when they are missing; the OpenPGP checks are then refused, never
@@ -1453,9 +1485,20 @@ skipped quietly.
       "prefixes": ["https://downloads.example.org/tool/"]
     }
   ],
-  "checksumSources": [{ "name": "nodejs-dist", "prefixes": ["https://nodejs.org/dist/"] }]
+  "checksumSources": [{ "name": "nodejs-dist", "prefixes": ["https://nodejs.org/dist/"] }],
+  "mirrorSources": [
+    {
+      "name": "example-mirrors",
+      "prefixes": ["https://downloads.example.org/builds/", "https://mirror.example.net/builds/"]
+    }
+  ]
 }
 ```
+
+`mirrorSources` (optional) lists prefixes a two-source fetch (`--mirror`) may read from; they are trusted for nothing else
+(the signature and checksum modes do not use them). Add this section only after every runner of the project is updated:
+a runner older than two-source support refuses a list with a section it does not know, which stops every `aom fetch-pinned`
+call of the project.
 
 Rules: `name` is unique (`a-z0-9._-`). An OpenPGP key has its full fingerprint (40 or 64 hex digits) and exactly one of
 `keyArmored` (the ASCII-armoured public key) or `keyUrl` (https); a key fetched from a URL is used only when the file holds
