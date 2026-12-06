@@ -126,6 +126,14 @@ export function TargetSigningDialog({
                 if (f) void f.text().then(setText);
               }}
             />
+            {current?.artefact && (
+              <p className="text-sm text-muted">
+                Artefact{' '}
+                <span className="font-mono" data-testid="signing-artefact">
+                  {current.artefact}
+                </span>
+              </p>
+            )}
             {parsed && (
               <p className="text-sm text-muted" data-testid="signing-key-id">
                 Key id <span className="font-mono">{parsed.keyId}</span>

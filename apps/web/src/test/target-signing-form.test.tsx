@@ -228,6 +228,24 @@ describe('the runner signing form', () => {
     });
   });
 
+  it('shows the current artefact path and saving the key does not send or change it', async () => {
+    panel(
+      state({
+        signing: {
+          required: true,
+          keyId: '0403EF6CE164E7D8',
+          publicKey: KEY,
+          artefact: 'dist/release.json',
+        },
+      }),
+    );
+    await openForm();
+    expect((await screen.findByTestId('signing-artefact')).textContent).toBe('dist/release.json');
+    await userEvent.click(screen.getByTestId('signing-save'));
+    await waitFor(() => expect(puts).toBe(1));
+    expect(calls.find((c) => c.method === 'PUT')?.body.signing).not.toHaveProperty('artefact');
+  });
+
   it('says so when the person does not confirm it is them', async () => {
     const pk = KEY;
     firstPutNeedsStepUp = true;
