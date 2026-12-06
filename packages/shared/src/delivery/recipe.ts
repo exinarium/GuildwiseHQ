@@ -255,7 +255,12 @@ export interface LintInput {
    * Undefined: not read by the caller, and no own-script item is emitted.
    */
   ownScripts?:
-    | Array<{ path: string; sha256: string | null; secret?: string | null | undefined; shebang?: boolean | undefined }>
+    | Array<{
+        path: string;
+        sha256: string | null;
+        secret?: string | null | undefined;
+        shebang?: boolean | undefined;
+      }>
     | undefined;
 }
 

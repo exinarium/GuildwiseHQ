@@ -293,9 +293,12 @@ export class DeployExecutor {
       if (p.vault.storage === 'git') await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
       let got: { content: Buffer; sha256: string };
       try {
-        got = await this.deps.vaults.exclusive(p.vault.vaultId, (dir) => readOwnScript(dir, p.vault, pin.path));
+        got = await this.deps.vaults.exclusive(p.vault.vaultId, (dir) =>
+          readOwnScript(dir, p.vault, pin.path),
+        );
       } catch (err) {
-        const code = err instanceof OwnScriptError && err.code === 'missing' ? 'script_missing' : 'script_unreadable';
+        const code =
+          err instanceof OwnScriptError && err.code === 'missing' ? 'script_missing' : 'script_unreadable';
         return refused(`${code}:${pin.path}`, { hash: bundle.hash });
       }
       if (got.sha256 !== pin.sha256)

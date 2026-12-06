@@ -95,6 +95,7 @@ export function ownScriptRefusalText(refused: string): string | null {
   if (!m) return null;
   const p = m[2] as string;
   if (m[1] === 'changed') return `script changed since approval, approve again (${p})`;
-  if (m[1] === 'missing') return `the deploy script ${p} is not in the vault any more: pick it again and approve`;
+  if (m[1] === 'missing')
+    return `the deploy script ${p} is not in the vault any more: pick it again and approve`;
   return `the deploy script ${p} could not be read from the vault (a link, a folder or too big)`;
 }

@@ -177,7 +177,9 @@ describe('own deploy script: preview, refusal and lint', () => {
     expect(codes([{ path: OWN.path, sha256: SHA, shebang: true }])).toEqual([]);
     expect(codes([])).toEqual(['own_script_missing']);
     expect(codes([{ path: OWN.path, sha256: null }])).toEqual(['own_script_missing']);
-    expect(codes([{ path: OWN.path, sha256: 'b'.repeat(64), shebang: true }])).toEqual(['own_script_changed']);
+    expect(codes([{ path: OWN.path, sha256: 'b'.repeat(64), shebang: true }])).toEqual([
+      'own_script_changed',
+    ]);
     expect(codes([{ path: OWN.path, sha256: SHA, shebang: false }])).toEqual(['own_script_no_shebang']);
     expect(codes([{ path: OWN.path, sha256: SHA, shebang: true, secret: 'a private key' }])).toEqual([
       'secret_in_file',

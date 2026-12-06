@@ -46,7 +46,10 @@ function checkContent(path: string, content: Buffer): void {
 const gitOpts = { env: { ...GIT_HARDEN_ENV }, extendEnv: true, reject: false, stdin: 'ignore' } as const;
 
 async function readAtHead(dir: string, path: string): Promise<OwnScriptFile> {
-  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-z', 'HEAD', '--', path]), { cwd: dir, ...gitOpts });
+  const ls = await execa('git', hardenedGitArgs(['ls-tree', '-z', 'HEAD', '--', path]), {
+    cwd: dir,
+    ...gitOpts,
+  });
   if (ls.exitCode !== 0) throw new OwnScriptError('unreadable', 'the vault clone has no readable HEAD');
   const rec = String(ls.stdout).split('\0').filter(Boolean)[0];
   if (!rec) throw new OwnScriptError('missing', `${path} is not in the vault`);
@@ -79,7 +82,8 @@ function readFromDir(dir: string, path: string): OwnScriptFile {
       throw new OwnScriptError('missing', `${path} is not in the vault`);
     }
     if (st.isSymbolicLink()) throw new OwnScriptError('unsafe', `${path} goes through a symlink`);
-    if (i < parts.length - 1 && !st.isDirectory()) throw new OwnScriptError('missing', `${path} is not in the vault`);
+    if (i < parts.length - 1 && !st.isDirectory())
+      throw new OwnScriptError('missing', `${path} is not in the vault`);
     if (i === parts.length - 1) {
       if (!st.isFile()) throw new OwnScriptError('unsafe', `${path} is not a plain file`);
       if (st.size > MAX_OWN_SCRIPT_BYTES) throw new OwnScriptError('too_big', `${path} is too big`);
@@ -91,7 +95,11 @@ function readFromDir(dir: string, path: string): OwnScriptFile {
 }
 
 /** Reads `path` (vault-root-relative) from the vault at `dir`. Throws `OwnScriptError`. */
-export async function readOwnScript(dir: string, vault: OwnScriptVault, path: string): Promise<OwnScriptFile> {
+export async function readOwnScript(
+  dir: string,
+  vault: OwnScriptVault,
+  path: string,
+): Promise<OwnScriptFile> {
   const problem = ownScriptPathProblem(path, vault.folder);
   if (problem) throw new OwnScriptError('unsafe', problem);
   return vault.storage === 'git' ? readAtHead(dir, path) : readFromDir(dir, path);
