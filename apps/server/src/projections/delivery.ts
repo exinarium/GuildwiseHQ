@@ -563,8 +563,8 @@ export const deliveryProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `INSERT INTO ci_runs (id, org_id, project_id, repo_id, repo_name, path, commit, definition_sha256, vault_commit,
-              trigger, status, workstation_id, command_id, requested_by, requested_at, deadline_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15)
+              trigger, status, workstation_id, command_id, requested_by, requested_at, deadline_at, run_budget_ms)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'running',$11,$12,$13,$14,$15,$16)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.runId,
@@ -582,7 +582,18 @@ export const deliveryProjectors: Record<string, Projector> = {
         p.by,
         e.createdAt,
         p.deadlineAt,
+        p.runBudgetMs,
       ],
+    );
+  },
+  CiRunStarted: async (tx, e) => {
+    const p = ev<'CiRunStarted'>(e).payload;
+    // the first start report wins; the deadline moves to start + the run's own budget
+    await exec(
+      tx,
+      `UPDATE ci_runs SET started_at=$2, deadline_at=COALESCE($3::timestamptz, deadline_at)
+        WHERE id=$1 AND status='running' AND started_at IS NULL`,
+      [p.runId, e.createdAt, p.deadlineAt],
     );
   },
   CiRunFinished: async (tx, e) => {

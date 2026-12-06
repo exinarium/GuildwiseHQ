@@ -8,7 +8,6 @@ import {
   type EnvironmentStatusDto,
   type EnvironmentsStatusResponse,
   type Gate,
-  gateRequiresCi,
   type LiveRowDto,
   type MergePlacesRequest,
   type MergePlacesResult,
@@ -35,11 +34,11 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
-import { ciHoldText } from './ci-gate.ts';
+import { ciHoldText, gatesRequireCi } from './ci-gate.ts';
 import { ciManualByEnv, viewerCanRunCi } from './ci-manual.ts';
 import { rowComputerRemoved } from './computer-removed.ts';
 import { revokeKeyOnRemoval } from './connect.ts';
-import { evaluateEnvGate } from './gate.ts';
+import { effectiveGates, evaluateEnvGate } from './gate.ts';
 import { releasesPaused } from './mode.ts';
 import { guidedEnvsWithoutDryRun, loadRecipeRow } from './recipes.ts';
 import { envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
@@ -827,11 +826,28 @@ export async function buildStatus(
     ...views.map((v) => v.name),
     ...draftEnvs.map((d) => d.name).filter((n) => !views.some((v) => v.name === n)),
   ];
-  const ciEnvs = names.filter((n) => {
-    const g = views.find((x) => x.name === n)?.gate as Gate | 'none' | string | undefined;
-    const gate = typeof g === 'string' && g !== 'none' ? presets.get(g) : g;
-    return !!gate && typeof gate === 'object' && gateRequiresCi(gate);
-  });
+  // The same gates requestEnvCi checks (the recipe's own plus the organization's bindings), so the status and the
+  // Run CI now API cannot disagree. A draft-only environment cannot run CI.
+  const ciRecipe = (recipe?.approved_parsed ?? recipe?.parsed ?? null) as {
+    environments?: Array<{ name: string; gate: any; repo?: string | null; targets?: string[] }>;
+  } | null;
+  const ciEnvs: string[] = [];
+  for (const n of names) {
+    const renv = ciRecipe?.environments?.find((e) => e.name === n);
+    if (!renv) continue;
+    const t = (renv.targets ?? [])
+      .map((x) => targets.find((r) => r.role === 'active' && lc(r.name) === lc(x)))
+      .find((r) => !!r);
+    const repo = await envRepo(ctx.pool, projectId, renv.repo);
+    const { gates } = await effectiveGates(ctx.pool, {
+      orgId: project.org_id,
+      projectId,
+      env: renv as never,
+      production: !!t?.production,
+      repoId: repo?.id ?? null,
+    });
+    if (gatesRequireCi(gates)) ciEnvs.push(n);
+  }
   const ciManual = await ciManualByEnv(ctx.pool, projectId, ciEnvs, viewer.canRunCi);
   const out: EnvironmentStatusDto[] = [];
   for (const name of names) {

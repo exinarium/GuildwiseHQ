@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CI_JOB_TIMEOUT_MIN_DEFAULT,
   CI_RUN_CAPABILITY,
+  CI_RUN_STARTED_CAPABILITY,
   type CiDefinition,
   type CiJobResult,
   type CiRunDto,
@@ -29,7 +30,12 @@ import { NO_PROJECT_VAULT, projectVault } from './recipes.ts';
 /** How long a `ci.run` waits to be picked up by its workstation. */
 export const CI_RUN_DELIVERY_MS = 60 * 60 * 1000;
 /** Start-up and services on top of the jobs' own limits. */
-const CI_RUN_SLACK_MS = 10 * 60 * 1000;
+export const CI_RUN_SLACK_MS = 10 * 60 * 1000;
+/**
+ * How long a picked-up run may wait in the workstation's own CI queue before it starts. Only for a runner that reports
+ * its start (`ci-run-started:1`): its deadline then moves to start + the run's own budget.
+ */
+export const CI_RUN_QUEUE_MS = 6 * 60 * 60 * 1000;
 
 export type CiResultState =
   | { state: 'not_checked' }
@@ -226,7 +232,17 @@ export async function requestCiRun(ctx: Ctx, r: CiRunRequest): Promise<CiRunAnsw
       (n, j) => n + (j.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000,
       0,
     );
-    const deadlineAt = new Date(now.getTime() + jobsMs + CI_RUN_SLACK_MS + CI_RUN_DELIVERY_MS);
+    const runBudgetMs = jobsMs + CI_RUN_SLACK_MS;
+    // A runner that reports its start: a generous queue deadline, replaced by start + budget when it starts. An older
+    // runner never reports a start, so it keeps the deadline counted from the request.
+    const reportsStart = !!(await one(
+      tx,
+      `SELECT 1 FROM workstation_capabilities WHERE workstation_id=$1 AND $2 = ANY(capabilities)`,
+      [ws, CI_RUN_STARTED_CAPABILITY],
+    ));
+    const deadlineAt = new Date(
+      now.getTime() + CI_RUN_DELIVERY_MS + runBudgetMs + (reportsStart ? CI_RUN_QUEUE_MS : 0),
+    );
     const runId = randomUUID();
     const payload: CiRunPayload = {
       runId,
@@ -273,6 +289,7 @@ export async function requestCiRun(ctx: Ctx, r: CiRunRequest): Promise<CiRunAnsw
               commandId,
               by: r.by,
               deadlineAt: deadlineAt.toISOString(),
+              runBudgetMs,
             },
           },
           actor: r.by ? userActor(r.by) : SYSTEM_ACTOR,
@@ -391,23 +408,65 @@ export async function applyCiRunResult(
   });
 }
 
-/** A running run past its deadline: closed as `error` with the reason, and its pending command failed. */
+/** `ci.progress` from the workstation: the run left its CI queue, so its deadline now counts from here (server clock). */
+export async function applyCiRunProgress(
+  ctx: Ctx,
+  workstationId: string,
+  msg: { runId: string; phase: string },
+): Promise<void> {
+  if (msg.phase !== 'started') return;
+  const run = await one(
+    ctx.pool,
+    `SELECT id, org_id, project_id, run_budget_ms FROM ci_runs
+      WHERE id=$1 AND status='running' AND workstation_id=$2 AND started_at IS NULL`,
+    [msg.runId, workstationId],
+  );
+  if (!run) return;
+  const deadlineAt =
+    run.run_budget_ms == null
+      ? null
+      : new Date(ctx.clock.now().getTime() + Number(run.run_budget_ms)).toISOString();
+  await ctx.store.append([
+    {
+      streamId: streamId.project(run.project_id),
+      event: {
+        type: 'CiRunStarted',
+        payload: { runId: run.id, orgId: run.org_id, projectId: run.project_id, workstationId, deadlineAt },
+      },
+      actor: runnerActor(workstationId),
+      scope: projectScope(run.org_id, run.project_id),
+    },
+  ]);
+}
+
+/**
+ * A running run past its deadline (the queue deadline until the workstation reports its start, then start + budget), or
+ * one whose command was never picked up before it expired: closed as `error` with the reason, its command failed.
+ */
 export async function sweepStaleCiRuns(ctx: Ctx): Promise<number> {
   const now = ctx.clock.now();
   const stale = await rows(
     ctx.pool,
-    `SELECT r.*, w.name AS workstation_name, c.status AS command_status FROM ci_runs r
+    `SELECT r.*, w.name AS workstation_name, c.status AS command_status,
+            EXISTS (SELECT 1 FROM workstation_capabilities wc
+                     WHERE wc.workstation_id = r.workstation_id AND $2 = ANY(wc.capabilities)) AS reports_start
+       FROM ci_runs r
        LEFT JOIN workstations w ON w.id = r.workstation_id
        LEFT JOIN runner_commands c ON c.id = r.command_id
-      WHERE r.status='running' AND r.deadline_at < $1`,
-    [now],
+      WHERE r.status='running'
+        AND (r.deadline_at < $1 OR (r.started_at IS NULL AND c.status='pending' AND c.expires_at < $1))`,
+    [now, CI_RUN_STARTED_CAPABILITY],
   );
   for (const r of stale) {
     const computer = r.workstation_name ?? 'the workstation';
     const pickedUp = r.command_status && r.command_status !== 'pending';
     await finishRun(ctx, r, {
       outcome: 'error',
-      error: pickedUp ? `no answer from ${computer} in time` : `${computer} never picked it up`,
+      error: !pickedUp
+        ? `${computer} never picked it up`
+        : r.started_at || !r.reports_start
+          ? `no answer from ${computer} in time`
+          : `${computer} did not start it in time (it waited in its CI queue)`,
       jobs: [],
       durationMs: null,
       workstationId: null,

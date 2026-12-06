@@ -158,7 +158,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
-import { applyCiRunResult } from '../delivery/ci-runs.ts';
+import { applyCiRunProgress, applyCiRunResult } from '../delivery/ci-runs.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';
@@ -578,6 +578,9 @@ export class RunnerHandlers {
         return;
       case 'deploy.progress':
         await applyDeployProgress(this.ctx, conn.workstationId, msg);
+        return;
+      case 'ci.progress':
+        await applyCiRunProgress(this.ctx, conn.workstationId, msg);
         return;
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch

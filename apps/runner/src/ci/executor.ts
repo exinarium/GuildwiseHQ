@@ -52,6 +52,8 @@ export interface CiExecutorDeps {
   /** The job's services (ci/postgres.ts). */
   servicesUp(p: CiRunPayload, job: CiJob, ix: number): Promise<CiJobServices>;
   maxConcurrent: number;
+  /** Best effort, not acked: `ci.progress started` when a run leaves the CI queue (the server's deadline counts from it). */
+  send?(type: 'ci.progress', payload: { runId: string; phase: 'started' }): void;
   log?: Logger;
   signal?: AbortSignal;
   /** Tests swap these. */
@@ -80,6 +82,8 @@ export class CiExecutor {
   private running = 0;
   private readonly waiting: Array<() => void> = [];
   private ready?: Promise<void>;
+  /** Runs that left the queue (their start was reported). */
+  private readonly started = new Set<string>();
 
   constructor(private readonly deps: CiExecutorDeps) {
     this.log = deps.log ?? nullLogger;
@@ -102,7 +106,11 @@ export class CiExecutor {
   /** `ci.run`, idempotent per run id: a redelivery waits for, or reads, the first answer. */
   run(p: CiRunPayload): Promise<CiRunResult> {
     const prior = this.inflight.get(p.runId);
-    if (prior) return prior;
+    if (prior) {
+      // a redelivery (a reconnect): the start report may have gone with the old connection
+      if (this.started.has(p.runId)) this.reportStarted(p.runId);
+      return prior;
+    }
     const resultFile = join(this.dir(p.runId), 'result.json');
     if (existsSync(resultFile)) {
       try {
@@ -118,7 +126,10 @@ export class CiExecutor {
     const t = this.queued(() => this.execute(p))
       .catch((err) => this.runError(p, `the CI runner failed: ${errText(err)}`))
       .then((r) => this.save(p, r))
-      .finally(() => this.inflight.delete(p.runId));
+      .finally(() => {
+        this.inflight.delete(p.runId);
+        this.started.delete(p.runId);
+      });
     this.inflight.set(p.runId, t);
     return t;
   }
@@ -204,7 +215,18 @@ export class CiExecutor {
     return v.ok ? v.definition : `the CI checks file cannot be read: ${v.error}`;
   }
 
+  private reportStarted(runId: string): void {
+    try {
+      this.deps.send?.('ci.progress', { runId, phase: 'started' });
+    } catch {
+      // best effort: the run's queue deadline still holds
+    }
+  }
+
   private async execute(p: CiRunPayload): Promise<CiRunResult> {
+    // 0. the run took a CI slot: from here the server counts its deadline
+    this.started.add(p.runId);
+    this.reportStarted(p.runId);
     const now = this.deps.now ?? Date.now;
     const t0 = now();
     const took = () => Math.max(0, Math.round(now() - t0));

@@ -80,11 +80,21 @@ export async function runEnvCiNow(
   // a per-environment lock (not the append lock: the runner request appends on its own)
   const res = await withTx(ctx.pool, async (tx): Promise<RunCiNowResponse> => {
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [manualLock(projectId, env)]);
-    const open = await one(
+    let open = await one(
       tx,
       'SELECT * FROM ci_manual_checks WHERE project_id=$1 AND env=$2 AND settled_at IS NULL',
       [projectId, env],
     );
+    if (open) {
+      // an open check whose runs all finished (a missed settle): settle it now and start a fresh one. Own connection;
+      // a no-op while one of its runs is still running.
+      await settleOne(ctx, projectId, open.check_id).catch((err) =>
+        ctx.log.warn({ err, projectId }, 'settling a manual CI check failed'),
+      );
+      open = await one(tx, 'SELECT * FROM ci_manual_checks WHERE check_id=$1 AND settled_at IS NULL', [
+        open.check_id,
+      ]);
+    }
     if (open)
       return {
         checkId: open.check_id,
@@ -164,7 +174,11 @@ export async function runEnvCiNow(
   });
   // A run can finish before the check is recorded (the runner answers an unusable sandbox at once, or a joined run
   // ends meanwhile): its settle found no check, so settle here once the check exists. No-op while a run is running.
-  if (!res.alreadyRunning) await settleOne(ctx, projectId, res.checkId);
+  // The check is recorded either way: a failed settle here is repaired by the next press or the minute sweep.
+  if (!res.alreadyRunning)
+    await settleOne(ctx, projectId, res.checkId).catch((err) =>
+      ctx.log.warn({ err, projectId }, 'settling a manual CI check failed'),
+    );
   return res;
 }
 
@@ -197,13 +211,16 @@ function failureRepo(
   };
 }
 
-/** The newest finished failing run of (repository, commit) for the current approved CI checks. */
-function newestFailingRun(db: Queryable, projectId: string, repoName: string, commit: string) {
+/**
+ * The newest run of (repository, commit) for the current approved CI checks, whatever its status: a repository is judged
+ * only by it, so an older failure behind a newer pass does not count.
+ */
+function newestRunOnCommit(db: Queryable, projectId: string, repoName: string, commit: string) {
   return one(
     db,
     `SELECT r.* FROM ci_runs r JOIN ci_definitions d ON d.project_id = r.project_id AND d.path = r.path
       WHERE r.project_id=$1 AND r.path=$2 AND r.commit=$3 AND r.definition_sha256 = d.approved_sha256
-        AND r.status IN ('failed','error') ORDER BY r.requested_at DESC LIMIT 1`,
+      ORDER BY r.requested_at DESC, r.id DESC LIMIT 1`,
     [projectId, ciFilePath(repoName), commit],
   );
 }
@@ -218,8 +235,8 @@ async function factsBase(db: Queryable, project: Row, env: string, since: string
   };
 }
 
-/** The failures of the newest held deploy (the streak's), deployed repository first. */
-async function holdFailureFacts(db: Queryable, project: Row, env: string, since: string | null) {
+/** The failures of the newest held deploy (the streak's), deployed repository first. Exported for tests. */
+export async function holdFailureFacts(db: Queryable, project: Row, env: string, since: string | null) {
   const hold = await one(
     db,
     `SELECT ci FROM deploy_runs WHERE project_id=$1 AND env=$2 AND status='waiting_ci' AND NOT trial
@@ -236,7 +253,7 @@ async function holdFailureFacts(db: Queryable, project: Row, env: string, since:
       if (f) out.push(f);
       continue;
     }
-    const run = await newestFailingRun(db, project.id, r.repoName, r.commit);
+    const run = await newestRunOnCommit(db, project.id, r.repoName, r.commit);
     if (!run) continue;
     const f = failureRepo(project.key, { ...r, run });
     if (f) out.push(f);
@@ -358,6 +375,28 @@ export async function settleManualChecks(ctx: Ctx, projectId: string): Promise<v
     [projectId],
   );
   for (const o of open) await settleOne(ctx, projectId, o.check_id);
+}
+
+/** Safety pass (every minute): settles manual checks whose runs all finished but that were not settled (a missed hook, a crash). */
+export async function sweepManualChecks(ctx: Ctx): Promise<number> {
+  const ready = await rows(
+    ctx.pool,
+    `SELECT c.project_id, c.check_id FROM ci_manual_checks c
+      WHERE c.settled_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(c.targets) t
+                          LEFT JOIN ci_runs r ON r.id = (t->>'ciRunId')::uuid
+                         WHERE r.id IS NULL OR r.status = 'running')`,
+  );
+  let settled = 0;
+  for (const c of ready) {
+    try {
+      await settleOne(ctx, c.project_id, c.check_id);
+      settled++;
+    } catch (err) {
+      ctx.log.warn({ err, projectId: c.project_id }, 'settling a manual CI check failed');
+    }
+  }
+  return settled;
 }
 
 async function settleOne(ctx: Ctx, projectId: string, checkId: string): Promise<void> {

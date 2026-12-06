@@ -2439,6 +2439,11 @@ export const DeployProgressSchema = msg('deploy.progress', {
   phase: z.enum(['started', 'health', 'smoke']),
   detail: z.string().max(300).optional(),
 });
+/**
+ * A CI run left the runner's CI queue and starts now (`ci-run-started:1`). Best effort and not acked: the terminal
+ * answer is the durable `command.result` of `ci.run`.
+ */
+export const CiProgressSchema = msg('ci.progress', { runId: z.uuid(), phase: z.enum(['started']) });
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -3021,6 +3026,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   VaultStatusSchema,
   VaultConflictSchema,
   DeployProgressSchema,
+  CiProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
