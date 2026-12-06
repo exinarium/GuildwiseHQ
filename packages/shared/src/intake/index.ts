@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RequirementChecklistSchema } from '../cards/requirement-checklist.ts';
 import { CardType, RiskTier, StoredCompletionAction, StoredFinalizeAction } from '../cards/types.ts';
 import { ExternalSystem } from '../events/intake.ts';
 
@@ -14,11 +15,15 @@ export const UNMAPPED_TICKET_SUBKIND = 'unmapped_ticket';
 export const BA_ROLE_KEY = 'ba';
 
 /**
- * Data of the `finalized` outcome (`aom finalize`): empty. The action that runs is the card's own completion action; an agent never chooses
+ * Data of the `finalized` outcome (`aom finalize`): the requirement checklist only. The action that runs is the card's own completion action; an agent never chooses
  * it (the server refuses `pr` and `merge` here). `none` (no git step) is only accepted for investigation-only cards
  * whose report lives in the vault, and the server derives it.
  */
-export const FinalizeReportDataSchema = z.object({ action: StoredFinalizeAction.optional() });
+export const FinalizeReportDataSchema = z.object({
+  action: StoredFinalizeAction.optional(),
+  /** The BA's requirement checklist (GWP-114); absent from an older runner: no gate. */
+  checklist: RequirementChecklistSchema.optional(),
+});
 export type FinalizeReportData = z.infer<typeof FinalizeReportDataSchema>;
 
 // ------------------------------------------------------------------- card drafting (chat-scoped RPCs)

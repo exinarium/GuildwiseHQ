@@ -53,7 +53,14 @@ describe('no sign-off starts under a running read-only shift of the card', () =>
           kind: 'outcome',
           outcomeId: 'approve',
           note: 'ok',
-          data: { score: 5, risk: 'low', riskAnalysis: 'small change' },
+          data: {
+            score: 5,
+            risk: 'low',
+            riskAnalysis: 'small change',
+            checklist: {
+              items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+            },
+          },
         },
       })) as { status: number; json: any };
     });

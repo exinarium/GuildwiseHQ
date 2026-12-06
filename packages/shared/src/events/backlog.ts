@@ -18,7 +18,12 @@ export const backlogEvents = [
       tags: z.array(BacklogTag).max(20),
       flagged: z.boolean(),
       source: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('owner'), userId: Id }),
+        z.object({
+          kind: z.literal('owner'),
+          userId: Id,
+          cardId: Id.optional(),
+          cardRef: z.string().optional(),
+        }),
         z.object({
           kind: z.literal('agent'),
           agentId: Id,

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ChecklistItem,
   type CompletionAction,
   cardTicketRef,
   clientChangeTitle,
@@ -13,9 +14,14 @@ import {
   guardsInternalRef,
   isLeanTeamWorkflow,
   isSafeGitRef,
+  missingRequired,
+  normaliseItemText,
   ownerApprovalSwitchesOf,
   pathListText,
+  type RequirementChecklist,
+  RequirementChecklistSchema,
   replaceInternalRef,
+  requirementGapTitle,
   type StoredCompletionAction,
   streamId,
   ticketBranchPart,
@@ -24,11 +30,12 @@ import {
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
-import { one, type Queryable, type Row } from '../db/sql.ts';
+import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { addBacklogItemIn } from './backlog.ts';
 import { loadManageable } from './cards.ts';
 import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -36,6 +43,7 @@ import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
+import { affinityEvent } from './question-flow.ts';
 import { finalizeFailureText, isRealConflict, rebaseConflictEvents } from './rebase.ts';
 import { isHighRisk, riskOf } from './review-risk.ts';
 import { spawnCardEvent } from './spawn.ts';
@@ -307,12 +315,187 @@ export function mergeApprovalEvents(
   };
 }
 
+/**
+ * The required items finalize would skip (empty: no gate). `fresh`: a checklist sent with this finalize (the BA's),
+ * else the one stored on the card. A card with no checklist (a legacy card, an older runner, no review stage) is not gated.
+ */
+export async function requirementGap(
+  db: Queryable,
+  card: Row,
+  fresh?: RequirementChecklist,
+): Promise<ChecklistItem[]> {
+  let items: ChecklistItem[] | undefined = fresh?.items;
+  if (!items) {
+    const stored = RequirementChecklistSchema.safeParse(card.requirement_checklist);
+    items = stored.success ? stored.data.items : undefined;
+  }
+  if (!items?.length) return [];
+  const agreedTexts = new Set<string>(
+    ((card.requirement_agreements ?? []) as { text?: string }[]).flatMap((a) => (a.text ? [a.text] : [])),
+  );
+  const refs = [
+    ...new Set(items.flatMap((i) => (i.verdict === 'deferred' && i.agreement ? [i.agreement.trim()] : []))),
+  ].filter((r) => /^[0-9a-f-]{36}$/i.test(r));
+  const agreedRefs = new Set<string>();
+  if (refs.length > 0) {
+    const found = await rows(
+      db,
+      `SELECT d.id::text AS ref FROM desk_items d
+        WHERE d.id::text = ANY($1::text[]) AND d.answered_by IS NOT NULL
+          AND (d.card_id = $2 OR $2 = ANY(d.affected_card_ids))
+       UNION
+       SELECT l.id::text AS ref FROM ledger_entries l JOIN desk_items d ON d.id = l.source_desk_item_id
+        WHERE l.id::text = ANY($1::text[]) AND d.answered_by IS NOT NULL
+          AND (d.card_id = $2 OR $2 = ANY(d.affected_card_ids))`,
+      [refs, card.id],
+    );
+    for (const r of found) agreedRefs.add(String(r.ref).toLowerCase());
+  }
+  return missingRequired(
+    items.map((i) => (i.agreement ? { ...i, agreement: i.agreement.trim().toLowerCase() } : i)),
+    agreedTexts,
+    agreedRefs,
+  );
+}
+
+/**
+ * The one Desk item that asks the owner whether a card may finish without its missing required items, with
+ * `RequirementGapRaised` (the card waits) and a thread note. An item already open for the card is reused: no duplicate.
+ */
+export async function requirementGapEvents(
+  tx: Tx,
+  card: Row,
+  missing: ChecklistItem[],
+  action: CompletionAction,
+  who: { requestedBy: string; actor: AppendInput['actor']; via: 'ba' | 'manager' },
+): Promise<{ deskItemId: string; events: AppendInput[] }> {
+  const open = await one(
+    tx,
+    `SELECT id FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,
+    [card.id, DESK_SUBKIND.requirementGap],
+  );
+  if (open) return { deskItemId: open.id as string, events: [] };
+  const scope = projectScope(card.org_id, card.project_id);
+  const deskItemId = randomUUID();
+  const title = requirementGapTitle(card.ref, missing);
+  const body = [
+    ...missing.map(
+      (m) =>
+        `- [${m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement'}] ${m.text}: ${m.verdict === 'deferred' ? 'deferred' : 'not met'}, ${m.reason}`,
+    ),
+    '',
+    `Finish anyway finalizes ${card.ref} as usual and files one backlog item per line above, linked to ${card.ref}. Keep it open sends ${card.ref} back to Build.`,
+  ].join('\n');
+  return {
+    deskItemId,
+    events: [
+      {
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId,
+            kind: 'approval',
+            subkind: DESK_SUBKIND.requirementGap,
+            title,
+            body,
+            options: [],
+            blocking: false,
+            pinned: true,
+            cardId: card.id,
+            projectId: card.project_id,
+            affectedCardIds: [card.id],
+            askedBy: { kind: 'system' },
+            subjectKey: `requirement_gap:${card.id}`,
+            data: { missing },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      },
+      {
+        streamId: streamId.card(card.id),
+        event: {
+          type: 'RequirementGapRaised',
+          payload: {
+            cardId: card.id,
+            deskItemId,
+            action,
+            missing,
+            requestedBy: who.requestedBy,
+            via: who.via,
+          },
+        },
+        actor: who.actor,
+        scope,
+      },
+      cardMessage(card, { kind: 'system' }, 'system', `${title} The decision is on the Desk.`),
+    ],
+  };
+}
+
+/**
+ * What both finalize paths do once every gate before the merge has passed: the merge approval when the merge gate asks
+ * for it, else `finalize.execute` for the runner with `FinalizeRequested` and a thread note. `text` words the note per
+ * caller (the manager's button, the BA, the owner's "Finish anyway"). Throws when the card has no worktree.
+ */
+export async function finalizeTail(
+  tx: Tx,
+  card: Row,
+  action: CompletionAction,
+  who: { requestedBy: string; actor: AppendInput['actor']; by: string },
+  text: (waiver: 'large' | 'high_risk' | null) => string,
+): Promise<{
+  state: 'awaiting_approval' | 'running';
+  deskItemId: string | null;
+  events: AppendInput[];
+  workstationId?: string;
+}> {
+  const scope = projectScope(card.org_id, card.project_id);
+  const gate = await mergeGate(tx, card, action);
+  const waiver = gateWaiver(gate);
+  if (gate === 'approval') {
+    const approval = mergeApprovalEvents(card, action, {
+      requestedBy: who.requestedBy,
+      actor: who.actor,
+      by: who.by,
+      gatedLanding: await builderGatedForLanding(tx, card),
+    });
+    return { state: 'awaiting_approval', deskItemId: approval.deskItemId, events: approval.events };
+  }
+  const workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);
+  return {
+    state: 'running',
+    deskItemId: null,
+    workstationId,
+    events: [
+      {
+        streamId: streamId.card(card.id),
+        event: {
+          type: 'FinalizeRequested',
+          payload: {
+            cardId: card.id,
+            action,
+            requestedBy: who.requestedBy,
+            ...(waiver ? { withoutApproval: true, waiver } : {}),
+          },
+        },
+        actor: who.actor,
+        scope,
+      },
+      cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
+    ],
+  };
+}
+
 export interface FinalizeOutcome {
   cardId: string;
   ref: string;
   state: 'awaiting_approval' | 'running';
   action: CompletionAction;
   deskItemId: string | null;
+  /** Why the card waits for the owner instead of finalizing, when it is not the merge approval. */
+  gate?: 'requirement_gap';
 }
 
 /**
@@ -348,45 +531,42 @@ export async function requestFinalize(
         actor: userActor(user.id),
         scope,
       });
-    const gate = await mergeGate(tx, card, action);
-    const waiver = gateWaiver(gate);
-    if (gate === 'approval') {
-      const approval = mergeApprovalEvents(card, action, {
+    // The requirement checklist gate (GWP-114): the owner decides whether the card may finish without a required item.
+    const missing = await requirementGap(tx, card);
+    if (missing.length > 0) {
+      const gap = await requirementGapEvents(tx, card, missing, action, {
         requestedBy: user.id,
         actor: userActor(user.id),
-        by: user.displayName,
-        gatedLanding: await builderGatedForLanding(tx, card),
+        via: 'manager',
       });
-      events.push(...approval.events);
-      const deskItemId = approval.deskItemId;
-      await ctx.store.append(events, { tx });
-      return { cardId: card.id, ref: card.ref, state: 'awaiting_approval', action, deskItemId };
+      await ctx.store.append([...events, ...gap.events], { tx });
+      return {
+        cardId: card.id,
+        ref: card.ref,
+        state: 'awaiting_approval',
+        action,
+        deskItemId: gap.deskItemId,
+        gate: 'requirement_gap',
+      };
     }
-    events.push(
-      {
-        streamId: streamId.card(card.id),
-        event: {
-          type: 'FinalizeRequested',
-          payload: {
-            cardId: card.id,
-            action,
-            requestedBy: user.id,
-            ...(waiver ? { withoutApproval: true, waiver } : {}),
-          },
-        },
-        actor: userActor(user.id),
-        scope,
-      },
-      cardMessage(
-        card,
-        { kind: 'system' },
-        'system',
+    const tail = await finalizeTail(
+      tx,
+      card,
+      action,
+      { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
+      (waiver) =>
         `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
-      ),
     );
-    workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);
+    events.push(...tail.events);
     await ctx.store.append(events, { tx });
-    return { cardId: card.id, ref: card.ref, state: 'running', action, deskItemId: null };
+    if (tail.workstationId) workstationId = tail.workstationId;
+    return {
+      cardId: card.id,
+      ref: card.ref,
+      state: tail.state,
+      action,
+      deskItemId: tail.deskItemId,
+    };
   });
   if (workstationId) await ctx.services.gateway.deliverPending(workstationId);
   return out;
@@ -442,6 +622,118 @@ export async function resolveLargeMergeIn(
     { tx },
   );
   return null;
+}
+
+/**
+ * Desk resolution of a requirement gap (inside the desk resolve transaction). "Finish anyway" (`approved`) records the
+ * owner's agreement, files one linked backlog item per missing item, then finalizes as usual. "Keep it open"
+ * (`rejected`) sends the card back to Build. Idempotent: a card no longer held by this item is left alone.
+ */
+export async function resolveRequirementGapIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  item: Row,
+  resolution: 'approved' | 'rejected',
+  note?: string,
+): Promise<string | null> {
+  const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [item.card_id]);
+  if (
+    !card ||
+    card.status !== 'waiting' ||
+    card.finalize_state !== 'awaiting_approval' ||
+    card.finalize_desk_item_id !== item.id
+  )
+    return null;
+  const scope = projectScope(card.org_id, card.project_id);
+  const who = user.displayName ?? 'The owner';
+  const missing = ((item.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+  if (resolution === 'rejected') {
+    const builder = (card.original_builder_agent_id ?? card.last_agent_id) as string | null;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'RequirementGapKeptOpen',
+            payload: {
+              cardId: card.id,
+              deskItemId: item.id,
+              keptBy: user.id,
+              ...(note ? { note: note.slice(0, 2000) } : {}),
+            },
+          },
+          actor: userActor(user.id),
+          scope,
+        },
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          `${who} kept ${card.ref} open: ${item.title}${note ? ` ${note}` : ''} The card is back in Build.`,
+        ),
+        ...(builder ? [affinityEvent(ctx, card, builder, 'review')] : []),
+      ],
+      { tx },
+    );
+    return null;
+  }
+  const action = (card.finalize_action ?? (await effectiveCompletionAction(tx, card))) as CompletionAction;
+  const created: {
+    text: string;
+    kind: 'requirement' | 'acceptance';
+    reason: string;
+    backlogItemId: string;
+  }[] = [];
+  for (const m of missing) {
+    const label = m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement';
+    const dto = await addBacklogItemIn(
+      ctx,
+      tx,
+      { kind: 'owner', user, cardId: card.id, cardRef: card.ref },
+      card.project_id,
+      {
+        title: `Follow-up to ${card.ref}: ${m.text}`.slice(0, 300),
+        description: `${card.ref} (${card.title}) was finished without this ${label}, by ${who}'s decision on the Desk.\n\nReason given at finalize: ${m.reason}`,
+        priority: 'normal',
+        tags: ['follow-up'],
+        flagged: false,
+      } as never,
+    );
+    created.push({ text: m.text, kind: m.kind, reason: m.reason, backlogItemId: dto.id });
+  }
+  const events: AppendInput[] = [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'RequirementGapAccepted',
+        payload: { cardId: card.id, deskItemId: item.id, acceptedBy: user.id, items: created },
+      },
+      actor: userActor(user.id),
+      scope,
+    },
+    cardMessage(
+      card,
+      { kind: 'system' },
+      'system',
+      `${who} chose to finish ${card.ref} anyway. Follow-ups on the backlog: ${created.map((c) => c.text).join('; ')}.`,
+    ),
+  ];
+  const fresh = { ...card, finalize_state: null, finalize_desk_item_id: null };
+  const lapse = await ownerApprovalLapse(tx, fresh);
+  if (lapse) {
+    await ctx.store.append([...events, ...ownerApprovalLapsedEvents(card, lapse)], { tx });
+    return null;
+  }
+  const tail = await finalizeTail(
+    tx,
+    fresh,
+    action,
+    { requestedBy: user.id, actor: userActor(user.id), by: who },
+    (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+  );
+  await ctx.store.append([...events, ...tail.events], { tx });
+  return tail.workstationId ?? null;
 }
 
 /**

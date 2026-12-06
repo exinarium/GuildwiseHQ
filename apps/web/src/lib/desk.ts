@@ -106,6 +106,7 @@ const SUBKIND_LABEL: Record<string, string> = {
   unmapped_ticket: 'Unmapped ticket',
   definition: 'Role or workflow',
   large_merge: 'Merge approval',
+  requirement_gap: 'Requirement gap',
   repo_create: 'Create repository',
   repo_create_failed: 'Repository not created',
   release_failed: 'Release stopped',

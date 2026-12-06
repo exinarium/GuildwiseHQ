@@ -5847,6 +5847,33 @@ export class ShiftSupervisor {
         );
     }
 
+    // The requirement checklist (GWP-114): a reviewer's approval at the review stage and the BA's finalize list every
+    // requirement and acceptance criterion with a verdict. The server stays tolerant of reports without one.
+    if (report.kind === 'outcome') {
+      const sent = (toSend as { data?: { checklist?: unknown } }).data;
+      const outcomeData = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
+      if (
+        msg.agent.roleKey === 'reviewer' &&
+        msg.brief.shift.stage === 'review' &&
+        outcomeData?.id === 'approve' &&
+        !sent?.checklist
+      )
+        return rejected(
+          'An approval needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
+        );
+      if (msg.agent.roleKey === 'ba' && report.outcomeId === 'finalized' && !sent?.checklist) {
+        const card = msg.brief.card;
+        const f = (card?.fields ?? {}) as { requirements?: unknown; acceptanceCriteria?: unknown };
+        const hasItems =
+          (typeof f.requirements === 'string' && f.requirements.trim() !== '') ||
+          (Array.isArray(f.acceptanceCriteria) && f.acceptanceCriteria.length > 0);
+        if (hasItems && !card?.investigationOnly)
+          return rejected(
+            'Finalize needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
+          );
+      }
+    }
+
     const reportId = uuidv7();
     if (terminal) s.reportState = 'pending';
     let settleTerminal: () => void = () => undefined;

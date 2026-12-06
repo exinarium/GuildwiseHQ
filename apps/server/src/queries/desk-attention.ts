@@ -30,6 +30,8 @@ export const DECISION_SUBJECTS: Readonly<Record<string, string | null>> = {
   approval_step: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.stage = d.data->>'stageId')`,
   // The merge still waits for the approval (or its approved merge is running).
   large_merge: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.finalize_state IN ('awaiting_approval','running'))`,
+  // The card still waits for the owner's decision on the requirement gap.
+  requirement_gap: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.finalize_desk_item_id = d.id)`,
   // Manual QA of a card that is still open.
   manual_qa: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN})`,
   journey_gate: null,
@@ -99,7 +101,7 @@ function actionOf(r: Row): { action: DeskHoldAction; label: string } {
       ? { action: 'approve_design', label: LABEL.approve_design }
       : { action: 'other', label: 'approve' };
   }
-  if (sub === 'large_merge') return { action: 'merge', label: LABEL.merge };
+  if (sub === 'large_merge' || sub === 'requirement_gap') return { action: 'merge', label: LABEL.merge };
   if (sub === 'manual_qa') return { action: 'other', label: 'test' };
   if (sub === PLATFORM_DESK_SUBKIND.deployApproval || sub === PLATFORM_DESK_SUBKIND.downtimeApproval)
     return { action: 'approve_deploy', label: LABEL.approve_deploy };

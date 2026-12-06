@@ -19,6 +19,7 @@ export const backlogProjectors: Record<string, Projector> = {
   BacklogItemAdded: async (tx, e) => {
     const p = ev<'BacklogItemAdded'>(e).payload;
     const agent = p.source.kind === 'agent' ? p.source : null;
+    const cardSrc = p.source;
     await exec(
       tx,
       `INSERT INTO backlog_items (id, org_id, project_id, title, description, priority, tags, flagged, status,
@@ -40,8 +41,8 @@ export const backlogProjectors: Record<string, Projector> = {
         agent?.agentId ?? null,
         agent?.agentName ?? null,
         agent?.shiftId ?? null,
-        agent?.cardId ?? null,
-        agent?.cardRef ?? null,
+        cardSrc.cardId ?? null,
+        cardSrc.cardRef ?? null,
         e.createdAt,
       ],
     );

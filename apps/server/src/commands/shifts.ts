@@ -34,6 +34,7 @@ import {
   ownerApprovalSwitchesOf,
   parseTargetLine,
   pathListText,
+  RequirementChecklistSchema,
   type RunnerToServerOf,
   requiredMissing,
   resolveOutcome,
@@ -446,6 +447,7 @@ export async function applyShiftReport(
       break;
     }
     case 'ReviewApproved': {
+      followUps.push(...reviewerChecklistEvents(card, agent, payloadData.checklist));
       const tier = (card.risk_tier ?? 'small') as 'small' | 'large';
       // lean team: a high-risk change (paths computed by the server) needs a second Opus approval.
       const required = Math.max(stage.approvals?.[tier] ?? 1, card.high_risk === true ? 2 : 1);
@@ -514,6 +516,7 @@ export async function applyShiftReport(
       break;
     }
     case 'ChangesRequested': {
+      followUps.push(...reviewerChecklistEvents(card, agent, payloadData.checklist));
       if (resolved.toStage !== 'build')
         return { accepted: false, error: `unsupported transition to '${resolved.toStage}'` };
       main = mk({
@@ -947,6 +950,7 @@ export async function applyShiftReport(
         agent,
         action: payloadData.action,
         note: report.note,
+        checklist: RequirementChecklistSchema.safeParse(payloadData.checklist).data,
       });
       if (!fin.ok) return { accepted: false, error: fin.error };
       mains = fin.events;
@@ -1995,4 +1999,28 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
     }),
   );
   await ctx.store.append(events, { tx });
+}
+
+/** The reviewer's requirement checklist as an event (nothing when absent or invalid; a pre-review checks no requirements). */
+function reviewerChecklistEvents(card: Row, agent: Row, raw: unknown): AppendInput[] {
+  if (card.stage === 'pre_review') return [];
+  const parsed = RequirementChecklistSchema.safeParse(raw);
+  if (!parsed.success) return [];
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'RequirementChecklistRecorded',
+        payload: {
+          cardId: card.id,
+          stage: card.stage,
+          agentId: agent.id,
+          role: 'reviewer',
+          items: parsed.data.items,
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: projectScope(card.org_id, card.project_id),
+    },
+  ];
 }
