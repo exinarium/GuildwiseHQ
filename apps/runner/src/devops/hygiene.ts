@@ -164,6 +164,9 @@ async function isAncestor(repo: Repo, res: HygieneRepoResult, a: string, b: stri
   }
 }
 
+/** The key of the runner's private record of origin's tip of `wb` as hygiene last read it (not a ref of any clone). */
+export const originReadRef = (wb: string): string => `refs/guildwise/origin-read/heads/${wb}`;
+
 /**
  * Did origin force-update `<wb>`? Yes when an earlier tip of origin's branch, as the runner itself learned it (its own
  * ls-remote reads and pushes, and the tips it recorded as pushed or fast-forwarded to origin), was dropped from the
@@ -179,8 +182,10 @@ async function rewrittenRemote(
   wb: string,
   tip: string,
   originSha: string,
+  priorOriginRead: string | null = null,
 ): Promise<{ unique: string[] } | null> {
   const olds = new Set(await originTipsSeen(repo.path, { branches: [wb] }));
+  if (priorOriginRead) olds.add(priorOriginRead);
   const rec = await latestTip(repo.path, `refs/heads/${wb}`).catch(() => null);
   if (rec && (rec.pushed || rec.how === 'merged')) olds.add(rec.sha);
   olds.delete(originSha);
@@ -488,12 +493,16 @@ export async function hygieneRepo(
   let online = false;
   let fromOrigin: OriginRefs | null = null;
   let unreadWhy = 'origin could not be fetched';
+  /** origin's tip of `wb` at the runner's previous hygiene read (kept in its private store, so it outlives a restart). */
+  let priorOriginRead: string | null = null;
   if (remote && fetched) {
     try {
       fromOrigin = await originRefs(spec.localPath, 'all', repo.net ?? undefined);
       // GWP-108: the runner's own record of origin's tips (a later run tells a force-update from it)
       await noteOriginTips(spec.localPath, fromOrigin.tips, 'ls-remote');
       originSha = fromOrigin.tips.get(wb) ?? null;
+      priorOriginRead = (await latestTip(spec.localPath, originReadRef(wb)))?.sha ?? null;
+      if (originSha) await recordTip(spec.localPath, originReadRef(wb), originSha, 'origin-read');
       if (originSha && !(await hasCommit(spec.localPath, originSha))) {
         unreadWhy = `origin's ${wb} (${originSha.slice(0, 10)}) is not in this clone after the fetch`;
         mark(res, 'error', unreadWhy);
@@ -639,7 +648,7 @@ export async function hygieneRepo(
   // A remote that was force-updated is followed, never merged back (and the dropped commits are never sent again).
   let rewritten = false;
   if (online && originSha && tip) {
-    const rw = await rewrittenRemote(repo, res, wb, tip, originSha);
+    const rw = await rewrittenRemote(repo, res, wb, tip, originSha, priorOriginRead);
     if (rw) {
       rewritten = true;
       if (dirty.length > 0) await stashOrDefer();
