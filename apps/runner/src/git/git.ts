@@ -1,9 +1,10 @@
 import { isAbsolute, resolve } from 'node:path';
-import { normalizeRemoteUrl } from '@aom/shared';
+import { isSafeGitRef, normalizeRemoteUrl } from '@aom/shared';
 import { execa } from 'execa';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, appRepos, tripwireMessage } from '../forge/app-repos.ts';
 import { clearLockStub } from './config-lock.ts';
+import { redactSecrets } from '../redact.ts';
 import { GIT_HARDEN_ENV, gitlinkExcludes, gitPointerProblem, hardenedGitArgs } from './harden.ts';
 
 export interface GitResult {
@@ -276,6 +277,90 @@ export async function ruleBTip(
 ): Promise<string | null> {
   const sha = await originTip(cwd, branch, auth).catch(() => null);
   return sha && (await hasCommit(cwd, sha)) ? sha : null;
+}
+
+/**
+ * Origin could not be asked for its refs. The message names the repository (folder name), the refs asked and the
+ * reason, built from git's stderr only (redacted) and never from the credential arguments.
+ */
+export class OriginReadError extends Error {
+  constructor(
+    readonly repo: string,
+    readonly refs: string,
+    readonly reason: string,
+  ) {
+    super(`origin of ${repo} could not be asked for ${refs}: ${reason}`);
+    this.name = 'OriginReadError';
+  }
+}
+
+/** Origin's answer to one `ls-remote --symref`: branch tips and its default branch. */
+export interface OriginRefs {
+  /** origin's tip of each asked branch (null: origin has no such branch); every head when `branches === 'all'` */
+  tips: Map<string, string | null>;
+  /** origin's default branch and its tip (null: origin names none) */
+  head: { branch: string; sha: string } | null;
+}
+
+const SAFE_BRANCH = { test: (name: string): boolean => isSafeGitRef(name) };
+
+/** A git error text without userinfo in urls or secrets, first line, bounded. */
+export const redactOriginReason = (s: string): string =>
+  redactSecrets(
+    (s.trim().split('\n')[0] ?? '').replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1***@'),
+  )
+    .trim()
+    .slice(0, 300);
+
+const repoLabel = (cwd: string, env?: Record<string, string>): string => {
+  const dir = (env?.GIT_DIR ?? cwd).replace(/\/+$/, '');
+  return dir.slice(dir.lastIndexOf('/') + 1) || dir;
+};
+
+/**
+ * One `ls-remote --symref origin HEAD refs/heads/<b>...` (or every head for 'all'). Read-only: writes no ref and never
+ * reads a ref of the clone. Throws `OriginReadError` (repo, refs, reason) when origin cannot be asked.
+ */
+export async function originRefs(
+  cwd: string,
+  branches: string[] | 'all',
+  auth?: { args: string[]; env: Record<string, string> },
+  env?: Record<string, string>,
+): Promise<OriginRefs> {
+  const asked = branches === 'all' ? ['refs/heads/*'] : branches.map((b) => `refs/heads/${b}`);
+  const args = [...(auth?.args ?? []), 'ls-remote', '--symref', 'origin', 'HEAD', ...asked];
+  const repo = repoLabel(cwd, env);
+  const refsText = ['HEAD', ...asked].join(' ');
+  const r = await git(cwd, args, { env: { ...(auth?.env ?? {}), ...(env ?? {}) }, timeoutMs: 120_000 });
+  if (r.exitCode !== 0)
+    throw new OriginReadError(repo, refsText, redactOriginReason(r.stderr) || `git exited with ${r.exitCode}`);
+  const tips = new Map<string, string | null>();
+  if (branches !== 'all') for (const b of branches) tips.set(b, null);
+  let headSha: string | null = null;
+  let headName: string | null = null;
+  for (const raw of r.stdout.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const sym = /^ref:\s+refs\/heads\/(\S+)\tHEAD$/.exec(line);
+    if (sym?.[1]) {
+      headName = sym[1];
+      continue;
+    }
+    const [sha, ref] = line.split('\t');
+    if (!sha || !ref) continue;
+    if (!/^[0-9a-f]{40,64}$/.test(sha))
+      throw new OriginReadError(repo, refsText, 'ls-remote gave a line without a sha');
+    if (ref === 'HEAD') {
+      headSha = sha;
+      continue;
+    }
+    if (!ref.startsWith('refs/heads/')) continue;
+    const name = ref.slice('refs/heads/'.length);
+    if (!SAFE_BRANCH.test(name)) continue;
+    if (branches === 'all' || tips.has(name)) tips.set(name, sha);
+  }
+  const head = headName && headSha && SAFE_BRANCH.test(headName) ? { branch: headName, sha: headSha } : null;
+  return { tips, head };
 }
 
 /** Is `sha` a commit in this clone's object store? */

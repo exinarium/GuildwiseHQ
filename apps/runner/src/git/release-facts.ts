@@ -11,11 +11,19 @@ import {
   type RepoReleaseFactsPayload,
   type RepoReleaseFactsResult,
 } from '@aom/shared';
+import { basename } from 'node:path';
 import { type GitOptions, type GitResult, git, revParse } from './git.ts';
-import { gitIn, isAncestorIn, type MergeRepo, revParseIn } from './merge-repo.ts';
+import {
+  fetchOrigin,
+  gitIn,
+  hasCommitIn,
+  isAncestorIn,
+  type MergeRepo,
+  revParseIn,
+  withMergeRepo,
+} from './merge-repo.ts';
 import { isAncestor } from './merged.ts';
 import { resolveReleaseBase } from './release-pr.ts';
-import { withRepoLock } from './repo-lock.ts';
 import { type FindRepo, isSafeSubmodulePath, redactGitError } from './submodule-fill.ts';
 import { readSubmodules } from './submodule-pin.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -190,9 +198,10 @@ export const lastReleaseTagAt = async (
 ): Promise<LastReleaseTag | null> => (await releaseTagsAt(at, headSha, mainSha)).last;
 
 /**
- * `repo.release_facts`: what the release proposal needs from the repository. Read-only: fetches the main branch, the
- * working branch and the tags, then reads with `git log`, `git diff` and `git show`. It never pushes, tags or checks
- * out, and never throws for expected failures.
+ * `repo.release_facts`: what the release proposal needs from the repository. Read-only. Every read runs in the runner's
+ * private merge repository, on origin's tips (one `ls-remote --symref`) and tags fetched into it (one fetch); the
+ * shared clone's refs, tags and objects are never read, since sessions can write them. When origin cannot be read the
+ * read fails (no fallback to the clone). It never pushes, tags or checks out, and never throws for expected failures.
  */
 export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoReleaseFactsResult> {
   const { payload: p, repoPath } = input;
@@ -200,38 +209,61 @@ export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoRe
   if (!isSafeGitRef(head)) return fail(`refusing unsafe branch name ${JSON.stringify(head)}`);
   if (p.base !== undefined && !isSafeGitRef(p.base))
     return fail(`refusing unsafe branch name ${JSON.stringify(p.base)}`);
-  const resolved = await resolveReleaseBase(repoPath, p, input.auth, 'cannot read the release facts');
-  if (!resolved.ok) return fail(resolved.error);
-  const { base, a } = resolved;
-  const env = { env: a.env };
+  const got = await withMergeRepo(repoPath, (mr) => readFactsIn(mr, input));
+  if ('result' in got) return got.result;
+  if (!got.pointers) return got.facts;
+  // the pointed repositories are checked outside the superproject's lock (two repositories that point at each other
+  // must not wait on each other's lock)
+  return { ...got.facts, submodules: await classifyPointers(got.pointers, input) };
+}
 
-  await git(repoPath, [...a.args, 'fetch', '--', 'origin', base], env);
-  await git(repoPath, [...a.args, 'fetch', '--', 'origin', head], env);
-  // A failed tag fetch (for example "would clobber existing tag") is not fatal: the local tags are used.
-  await git(
-    repoPath,
-    [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
-    env,
-  );
+type Collected =
+  | { result: RepoReleaseFactsResult }
+  | { facts: RepoReleaseFactsResult; pointers: SubmodulePointer[] | null };
 
-  const baseRef = (await revParse(repoPath, `refs/remotes/origin/${base}`)) ? `origin/${base}` : base;
-  const baseSha = await revParse(repoPath, baseRef);
-  if (!baseSha) return fail(`the main branch '${base}' does not exist in this repository`, base);
-  const headRef = (await revParse(repoPath, `refs/remotes/origin/${head}`)) ? `origin/${head}` : head;
-  const headSha = await revParse(repoPath, headRef);
-  if (!headSha) return fail(`the working branch '${head}' does not exist yet`, base);
+async function readFactsIn(mr: MergeRepo, input: ReleaseFactsInput): Promise<Collected> {
+  const { payload: p, repoPath } = input;
+  const head = p.head;
+  const stop = (error: string, base?: string): Collected => ({ result: fail(error, base) });
+  const resolved = await resolveReleaseBase(repoPath, p, input.auth, 'cannot read the release facts', {
+    mr,
+    also: [head],
+  });
+  if (!resolved.ok) return stop(resolved.error);
+  const { base, a, baseTip } = resolved;
+  const headTip = resolved.tips.get(head) ?? null;
+  const repo = basename(repoPath);
+  if (!baseTip) return stop(`the main branch '${base}' does not exist on origin of ${repo}`, base);
+  if (!headTip) return stop(`the working branch '${head}' does not exist on origin of ${repo} yet`, base);
+
+  const fetched = await fetchOrigin(mr, [...new Set([base, head])].concat('+refs/tags/*:refs/tags/*'), a);
+  for (const [b, sha] of [
+    [base, baseTip],
+    [head, headTip],
+  ] as const) {
+    if (fetched.exitCode !== 0 || !(await hasCommitIn(mr, sha)))
+      return stop(
+        `origin's ${b} (${sha.slice(0, 7)}) of ${repo} could not be fetched into the runner's merge repository: ${
+          fetched.exitCode !== 0
+            ? redactGitError(firstLine(fetched.stderr || fetched.stdout) || `exit code ${fetched.exitCode}`)
+            : 'the commit is missing after the fetch'
+        }`,
+        base,
+      );
+  }
+  const baseSha = baseTip;
+  const headSha = headTip;
 
   const ahead = Number(
     // merge commits do not count: a lone merge of main back into the working branch is nothing to release
-    (await git(repoPath, ['rev-list', '--count', '--no-merges', `${baseSha}..${headSha}`])).stdout.trim() ||
-      '0',
+    (await gitIn(mr, ['rev-list', '--count', '--no-merges', `${baseSha}..${headSha}`])).stdout.trim() || '0',
   );
 
-  const { all, newestFirst, last } = await releaseTagsAt(repoPath, headSha, baseSha);
+  const { all, newestFirst, last } = await releaseTagsAt(mr, headSha, baseSha);
   const lastName = last?.name ?? null;
 
   const range = last ? `${last.from}..${headSha}` : headSha;
-  const log = await git(repoPath, [
+  const log = await gitIn(mr, [
     'log',
     '--no-merges',
     '-n',
@@ -252,63 +284,87 @@ export async function readReleaseFacts(input: ReleaseFactsInput): Promise<RepoRe
     };
   });
 
-  const { paths, components } = await componentFactsAt(repoPath, p.components, lastName, headSha, last?.from);
+  const { paths, components } = await componentFactsAt(mr, p.components, lastName, headSha, last?.from);
+  const hasGitmodules = (await gitIn(mr, ['cat-file', '-e', `${headSha}:.gitmodules`])).exitCode === 0;
 
   return {
-    ok: true,
-    base,
-    headSha,
-    baseSha,
-    ahead,
-    lastTag: last ? { name: last.name, sha: last.sha } : null,
-    existingTags: newestFirst(all).slice(0, TAGS_MAX),
-    commits,
-    commitsTruncated: rows.length > COMMITS_MAX,
-    changedTotal: paths.length,
-    components,
-    changelog: await fileAt(repoPath, headSha, 'CHANGELOG.md', CHANGELOG_MAX),
-    ...(await submodulesField(repoPath, headSha, input)),
+    facts: {
+      ok: true,
+      base,
+      headSha,
+      baseSha,
+      ahead,
+      lastTag: last ? { name: last.name, sha: last.sha } : null,
+      existingTags: newestFirst(all).slice(0, TAGS_MAX),
+      commits,
+      commitsTruncated: rows.length > COMMITS_MAX,
+      changedTotal: paths.length,
+      components,
+      changelog: await fileAt(mr, headSha, 'CHANGELOG.md', CHANGELOG_MAX),
+    },
+    // `submodules` only when `.gitmodules` exists at head, so facts of a repository without submodules stay as they were
+    pointers: hasGitmodules ? await submodulePointerListAt(mr, repoPath, headSha) : null,
   };
 }
 
-/** `{ submodules }` only when `.gitmodules` exists at `headSha`, so facts of a repository without submodules stay as they were. */
-async function submodulesField(
+/** A submodule declared at a commit with its pinned commit. */
+export interface SubmodulePointer {
+  path: string;
+  url: string;
+  pinned: string;
+}
+
+/** The submodules declared at `headSha` (read at `at`) with their pinned commits. Read-only. */
+export async function submodulePointerListAt(
+  at: ReadTarget,
   repoPath: string,
   headSha: string,
-  input: ReleaseFactsInput,
-): Promise<{ submodules?: ReleaseSubmoduleFacts[] }> {
-  if ((await git(repoPath, ['cat-file', '-e', `${headSha}:.gitmodules`])).exitCode !== 0) return {};
-  return { submodules: await submodulePointersAt(repoPath, headSha, input) };
+): Promise<SubmodulePointer[]> {
+  const origin = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
+  const declared = (
+    await readSubmodules(repoPath, origin, { at: headSha, run: (args) => gitAt(at, args) })
+  ).slice(0, SUBMODULES_MAX);
+  const out: SubmodulePointer[] = [];
+  for (const sub of declared) {
+    if (!isSafeSubmodulePath(sub.path)) continue;
+    const entry = (await gitAt(at, ['ls-tree', '-z', headSha, '--', sub.path])).stdout;
+    const pinned = /^160000 commit ([0-9a-f]{40})\t/.exec(entry)?.[1];
+    if (!pinned) continue;
+    out.push({ path: sub.path.slice(0, 500), url: sub.normalized.slice(0, 500), pinned });
+  }
+  return out;
 }
 
 /**
  * Every submodule declared at `headSha` with its pinned commit, compared with the latest release tag of the project
- * repository it points to (matched by normalized url against `payload.projectRepos`). The pointed repository's tags are
- * read from the runner's own registered clone of it, under that clone's lock with its origin's auth; the superproject
- * is only read. Never throws: anything that cannot be resolved is `unknown` with the reason.
+ * repository it points to (matched by normalized url against `payload.projectRepos`). Read at `at` (the merge
+ * repository for the release facts). Never throws: anything that cannot be resolved is `unknown` with the reason.
  */
 export async function submodulePointersAt(
   repoPath: string,
   headSha: string,
   input: ReleaseFactsInput,
+  at: ReadTarget = repoPath,
+): Promise<ReleaseSubmoduleFacts[]> {
+  return classifyPointers(await submodulePointerListAt(at, repoPath, headSha), input);
+}
+
+/**
+ * Compares each pointer with the latest release tag of the project repository it points to. The pointed repository's
+ * tags are read in that repository's private merge repository (fetched from its origin), never in its shared clone.
+ */
+async function classifyPointers(
+  pointers: SubmodulePointer[],
+  input: ReleaseFactsInput,
 ): Promise<ReleaseSubmoduleFacts[]> {
   const p = input.payload;
-  const origin = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
-  const declared = (await readSubmodules(repoPath, origin, { at: headSha })).slice(0, SUBMODULES_MAX);
   const out: ReleaseSubmoduleFacts[] = [];
-  for (const sub of declared) {
-    if (!isSafeSubmodulePath(sub.path)) continue;
-    const entry = (await git(repoPath, ['ls-tree', '-z', headSha, '--', sub.path])).stdout;
-    const pinned = /^160000 commit ([0-9a-f]{40})\t/.exec(entry)?.[1];
-    if (!pinned) continue;
-    const base = { path: sub.path.slice(0, 500), url: sub.normalized.slice(0, 500), pinned };
+  for (const base of pointers) {
     if (!p.projectRepos) {
       out.push({ ...base, state: 'not_checked', reason: "not compared with the project's repositories" });
       continue;
     }
-    const repo = p.projectRepos.find(
-      (r) => r.remoteUrlNormalized === sub.normalized && r.repoId !== p.repoId,
-    );
+    const repo = p.projectRepos.find((r) => r.remoteUrlNormalized === base.url && r.repoId !== p.repoId);
     if (!repo) {
       out.push({ ...base, state: 'not_checked', reason: 'points outside this project' });
       continue;
@@ -335,7 +391,7 @@ export async function submodulePointersAt(
 
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '') ?? '';
 
-/** Compares the pin with the newest release tag of the pointed repository's clone. */
+/** Compares the pin with the newest release tag of the pointed repository (read in its private merge repository). */
 async function classifyPointer(
   clone: string,
   pointed: Omit<ReleaseSubmoduleFacts, 'state'>,
@@ -348,30 +404,24 @@ async function classifyPointer(
     state: 'unknown',
     reason: reason.slice(0, 300),
   });
-  return withRepoLock(clone, async () => {
+  return withMergeRepo(clone, async (mr) => {
     const origin = (await git(clone, ['remote', 'get-url', 'origin'])).stdout.trim();
     const a = auth && origin ? await auth(origin) : { args: [], env: {} };
-    const opts = { env: a.env, timeoutMs: 300_000 };
-    const tags = await git(
-      clone,
-      [...a.args, 'fetch', '--no-recurse-submodules', '--', 'origin', 'refs/tags/*:refs/tags/*'],
-      opts,
-    );
+    const tags = await fetchOrigin(mr, ['+refs/tags/*:refs/tags/*'], a);
     if (tags.exitCode !== 0)
       return unknown(
         `could not fetch the tags of ${repo.name}: ${redactGitError(firstLine(tags.stderr || tags.stdout) || `exit code ${tags.exitCode}`)}`,
       );
-    const has = async () => (await git(clone, ['cat-file', '-e', `${pinned}^{commit}`])).exitCode === 0;
+    const has = () => hasCommitIn(mr, pinned);
     if (!(await has())) {
-      await git(clone, [...a.args, 'fetch', '--no-recurse-submodules', 'origin'], opts);
-      if (!(await has()))
-        await git(clone, [...a.args, 'fetch', '--no-recurse-submodules', 'origin', pinned], opts);
+      await fetchOrigin(mr, ['+refs/heads/*:refs/remotes/origin/*'], a);
+      if (!(await has())) await fetchOrigin(mr, [pinned], a);
       if (!(await has())) return unknown(`pinned commit ${pinned.slice(0, 7)} is not in ${repo.name}`);
     }
-    const { all, newestFirst, last } = await releaseTagsAt(clone, pinned);
+    const { all, newestFirst, last } = await releaseTagsAt(mr, pinned);
     const latest = newestFirst(all)[0];
     if (!latest) return { ...pointed, state: 'not_checked', reason: `${repo.name} has no release tags` };
-    const latestSha = await revParse(clone, `refs/tags/${latest}`);
+    const latestSha = await revParseIn(mr, `refs/tags/${latest}`);
     if (!latestSha) return unknown(`could not read the tag ${latest} of ${repo.name}`);
     const known = {
       ...pointed,
@@ -379,7 +429,7 @@ async function classifyPointer(
       containsTag: last?.name ?? null,
     };
     if (latestSha === pinned) return { ...known, state: 'pinned' };
-    const anc = await git(clone, ['merge-base', '--is-ancestor', latestSha, pinned]);
+    const anc = await gitIn(mr, ['merge-base', '--is-ancestor', latestSha, pinned]);
     if (anc.exitCode === 0) return { ...known, state: 'not_on_release_tag' };
     if (anc.exitCode === 1) return { ...known, state: 'behind' };
     return {
