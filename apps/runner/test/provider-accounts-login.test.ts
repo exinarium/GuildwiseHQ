@@ -372,10 +372,13 @@ describe('Codex: a shift on a named account', () => {
     await drain(await r.adapter.start(r.input('work')));
     await drain(await r.adapter.start(r.input()));
     const [work, main] = r.fake.calls();
-    expect(work?.codexHome).toBe(join(r.root, 'agents', 'ag1', 'codex-acct-work'));
+    // GWP-77: each shift runs in its own CODEX_HOME, `<codex home>/aom-sessions/<key>`, inside the account's home
+    const workHome = join(r.root, 'agents', 'ag1', 'codex-acct-work');
+    const mainHome = join(r.root, 'agents', 'ag1', 'codex');
+    expect(work?.codexHome.startsWith(join(workHome, 'aom-sessions') + '/')).toBe(true);
     expect(work?.auth).toContain('work-token');
     expect(work?.auth).not.toContain('main-token');
-    expect(main?.codexHome).toBe(join(r.root, 'agents', 'ag1', 'codex'));
+    expect(main?.codexHome.startsWith(join(mainHome, 'aom-sessions') + '/')).toBe(true);
     expect(main?.auth).toContain('main-token');
   });
 
