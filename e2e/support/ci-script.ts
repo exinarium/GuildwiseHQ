@@ -1,6 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type CiJobResult, type CiRunPayload, type CiRunResult, ciRunOutcome } from '../../packages/shared/src/delivery/ci-run.ts';
+import {
+  type CiJobResult,
+  type CiRunPayload,
+  type CiRunResult,
+  ciRunOutcome,
+} from '../../packages/shared/src/delivery/ci-run.ts';
 
 /**
  * The scripted CI answers of the CI-gate spec. The spec writes the answer of a (repository, commit) before it pushes
@@ -60,7 +65,10 @@ export function receivedCiRuns(dir: string): ReceivedCiRun[] {
 }
 
 /** The runner's answer to one `ci.run`, built from a scripted answer. */
-export function ciRunResult(payload: Pick<CiRunPayload, 'runId' | 'commit' | 'sha256'>, a: ScriptedAnswer): CiRunResult {
+export function ciRunResult(
+  payload: Pick<CiRunPayload, 'runId' | 'commit' | 'sha256'>,
+  a: ScriptedAnswer,
+): CiRunResult {
   const jobs: CiJobResult[] = a.jobs.map((j) => {
     const failed = j.status === 'failed';
     const step = failed ? (j.failingStep ?? { index: 0, name: 'Step', command: 'true' }) : null;

@@ -60,7 +60,12 @@ const ids: Record<string, string> = {};
 const passJobs = (...names: string[]): ScriptedAnswer => ({
   jobs: names.map((name) => ({ name, status: 'passed' as const, logTail: ['ok'] })),
 });
-const coreFails = (job: 'Lint' | 'Unit tests', step: string, command: string, log: string[]): ScriptedAnswer => ({
+const coreFails = (
+  job: 'Lint' | 'Unit tests',
+  step: string,
+  command: string,
+  log: string[],
+): ScriptedAnswer => ({
   jobs: [
     job === 'Lint'
       ? { name: 'Lint', status: 'failed', failingStep: { index: 0, name: step, command }, logTail: log }
@@ -139,8 +144,7 @@ const ciRunRows = () =>
     'SELECT repo_name, commit, status, trigger FROM ci_runs WHERE project_id=$1 ORDER BY requested_at',
     [projectId],
   );
-const deployed = () =>
-  existsSync(LEDGER) ? readFileSync(LEDGER, 'utf8').split('\n').filter(Boolean) : [];
+const deployed = () => (existsSync(LEDGER) ? readFileSync(LEDGER, 'utf8').split('\n').filter(Boolean) : []);
 const received = () => receivedCiRuns(SCRIPT).map((r) => `${r.repo}@${r.commit}`);
 const sorted = (a: string[]) => [...a].sort();
 
@@ -179,8 +183,7 @@ test.beforeAll(async () => {
   const known = await q('SELECT id FROM users WHERE email=$1', [CIGATE.email]);
   if (known.length) {
     api = await apiAs(CIGATE.email, CIGATE.password);
-    projectId =
-      (await q<{ id: string }>('SELECT id FROM projects WHERE key=$1', [KEY]))[0]?.id ?? '';
+    projectId = (await q<{ id: string }>('SELECT id FROM projects WHERE key=$1', [KEY]))[0]?.id ?? '';
     return;
   }
   rmSync(DIR, { recursive: true, force: true });
@@ -201,7 +204,10 @@ test.beforeAll(async () => {
   git(workCore, 'push', '-u', 'origin', 'main');
   const c0 = git(workCore, 'rev-parse', 'HEAD');
   writeFileSync(join(workHosting, 'app.txt'), 'X0\n');
-  writeFileSync(join(workHosting, '.gitmodules'), `[submodule "core"]\n\tpath = core\n\turl = ${coreOrigin}\n`);
+  writeFileSync(
+    join(workHosting, '.gitmodules'),
+    `[submodule "core"]\n\tpath = core\n\turl = ${coreOrigin}\n`,
+  );
   git(workHosting, 'update-index', '--add', '--cacheinfo', `160000,${c0},core`);
   git(workHosting, 'add', '.gitmodules', 'app.txt');
   git(workHosting, 'commit', '-m', 'Hosting: X0');
@@ -232,7 +238,8 @@ test.beforeAll(async () => {
         'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
         [workstationId],
       ),
-    (r) => !!r[0]?.capabilities.includes('ci-run:1') && !!r[0]?.capabilities.includes('deploy-commit-probe:2'),
+    (r) =>
+      !!r[0]?.capabilities.includes('ci-run:1') && !!r[0]?.capabilities.includes('deploy-commit-probe:2'),
     60_000,
   );
 });
@@ -417,7 +424,8 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     await waitFor(
       'the held run shows failing CI and both CI runs finished',
       async () => ({ run: await runRow(run1), rows: await ciRunRows() }),
-      (v) => v.run?.ci_state === 'failing' && v.rows.length === 2 && v.rows.every((r) => r.status !== 'running'),
+      (v) =>
+        v.run?.ci_state === 'failing' && v.rows.length === 2 && v.rows.every((r) => r.status !== 'running'),
       90_000,
     );
     const run = await runRow(run1);
@@ -467,7 +475,9 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
   // The Desk list does not hand `data` of a CI-blocked item to the page, so the structured block (CiBlockedBlock) never renders:
   // the item shows its markdown as plain text, and the "#ci-core" link is text, not a link. Known product bug (backlog: CI gate
   // Desk item is plain text, no #ci-core link). When it is fixed this test passes unexpectedly: drop the marker.
-  test('known failure: the Desk item shows its failing repository and job as a block with a real link to #ci-core', async ({ browser }) => {
+  test('known failure: the Desk item shows its failing repository and job as a block with a real link to #ci-core', async ({
+    browser,
+  }) => {
     test.fail(true, 'Backlog: CI gate Desk item is plain text, with no #ci-core link');
     const page = await openPage(browser, '/desk');
     const item = page.getByRole('article', { name: /is blocked: CI fails in core on/ }).first();
@@ -480,7 +490,9 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     await page.context().close();
   });
 
-  test('4: a second failing core merge updates the same Desk item (new sha, job, step, log lines)', async ({ browser }) => {
+  test('4: a second failing core merge updates the same Desk item (new sha, job, step, log lines)', async ({
+    browser,
+  }) => {
     const m = merge({
       label: 'C2',
       core: coreFails('Unit tests', 'Vitest', 'pnpm test', CORE_TEST_LOG),
@@ -497,7 +509,8 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     await waitFor(
       'the second held run shows failing CI',
       async () => ({ run: await runRow(run2), rows: await ciRunRows() }),
-      (v) => v.run?.ci_state === 'failing' && v.rows.length === 4 && v.rows.every((r) => r.status !== 'running'),
+      (v) =>
+        v.run?.ci_state === 'failing' && v.rows.length === 4 && v.rows.every((r) => r.status !== 'running'),
       90_000,
     );
     expect((await runRow(run1))?.status).toBe('cancelled');
@@ -533,7 +546,9 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     await page.context().close();
   });
 
-  test('5: a fixing merge re-runs CI for the changed commits only, UAT deploys the same commit by itself and the item closes with "CI passes again"', async ({ browser }) => {
+  test('5: a fixing merge re-runs CI for the changed commits only, UAT deploys the same commit by itself and the item closes with "CI passes again"', async ({
+    browser,
+  }) => {
     const m = merge({
       label: 'C3',
       core: passJobs('Lint', 'Unit tests'),
@@ -572,12 +587,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     expect(new Set(received()).size).toBe(received().length);
 
     // the item is closed, with the plain note
-    await waitFor(
-      'the Desk item closes',
-      ciItems,
-      (r) => r.length === 1 && r[0]?.status !== 'open',
-      60_000,
-    );
+    await waitFor('the Desk item closes', ciItems, (r) => r.length === 1 && r[0]?.status !== 'open', 60_000);
     const items = await ciItems();
     expect(items).toHaveLength(1);
     expect(items[0]?.id).toBe(itemId);
@@ -596,7 +606,12 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     const res = await deployRun('preview');
     expect(res.runs[0]?.status).toBe('queued');
     const id = res.runs[0]?.runId as string;
-    await waitFor('the preview deploy succeeds', () => runRow(id), (r) => r?.status === 'succeeded', 90_000);
+    await waitFor(
+      'the preview deploy succeeds',
+      () => runRow(id),
+      (r) => r?.status === 'succeeded',
+      90_000,
+    );
     const run = await runRow(id);
     expect(run?.commit).toBe(x4);
     expect(run?.ci).toBeNull();

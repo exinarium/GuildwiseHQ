@@ -5,7 +5,7 @@ import { createLogger } from '../../apps/runner/src/log.ts';
 import { runnerPaths } from '../../apps/runner/src/paths.ts';
 import { defaultAuthority, type LocalAuthority } from '../../apps/runner/src/policy/authority.ts';
 import type { CiRunPayload } from '../../packages/shared/src/delivery/ci-run.ts';
-import { answerKey, ciRunResult, recordReceivedCiRun, type CiAnswers } from './ci-script.ts';
+import { answerKey, type CiAnswers, ciRunResult, recordReceivedCiRun } from './ci-script.ts';
 
 /**
  * The scripted CI workstation of the CI-gate spec: the product's own `RunnerHost` in mock mode (as `start()` in

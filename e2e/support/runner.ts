@@ -72,7 +72,10 @@ export function startRunner(extraEnv: Record<string, string> = {}, home = paths.
  * the product's runner host with the CI executor swapped, and `deploy.*` approved. `AOM_E2E_CI_SCRIPT` names the folder with
  * the answers and the received commands (see ci-script.ts). Stopped by the global teardown like any recorded runner.
  */
-export function startScriptedCiRunner(extraEnv: Record<string, string>, home = paths.runnerData): ChildProcess {
+export function startScriptedCiRunner(
+  extraEnv: Record<string, string>,
+  home = paths.runnerData,
+): ChildProcess {
   const tsxCli = join(
     dirname(createRequire(join(ROOT, 'package.json')).resolve('tsx/package.json')),
     'dist',
