@@ -156,6 +156,16 @@ describe('Desk attention: classification', () => {
     expect(i.attention).toBe('waiting');
     expect(i.holds).toMatchObject({ action: 'approve_deploy', subject: { kind: 'deploy', id: 'd-1' } });
   });
+
+  it('another approval stays open and waiting after the card it came from is done', async () => {
+    const card = await w.card();
+    const id = await createItem({ kind: 'approval', subkind: 'taste_rule', cardId: card.id });
+    await finalize(card.id);
+    const i = await item(id);
+    expect(i.status).toBe('open');
+    expect(i.attention).toBe('waiting');
+    expect((await row(id)).released_at).toBeNull();
+  });
 });
 
 describe('Desk attention: automatic release', () => {

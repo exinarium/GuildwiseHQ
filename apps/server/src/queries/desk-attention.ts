@@ -52,8 +52,11 @@ export const DESK_DECISION_SQL = `(d.kind = 'approval' OR COALESCE(d.subkind, ''
 /** The item holds something: it parks a card (`blocking`), or it is a decision (alias `d`). */
 export const DESK_HOLDS_SQL = `(d.blocking OR ${DESK_DECISION_SQL})`;
 
-/** What the item holds is still live (alias `d`). */
-export const DESK_SUBJECT_LIVE_SQL = `(CASE COALESCE(d.subkind, '')
+/**
+ * What the item holds is still live (alias `d`). Any other approval (a taste rule, a hire, ...) holds only its own
+ * decision: pending while it is open, whatever happens to the card it came from.
+ */
+export const DESK_SUBJECT_LIVE_SQL = `((d.kind = 'approval' AND COALESCE(d.subkind, '') NOT IN (${DECISION_LIST})) OR CASE COALESCE(d.subkind, '')
     ${Object.entries(DECISION_SUBJECTS)
       .map(([k, v]) => `WHEN ${quoted(k)} THEN ${v ?? 'TRUE'}`)
       .join('\n    ')}
