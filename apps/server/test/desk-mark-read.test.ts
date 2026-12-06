@@ -200,6 +200,38 @@ describe('dismissOnlyCloses', () => {
     const res = await markRead([id]);
     expect(res.skipped).toEqual([{ id, reason: 'needs_decision' }]);
   });
+
+  it('is false for a DevOps question, since dismissing it refuses the request', () => {
+    expect(dismissOnlyCloses({ kind: 'question', subkind: null, data: { devopsRequestId: randomUUID() } })).toBe(
+      false,
+    );
+  });
+
+  it('skips a DevOps question and leaves its request waiting for approval', async () => {
+    const ws = (await q('SELECT id FROM workstations LIMIT 1'))[0]?.id ?? null;
+    const agent = (await q('SELECT id FROM agents LIMIT 1'))[0]?.id ?? null;
+    expect(ws && agent).toBeTruthy();
+    const requestId = randomUUID();
+    const id = await raise({ data: { devopsRequestId: requestId } });
+    const now = new Date();
+    await q(
+      `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind, summary, status, approval, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,'agent','Install the toolchain','needs_approval',$6,$7,$7)`,
+      [requestId, w.owner.id, ws, agent, randomUUID(), JSON.stringify({ deskItemId: id, question: true }), now],
+    );
+    try {
+      expect((await item(id)).markReadable).toBeUndefined();
+      const res = await markRead([id]);
+      expect(res.dismissed).toEqual([]);
+      expect(res.skipped).toEqual([{ id, reason: 'needs_decision' }]);
+      expect((await row(id)).status).toBe('open');
+      const req = (await q('SELECT status, approval FROM devops_requests WHERE id=$1', [requestId]))[0]!;
+      expect(req.status).toBe('needs_approval');
+      expect(req.approval.resolution).toBeUndefined();
+    } finally {
+      await q('DELETE FROM devops_requests WHERE id=$1', [requestId]);
+    }
+  });
 });
 
 describe('POST /api/desk/restore', () => {

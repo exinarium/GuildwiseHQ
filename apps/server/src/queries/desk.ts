@@ -166,7 +166,9 @@ const DISMISS_HAS_EFFECT_SUBKINDS = new Set<string>([
 /**
  * Closing this item as dismissed does nothing but close it (no decision, no abandon, no reject): only such items get the
  * one-click Dismiss and Mark all as read. Keep in step with closeItem (commands/desk.ts): a new branch there that gives
- * `dismissed` an effect must be listed here. When in doubt, leave it out.
+ * `dismissed` an effect must be listed here. The same goes for hooks on DeskItemResolved{dismissed} outside closeItem:
+ * registerDevopsQuestionHook (commands/devops-routing.ts) refuses the DevOps request of a question that carries
+ * `data.devopsRequestId`. When in doubt, leave it out.
  */
 export function dismissOnlyCloses(r: Row): boolean {
   if (r.kind === 'approval') return false;
@@ -174,8 +176,8 @@ export function dismissOnlyCloses(r: Row): boolean {
   if (DISMISS_HAS_EFFECT_SUBKINDS.has(sub)) return false;
   if (isPhaseDeskSubkind(sub) || JOURNEY_DESK_SUBKINDS.has(sub)) return false;
   if (sub === CEO_DECISION_SUBKIND) return false;
-  const data = r.data as { ceoDecision?: unknown } | null | undefined;
-  if (data && typeof data === 'object' && data.ceoDecision) return false;
+  const data = r.data as { ceoDecision?: unknown; devopsRequestId?: unknown } | null | undefined;
+  if (data && typeof data === 'object' && (data.ceoDecision || data.devopsRequestId)) return false;
   return true;
 }
 

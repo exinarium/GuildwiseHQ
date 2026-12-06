@@ -55,7 +55,7 @@ Only people who may answer see the form; on a card with the default policy only 
 
 ## Mark all as read and Restore {#mark-all-as-read}
 
-**Mark all as read** in the For your information header dismisses every item that section shows (within the active filter) in one click. The message says how many ("3 items marked as read") and **Undo** brings them all back. It never touches a Waiting on you item: the server checks each one again. Items whose Dismiss would decide something, such as a stopped release (Dismiss abandons it) or a mapping question, keep their own buttons and stay.
+**Mark all as read** in the For your information header dismisses every item that section shows (within the active filter) in one click. The message says how many ("3 items marked as read") and **Undo** brings them all back. It never touches a Waiting on you item: the server checks each one again. Items whose Dismiss would decide something, such as a stopped release (Dismiss abandons it), a mapping question or a DevOps question (Dismiss refuses the request), keep their own buttons and stay.
 
 Dismissed items stay under **Answered and closed**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
 
