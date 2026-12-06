@@ -25,6 +25,10 @@ function checkEvidenceLines(c: CheckEvidence): string[] {
   if (c.status === 'passed')
     return [`${head} passed (measured by the runner)${c.narrowed && c.summary ? `: ${c.summary}` : ''}`];
   if (c.status === 'regression_only') return [`${head} not run at handoff: runs at regression`];
+  if (c.status === 'timeout' && c.unfinished)
+    return [
+      `${head} ${c.unfinished === 'not_run' ? 'not run: deadline reached' : `not finished, no failures: ${c.summary}`}; runs in full in Test`,
+    ];
   if (c.status === 'error' || c.status === 'timeout')
     return [
       `${head} could not run: ${c.summary || c.status}; treat it as unverified (run it yourself if it matters for this change)`,
@@ -499,8 +503,22 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
                     ? `- ${u.name}: \`${u.handoffCmd.join(' ')}\` in ${u.cwd}`
                     : `- ${u.name}: not run at handoff (runs at regression)`,
                 ),
+                "A unit run that runs out of time with no failing test is 'not finished, no failures': the first time on a card it refuses the handoff so you can try again; the second time the handoff goes on and the suite runs in full in Test. A failing test always refuses.",
               ]
             : []),
+        ].join('\n'),
+      ),
+    );
+  if (brief.handoffUnfinished && brief.regressionUnits?.length)
+    parts.push(
+      section(
+        'Unit suites the runner runs in full',
+        [
+          brief.handoffUnfinished.note,
+          ...brief.regressionUnits.map(
+            (u) => `- ${u.name}: \`${u.cmd.join(' ')}\` in ${u.cwd}, up to ${u.timeoutMin} minutes`,
+          ),
+          'The runner runs and reports them itself; do not run or report them with `aom test suite`. `aom test pass` waits until they pass; a failure is reported with `aom test fail` (the runner adds the failing files).',
         ].join('\n'),
       ),
     );

@@ -403,8 +403,8 @@ describe('judging with the role scope', () => {
       suites: [check('lint', 'sleep 1')],
       units: [unit('shared', { cwd: '.', handoffCmd: ['sh', '-c', 'exit 0 #', '{files}'] })],
     });
-    expect(r.evidence[1]).toMatchObject({ kind: 'unit', status: 'error' });
-    expect(r.evidence[1]?.summary).toBe('not run: the handoff deadline was reached');
+    expect(r.evidence[1]).toMatchObject({ kind: 'unit', status: 'timeout', unfinished: 'not_run' });
+    expect(r.evidence[1]?.summary).toBe('not run: deadline reached');
   }, 20_000);
 
   it('route folders with brackets and parentheses are attributed to their file', async () => {

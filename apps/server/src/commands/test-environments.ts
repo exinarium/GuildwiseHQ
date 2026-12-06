@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHECK_TIMEOUT_MAX_MIN,
+  type CheckEvidence,
   cardBranchName,
   DEFAULT_RUN_PORT_RANGE,
   DESK_SUBKIND,
@@ -22,6 +23,7 @@ import {
   type TestSuiteReport,
   TestSuiteReportSchema,
   testerSuites,
+  unfinishedSuites,
   unitSuites,
   type WorkflowCardView,
   workflowHasIntegrationGuard,
@@ -1015,6 +1017,33 @@ export async function openUnitSuitesOf(db: Queryable, card: Row, shift: Row): Pr
     [shift.id],
   );
   return openUnits(card, integrationTestsOf(project), results);
+}
+
+/**
+ * The unit suites the card's builder handoff did not finish (no failures, GWP-118) and that have no passing result measured
+ * by the runner in this shift: they run in full in Test, and `aom test pass` waits for them. Empty for a suite card (its own
+ * gate above) and when the build evidence has none.
+ */
+export async function openHandoffUnfinishedOf(db: Queryable, card: Row, shift: Row): Promise<string[]> {
+  if (isSuiteCard(card.card_type, card.origin)) return [];
+  const left = unfinishedSuites((card.build_evidence as { checks?: CheckEvidence[] } | null)?.checks).map(
+    (n) => n.toLowerCase(),
+  );
+  if (!left.length) return [];
+  const project = await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [card.project_id]);
+  const units = unitSuites(integrationTestsOf(project), card.repo_id ?? null).filter((u) =>
+    left.includes(u.name.toLowerCase()),
+  );
+  if (!units.length) return [];
+  const results = await rows(
+    db,
+    `SELECT suite, status FROM test_suite_results WHERE shift_id=$1 ORDER BY created_at, event_seq`,
+    [shift.id],
+  );
+  return suitesWithoutPass(
+    units,
+    results.map((r) => ({ suite: r.suite, status: r.status })),
+  );
 }
 
 async function openTesterSuites(
