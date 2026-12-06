@@ -308,6 +308,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     version: '1.10.0',
   },
   'deploy.progress': { ...env('deploy.progress'), runId: U.d, phase: 'started' },
+  'ci.progress': { ...env('ci.progress'), runId: U.d, phase: 'started' },
   'token.rotate': { ...env('token.rotate') },
   'storage.report': {
     ...env('storage.report'),
