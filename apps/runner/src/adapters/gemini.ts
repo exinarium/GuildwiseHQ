@@ -23,6 +23,13 @@ import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbo
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { agentEnv, toolchainReadPaths } from './claude-policy.ts';
+import {
+  AOM_SESSIONS_DIR,
+  geminiInstructionsName,
+  type OwnSessionDir,
+  openSessionDir,
+  writeFileAtomic,
+} from './claude-session-settings.ts';
 import { findBinary, gitCommonDirs } from './codex.ts';
 import { deniedShellPrefixes } from './denied-shell.ts';
 import { GeminiStreamParser, geminiUsageLimit, isGeminiAuthFailureText } from './gemini-stream-parser.ts';
@@ -134,6 +141,38 @@ export function geminiSettings(i: GeminiSettingsInput): Record<string, unknown> 
     skills: { enabled: true },
     ui: { hideBanner: true, hideTips: true },
   };
+}
+
+/**
+ * GWP-77: splits the settings into the agent-wide user file (the same for every session, so a second session never changes it)
+ * and the session's own layer (`GEMINI_CLI_SYSTEM_DEFAULTS_PATH`): the auth type and the instruction file names, the session's
+ * own `GEMINI.aom-<key>.md` first. The merged result of one session equals the single file written before.
+ */
+export function geminiSessionSettings(
+  full: Record<string, unknown>,
+  instructionsName: string,
+): { shared: Record<string, unknown>; session: Record<string, unknown> } {
+  const { security, context, ...shared } = full as {
+    security?: Record<string, unknown>;
+    context?: { fileName?: string[] };
+  } & Record<string, unknown>;
+  return {
+    shared,
+    session: {
+      ...(security ? { security } : {}),
+      context: { ...context, fileName: [instructionsName, ...(context?.fileName ?? [])] },
+    },
+  };
+}
+
+/** Atomic, and not written when equal: running sessions watching the file see no change. */
+function writeIfChanged(file: string, text: string): void {
+  try {
+    if (readFileSync(file, 'utf8') === text) return;
+  } catch {
+    // missing: write it
+  }
+  writeFileAtomic(file, text);
 }
 
 export interface GeminiPolicyInput {
@@ -748,12 +787,11 @@ export class GeminiAdapter implements RuntimeAdapter {
     };
   }
 
-  /** `GEMINI.md` in the agent's private Gemini home: the CLI's global instructions. The text is the shared renderer's, verbatim. */
-  async writeInstructions(sandbox: Pick<SandboxInfo, 'configDir'>, markdown: string): Promise<void> {
-    const dir = dotGemini(geminiHomeOf(sandbox));
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(join(dir, 'GEMINI.md'), markdown);
-  }
+  /**
+   * GWP-77: instructions travel with the start input (`instructionsMarkdown`) into the session's own
+   * `GEMINI.aom-<key>.md`; nothing shared is written, so an overlapping session of the same agent never sees them.
+   */
+  async writeInstructions(_sandbox: Pick<SandboxInfo, 'configDir'>, _markdown: string): Promise<void> {}
 
   // -------------------------------------------------------------------------------------------- session
 
@@ -773,28 +811,51 @@ export class GeminiAdapter implements RuntimeAdapter {
     return sel;
   }
 
-  /** Copies the owner's login into the agent's private home (login mode) and writes the settings, policy and skills. */
+  /**
+   * Writes the settings, policy, instructions and skills. GWP-77: what varies per session (the auth type, the instructions
+   * file's name, the policy) lives in the session's own folder; the shared user settings are the same for every session.
+   */
   private prepareHome(
     sandbox: SandboxInfo,
     sel: { via: 'login' } | { via: 'key' },
     grantedSkills: ShiftStartInput['grantedSkills'],
     policy: GeminiPolicyInput,
-  ): { ghome: string; policyFile: string; loginFiles: string[] } {
+    own: OwnSessionDir,
+    instructionsMarkdown: string | undefined,
+  ): {
+    ghome: string;
+    policyFile: string;
+    loginFiles: string[];
+    defaultsFile: string;
+    instructionsFile: string | undefined;
+  } {
     const ghome = geminiHomeOf(sandbox);
     const dir = dotGemini(ghome);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writePrivate(
-      join(dir, 'settings.json'),
-      `${JSON.stringify(geminiSettings({ auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key' }), null, 2)}\n`,
+    const split = geminiSessionSettings(
+      geminiSettings({ auth: sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key' }),
+      geminiInstructionsName(own.key),
     );
-    const policyFile = join(dir, 'aom-policy.toml');
-    writePrivate(policyFile, geminiPolicy(policy));
+    writeIfChanged(join(dir, 'settings.json'), `${JSON.stringify(split.shared, null, 2)}\n`);
+    const defaultsFile = join(own.dir, 'settings.json');
+    writeFileAtomic(defaultsFile, `${JSON.stringify(split.session, null, 2)}\n`);
+    // an earlier version's shared instructions would be read by every session as well
+    rmSync(join(dir, 'GEMINI.md'), { force: true });
+    let instructionsFile: string | undefined;
+    if (instructionsMarkdown !== undefined) {
+      instructionsFile = join(dir, geminiInstructionsName(own.key));
+      writeFileAtomic(instructionsFile, instructionsMarkdown);
+    }
+    const policyFile = join(own.dir, 'aom-policy.toml');
+    writeFileAtomic(policyFile, geminiPolicy(policy));
+    // the shared policy file of an earlier version is not read any more
+    rmSync(join(dir, 'aom-policy.toml'), { force: true });
     // the CLI's user-scope skills: exactly the granted ones, nothing from the owner or an earlier shift
     materializeSkills(join(dir, 'skills'), grantedSkills ?? [], ghome);
     rmSync(join(ghome, '.agents'), { recursive: true, force: true });
     const loginFiles = LOGIN_FILES.map((n) => join(dir, n));
     if (sel.via === 'key') for (const f of loginFiles) rmSync(f, { force: true });
-    return { ghome, policyFile, loginFiles };
+    return { ghome, policyFile, loginFiles, defaultsFile, instructionsFile };
   }
 
   /** In-process chain plus a lock folder beside the owner's login, so two runners or the owner's own CLI cannot interleave with us. */
@@ -871,11 +932,13 @@ export class GeminiAdapter implements RuntimeAdapter {
     }, account);
   }
 
-  private sessionEnv(input: { env: Record<string, string> }): Record<string, string> {
+  private sessionEnv(input: { env: Record<string, string> }, defaultsFile?: string): Record<string, string> {
     // CLAUDE_CONFIG_DIR names a folder this agent has no use for
     const { CLAUDE_CONFIG_DIR: _c, ...rest } = input.env;
     return {
       ...rest,
+      // GWP-77: the session's own settings layer (the lowest: user, workspace and host system settings still win as before)
+      ...(defaultsFile ? { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaultsFile } : {}),
       // git's background maintenance would take locks in the repository's `.git` root, which the sandbox keeps read-only
       GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'maintenance.auto',
@@ -897,6 +960,8 @@ export class GeminiAdapter implements RuntimeAdapter {
     readOnlyCwd: boolean,
     mayCommit: boolean,
     ghome: string,
+    /** GWP-77: the session's own files: read-only binds inside the writable home (stricter than the shared files they replace). */
+    ownPaths: string[] = [],
   ): HarnessLaunch['sandbox'] {
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const script = selfCommand('aom').at(-1);
@@ -911,6 +976,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(script ? [dirname(script)] : []),
       ...geminiInstallDirs(this.cfg.bin),
       ...(input.addDirs ?? []),
+      ...ownPaths,
     ];
     const gitDirs = gitCommonDirs(input.cwd);
     return {
@@ -945,11 +1011,48 @@ export class GeminiAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     const sel = this.assertCanRun(input.orgId, input.account);
-    const { ghome, policyFile } = this.prepareHome(input.sandbox, sel, input.grantedSkills, {
-      perms: opts.perms,
-      roleKey: opts.roleKey,
-      chat: opts.chat,
-    });
+    const own = openSessionDir(
+      join(geminiHomeOf(input.sandbox), AOM_SESSIONS_DIR),
+      'shiftId' in input ? input.shiftId : input.chatId,
+    );
+    let instructionsFile: string | undefined;
+    const dropOwn = (): void => {
+      own.remove();
+      if (instructionsFile) rmSync(instructionsFile, { force: true });
+    };
+    try {
+      const home = this.prepareHome(
+        input.sandbox,
+        sel,
+        input.grantedSkills,
+        { perms: opts.perms, roleKey: opts.roleKey, chat: opts.chat },
+        own,
+        input.instructionsMarkdown,
+      );
+      instructionsFile = home.instructionsFile;
+      return await this.runPrepared(input, opts, sel, home, own, dropOwn);
+    } catch (err) {
+      dropOwn();
+      throw err;
+    }
+  }
+
+  private async runPrepared(
+    input: ShiftStartInput | ChatStartInput,
+    opts: {
+      prompt: string;
+      chat: boolean;
+      readOnlyCwd: boolean;
+      mayCommit: boolean;
+      perms: AgentPermissions;
+      roleKey: string;
+    },
+    sel: ReturnType<GeminiAdapter['assertCanRun']>,
+    home: ReturnType<GeminiAdapter['prepareHome']>,
+    own: OwnSessionDir,
+    dropOwn: () => void,
+  ): Promise<RuntimeSession> {
+    const { ghome, policyFile, defaultsFile } = home;
     if (sel.via === 'login') await this.prepareLogin(ghome, input.account);
     const includeDirs = [
       ...new Set([...(('addDirs' in input ? input.addDirs : []) ?? []), ...(input.readDirs ?? [])]),
@@ -961,7 +1064,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
         includeDirs,
         policyFile,
-        sessionEnv: this.sessionEnv(input),
+        sessionEnv: this.sessionEnv(input, defaultsFile),
         ghome,
         auth: sel.via,
         bridgePort: 3128,
@@ -997,9 +1100,12 @@ export class GeminiAdapter implements RuntimeAdapter {
             ],
           }
         : {}),
-      sandbox: this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome),
+      sandbox: this.launchSpec(input, opts.readOnlyCwd, opts.mayCommit, ghome, [
+        own.dir,
+        ...(home.instructionsFile ? [home.instructionsFile] : []),
+      ]),
       hiddenFromShell: sel.via === 'login' ? loginPaths.filter((p) => existsSync(dirname(p))) : [],
-      unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME'],
+      unsetForShell: ['GEMINI_API_KEY', 'GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_DEFAULTS_PATH'],
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     const harness: LaunchedHarness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
@@ -1038,7 +1144,11 @@ export class GeminiAdapter implements RuntimeAdapter {
         } catch {
           // best effort
         } finally {
-          await harness.cleanup();
+          try {
+            await harness.cleanup();
+          } finally {
+            dropOwn();
+          }
         }
       },
     });
