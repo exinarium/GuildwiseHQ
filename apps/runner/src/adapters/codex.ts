@@ -1,12 +1,14 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -24,6 +26,12 @@ import { DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbo
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
 import { lookupBin } from './bin-lookup.ts';
+import {
+  AOM_SESSIONS_DIR,
+  type OwnSessionDir,
+  openSessionDir,
+  writeFileAtomic,
+} from './claude-session-settings.ts';
 import {
   agentEnv,
   BRANCH_MOVING_DENIED,
@@ -912,14 +920,11 @@ export class CodexAdapter implements RuntimeAdapter {
     };
   }
 
-  /** `AGENTS.md` in the agent's private Codex home: Codex's global instructions. The text is the shared renderer's, verbatim. */
-  async writeInstructions(sandbox: Pick<SandboxInfo, 'configDir'>, markdown: string): Promise<void> {
-    const dir = codexHomeOf(sandbox);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(join(dir, 'AGENTS.md'), markdown);
-    // An override file in the same folder would win over AGENTS.md; this home never has one.
-    rmSync(join(dir, 'AGENTS.override.md'), { force: true });
-  }
+  /**
+   * GWP-77: instructions travel with the start input (`instructionsMarkdown`) into the session's own `CODEX_HOME`
+   * (`AGENTS.md` there); nothing shared is written, so an overlapping session of the same agent never sees them.
+   */
+  async writeInstructions(_sandbox: Pick<SandboxInfo, 'configDir'>, _markdown: string): Promise<void> {}
 
   // -------------------------------------------------------------------------------------------- session
 
@@ -980,11 +985,28 @@ export class CodexAdapter implements RuntimeAdapter {
     }, account);
   }
 
-  /** After a session: a refreshed login (newer `last_refresh`) goes back to the owner's file, so the next session starts valid. */
-  private harvestLogin(codexHome: string, account?: string): Promise<void> {
+  /**
+   * After a session: a refreshed login (newer `last_refresh`) goes back to the owner's file, so the next session starts valid.
+   * GWP-77: the session's own home links `auth.json` to the agent's copy; a regular file there means Codex replaced the link
+   * by a rename, and that newer login also goes back to the agent's copy (else it would keep a used refresh token).
+   */
+  private harvestLogin(codexHome: string, account?: string, sessionHome?: string): Promise<void> {
     if (this.cfg.authMode === 'api_key') return Promise.resolve();
     return this.locked(() => {
-      const mine = join(codexHome, 'auth.json');
+      let mine = join(codexHome, 'auth.json');
+      const own = sessionHome ? join(sessionHome, 'auth.json') : undefined;
+      if (own && isRegularFile(own)) {
+        mine = own;
+        if (lastRefresh(own) > lastRefresh(join(codexHome, 'auth.json'))) {
+          registerCodexLoginSecrets(own);
+          const ok = !codexLoginProblem(
+            readLoginJson(own),
+            readLoginJson(join(codexHome, 'auth.json')),
+            (this.host.now?.() ?? new Date()).getTime(),
+          );
+          if (ok) writePrivate(join(codexHome, 'auth.json'), readFileSync(own, 'utf8'));
+        }
+      }
       const src = this.loginFile(account);
       if (!existsSync(mine) || !existsSync(src)) return;
       if (lastRefresh(mine) <= lastRefresh(src)) return;
@@ -1057,21 +1079,67 @@ export class CodexAdapter implements RuntimeAdapter {
     };
   }
 
-  /** Writes what is the same for every session of the agent: its skills and the execpolicy rules. */
-  private prepareHome(
-    sandbox: SandboxInfo,
-    grantedSkills: ShiftStartInput['grantedSkills'],
-    permissions: AgentPermissions,
-    roleKey: string,
-    harness = false,
-  ): string {
+  /** Writes the agent's skills and returns its shared Codex home (the login copy and the rollouts). */
+  private prepareHome(sandbox: SandboxInfo, grantedSkills: ShiftStartInput['grantedSkills']): string {
     const home = codexHomeOf(sandbox);
-    mkdirSync(join(home, 'rules'), { recursive: true, mode: 0o700 });
-    writeFileSync(join(home, 'rules', 'aom.rules'), codexRules(permissions, roleKey, harness));
+    mkdirSync(home, { recursive: true, mode: 0o700 });
     // The USER-scope skills folder, in the agent's private HOME: exactly the granted skills, nothing from the owner or an
     // earlier shift, and nothing written into the card's worktree.
     materializeSkills(codexSkillsDirOf(sandbox), grantedSkills ?? [], sandbox.home);
     return home;
+  }
+
+  /**
+   * GWP-77: the session's own `CODEX_HOME` (`<codex home>/aom-sessions/<key>`): its global instructions (`AGENTS.md`) and
+   * execpolicy (`rules/aom.rules`) are its own; `auth.json`, `sessions` and `archived_sessions` are relative links to the
+   * agent's shared home (login refreshes and `resume <id>` keep working across sessions; no secret is copied).
+   */
+  private prepareSessionHome(
+    codexHome: string,
+    own: OwnSessionDir,
+    instructionsMarkdown: string | undefined,
+    permissions: AgentPermissions,
+    roleKey: string,
+    harness: boolean,
+  ): { instructionsFile: string | undefined; rulesDir: string } {
+    for (const d of SHARED_CODEX_DIRS) {
+      mkdirSync(join(codexHome, d), { recursive: true, mode: 0o700 });
+      symlinkSync(join('..', '..', d), join(own.dir, d));
+    }
+    if (this.cfg.authMode !== 'api_key') symlinkSync(join('..', '..', 'auth.json'), join(own.dir, 'auth.json'));
+    // an earlier version's shared instructions and rules are not read any more (CODEX_HOME is the session's own)
+    for (const f of ['AGENTS.md', 'AGENTS.override.md', join('rules', 'aom.rules')])
+      rmSync(join(codexHome, f), { force: true });
+    let instructionsFile: string | undefined;
+    if (instructionsMarkdown !== undefined) {
+      instructionsFile = join(own.dir, 'AGENTS.md');
+      writeFileAtomic(instructionsFile, instructionsMarkdown);
+    }
+    const rulesDir = join(own.dir, 'rules');
+    mkdirSync(rulesDir, { mode: 0o700 });
+    writeFileAtomic(join(rulesDir, 'aom.rules'), codexRules(permissions, roleKey, harness));
+    return { instructionsFile, rulesDir };
+  }
+
+  /** Opens the session's own home and prepares it; on failure nothing of it is left. */
+  private openSession(
+    input: ShiftStartInput | ChatStartInput,
+    perms: AgentPermissions,
+    roleKey: string,
+    harness: boolean,
+  ): { codexHome: string; own: OwnSessionDir; files: ReturnType<CodexAdapter['prepareSessionHome']> } {
+    const codexHome = this.prepareHome(input.sandbox, input.grantedSkills);
+    const own = openSessionDir(join(codexHome, AOM_SESSIONS_DIR), 'shiftId' in input ? input.shiftId : input.chatId);
+    try {
+      return {
+        codexHome,
+        own,
+        files: this.prepareSessionHome(codexHome, own, input.instructionsMarkdown, perms, roleKey, harness),
+      };
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
   }
 
   private withExtra(cmd: CodexCommand): void {
@@ -1092,6 +1160,7 @@ export class CodexAdapter implements RuntimeAdapter {
     codexHome: string,
     cleanup?: () => Promise<void>,
     account?: string,
+    own?: OwnSessionDir,
   ): RuntimeSession {
     return spawnSession({
       bin: cmd.bin,
@@ -1129,11 +1198,13 @@ export class CodexAdapter implements RuntimeAdapter {
           } else if (code === 0 && parser.usage().outputTokens > 0) this.authBad.delete(k);
           // the account hit its usage limit: it is paused (and reported) until the reset time
           if (usageLimit) this.host.accounts?.get(k)?.usage.markLimited(usageLimit.until);
-          await this.harvestLogin(codexHome, account);
+          await this.harvestLogin(codexHome, account, own?.dir);
         } catch {
           /* best effort */
         } finally {
           await cleanup?.().catch(() => undefined);
+          // the links go, never what they point at
+          own?.remove();
         }
       },
     });
@@ -1181,6 +1252,8 @@ export class CodexAdapter implements RuntimeAdapter {
     readOnlyCwd: boolean,
     mayCommit: boolean,
     codexHome: string,
+    /** GWP-77: the session's own instructions and rules: read-only binds inside the writable home. */
+    ownPaths: string[] = [],
   ): HarnessLaunch['sandbox'] {
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
     const script = selfCommand('aom').at(-1);
@@ -1203,6 +1276,7 @@ export class CodexAdapter implements RuntimeAdapter {
         ...(script ? [dirname(script)] : []),
         ...this.installPaths(),
         ...(input.addDirs ?? []),
+        ...ownPaths,
       ],
       readDirs: input.readDirs ?? [],
       gitDirs: gitCommonDirs(input.cwd),
@@ -1235,7 +1309,30 @@ export class CodexAdapter implements RuntimeAdapter {
     if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
     const sel = this.authSelection(input.orgId, input.account);
     if (sel.via === 'none') throw new Error(sel.reason);
-    const codexHome = this.prepareHome(input.sandbox, input.grantedSkills, o.perms, o.roleKey, true);
+    const { codexHome, own, files } = this.openSession(input, o.perms, o.roleKey, true);
+    try {
+      return await this.runHarnessIn(input, o, sel, codexHome, own, files);
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
+  }
+
+  private async runHarnessIn(
+    input: ShiftStartInput | ChatStartInput,
+    o: {
+      prompt: string;
+      chat: boolean;
+      readOnlyCwd: boolean;
+      mayCommit: boolean;
+      perms: AgentPermissions;
+      roleKey: string;
+    },
+    sel: { via: 'login' } | { via: 'key'; apiKey: string; source: 'org' | 'workstation' },
+    codexHome: string,
+    own: OwnSessionDir,
+    files: ReturnType<CodexAdapter['prepareSessionHome']>,
+  ): Promise<RuntimeSession> {
     await this.prepareLogin(codexHome, input.account);
     const shellEnv = { ...this.shellEnv(input), ...proxyEnv(BRIDGE_PORT) };
     const cmd = buildCodexHarnessCommand(
@@ -1247,7 +1344,7 @@ export class CodexAdapter implements RuntimeAdapter {
         ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
         shellEnv,
         web: o.perms.allowedTools.includes('web'),
-        codexHome,
+        codexHome: own.dir,
         auth: sel.via,
         bridgePort: BRIDGE_PORT,
       },
@@ -1279,8 +1376,11 @@ export class CodexAdapter implements RuntimeAdapter {
             ],
           }
         : {}),
-      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome),
-      hiddenFromShell: sel.via === 'login' ? [authFile] : [],
+      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, [
+        ...(files.instructionsFile ? [files.instructionsFile] : []),
+        files.rulesDir,
+      ]),
+      hiddenFromShell: sel.via === 'login' ? [authFile, join(own.dir, 'auth.json')] : [],
       unsetForShell: ['CODEX_API_KEY', 'CODEX_HOME'],
       // Codex starts `/bin/bash` by its absolute path: the masking shell is mounted over the box's bash
       replaceShell: true,
@@ -1302,6 +1402,7 @@ export class CodexAdapter implements RuntimeAdapter {
       codexHome,
       () => harness.cleanup(),
       input.account,
+      own,
     );
   }
 
@@ -1321,8 +1422,23 @@ export class CodexAdapter implements RuntimeAdapter {
         roleKey: input.agent.roleKey,
       });
     await this.assertCanRun(input.account);
-    const codexHome = this.prepareHome(input.sandbox, input.grantedSkills, perms, input.agent.roleKey);
-    await this.prepareLogin(codexHome, input.account);
+    const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
+    try {
+      await this.prepareLogin(codexHome, input.account);
+      return this.startProfiled(input, perms, edit, codexHome, own);
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
+  }
+
+  private startProfiled(
+    input: ShiftStartInput,
+    perms: AgentPermissions,
+    edit: boolean,
+    codexHome: string,
+    own: OwnSessionDir,
+  ): RuntimeSession {
     const profile = this.profile(input, !edit, edit && perms.mayCommit);
     const cmd = buildCodexCommand(
       {
@@ -1334,7 +1450,7 @@ export class CodexAdapter implements RuntimeAdapter {
         shellEnv: this.shellEnv(input),
         profile,
         web: perms.allowedTools.includes('web'),
-        codexHome,
+        codexHome: own.dir,
       },
       this.cfg,
       this.parentEnv(),
@@ -1348,6 +1464,7 @@ export class CodexAdapter implements RuntimeAdapter {
       codexHome,
       undefined,
       input.account,
+      own,
     );
   }
 
@@ -1369,13 +1486,17 @@ export class CodexAdapter implements RuntimeAdapter {
         roleKey: input.agent.roleKey,
       });
     await this.assertCanRun(input.account);
-    const codexHome = this.prepareHome(
-      input.sandbox,
-      input.grantedSkills,
-      input.agent.permissions,
-      input.agent.roleKey,
-    );
-    await this.prepareLogin(codexHome, input.account);
+    const { codexHome, own } = this.openSession(input, input.agent.permissions, input.agent.roleKey, false);
+    try {
+      await this.prepareLogin(codexHome, input.account);
+      return this.startChatProfiled(input, codexHome, own);
+    } catch (err) {
+      own.remove();
+      throw err;
+    }
+  }
+
+  private startChatProfiled(input: ChatStartInput, codexHome: string, own: OwnSessionDir): RuntimeSession {
     // A chat reads: its working folder is read-only (a card's worktree, or the scratch folder of a session turn).
     const readDirs = [...new Set([...(input.readDirs ?? [])])];
     const profile = this.profile({ ...input, readDirs }, true, false);
@@ -1389,7 +1510,7 @@ export class CodexAdapter implements RuntimeAdapter {
         shellEnv: this.shellEnv(input),
         profile,
         web: input.agent.permissions.allowedTools.includes('web'),
-        codexHome,
+        codexHome: own.dir,
       },
       this.cfg,
       this.parentEnv(),
@@ -1403,9 +1524,21 @@ export class CodexAdapter implements RuntimeAdapter {
       codexHome,
       undefined,
       input.account,
+      own,
     );
   }
 }
+
+/** What every session's own `CODEX_HOME` links to in the agent's shared home (the rollouts `resume <id>` reads). */
+const SHARED_CODEX_DIRS = ['sessions', 'archived_sessions'] as const;
+
+const isRegularFile = (p: string): boolean => {
+  try {
+    return lstatSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
 
 /** The main repository's `.git` dir of a linked worktree (empty for a plain clone, whose `.git` is inside the workspace). */
 export function gitCommonDirs(cwd: string): string[] {
