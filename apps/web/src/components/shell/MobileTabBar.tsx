@@ -47,10 +47,10 @@ function Badge({ counts }: { counts: DeskCounts }) {
   return (
     <span
       data-testid="tab-desk-badge"
-      title={`${counts.blocking} blocking, ${counts.open} open`}
+      title={`${counts.open} waiting on you`}
       className={cx(
         'tnum absolute -top-1.5 left-full -ml-2.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-xs font-semibold',
-        counts.blocking > 0 ? 'bg-danger-solid text-white' : 'bg-accent text-accent-fg',
+        counts.open > 0 ? 'bg-danger-solid text-white' : 'bg-accent text-accent-fg',
       )}
     >
       {counts.open > 99 ? '99+' : counts.open}
