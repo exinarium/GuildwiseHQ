@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Desk items are now classified as **Waiting on you** or **For your information**. An item waits on you only while the card, deploy or release it holds can still move; when its card is merged, done or cancelled, a question stays open as For your information with a note such as "GWP-45 merged at 01:57, no longer needs you", and an approval or gate decided elsewhere is closed by the system with the reason recorded. The app badge, push notifications, the CEO's summaries and the weekly briefing count only Waiting on you items. The Desk API adds optional `attention`, `holds` and `releasedNote` fields to each item and sorts waiting items first. A one-off data migration releases open items whose subject had already moved on.
+
 ## [1.10.3] - 2026-12-05
 
 ### Security
