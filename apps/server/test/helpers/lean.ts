@@ -85,18 +85,23 @@ export function leanPipeline(w: World, r: FakeRunner) {
     report: Record<string, unknown>,
     extra: Record<string, unknown> = {},
     sha = SHA1,
-    startExtra: { rebased?: boolean } = {},
+    startExtra: { rebased?: boolean; approvalDiff?: Record<string, unknown> } = {},
   ) {
     const start = await next(agentName);
     r.accepted(start.shiftId);
-    r.started(start.shiftId, {
-      path: `/work/${start.brief.card.ref}`,
-      branchName: start.worktree?.branchName ?? 'x',
-      baseBranch: 'main',
-      created: start.worktree?.mode === 'create',
-      headSha: sha,
-      ...startExtra,
-    });
+    const { approvalDiff, ...wt } = startExtra;
+    r.started(
+      start.shiftId,
+      {
+        path: `/work/${start.brief.card.ref}`,
+        branchName: start.worktree?.branchName ?? 'x',
+        baseBranch: 'main',
+        created: start.worktree?.mode === 'create',
+        headSha: sha,
+        ...wt,
+      },
+      approvalDiff ? { approvalDiff } : {},
+    );
     await until(
       async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],
       3000,

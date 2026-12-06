@@ -470,6 +470,89 @@ describe('the owner approval after the review', () => {
     expect(await eventsOfType('OwnerApprovalLapsed')).toHaveLength(1);
   });
 
+  describe('owner approval follows the changed paths', () => {
+    async function approvedAtFinalizeAfterTester(approvalDiff: Record<string, unknown> | undefined) {
+      await team();
+      await q('UPDATE projects SET e2e_globs=$1 WHERE id=$2', [['e2e/**'], w.projectId]);
+      const card = await cardAtOwnerApproval();
+      await call('POST', `/api/cards/${card.id}/approval/approve`, {});
+      await dispatcher().run();
+      await until(async () => (await cardRow(card.id)).stage === 'test', 5000, 'test deploy');
+      // the tester commits in Test: the next shift starts at SHA2
+      await p.runAt('Tess', testPass(), {}, SHA2, approvalDiff ? { approvalDiff } : {});
+      expect((await cardRow(card.id)).stage).toBe('finalize');
+      return card;
+    }
+    const diffOf = (paths: string[], over: Record<string, unknown> = {}) => ({
+      from: SHA1,
+      to: SHA2,
+      paths,
+      ...over,
+    });
+    const lapsedOf = async (cardId: string) =>
+      (await eventsOfType('OwnerApprovalLapsed')).filter((e) => e.cardId === cardId);
+    const messages = async (cardId: string) =>
+      (await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [cardId])).map((m) => String(m.body));
+
+    it.each([
+      ['an E2E spec', ['e2e/login.spec.ts']],
+      ['a unit test', ['apps/server/test/a.test.ts']],
+      ['docs and the changelog', ['docs/USER-GUIDE.md', 'CHANGELOG.md']],
+      ['a mix', ['e2e/login.spec.ts', 'apps/web/src/a.test.tsx', 'docs/a.md']],
+    ])('keeps the approval when only %s changed: finalize goes ahead', async (_n, paths) => {
+      const card = await approvedAtFinalizeAfterTester(diffOf(paths));
+      expect(await cardRow(card.id)).toMatchObject({ head_sha: SHA2, owner_approved_sha: SHA2 });
+      const lines = (await messages(card.id)).filter((m) => m.startsWith('Owner approval kept'));
+      expect(lines).toEqual([
+        `Owner approval kept: only tests/docs changed since ${SHA1.slice(0, 8)}: ${paths.join(', ')}`,
+      ]);
+      const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+      expect(out.state).not.toBe('awaiting_approval');
+      expect(await lapsedOf(card.id)).toHaveLength(0);
+      expect((await cardRow(card.id)).stage).not.toBe('owner_approval');
+    });
+
+    it.each([
+      'apps/server/src/index.ts',
+      'apps/server/vitest.config.ts',
+      'pnpm-lock.yaml',
+      'package.json',
+      '.github/workflows/ci.yml',
+      'scripts/deploy.ts',
+      'Dockerfile',
+      'docker-compose.yml',
+      'apps/server/src/db/migrations/9_x.ts',
+    ])('lapses the approval when %s changed, and names it', async (path) => {
+      const card = await approvedAtFinalizeAfterTester(diffOf(['docs/a.md', path]));
+      expect(await cardRow(card.id)).toMatchObject({ head_sha: SHA2, owner_approved_sha: SHA1 });
+      const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+      expect(out.state).toBe('awaiting_approval');
+      expect(await lapsedOf(card.id)).toMatchObject([{ codePaths: [path] }]);
+      expect((await messages(card.id)).join('\n')).toContain(`Code changed: ${path}.`);
+      expect((await messages(card.id)).some((m) => m.startsWith('Owner approval kept'))).toBe(false);
+      await sweep();
+      const desk = await q(
+        `SELECT doing FROM desk_items WHERE card_id=$1 AND status='open' ORDER BY created_at DESC`,
+        [card.id],
+      );
+      expect(desk.map((d) => String(d.doing)).join('\n')).toContain(path);
+    });
+
+    it.each([
+      ['the runner did not report the paths', undefined, /did not report the changed paths/],
+      ['git could not read them', diffOf([], { error: 'bad object' }), /could not be read: bad object/],
+      ['too many paths changed', diffOf(['docs/a.md'], { truncated: true }), /more than/],
+      ['the runner compared other commits', diffOf(['docs/a.md'], { to: SHA1 }), /other commits/],
+    ])('fails closed when %s', async (_n, diff, reason) => {
+      const card = await approvedAtFinalizeAfterTester(diff);
+      const out = await call('POST', `/api/cards/${card.id}/finalize`, {});
+      expect(out.state).toBe('awaiting_approval');
+      const [lapsed] = await lapsedOf(card.id);
+      expect(lapsed.reason).toMatch(reason);
+      expect((await messages(card.id)).join('\n')).toMatch(reason);
+    });
+  });
+
   it('a small low-risk card is approved automatically; the project can ask for the owner on every card', async () => {
     await team();
     const auto = await cardInPreReview();

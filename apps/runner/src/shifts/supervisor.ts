@@ -190,6 +190,7 @@ import {
 } from '../devops/requests.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
+import { approvalDiff } from '../git/approval-diff.ts';
 import {
   architectFetch,
   architectMergeMain,
@@ -705,6 +706,8 @@ interface ActiveShift {
   /** A release prep task: its detached worktree from the release work ref. */
   prepTask?: PrepTaskWorktree;
   startSha?: string;
+  /** lean team: the paths changed since the commit the owner approved (reported on shift.started). */
+  approvalDiff?: Awaited<ReturnType<typeof approvalDiff>>;
   branchesAtStart: BranchSnapshot;
   /** The branches origin had at this shift's fetch (reported on shift.started so the server's branch list is fresh). */
   originBranches?: string[];
@@ -1966,6 +1969,9 @@ export class ShiftSupervisor {
         );
       }
       s.startSha = (await git(cwd, ['rev-parse', 'HEAD'])).stdout.trim();
+      const approvedFrom = msg.prepare.approvalDiffFrom;
+      if (approvedFrom && approvedFrom !== s.startSha)
+        s.approvalDiff = await approvalDiff(cwd, approvedFrom, s.startSha);
       s.startedAtMs = Date.now();
       // gate-fixes-4 S1: the base agents get, set before the base tips are recorded (a resumed shift keeps its own)
       if (!s.baseSha) {
@@ -2499,6 +2505,7 @@ export class ShiftSupervisor {
     if (!s.startedSent)
       this.deps.transport.send('shift.started', {
         shiftId: msg.shiftId,
+        ...(s.approvalDiff ? { approvalDiff: s.approvalDiff } : {}),
         ...(s.worktree
           ? {
               worktree: {
