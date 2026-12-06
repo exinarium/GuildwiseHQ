@@ -41,7 +41,7 @@ import { revokeKeyOnRemoval } from './connect.ts';
 import { effectiveGates, evaluateEnvGate } from './gate.ts';
 import { releasesPaused } from './mode.ts';
 import { guidedEnvsWithoutDryRun, loadRecipeRow } from './recipes.ts';
-import { envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
+import { deployRefusalSummary, envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
 import { projectOwnerOrThrow } from './setup.ts';
 
 /**
@@ -799,7 +799,7 @@ export async function buildStatus(
   const runs = await rows(
     ctx.pool,
     `SELECT id, env, target_name, status, commit, deployed_commit, trigger, trial, dry_run, health, summary, waiting_for,
-            released_by, finished_at, created_at, started_at, result, ci, ci_state
+            released_by, finished_at, created_at, started_at, result, ci, ci_state, hash
        FROM deploy_runs WHERE project_id=$1 AND created_at > $2 ORDER BY created_at DESC LIMIT 400`,
     [projectId, new Date(now.getTime() - 120 * 86_400_000)],
   );
@@ -864,6 +864,7 @@ export async function buildStatus(
           r.status !== 'cancelled' &&
           r.status !== 'refused',
       ) ?? envRuns[0];
+    const ownScript = ownScriptStatus(recipe, name, runs as never);
     const waiting = envRuns.find((r) => r.status === 'waiting_release');
     const ciHold = envRuns.find((r) => r.status === 'waiting_ci');
     const ciRepos = ((ciHold?.ci as { repos?: CiHoldRepo[] } | null)?.repos ?? []) as CiHoldRepo[];
@@ -943,6 +944,12 @@ export async function buildStatus(
     } else if (ciHold) {
       state = 'blocked';
       text = ciHoldText(ciHold.ci_state === 'failing' ? 'failing' : 'pending', ciRepos);
+    } else if (ownScript?.problem) {
+      state = 'changed';
+      text =
+        ownScript.problem === 'missing'
+          ? `Your deploy script ${ownScript.path} is not in the project vault any more. Nothing ran. Pick a script again and approve it.`
+          : `Your deploy script ${ownScript.path} changed since it was approved. Nothing ran. Review it and approve it again.`;
     } else if (failed) {
       state = 'failed';
       const rolled = /rolled back|went back/i.test(
@@ -991,6 +998,7 @@ export async function buildStatus(
         | 'test'
         | 'live'
         | 'other',
+      ownScript,
       hosting: v?.hosting ?? 'this_computer',
       runtime: v?.runtime ?? 'docker',
       placeId: t?.id ?? null,
@@ -1175,4 +1183,52 @@ export async function requestRollback(
     commitSource: 'rollback',
     requester: { kind: role, id: user.id, name: user.displayName, provenance: 'session' },
   });
+}
+
+/**
+ * The own deploy script an environment's recipe pins, and whether it needs a new approval: the vault file changed or went
+ * away (the stored inspect lint says so, or the runner refused the last deploy for it after the last approval).
+ */
+export function ownScriptStatus(
+  recipe: { parsed?: unknown; lint?: unknown; approved_at?: unknown; observed_hash?: unknown } | undefined,
+  env: string,
+  runs: Array<{ env: string; status: string; summary?: unknown; created_at: unknown; hash?: unknown }>,
+): EnvironmentStatusDto['ownScript'] {
+  const parsed = recipe?.parsed as {
+    environments?: Array<{ name: string; ownScript?: { path: string; sha256: string } }>;
+  } | null;
+  const pin = parsed?.environments?.find((e) => e.name === env)?.ownScript;
+  if (!pin) return null;
+  const lint = (Array.isArray(recipe?.lint) ? recipe.lint : []) as Array<{ code?: string; env?: string }>;
+  const fromLint = lint.find(
+    (l) => l.env === env && (l.code === 'own_script_changed' || l.code === 'own_script_missing'),
+  );
+  if (fromLint)
+    return {
+      path: pin.path,
+      sha256: pin.sha256,
+      problem: fromLint.code === 'own_script_missing' ? 'missing' : 'changed',
+    };
+  const approvedAt = recipe?.approved_at ? new Date(recipe.approved_at as string).getTime() : 0;
+  const lastDone = runs.find(
+    (r) =>
+      r.env === env &&
+      !['requested', 'queued', 'running', 'waiting_release', 'waiting_ci', 'cancelled'].includes(r.status),
+  );
+  // applyDeployResult stores a refusal as `refused: <ownScriptRefusalText(code)>` (deploy_runs keeps no refusal code):
+  // compare with the same function, so the two cannot drift apart
+  const summary = lastDone?.status === 'refused' ? String(lastDone.summary ?? '') : '';
+  const problem: 'changed' | 'missing' | null =
+    summary === deployRefusalSummary(`script_changed:${pin.path}`)
+      ? 'changed'
+      : summary === deployRefusalSummary(`script_missing:${pin.path}`)
+        ? 'missing'
+        : null;
+  // Once the recipe was rewritten after the refusal (the script picked again and saved: a new bundle hash), the refusal
+  // is answered: the environment goes on to try and approve instead of asking for a review again.
+  const rewritten =
+    !!lastDone?.hash && !!recipe?.observed_hash && String(lastDone.hash) !== String(recipe.observed_hash);
+  if (problem && !rewritten && new Date(lastDone?.created_at as string).getTime() > approvedAt)
+    return { path: pin.path, sha256: pin.sha256, problem };
+  return { path: pin.path, sha256: pin.sha256, problem: null };
 }

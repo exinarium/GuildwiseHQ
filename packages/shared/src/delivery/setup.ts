@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { RunHealthSchema } from '../runs/plan.ts';
 import { EnvNameSchema, GateSchema } from './gate.ts';
+import { OwnScriptArgSchema, Sha256HexSchema, VaultScriptPathSchema } from './own-script.ts';
 import { ReleasedBySchema, SECRET_NAME, TriggerSchema } from './recipe.ts';
 
 /**
@@ -354,6 +355,17 @@ export const DeployStepSchema = z.discriminatedUnion('kind', [
 export type DeployStep = z.infer<typeof DeployStepSchema>;
 export type DeployStepKind = DeployStep['kind'];
 
+/** The project's own deploy script, run by a generated wrapper that keeps the lock, the health wait and the rollback. */
+export const OwnScriptSchema = z.object({
+  path: VaultScriptPathSchema,
+  sha256: Sha256HexSchema,
+  /** Fixed arguments (no templates: the script reads AOM_DEPLOY_* from its environment). */
+  args: z.array(OwnScriptArgSchema).max(10).default([]),
+  /** Other compose services the script updates; with app.service they are put back when the update fails. */
+  services: z.array(ServiceNameSchema).max(10).default([]),
+});
+export type OwnScript = z.infer<typeof OwnScriptSchema>;
+
 export const SetupEnvSchema = z
   .object({
     name: EnvNameSchema,
@@ -387,6 +399,8 @@ export const SetupEnvSchema = z
     secrets: z.array(z.string().regex(SECRET_NAME)).max(30).default([]),
     envFile: SetupEnvFileSchema.optional(),
     timeoutSec: z.number().int().min(60).max(21_600).default(1800),
+    /** Run the project's own vault script instead of Guildwise's steps (this computer, Docker only). */
+    ownScript: OwnScriptSchema.optional(),
   })
   .superRefine((e, ctx) => {
     for (const m of validateEnvShape(e)) ctx.addIssue({ code: 'custom', message: m });
@@ -499,15 +513,48 @@ export function updateMethodOf(e: Pick<SetupEnv, 'steps'>): UpdateMethod {
 export const fullImageName = (a: Pick<SetupApp, 'imageName' | 'registry'>): string =>
   a.registry ? `${a.registry}/${a.imageName}` : a.imageName;
 
+/** The shape of an environment that runs the project's own deploy script. */
+function validateOwnScriptShape(
+  e: Pick<SetupEnv, 'hosting' | 'steps' | 'app' | 'rollback' | 'health'> & {
+    runtime?: SetupEnv['runtime'];
+    direct?: SetupEnv['direct'];
+    ownScript?: SetupEnv['ownScript'];
+  },
+): string[] {
+  const own = e.ownScript;
+  if (!own) return [];
+  if (e.hosting !== 'this_computer' || e.runtime === 'direct' || e.direct)
+    return ['Your own deploy script is available for apps in Docker on this computer for now.'];
+  const out: string[] = [];
+  const kinds = e.steps.map((s) => s.kind);
+  for (const k of kinds)
+    if (k !== 'db_backup') out.push(`Your own script does the update: remove the step "${k}".`);
+  if (kinds.filter((k) => k === 'db_backup').length > 1) out.push('The step "db_backup" appears twice.');
+  if (e.app.build || e.app.alsoRebuild)
+    out.push("Build settings belong to Guildwise's steps, not to your own script.");
+  if (own.services.includes(e.app.service))
+    out.push(`"${e.app.service}" is the app itself: it is always put back when the update fails.`);
+  if (new Set(own.services).size !== own.services.length) out.push('A service is listed twice.');
+  if (!e.app.composeFile.startsWith('~') && !e.app.composeFile.startsWith('/'))
+    out.push('The compose file must be a full path.');
+  if (e.rollback && e.health.kind !== 'http')
+    out.push(
+      'Automatic rollback needs a web address (http) health check, so the script can see the site is healthy.',
+    );
+  return out;
+}
+
 /** Plain-words problems with the shape of one environment (not with single values: the schema reports those). */
 export function validateEnvShape(
   e: Pick<SetupEnv, 'hosting' | 'steps' | 'app' | 'rollback' | 'health' | 'host' | 'mode'> & {
     name?: string;
     runtime?: SetupEnv['runtime'];
     direct?: SetupEnv['direct'];
+    ownScript?: SetupEnv['ownScript'];
   },
 ): string[] {
   if (e.mode === 'custom') return [];
+  if (e.ownScript) return validateOwnScriptShape(e);
   if (e.runtime === 'direct')
     return [
       ...validateDirectShape(e),

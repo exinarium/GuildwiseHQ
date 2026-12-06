@@ -8,6 +8,7 @@ import {
   type DeployStep,
   hasBuildSettings,
   isSecretArg,
+  type OwnScript,
   SETUP_FILE,
   SETUP_GENERATOR,
   type ServiceBuild,
@@ -259,7 +260,7 @@ function commandText(
  * as `****`. The preview and the script's dry run show exactly these lines.
  */
 export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
-  if (env.mode === 'custom' || env.runtime === 'direct') return [];
+  if (env.mode === 'custom' || env.runtime === 'direct' || env.ownScript) return [];
   const a = env.app;
   const line = (service: string, command: string, b: ServiceBuild | undefined): BuildCommandLine => {
     const args = argsShown(b);
@@ -1352,7 +1353,177 @@ function recipeEnv(env: SetupEnv): Record<string, unknown> {
     docker: true,
     releasedBy: env.releasedBy,
     gate: env.gate,
+    ...(env.ownScript ? { ownScript: { path: env.ownScript.path, sha256: env.ownScript.sha256 } } : {}),
   };
+}
+
+// ------------------------------------------------------------------------------------------------ the project's own script
+
+/**
+ * The wrapper around the project's own deploy script (a Docker app on this computer). The runner checks the vault file
+ * against the pinned sha256 and hands over the verified copy in `AOM_DEPLOY_OWN_SCRIPT`; the wrapper checks it again,
+ * takes the same lock as the generated script, records the running image of every service the script updates, runs the
+ * script in the checkout, waits for the site and, when anything fails, puts the previous image of each changed service
+ * back. A dry run never runs the script. bash 3.2 compatible (no associative arrays, empty arrays guarded under set -u).
+ */
+function ownScriptWrapper(setup: DeliverySetup, env: SetupEnv, own: OwnScript): string {
+  const a = env.app;
+  const services = [a.service, ...own.services];
+  const out: Array<string | null> = [...header(setup, env)];
+  out.push(
+    `ENV_NAME=${shq(env.name)}`,
+    `SERVICE=${shq(a.service)}`,
+    `IMAGE=${shq(a.imageName)}`,
+    `COMPOSE_FILE=${pathWord(a.composeFile)}`,
+    a.composeProject ? `COMPOSE_PROJECT=${shq(a.composeProject)}` : null,
+    env.health.kind === 'http' ? `HEALTH_URL=${urlWord(env.health.url)}` : null,
+    `HEALTH_TIMEOUT=${env.healthTimeoutSec}`,
+    `OWN_PATH=${shq(own.path)}`,
+    `OWN_SHA256=${shq(own.sha256)}`,
+    `OWN_ARGS=(${own.args.map(shq).join(' ')})`,
+    `ROLLBACK_SERVICES=(${services.map(shq).join(' ')})`,
+    '',
+  );
+  out.push(...commonFunctions());
+  out.push(...healthFunctions(env));
+  out.push(...doneFunction());
+  out.push(
+    '# the runner checked the vault file against the approved hash and hands over that exact copy',
+    sh`OWN="@{AOM_DEPLOY_OWN_SCRIPT:-}"`,
+    '[ -n "$OWN" ] && [ -f "$OWN" ] || die "this environment runs your own deploy script; Guildwise on this computer needs an update"',
+    `own_sha() { { sha256sum -- "$1" 2>/dev/null || shasum -a 256 -- "$1"; } | cut -d' ' -f1; }`,
+    '[ "$(own_sha "$OWN")" = "$OWN_SHA256" ] || die "script changed since approval, approve again ($OWN_PATH)"',
+    ...commitChecks(),
+    ...healthUrlCheck(env),
+    '[ -d "$CHECKOUT" ] || die "AOM_DEPLOY_CHECKOUT is not a folder"',
+    sh`case "$CHECKOUT" in /*) ;; *) die "AOM_DEPLOY_CHECKOUT must be a full path" ;; esac`,
+    '',
+    ...lockBlock(`${a.composeProject ?? a.service}-${env.name}`),
+    '',
+    'type -P docker >/dev/null 2>&1 || die "docker is not installed on this computer"',
+    ...curlCheck(env),
+    'docker compose version >/dev/null 2>&1 || die "docker compose (version 2) is not available"',
+    '[ -f "$COMPOSE_FILE" ] || die "the compose file $COMPOSE_FILE does not exist"',
+    a.composeProject
+      ? sh`dc() { docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" "$@"; }`
+      : sh`dc() { docker compose -f "$COMPOSE_FILE" "$@"; }`,
+    `svc_known() { { dc --profile '*' config --services 2>/dev/null || dc config --services; } | grep -x -- "$1" >/dev/null; }`,
+    sh`for s in "@{ROLLBACK_SERVICES[@]}"; do svc_known "$s" || die "the compose file has no service called $s"; done`,
+    '',
+    'WORK="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
+    `trap 'rm -rf -- "$WORK"' EXIT`,
+    '',
+    '# the running app must have been started from the compose file named in the setup (not several files or another project folder)',
+    'fail() { die "$1"; }',
+    'check_origin() {',
+    '  local id lab l_cfg l_rest l_wd l_proj l_env l_first l_more file dir proj',
+    '  file="$COMPOSE_FILE"; dir="$(dirname -- "$COMPOSE_FILE")"; proj="${COMPOSE_PROJECT:-}"',
+    sh`  id="$(dc ps -q "$SERVICE" 2>/dev/null | head -n 1)" || id=`,
+    ...originCheck('  ', 'temporary_override'),
+    '}',
+    'check_origin',
+    '',
+    '# the image id each service runs now; a copy is tagged so that it can be put back (and is not pruned meanwhile)',
+    'image_id_of() {',
+    '  local id',
+    sh`  id="$(dc ps -q "$1" 2>/dev/null | head -n 1)" || id=`,
+    '  [ -n "$id" ] || return 0',
+    sh`  docker inspect --format '{{.Image}}' "$id" 2>/dev/null || true`,
+    '}',
+    `keep_ref() { local s; s="$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_.-' '-')"; printf 'guildwise-rollback/%s:%s-%s' "$IMAGE" "$s" "$ENV_NAME" | tr 'A-Z' 'a-z'; }`,
+    'PREV_IDS=()',
+    sh`for s in "@{ROLLBACK_SERVICES[@]}"; do`,
+    '  img="$(image_id_of "$s")"',
+    sh`  case "$img" in *[!A-Za-z0-9:]*) img="" ;; esac`,
+    '  PREV_IDS+=("$img")',
+    sh`  say "running now ($s): @{img:-nothing}"`,
+    '  if [ "$DRY_RUN" != 1 ] && [ -n "$img" ]; then docker tag "$img" "$(keep_ref "$s")" >/dev/null 2>&1 || true; fi',
+    'done',
+    '',
+    '# if anything ends this script after your script started, put the previous version of each changed service back',
+    'SWITCHED=0',
+    'FINISHED=0',
+    'BACKUP_FILE=""',
+    'on_exit() {',
+    '  local rc=$?',
+    '  trap - EXIT',
+    '  if [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then',
+    ...(env.rollback
+      ? [
+          '    local BACK=() i=0 s now',
+          `    printf 'services:\\n' > "$WORK/rollback.yml"`,
+          sh`    for s in "@{ROLLBACK_SERVICES[@]}"; do`,
+          '      now="$(image_id_of "$s")"',
+          sh`      if [ -z "@{PREV_IDS[$i]}" ]; then`,
+          '        say "there is no previous version of $s to go back to"',
+          sh`      elif [ "$now" != "@{PREV_IDS[$i]}" ]; then`,
+          `        printf '  %s:\\n    image: "%s"\\n' "$s" "$(keep_ref "$s")" >> "$WORK/rollback.yml"`,
+          '        BACK+=("$s")',
+          '      fi',
+          '      i=$((i + 1))',
+          '    done',
+          '    if [ "${#BACK[@]}" -gt 0 ]; then',
+          sh`      say "putting the previous versions back: @{BACK[*]}"`,
+          sh`      if dc -f "$WORK/rollback.yml" up -d --no-build --no-deps "@{BACK[@]}"; then`,
+          sh`        if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi`,
+          '      else',
+          sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. Put the previous versions back by hand."`,
+          '      fi',
+          '    else',
+          '      say "nothing to put back: no service runs another image than before"',
+          '    fi',
+          '    [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
+        ]
+      : [
+          sh`    say "automatic rollback is switched off; @{ROLLBACK_SERVICES[*]} may be running the new version"`,
+        ]),
+    '  fi',
+    '  rm -rf -- "$WORK"',
+    '  if [ "$rc" -eq 0 ] && [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then rc=1; fi',
+    '  exit "$rc"',
+    '}',
+    'trap on_exit EXIT',
+    "trap 'exit 143' TERM",
+    "trap 'exit 130' INT",
+    '',
+    'if [ "$DRY_RUN" = 1 ]; then',
+    '  say "dry run: only checking, nothing will be changed"',
+  );
+  env.steps.forEach((st, i) => {
+    if (st.kind === 'db_backup') out.push(...localStep(st, i, env).map((l) => (l ? `  ${l}` : l)));
+  });
+  out.push(
+    sh`  would "run your own script $OWN_PATH (sha256 @{OWN_SHA256:0:12}) in the checkout with: @{OWN_ARGS[*]:-no arguments}"`,
+    env.health.kind === 'http'
+      ? sh`  would "check $HEALTH_URL answers, and put the previous version of @{ROLLBACK_SERVICES[*]} back if it does not"`
+      : '  would "let Guildwise check the site"',
+    '  say "dry run finished: your script was not run, nothing was changed"',
+    '  exit 0',
+    'fi',
+  );
+  env.steps.forEach((st, i) => {
+    if (st.kind === 'db_backup') out.push(...localStep(st, i, env));
+  });
+  out.push(
+    '',
+    '# your own script, the verified copy, in the checkout; the deploy lock (fd 9) is not inherited',
+    'SWITCHED=1',
+    'say "running your own script $OWN_PATH"',
+    'set +e',
+    sh`(cd -- "$CHECKOUT" && "$OWN" @{OWN_ARGS[@]+"@{OWN_ARGS[@]}"} 9>&- </dev/null)`,
+    'rc=$?',
+    'set -e',
+    '[ "$rc" -eq 0 ] || die "your script $OWN_PATH exited with $rc (the previous version is put back when it can be)"',
+  );
+  if (env.health.kind === 'http')
+    out.push(
+      'if ! wait_healthy "$HEALTH_TIMEOUT"; then',
+      '  say "the site did not become healthy within ${HEALTH_TIMEOUT}s"',
+      '  die "the update failed after your script ran (the previous version is put back when it can be)"',
+      'fi',
+    );
+  out.push('FINISHED=1', '', 'done_line');
+  return lines(out);
 }
 
 const sha = (s: string) => sha256Hex(s);
@@ -1365,6 +1536,7 @@ export function compiledHash(files: readonly CompiledFile[]): string {
 
 /** The script of one guided environment (also used to detect a hand edit). */
 export function compileEnvScript(setup: DeliverySetup, env: SetupEnv): string {
+  if (env.ownScript) return ownScriptWrapper(setup, env, env.ownScript);
   if (env.runtime === 'direct') return directScript(setup, env);
   return env.hosting === 'ssh' ? sshScript(setup, env) : localScript(setup, env);
 }

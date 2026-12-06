@@ -13,12 +13,17 @@ import {
   ciFilePath,
   DELIVERY_DIR,
   DeployProbeParamsSchema,
+  type DeployScriptsPayload,
+  type DeployScriptsResult,
   findSecret,
   type IpcRpcResponse,
   isCiPath,
   isSafeVaultPath,
+  ownScriptLint,
   parseCiDefinition,
+  parseRecipe,
   RECIPE_FILE,
+  type Recipe,
   type RecipeInspectPayload,
   type RecipeInspectResult,
   type RecipeWritePayload,
@@ -38,10 +43,13 @@ import {
   readCiFromDir,
 } from './bundle.ts';
 import type { DeployKeys } from './deploy-keys.ts';
+import { listVaultScripts, OwnScriptError, readOwnScript } from './own-script.ts';
 import { runDeployProbe } from './probe.ts';
 
 export interface DeliveryVaults {
   exclusive<T>(vaultId: string, fn: (dir: string) => Promise<T>): Promise<T>;
+  /** Pull a git vault now (the own deploy script picker and check read the freshest committed copy). */
+  syncNow?(vaultId: string): Promise<unknown>;
   saveDelivery(cmd: { vaultId: string; folder: string; files: DeliveryFile[]; message: string }): Promise<{
     changed: boolean;
     committed: boolean;
@@ -81,17 +89,19 @@ export class DeliveryService {
   /** What `<folder>/delivery/` of the project vault holds, with its content hash. Never throws: a failure is an answer. */
   async inspect(p: RecipeInspectPayload): Promise<RecipeInspectResult> {
     try {
-      return await this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
-        if (p.vault.storage === 'local')
-          return inspectBundle(
-            readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
-            null,
-          );
-        const commit = p.commit ?? (await headCommit(dir));
-        if (!commit)
-          return inspectBundle({ files: [], hash: readBundleFromDir(join(dir, '.aom-none')).hash }, null);
-        return inspectBundle(await readBundleAtCommit(dir, p.vault.folder, commit), commit);
-      });
+      return await this.deps.vaults
+        .exclusive(p.vault.vaultId, async (dir) => {
+          if (p.vault.storage === 'local')
+            return inspectBundle(
+              readBundleFromDir(join(dir, ...p.vault.folder.split('/'), DELIVERY_DIR)),
+              null,
+            );
+          const commit = p.commit ?? (await headCommit(dir));
+          if (!commit)
+            return inspectBundle({ files: [], hash: readBundleFromDir(join(dir, '.aom-none')).hash }, null);
+          return inspectBundle(await readBundleAtCommit(dir, p.vault.folder, commit), commit);
+        })
+        .then((r) => this.withOwnScriptLint(p, r));
     } catch (err) {
       this.log.warn(`recipe.inspect failed: ${err instanceof Error ? err.message : String(err)}`);
       return {
@@ -104,6 +114,99 @@ export class DeliveryService {
         ).slice(0, 400),
       };
     }
+  }
+
+  /** Adds the own-script lint (missing, changed, no `#!`, a secret) for each environment that pins a vault script. */
+  private async withOwnScriptLint(
+    p: RecipeInspectPayload,
+    r: RecipeInspectResult,
+  ): Promise<RecipeInspectResult> {
+    if (!r.ok || !r.recipe) return r;
+    const recipe = r.recipe as Recipe;
+    const paths = [...new Set(recipe.environments.flatMap((e) => (e.ownScript ? [e.ownScript.path] : [])))];
+    if (!paths.length) return r;
+    const scripts = await this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
+      const out: NonNullable<Parameters<typeof ownScriptLint>[1]> = [];
+      for (const path of paths) {
+        try {
+          const f = await readOwnScript(dir, p.vault, path, r.vaultCommit ?? 'HEAD');
+          const text = f.content.toString('utf8');
+          out.push({
+            path,
+            sha256: f.sha256,
+            shebang: text.startsWith('#!'),
+            secret: findSecret(text),
+          });
+        } catch {
+          out.push({ path, sha256: null });
+        }
+      }
+      return out;
+    });
+    return { ...r, lint: [...r.lint, ...ownScriptLint(recipe, scripts)].slice(0, 100) };
+  }
+
+  /**
+   * `deploy.scripts` (read-only): the vault's script files for the own deploy script picker, and with `path` that file
+   * with its content. A git vault is pulled first (best effort; on failure the last copy is listed). Never throws.
+   */
+  async scripts(p: DeployScriptsPayload): Promise<DeployScriptsResult> {
+    try {
+      if (p.vault.storage === 'git' && this.deps.vaults.syncNow)
+        await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+      return await this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
+        const vaultCommit = p.vault.storage === 'git' ? await headCommit(dir) : null;
+        const files = await listVaultScripts(dir, p.vault);
+        if (!p.path) return { ok: true as const, vaultCommit, files };
+        try {
+          const f = await readOwnScript(dir, p.vault, p.path);
+          const text = f.content.toString('utf8');
+          return {
+            ok: true as const,
+            vaultCommit,
+            files,
+            file: { path: p.path, sha256: f.sha256, ...(findSecret(text) ? {} : { content: text }) },
+          };
+        } catch (err) {
+          return {
+            ok: true as const,
+            vaultCommit,
+            files,
+            fileError: (err instanceof OwnScriptError ? err.message : 'could not read the file').slice(
+              0,
+              300,
+            ),
+          };
+        }
+      });
+    } catch (err) {
+      this.log.warn(`deploy.scripts failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 400) };
+    }
+  }
+
+  /** Refuses a recipe that pins an own script whose vault file no longer has the picked hash (null: fine). */
+  private async ownScriptWriteProblem(p: RecipeWritePayload): Promise<string | null> {
+    const recipeFile = p.files.find((f) => f.path === RECIPE_FILE);
+    if (!recipeFile) return null;
+    const parsed = parseRecipe(recipeFile.content);
+    if (!parsed.ok) return null;
+    const pins = parsed.recipe.environments.flatMap((e) => (e.ownScript ? [e.ownScript] : []));
+    if (!pins.length) return null;
+    if (p.vault.storage === 'git' && this.deps.vaults.syncNow)
+      await this.deps.vaults.syncNow(p.vault.vaultId).catch(() => undefined);
+    return this.deps.vaults.exclusive(p.vault.vaultId, async (dir) => {
+      for (const pin of pins) {
+        let sha: string | null = null;
+        try {
+          sha = (await readOwnScript(dir, p.vault, pin.path)).sha256;
+        } catch {
+          return `the deploy script ${pin.path} is not in the project vault: pick it again`;
+        }
+        if (sha !== pin.sha256) return `${pin.path} changed since you picked it: pick it again`;
+      }
+      return null;
+    });
   }
 
   /**
@@ -143,6 +246,8 @@ export class DeliveryService {
       if (total > MAX_BUNDLE_BYTES) return fail('the generated files are too big');
       if (bundleHash(entries) !== p.expectedHash)
         return fail('the files do not match what you previewed: preview again');
+      const ownProblem = await this.ownScriptWriteProblem(p);
+      if (ownProblem) return fail(ownProblem);
       const files: DeliveryFile[] = p.files.map((f) => ({
         path: f.path,
         mode: f.mode,

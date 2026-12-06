@@ -68,6 +68,8 @@ export interface EnvStatusDto {
   ci?: EnvironmentStatusDto['ci'];
   /** Run CI now and the fix card (null: the environment does not wait for CI). */
   ciManual?: EnvironmentStatusDto['ciManual'];
+  /** The own deploy script the environment runs, and whether it needs a new approval. */
+  ownScript?: EnvironmentStatusDto['ownScript'];
 }
 
 export const statusKey = (projectId: string) => ['env-status', projectId] as const;
@@ -128,6 +130,7 @@ export function adaptStatus(
     rules: d.rules,
     ci: d.ci ?? null,
     ciManual: d.ciManual ?? null,
+    ...(d.ownScript ? { ownScript: d.ownScript } : {}),
   };
 }
 

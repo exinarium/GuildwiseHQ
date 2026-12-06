@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { sha256Hex } from '../graph/sha256.ts';
 import { RunHealthSchema } from '../runs/plan.ts';
 import { EnvNameSchema, type Gate, GateSchema } from './gate.ts';
+import { type OwnScriptPin, OwnScriptPinSchema } from './own-script.ts';
 
 /**
  * Delivery recipes (docs/design/ceo-front-door.md section 9). A recipe is `delivery/recipe.yaml` plus the scripts it names,
@@ -74,6 +75,8 @@ const RecipeEnvInput = z
     releasedBy: ReleasedBySchema.default('owner'),
     /** `none`, the name of an organization gate preset, or an inline gate. */
     gate: z.union([z.literal('none'), z.string().min(1).max(60), GateSchema]).default('none'),
+    /** The project's own deploy script (a vault file, pinned by its sha256) that the generated wrapper runs. */
+    ownScript: OwnScriptPinSchema.optional(),
   })
   .refine((e) => !!e.target !== !!e.targets, { message: 'give either target or targets' });
 
@@ -97,6 +100,7 @@ export interface RecipeEnv {
   docker: boolean;
   releasedBy: ReleasedBy;
   gate: 'none' | string | Gate;
+  ownScript?: OwnScriptPin | undefined;
 }
 export interface Recipe {
   version: 1;
@@ -121,6 +125,7 @@ export const normalizeRecipe = (r: z.infer<typeof RecipeSchema>): Recipe => ({
     docker: e.docker,
     releasedBy: e.releasedBy,
     gate: e.gate,
+    ...(e.ownScript ? { ownScript: { path: e.ownScript.path, sha256: e.ownScript.sha256 } } : {}),
   })),
 });
 
@@ -203,7 +208,11 @@ export interface LintItem {
     | 'no_health_check'
     | 'runner_update_needed'
     | 'unknown_service'
-    | 'secret_not_set';
+    | 'secret_not_set'
+    | 'own_script_missing'
+    | 'own_script_changed'
+    | 'own_script_path'
+    | 'own_script_no_shebang';
   message: string;
   env?: string;
   path?: string;
@@ -241,6 +250,18 @@ export interface LintInput {
    * the server recomputes it with `ciGateLint`.
    */
   ciCoveredRepos?: string[] | undefined;
+  /**
+   * The own deploy scripts the recipe pins, as the caller read them from the vault (`sha256` null: not there).
+   * Undefined: not read by the caller, and no own-script item is emitted.
+   */
+  ownScripts?:
+    | Array<{
+        path: string;
+        sha256: string | null;
+        secret?: string | null | undefined;
+        shebang?: boolean | undefined;
+      }>
+    | undefined;
 }
 
 /** The recipe lint (section 9.4): problems the Owner should see before approving, and errors that stop an approval. */
@@ -342,6 +363,55 @@ export function lintRecipe(i: LintInput): LintItem[] {
       });
   }
   if (i.recipe && i.ciCoveredRepos) out.push(...ciGateLint(i.recipe, i.ciCoveredRepos));
+  if (i.recipe && i.ownScripts) out.push(...ownScriptLint(i.recipe, i.ownScripts));
+  return out;
+}
+
+/** The own-script lint: each pinned vault script must be there, unchanged, start with `#!` and hold no secret. */
+export function ownScriptLint(recipe: Recipe, scripts: NonNullable<LintInput['ownScripts']>): LintItem[] {
+  const out: LintItem[] = [];
+  const seen = new Set<string>();
+  for (const e of recipe.environments) {
+    const pin = e.ownScript;
+    if (!pin) continue;
+    const f = scripts.find((x) => x.path === pin.path);
+    if (!f || f.sha256 === null) {
+      out.push({
+        level: 'error',
+        code: 'own_script_missing',
+        env: e.name,
+        path: pin.path,
+        message: `${e.name}: the deploy script ${pin.path} is not in the project vault`,
+      });
+      continue;
+    }
+    if (f.sha256 !== pin.sha256)
+      out.push({
+        level: 'error',
+        code: 'own_script_changed',
+        env: e.name,
+        path: pin.path,
+        message: `${e.name}: ${pin.path} changed since it was picked: pick it again and approve`,
+      });
+    if (f.shebang === false)
+      out.push({
+        level: 'error',
+        code: 'own_script_no_shebang',
+        env: e.name,
+        path: pin.path,
+        message: `${e.name}: ${pin.path} does not start with a #! line (for example #!/usr/bin/env bash)`,
+      });
+    if (f.secret && !seen.has(pin.path)) {
+      seen.add(pin.path);
+      out.push({
+        level: 'error',
+        code: 'secret_in_file',
+        env: e.name,
+        path: pin.path,
+        message: `${pin.path} contains ${f.secret}: secrets are named in the recipe and kept on the workstation`,
+      });
+    }
+  }
   return out;
 }
 
