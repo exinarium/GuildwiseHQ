@@ -4,6 +4,7 @@ import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type HygieneDeps, hygieneRepo } from '../src/devops/hygiene.ts';
 import { BranchLedger } from '../src/git/branch-ledger.ts';
+import { setGitAfterHook } from '../src/git/git.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 
@@ -400,5 +401,84 @@ describe('hygiene removes the pull request branch by its stored name only', () =
     const { result } = await tidy(spec(repo, [card(2, 'aom/toy-2-b', undefined, 'pieter/TOY-2')]));
     expect(result.cleaned).toEqual([]);
     expect(originHeads(repo)).toContain('pieter/TOY-2');
+  });
+});
+
+describe('finished card cleanup never reads the clone remote-tracking refs', () => {
+  /** Runs `forge` right after hygiene's own `fetch --prune` (which would otherwise put the genuine refs back). */
+  const afterFetch = (forge: () => void) =>
+    setGitAfterHook((args) => {
+      if (args.includes('fetch') && args.includes('--prune')) forge();
+    });
+
+  it('keeps an unmerged branch when origin/main, origin/<card> and origin/HEAD are forged to make it look merged', async () => {
+    const repo = makeRepo();
+    pushedBranch(repo, 'aom/toy-1-a', 'a.txt');
+    // a commit that contains the card's work, only in the clone
+    sh(repo.clone, 'git', ['checkout', '-b', 'forged', 'main']);
+    sh(repo.clone, 'git', ['merge', '--no-ff', '-m', 'forged merge', 'aom/toy-1-a']);
+    const forged = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
+    sh(repo.clone, 'git', ['checkout', 'main']);
+    const genuine = await tidy(spec(repo, [card(1, 'aom/toy-1-a')], { finishedBranches: ['aom/toy-1-a'] }));
+    expect(genuine.result.cleaned).toEqual([]);
+    afterFetch(() => {
+      sh(repo.clone, 'git', ['update-ref', 'refs/remotes/origin/main', forged]);
+      sh(repo.clone, 'git', ['update-ref', 'refs/remotes/origin/aom/toy-1-a', forged]);
+      sh(repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/aom/toy-1-a']);
+    });
+    const r = await tidy(spec(repo, [card(1, 'aom/toy-1-a')], { finishedBranches: ['aom/toy-1-a'] })).finally(
+      () => setGitAfterHook(null),
+    );
+    expect(r.result.cleaned).toEqual(genuine.result.cleaned);
+    expect(r.result.removedBranches).toEqual([]);
+    expect(originHeads(repo)).toContain('aom/toy-1-a');
+    expect(localHeads(repo)).toContain('aom/toy-1-a');
+    expect(originHeads(repo)).toContain('main');
+    expect(localHeads(repo)).toContain('main');
+  });
+
+  it('deletes the same merged branch as with genuine refs when origin/HEAD is forged', async () => {
+    const repo = makeRepo();
+    pushedBranch(repo, 'aom/toy-1-a', 'a.txt');
+    sh(repo.clone, 'git', ['merge', '--no-ff', '-m', 'merge a', 'aom/toy-1-a']);
+    sh(repo.clone, 'git', ['push', 'origin', 'main']);
+    afterFetch(() =>
+      sh(repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/aom/toy-1-a']),
+    );
+    const r = await tidy(spec(repo, [card(1, 'aom/toy-1-a')])).finally(() => setGitAfterHook(null));
+    expect(r.result.cleaned.map((c) => [c.branch, c.reason, c.origin, c.local])).toEqual([
+      ['aom/toy-1-a', 'merged into main', true, true],
+    ]);
+    expect(originHeads(repo)).toEqual(['main']);
+    expect(localHeads(repo)).toEqual(['main']);
+  });
+
+  it('deletes nothing and says why when origin cannot be asked after the fetch (fail closed)', async () => {
+    const repo = makeRepo();
+    pushedBranch(repo, 'aom/toy-1-a', 'a.txt');
+    sh(repo.clone, 'git', ['merge', '--no-ff', '-m', 'merge a', 'aom/toy-1-a']);
+    sh(repo.clone, 'git', ['push', 'origin', 'main']);
+    sh(repo.clone, 'git', ['branch', 'aom/toy-2-b', 'aom/toy-1-a']);
+    ledgerOf(repo.clone).record(repo.remoteNormalized, 'aom/toy-2-b', 'created', 'x');
+    const heads = () => sh(repo.clone, 'git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads']);
+    const before = heads();
+    setGitAfterHook((args, _cwd, res) => {
+      if (args.includes('ls-remote') && args.includes('--symref')) {
+        res.exitCode = 128;
+        res.stdout = '';
+        res.stderr = 'fatal: unable to access origin: Could not resolve host: example.test';
+      }
+    });
+    const r = await tidy(spec(repo, [card(1, 'aom/toy-1-a')], { finishedBranches: ['aom/toy-2-b'] })).finally(
+      () => setGitAfterHook(null),
+    );
+    expect(r.result.cleaned).toEqual([]);
+    expect(r.result.removedBranches).toEqual([]);
+    expect(r.result.problem?.detail).toContain('git ls-remote failed');
+    const note = r.result.actions.find((a) => a.startsWith('finished card branches of toy left'));
+    expect(note).toContain("origin's main could not be read");
+    expect(note).toContain('Could not resolve host');
+    expect(originHeads(repo)).toContain('aom/toy-1-a');
+    expect(heads()).toBe(before);
   });
 });

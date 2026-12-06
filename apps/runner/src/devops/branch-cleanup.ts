@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { type HygieneRepoResult, type HygieneRepoSpec, isSafeGitRef } from '@aom/shared';
 import { type BranchLedger, ledgerRepoKey } from '../git/branch-ledger.ts';
-import { git, revParse } from '../git/git.ts';
+import { git, hasCommit, revParse } from '../git/git.ts';
 import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
 import { mayDeleteLocal, mayDeleteOrigin, type TidyUpContext, tidyUpRefusal } from './tidy-up-rules.ts';
 
@@ -31,11 +31,20 @@ export type ChangeStateLookup = (q: {
 export interface CleanupInput {
   repoPath: string;
   spec: HygieneRepoSpec;
-  /** The working branch ref the work is compared with (`refs/remotes/origin/<wb>` or the local one). */
+  /**
+   * What the work is compared with: origin's tip of the working branch as a sha read from origin (ls-remote) when there
+   * is a remote, else the local `refs/heads/<wb>`. Never a remote-tracking ref of the clone (sessions can write them).
+   */
   target: string;
+  /** The main branch to compare with (origin's tip as a sha with a remote, `refs/heads/<main>` without); null: none. */
+  main: string | null;
+  /** Origin's default branch as origin reported it in this run (never the clone's `origin/HEAD`); null: unknown. */
+  originHead: string | null;
+  /** Origin's tip of every branch, read from origin in this run (empty without a remote). */
+  originTips: Map<string, string | null>;
   wb: string;
   remote: boolean;
-  /** Origin was fetched (and pruned) in this run: the remote-tracking refs are current. */
+  /** Origin was fetched (and pruned) in this run and its refs were read from origin. */
   fetched: boolean;
   /** Worktrees with a running shift: never touched. */
   busy: string[];
@@ -80,16 +89,6 @@ async function unmigrated(repoPath: string, upstream: string, tip: string): Prom
     .map((l) => l.slice(2).trim());
 }
 
-async function mainRef(repoPath: string, mainBranch: string | null): Promise<string | null> {
-  if (mainBranch && isSafeGitRef(mainBranch)) {
-    for (const ref of [`refs/remotes/origin/${mainBranch}`, `refs/heads/${mainBranch}`])
-      if (await revParse(repoPath, ref)) return ref;
-  }
-  const head = await git(repoPath, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
-  const ref = head.stdout.trim();
-  return head.exitCode === 0 && ref && (await revParse(repoPath, ref)) ? ref : null;
-}
-
 /** Why the tip's work is elsewhere (null: it is not, keep the branch). */
 async function whereIsTheWork(input: CleanupInput, tip: string, main: string | null): Promise<string | null> {
   const { repoPath, target, wb } = input;
@@ -107,25 +106,6 @@ async function whereIsTheWork(input: CleanupInput, tip: string, main: string | n
   return stillMissing.length === 0
     ? `all commits are already in ${wb} or the main branch (rebased or cherry-picked)`
     : null;
-}
-
-/** Origin's default branch as git reports it in this run (ls-remote), else the local `refs/remotes/origin/HEAD`. */
-async function originDefault(input: CleanupInput): Promise<string | null> {
-  if (input.remote) {
-    const r = await git(
-      input.repoPath,
-      [...(input.auth?.args ?? []), 'ls-remote', '--symref', 'origin', 'HEAD'],
-      {
-        ...(input.auth ? { env: input.auth.env } : {}),
-        timeoutMs: 60_000,
-      },
-    ).catch(() => null);
-    const m = r && r.exitCode === 0 ? /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(r.stdout) : null;
-    if (m?.[1]) return m[1];
-  }
-  const head = await git(input.repoPath, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  const ref = head.exitCode === 0 ? head.stdout.trim() : '';
-  return ref.startsWith('origin/') ? ref.slice('origin/'.length) : null;
 }
 
 /**
@@ -164,7 +144,7 @@ export async function cleanFinishedCards(
     notes.push('finished card branches left for the next run: origin could not be fetched');
     return { cleaned, notes };
   }
-  const main = await mainRef(repoPath, spec.mainBranch);
+  const main = input.main;
   const busy = new Set(input.busy.map(real));
   const current = (await git(repoPath, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
   // The runner's own rules (tidy-up-rules.ts): the server's names only narrow them.
@@ -172,7 +152,7 @@ export async function cleanFinishedCards(
     wb,
     mainBranch: spec.mainBranch,
     current: current || null,
-    originHead: await originDefault(input),
+    originHead: input.originHead,
   };
   const repoKey = await ledgerRepoKey(repoPath);
   const seen = new Set<string>();
@@ -187,7 +167,13 @@ export async function cleanFinishedCards(
     const ob = card.remoteBranch ?? b;
     if (!isSafeGitRef(ob)) continue;
     const localSha = await revParse(repoPath, `refs/heads/${b}`);
-    const originSha = input.remote ? await revParse(repoPath, `refs/remotes/origin/${ob}`) : null;
+    // origin's tip as origin reported it in this run (never `refs/remotes/origin/<ob>` of the clone); it must be a
+    // commit here (fetched) to be compared, else the origin copy waits for the next run
+    let originSha = input.remote ? (input.originTips.get(ob) ?? null) : null;
+    if (originSha && !(await hasCommit(repoPath, originSha))) {
+      notes.push(`${ob} kept on origin: its tip ${originSha.slice(0, 10)} is not in this clone yet`);
+      originSha = null;
+    }
     if (!localSha && !originSha) continue;
     const mayLocal = !!localSha && mayDeleteLocal(input.ledger, repoKey, b, ctx);
     const pushed = originSha ? mayDeleteOrigin(input.ledger, repoKey, ob, ctx) : null;
