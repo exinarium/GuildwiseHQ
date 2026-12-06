@@ -1284,7 +1284,11 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
 });
 
 describe('a key session of an agent that also has a login (the shared login copy stays)', () => {
-  const OWNER = { access_token: 'owner-access-token-0001', refresh_token: 'shared-refresh-token', expiry_date: 1_000 };
+  const OWNER = {
+    access_token: 'owner-access-token-0001',
+    refresh_token: 'shared-refresh-token',
+    expiry_date: 1_000,
+  };
   const AGENT = {
     access_token: 'agent-access-token-0002',
     refresh_token: 'shared-refresh-token',
