@@ -264,28 +264,59 @@ describe('the Desk item of a release that waits for its signature', () => {
     await setSigning({ required: true, publicKey: TEST_PUB });
   });
 
-  it('an expired sign request opens the item through the sign route and through the status read, once', async () => {
-    const c = '7777777777777777777777777777777777777777';
-    await setSigning({ required: true, publicKey: TEST_PUB, autoSign: true });
-    const rel = await ship(c, '1.10.8');
-    const signs = cmds('release.sign').length;
-    await packaged(rel, c, '1.10.8');
-    await until(async () => cmds('release.sign').length === signs + 1, 4000, 'release.sign queued');
-    // live: no item, and a status read does not open one
-    await ok(call('GET', `${base()}?env=local&commit=${c}`));
-    expect(await openItems(rel)).toHaveLength(0);
-    // expired unanswered: the next read opens the item, the second read adds none
-    await q(
+  const expireSigns = (rel: string) =>
+    q(
       `UPDATE runner_commands SET expires_at = now() - interval '1 hour'
-        WHERE type='release.sign' AND payload->>'releaseId'=$1`,
+        WHERE type='release.sign' AND payload->>'releaseId'=$1 AND status IN ('pending','sent')`,
       [rel],
     );
+  const autoSigned = async (c: string, version: string) => {
+    await setSigning({ required: true, publicKey: TEST_PUB, autoSign: true });
+    const rel = await ship(c, version);
+    const signs = cmds('release.sign').length;
+    await packaged(rel, c, version);
+    await until(async () => cmds('release.sign').length === signs + 1, 4000, 'release.sign queued');
+    return rel;
+  };
+
+  it('a live sign request holds the item back, also across a status read', async () => {
+    const c = '7777777777777777777777777777777777777777';
+    const rel = await autoSigned(c, '1.10.8');
+    await ok(call('GET', `${base()}?env=local&commit=${c}`));
+    expect(await openItems(rel)).toHaveLength(0);
+    expect(await items(rel)).toHaveLength(0);
+    await setSigning({ required: true, publicKey: TEST_PUB });
+  });
+
+  it('an expired sign request opens the item on the next status read, once', async () => {
+    const c = '8888888888888888888888888888888888888888';
+    const rel = await autoSigned(c, '1.10.9');
+    await expireSigns(rel);
     const first = await ok(call('GET', `${base()}?env=local&commit=${c}`));
     expect(first.targets[0]).toMatchObject({ state: 'sign_failed' });
     expect(await openItems(rel)).toHaveLength(1);
     await ok(call('GET', `${base()}?env=local&commit=${c}`));
     expect(await openItems(rel)).toHaveLength(1);
     expect(await items(rel)).toHaveLength(1);
+    await setSigning({ required: true, publicKey: TEST_PUB });
+  });
+
+  it('an expired sign request is closed and reconciled when the sign route asks again; never a duplicate item', async () => {
+    const c = '9999999999999999999999999999999999999999';
+    const rel = await autoSigned(c, '1.10.10');
+    await expireSigns(rel);
+    const signs = cmds('release.sign').length;
+    await ok(call('POST', `${base()}/sign`, { releaseId: rel, targetId: target() }), 202);
+    // the expired request was finalised as failed, and a new one is queued
+    const rows = await q(
+      `SELECT status, last_error FROM runner_commands WHERE type='release.sign' AND payload->>'releaseId'=$1 ORDER BY created_at`,
+      [rel],
+    );
+    expect(rows[0]).toMatchObject({ status: 'failed' });
+    expect(String(rows[0]!.last_error)).toContain('expired');
+    await until(async () => cmds('release.sign').length === signs + 1, 4000, 'a new release.sign queued');
+    // the reconcile ran in between, and the new live request holds the item back or leaves it: never two
+    expect((await items(rel)).map((i) => i.status)).toEqual(['open']);
     await setSigning({ required: true, publicKey: TEST_PUB });
   });
 
