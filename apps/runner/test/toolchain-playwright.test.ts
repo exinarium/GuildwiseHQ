@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DevOpsAccess, EnvEnsurePayload } from '@aom/shared';
@@ -38,7 +38,7 @@ vi.mock('../src/toolchain/pins.ts', async (orig) => {
 });
 
 import { viewOf } from '../src/toolchain/detect.ts';
-import { chromiumLibrariesReport, ensureEnvironment } from '../src/toolchain/ensure.ts';
+import { chromiumLibrariesReport, ensureEnvironment, planEnvironment } from '../src/toolchain/ensure.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
 import { PLAYWRIGHT_CHROMIUM } from '../src/toolchain/pins.ts';
 import {
@@ -264,7 +264,7 @@ describe('the Chromium build of a Playwright version', () => {
         version: '1254',
         into: { dir, mode: 'replace' },
         present: `${dir}/INSTALLATION_COMPLETE`,
-        markers: ['INSTALLATION_COMPLETE'],
+        markers: ['INSTALLATION_COMPLETE', 'DEPENDENCIES_VALIDATED'],
       },
     ]);
   });
@@ -575,5 +575,38 @@ describe('env.ensure without an E2E suite', () => {
     const { installer, deps, payload } = setup(E2E_REPO, { testerRole: true });
     installer.result = { ok: false, detail: 'HTTP 503' };
     expect((await ensureEnvironment(payload, deps)).state).toBe('failed');
+  });
+});
+
+describe('env.ensure completes an older browser folder', () => {
+  /** A browser folder as runner 1.10.3 left it: complete, without DEPENDENCIES_VALIDATED. */
+  function older() {
+    const s = setup(E2E_REPO);
+    const root = tmp('aom-pw-older-');
+    const dir = join(playwrightBrowsersPath(root), 'chromium_headless_shell-1254');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '');
+    s.m.installed = true;
+    return { ...s, deps: { ...s.deps, toolchainsRoot: root }, dir };
+  }
+
+  it('a ready browser gets the missing marker under the run (no install), and only once', async () => {
+    const { installer, deps, payload, dir } = older();
+    const r = await ensureEnvironment(payload, deps);
+    expect(r.tools.find((t) => t.tool === 'Playwright Chromium')?.status).toBe('ok');
+    expect(installer.calls).toBe(0);
+    expect(existsSync(join(dir, 'DEPENDENCIES_VALIDATED'))).toBe(true);
+    expect(r.logTail.join('\n')).toMatch(/completed the browser folder \(DEPENDENCIES_VALIDATED\)/);
+    const again = await ensureEnvironment(payload, deps);
+    expect(again.logTail.join('\n')).not.toMatch(/completed the browser folder/);
+  });
+
+  it('nothing is written while the tool folder is untrusted, or by a plan', async () => {
+    const a = older();
+    await ensureEnvironment(a.payload, { ...a.deps, allowInstalls: false });
+    expect(existsSync(join(a.dir, 'DEPENDENCIES_VALIDATED'))).toBe(false);
+    const b = older();
+    await planEnvironment(b.payload, b.deps);
+    expect(existsSync(join(b.dir, 'DEPENDENCIES_VALIDATED'))).toBe(false);
   });
 });

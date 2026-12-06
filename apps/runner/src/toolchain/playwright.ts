@@ -362,7 +362,11 @@ export async function installPlaywrightChromium(o: {
   const r = await installer.install(PLAYWRIGHT_TOOL_ID, playwrightChromiumUserInstall, params, o.log);
   if (!r) return { ok: false, detail: "Playwright's Chromium is not managed by Guildwise on this platform" };
   if (r.ok) {
-    const req = chromiumRequestFor(params, o.platform ?? (process.platform as Platform), o.arch ?? process.arch);
+    const req = chromiumRequestFor(
+      params,
+      o.platform ?? (process.platform as Platform),
+      o.arch ?? process.arch,
+    );
     if (req.kind === 'build') {
       try {
         const wrote = completeChromiumMarkers(playwrightBrowsersPath(o.root), req.build.revision);
