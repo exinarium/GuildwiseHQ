@@ -262,9 +262,13 @@ export const RunDeclaredServiceSchema = z.object({
 export type RunDeclaredService = z.infer<typeof RunDeclaredServiceSchema>;
 
 export const DEFAULT_RUN_TTL_HOURS = 8;
+/** A manual environment nobody uses stops after this many minutes. */
+export const DEFAULT_RUN_IDLE_MINUTES = 30;
 export const RunSettingsSchema = z.object({
-  /** Manual environments stop after this many hours (Extend adds the same again). */
+  /** The longest a manual environment runs: touches never go past it (Extend adds the same again). */
   ttlHours: z.number().int().min(1).max(72).default(DEFAULT_RUN_TTL_HOURS),
+  /** A manual environment stops after this many minutes without use (an open panel keeps it alive). */
+  idleMinutes: z.number().int().min(5).max(480).default(DEFAULT_RUN_IDLE_MINUTES),
   /** Branch code may use Docker (compose, docker run): such steps run outside any service sandbox. */
   allowDocker: z.boolean().default(false),
   services: z.array(RunDeclaredServiceSchema).max(20).default([]),

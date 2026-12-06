@@ -89,6 +89,106 @@ export const RUN_END_REASONS = ['stopped', 'ttl', 'failed', 'verdict', 'runner_r
 export const RunEndReasonSchema = z.enum(RUN_END_REASONS);
 export type RunEndReason = z.infer<typeof RunEndReasonSchema>;
 
+/**
+ * Why the server stopped an environment, in detail. Server bookkeeping only: it never crosses the wire to the runner
+ * (an older runner would refuse an unknown reason); `run.stop` carries `runEndReasonFor(cause)`.
+ */
+export const RUN_STOP_CAUSES = [
+  'verdict',
+  'card_left_test',
+  'shift_ended',
+  'not_ready',
+  'idle',
+  'panel_closed',
+  'stopped_by_owner',
+  'swept',
+  'ttl',
+  'failed',
+] as const;
+export const RunStopCauseSchema = z.enum(RUN_STOP_CAUSES);
+export type RunStopCause = z.infer<typeof RunStopCauseSchema>;
+
+const END_REASON_FOR: Record<RunStopCause, RunEndReason> = {
+  verdict: 'verdict',
+  card_left_test: 'verdict',
+  shift_ended: 'stopped',
+  not_ready: 'failed',
+  idle: 'ttl',
+  panel_closed: 'stopped',
+  stopped_by_owner: 'stopped',
+  swept: 'ttl',
+  ttl: 'ttl',
+  failed: 'failed',
+};
+
+/** The runner's end reason for a stop cause (what `run.stop` sends). */
+export function runEndReasonFor(cause: RunStopCause): RunEndReason {
+  return END_REASON_FOR[cause];
+}
+
+/** The ports an environment could not free when it stopped (a process outside its group, or one that would not die). */
+export const RunStopProblemSchema = z.object({
+  ports: z
+    .array(
+      z.object({
+        port: z.number().int(),
+        pid: z.number().int().optional(),
+        command: z.string().max(200).optional(),
+      }),
+    )
+    .max(50),
+  checkedAt: z.number(),
+});
+export type RunStopProblem = z.infer<typeof RunStopProblemSchema>;
+
+/** "port 5173 held by node (pid 1234)" for each port of a stop problem. */
+export function stopProblemText(p: RunStopProblem): string {
+  return p.ports
+    .map((h) => {
+      const who = h.command && h.pid ? `${h.command} (pid ${h.pid})` : (h.command ?? (h.pid ? `pid ${h.pid}` : ''));
+      return `port ${h.port} is still held${who ? ` by ${who}` : ''}`;
+    })
+    .join('; ');
+}
+
+/** Plain words for why an environment stopped (the cause when the server knows it, else the runner's reason). */
+export function stopCauseText(
+  cause: string | null | undefined,
+  reason: string | null | undefined,
+  opts: { idleMinutes?: number | null; by?: string | null; problem?: RunStopProblem | null } = {},
+): string {
+  if (opts.problem && opts.problem.ports.length > 0) return `could not stop: ${stopProblemText(opts.problem)}`;
+  switch (cause ?? reason) {
+    case 'verdict':
+      return 'stopped at the verdict';
+    case 'card_left_test':
+      return 'the card left Test';
+    case 'shift_ended':
+      return "the tester's shift ended without a verdict";
+    case 'not_ready':
+      return 'it did not become ready';
+    case 'idle':
+      return `nobody used it for ${opts.idleMinutes ?? DEFAULT_RUN_IDLE_MINUTES_TEXT} min`;
+    case 'panel_closed':
+      return 'its panel was closed';
+    case 'stopped_by_owner':
+      return opts.by ? `stopped by ${opts.by}` : 'stopped by the owner';
+    case 'swept':
+      return 'stopped before a new environment started';
+    case 'ttl':
+      return 'it reached its time limit';
+    case 'failed':
+      return 'it failed';
+    case 'runner_restarted':
+      return 'the runner restarted';
+    case 'stopped':
+      return 'stopped';
+    default:
+      return 'stopped';
+  }
+}
+const DEFAULT_RUN_IDLE_MINUTES_TEXT = 30;
+
 /** Default range for allocated ports, and the workstation cap on environments. */
 export const DEFAULT_RUN_PORT_RANGE = { from: 20000, to: 29999 } as const;
 export const DEFAULT_MAX_RUN_ENVIRONMENTS = 2;
@@ -206,6 +306,11 @@ export const RunStatusSchema = z.object({
   rebaseError: RebaseErrorInfoSchema.optional(),
   /** Whether docker/compose steps may run in this environment and which switch is off (absent: an older runner). */
   docker: RunDockerAccessSchema.optional(),
+  /**
+   * With `state: 'failed'`: the services were stopped but these ports are still held, so the environment does not count
+   * as stopped. Optional (an older server strips it; the error text names the ports too).
+   */
+  stopProblem: RunStopProblemSchema.optional(),
 });
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
@@ -296,6 +401,18 @@ export const RunEnvironmentDtoSchema = z.object({
   canDismiss: z.boolean().default(false),
   /** Docker for this environment's steps and which switch is off; null when the runner did not say. */
   docker: RunDockerAccessSchema.nullable().default(null),
+  /** A manual environment: started for a branch, as a try of the run steps, or a try kept running. */
+  origin: z.enum(['branch', 'try', 'try_keep']).nullable().default(null),
+  /** Why the server stopped it (a RunStopCause), null when the runner ended it on its own. */
+  stopCause: z.string().nullable().default(null),
+  /** The ports still held after the stop: shown as "Could not stop" with Stop again. */
+  stopProblem: RunStopProblemSchema.nullable().default(null),
+  /** A card test environment whose tester is working on it (never idle-stopped). */
+  inUse: z.boolean().default(false),
+  /** A manual environment stops after this many minutes without use. */
+  idleMinutes: z.number().int().nullable().default(null),
+  /** An open panel keeps this environment alive (POST /runs/:id/touch). */
+  canTouch: z.boolean().default(false),
 });
 export type RunEnvironmentDto = z.infer<typeof RunEnvironmentDtoSchema>;
 export const RunEnvironmentsResponseSchema = z.object({ environments: z.array(RunEnvironmentDtoSchema) });
