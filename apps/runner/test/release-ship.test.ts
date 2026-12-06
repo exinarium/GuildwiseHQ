@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { dirname, join } from 'node:path';
 import { CommandPayloadSchemas, type ReleaseShipPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { setGitAfterHook } from '../src/git/git.ts';
 import { deleteKeptReleaseRef, shipReleaseCommit } from '../src/git/release-ship.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
@@ -278,6 +279,31 @@ describe('release.ship', () => {
     expect(r.ok).toBe(false);
     expect(r.step).toBe('prepare');
     expect(r.error).toContain('v1.4.0 already exists');
+  });
+
+  it('is not refused by a tag that exists only in the clone (only origin decides)', async () => {
+    const s = setup();
+    // a forged release tag in the shared clone, never pushed
+    sh(s.repo.clone, 'git', ['tag', 'v1.4.0', 'main']);
+    const r = await ship(s);
+    expect(r.error ?? '').not.toContain('already exists');
+    expect(r.ok).toBe(true);
+    expect(r.step).toBe('push');
+  });
+
+  it('names the repository, the tag and the reason when origin cannot list its tags', async () => {
+    const s = setup();
+    setGitAfterHook((args, _cwd, res) => {
+      if (args.includes('ls-remote') && args.includes('--tags')) {
+        res.exitCode = 128;
+        res.stdout = '';
+        res.stderr = 'fatal: unable to access origin: Could not resolve host';
+      }
+    });
+    const r = await ship(s).finally(() => setGitAfterHook(null));
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('Could not resolve host');
+    expect(r.error).toMatch(/origin of toy for refs\/tags\/v1\.4\.0: .+/);
   });
 
   it('fails at the changelog step without an Unreleased section', async () => {

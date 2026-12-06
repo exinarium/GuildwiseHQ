@@ -131,7 +131,8 @@ describe('repo.release_facts', () => {
     sh(repo.clone, 'git', ['tag', 'v1.3.1']);
     sh(repo.clone, 'git', ['tag', 'not-a-release']);
     commit(repo.clone, 'y.txt', 'y', 'fix: y');
-    sh(repo.clone, 'git', ['push', '-u', 'origin', 'develop']);
+    // the tags are read from origin (the clone's tags are not trusted), so they go there
+    sh(repo.clone, 'git', ['push', '-u', 'origin', 'develop', '--tags']);
     const r = await readReleaseFacts({ payload: payload(repo), repoPath: repo.clone });
     expect(r.lastTag?.name).toBe('v1.4.0-rc.1');
     expect(r.existingTags).toEqual(['v1.4.0-rc.1', 'v1.3.1', 'v1.3.0']);

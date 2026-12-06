@@ -113,6 +113,7 @@ async function publishLocked(input: ReleasePublishInput, mr: MergeRepo): Promise
     { base: p.mainBranch, forge: p.forge },
     input.auth,
     'cannot publish',
+    { mr },
   );
   if (!resolved.ok) return failed('land', resolved.error);
   const base = resolved.base;

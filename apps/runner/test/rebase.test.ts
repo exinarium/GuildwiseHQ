@@ -192,6 +192,16 @@ describe('gate-fixes-4: commits only on the local base branch', () => {
     expect(existsSync(join(path, 'HAND.md'))).toBe(false);
   });
 
+  it("reports origin's default branch from the same ls-remote, not the clone's forged origin/HEAD", async () => {
+    const { repo, path, o0 } = await setup();
+    commitIn(path, 'card.txt', 'card');
+    sh(repo.clone, 'git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/evil']);
+    const report: NonNullable<RebaseOpts['report']> = {};
+    await rebase(path, { report });
+    expect(report.base).toBe(o0);
+    expect(report.originHead).toBe('main');
+  });
+
   it('interleaved (a card commit before the hand commit): RebaseError naming it, the branch unmoved', async () => {
     const { repo, path } = await setup();
     commitIn(path, 'card1.txt', 'card 1');

@@ -20,7 +20,8 @@ import {
   hasCommit,
   hasRemote,
   moveBranchAt,
-  originTip,
+  type OriginRefs,
+  originRefs,
   revParse,
 } from '../git/git.ts';
 import { AppIdentityError, committerEnv, inContext } from '../git/identity.ts';
@@ -459,19 +460,26 @@ export async function hygieneRepo(
 
   // gate-fixes-2 Rule B: origin's tip from the network (`ls-remote`), read once and used as a sha everywhere below, never
   // `refs/remotes/origin/<wb>` (an agent session can change it). The local tip is read once too (B2, B3).
+  // ONE `ls-remote --symref` gives origin's working branch, its default branch and every card branch's tip (GWP-80);
+  // the finished-branch cleanup below takes all of them from this read, never from the clone's remote-tracking refs.
   let originSha: string | null = null;
   let online = false;
+  let fromOrigin: OriginRefs | null = null;
+  let unreadWhy = 'origin could not be fetched';
   if (remote && fetched) {
     try {
-      originSha = await originTip(spec.localPath, wb, repo.net ?? undefined);
-      if (originSha && !(await hasCommit(spec.localPath, originSha)))
-        mark(res, 'error', `origin's ${wb} (${originSha.slice(0, 10)}) is not in this clone after the fetch`);
-      else online = true;
+      fromOrigin = await originRefs(spec.localPath, 'all', repo.net ?? undefined);
+      originSha = fromOrigin.tips.get(wb) ?? null;
+      if (originSha && !(await hasCommit(spec.localPath, originSha))) {
+        unreadWhy = `origin's ${wb} (${originSha.slice(0, 10)}) is not in this clone after the fetch`;
+        mark(res, 'error', unreadWhy);
+      } else online = true;
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
+      unreadWhy = first(why);
       mark(res, AUTH_RE.test(why) ? 'auth_failed' : 'error', `git ls-remote failed: ${first(why)}`);
     }
-  }
+  } else if (remote && !reachable) unreadWhy = 'origin could not be reached with the app identity';
   const ref = `refs/heads/${wb}`;
   const tip = hasLocal ? await revParse(spec.localPath, ref) : null;
   const notPushed = (why: string, sha?: string) => {
@@ -484,6 +492,7 @@ export async function hygieneRepo(
    * Rule A: sends `t` by sha only when the runner made or recorded it (or the user did while no session ran). D1: the
    * commit is read into the runner's private repository by upload-pack (re-hashed) and the push leaves from there.
    */
+  let pushedTip: string | null = null;
   const pushTip = async (t: string) => {
     const sent = await withMergeRepo(spec.localPath, async (mr) => {
       const a = await (async () => {
@@ -512,6 +521,8 @@ export async function hygieneRepo(
     if (sent.exitCode === 0) {
       res.pushed = true;
       res.actions.push(`pushed ${wb}`);
+      // origin accepted it (no force): its working branch is now this sha (the cleanup below compares with it)
+      pushedTip = t;
       // a push from the clone moved its remote-tracking ref: the push left from the private repository, so it follows
       await git(spec.localPath, ['update-ref', `refs/remotes/origin/${wb}`, t]);
       await markTipPushed(spec.localPath, ref, t);
@@ -691,51 +702,88 @@ export async function hygieneRepo(
       }
     }
   }
-  // Branches of finished cards that are merged into the working branch.
-  const target = hasRemoteRef ? `refs/remotes/origin/${wb}` : `refs/heads/${wb}`;
-  const busy = await checkedOut(repo);
-  const handled = new Set(spec.finishedCards.map((c) => c.branch));
-  // The runner's own rules decide (T1): a server prefix such as "mai" never makes `main` deletable.
-  const originHeadRef = (
-    await repo.git(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
-  ).stdout.trim();
-  const tidyCtx = {
-    wb,
-    mainBranch: spec.mainBranch,
-    current: cur,
-    originHead: originHeadRef.startsWith('origin/') ? originHeadRef.slice('origin/'.length) : null,
-  };
-  const repoKey = spec.finishedBranches.length ? await ledgerRepoKey(spec.localPath) : '';
-  for (const b of spec.finishedBranches) {
-    if (handled.has(b)) continue;
-    if (!isSafeGitRef(b) || busy.has(b) || !mayDeleteLocal(deps.ledger, repoKey, b, tidyCtx)) continue;
-    if (!(await revParse(spec.localPath, `refs/heads/${b}`))) continue;
-    if (!(await isAncestor(repo, `refs/heads/${b}`, target))) continue;
-    if ((await repo.git(['branch', '-D', '--', b], true)).exitCode === 0) res.removedBranches.push(b);
-  }
-  if (res.removedBranches.length)
-    res.actions.push(`deleted merged branch(es) ${res.removedBranches.join(', ')}`);
-  if (spec.finishedCards.length) {
-    const swept = await cleanFinishedCards({
-      repoPath: spec.localPath,
-      spec,
+  // Branches of finished cards that are merged into the working branch. With a remote, everything they are compared
+  // with comes from this run's read of origin (shas); when origin could not be read nothing is deleted (fail closed).
+  let cleanup: { target: string; main: string | null; originHead: string | null } | null = null;
+  let leftWhy: string | null = null;
+  if (!remote) {
+    const localMain =
+      spec.mainBranch &&
+      isSafeGitRef(spec.mainBranch) &&
+      (await revParse(spec.localPath, `refs/heads/${spec.mainBranch}`))
+        ? `refs/heads/${spec.mainBranch}`
+        : null;
+    cleanup = { target: `refs/heads/${wb}`, main: localMain, originHead: null };
+  } else if (!fetched) {
+    leftWhy = 'finished card branches left for the next run: origin could not be fetched';
+  } else if (!online || !fromOrigin) {
+    leftWhy = `finished card branches of ${spec.name} left for the next run: origin's ${wb} could not be read (${unreadWhy})`;
+  } else if (!(pushedTip ?? originSha)) {
+    leftWhy = `finished card branches of ${spec.name} left for the next run: origin has no ${wb}`;
+  } else {
+    // origin's working branch after this run's own push, if any (a push without force: origin's tip is then that sha)
+    const target = (pushedTip ?? originSha) as string;
+    const mainName = spec.mainBranch ?? fromOrigin.head?.branch ?? null;
+    const mainSha =
+      mainName === wb
+        ? target
+        : spec.mainBranch
+          ? (fromOrigin.tips.get(spec.mainBranch) ?? null)
+          : (fromOrigin.head?.sha ?? null);
+    cleanup = {
       target,
+      main: mainSha && (await hasCommit(spec.localPath, mainSha)) ? mainSha : null,
+      originHead: fromOrigin.head?.branch ?? null,
+    };
+  }
+  if (!cleanup) {
+    if (leftWhy && (spec.finishedBranches.length || spec.finishedCards.length)) res.actions.push(leftWhy);
+  } else {
+    const { target } = cleanup;
+    const busy = await checkedOut(repo);
+    const handled = new Set(spec.finishedCards.map((c) => c.branch));
+    // The runner's own rules decide (T1): a server prefix such as "mai" never makes `main` deletable.
+    const tidyCtx = {
       wb,
-      remote,
-      fetched,
-      busy: busyWorktrees,
-      ...(deps.ledger ? { ledger: deps.ledger } : {}),
-      ...(deps.changeState ? { changeState: deps.changeState } : {}),
-      ...(repo.net ? { auth: repo.net } : {}),
-      log: (c) => repo.commands.push(c),
-    });
-    res.cleaned = swept.cleaned;
-    for (const c of swept.cleaned) res.removedBranches.push(c.branch);
-    if (swept.cleaned.length)
-      res.actions.push(
-        `removed ${swept.cleaned.length} finished card branch(es): ${swept.cleaned.map((c) => `${c.branch} (${c.reason})`).join('; ')}`,
-      );
-    res.actions.push(...swept.notes);
+      mainBranch: spec.mainBranch,
+      current: cur,
+      originHead: cleanup.originHead,
+    };
+    const repoKey = spec.finishedBranches.length ? await ledgerRepoKey(spec.localPath) : '';
+    for (const b of spec.finishedBranches) {
+      if (handled.has(b)) continue;
+      if (!isSafeGitRef(b) || busy.has(b) || !mayDeleteLocal(deps.ledger, repoKey, b, tidyCtx)) continue;
+      if (!(await revParse(spec.localPath, `refs/heads/${b}`))) continue;
+      if (!(await isAncestor(repo, `refs/heads/${b}`, target))) continue;
+      if ((await repo.git(['branch', '-D', '--', b], true)).exitCode === 0) res.removedBranches.push(b);
+    }
+    if (res.removedBranches.length)
+      res.actions.push(`deleted merged branch(es) ${res.removedBranches.join(', ')}`);
+    if (spec.finishedCards.length) {
+      const swept = await cleanFinishedCards({
+        repoPath: spec.localPath,
+        spec,
+        target,
+        main: cleanup.main,
+        originHead: cleanup.originHead,
+        originTips: fromOrigin?.tips ?? new Map(),
+        wb,
+        remote,
+        fetched,
+        busy: busyWorktrees,
+        ...(deps.ledger ? { ledger: deps.ledger } : {}),
+        ...(deps.changeState ? { changeState: deps.changeState } : {}),
+        ...(repo.net ? { auth: repo.net } : {}),
+        log: (c) => repo.commands.push(c),
+      });
+      res.cleaned = swept.cleaned;
+      for (const c of swept.cleaned) res.removedBranches.push(c.branch);
+      if (swept.cleaned.length)
+        res.actions.push(
+          `removed ${swept.cleaned.length} finished card branch(es): ${swept.cleaned.map((c) => `${c.branch} (${c.reason})`).join('; ')}`,
+        );
+      res.actions.push(...swept.notes);
+    }
   }
   if (shiftBusy) defer('worktree prune');
   else await repo.git(['worktree', 'prune'], true);

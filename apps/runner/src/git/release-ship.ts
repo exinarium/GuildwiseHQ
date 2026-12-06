@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   componentBumps,
   hasReleaseSection,
@@ -19,7 +19,7 @@ import {
 } from '@aom/shared';
 import { detectSignOff } from './dco.ts';
 import { appOfPlan } from './gh.ts';
-import { git, hasRemote, revParse } from './git.ts';
+import { git, hasRemote, redactOriginReason, revParse } from './git.ts';
 import {
   type AppTokenProbe,
   boundPostAsFor,
@@ -167,7 +167,8 @@ async function shipLocked(input: ReleaseShipInput, mr: MergeRepo): Promise<Relea
     };
   }
 
-  // the tag must not exist (a released version is never released again)
+  // the tag must not exist on origin (a released version is never released again). Only origin's answer decides: the
+  // clone's refs/tags can be written by sessions, so a forged local tag must not refuse the ship.
   const remoteTag = await git(
     repoPath,
     [...a.args, 'ls-remote', '--tags', 'origin', `refs/tags/${p.tag}`],
@@ -176,9 +177,9 @@ async function shipLocked(input: ReleaseShipInput, mr: MergeRepo): Promise<Relea
   if (remoteTag.exitCode !== 0)
     return fail(
       'prepare',
-      `could not list the tags of origin: ${(remoteTag.stderr || remoteTag.stdout).trim()}`,
+      `could not list the tags of origin of ${basename(repoPath)} for refs/tags/${p.tag}: ${redactOriginReason(remoteTag.stderr || remoteTag.stdout) || `git exited with ${remoteTag.exitCode}`}`,
     );
-  if (remoteTag.stdout.trim() !== '' || (await revParse(repoPath, `refs/tags/${p.tag}`)))
+  if (remoteTag.stdout.trim() !== '')
     return fail('prepare', `tag ${p.tag} already exists: this version was released; choose a higher version`);
 
   // 3. a commit that was made but not pushed (a failed push): push that one

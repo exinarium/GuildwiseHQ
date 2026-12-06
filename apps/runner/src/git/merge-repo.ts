@@ -16,6 +16,8 @@ import {
   type GitOptions,
   type GitResult,
   git,
+  type OriginRefs,
+  originRefs,
   originTip,
   revParse,
   setPushScope,
@@ -260,6 +262,13 @@ export async function originBaseAndHeadIn(
  */
 export const originTipStrictIn = (mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> =>
   originTip(mr.path, branch, { args: auth?.args ?? [], env: { ...(auth?.env ?? {}), GIT_DIR: mr.path } });
+
+/**
+ * `originRefs` from the private repository: one `ls-remote --symref origin HEAD refs/heads/<b>...`. Throws
+ * `OriginReadError` when origin cannot be asked. Never reads a ref of the shared clone.
+ */
+export const originRefsIn = (mr: MergeRepo, branches: string[] | 'all', auth?: Auth): Promise<OriginRefs> =>
+  originRefs(mr.path, branches, { args: auth?.args ?? [], env: auth?.env ?? {} }, { GIT_DIR: mr.path });
 
 /**
  * Runs `fn` in a throwaway worktree of the private repository, detached at `sha` (which must be in it). Leftovers of a

@@ -139,7 +139,8 @@ describe('T1: the devbox scenario (outside push, hand commit on local main, buil
     expect(await rebaseOntoBase(wt, 'main', null, null, undefined, { why: 'before the shift', report })).toBe(
       'up_to_date',
     );
-    expect(report).toEqual({ base: o1 });
+    // the same ls-remote also reports origin's default branch (the guard protects it)
+    expect(report).toEqual({ base: o1, originHead: 'main' });
     expect(sh(wt, 'git', ['rev-parse', 'HEAD'])).toBe(tip);
 
     // 9. finalize lands the reviewed tip on origin above the outside commit, without the hand commit
