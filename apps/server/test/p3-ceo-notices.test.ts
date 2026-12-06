@@ -6,6 +6,7 @@ import { closeSupersededNotices } from '../src/ceo/notice-supersede.ts';
 import { notifyOwner } from '../src/ceo/notify.ts';
 import { buildSnapshot } from '../src/ceo/snapshot.ts';
 import { loadCeo } from '../src/ceo/state.ts';
+import { DESK_WAITING_SQL } from '../src/queries/desk-attention.ts';
 import { appoint, ceo, graduate, keepOnline, startCeoShift, wakeNow } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -63,7 +64,7 @@ async function clean() {
 }
 
 /** An escalation on the owner's Desk (something that needs the owner). */
-async function escalation(title: string) {
+async function escalation(title: string, blocking = false) {
   const id = randomUUID();
   await seed(w, [
     {
@@ -77,7 +78,7 @@ async function escalation(title: string) {
           title,
           body: title,
           pinned: true,
-          blocking: false,
+          blocking,
           askedBy: { kind: 'system' },
         },
       },
@@ -369,7 +370,9 @@ describe('p3 card 3: superseded CEO notices close by themselves', () => {
     w.t.clock.advance(5_000);
     await ownerDismiss(esc);
     // the owner asks for new work
-    const fresh = await escalation('Set up the Bun toolchain for P4');
+    const fresh = await escalation('Set up the Bun toolchain for P4', true);
+    // For your information only (non-blocking): counted, never listed as needing the owner
+    await escalation('The nightly build got slower this week');
 
     const snap = await buildSnapshot(ctx(), orgId, 'desk');
     expect(snap).not.toContain('Urgent: pending on your Desk');
@@ -383,11 +386,13 @@ describe('p3 card 3: superseded CEO notices close by themselves', () => {
     expect(owner).not.toContain('Urgent: pending on your Desk');
     expect(owner).toContain('Desk items that need the owner now (replaces the earlier list)');
     expect(owner).toContain('Closed since your last turn');
+    expect(owner).not.toContain('The nightly build got slower this week');
+    expect(owner).toMatch(/For your information: \d+ open Desk items? that do not need the owner/);
     expect(owner).toContain('Bun install needs a decision - dismissed');
     // the list equals what is open now (the items that need the owner)
     const openNow = (await q(
-      `SELECT title FROM desk_items WHERE org_id=$1 AND status='open' AND (kind IN ('question','approval','escalation') OR blocking)
-         AND COALESCE(subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')`,
+      `SELECT d.title FROM desk_items d WHERE d.org_id=$1 AND ${DESK_WAITING_SQL}
+         AND COALESCE(d.subkind,'') NOT IN ('ceo_permission','ceo_notice','ceo_report','digest')`,
       [orgId],
     )) as { title: string }[];
     expect(openNow.map((x) => x.title)).toContain('Set up the Bun toolchain for P4');
