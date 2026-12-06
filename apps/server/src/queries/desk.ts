@@ -21,6 +21,13 @@ import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { userAvatarOf } from '../dto.ts';
 import { releaseViewFor } from '../release/approve.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';
+import {
+  DESK_WAITING_SQL,
+  type DeskRelease,
+  holdOf,
+  ORG_TIMEZONE_SQL,
+  releaseNote,
+} from './desk-attention.ts';
 import { digestItemsForDesk } from './digests.ts';
 import { phaseDeskBlock } from './phases.ts';
 
@@ -37,7 +44,9 @@ SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.s
        (SELECT json_build_object('id', ii.id, 'name', ii.name) FROM interests ii WHERE ii.project_id = d.project_id AND d.kind = 'rating') AS interest,
        (SELECT json_build_object('nudgedAt', f.last_nudge_at, 'nudgeCount', f.nudge_count)
           FROM desk_follow_ups f WHERE f.desk_item_id = d.id AND f.nudge_count > 0) AS follow_up,
-       (SELECT s.until FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1::uuid) AS my_snoozed_until
+       (SELECT s.until FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1::uuid) AS my_snoozed_until,
+       ${DESK_WAITING_SQL} AS attention_waiting,
+       ${ORG_TIMEZONE_SQL} AS org_timezone
   FROM desk_items d
   LEFT JOIN cards c ON c.id = d.card_id
   LEFT JOIN projects p ON p.id = d.project_id
@@ -75,11 +84,12 @@ export const deskOpenListedSql = (nowParam: string) =>
   `(d.status = 'open' AND d.routed_to = 'manager' AND NOT ${snoozedForUserSql(nowParam)})`;
 
 /**
- * An open listed item that counts as open (`counts.open` of the Desk, and the app badge): a legacy CEO decision item is
- * for review, not a decision waiting on the person.
+ * An open listed item that counts as open (`counts.open` of the Desk, and the app badge): only items Waiting on you
+ * (DESK_WAITING_SQL, the one classification). A legacy CEO decision item is for review, not a decision waiting on the
+ * person.
  */
 export const deskOpenCountedSql = (nowParam: string) =>
-  `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}')`;
+  `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}' AND ${DESK_WAITING_SQL})`;
 
 /** The strings of a stored list, at most `max` of them, each cut to `len` characters. */
 function stringList(v: unknown[], max: number, len: number): string[] {
@@ -437,7 +447,27 @@ export function toDeskDto(
         }
       : {}),
     canAnswer: r.status === 'open' && canAnswerItem(r, userId, role, orgRoles.get(r.org_id) ?? null),
+    ...attentionOf(r),
     createdAt: iso(r.created_at) as string,
+  };
+}
+
+/** The item's attention fields (DESK_WAITING_SQL, selected as `attention_waiting`). */
+export function attentionOf(
+  r: Row,
+  now: Date = new Date(),
+): Pick<DeskItemDto, 'attention' | 'holds' | 'releasedNote' | 'attentionTrail'> {
+  const waiting = r.attention_waiting === true;
+  const trail = Array.isArray(r.attention_trail) ? (r.attention_trail as Array<Record<string, unknown>>) : [];
+  return {
+    attention: waiting ? 'waiting' : 'fyi',
+    holds: waiting ? holdOf(r) : null,
+    releasedNote: r.released ? releaseNote(r.released as DeskRelease, r.org_timezone, now) : null,
+    attentionTrail: trail.map((t) => ({
+      at: iso(t.at as string) ?? String(t.at),
+      kind: t.kind as 'released' | 'closed' | 'waiting_again',
+      note: String(t.note ?? ''),
+    })),
   };
 }
 
@@ -473,7 +503,7 @@ async function rolesOf(db: Queryable, userId: string): Promise<Map<string, Proje
 }
 
 /**
- * `GET /api/desk`. Open items are ordered pinned DESC, blocking DESC, affected-card count DESC, age ASC; closed
+ * `GET /api/desk`. Open items are ordered Waiting on you first, then pinned DESC, blocking DESC, affected-card count DESC, age ASC; closed
  * items (answered, dismissed, superseded) follow, newest first.
  */
 export async function listDesk(
@@ -510,7 +540,7 @@ export async function listDesk(
           // Next to the open items: what the CEO decided on a question or stop-loss (resolved, the decision on the item) until the owner reviews it.
           `${SELECT} WHERE ${scope} AND (${deskOpenListedSql('$4')}
               OR (d.status <> 'open' AND d.subkind IS DISTINCT FROM '${CEO_DECISION_SUBKIND}' AND ${UNREVIEWED_CEO_DECISION_SQL}))
-            ORDER BY d.pinned DESC, d.blocking DESC, cardinality(d.affected_card_ids) DESC, d.created_at ASC, d.id`,
+            ORDER BY attention_waiting DESC, d.pinned DESC, d.blocking DESC, cardinality(d.affected_card_ids) DESC, d.created_at ASC, d.id`,
           openParams,
         );
   const closed =
@@ -539,7 +569,8 @@ export async function listDesk(
       ),
     );
   if (holds) await attachHolds(db, holds.runners, items);
-  if (opts.snoozed) return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length } };
+  if (opts.snoozed)
+    return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length, waiting: 0, fyi: 0 } };
   const snoozedCount =
     opts.status === 'closed'
       ? undefined
@@ -552,11 +583,15 @@ export async function listDesk(
   // CEO decisions are for review, not decisions waiting on the user: they are not part of the open count
   // (the open count is deskOpenCountedSql, which the app badge uses too).
   const decisions = items.filter((i) => i.ceoDecision && !i.ceoDecision.reviewed).length;
-  const legacyDecisions = openItems.filter((i) => i.subkind === CEO_DECISION_SUBKIND).length;
+  // Only items Waiting on you count as open (the same rule as deskOpenCountedSql and the badge).
+  const counted = openItems.filter((i) => i.subkind !== CEO_DECISION_SUBKIND);
+  const waiting = counted.filter((i) => i.attention === 'waiting').length;
   return {
     items,
     counts: {
-      open: openItems.length - legacyDecisions,
+      open: waiting,
+      waiting,
+      fyi: counted.length - waiting,
       ...(decisions > 0 ? { ceoDecisions: decisions } : {}),
       blocking: openItems.filter((i) => i.blocking).length,
       urgent: openItems.filter((i) => i.urgent).length,

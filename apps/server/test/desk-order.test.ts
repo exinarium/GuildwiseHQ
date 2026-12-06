@@ -100,7 +100,8 @@ describe('desk order (docs/ARCHITECTURE.md section 15)', () => {
       blocking: false,
       urgent: true,
     });
-    expect(res.counts).toEqual({ open: 7, blocking: 3, urgent: 4, workstationHolds: 0 });
+    // The affected cards are not real cards, so nothing here holds a live subject: every item is For your information.
+    expect(res.counts).toEqual({ open: 0, waiting: 0, fyi: 7, blocking: 3, urgent: 4, workstationHolds: 0 });
     expect(mails).toEqual([]);
   });
 

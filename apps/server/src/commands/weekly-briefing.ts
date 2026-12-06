@@ -5,6 +5,7 @@ import { nextBestActions, valueReport } from '../costs/value.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type BriefingData, type BriefingItem, briefingIsEmpty, briefingMail } from '../mail/briefing.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
+import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 
 /**
  * The Monday briefing (backlog #38): one mail per active member and organization, due Monday 08:00 in the
@@ -117,15 +118,18 @@ export async function gatherBriefing(
       ORDER BY COALESCE(blocked_since, updated_at)`,
     [projectIds, now],
   );
-  const waiting = await rows(
+  // Only items Waiting on you (DESK_WAITING_SQL, the one classification) are listed as waiting; the rest is a count.
+  const desk = await rows(
     ctx.pool,
-    `SELECT d.title, d.kind, d.subkind, d.addressee_user_id FROM desk_items d
+    `SELECT d.title, d.kind, d.subkind, d.addressee_user_id, ${DESK_WAITING_SQL} AS is_waiting FROM desk_items d
       WHERE d.org_id = $2 AND d.status='open' AND d.routed_to='manager' AND d.kind <> 'rating'
         AND COALESCE(d.subkind,'') NOT IN ('${DESK_SUBKIND.claudeAuthExpired}','${DESK_SUBKIND.mcpNeedsSignIn}')
         AND ${DESK_VISIBLE}
       ORDER BY d.created_at`,
     [userId, orgId],
   );
+  const waiting = desk.filter((w) => w.is_waiting === true);
+  const fyiCount = desk.length - waiting.length;
   const healthRows = await rows(
     ctx.pool,
     `SELECT title, body FROM desk_items
@@ -146,6 +150,7 @@ export async function gatherBriefing(
       approvals: waiting.filter((w) => w.kind === 'approval').length,
       items: waiting.slice(0, LIST_MAX).map((w) => ({ title: w.title, path: '/desk' })),
     },
+    ...(fyiCount > 0 ? { fyi: { count: fyiCount } } : {}),
     blocked: {
       count: blocked.length,
       items: blocked

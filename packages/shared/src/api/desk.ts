@@ -20,6 +20,42 @@ export const DeskLedgerChoiceSchema = z.object({
 });
 export type DeskLedgerChoice = z.infer<typeof DeskLedgerChoiceSchema>;
 
+/** Waiting on you, or For your information. */
+export const DeskAttention = z.enum(['waiting', 'fyi']);
+export type DeskAttention = z.infer<typeof DeskAttention>;
+
+/** The action a Waiting on you item asks of the owner. */
+export const DeskHoldAction = z.enum([
+  'approve_design',
+  'merge',
+  'answer_question',
+  'approve_deploy',
+  'approve_release',
+  'other',
+]);
+export type DeskHoldAction = z.infer<typeof DeskHoldAction>;
+
+/** What a Waiting on you item holds: the action, a human label ("approve design") and its subject. */
+export const DeskHoldSchema = z.object({
+  action: DeskHoldAction,
+  label: z.string(),
+  subject: z.object({
+    kind: z.enum(['card', 'deploy', 'release', 'request', 'other']),
+    id: z.string().nullable(),
+    /** The card ref, the release version, ... */
+    ref: z.string().nullable(),
+  }),
+});
+export type DeskHold = z.infer<typeof DeskHoldSchema>;
+
+/** One entry of an item's attention trail: released to FYI, closed by the system, or waiting again. */
+export const DeskAttentionStepSchema = z.object({
+  at: IsoTime,
+  kind: z.enum(['released', 'closed', 'waiting_again']),
+  note: z.string(),
+});
+export type DeskAttentionStep = z.infer<typeof DeskAttentionStepSchema>;
+
 export const DeskItemDtoSchema = z.object({
   id: z.uuid(),
   kind: DeskItemKind,
@@ -324,6 +360,14 @@ export const DeskItemDtoSchema = z.object({
       snoozedUntil: IsoTime.nullable(),
     })
     .optional(),
+  /** Waiting on you (something cannot move until you act) or For your information. Set on every item by the server. */
+  attention: DeskAttention.optional(),
+  /** What a waiting item holds: the action you must take and its subject. Null for FYI items. */
+  holds: DeskHoldSchema.nullable().optional(),
+  /** Why an item stopped waiting on you, e.g. "GWP-45 merged at 01:57, no longer needs you" (org time zone). */
+  releasedNote: z.string().nullable().optional(),
+  /** Releases, system closes and re-arms of the item, oldest first. */
+  attentionTrail: z.array(DeskAttentionStepSchema).optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -349,6 +393,10 @@ export const DeskListResponseSchema = z.object({
     workstationHolds: z.number().int().optional(),
     /** Open items you have snoozed (left out when none): hidden from the list and from the counts above until they come back. */
     snoozed: z.number().int().optional(),
+    /** Open items Waiting on you (the same number as `open` and the app badge). */
+    waiting: z.number().int().optional(),
+    /** Open items For your information (not part of `open`). */
+    fyi: z.number().int().optional(),
   }),
 });
 export type DeskListResponse = z.infer<typeof DeskListResponseSchema>;

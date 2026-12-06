@@ -100,7 +100,7 @@ describe('raising a question', () => {
       card: { ref: a.ref, projectKey: 'TOY', status: 'blocked' },
       canAnswer: true,
     });
-    expect(counts).toEqual({ open: 1, blocking: 1, urgent: 1, workstationHolds: 0 });
+    expect(counts).toEqual({ open: 1, waiting: 1, fyi: 0, blocking: 1, urgent: 1, workstationHolds: 0 });
     const board = await ok<any>(
       w.t.req('GET', `/api/board?projectId=${w.projectId}`, { cookie: w.owner.cookie }),
     );

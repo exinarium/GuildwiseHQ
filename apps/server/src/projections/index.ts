@@ -18,6 +18,7 @@ import { costProjectors } from './costs.ts';
 import { deliveryProjectors } from './delivery.ts';
 import { designGateProjectors } from './design-gate.ts';
 import { deskProjectors } from './desk.ts';
+import { DESK_RELEASE_EVENTS, releaseDeskHolds } from './desk-attention.ts';
 import { devopsProjectors } from './devops.ts';
 import { discoveryProjectors } from './discovery.ts';
 import { documentProjectors } from './documents.ts';
@@ -173,6 +174,19 @@ const RELEASES_HELD_DESIGNS = new Set([
   'ClaimReleased',
 ]);
 
+/**
+ * Events after which an open Desk item may no longer hold anything live: every card event (merged, done, cancelled, moved
+ * past an approval step), the finalize and QA events, and the Desk events that raise or merge an item. The release runs
+ * last for its event, after the card and testing projectors (`finalize_result`).
+ */
+const RELEASES_DESK_HOLDS = new Set([
+  ...Object.keys(cardProjectors),
+  ...Object.keys(subworkflowProjectors),
+  ...Object.keys(testingProjectors),
+  'CardMergeVerified',
+  ...DESK_RELEASE_EVENTS,
+]);
+
 export function buildProjectors(): ProjectorMap {
   const map: ProjectorMap = {};
   for (const d of domains) {
@@ -185,6 +199,11 @@ export function buildProjectors(): ProjectorMap {
   for (const type of RELEASES_HELD_DESIGNS) {
     const list = map[type] ?? [];
     list.push((tx, e) => releaseHeldDesigns(tx, e));
+    map[type] = list;
+  }
+  for (const type of RELEASES_DESK_HOLDS) {
+    const list = map[type] ?? [];
+    list.push((tx, e) => releaseDeskHolds(tx, e));
     map[type] = list;
   }
   return map;

@@ -432,6 +432,7 @@ export async function resolveLargeMergeIn(
             action,
             error: `Merge not approved${note ? `: ${note}` : ''}`,
             conflictedFiles: [],
+            deskItemId: item.id,
           },
         },
         actor: userActor(user.id),

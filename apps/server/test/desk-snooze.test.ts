@@ -84,33 +84,34 @@ async function age(ms: number) {
 
 describe('snoozed Desk items', () => {
   it('hides a snoozed item from the snoozer’s list and counts but not from another person', async () => {
+    // `a` is For your information (listed, not counted); `b` is Waiting on you.
     const a = await raise();
     const b = await raise({ blocking: true });
-    expect((await desk(w.owner)).counts).toMatchObject({ open: 2, blocking: 1 });
+    expect((await desk(w.owner)).counts).toMatchObject({ open: 1, blocking: 1, fyi: 1 });
     const badgeBefore = await badgeCountFor(w.t.app.ctx, w.owner.id);
     await ok(snooze(b, 2));
     const mine = await desk(w.owner);
     expect(ids(mine)).toEqual([a]);
-    expect(mine.counts).toMatchObject({ open: 1, blocking: 0, snoozed: 1 });
+    expect(mine.counts).toMatchObject({ open: 0, blocking: 0, snoozed: 1 });
     // the other person still sees and counts it
     const theirs = await desk(m);
     expect(ids(theirs).sort()).toEqual([a, b].sort());
-    expect(theirs.counts).toMatchObject({ open: 2, blocking: 1 });
+    expect(theirs.counts).toMatchObject({ open: 1, blocking: 1 });
     expect(theirs.counts.snoozed).toBeUndefined();
     // the push badge agrees with the list
     expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(badgeBefore - 1);
-    expect(await badgeCountFor(w.t.app.ctx, m.id)).toBe(2);
+    expect(await badgeCountFor(w.t.app.ctx, m.id)).toBe(1);
     expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(mine.counts.open);
   });
 
   it('the badge counts what the Desk counts open: no agent-routed item, no legacy CEO decision, no snoozed item', async () => {
-    const normal = await raise();
-    const routed = await raise({ routedTo: 'agent' });
+    const normal = await raise({ blocking: true });
+    const routed = await raise({ routedTo: 'agent', blocking: true });
     const legacy = await raise(
       { kind: 'alert', subkind: 'ceo_decision', title: 'CEO decision: use Stripe' },
       'DeskItemCreated',
     );
-    const snoozed = await raise();
+    const snoozed = await raise({ blocking: true });
     await ok(snooze(snoozed, 2));
     const rows = await q(`SELECT id, status, routed_to, subkind FROM desk_items WHERE id = ANY($1)`, [
       [normal, routed, legacy, snoozed],
@@ -124,7 +125,7 @@ describe('snoozed Desk items', () => {
   });
 
   it('brings the item back when the snooze ends, and the reminder fires', async () => {
-    const id = await raise();
+    const id = await raise({ blocking: true });
     await ok(snooze(id, 2));
     expect(ids(await desk(w.owner))).toEqual([]);
     w.t.clock.setOffset(2 * DAY + 1000);

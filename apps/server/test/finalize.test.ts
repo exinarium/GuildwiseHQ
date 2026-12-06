@@ -172,6 +172,25 @@ describe('finalize', () => {
     expect(c.finalize_error).toContain('not yet');
   });
 
+  it('a refused large merge keeps the owner answer on its Desk item, with no system close in its trail', async () => {
+    const card = await cardAtFinalize({ title: 'Large refused trail' }, true);
+    const out = await finalize(card.id);
+    await ok(
+      w.t.req('POST', `/api/desk/${out.deskItemId}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'rejected', note: 'needs more work' },
+      }),
+    );
+    const [item] = await q('SELECT * FROM desk_items WHERE id=$1', [out.deskItemId]);
+    expect(item).toMatchObject({
+      status: 'answered',
+      answer: 'needs more work',
+      answer_option: 'rejected',
+      answered_by: w.owner.id,
+    });
+    expect((item!.attention_trail as Array<{ kind: string }>).filter((t) => t.kind === 'closed')).toEqual([]);
+  });
+
   it('pr on a large card needs no approval (only merges do)', async () => {
     const card = await cardAtFinalize({ title: 'Large pr', completionAction: 'pr' }, true);
     const from = r.received.length;
