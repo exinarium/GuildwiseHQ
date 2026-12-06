@@ -1,5 +1,10 @@
 import type { EventOf, EventType } from '@aom/shared';
-import { appendE2eChange, e2eChangesOf, reopenE2eChanges, resolveE2eChange } from '../commands/e2e-changes.ts';
+import {
+  appendE2eChange,
+  e2eChangesOf,
+  reopenE2eChanges,
+  resolveE2eChange,
+} from '../commands/e2e-changes.ts';
 import { exec, one } from '../db/sql.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
 import { mutateCard } from './util.ts';
