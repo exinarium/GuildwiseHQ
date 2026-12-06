@@ -2340,7 +2340,7 @@ unit runs under their own 10-minute budget.
 - **Time bound.** The runner's whole work for one handoff has one deadline, `HANDOFF_WORK_BUDGET_MS` (8 minutes): the
   dependency refresh (at most `HANDOFF_PREP_BUDGET_MS`, 1 minute, retried at the next handoff when it did not finish),
   then the checks (at most 6 minutes) and the unit runs (what is left, at most 10 minutes), each check and unit run also
-  within its own limit; a run cut by the deadline is a `timeout`, which refuses. The server's verdict wait adds at most
+  within its own limit; a check (lint, format, typecheck) cut by the deadline is a `timeout`, which refuses; a unit run cut by it follows "Not finished, no failures" below. The server's verdict wait adds at most
   2 minutes, so `aom handoff` returns within 10 minutes, inside a card shift's default command wait (11 minutes; the agent
   is told to allow 15). A shift with confirmed checks but no card worktree or start commit is refused, never let through.
 
@@ -2416,6 +2416,26 @@ unit runs under their own 10-minute budget.
   argument of its own; one argument per file, a name starting with `-` given as `./-name`) gets the card's changed paths that exist at the head and lie in the suite's folder (the deepest folder wins), relative to it; more
   than 200 runs the whole suite. A failing test file, a timeout or an error refuses. A suite without `handoffCmd` is
   `regression_only` ("not run at handoff: runs at regression") and does not block. Testers never get unit suites.
+- **Not finished, no failures.** A unit run that runs out of time (its own timeout, the group budget or the handoff
+  deadline) is read for failures first: any failing test in its output (a `FAIL <file>` line, a vitest `file (N tests | M
+  failed)` line or `×` mark, which a non-TTY vitest prints before its final summary, a jest `✕`, or an `N failed` count)
+  makes it `failed`, which refuses every time. With none it is `timeout` with `unfinished: 'timed_out'` ("not finished, no
+  failures: ..."); a unit job the deadline never reached is `timeout` with `unfinished: 'not_run'` ("not run: deadline
+  reached"). No new status exists, so an older server or runner sees a plain `timeout` and refuses as before. Checks (lint,
+  format, typecheck) get no such allowance: a timeout or an unreached check refuses every time, because the Test stage has
+  no way to rerun a check in full. When every blocking result is such an unfinished unit run, the runner does not refuse:
+  it sends the handoff and the **server decides**. The first time on a card it refuses with "Handoff checks not finished
+  (no failures)" and records it as a card thread message with `data.handoffChecks.unfinished` (the builder runs `aom
+  handoff` again; the runs that passed at this commit are cached for the shift, so the unfinished ones get the whole time).
+  The count is those messages (no extra column): per card, never reset by a rework round, new shift, runner restart or a
+  failure, and only the server writes it. The second time the handoff is accepted, the card follows its normal path
+  (review, then Test), and a system note names the suites ("Handoff checks not finished (no failures): unit apps/server
+  timed out, apps/web and packages/shared not run; the full suites run in Test."). In Test, the tester's brief carries
+  those suites as `regressionUnits` and `handoffUnfinished {note, suites}`; the runner runs them whole, each with its own
+  `timeoutMin` and its own `AOM_TEST_RUN_ID`, and `aom test pass` is refused until each has a passing measured result (a
+  tester runner without `checks:2` gets a card note instead). A failing test never gets the allowance. If the server is
+  unreachable when the first such report is sent, the agent is told "Queued" and the refusal arrives later, as for any
+  server refusal.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a

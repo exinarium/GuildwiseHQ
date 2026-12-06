@@ -13,7 +13,7 @@ import {
 import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
-import { failingTestFiles, handoffUnitRuns, unitCounts } from './units.ts';
+import { failingTestFiles, failureSeen, handoffUnitRuns, unitCounts } from './units.ts';
 
 /** The most output of one check the runner keeps in memory (the rest is dropped and the result says so). */
 export const CHECK_OUTPUT_CAP = 2 * 1024 * 1024;
@@ -247,7 +247,7 @@ const missingLine = (output: string): string | undefined =>
     ?.trim()
     .slice(0, 200);
 
-type Verdict = Pick<CheckEvidence, 'status' | 'summary'>;
+type Verdict = Pick<CheckEvidence, 'status' | 'summary' | 'unfinished'>;
 
 /** What did not produce a verdict, or null when the run ended normally. */
 function noVerdict(timeoutMin: number, c: Captured): Verdict | null {
@@ -295,6 +295,21 @@ export function judge(suite: Pick<IntegrationSuite, 'timeoutMin'>, c: Captured, 
 /** A unit run's verdict: passed (exit 0), failed (failing test files named), timeout, or error. */
 export function judgeUnit(timeoutMin: number, c: Captured, failing: readonly string[]): Verdict {
   const nv = noVerdict(timeoutMin, c);
+  if (nv && nv.status === 'timeout') {
+    // Ran out of time: a failure seen before the cut is a failure; otherwise "not finished, no failures" (GWP-118).
+    const f = failureSeen(stripAnsi(c.output));
+    const names = [...new Set([...failing, ...f.files])];
+    if (f.seen || names.length)
+      return {
+        status: 'failed',
+        summary: `${names.length ? plural(names.length, 'test file') : 'tests'} failing (timed out before the run finished)`,
+      };
+    return {
+      status: 'timeout',
+      unfinished: 'timed_out',
+      summary: `not finished, no failures: timed out after ${plural(timeoutMin, 'minute')}`,
+    };
+  }
   if (nv) return nv;
   if (c.exitCode === 0) return { status: 'passed', summary: 'passed' };
   if (c.exitCode === 126 || c.exitCode === 127 || (failing.length === 0 && MISSING_TOOL.test(c.output)))
@@ -405,6 +420,9 @@ function refusalText(blocking: Array<{ ev: CheckEvidence; log: string }>, scope?
         `${what} "${ev.name}" (\`${ev.command}\`) could not run: this is an environment problem on this workstation, not a failure in your code: ${ev.summary}.`,
         `Ask DevOps to start it (\`aom devops "start the test service ${ev.environment}"\`) or ask with \`aom question --topic environment\`, quoting this. Do not change or skip tests to get around it.`,
       );
+      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+    } else if (ev.unfinished) {
+      lines.push(`${what} "${ev.name}" (\`${ev.command}\`) did not finish (no failures): ${ev.summary}.`);
       if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
     } else if (ev.status === 'error' || ev.status === 'timeout') {
       lines.push(
@@ -563,6 +581,21 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       }
       const remaining = budget - (now() - started);
       if (remaining <= 1000) {
+        if (job.kind === 'unit') {
+          evidence.push({
+            ...base,
+            status: 'timeout',
+            unfinished: 'not_run',
+            exitCode: null,
+            durationMs: 0,
+            summary: 'not run: deadline reached',
+            introduced: [],
+            elsewhere: [],
+            elsewhereCount: 0,
+          });
+          logs.push('');
+          continue;
+        }
         fail(
           'error',
           deadlineCut
@@ -607,6 +640,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       const budgetText = `timed out: the ${budget >= 60_000 ? `${Math.round(budget / 60_000)}-minute` : `${Math.round(budget / 1000)}-second`} budget for these runs ran out`;
       if (job.kind === 'unit') {
         const failing = failingTestFiles(output);
+        const timedOutFailing = cap.timedOut ? failureSeen(output).files : undefined;
         const env = environmentProblem(cap, failing, l);
         const counts = countsText(output);
         const judged = judgeUnit(job.timeoutMin, cap, failing);
@@ -617,12 +651,19 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
             : counts && judged.status === 'failed'
               ? { ...judged, summary: `${judged.summary} (${counts})` }
               : judged;
-        const verdict = budgetCut ? { ...v0, summary: budgetText } : v0;
+        const verdict: Verdict = !budgetCut
+          ? v0
+          : v0.unfinished
+            ? { ...v0, summary: `not finished, no failures: ${budgetText}` }
+            : v0.status === 'failed'
+              ? v0
+              : { ...v0, summary: budgetText };
         const prefix = suite.cwd && suite.cwd !== '.' ? `${suite.cwd.replace(/\/+$/, '')}/` : '';
-        const named = failing.map((f) => `FAIL ${prefix}${f}`);
+        const named = (timedOutFailing ?? failing).map((f) => `FAIL ${prefix}${f}`);
         ev = {
           ...base,
           status: verdict.status,
+          ...(verdict.unfinished ? { unfinished: verdict.unfinished } : {}),
           exitCode: cap.exitCode,
           durationMs,
           summary: verdict.summary.slice(0, 500),
@@ -736,7 +777,11 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         ? `${n}: ${e.summary}`
         : e.status === 'regression_only'
           ? `${n} not run at handoff (runs at regression)`
-          : `${n} ${e.status}`;
+          : e.unfinished === 'not_run'
+            ? `${n} not run (deadline reached)`
+            : e.unfinished
+              ? `${n} not finished (no failures)`
+              : `${n} ${e.status}`;
   });
   const summary = bits.length ? `Checks: ${bits.join('; ')}.` : '';
   return { evidence, blocking, refusal, summary };

@@ -280,4 +280,56 @@ describe('who gets the checks brief', () => {
     expect(at('builder', { worktree: 'create' }, { is_devops: true })).toEqual({});
     expect(at('builder', { worktree: 'create' }).checks?.units?.map((x) => x.name)).toEqual(['unit shared']);
   });
+
+  it('the Test stage brief names the unit suites the builder handoff did not finish (GWP-118), only for a tester with checks:2', () => {
+    const unfinishedCheck = (name: string, unfinished: string) => ({
+      name,
+      command: 'x',
+      cwd: '.',
+      kind: 'unit',
+      status: 'timeout',
+      unfinished,
+      summary: 's',
+      introduced: [],
+      elsewhere: [],
+      elsewhereCount: 0,
+    });
+    const withEvidence = (checks: unknown[]) => ({
+      ...card(),
+      build_evidence: { sha: 'a'.repeat(40), commands: [], at: 'x', checks },
+    });
+    const test = { id: 'test', worktree: 'reuse' };
+    const tester = { role_key: 'tester' } as never;
+    const b = checksBrief(
+      withEvidence([unfinishedCheck('unit shared', 'timed_out')]) as never,
+      project() as never,
+      test,
+      tester,
+      true,
+    );
+    expect(b.regressionUnits?.map((x) => x.name)).toEqual(['unit shared']);
+    expect(b.handoffUnfinished?.suites).toEqual(['unit shared']);
+    expect(b.handoffUnfinished?.note).toContain('the full suites run in Test');
+    expect(
+      checksBrief(
+        withEvidence([unfinishedCheck('unit shared', 'timed_out')]) as never,
+        project() as never,
+        test,
+        tester,
+        false,
+      ).regressionUnits,
+    ).toBeUndefined();
+    expect(
+      checksBrief(withEvidence([]) as never, project() as never, test, tester, true).handoffUnfinished,
+    ).toBeUndefined();
+    expect(
+      checksBrief(
+        withEvidence([unfinishedCheck('unit shared', 'timed_out')]) as never,
+        project() as never,
+        { id: 'review', worktree: 'reuse' },
+        tester,
+        true,
+      ).handoffUnfinished,
+    ).toBeUndefined();
+  });
 });

@@ -664,6 +664,16 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
+   * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
+   */
+  handoffUnfinished: z
+    .object({
+      note: z.string().max(1000),
+      suites: z.array(z.string().max(60)).max(UNIT_SUITES_MAX),
+    })
+    .optional(),
   /** lean team: the build and unit test evidence of the card's handoff, bound to a commit (reviewers read it instead of building). */
   buildEvidence: z
     .object({
