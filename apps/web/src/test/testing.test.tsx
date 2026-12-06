@@ -71,7 +71,7 @@ describe('board waiting state', () => {
 });
 
 describe('board finalize approval state', () => {
-  it('shows the Awaiting your approval badge for a merge waiting on the manager', () => {
+  it('shows the Awaiting merge approval badge for a merge waiting on the manager', () => {
     const board: BoardResponse = {
       projectId: ID(1),
       workflowKey: 'code',
@@ -101,7 +101,7 @@ describe('board finalize approval state', () => {
       ],
     };
     wrap(<BoardView board={board} />);
-    expect(screen.getByTestId('waiting-badge').textContent).toBe('Awaiting your approval');
+    expect(screen.getByTestId('waiting-badge').textContent).toBe('Awaiting merge approval');
   });
 });
 

@@ -54,6 +54,7 @@ import { escapeLike, iso, one, type Queryable, type Row, rows } from '../db/sql.
 import { dependencyStates, landedSql } from '../dispatcher/dependencies.ts';
 import { notFound } from '../errors.ts';
 import { delegationSteps } from '../sessions/delegate-grants.ts';
+import { waitingOnYouByCard } from './desk.ts';
 import { cardPhaseRef } from './phases.ts';
 import { publicationOfCard } from './research.ts';
 import { startedByMap, subworkflowsPanel, waitingChildren } from './subworkflows.ts';
@@ -628,6 +629,12 @@ export async function getBoard(
   const columns = boardColumnsWith(wf.definition as WorkflowDefinition, others);
   const workability = await cardWorkability(ctx, cards);
   const notices = await boardNotices(ctx, userId, project, cards);
+  const waitingOnYou = await waitingOnYouByCard(
+    ctx.pool,
+    userId,
+    cards.map((c) => c.id as string),
+    ctx.clock.now(),
+  );
   // Designs made before their dependencies landed: the refs still not landed (computed now, so a landed one drops out).
   const heldIds = cards
     .filter((c) => (c.design_review as { state?: string } | null)?.state === 'waiting')
@@ -757,6 +764,7 @@ export async function getBoard(
       ...(heldIds.includes(c.id) ? { designHeld: { waitingFor: heldRefs.get(c.id) ?? [] } } : {}),
       phase: c.phase_id ? { id: c.phase_id, ref: c.phase_ref, assignment: c.phase_assignment } : null,
       ...(notices.blocked.has(c.id) ? { blockedReason: notices.blocked.get(c.id) as BlockedReason } : {}),
+      waitingOnYou: waitingOnYou.get(c.id) ?? [],
       ...(notices.hygiene.has(c.id) ? { hygiene: notices.hygiene.get(c.id) as CardHygiene[] } : {}),
       // A paused budget holds back what is still queued; a warning or override matters to anything not finished.
       ...(notices.budget &&
