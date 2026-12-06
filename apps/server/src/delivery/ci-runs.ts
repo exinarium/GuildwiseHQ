@@ -447,19 +447,19 @@ export async function sweepStaleCiRuns(ctx: Ctx): Promise<number> {
   const now = ctx.clock.now();
   const stale = await rows(
     ctx.pool,
-    `SELECT r.*, w.name AS workstation_name, c.status AS command_status,
+    `SELECT r.*, w.name AS workstation_name, c.status AS command_status, c.attempts AS command_attempts,
             EXISTS (SELECT 1 FROM workstation_capabilities wc
                      WHERE wc.workstation_id = r.workstation_id AND $2 = ANY(wc.capabilities)) AS reports_start
        FROM ci_runs r
        LEFT JOIN workstations w ON w.id = r.workstation_id
        LEFT JOIN runner_commands c ON c.id = r.command_id
       WHERE r.status='running'
-        AND (r.deadline_at < $1 OR (r.started_at IS NULL AND c.status='pending' AND c.expires_at < $1))`,
+        AND (r.deadline_at < $1 OR (r.started_at IS NULL AND c.status='pending' AND c.attempts = 0 AND c.expires_at < $1))`,
     [now, CI_RUN_STARTED_CAPABILITY],
   );
   for (const r of stale) {
     const computer = r.workstation_name ?? 'the workstation';
-    const pickedUp = r.command_status && r.command_status !== 'pending';
+    const pickedUp = r.command_status && (r.command_status !== 'pending' || r.command_attempts > 0);
     await finishRun(ctx, r, {
       outcome: 'error',
       error: !pickedUp

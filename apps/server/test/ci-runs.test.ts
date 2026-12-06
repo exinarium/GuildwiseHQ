@@ -422,6 +422,24 @@ describe('the deadline counts from when the workstation starts the run', () => {
     expect(r.error).toMatch(/never picked it up$/);
   });
 
+  it.each([
+    ['a runner that reports its start', [CI_RUN_STARTED_CAPABILITY]],
+    ['an old runner', []],
+  ])(
+    'a sent command requeued by a reconnect after it expired does not close the run early (%s)',
+    async (_n, caps) => {
+      await setCaps(caps as string[]);
+      const id = await start((caps as string[]).length ? '3'.repeat(40) : '4'.repeat(40), 'pending');
+      await q(
+        `UPDATE runner_commands SET attempts = 1 WHERE id=(SELECT command_id FROM ci_runs WHERE id=$1)`,
+        [id],
+      );
+      clock().advance(CI_RUN_DELIVERY_MS + MIN);
+      await sweepStaleCiRuns(ctx());
+      expect((await runRow(id)).status).toBe('running');
+    },
+  );
+
   it('a runner that does not report its start keeps the deadline counted from the request', async () => {
     await setCaps([]);
     const t0 = clock().now().getTime();
