@@ -56,6 +56,24 @@ export const DeskAttentionStepSchema = z.object({
 });
 export type DeskAttentionStep = z.infer<typeof DeskAttentionStepSchema>;
 
+/** A `ci_blocked` item ("<Env> is blocked: CI fails in …"): one failing repository, its failing jobs and its CI link. */
+export const DeskCiBlockedRepoSchema = z.object({
+  repoName: z.string(),
+  commit: z.string(),
+  state: z.string(),
+  link: z.string(),
+  jobs: z.array(
+    z.object({
+      name: z.string(),
+      status: z.string(),
+      summary: z.string(),
+      failingStep: z.object({ name: z.string(), command: z.string() }).nullable(),
+      logTail: z.array(z.string()),
+    }),
+  ),
+});
+export type DeskCiBlockedRepo = z.infer<typeof DeskCiBlockedRepoSchema>;
+
 export const DeskItemDtoSchema = z.object({
   id: z.uuid(),
   kind: DeskItemKind,
@@ -205,6 +223,9 @@ export const DeskItemDtoSchema = z.object({
       env: z.string().optional(),
       commit: z.string().optional(),
       projectKey: z.string().optional(),
+      /** `ci_blocked` items: the project the actions act on (with `env`) and each failing repository. */
+      projectId: z.string().optional(),
+      repos: z.array(DeskCiBlockedRepoSchema).max(50).optional().catch(undefined),
       /** code v7 design gate (`approval_step` at the gate): the existing design report the owner approves. */
       design: z
         .object({ reportPath: z.string().nullable(), commit: z.string().nullable(), summary: z.string() })
