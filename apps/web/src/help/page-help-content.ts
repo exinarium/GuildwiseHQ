@@ -1534,7 +1534,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Dismiss button',
-        text: 'Close the item without answering. The asker is told you declined (a step waiting on a workstation: only the notice closes).',
+        text: 'On an item for your information: close it as read in one click, with Undo. Other items ask you to confirm first; on a waiting question the button is Decline and the asker is told you declined (a step waiting on a workstation: only the notice closes).',
+      },
+      {
+        name: 'Mark all as read',
+        text: 'In the For your information header: dismiss every item that section shows, within the filter, in one click. Never touches Waiting on you items. Undo brings them back.',
+      },
+      {
+        name: 'Restore button',
+        text: 'Under Answered and closed: put a dismissed item back on the desk.',
       },
       {
         name: 'Approve/Reject buttons',
@@ -1550,7 +1558,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'desk#answering',
-    tips: ['Press g then d to go to the desk', 'Items are grouped by priority to show what needs you most'],
+    tips: ['Press g then d to go to the desk', 'Waiting on you comes first; For your information is below it'],
   },
   '/help': {
     title: 'Help',

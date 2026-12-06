@@ -5,7 +5,7 @@ keywords: [desk, question, approval, blocking, standing order, ledger]
 order: 8
 ---
 
-The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are grouped as **Needs you first**, **Blocking work**, **Decisions** and **Heads-up**.
+The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are split into two sections: **Waiting on you** first, then **For your information**. The header counts both ("2 waiting on you · 5 for your information"), and the filters apply to both sections.
 
 ## Desk items {#desk-items}
 
@@ -16,6 +16,7 @@ Each item shows:
 - **What they are doing**: which card or project.
 - **The question**: with options and a recommendation.
 - **How many cards are blocked**: a count of cards waiting on this answer, and the item's age.
+- **What it holds** (Waiting on you): for example "Holds GWP-45: merge". An item that stopped waiting on its own shows why, for example "GWP-45 merged at 01:57, no longer needs you".
 
 The desk also has the filters **Handled by CEO** and **CEO decisions**. A question or escalation that has a recommendation from the CEO offers **Accept recommendation**, which answers with exactly what is recommended (not offered for vault conflicts). The CEO's daily report arrives as a **Daily report** item; older daily reports, written by the BA, stay on the desk with the same label. See [Questions from agents and escalation](/help/your-ceo#escalation).
 
@@ -34,9 +35,9 @@ Owners and Admins can acknowledge and correct. See [Your CEO](/help/your-ceo#dec
 
 ## Blocking {#blocking}
 
-An item is **blocking** when cards cannot move until you answer it. For example, a large merge waits for your approval, or an agent needs a decision before it can continue.
+An item is **Waiting on you** (blocking) when a card, deploy or release cannot move until you act. For example, a large merge waits for your approval, or an agent needs a decision before it can continue. Waiting items carry the **Blocking** badge, sit in the first section and show what they hold. The app badge and push notifications count only these.
 
-Blocking items sort to the top of the desk (after pinned ones) and show a count of blocked cards. Answer them first to keep work moving.
+Everything else is **For your information**: alerts, progress notes, summaries, non-blocking questions, and items whose card has moved on. An item moves there by itself when what it held moves on (its card is merged, done or cancelled); a decision that was made elsewhere closes the item instead.
 
 ## Answering a question {#answering}
 
@@ -48,9 +49,15 @@ To answer a desk item:
 4. Optional, Owner only, when you have a CEO: tick **Remember this for the CEO** to have the CEO keep the answer as a rule. Proposed rules wait on the CEO's **Memory** tab for your **Keep** or **Drop** (see [Your CEO](/help/your-ceo#memory)).
 5. Click **Answer**.
 
-Your answer is recorded in the ledger (shared with future agents), the card is unblocked, and the asking agent's next shift includes your answer. **Dismiss** closes the item without an answer and tells the asker you declined.
+Your answer is recorded in the ledger (shared with future agents), the card is unblocked, and the asking agent's next shift includes your answer. A waiting question has **Decline**, which closes it without an answer and tells the asker you declined (you confirm first). On an item for your information, **Dismiss** closes it as read in one click, with **Undo**.
 
 Only people who may answer see the form; on a card with the default policy only the card's owner can answer, and others see the item read only (see the decision policy on the card).
+
+## Mark all as read and Restore {#mark-all-as-read}
+
+**Mark all as read** in the For your information header dismisses every item that section shows (within the active filter) in one click. The message says how many ("3 items marked as read") and **Undo** brings them all back. It never touches a Waiting on you item: the server checks each one again. Items whose Dismiss would decide something, such as a stopped release (Dismiss abandons it) or a mapping question, keep their own buttons and stay.
+
+Dismissed items stay under **Answered and closed**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
 
 ## Waiting on a workstation {#workstation-holds}
 
