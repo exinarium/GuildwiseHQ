@@ -78,7 +78,7 @@ describe('unit runs get one private test root in the check sandbox', () => {
       worktree: wt,
       argv: ['true'],
       network: 'none' as const,
-      minimalHostEnv: true,
+      minimalHostEnv: true as const,
     };
     const plain = await mgr.checkLaunch(base);
     const unit = await mgr.checkLaunch({ ...base, testRoot: true });
@@ -99,9 +99,10 @@ describe('unit runs get one private test root in the check sandbox', () => {
     expect(unit.env).not.toHaveProperty(TEST_ROOT_ENV);
   });
 
-  it('without minimalHostEnv the variable is in the launch env', async () => {
+  it('without the (now redundant) minimalHostEnv flag the variable still goes over fd 3, not the host env', async () => {
     const l = await manager().checkLaunch({ key: 'ctr-b', worktree: tmp(), argv: ['true'], testRoot: true });
-    expect(l.env[TEST_ROOT_ENV]).toBe(l.testRoot);
+    expect(setenvs(l.fdArgs)[TEST_ROOT_ENV]).toBe(l.testRoot);
+    expect(l.env).not.toHaveProperty(TEST_ROOT_ENV);
   });
 
   it('a reused key starts with an empty test root', async () => {
