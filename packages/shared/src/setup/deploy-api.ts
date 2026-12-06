@@ -181,6 +181,16 @@ export type SaveSetupDraftRequest = z.infer<typeof SaveSetupDraftRequestSchema>;
 export const PreviewSetupRequestSchema = SaveSetupDraftRequestSchema;
 export type PreviewSetupRequest = z.infer<typeof PreviewSetupRequestSchema>;
 
+/** One build command of the preview (`buildCommandLines` in setup-compile.ts). */
+export const BuildCommandLineSchema = z.object({
+  service: z.string(),
+  command: z.string(),
+  target: z.string().nullable(),
+  args: z.array(z.object({ name: z.string(), shown: z.string(), secret: z.string().nullable() })),
+  text: z.string(),
+});
+export type BuildCommandLineDto = z.infer<typeof BuildCommandLineSchema>;
+
 export const SetupPreviewDtoSchema = z.object({
   ok: z.boolean(),
   /** Why it cannot be compiled, in plain words. */
@@ -202,6 +212,8 @@ export const SetupPreviewDtoSchema = z.object({
   differsFromCurrent: z.boolean(),
   /** Environments that still need a successful dry run before approval (after saving). */
   needsDryRun: z.array(z.string()),
+  /** The build command(s) of each guided Docker environment, by environment name; secret values show as `****`. */
+  buildCommands: z.record(z.string(), z.array(BuildCommandLineSchema)).optional(),
 });
 export type SetupPreviewDto = z.infer<typeof SetupPreviewDtoSchema>;
 
