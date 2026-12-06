@@ -5,6 +5,7 @@ import {
   type DeskItemDto,
   type DeskListResponse,
   type DigestItemDto,
+  type WaitingOnYou,
   isOrgManager,
   isPhaseDeskSubkind,
   isProjectMember,
@@ -24,6 +25,8 @@ import type { RunnerRegistry } from '../runner-gateway/registry.ts';
 import {
   DESK_WAITING_SQL,
   type DeskRelease,
+  HELD_CARDS_SQL,
+  heldCardStillHeldSql,
   holdOf,
   ORG_TIMEZONE_SQL,
   releaseNote,
@@ -90,6 +93,42 @@ export const deskOpenListedSql = (nowParam: string) =>
  */
 export const deskOpenCountedSql = (nowParam: string) =>
   `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}' AND ${DESK_WAITING_SQL})`;
+
+/**
+ * Per board card, the open Desk items that wait on `userId` and hold that card. Same filter as the badge (DESK_VISIBLE
+ * and deskOpenCountedSql, which includes DESK_WAITING_SQL). A non-decision item marks only the held cards that have not
+ * moved on (heldCardStillHeldSql), so a merged card never keeps the marker of a question that still waits on another
+ * card. One query for the whole board.
+ */
+export async function waitingOnYouByCard(
+  db: Queryable,
+  userId: string,
+  cardIds: string[],
+  now: Date,
+): Promise<Map<string, WaitingOnYou[]>> {
+  const out = new Map<string, WaitingOnYou[]>();
+  if (cardIds.length === 0) return out;
+  const found = await rows(
+    db,
+    `SELECT d.*, hc.card_id AS held_card_id
+       FROM desk_items d
+       CROSS JOIN LATERAL (SELECT DISTINCT x AS card_id FROM unnest(${HELD_CARDS_SQL}) x) hc
+       JOIN cards hcard ON hcard.id = hc.card_id
+      WHERE ${DESK_VISIBLE}
+        AND ${deskOpenCountedSql('$2')}
+        AND hc.card_id = ANY($3::uuid[])
+        AND ${heldCardStillHeldSql('hcard')}
+      ORDER BY d.pinned DESC, d.blocking DESC, cardinality(d.affected_card_ids) DESC, d.created_at ASC, d.id`,
+    [userId, now, cardIds],
+  );
+  for (const r of found) {
+    const { action, label } = holdOf(r);
+    const list = out.get(r.held_card_id) ?? [];
+    if (!list.some((e) => e.deskItemId === r.id)) list.push({ deskItemId: r.id, action, label });
+    out.set(r.held_card_id, list);
+  }
+  return out;
+}
 
 /** The strings of a stored list, at most `max` of them, each cut to `len` characters. */
 function stringList(v: unknown[], max: number, len: number): string[] {

@@ -67,6 +67,13 @@ export const DESK_SUBJECT_LIVE_SQL = `((d.kind = 'approval' AND COALESCE(d.subki
 /** THE classification: Waiting on you (alias `d`). Every other open item is For your information. */
 export const DESK_WAITING_SQL = `(d.status = 'open' AND d.released_at IS NULL AND ${DESK_HOLDS_SQL} AND ${DESK_SUBJECT_LIVE_SQL})`;
 
+/**
+ * A held card (alias `c`) still held by a Waiting on you item (alias `d`): the per-card split of DESK_SUBJECT_LIVE_SQL.
+ * A decision holds its own decision, so it marks its card for as long as it waits (DECISION_SUBJECTS already says
+ * whether it does); any other item holds only the cards that have not moved on.
+ */
+export const heldCardStillHeldSql = (c: string) => `(${DESK_DECISION_SQL} OR NOT ${cardSettledSql(c)})`;
+
 /** The org owner's time zone for the item's organization (alias `d`), null when unset. */
 export const ORG_TIMEZONE_SQL = `(SELECT u.timezone FROM users u WHERE u.id = COALESCE((SELECT o.owner_user_id FROM organizations o WHERE o.id = d.org_id), d.org_id))`;
 
