@@ -378,6 +378,11 @@ sees today.
 5. **The `--system-prompt-snapshot` flag on older Claude Code.** Check the adapter's minimum version gate. If it is below the
    version that introduced the flag, pass the flag only when `capabilities()` reports a version that has it, or raise the
    minimum.
+   Finding (GWP-125): Claude Code's CHANGELOG adds the flag in 2.1.267, while the CLI reference says 2.1.257. Both are above
+   the 2.1 floor that applies with the sandbox off, and the changelog's version is above the 2.1.257 sandbox minimum. The
+   adapter now passes `--system-prompt-snapshot off` only when `capabilities()` detected 2.1.267 or later. Older or unknown
+   versions keep `--append-system-prompt-file` without the snapshot flag. See
+   `GWP-125-claude-code-adapter-version-gate-system-prompt-sna.md`.
 
 ## Acceptance criteria → design → test
 

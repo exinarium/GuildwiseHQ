@@ -2356,6 +2356,16 @@ unit runs under their own 10-minute budget.
   policies (registry metadata) and then fetches tarballs with retries; with no resolver in the sandbox (the `/run/systemd`
   mask hid `/etc/resolv.conf`'s target on systemd-resolved hosts; run steps now get that one file back, see the Service sandbox) every check timed out after 5 minutes. Now such a check
   fails at once ("biome: not found", `ERR_PNPM_NO_OFFLINE_META`) and is reported as a missing tool.
+- **Test temp root in unit runs (GWP-102).** The account home is read-only in the check sandbox, so a suite cannot make
+  its folders under `~/.aom-test` there. Each sandboxed unit run (a builder's handoff unit runs and a suite card's
+  regression unit suites) gets one private folder: `<check tmp>/test-root` on the host (mode 0700, emptied first), bound
+  read-write at `<runner data dir>/check-test-root` inside the box (a mount point in the tmpfs that already masks the
+  data dir, so nothing is created under the home and the path lies outside every tmp root) and passed as `AOM_TEST_TMP`.
+  It is the only writable path a unit run adds; lint, format and typecheck get neither the folder nor the variable, and
+  neither does an unsandboxed run (it uses `~/.aom-test`). The folder goes with the check tmp when the run ends, pass or
+  fail; at start the runner removes `aom-check-*` dirs a crashed runner left under the agent temp root after 24 h
+  (`removeStaleCheckTmps`). With a symlinked data dir there is no tmpfs to mount it in: the runner logs a warning once
+  and the run gets no test root.
 - **Test services in unit runs (GWP-248).** A builder's handoff unit runs reach the local test services the project
   declared in Project settings > Local test services (see "Local test services (GWP-41)"), and nothing else. The route
   does not use any proxy: for each declared service that `decideCheckServices` (`sandbox/test-services.ts`) allows (a
@@ -2436,6 +2446,17 @@ unit runs under their own 10-minute budget.
   tester runner without `checks:2` gets a card note instead). A failing test never gets the allowance. If the server is
   unreachable when the first such report is sent, the agent is told "Queued" and the refusal arrives later, as for any
   server refusal.
+- **Narrowed related runs.** Before a unit suite's handoff run (not a whole-suite run), the runner scans the suite
+  folder's JS/TS files for relative imports (no test runs, no tool launch; it gives up after 20,000 files or 5 seconds
+  and the run stays as is) and estimates how many test files `related` would select: the test files that reach a changed
+  file through imports, plus changed test files (all of them for `package.json` / `vitest.config.*` /
+  `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
+  test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
+  `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
+  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
+  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
+  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a
@@ -4188,6 +4209,20 @@ Run the test suite (uses the in-process fake server):
 ```sh
 pnpm --filter @aom/runner test
 ```
+
+Where the runner suite puts its temp folders (`apps/runner/test/tmp-root.ts`):
+
+- `tmpdir()` folders go under a per-run `aom-vt*` root in the system temp dir, one folder per test file, removed when the
+  file and the run end.
+- Folders that must lie outside every tmp root (binary homes, ceiling roots, box homes: the bare-binary rule refuses a
+  binary under `/tmp`, the system tmp, the agent tmp root and the runner data dir) go under the test root:
+  `$AOM_TEST_TMP` when it is set to an absolute path, else `~/.aom-test`. The runner's check sandbox sets
+  `AOM_TEST_TMP` for handoff and regression unit runs (see "Handoff checks", "Test temp root in unit runs"); a developer
+  machine, CI and a tester shift leave it unset and use `~/.aom-test`. A developer can point it at any absolute folder
+  outside the tmp roots.
+- Each such folder has an owner pid file and is removed after its file and the run; a killed run's folders are swept
+  after 6 h. The old `~/.cache/aom-runner-tests` folder is swept only when `AOM_TEST_TMP` is unset, so a sandboxed run
+  never touches the account home.
 
 ### Smoke test (real Claude)
 

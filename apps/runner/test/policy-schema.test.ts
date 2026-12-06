@@ -248,6 +248,27 @@ describe('deployPinCommitTargets: per-target pinning to the commit, migrated fro
     expect(migrateLegacyPolicy(listed)).toBe(listed);
   });
 
+  it('pinsCommitFor compares target ids case-insensitively; an unusable id fails closed', () => {
+    const mixed = `${T1.slice(0, 18).toUpperCase()}${T1.slice(18)}`;
+    const listed = PolicySchema.parse({ deployPinCommitTargets: [T1] });
+    for (const id of [T1, T1.toUpperCase(), mixed, ` ${T1.toUpperCase()} `])
+      expect(pinsCommitFor(listed, id), id).toBe(true);
+    // a hand-edited uppercase entry still matches
+    const storedUpper = PolicySchema.parse({ deployPinCommitTargets: [T1.toUpperCase()] });
+    expect(pinsCommitFor(storedUpper, T1)).toBe(true);
+    expect(pinsCommitFor(storedUpper, mixed)).toBe(true);
+    // unlisted in any case
+    for (const id of [T2, T2.toUpperCase()]) {
+      expect(pinsCommitFor(listed, id)).toBe(false);
+      expect(pinsCommitFor(storedUpper, id)).toBe(false);
+    }
+    // no id: only "*" binds it (unchanged); present but unusable: binds the commit
+    expect(pinsCommitFor(listed, null)).toBe(false);
+    expect(pinsCommitFor(listed, undefined)).toBe(false);
+    for (const bad of ['', '   ', 42 as unknown as string]) expect(pinsCommitFor(listed, bad)).toBe(true);
+    expect(pinsCommitFor(PolicySchema.parse({}), '')).toBe(true);
+  });
+
   it('refuses entries that are neither a target id nor "*"', () => {
     expect(PolicySchema.safeParse({ deployPinCommitTargets: ['prod'] }).success).toBe(false);
     expect(

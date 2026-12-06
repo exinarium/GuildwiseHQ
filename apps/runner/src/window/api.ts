@@ -14,6 +14,7 @@ import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../
 import { groupDetail, groupsOf } from '../policy/held-groups.ts';
 import { localCommand } from '../policy/local-command.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
+import { listsTarget, normalizeTargetId } from '../policy/target-id.ts';
 import { profileOf, STANDARD_ACCEPT_PHRASE, standardContents } from '../policy/trust-profile.ts';
 import {
   type AlwaysWritesTarget,
@@ -762,13 +763,14 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
             (p) => grants.deployPinCommitAll(p, c.on),
             (p) => p.deployPinCommitTargets.includes(PIN_COMMIT_ALL),
           );
-        const id = c.target.toLowerCase();
+        const id = normalizeTargetId(c.target);
+        if (id === null) return refuse(400, 'Not a deploy target id.');
         const cur = deps.policy.get();
         // turning one on: only a target seen on this computer or already listed (as repo.scripts for offered repositories)
         if (
           c.on &&
-          !cur.deployPinCommitTargets.includes(id) &&
-          !seenDeployTargets(deps).some((t) => t.id === id)
+          !listsTarget(cur.deployPinCommitTargets, id) &&
+          !seenDeployTargets(deps).some((t) => normalizeTargetId(t.id) === id)
         )
           return refuse(403, 'This deploy target has not been seen on this computer.');
         if (!c.on && cur.deployPinCommitTargets.includes(PIN_COMMIT_ALL))
@@ -776,7 +778,7 @@ export async function applyChange(ctx: WindowContext, device: string, body: unkn
         return policyChange(
           `deployPinCommitTargets:${id}`,
           (p) => grants.deployPinCommitTarget(p, id, c.on),
-          (p) => p.deployPinCommitTargets.includes(id),
+          (p) => listsTarget(p.deployPinCommitTargets, id),
         );
       }
       case 'deploy.unpin':

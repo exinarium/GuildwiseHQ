@@ -13,7 +13,8 @@ import {
 import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
-import { failingTestFiles, failureSeen, handoffUnitRuns, unitCounts } from './units.ts';
+import { narrowUnitRun, RELATED_SCOPE_NOTE } from './related-scope.ts';
+import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
 
 /** The most output of one check the runner keeps in memory (the rest is dropped and the result says so). */
 export const CHECK_OUTPUT_CAP = 2 * 1024 * 1024;
@@ -512,6 +513,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     kind: 'check' | 'unit';
     argv: string[];
     timeoutMin: number;
+    narrowed?: UnitRun['narrowed'];
   }
   const checkJobs: Job[] = [...i.suites]
     .map((suite, ix) => ({ suite, ix }))
@@ -536,13 +538,18 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       logs.push('');
     }
   }
-  for (const r of handoffUnitRuns(i.units ?? [], i.changedPaths, exists))
+  for (const r0 of handoffUnitRuns(i.units ?? [], i.changedPaths, exists)) {
+    const r = isSafeRelativeDir(r0.suite.cwd)
+      ? await narrowUnitRun(r0, resolve(i.worktree, r0.suite.cwd))
+      : r0;
     unitJobs.push({
       suite: r.suite,
       kind: 'unit',
       argv: r.argv,
+      ...(r.narrowed ? { narrowed: r.narrowed } : {}),
       timeoutMin: r.suite.handoffTimeoutMin ?? UNIT_HANDOFF_TIMEOUT_MIN,
     });
+  }
 
   const runGroup = async (jobs: Job[], budget: number, deadlineCut = false): Promise<void> => {
     const started = now();
@@ -570,6 +577,28 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       };
       if (!isSafeRelativeDir(suite.cwd)) {
         fail('error', 'the folder must stay inside the repository');
+        continue;
+      }
+      const nar = job.narrowed;
+      const noteText = nar
+        ? `${RELATED_SCOPE_NOTE} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
+        : '';
+      if (nar && nar.ran === 0) {
+        evidence.push({
+          ...base,
+          status: 'passed',
+          exitCode: null,
+          durationMs: 0,
+          summary: `passed: no test file imports or is named after the changed files; ${noteText}`.slice(
+            0,
+            500,
+          ),
+          introduced: [],
+          elsewhere: [],
+          elsewhereCount: 0,
+          narrowed: nar,
+        });
+        logs.push('');
         continue;
       }
       const key = `${i.headSha}\0${job.kind}\0${suite.name}\0${job.argv.join(' ')}\0${suite.cwd}`;
@@ -666,7 +695,10 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           ...(verdict.unfinished ? { unfinished: verdict.unfinished } : {}),
           exitCode: cap.exitCode,
           durationMs,
-          summary: verdict.summary.slice(0, 500),
+          summary: nar
+            ? `${verdict.summary.slice(0, 500 - noteText.length - 2)}; ${noteText}`
+            : verdict.summary.slice(0, 500),
+          ...(nar ? { narrowed: nar } : {}),
           introduced: verdict.status === 'failed' ? named.slice(0, LIST_MAX) : [],
           ...(verdict.status === 'failed' ? { introducedCount: named.length } : {}),
           elsewhere: [],

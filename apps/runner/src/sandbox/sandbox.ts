@@ -550,3 +550,43 @@ export async function removeOrphanAgentTmps(
   }
   return removed;
 }
+
+/** A check tmp dir (`RunManager.checkLaunch`: `aom-check-<slug of the key, at most 16>`). */
+const CHECK_TMP_NAME = /^aom-check-[a-z0-9-]{1,16}$/;
+/** A check tmp this old was left by a runner that stopped mid-check: far beyond any check or suite timeout. */
+export const CHECK_TMP_STALE_MS = 24 * 3600_000;
+
+/**
+ * Runner start (POSIX): removes the check tmp dirs (with a unit run's test root in them) that a crashed or killed runner
+ * left under the agent temp root; the supervisor removes them itself when the checks end. Only real dirs (no symlink) of
+ * our user named `aom-check-*` and untouched for 24 h. Never throws; returns the number of dirs removed.
+ */
+export async function removeStaleCheckTmps(
+  root: string = agentTmpRoot(),
+  now: number = Date.now(),
+  maxAgeMs: number = CHECK_TMP_STALE_MS,
+): Promise<number> {
+  if (process.platform === 'win32') return 0;
+  const uid = process.getuid?.();
+  let names: string[] = [];
+  try {
+    names = await readdir(root);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!CHECK_TMP_NAME.test(name)) continue;
+    const dir = `${root}/${name}`;
+    try {
+      const st = await lstat(dir);
+      if (!st.isDirectory() || st.isSymbolicLink() || (uid !== undefined && st.uid !== uid)) continue;
+      if (now - st.mtimeMs < maxAgeMs) continue;
+      await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+      removed++;
+    } catch {
+      /* busy or gone: the next start tries again */
+    }
+  }
+  return removed;
+}

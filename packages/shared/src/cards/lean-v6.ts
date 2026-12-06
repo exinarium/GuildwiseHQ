@@ -117,6 +117,17 @@ export const CheckEvidenceSchema = z.object({
    * reached (`not_run`). Only with `status: 'timeout'` and `kind: 'unit'`. Absent: older runners, or any other result.
    */
   unfinished: z.enum(['timed_out', 'not_run']).optional(),
+  /**
+   * A unit run whose related selection was too wide: the related run would have selected `wouldSelect` of the suite's
+   * `suiteFiles` test files, so only the `ran` directly covering test files ran. Absent: the related run ran as is.
+   */
+  narrowed: z
+    .object({
+      wouldSelect: z.number().int().min(0),
+      suiteFiles: z.number().int().min(0),
+      ran: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
 

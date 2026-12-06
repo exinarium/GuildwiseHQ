@@ -4850,7 +4850,9 @@ export class ShiftSupervisor {
                   argv,
                   network: 'none',
                   minimalHostEnv: true,
-                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
+                  ...(opts.unit
+                    ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                    : {}),
                 });
                 tmps.push(l.tmp);
                 return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
@@ -4967,6 +4969,7 @@ export class ShiftSupervisor {
           argv,
           network: 'host',
           ...(runId ? { runId } : {}),
+          testRoot: true,
         });
         tmps.push(l.tmp);
         return l;
