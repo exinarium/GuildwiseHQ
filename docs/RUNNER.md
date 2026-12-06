@@ -876,6 +876,14 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
 
+#### Staging lock
+
+Every download is staged in `~/.local/share/guildwise/toolchains.stage/`, next to the toolchains folder. Before a tool version is downloaded, the installer creates `toolchains.stage/<tool>-<version>.lock`. It holds the installing process's pid, host, start time and a token. A second process (the terminal `pdf-renderer install`, `extras install`, setup, or a runner for another pairing) that wants the same tool and version waits. It logs `waiting for another install (pid …)` once a minute, and when the lock is released it checks again and reports `already installed (by another install)` instead of downloading a second time. Different tools, and different versions of one tool, never wait for each other.
+
+A lock whose pid is no longer running, whose pid now belongs to a different process, or whose content cannot be read is stale: the next install removes it and goes ahead at once. A lock held by a running process is never removed. The wait lasts at most 30 minutes, after which the install fails with a message naming the tool, version, lock file and pid, and the lock is left in place.
+
+A lock left behind (for example after the machine lost power during an install) normally clears itself on the next install. If an install reports the time limit, check the pid with `ps -p <pid>`. If it is not a Guildwise install, remove the `.lock` file and run the install again. Files ending in `.lock.reap` or `.tmp` in that folder can be removed the same way when no install is running.
+
 ### Trust profile (Standard / Strict)
 
 `trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
