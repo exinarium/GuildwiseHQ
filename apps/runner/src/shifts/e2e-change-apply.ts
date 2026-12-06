@@ -8,7 +8,7 @@ import {
   type ShiftBrief,
 } from '@aom/shared';
 import { git } from '../git/git.ts';
-import { decideE2eRoute, routedNote } from './e2e-change-route.ts';
+import { decideE2eRoute, routedEntriesProblem, routedNote } from './e2e-change-route.ts';
 import { builderE2eMatcher, existedAtStart, type GuardInput, restoreOwnPaths, runGuard } from './guard.ts';
 
 export interface E2eRouteInput {
@@ -48,7 +48,8 @@ async function e2eBasenames(worktree: string, globs: readonly string[]): Promise
  * "E2E change required" entry for the tester, restores the refused paths to their content at the shift start (never the
  * merge-base: an earlier tester edit stays), commits that restore alone and runs the guard again. Anything else (another
  * violation, a new spec, a path the card does not name, HEAD left the shift's history, a path the restore kept) is not
- * routed and the original refusal stands. Fail closed: the caller refuses when `violations` is not empty.
+ * routed and the original refusal stands; so is an entry the server would refuse (its schema or the card's cap), checked
+ * before anything is restored. Fail closed: the caller refuses when `violations` is not empty.
  */
 export async function routeRefusedE2eEdit(input: E2eRouteInput): Promise<E2eRouteResult> {
   const { guard, brief, violations } = input;
@@ -68,6 +69,9 @@ export async function routeRefusedE2eEdit(input: E2eRouteInput): Promise<E2eRout
     e2eBasenames: await e2eBasenames(guard.worktree, guard.e2eGlobs),
   });
   if (!decision.route) return { routed: false, reason: `not asked for: ${decision.unmatched.join(', ')}` };
+  // Before any restore: an entry the server would refuse must leave the builder's working tree untouched.
+  const problem = routedEntriesProblem(decision.newEntries, (brief.e2eChanges ?? []).length);
+  if (problem) return { routed: false, reason: `cannot record the entry: ${problem}` };
 
   const restored = await restoreOwnPaths(guard, refused);
   if (!restored) return { routed: false, reason: 'HEAD left the shift history' };

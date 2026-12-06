@@ -4,6 +4,7 @@ import {
   AgentPermissionsSchema,
   type AgentRuntimeSpec,
   allowedOutcomes,
+  briefE2eChanges,
   CHECKS_MAX,
   CHECKS_POLICY_CAPABILITY,
   type CheckEvidence,
@@ -552,14 +553,14 @@ async function checksForRunner(ctx: Ctx, agent: Row, checks: CheckEvidence[]): P
 
 const REVIEW_SIDE = new Set(['pre_review', 'review', 'merge_review']);
 
+/** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
+const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
+
 /**
  * lean team context, role-scoped by stage: the Card Brief (as written), the group, the build evidence and the high-risk paths
  * for the review side and the tester, a merge review's resolution, the card's changed paths for the tester's area E2E and
  * the open cards of the project for the planner. Absent for a card that has none of it (the older workflows).
  */
-/** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
-const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
-
 async function leanBrief(
   ctx: Ctx,
   card: Row,
@@ -570,7 +571,7 @@ async function leanBrief(
   const out: Partial<ShiftBrief> = {};
   if (card.card_brief) out.cardBrief = card.card_brief;
   if (E2E_CHANGE_STAGES.has(stageId)) {
-    const e2eChanges = e2eChangesOf(card);
+    const e2eChanges = briefE2eChanges(e2eChangesOf(card));
     if (e2eChanges.length > 0) out.e2eChanges = e2eChanges;
   }
   if (card.group_id) {

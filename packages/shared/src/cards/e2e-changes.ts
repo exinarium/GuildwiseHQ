@@ -32,6 +32,9 @@ export const RoutedE2eChangeSchema = E2eChangeInputSchema.extend({
 });
 export type RoutedE2eChange = z.infer<typeof RoutedE2eChangeSchema>;
 
+/** The `shift.report` envelope's routed entries: one schema for the runner's pre-check and the protocol. */
+export const RoutedE2eChangesSchema = z.array(RoutedE2eChangeSchema).max(E2E_CHANGES_PER_CARD_MAX);
+
 export const E2eChangeStatus = z.enum(['open', 'made', 'not_made']);
 export type E2eChangeStatus = z.infer<typeof E2eChangeStatus>;
 
@@ -68,6 +71,19 @@ export type E2eChangeClaim = z.infer<typeof E2eChangeClaimSchema>;
 /** Open entries, in recorded order: the tester's numbered tasks (1-based). */
 export const openE2eChanges = (entries: readonly E2eChangeEntry[] | undefined): E2eChangeEntry[] =>
   (entries ?? []).filter((e) => e.status === 'open');
+
+/**
+ * The entries a brief carries: all of them up to the cap; past it (a card stored before the cap) every open entry (the
+ * first MAX, in recorded order) and the newest closed ones to fill, still in recorded order.
+ */
+export function briefE2eChanges(entries: readonly E2eChangeEntry[]): E2eChangeEntry[] {
+  if (entries.length <= E2E_CHANGES_PER_CARD_MAX) return [...entries];
+  const open = entries.filter((e) => e.status === 'open').slice(0, E2E_CHANGES_PER_CARD_MAX);
+  const room = E2E_CHANGES_PER_CARD_MAX - open.length;
+  const closed = room > 0 ? entries.filter((e) => e.status !== 'open').slice(-room) : [];
+  const keep = new Set([...open, ...closed]);
+  return entries.filter((e) => keep.has(e));
+}
 
 /** Parses one `--e2e-change-not-made` value, `"<n>: <why>"`. Null when it has no number or no reason. */
 export function parseE2eChangeNotMade(value: string): { n: number; why: string } | null {

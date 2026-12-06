@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  briefE2eChanges,
+  E2E_CHANGE_PATHS_MAX,
+  E2E_CHANGES_PER_CARD_MAX,
   E2eChangeEntrySchema,
   E2eChangeInputSchema,
   GuardViolation,
   openE2eChanges,
   parseE2eChangeNotMade,
+  RoutedE2eChangesSchema,
   renderShiftPrompt,
   ShiftReportMsgSchema,
   TestEvidence,
@@ -102,5 +106,48 @@ describe('E2E changes in the shift prompt', () => {
 
   it('no entries: no section', () => {
     expect(renderShiftPrompt(buildBrief())).not.toContain('E2E change');
+  });
+});
+
+describe('the per-card cap', () => {
+  const ids = (n: number) => `019e3f6a-7b1c-7a2d-8c3e-${String(n).padStart(12, '0')}`;
+  const many = (n: number, status: (i: number) => 'open' | 'made' | 'not_made') =>
+    Array.from({ length: n }, (_, i) => entry({ id: ids(i), status: status(i) }));
+
+  it('briefE2eChanges returns a list at or under the cap as it is', () => {
+    const list = many(E2E_CHANGES_PER_CARD_MAX, (i) => (i % 2 ? 'made' : 'open'));
+    expect(briefE2eChanges(list)).toEqual(list);
+    expect(briefE2eChanges([])).toEqual([]);
+  });
+
+  it('briefE2eChanges past the cap keeps every open entry and the newest closed ones, in recorded order', () => {
+    const openAt = new Set([0, 3, 7, 12, 18, 24]);
+    const list = many(E2E_CHANGES_PER_CARD_MAX + 5, (i) => (openAt.has(i) ? 'open' : 'made'));
+    const out = briefE2eChanges(list);
+    expect(out).toHaveLength(E2E_CHANGES_PER_CARD_MAX);
+    expect(out.filter((e) => e.status === 'open').map((e) => e.id)).toEqual([...openAt].map(ids));
+    const closed = list.filter((e) => e.status !== 'open');
+    const kept = closed.slice(-(E2E_CHANGES_PER_CARD_MAX - openAt.size)).map((e) => e.id);
+    expect(out.filter((e) => e.status !== 'open').map((e) => e.id)).toEqual(kept);
+    const order = out.map((e) => list.indexOf(e));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it('briefE2eChanges with more open entries than the cap keeps the first ones', () => {
+    const list = many(E2E_CHANGES_PER_CARD_MAX + 2, () => 'open');
+    expect(briefE2eChanges(list)).toEqual(list.slice(0, E2E_CHANGES_PER_CARD_MAX));
+  });
+
+  it('RoutedE2eChangesSchema caps the entries and the paths of one entry', () => {
+    const routed = (paths: string[]) => ({ paths, change: 'x', note: 'n' });
+    expect(RoutedE2eChangesSchema.safeParse(Array(E2E_CHANGES_PER_CARD_MAX).fill(routed([SPEC]))).success).toBe(
+      true,
+    );
+    expect(
+      RoutedE2eChangesSchema.safeParse(Array(E2E_CHANGES_PER_CARD_MAX + 1).fill(routed([SPEC]))).success,
+    ).toBe(false);
+    expect(RoutedE2eChangesSchema.safeParse([routed(Array(E2E_CHANGE_PATHS_MAX + 1).fill(SPEC))]).success).toBe(
+      false,
+    );
   });
 });

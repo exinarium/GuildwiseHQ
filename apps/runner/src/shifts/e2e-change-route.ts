@@ -1,4 +1,13 @@
-import { E2E_CHANGE_NOTE_MAX, type E2eChangeEntry, type RoutedE2eChange, type ShiftBrief } from '@aom/shared';
+import {
+  E2E_CHANGE_NOTE_MAX,
+  E2E_CHANGE_PATHS_MAX,
+  E2E_CHANGES_PER_CARD_MAX,
+  type E2eChangeEntry,
+  type RoutedE2eChange,
+  RoutedE2eChangeSchema,
+  RoutedE2eChangesSchema,
+  type ShiftBrief,
+} from '@aom/shared';
 
 /**
  * Routing of a refused builder spec edit (docs/ARCHITECTURE.md section 13.7): when the guard refuses a builder only for
@@ -141,4 +150,26 @@ export function routedNote(
     parts.push(`Already recorded as E2E change required: ${decision.coveredByEntry.join(', ')}.`);
   parts.push('The tester makes the change in the Test stage.');
   return parts.join(' ');
+}
+
+const pathsLabel = (paths: readonly string[]): string =>
+  `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` (+${paths.length - 3})` : ''}`;
+
+/**
+ * Why the server would refuse the routed entries (the `shift.report` envelope schema, or the card's cap counted on its
+ * `stored` entries), or null. Checked before any restore, so a refusal leaves the builder's working tree as it was.
+ */
+export function routedEntriesProblem(entries: readonly RoutedE2eChange[], stored: number): string | null {
+  for (const e of entries) {
+    if (e.paths.length > E2E_CHANGE_PATHS_MAX)
+      return `the entry for ${pathsLabel(e.paths)} names ${e.paths.length} paths, more than ${E2E_CHANGE_PATHS_MAX} in one entry`;
+    const r = RoutedE2eChangeSchema.safeParse(e);
+    if (!r.success)
+      return `the entry for ${pathsLabel(e.paths)} is invalid: ${r.error.issues[0]?.message ?? 'schema'}`;
+  }
+  if (!RoutedE2eChangesSchema.safeParse(entries).success)
+    return `${entries.length} entries, more than ${E2E_CHANGES_PER_CARD_MAX}`;
+  if (stored + entries.length > E2E_CHANGES_PER_CARD_MAX)
+    return `the card holds ${stored} E2E changes; ${entries.length} more would pass the cap of ${E2E_CHANGES_PER_CARD_MAX}`;
+  return null;
 }
