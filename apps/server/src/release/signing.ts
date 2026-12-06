@@ -99,6 +99,7 @@ export async function setTargetSigning(
     const t = await liveTargetRow(tx, targetId);
     const p = await loadVisibleProject(tx, user.id, t.project_id);
     if (p.my_role !== 'owner') throw forbidden("only the project owner sets a target's runner signing key");
+    const before = targetSigning(t);
     let signing: DeployTargetSigning | null = null;
     if (req.signing) {
       const line = publicKeyLine(req.signing.publicKey);
@@ -117,11 +118,10 @@ export async function setTargetSigning(
         required: req.signing.required,
         keyId: pk.keyId,
         publicKey: line,
-        artefact: req.signing.artefact ?? 'release/manifest.json',
+        artefact: req.signing.artefact ?? before?.artefact ?? 'release/manifest.json',
         ...(req.signing.autoSign === true ? { autoSign: true } : {}),
       };
     }
-    const before = targetSigning(t);
     if (before?.publicKey !== signing?.publicKey)
       // a prepare or sign in flight was asked for under the old key: it can no longer count
       await exec(
@@ -253,8 +253,17 @@ export async function releaseSigningStatus(
   await loadVisibleProject(ctx.pool, user.id, projectId);
   const release = await releaseForCommit(ctx.pool, projectId, commit);
   const targets: ReleaseSigningTarget[] = [];
-  for (const t of await envTargetRows(ctx.pool, projectId, env))
+  for (const t of await envTargetRows(ctx.pool, projectId, env)) {
+    if (release && targetSigning(t)?.autoSign === true) {
+      // an expired sign request nobody noticed: finalise it and reopen the Desk item (once per expiry)
+      const a = await currentArtefact(ctx.pool, release.id, t.id);
+      if (a) {
+        const sign = await latestCommand(ctx.pool, 'release.sign', release.id, t.id, a.artefact_sha256);
+        await closeExpiredSign(ctx, sign, release.id, t.id);
+      }
+    }
     targets.push(await targetState(ctx.pool, t, release, ctx.clock.now()));
+  }
   return {
     env,
     commit: commit || null,
@@ -276,6 +285,30 @@ async function stateOf(
 /** An expired, unanswered command is closed as failed before a new one replaces it. */
 async function closeIfExpired(ctx: Ctx, c: Row | undefined): Promise<void> {
   if (c && expired(c, ctx.clock.now())) await failCommandFinal(ctx.pool, c.id, EXPIRED, ctx.clock.now());
+}
+
+/**
+ * An expired, unanswered release.sign is closed as failed and the signature Desk item of its release is reconciled in
+ * the same transaction, so a release still waiting for its signature gets its item. Fires once per expiry: the row is
+ * failed afterwards, so later calls write nothing.
+ */
+async function closeExpiredSign(
+  ctx: Ctx,
+  c: Row | undefined,
+  releaseId: string,
+  targetId: string,
+): Promise<void> {
+  const now = ctx.clock.now();
+  if (!c || !expired(c, now)) return;
+  await withAppendTx(ctx.pool, async (tx) => {
+    await exec(
+      tx,
+      `UPDATE runner_commands SET status='failed', last_error=$2, done_at=$3
+        WHERE id=$1 AND status IN ('pending','sent')`,
+      [c.id, EXPIRED, now],
+    );
+    await reconcileSignatureItem(ctx, tx, releaseId, targetId);
+  });
 }
 
 // ---------------------------------------------------------------- packaging (release.prepare)
@@ -510,7 +543,7 @@ export async function requestWorkstationSignature(
     throw conflict('already_signed', `the runner of ${release.version} for ${t.name} is signed already`);
   const pending = await latestCommand(ctx.pool, 'release.sign', req.releaseId, t.id, a.artefact_sha256);
   if (open(pending, ctx.clock.now())) return { commandId: pending?.id as string, state: 'signing' };
-  await closeIfExpired(ctx, pending);
+  await closeExpiredSign(ctx, pending, req.releaseId, t.id);
   if (!a.workstation_id)
     throw conflict('no_workstation', 'the workstation that packaged the runner is not known');
   const ws = await one(ctx.pool, `SELECT id FROM workstations WHERE id=$1 AND status='active'`, [

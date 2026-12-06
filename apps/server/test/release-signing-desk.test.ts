@@ -264,6 +264,31 @@ describe('the Desk item of a release that waits for its signature', () => {
     await setSigning({ required: true, publicKey: TEST_PUB });
   });
 
+  it('an expired sign request opens the item through the sign route and through the status read, once', async () => {
+    const c = '7777777777777777777777777777777777777777';
+    await setSigning({ required: true, publicKey: TEST_PUB, autoSign: true });
+    const rel = await ship(c, '1.10.8');
+    const signs = cmds('release.sign').length;
+    await packaged(rel, c, '1.10.8');
+    await until(async () => cmds('release.sign').length === signs + 1, 4000, 'release.sign queued');
+    // live: no item, and a status read does not open one
+    await ok(call('GET', `${base()}?env=local&commit=${c}`));
+    expect(await openItems(rel)).toHaveLength(0);
+    // expired unanswered: the next read opens the item, the second read adds none
+    await q(
+      `UPDATE runner_commands SET expires_at = now() - interval '1 hour'
+        WHERE type='release.sign' AND payload->>'releaseId'=$1`,
+      [rel],
+    );
+    const first = await ok(call('GET', `${base()}?env=local&commit=${c}`));
+    expect(first.targets[0]).toMatchObject({ state: 'sign_failed' });
+    expect(await openItems(rel)).toHaveLength(1);
+    await ok(call('GET', `${base()}?env=local&commit=${c}`));
+    expect(await openItems(rel)).toHaveLength(1);
+    expect(await items(rel)).toHaveLength(1);
+    await setSigning({ required: true, publicKey: TEST_PUB });
+  });
+
   it('a tagged release is packaged at its tag: the payload names the tag and the tagged commit', async () => {
     const c = '4444444444444444444444444444444444444444';
     const tagSha = '5555555555555555555555555555555555555555';
