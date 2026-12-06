@@ -567,6 +567,99 @@ describe('unit tests at a builder handoff', () => {
     expect(r.evidence[1]?.summary).toContain('budget for these runs ran out');
   }, 20_000);
 
+  describe('narrowed related runs', () => {
+    // src/core.ts is imported by a1..a8 (a5..a8 through test/helpers/h.ts); b1 and b2 import src/small.ts / src/lone.ts.
+    const fixture = () => {
+      const files: Record<string, string> = {
+        'src/core.ts': 'export const c = 1;\n',
+        'src/small.ts': "import { c } from './core.js';\nexport const s = c;\n",
+        'src/lone.ts': 'export const l = 1;\n',
+        'src/hub.ts': 'export const hub = 1;\n',
+        'src/mid.ts': "import { hub } from './hub.ts';\nexport const m = hub;\n",
+        'test/helpers/h.ts': "import { c } from '../../src/core.ts';\nexport const h = c;\n",
+        'test/b1.test.ts': "import { s } from '../src/small.ts';\n",
+        'test/b2.test.ts': "import { l } from '../src/lone.ts';\n",
+        'test/deep.test.ts': "import { h } from './helpers/h.ts';\n",
+      };
+      for (let n = 1; n <= 4; n++)
+        files[`test/a${n}.test.ts`] = "import { c } from '../src/core.ts';\nimport '../src/mid.ts';\n";
+      for (let n = 5; n <= 8; n++)
+        files[`test/a${n}.test.ts`] = "import { h } from './helpers/h.ts';\nimport '../src/mid.ts';\n";
+      const wt = tmp('aom-narrow-wt-');
+      for (const [f, text] of Object.entries(files)) {
+        mkdirSync(join(wt, f, '..'), { recursive: true });
+        writeFileSync(join(wt, f), text);
+      }
+      return wt;
+    };
+    const suite = (script: string) =>
+      unit('shared', { cwd: '.', handoffCmd: ['sh', '-c', `${script} #`, '{files}'] });
+    const NOTE = "related scope too wide: ran the package's own tests; the full suite runs in Test";
+
+    it('a file most tests reach runs only the directly covering tests and records the note and the counts', async () => {
+      const wt = fixture();
+      const r = await runHandoffChecks({
+        ...base(wt),
+        changedPaths: ['src/core.ts'],
+        suites: [],
+        units: [suite('echo "Tests  4 passed (4)"; exit 0')],
+      });
+      const ev = r.evidence[0];
+      expect(ev?.status).toBe('passed');
+      expect(ev?.command).toContain('test/a1.test.ts');
+      expect(ev?.command).toContain('test/a4.test.ts');
+      expect(ev?.command).not.toContain('test/a5.test.ts');
+      expect(ev?.summary).toContain(NOTE);
+      expect(ev?.summary).toContain('related would select 10 of 11 test files, ran 4');
+      expect(ev?.narrowed).toEqual({ wouldSelect: 10, suiteFiles: 11, ran: 4 });
+    });
+
+    it('a selection under the share runs as before, with no note', async () => {
+      const wt = fixture();
+      const r = await runHandoffChecks({
+        ...base(wt),
+        changedPaths: ['src/lone.ts'],
+        suites: [],
+        units: [suite('exit 0')],
+      });
+      expect(r.evidence[0]?.command).toContain('src/lone.ts');
+      expect(r.evidence[0]?.summary).not.toContain('related scope');
+      expect(r.evidence[0]?.narrowed).toBeUndefined();
+    });
+
+    it('a failing test inside the narrowed set still refuses, with the note', async () => {
+      const wt = fixture();
+      const r = await runHandoffChecks({
+        ...base(wt),
+        changedPaths: ['src/core.ts'],
+        suites: [],
+        units: [suite('echo " FAIL  test/a1.test.ts > x"; echo "Tests  1 failed"; exit 1')],
+      });
+      expect(r.evidence[0]).toMatchObject({ status: 'failed', introduced: ['FAIL test/a1.test.ts'] });
+      expect(r.blocking).toHaveLength(1);
+      expect(r.refusal).toContain(NOTE);
+    });
+
+    it('an empty narrowed set passes with the note and launches nothing', async () => {
+      const wt = fixture();
+      let launched = 0;
+      const r = await runHandoffChecks({
+        ...base(wt),
+        changedPaths: ['src/hub.ts'],
+        suites: [],
+        units: [suite('exit 1')],
+        launch: async (argv) => {
+          launched++;
+          return plain(argv);
+        },
+      });
+      expect(launched).toBe(0);
+      expect(r.evidence[0]).toMatchObject({ status: 'passed', narrowed: { ran: 0 } });
+      expect(r.evidence[0]?.summary).toContain(NOTE);
+      expect(r.blocking).toEqual([]);
+    });
+  });
+
   it('a handoff that changed no file of a unit suite runs nothing for it', async () => {
     const r = await runHandoffChecks({
       ...base(worktree()),
