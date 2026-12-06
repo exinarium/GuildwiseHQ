@@ -31,8 +31,11 @@ import {
   type E2eChangeEntry,
   E2eChangeInputSchema,
   type GuardViolation,
+  HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+  HANDOFF_CALL_WAIT_MS,
   HANDOFF_PREP_BUDGET_MS,
-  HANDOFF_WORK_BUDGET_MS,
+  handoffBudget,
+  handoffBudgetLine,
   hasTranscript,
   type InvestigationData,
   type IpcReportRequest,
@@ -110,7 +113,7 @@ import {
 } from '../capabilities/registry.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { runHandoffChecks } from '../checks/run.ts';
+import { type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -535,6 +538,8 @@ export interface SupervisorDeps {
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
   reportWaitMs?: number;
+  /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
+  handoffCallWaitMs?: number;
   /** How long the session may linger after an accepted report. Default 2 min. */
   exitGraceMs?: number;
   progressFlushMs?: number;
@@ -769,6 +774,17 @@ interface ActiveShift {
   startedAtMs?: number;
   /** A handoff's checks are running (a second `aom handoff` meanwhile is refused). */
   checksRunning?: boolean;
+  /**
+   * The running handoff checks (one run, at one commit): an `aom handoff` call waits for it at most `HANDOFF_CALL_WAIT_MS`
+   * and a repeat call at the same commit joins it.
+   */
+  checksInFlight?: {
+    headSha: string;
+    startedAt: number;
+    totalMs: number;
+    promise: Promise<RunChecksResult>;
+    waiting?: boolean;
+  };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
@@ -4761,9 +4777,6 @@ export class ShiftSupervisor {
         refused:
           'the project has confirmed handoff checks, but this shift has no card worktree or start commit on this workstation, so they cannot run and nothing was handed on. Ask with `aom question --topic environment`, quoting this.',
       };
-    // The whole handoff (dependency refresh, checks, unit runs) has one deadline, so that with the server's verdict wait
-    // it ends inside the agent's command wait (docs/RUNNER.md "Handoff checks", time bound).
-    const startedAt = Date.now();
     if (data === 'buildHandoff') {
       // do not run minutes of checks for a refusal the server would give anyway
       const problem = buildEvidenceProblem(
@@ -4771,96 +4784,153 @@ export class ShiftSupervisor {
       );
       if (problem) return { refused: problem };
     }
-    if (s.checksRunning)
-      return {
-        refused: 'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
-      };
-    // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
-    if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
-      const ac = await this.leftoversCommit(s, 'report');
-      if (ac.refused) return { refused: refusedReport(ac.refused) };
-    }
-    const headSha =
-      typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
-    const changedPaths = Array.isArray(attach.changedPaths)
-      ? (attach.changedPaths as string[])
-      : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-    s.checksRunning = true;
-    s.checkAbort ??= new AbortController();
-    s.checkCache ??= new Map();
-    const tmps: string[] = [];
-    let r: Awaited<ReturnType<typeof runHandoffChecks>>;
-    try {
-      // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
-      await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, HANDOFF_WORK_BUDGET_MS));
-      const runs = this.deps.runs;
-      const gi = this.guardInput(s, wt.path, s.startSha);
-      const role = msg.agent.roleKey;
-      // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
-      const checkSvc = units.length
-        ? decideCheckServices({
-            services: msg.testServices,
-            kind: msg.kind,
-            roleKey: role,
-            isDevops: !!msg.agent.isDevops,
-            platform: process.platform,
-            runnerPorts: this.runnerPorts(),
-          })
-        : [];
-      const svcAllowed = allowedServices(checkSvc);
-      let svcProbed = false;
-      r = await runHandoffChecks({
-        suites: cb.suites,
-        units,
-        worktree: wt.path,
-        changedPaths,
-        headSha,
-        logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
-        signal: s.checkAbort.signal,
-        cache: s.checkCache,
-        ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
-        totalBudgetMs: Math.max(0, HANDOFF_WORK_BUDGET_MS - (Date.now() - startedAt)),
-        scope: {
-          mayEdit: (p) => mayEdit(gi, p),
-          ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
-          defer: role === 'builder',
-          ...(role === 'tester'
-            ? {
-                reportHint:
-                  'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
-              }
-            : role === 'writer'
-              ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
-              : {}),
-        },
-        ...(runs
-          ? {
-              launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
-                if (opts.unit && svcAllowed.length && !svcProbed) {
-                  // informational only: the verdict comes from the run itself
-                  svcProbed = true;
-                  for (const d of await withReachability(checkSvc))
-                    if (d.state === 'allowed' && d.answering === false)
-                      this.addProgress(s, 'status', notAnsweringLine(d));
+    const callStarted = Date.now();
+    const callWaitMs = this.deps.handoffCallWaitMs ?? HANDOFF_CALL_WAIT_MS;
+    let flight = s.checksInFlight;
+    if (flight) {
+      // A repeat `aom handoff` at the same commit joins the running checks; another commit waits for them.
+      const now = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      if (flight.waiting)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      if (now !== flight.headSha)
+        return {
+          refused: `the checks of an earlier \`aom handoff\` (commit ${flight.headSha.slice(0, 8)}) are still running, at most ${Math.max(1, Math.ceil((flight.startedAt + flight.totalMs - Date.now()) / 60_000))} more minutes: wait, then run \`aom handoff\` again`,
+        };
+    } else {
+      if (s.checksRunning)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
+      if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
+        const ac = await this.leftoversCommit(s, 'report');
+        if (ac.refused) return { refused: refusedReport(ac.refused) };
+      }
+      const headSha =
+        typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      const changedPaths = Array.isArray(attach.changedPaths)
+        ? (attach.changedPaths as string[])
+        : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+      // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
+      // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
+      const budget = handoffBudget(
+        { checks: cb.suites, units },
+        cb.handoffBudgetCapMin ?? HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+      );
+      const totalMs = budget.totalMin * 60_000;
+      const line = handoffBudgetLine(budget);
+      this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+      this.addProgress(s, 'status', line);
+      const startedAt = Date.now();
+      s.checksRunning = true;
+      s.checkAbort ??= new AbortController();
+      s.checkCache ??= new Map();
+      const startSha = s.startSha;
+      const abort = s.checkAbort;
+      const tmps: string[] = [];
+      const task = (async () => {
+        try {
+          // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
+          await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, totalMs));
+          const runs = this.deps.runs;
+          const gi = this.guardInput(s, wt.path, startSha);
+          const role = msg.agent.roleKey;
+          // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
+          const checkSvc = units.length
+            ? decideCheckServices({
+                services: msg.testServices,
+                kind: msg.kind,
+                roleKey: role,
+                isDevops: !!msg.agent.isDevops,
+                platform: process.platform,
+                runnerPorts: this.runnerPorts(),
+              })
+            : [];
+          const svcAllowed = allowedServices(checkSvc);
+          let svcProbed = false;
+          return await runHandoffChecks({
+            suites: cb.suites,
+            units,
+            worktree: wt.path,
+            changedPaths,
+            headSha,
+            logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
+            signal: abort.signal,
+            cache: s.checkCache,
+            ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
+            totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
+            handoffBudgetMs: totalMs,
+            scope: {
+              mayEdit: (p) => mayEdit(gi, p),
+              ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
+              defer: role === 'builder',
+              ...(role === 'tester'
+                ? {
+                    reportHint:
+                      'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
+                  }
+                : role === 'writer'
+                  ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
+                  : {}),
+            },
+            ...(runs
+              ? {
+                  launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
+                    if (opts.unit && svcAllowed.length && !svcProbed) {
+                      // informational only: the verdict comes from the run itself
+                      svcProbed = true;
+                      for (const d of await withReachability(checkSvc))
+                        if (d.state === 'allowed' && d.answering === false)
+                          this.addProgress(s, 'status', notAnsweringLine(d));
+                    }
+                    const l = await runs.checkLaunch({
+                      key: `${msg.shiftId.slice(0, 8)}-${key}`,
+                      worktree: wt.path,
+                      argv,
+                      network: 'none',
+                      minimalHostEnv: true,
+                      ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
+                    });
+                    tmps.push(l.tmp);
+                    return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
+                  },
                 }
-                const l = await runs.checkLaunch({
-                  key: `${msg.shiftId.slice(0, 8)}-${key}`,
-                  worktree: wt.path,
-                  argv,
-                  network: 'none',
-                  minimalHostEnv: true,
-                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
-                });
-                tmps.push(l.tmp);
-                return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
-              },
-            }
-          : {}),
-      });
-    } finally {
-      s.checksRunning = false;
-      for (const t of tmps) rmSync(t, { recursive: true, force: true });
+              : {}),
+          });
+        } finally {
+          s.checksRunning = false;
+          s.checksInFlight = undefined;
+          for (const t of tmps) rmSync(t, { recursive: true, force: true });
+        }
+      })();
+      // a run nobody waits for any more must not become an unhandled rejection
+      task.catch(() => undefined);
+      flight = s.checksInFlight = { headSha, startedAt: Date.now(), totalMs, promise: task };
     }
+    const running = flight;
+    const headSha = running.headSha;
+    running.waiting = true;
+    let timer: NodeJS.Timeout | undefined;
+    const waited = await Promise.race([
+      running.promise,
+      new Promise<'wait'>((res) => {
+        timer = setTimeout(() => res('wait'), Math.max(0, callWaitMs - (Date.now() - callStarted)));
+      }),
+    ]).finally(() => {
+      clearTimeout(timer);
+      running.waiting = false;
+    });
+    if (waited === 'wait') {
+      const left = Math.max(1, Math.ceil((running.startedAt + running.totalMs - Date.now()) / 60_000));
+      return {
+        refused: `the handoff checks are still running (started ${Math.max(0, Math.round((Date.now() - running.startedAt) / 60_000))} min ago; the handoff budget is ${Math.round(running.totalMs / 60_000)} min, so at most ${left} more minutes). Nothing was handed on yet. Run the same command again to keep waiting: the running checks are not started again.`,
+      };
+    }
+    const r = waited;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
     if (r.blocking.length) {

@@ -485,7 +485,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       section(
         'Checks on handoff',
         [
-          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. What the runner measured is the evidence; your own results are only your note.',
+          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. When it answers that the checks are still running, run the same command again; it waits for the same run. What the runner measured is the evidence; your own results are only your note.',
           ...(brief.checks?.suites ?? []).map(
             (c) =>
               `- ${c.name}: \`${c.cmd.join(' ')}\` in ${c.cwd}${c.fix ? ` (fix: \`${c.fix.join(' ')}\`)` : ''}`,

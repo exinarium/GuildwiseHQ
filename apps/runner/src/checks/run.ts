@@ -81,6 +81,11 @@ export interface RunChecksInput {
   unitBudgetMs?: number;
   /** The most the checks and the unit runs together may take (absent: their own budgets only). */
   totalBudgetMs?: number;
+  /**
+   * The whole handoff budget before preparation time (milliseconds), only to name it in messages. With a total, the
+   * groups' own caps follow the total (the suites' own limits still apply to each run).
+   */
+  handoffBudgetMs?: number;
   /** Results by head and check, so a second `aom handoff` at the same head does not run them again (never `error`/`timeout`). */
   cache?: Map<string, { evidence: CheckEvidence; log: string }>;
   /** Absent: every file counts as the role's own (nothing is deferred). */
@@ -526,6 +531,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       timeoutMin: r.suite.handoffTimeoutMin ?? UNIT_HANDOFF_TIMEOUT_MIN,
     });
 
+  const handoffMin = i.handoffBudgetMs ? Math.round(i.handoffBudgetMs / 60_000) : 0;
   const runGroup = async (jobs: Job[], budget: number, deadlineCut = false): Promise<void> => {
     const started = now();
     for (const job of jobs) {
@@ -566,7 +572,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         fail(
           'error',
           deadlineCut
-            ? 'not run: the handoff deadline was reached'
+            ? handoffMin
+              ? `not run: the handoff deadline was reached (the ${handoffMin}-minute handoff budget was used up)`
+              : 'not run: the handoff deadline was reached'
             : `not run: the ${Math.round(budget / 60_000)}-minute budget was used up`,
         );
         continue;
@@ -604,7 +612,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       }
       let ev: CheckEvidence;
       const budgetCut = cap.timedOut && remaining < job.timeoutMin * 60_000;
-      const budgetText = `timed out: the ${budget >= 60_000 ? `${Math.round(budget / 60_000)}-minute` : `${Math.round(budget / 1000)}-second`} budget for these runs ran out`;
+      const budgetText = handoffMin
+        ? `timed out: the ${handoffMin}-minute handoff budget ran out`
+        : `timed out: the ${budget >= 60_000 ? `${Math.round(budget / 60_000)}-minute` : `${Math.round(budget / 1000)}-second`} budget for these runs ran out`;
       if (job.kind === 'unit') {
         const failing = failingTestFiles(output);
         const env = environmentProblem(cap, failing, l);
@@ -714,11 +724,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   // `totalBudgetMs` caps both groups together (the whole handoff must fit inside the agent's command wait).
   const t0 = now();
   const total = i.totalBudgetMs ?? Number.POSITIVE_INFINITY;
-  const checksOwn = i.budgetMs ?? CHECKS_BUDGET_MS;
-  await runGroup(checkJobs, Math.min(checksOwn, total), total < checksOwn);
-  const unitsOwn = i.unitBudgetMs ?? UNIT_BUDGET_MS;
+  const hasTotal = i.totalBudgetMs !== undefined;
+  const checksOwn = i.budgetMs ?? (hasTotal ? total : CHECKS_BUDGET_MS);
+  await runGroup(checkJobs, Math.min(checksOwn, total), total <= checksOwn);
+  const unitsOwn = i.unitBudgetMs ?? (hasTotal ? total : UNIT_BUDGET_MS);
   const unitsLeft = total - (now() - t0);
-  await runGroup(unitJobs, Math.min(unitsOwn, unitsLeft), unitsLeft < unitsOwn);
+  await runGroup(unitJobs, Math.min(unitsOwn, unitsLeft), unitsLeft <= unitsOwn);
 
   const blockingIdx = evidence.flatMap((e, ix) => (checkStatusPasses(e.status) ? [] : [ix]));
   const blocking = blockingIdx.map((ix) => evidence[ix] as CheckEvidence);

@@ -148,6 +148,47 @@ describe('checks at aom handoff', () => {
     expect(comments()[0]?.checks?.[0]).toMatchObject({ name: 'lint', status: 'timeout' });
   }, 120_000);
 
+  it('a call that waits too long answers "still running" (nothing sent, nothing posted); the repeat call joins the same run and hands off once', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const posts: Post[] = [];
+    await run(
+      { suites: [slow], detect: false },
+      async (wt, post) => {
+        commit(wt, 'a.txt', 'ok\n', 'change');
+        posts.push(await post());
+        expect(outcomes()).toHaveLength(0);
+        posts.push(await post());
+      },
+      {},
+      { handoffCallWaitMs: 1000 },
+    );
+    expect(posts[0]?.json.accepted).toBe(false);
+    expect(posts[0]?.json.error).toContain('the handoff checks are still running');
+    expect(posts[0]?.json.error).toContain('Run the same command again');
+    expect(posts[1]?.json.accepted).toBe(true);
+    expect(outcomes()).toHaveLength(1);
+    expect(comments()).toHaveLength(0);
+  }, 60_000);
+
+  it('a call at another commit while the checks run is refused naming the running commit', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const posts: Post[] = [];
+    await run(
+      { suites: [slow], detect: false },
+      async (wt, post) => {
+        commit(wt, 'a.txt', 'ok\n', 'change');
+        posts.push(await post());
+        commit(wt, 'b.txt', 'ok\n', 'more');
+        posts.push(await post());
+      },
+      {},
+      { handoffCallWaitMs: 500 },
+    );
+    expect(posts[1]?.json.accepted).toBe(false);
+    expect(posts[1]?.json.error).toMatch(/earlier `aom handoff` \(commit [0-9a-f]{8}\) are still running/);
+    expect(outcomes()).toHaveLength(0);
+  }, 60_000);
+
   it('a failing E2E test file on the card branch is deferred (owed by the tester) for a builder; it refuses the tester of a tests-only build', async () => {
     // the check fails on BAD-FORMAT in src or in the E2E specs, naming the file
     const fmt = fmtCheck({

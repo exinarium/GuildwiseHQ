@@ -512,6 +512,7 @@ export function checksBrief(
     checks: {
       suites: checkSuites(s, repo),
       detect,
+      handoffBudgetCapMin: s.handoffBudgetCapMin,
       ...(units.length ? { units } : {}),
       ...(detectUnits ? { detectUnits } : {}),
     },

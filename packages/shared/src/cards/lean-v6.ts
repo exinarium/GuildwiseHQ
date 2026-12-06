@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+  type IntegrationSuite,
+  UNIT_HANDOFF_TIMEOUT_MIN,
+} from '../runs/integration.ts';
 import { globToRegExp } from '../workflows/high-risk.ts';
 
 /**
@@ -33,13 +38,60 @@ export const CHECKS_BUDGET_MS = 6 * 60_000;
 /** The total time the runner spends on the unit test runs of one builder handoff (their own budget). */
 export const UNIT_BUDGET_MS = 10 * 60_000;
 /**
- * The most a handoff's runner work may take altogether: the dependency refresh, the checks and the unit runs. With the
- * server's verdict wait (at most 2 minutes) the handoff ends within 10 minutes, a minute inside a card shift's default
- * command wait (11 minutes; the agent is told to allow 15).
+ * The fallback total of a handoff's runner work (dependency refresh, checks and unit runs): used only when no confirmed
+ * suite has a limit to add up. Otherwise the total is `handoffBudget`.
  */
 export const HANDOFF_WORK_BUDGET_MS = 8 * 60_000;
+/**
+ * The most one `aom handoff` call waits for the checks. With the server's verdict wait (at most 2 minutes) the call ends
+ * within 10 minutes, a minute inside a card shift's default command wait (11 minutes; the agent is told to allow 15). Longer
+ * runs go on in the background: the agent runs the same command again and it waits for the same run.
+ */
+export const HANDOFF_CALL_WAIT_MS = 8 * 60_000;
 /** The dependency refresh before a handoff's checks (a worktree that was never prepared) may take this long. */
 export const HANDOFF_PREP_BUDGET_MS = 60_000;
+export interface HandoffBudget {
+  totalMin: number;
+  sumMin: number;
+  capMin: number;
+  capped: boolean;
+  /** No suite has a limit to add up: the total is `HANDOFF_WORK_BUDGET_MS`. */
+  fallback: boolean;
+}
+
+/**
+ * The whole deadline of one handoff: the sum of the own limits of the suites that run at it (each check's `timeoutMin`,
+ * each unit suite with a handoff command: `handoffTimeoutMin` or its default), at most the project's cap. No such suite:
+ * the fallback `HANDOFF_WORK_BUDGET_MS`.
+ */
+export function handoffBudget(
+  s: {
+    checks: readonly Pick<IntegrationSuite, 'timeoutMin'>[];
+    units: readonly Pick<IntegrationSuite, 'handoffCmd' | 'handoffTimeoutMin'>[];
+  },
+  capMin: number = HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+): HandoffBudget {
+  const sumMin =
+    s.checks.reduce((n, c) => n + c.timeoutMin, 0) +
+    s.units
+      .filter((u) => u.handoffCmd?.length)
+      .reduce((n, u) => n + (u.handoffTimeoutMin ?? UNIT_HANDOFF_TIMEOUT_MIN), 0);
+  if (sumMin === 0) {
+    return { totalMin: HANDOFF_WORK_BUDGET_MS / 60_000, sumMin, capMin, capped: false, fallback: true };
+  }
+  return { totalMin: Math.min(sumMin, capMin), sumMin, capMin, capped: sumMin > capMin, fallback: false };
+}
+
+/** How the total came about, in words (the runner log, the progress line and the Environments page use it). */
+export function handoffBudgetLine(b: HandoffBudget): string {
+  const how = b.fallback
+    ? 'no suite limits: fallback'
+    : b.capped
+      ? `sum ${b.sumMin} min, capped at ${b.capMin}`
+      : `sum of the suites' limits; cap ${b.capMin}`;
+  return `Total handoff budget: ${b.totalMin} min (${how})`;
+}
+
 /** The most check results one handoff carries: the checks and the unit test runs. */
 export const CHECK_EVIDENCE_MAX = 20;
 /**

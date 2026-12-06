@@ -407,6 +407,29 @@ describe('judging with the role scope', () => {
     expect(r.evidence[1]?.summary).toBe('not run: the handoff deadline was reached');
   }, 20_000);
 
+  it('names the real handoff budget when the deadline stops or cuts a run', async () => {
+    const notRun = await runHandoffChecks({
+      ...base(worktree()),
+      totalBudgetMs: 1500,
+      handoffBudgetMs: 20 * 60_000,
+      suites: [check('lint', 'sleep 1')],
+      units: [unit('shared', { cwd: '.', handoffCmd: ['sh', '-c', 'exit 0 #', '{files}'] })],
+    });
+    expect(notRun.evidence[1]?.summary).toBe(
+      'not run: the handoff deadline was reached (the 20-minute handoff budget was used up)',
+    );
+    const cut = await runHandoffChecks({
+      ...base(worktree()),
+      totalBudgetMs: 1500,
+      handoffBudgetMs: 20 * 60_000,
+      suites: [check('lint', 'sleep 10')],
+    });
+    expect(cut.evidence[0]).toMatchObject({
+      status: 'timeout',
+      summary: 'timed out: the 20-minute handoff budget ran out',
+    });
+  }, 30_000);
+
   it('route folders with brackets and parentheses are attributed to their file', async () => {
     const wt = worktree(['src/routes/[id].tsx', 'src/(group)/page.tsx', 'e2e/login.spec.ts']);
     const r = await runHandoffChecks({

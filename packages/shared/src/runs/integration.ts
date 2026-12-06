@@ -58,6 +58,10 @@ export type IntegrationSuite = z.infer<typeof IntegrationSuiteSchema>;
 
 export const DEFAULT_KEEP_ON_FAILURE_MIN = 60;
 export const DEFAULT_FLAKY_RETRY = 1;
+export const HANDOFF_BUDGET_CAP_DEFAULT_MIN = 20;
+/** The least cap: the fixed total a handoff had before the budget became the sum of the suites' limits. */
+export const HANDOFF_BUDGET_CAP_MIN_MIN = 8;
+export const HANDOFF_BUDGET_CAP_MAX_MIN = 60;
 
 export const IntegrationTestsSchema = z.object({
   mode: IntegrationModeSchema.default('off'),
@@ -70,6 +74,13 @@ export const IntegrationTestsSchema = z.object({
   keepOnFailureMin: z.number().int().min(0).max(1440).default(DEFAULT_KEEP_ON_FAILURE_MIN),
   /** A failing suite is run again this many times; a pass on a retry is reported as flaky. */
   flakyRetry: z.number().int().min(0).max(3).default(DEFAULT_FLAKY_RETRY),
+  /** The most one handoff's checks and unit runs may take together (minutes); the total is the sum of their own limits, at most this. */
+  handoffBudgetCapMin: z
+    .number()
+    .int()
+    .min(HANDOFF_BUDGET_CAP_MIN_MIN)
+    .max(HANDOFF_BUDGET_CAP_MAX_MIN)
+    .default(HANDOFF_BUDGET_CAP_DEFAULT_MIN),
   /** Repositories whose checks were already proposed from the repository, so the runner does not look again. */
   checkDetection: z.array(z.uuid()).max(100).default([]),
   /** Repositories whose unit suites were already proposed from the repository (the checks' marker predates them). */
