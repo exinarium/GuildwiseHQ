@@ -22,6 +22,16 @@ const role = (k: string) => {
   return r;
 };
 
+/**
+ * Origin's branch tips as the runner learns them (its start-of-shift ls-remote and hygiene's periodic read): the guard's
+ * trusted origin tips. Read from origin itself, never from the clone's remote-tracking refs.
+ */
+const originTips = (origin: string): string[] =>
+  sh(origin, 'git', ['for-each-ref', '--format=%(objectname)', 'refs/heads'])
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
 async function setup(roleKey: string) {
   const repo = makeRepo();
   const path = join(tmp(), 'wt');
@@ -50,6 +60,7 @@ async function setup(roleKey: string) {
       e2eGlobs: ['e2e/**'],
       // as the supervisor passes it (card 9: an unprotected `main` would be judged by provenance like any other branch)
       protectedBranches: ['main'],
+      originTips: originTips(repo.origin),
     });
   return { repo, path, guard };
 }
@@ -363,6 +374,7 @@ describe('guard: commits_on_other_branch attribution by card', () => {
           e2eGlobs: ['e2e/**'],
           cardRef: 'TOY-1',
           projectKey: key,
+          originTips: originTips(a.repo.origin),
           ...(extra.protectedBranches ? { protectedBranches: extra.protectedBranches } : {}),
           ...(startedAtMs !== undefined ? { startedAtMs } : {}),
         })
