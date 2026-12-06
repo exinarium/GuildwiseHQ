@@ -466,7 +466,9 @@ export class DelegateRunner {
             speakerKind: 'persona',
             personaKey: resolved.personaKey ?? handle,
           },
-          ...(direct ? { instructions, maxSteps: DELEGATE_LIMITS.maxSteps } : {}),
+          ...(direct
+            ? { instructions, maxSteps: DELEGATE_LIMITS.maxSteps }
+            : { instructionsMarkdown: instructions }),
           logFile,
         });
       }

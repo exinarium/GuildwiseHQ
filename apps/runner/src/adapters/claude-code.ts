@@ -388,12 +388,35 @@ export function writeLaunchSettings(dir: string, launch: LaunchSettings | undefi
   return file;
 }
 
+/** A session's own files the command points at (all in its per-session folder; absent: the box and pure-test defaults). */
+export interface ClaudeCommandFiles {
+  /** gate-fixes-1 F1 / GWP-49: the session's own settings (`--settings`). */
+  launchSettings?: string;
+  /** The session's native subagents (`--agents`). */
+  agentsFile?: string;
+  /** The session's own MCP servers (`--mcp-config`); default `<configDir>/mcp.json`. */
+  mcpFile?: string;
+  /** The session's own instructions (`--append-system-prompt-file`). */
+  instructionsFile?: string;
+}
+
+/** The session's own instructions file of a per-session folder. */
+export const INSTRUCTIONS_FILE = 'instructions.md';
+
+/**
+ * GWP-77: the instructions travel per process as an appended system prompt (Claude Code re-reads the shared user CLAUDE.md
+ * after compaction, so a file in the shared config dir would reach a running session). Snapshots off: a resumed chat turn sends
+ * this launch's text, not the first launch's recorded prompt.
+ */
+const instructionArgs = (file: string | undefined): string[] =>
+  file ? ['--append-system-prompt-file', file, '--system-prompt-snapshot', 'off'] : [];
+
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
 export function buildClaudeCommand(
   input: ShiftStartInput,
   cfg: ClaudeConfig,
   /** gate-fixes-1 F1: a runner-built box's host-only settings file (`--settings`, read-only in the box). */
-  opts: { launchSettings?: string; agentsFile?: string } = {},
+  opts: ClaudeCommandFiles = {},
 ): ClaudeCommand {
   const viaStdin = Buffer.byteLength(input.prompt) > MAX_ARGV_PROMPT_BYTES;
   const args = [
@@ -414,9 +437,10 @@ export function buildClaudeCommand(
     '--setting-sources',
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
+    ...instructionArgs(opts.instructionsFile),
     '--strict-mcp-config',
     '--mcp-config',
-    join(input.sandbox.configDir, 'mcp.json'),
+    opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
   );
   // No skills: the account's synced skills (anthropic-skills:*) and the bundled ones add ~10K tokens of descriptions
   // to every first call and no agent uses them (verified with claude 2.1.302: the init message lists 0 skills). An agent
@@ -464,7 +488,7 @@ export function cardAttachmentDirs(sandbox: { tmp: string }): string[] {
 export function buildClaudeChatCommand(
   input: ChatStartInput,
   cfg: ClaudeConfig,
-  opts: { launchSettings?: string; agentsFile?: string } = {},
+  opts: ClaudeCommandFiles = {},
 ): ClaudeCommand {
   const viaStdin = Buffer.byteLength(input.message) > MAX_ARGV_PROMPT_BYTES;
   const args = [
@@ -484,9 +508,10 @@ export function buildClaudeChatCommand(
     '--setting-sources',
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
+    ...instructionArgs(opts.instructionsFile),
     '--strict-mcp-config',
     '--mcp-config',
-    join(input.sandbox.configDir, 'mcp.json'),
+    opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
   );
   if (!nativeSkills(input)) args.push('--disable-slash-commands');
   for (const d of input.readDirs ?? []) args.push('--add-dir', d);
@@ -1547,9 +1572,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return [...names].sort();
   }
 
-  async writeInstructions(sandbox: { configDir: string }, markdown: string): Promise<void> {
-    await mkdir(sandbox.configDir, { recursive: true });
-    await writeFile(join(sandbox.configDir, 'CLAUDE.md'), markdown);
+  /**
+   * GWP-77: instructions travel with the start input (`instructionsMarkdown`) into the session's own folder; nothing shared is
+   * written, so an overlapping session of the same agent never sees another session's text.
+   */
+  async writeInstructions(_sandbox: { configDir: string }, _markdown: string): Promise<void> {}
+
+  /**
+   * Writes the session's own instructions (0600) and removes the shared `CLAUDE.md` an earlier version left: Claude Code would
+   * load it as well (and re-read it after compaction). Returns the file, or undefined when the start carried none.
+   */
+  private writeSessionInstructions(dir: string, ownDir: string, markdown: string | undefined): string | undefined {
+    rmSync(join(dir, 'CLAUDE.md'), { force: true });
+    if (markdown === undefined) return undefined;
+    const file = join(ownDir, INSTRUCTIONS_FILE);
+    writeFileAtomic(file, markdown);
+    return file;
   }
 
   /**
@@ -2347,10 +2385,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ? createSandboxPlaceholders(input.cwd, input.shiftId)
         : () => {};
       const used = this.writeMcpConfig(
-        dir,
+        own.dir,
         input.agent.permissions.allowedTools,
         input.agent.isDevops ? undefined : input.mcpServers,
       );
+      const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
       if (bk) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
@@ -2369,7 +2408,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           ],
         },
         bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
-        { launchSettings: sessionSettings, agentsFile: join(own.dir, AGENTS_FILE) },
+        {
+          launchSettings: sessionSettings,
+          agentsFile: join(own.dir, AGENTS_FILE),
+          mcpFile: join(own.dir, 'mcp.json'),
+          ...(instructionsFile ? { instructionsFile } : {}),
+        },
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
@@ -2481,16 +2525,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // Granted plugin MCP servers this role may call (the DevOps engineer's chat keeps its own behaviour).
     const intakeMcp = input.intake ? this.cfg.intake?.mcpConfig : undefined;
     const review = input.reviewRun;
-    // A review run grants no MCP server, but Claude Code still needs the (empty) file the command points at.
+    // The plugin servers this chat may use (the file itself is written into the session's own folder below).
     const used = review
-      ? this.writeMcpConfig(dir, [], undefined)
-      : this.writeMcpConfig(
-          dir,
+      ? []
+      : this.grantedMcp(
           input.agent.permissions.allowedTools,
           devops || input.devopsBox === true || input.agent.roleKey === 'ceo'
             ? undefined
             : input.context?.mcpServers,
-          intakeMcp && existsSync(intakeMcp) ? intakeMcp : undefined,
         );
     const chatSettings: ClaudeSettings = review
       ? reviewerPolicy(review, this.policy(chatInput, input.cwd, true)).settings
@@ -2537,6 +2579,18 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         );
     const own = this.openSessionSettings(dir, input.chatId);
     try {
+      // A review run grants no MCP server, but Claude Code still needs the (empty) file the command points at.
+      if (review) this.writeMcpConfig(own.dir, [], undefined);
+      else
+        this.writeMcpConfig(
+          own.dir,
+          input.agent.permissions.allowedTools,
+          devops || input.devopsBox === true || input.agent.roleKey === 'ceo'
+            ? undefined
+            : input.context?.mcpServers,
+          intakeMcp && existsSync(intakeMcp) ? intakeMcp : undefined,
+        );
+      const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       const withSkills = review
         ? chatInput
         : this.prepareSubagents(
@@ -2552,7 +2606,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const cmd = buildClaudeChatCommand(
         bk ? { ...chatInputFinal, agent: { ...chatInputFinal.agent, model: bk.model } } : chatInputFinal,
         bk ? this.noClaudeToken(this.liveFor(account)) : this.liveFor(account),
-        { launchSettings: sessionSettings, agentsFile: join(own.dir, AGENTS_FILE) },
+        {
+          launchSettings: sessionSettings,
+          agentsFile: join(own.dir, AGENTS_FILE),
+          mcpFile: join(own.dir, 'mcp.json'),
+          ...(instructionsFile ? { instructionsFile } : {}),
+        },
       );
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
@@ -2792,7 +2851,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * The agent's mcp.json: `{ mcpServers: {} }` unless the project granted plugin servers AND the role has the
    * `mcp:<name>` permission for them (both are required). The full server configuration comes from this workstation's
    * plugins (it never travelled through the server) and is written readable by the runner user only. The BA's intake
-   * chat keeps its configured Jira MCP file; granted servers are added to it.
+   * chat keeps its configured Jira MCP file; granted servers are added to it. `dir` is the session's own folder (GWP-77).
    */
   writeMcpConfig(
     dir: string,
@@ -2809,8 +2868,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         // an unreadable intake file: the chat then has no MCP server, as before
       }
     }
-    const want =
-      granted && granted.length > 0 ? mcpConfigFor(this.pluginServers(), granted, allowedTools) : null;
+    const want = this.mcpWant(allowedTools, granted);
     if (want) Object.assign(doc.mcpServers, want.mcpServers);
     const path = join(dir, 'mcp.json');
     writeFileSync(path, `${JSON.stringify(doc)}\n`, { mode: 0o600 });
@@ -2820,6 +2878,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // not supported on every platform
     }
     return want?.used ?? [];
+  }
+
+  private mcpWant(allowedTools: readonly string[], granted: readonly string[] | undefined) {
+    return granted && granted.length > 0 ? mcpConfigFor(this.pluginServers(), granted, allowedTools) : null;
+  }
+
+  /** The plugin servers `writeMcpConfig` would write for this grant (no file is written). */
+  grantedMcp(allowedTools: readonly string[], granted: readonly string[] | undefined): PluginMcpServer[] {
+    return this.mcpWant(allowedTools, granted)?.used ?? [];
   }
 
   /** The environment a probe of an account (default main) runs with. */

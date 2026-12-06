@@ -23,9 +23,14 @@ export const AGENT_WIDE_CLAUDE_SETTINGS = {
 
 const safeSegment = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'session';
 
+/** Folder name of the per-session dirs under the Gemini, Codex and opencode homes. */
+export const AOM_SESSIONS_DIR = 'aom-sessions';
+
 export interface OwnSessionDir {
-  /** `<configDir>/session-settings/<safe id>.<8 hex>` */
+  /** `<root>/<safe id>.<8 hex>` (for Claude Code `<configDir>/session-settings/...`) */
   dir: string;
+  /** The basename of `dir`: unique per session, safe for a file name. */
+  key: string;
   /** `<dir>/settings.json`, passed as `--settings` */
   settingsFile: string;
   /** Idempotent, never throws: drops the live entry first, then removes the folder. */
@@ -35,7 +40,8 @@ export interface OwnSessionDir {
 /** The session dirs of this process: the sweep never removes these. */
 const live = new Set<string>();
 
-export const isLiveSessionSettings = (dir: string): boolean => live.has(resolve(dir));
+export const isLiveSessionDir = (dir: string): boolean => live.has(resolve(dir));
+export const isLiveSessionSettings = isLiveSessionDir;
 
 /** Atomic (temp file + rename) and private: no session ever reads a half-written file. */
 export function writeFileAtomic(file: string, content: string): void {
@@ -50,15 +56,16 @@ export function writeFileAtomic(file: string, content: string): void {
   }
 }
 
-/** Makes the session's own folder (0700) and registers it as live. */
-export function openOwnSessionDir(configDir: string, sessionId: string): OwnSessionDir {
-  const root = join(configDir, SESSION_SETTINGS_DIR);
+/** Makes a session's own folder (0700) under `root` and registers it as live until remove(). */
+export function openSessionDir(root: string, sessionId: string): OwnSessionDir {
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const dir = resolve(root, `${safeSegment(sessionId)}.${randomBytes(4).toString('hex')}`);
+  const key = `${safeSegment(sessionId)}.${randomBytes(4).toString('hex')}`;
+  const dir = resolve(root, key);
   mkdirSync(dir, { mode: 0o700 });
   live.add(dir);
   return {
     dir,
+    key,
     settingsFile: join(dir, 'settings.json'),
     remove() {
       live.delete(dir);
@@ -69,6 +76,11 @@ export function openOwnSessionDir(configDir: string, sessionId: string): OwnSess
       }
     },
   };
+}
+
+/** Claude Code: the session's own folder under `<configDir>/session-settings`. */
+export function openOwnSessionDir(configDir: string, sessionId: string): OwnSessionDir {
+  return openSessionDir(join(configDir, SESSION_SETTINGS_DIR), sessionId);
 }
 
 /** Writes the session's whole policy into its own file and returns the path for `--settings`. */
@@ -95,14 +107,22 @@ export function writeAgentWideSettings(configDir: string): void {
 }
 
 const CONFIG_DIR_NAME = /^claude(-acct-[A-Za-z0-9_-]+)?$/;
+const GEMINI_HOME_NAME = /^gemini(-acct-[A-Za-z0-9_-]+)?$/;
+const CODEX_HOME_NAME = /^codex(-acct-[A-Za-z0-9_-]+)?$/;
+const OPENCODE_HOME_NAME = /^opencode$/;
+/** Gemini's per-session global instructions file, named after the session dir's key (see gemini.ts). */
+export const geminiInstructionsName = (key: string): string => `GEMINI.aom-${key}.md`;
+const GEMINI_INSTRUCTIONS = /^GEMINI\.aom-(.+)\.md$/;
 
 /**
- * Crash recovery: removes every per-session settings folder (under each agent's `claude` and `claude-acct-*` config dirs) that
- * no session of this process owns. Symlinks are never followed. Returns how many were removed; errors are skipped.
+ * Crash recovery: removes every per-session folder that no session of this process owns, under each agent's
+ * `claude(-acct-*)/session-settings`, `gemini(-acct-*)/aom-sessions`, `codex(-acct-*)/aom-sessions` and
+ * `opencode/aom-sessions`, plus Gemini's `GEMINI.aom-<key>.md` files whose session is not live. Symlinks are never
+ * followed (a Codex session home links into the shared home: only the links go). Returns how many were removed.
  */
-export function sweepSessionSettings(
+export function sweepSessionDirs(
   agentsRoot: string,
-  isLive: (dir: string) => boolean = isLiveSessionSettings,
+  isLive: (dir: string) => boolean = isLiveSessionDir,
 ): number {
   let removed = 0;
   const list = (d: string): string[] => {
@@ -119,22 +139,50 @@ export function sweepSessionSettings(
       return false;
     }
   };
+  const drop = (p: string): void => {
+    try {
+      rmSync(p, { recursive: true, force: true });
+      removed++;
+    } catch {
+      // counted as not removed; the next sweep tries again
+    }
+  };
+  const sweepRoot = (root: string): void => {
+    if (!isRealDir(root)) return;
+    for (const entry of list(root)) {
+      const p = join(root, entry);
+      if (!isLive(p)) drop(p);
+    }
+  };
   for (const agent of list(agentsRoot)) {
-    for (const cfg of list(join(agentsRoot, agent))) {
-      if (!CONFIG_DIR_NAME.test(cfg)) continue;
-      const root = join(agentsRoot, agent, cfg, SESSION_SETTINGS_DIR);
-      if (!isRealDir(root)) continue;
-      for (const entry of list(root)) {
-        const p = join(root, entry);
-        if (isLive(p)) continue;
-        try {
-          rmSync(p, { recursive: true, force: true });
-          removed++;
-        } catch {
-          // counted as not removed; the next sweep tries again
+    const agentDir = join(agentsRoot, agent);
+    if (!isRealDir(agentDir)) continue;
+    for (const home of list(agentDir)) {
+      const homeDir = join(agentDir, home);
+      if (!isRealDir(homeDir)) continue;
+      if (CONFIG_DIR_NAME.test(home)) sweepRoot(join(homeDir, SESSION_SETTINGS_DIR));
+      else if (CODEX_HOME_NAME.test(home) || OPENCODE_HOME_NAME.test(home))
+        sweepRoot(join(homeDir, AOM_SESSIONS_DIR));
+      else if (GEMINI_HOME_NAME.test(home)) {
+        const sessions = join(homeDir, AOM_SESSIONS_DIR);
+        sweepRoot(sessions);
+        const global = join(homeDir, '.gemini');
+        if (!isRealDir(global)) continue;
+        for (const name of list(global)) {
+          const m = GEMINI_INSTRUCTIONS.exec(name);
+          if (!m?.[1] || isLive(join(sessions, m[1]))) continue;
+          drop(join(global, name));
         }
       }
     }
   }
   return removed;
+}
+
+/** GWP-49 name of the sweep; it now covers every adapter's per-session folders. */
+export function sweepSessionSettings(
+  agentsRoot: string,
+  isLive: (dir: string) => boolean = isLiveSessionDir,
+): number {
+  return sweepSessionDirs(agentsRoot, isLive);
 }

@@ -54,8 +54,9 @@ describe('Claude Code chat for a review run', () => {
     };
     const s = await (a as any).startChatSession(input, input, false, (a as any).account('main'), undefined);
     for await (const _ of s.events());
-    expect(existsSync(join(configDir, 'mcp.json'))).toBe(true);
-    expect(JSON.parse(readFileSync(join(configDir, 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} });
+    // GWP-77: the (empty) MCP file is the session's own, never the agent's shared one
+    expect(existsSync(join(configDir, 'mcp.json'))).toBe(false);
+    expect(JSON.parse(readFileSync(join(own, 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} });
     const settings = ownSettingsCopy(own);
     expect(settings).toEqual(
       JSON.parse(JSON.stringify(reviewerPolicy(run, (a as any).policy(input, checkout, true)).settings)),

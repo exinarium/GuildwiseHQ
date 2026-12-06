@@ -1162,11 +1162,10 @@ export class ChatManager {
           capabilityIndex: `${capIndex}${note ? `\n\n${note}` : ''}`,
         })
       : undefined;
-    if (!direct)
-      await adapter.writeInstructions(
-        sandbox,
-        `${renderSessionTurnInstructions(spec, persona ?? '', { scratchFiles: msg.agent.runtime === 'claude-code' })}${capIndex ? `\n\n${capIndex}\n` : ''}${note ? `\n\n${note}\n` : ''}`,
-      );
+    const instructionsMarkdown = direct
+      ? undefined
+      : `${renderSessionTurnInstructions(spec, persona ?? '', { scratchFiles: msg.agent.runtime === 'claude-code' })}${capIndex ? `\n\n${capIndex}\n` : ''}${note ? `\n\n${note}\n` : ''}`;
+    if (instructionsMarkdown !== undefined) await adapter.writeInstructions(sandbox, instructionsMarkdown);
     const tc = this.deps.toolchains?.resolve();
     const env = {
       ...sandboxEnv(sandbox, undefined, tc?.env),
@@ -1194,6 +1193,7 @@ export class ChatManager {
         ...(session.purpose ? { purpose: session.purpose } : {}),
       },
       ...(instructions ? { instructions } : {}),
+      ...(instructionsMarkdown !== undefined ? { instructionsMarkdown } : {}),
       ...(subagents.length ? { subagents } : {}),
       ...(direct && session.delegation?.targets.length ? { delegate: true } : {}),
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
@@ -1398,9 +1398,7 @@ export class ChatManager {
         viewerOfChat(msg),
         { packScriptsGated: msg.agent.packScriptsGated === true },
       ) ?? [];
-    await adapter.writeInstructions(
-      sandbox,
-      `${signIn ? `${signIn}\n` : ''}${graphNote}${capIndex ? `${capIndex}\n\n` : ''}${note ? `${note}\n\n` : ''}${playbookNote(msg.playbookGrants) ? `${playbookNote(msg.playbookGrants)}\n\n` : ''}${renderChatInstructions(
+    const instructionsMarkdown = `${signIn ? `${signIn}\n` : ''}${graphNote}${capIndex ? `${capIndex}\n\n` : ''}${note ? `${note}\n\n` : ''}${playbookNote(msg.playbookGrants) ? `${playbookNote(msg.playbookGrants)}\n\n` : ''}${renderChatInstructions(
         msg.agent,
         msg.context,
         {
@@ -1416,8 +1414,8 @@ export class ChatManager {
               }
             : {}),
         },
-      )}`,
-    );
+      )}`;
+    await adapter.writeInstructions(sandbox, instructionsMarkdown);
     const baseEnv = {
       ...sandboxEnv(sandbox, undefined, tc?.env),
       ...this.issueCredential(chat),
@@ -1433,6 +1431,7 @@ export class ChatManager {
       sandbox,
       agent: msg.agent,
       env,
+      instructionsMarkdown,
       readOnly,
       ...(work ? { work: true } : {}),
       readDirs: folders.map((f) => f.path),

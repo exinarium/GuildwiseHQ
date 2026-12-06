@@ -338,9 +338,14 @@ export interface ChatStartInput {
   };
   /**
    * The rendered instructions, for a runtime that takes them with the call instead of from a file in its config dir
-   * (`instructionStyle 'tools'`: the direct-model runtime). Claude Code and the mock read the file `writeInstructions` wrote.
+   * (`instructionStyle 'tools'`: the direct-model runtime).
    */
   instructions?: string;
+  /**
+   * The rendered instructions for a `cli` runtime (Claude Code, Gemini, Codex, opencode): the adapter writes them into the
+   * session's own place, so an overlapping session of the same agent never sees them. Without it the session gets none.
+   */
+  instructionsMarkdown?: string;
   /** See `ShiftStartInput.grantedSkills`. */
   grantedSkills?: GrantedSkill[];
   /** The playbooks this agent may start with `aom playbook run` (granted; absent or empty: none). */
