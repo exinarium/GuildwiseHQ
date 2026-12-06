@@ -799,7 +799,7 @@ export async function buildStatus(
   const runs = await rows(
     ctx.pool,
     `SELECT id, env, target_name, status, commit, deployed_commit, trigger, trial, dry_run, health, summary, waiting_for,
-            released_by, finished_at, created_at, started_at, result, ci, ci_state
+            released_by, finished_at, created_at, started_at, result, ci, ci_state, hash
        FROM deploy_runs WHERE project_id=$1 AND created_at > $2 ORDER BY created_at DESC LIMIT 400`,
     [projectId, new Date(now.getTime() - 120 * 86_400_000)],
   );
@@ -944,18 +944,18 @@ export async function buildStatus(
     } else if (ciHold) {
       state = 'blocked';
       text = ciHoldText(ciHold.ci_state === 'failing' ? 'failing' : 'pending', ciRepos);
-    } else if (failed) {
-      state = 'failed';
-      const rolled = /rolled back|went back/i.test(
-        `${last.summary ?? ''} ${JSON.stringify(last.result ?? '')}`,
-      );
-      text = `The last update did not work${rolled ? ' and went back to the earlier version by itself' : ''}${last.summary ? `: ${String(last.summary).slice(0, 200)}` : '.'}`;
     } else if (ownScript?.problem) {
       state = 'changed';
       text =
         ownScript.problem === 'missing'
           ? `Your deploy script ${ownScript.path} is not in the project vault any more. Nothing ran. Pick a script again and approve it.`
           : `Your deploy script ${ownScript.path} changed since it was approved. Nothing ran. Review it and approve it again.`;
+    } else if (failed) {
+      state = 'failed';
+      const rolled = /rolled back|went back/i.test(
+        `${last.summary ?? ''} ${JSON.stringify(last.result ?? '')}`,
+      );
+      text = `The last update did not work${rolled ? ' and went back to the earlier version by itself' : ''}${last.summary ? `: ${String(last.summary).slice(0, 200)}` : '.'}`;
     } else if (inSaved && approvalBase === 'changed') {
       state = 'changed';
       text =
@@ -1190,9 +1190,9 @@ export async function requestRollback(
  * away (the stored inspect lint says so, or the runner refused the last deploy for it after the last approval).
  */
 export function ownScriptStatus(
-  recipe: { parsed?: unknown; lint?: unknown; approved_at?: unknown } | undefined,
+  recipe: { parsed?: unknown; lint?: unknown; approved_at?: unknown; observed_hash?: unknown } | undefined,
   env: string,
-  runs: Array<{ env: string; status: string; summary?: unknown; created_at: unknown }>,
+  runs: Array<{ env: string; status: string; summary?: unknown; created_at: unknown; hash?: unknown }>,
 ): EnvironmentStatusDto['ownScript'] {
   const parsed = recipe?.parsed as {
     environments?: Array<{ name: string; ownScript?: { path: string; sha256: string } }>;
@@ -1224,7 +1224,11 @@ export function ownScriptStatus(
       : summary === deployRefusalSummary(`script_missing:${pin.path}`)
         ? 'missing'
         : null;
-  if (problem && new Date(lastDone?.created_at as string).getTime() > approvedAt)
+  // Once the recipe was rewritten after the refusal (the script picked again and saved: a new bundle hash), the refusal
+  // is answered: the environment goes on to try and approve instead of asking for a review again.
+  const rewritten =
+    !!lastDone?.hash && !!recipe?.observed_hash && String(lastDone.hash) !== String(recipe.observed_hash);
+  if (problem && !rewritten && new Date(lastDone?.created_at as string).getTime() > approvedAt)
     return { path: pin.path, sha256: pin.sha256, problem };
   return { path: pin.path, sha256: pin.sha256, problem: null };
 }

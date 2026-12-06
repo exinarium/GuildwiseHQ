@@ -60,4 +60,27 @@ describe('ownScriptStatus', () => {
     ).toBeNull();
     expect(deployRefusalSummary('hash_mismatch')).toBe('refused: hash_mismatch');
   });
+
+  it('a refusal is answered once the recipe was rewritten after it (picked again and saved: a new bundle hash)', () => {
+    const text = deployRefusalSummary(`script_changed:${PATH}`);
+    const run = { ...refused(text), hash: 'h-old' };
+    // the refused run was for the bundle the recipe still has: a new approval is needed
+    expect(ownScriptStatus(recipe({ observed_hash: 'h-old' }), 'uat', [run])?.problem).toBe('changed');
+    // the script was picked again at the same path with a new sha and saved: the card goes on to try and approve
+    const repicked = recipe({
+      observed_hash: 'h-new',
+      parsed: { environments: [{ name: 'uat', ownScript: { path: PATH, sha256: 'b'.repeat(64) } }] },
+    });
+    expect(ownScriptStatus(repicked, 'uat', [run])).toEqual({
+      path: PATH,
+      sha256: 'b'.repeat(64),
+      problem: null,
+    });
+    const gone = { ...refused(deployRefusalSummary(`script_missing:${PATH}`)), hash: 'h-old' };
+    expect(ownScriptStatus(repicked, 'uat', [gone])?.problem).toBeNull();
+    // a run without a stored hash keeps the earlier rule
+    expect(ownScriptStatus(recipe({ observed_hash: 'h-new' }), 'uat', [refused(text)])?.problem).toBe(
+      'changed',
+    );
+  });
 });
