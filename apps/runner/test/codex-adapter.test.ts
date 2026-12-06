@@ -12,6 +12,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { codexRoleProblem, costUsdMicros, isCostUnknown } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildCodexCommand,
   buildCodexHarnessCommand,
@@ -108,10 +109,11 @@ let stdin = '';
 process.stdin.on('data', (c) => { stdin += c; });
 process.stdin.on('end', () => {
   const home = process.env.CODEX_HOME || '';
-  let skills = [];
-  try { skills = fs.readdirSync(path.join(process.env.HOME || '', '.agents', 'skills')); } catch {}
+  const skills = () => {
+    try { return fs.readdirSync(path.join(process.env.HOME || '', '.agents', 'skills')).sort(); } catch { return []; }
+  };
   const seen = () => ({
-    agentsMd: read(path.join(home, 'AGENTS.md')), authJson: read(path.join(home, 'auth.json')), skills,
+    agentsMd: read(path.join(home, 'AGENTS.md')), authJson: read(path.join(home, 'auth.json')), skills: skills(),
     rules: read(path.join(home, 'rules', 'aom.rules')),
   });
   fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({
@@ -1489,6 +1491,96 @@ describe('codex adapter: overlapping sessions of one agent keep their own CODEX_
     });
     await expect(failing.adapter.start(shiftInput(failing))).rejects.toThrow('launch failed');
     expect(own(failing)).toEqual([]);
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; end, stop and failure release only their own', async () => {
+    const warnings: string[] = [];
+    const r = rig({ host: { warn: (m) => warnings.push(m) } });
+    const skill = (name: string, body = 'b') => ({
+      name,
+      files: { 'SKILL.md': `---\nname: ${name}\n---\n${body}\n` },
+    });
+    const skillsDir = codexSkillsDirOf(r.sandbox);
+    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+    const release = join(r.root, 'release');
+    r.fake.setMode({ lines: OK_LINES, waitFile: release });
+    const a = await r.adapter.start(
+      shiftInput(r, { prompt: 'WAIT work', grantedSkills: [skill('sa'), skill('same')] } as never),
+    );
+    await waitFor(() => r.fake.calls().length === 1);
+    expect((r.fake.calls()[0] as Recorded).skills).toEqual(['sa', 'same']);
+    const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
+    // a chat with its own skill and a conflicting one: it ends first
+    r.fake.setMode({ lines: OK_LINES });
+    await drain(
+      await r.adapter.startChat(
+        chatInput(r, { grantedSkills: [skill('sb'), skill('same', 'other')] } as Partial<ChatStartInput>),
+      ),
+    );
+    expect((r.fake.calls()[1] as Recorded).skills).toEqual(['sa', 'same', 'sb']);
+    expect(warnings.some((m) => m.includes('same'))).toBe(true);
+    expect(names()).toEqual(['sa', 'same']);
+    expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    // a stopped chat
+    r.fake.setMode({ lines: OK_LINES, waitFile: join(r.root, 'never') });
+    const c = await r.adapter.startChat(
+      chatInput(r, {
+        chatId: 'c3',
+        message: 'WAIT',
+        grantedSkills: [skill('sc')],
+      } as Partial<ChatStartInput>),
+    );
+    await waitFor(() => r.fake.calls().length === 3);
+    expect(names()).toEqual(['sa', 'same', 'sc']);
+    await c.stop('test');
+    await drain(c);
+    await waitFor(() => names().length === 2);
+    // a start that fails after the lease (the login cannot be copied)
+    (r.adapter as any).prepareLogin = async () => {
+      throw new Error('no login');
+    };
+    await expect(
+      r.adapter.startChat(
+        chatInput(r, { chatId: 'c4', grantedSkills: [skill('sd')] } as Partial<ChatStartInput>),
+      ),
+    ).rejects.toThrow('no login');
+    expect(names()).toEqual(['sa', 'same']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect((r.fake.ends()[0] as Recorded).skills).toEqual(['sa', 'same']);
+    expect(names()).toEqual([]);
+  });
+
+  it('skills of a crashed session go at the next start (also under another account home); a live session skills stay', async () => {
+    const r = rig();
+    const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+    const skillsDir = codexSkillsDirOf(r.sandbox);
+    const release = join(r.root, 'release');
+    r.fake.setMode({ lines: OK_LINES, waitFile: release });
+    const a = await r.adapter.start(
+      shiftInput(r, { prompt: 'WAIT', grantedSkills: [skill('live')] } as never),
+    );
+    await waitFor(() => r.fake.calls().length === 1);
+    const dead = join(
+      dirname(codexHomeOf(r.sandbox)),
+      'codex-acct-other',
+      'aom-sessions',
+      'crashed.0000aaaa',
+    );
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+    expect(sweepSessionDirs(join(r.root, 'agents'))).toBe(1);
+    r.fake.setMode({ lines: OK_LINES });
+    await drain(
+      await r.adapter.startChat(chatInput(r, { grantedSkills: [skill('next')] } as Partial<ChatStartInput>)),
+    );
+    expect((r.fake.calls()[1] as Recorded).skills).toEqual(['live', 'next']);
+    expect(readdirSync(skillsDir)).toEqual(['live']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(existsSync(skillsDir)).toBe(false);
   });
 
   it('a login Codex rewrote by rename in the own home goes back to the agent copy and the owner', async () => {

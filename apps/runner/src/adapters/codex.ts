@@ -3,6 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -16,7 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem } from '@aom/shared';
 import { execa } from 'execa';
-import { materializeSkills } from '../capabilities/materialize.ts';
+import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
@@ -1079,13 +1080,10 @@ export class CodexAdapter implements RuntimeAdapter {
     };
   }
 
-  /** Writes the agent's skills and returns its shared Codex home (the login copy and the rollouts). */
-  private prepareHome(sandbox: SandboxInfo, grantedSkills: ShiftStartInput['grantedSkills']): string {
+  /** Returns the agent's shared Codex home (the login copy and the rollouts). */
+  private prepareHome(sandbox: SandboxInfo): string {
     const home = codexHomeOf(sandbox);
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    // The USER-scope skills folder, in the agent's private HOME: exactly the granted skills, nothing from the owner or an
-    // earlier shift, and nothing written into the card's worktree.
-    materializeSkills(codexSkillsDirOf(sandbox), grantedSkills ?? [], sandbox.home);
     return home;
   }
 
@@ -1122,19 +1120,44 @@ export class CodexAdapter implements RuntimeAdapter {
     return { instructionsFile, rulesDir };
   }
 
-  /** Opens the session's own home and prepares it; on failure nothing of it is left. */
+  /**
+   * Opens the session's own home and prepares it, and leases the skills; on failure nothing of it is left. The returned
+   * `remove()` also releases the session's skills (after the own dir and its manifest are gone).
+   */
   private openSession(
     input: ShiftStartInput | ChatStartInput,
     perms: AgentPermissions,
     roleKey: string,
     harness: boolean,
   ): { codexHome: string; own: OwnSessionDir; files: ReturnType<CodexAdapter['prepareSessionHome']> } {
-    const codexHome = this.prepareHome(input.sandbox, input.grantedSkills);
-    const own = openSessionDir(
+    const codexHome = this.prepareHome(input.sandbox);
+    const opened = openSessionDir(
       join(codexHome, AOM_SESSIONS_DIR),
       'shiftId' in input ? input.shiftId : input.chatId,
     );
+    let lease: SkillLease | undefined;
+    const own: OwnSessionDir = {
+      ...opened,
+      remove() {
+        opened.remove();
+        lease?.release();
+      },
+    };
     try {
+      // The USER-scope skills folder, in the agent's private HOME (shared by its sessions, no flag points elsewhere): the
+      // live sessions' grants, nothing from the owner or an earlier shift, never a change to another live session's skill,
+      // and nothing written into the card's worktree.
+      lease = leaseSkills({
+        destRoot: codexSkillsDirOf(input.sandbox),
+        trustedRoot: input.sandbox.home,
+        // every account's Codex home of this agent shares the one HOME skills folder
+        sessionsRoot: readdirSync(dirname(codexHome))
+          .filter((n) => /^codex(-acct-[A-Za-z0-9_-]+)?$/.test(n))
+          .map((n) => join(dirname(codexHome), n, AOM_SESSIONS_DIR)),
+        ownDir: own.dir,
+        skills: input.grantedSkills ?? [],
+        warn: this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)),
+      });
       return {
         codexHome,
         own,

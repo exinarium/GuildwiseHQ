@@ -45,7 +45,8 @@ import { MAC_SYSTEM_READ } from '../box/macos-profile.ts';
 import type { ModelCapture } from '../box/model-filter.ts';
 import { ModelLedger } from '../box/model-ledger.ts';
 import { addToolchainWriter, removeToolchainWriter, TreePins } from '../box/tool-box.ts';
-import { type GrantedSkill, materializeSkills, skillsDirOf } from '../capabilities/materialize.ts';
+import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
+import { type GrantedSkill, skillsDirOf } from '../capabilities/materialize.ts';
 import type { ClaudeRuntimeConfigSchema } from '../config.ts';
 import {
   alwaysPathRefusal,
@@ -151,6 +152,7 @@ import {
 import {
   type OwnSessionDir,
   openOwnSessionDir,
+  SESSION_SETTINGS_DIR,
   writeAgentWideSettings,
   writeFileAtomic,
   writeOwnSettings,
@@ -1435,16 +1437,27 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   /**
-   * The agent's granted skills (`grantedSkills`, absent: leave the folder alone): wipes and rewrites `<config dir>/skills`
-   * with exactly those, so nothing of an earlier shift stays and the account's own skills are never copied in, and adds the
+   * The agent's granted skills (`grantedSkills`, absent: leave the folder alone): leases them into `<config dir>/skills`
+   * (`leaseSkills`: the folder holds exactly the live sessions' grants, so nothing of an earlier shift stays, another live
+   * session's skills are never changed, and the account's own skills are never copied in), and adds the
    * allow-list hook that refuses every other `Skill` call (the account's synced skills and plugins load natively otherwise).
    * Returns the input with only the skills that were written.
    */
   private prepareSkills<
     T extends { grantedSkills?: GrantedSkill[]; agent: { isDevops?: boolean }; env: Record<string, string> },
-  >(dir: string, ownDir: string, input: T, settings: ClaudeSettings): T {
+  >(dir: string, ownDir: string, input: T, settings: ClaudeSettings, onLease: (l: SkillLease) => void): T {
     if (input.grantedSkills === undefined || input.agent.isDevops) return input;
-    const written = materializeSkills(skillsDirOf(dir), input.grantedSkills);
+    // The folder is shared by the agent's sessions and hot-reloaded: it holds the union of the live sessions' skills.
+    const lease = leaseSkills({
+      destRoot: skillsDirOf(dir),
+      trustedRoot: dir,
+      sessionsRoot: join(dir, SESSION_SETTINGS_DIR),
+      ownDir,
+      skills: input.grantedSkills,
+      warn: (m) => process.stderr.write(`WARN skills: ${m}\n`),
+    });
+    onLease(lease);
+    const written = lease.granted;
     const kept = input.grantedSkills.filter((g) => written.includes(g.name));
     if (kept.length === 0) return { ...input, grantedSkills: [] };
     const file = join(ownDir, 'skill-guard.json');
@@ -2378,8 +2391,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
     const own = this.openSessionSettings(dir, input.shiftId);
+    let lease: SkillLease | undefined;
+    // the lease goes after the own dir: its manifest is gone, so only what no live session holds is removed
+    const end = () => {
+      own.remove();
+      lease?.release();
+    };
     try {
-      input = this.prepareSkills(dir, own.dir, input, settings);
+      input = this.prepareSkills(dir, own.dir, input, settings, (l) => {
+        lease = l;
+      });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
       const sessionSettings = this.writeSessionSettings(dir, own, settings);
@@ -2451,12 +2472,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             releaseRepo();
             bk?.cleanup();
             if (guard) rmSync(guard.file, { force: true });
-            own.remove();
+            end();
           }
         },
       });
     } catch (err) {
-      own.remove();
+      end();
       throw err;
     }
   }
@@ -2581,6 +2602,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
     const own = this.openSessionSettings(dir, input.chatId);
+    let lease: SkillLease | undefined;
+    const end = () => {
+      own.remove();
+      lease?.release();
+    };
     try {
       // A review run grants no MCP server, but Claude Code still needs the (empty) file the command points at.
       if (review) this.writeMcpConfig(own.dir, [], undefined);
@@ -2599,7 +2625,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         : this.prepareSubagents(
             dir,
             own.dir,
-            this.prepareSkills(dir, own.dir, chatInput, chatSettings),
+            this.prepareSkills(dir, own.dir, chatInput, chatSettings, (l) => {
+              lease = l;
+            }),
             chatSettings,
           );
       const sessionSettings = this.writeSessionSettings(dir, own, chatSettings);
@@ -2647,12 +2675,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             releaseRepo?.();
             bk?.cleanup();
             if (guard) rmSync(guard.file, { force: true });
-            own.remove();
+            end();
           }
         },
       });
     } catch (err) {
-      own.remove();
+      end();
       throw err;
     }
   }

@@ -396,6 +396,98 @@ exit 0
     }
   });
 
+  it('a chat started during a shift never changes or removes the shift skills; each keeps only its own grant', async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      const skill = (name: string, body = 'body') => ({
+        name,
+        files: { 'SKILL.md': `---\nname: ${name}\ndescription: d\n---\n${body}\n` },
+      });
+      const skillsDir = join(s.sandbox.configDir, 'skills');
+      const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+      const text = (n: string) => readFileSync(join(skillsDir, n, 'SKILL.md'), 'utf8');
+      const guard = (tag: string) =>
+        JSON.parse(readFileSync(join(s.t, `own-${tag}`, 'skill-guard.json'), 'utf8')).allowed;
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), {
+        grantedSkills: [skill('sa'), skill('same')],
+      });
+      await s.started('shift-a');
+      const saText = text('sa');
+      const sameText = text('same');
+      // the chat grants its own skill and the same name with other content
+      const b = await s.chat('chat-b', s.wt('P4-2'), s.wt('R-two'), {
+        grantedSkills: [skill('sb'), skill('same', 'other')],
+      });
+      await s.started('chat-b');
+      expect(names()).toEqual(['sa', 'same', 'sb']);
+      expect(text('sa')).toBe(saText);
+      expect(text('same')).toBe(sameText);
+      // each session's guard allows only what it got: the conflicting skill is refused to the chat
+      expect(guard('shift-a')).toEqual(['sa', 'same']);
+      expect(guard('chat-b')).toEqual(['sb']);
+      // the chat ends first: only its skill goes
+      s.release('chat-b');
+      await s.drain(b);
+      expect(names()).toEqual(['sa', 'same']);
+      expect(text('sa')).toBe(saText);
+      expect(text('same')).toBe(sameText);
+      // a chat that is stopped, and one whose start fails, leave the shift's skills too
+      const c = await s.chat('chat-c', s.wt('P4-3'), s.wt('R-three'), { grantedSkills: [skill('sc')] });
+      await s.started('chat-c');
+      expect(names()).toEqual(['sa', 'same', 'sc']);
+      await c.stop('test');
+      await s.drain(c);
+      expect(names()).toEqual(['sa', 'same']);
+      const link = (s.adapter as any).linkCredentials;
+      (s.adapter as any).linkCredentials = () => {
+        throw new Error('no credentials');
+      };
+      await expect(
+        s.chat('chat-d', s.wt('P4-3'), s.wt('R-three'), { grantedSkills: [skill('sd')] }),
+      ).rejects.toThrow('no credentials');
+      (s.adapter as any).linkCredentials = link;
+      expect(names()).toEqual(['sa', 'same']);
+      s.release('shift-a');
+      await s.drain(a);
+      expect(names()).toEqual([]);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
+  it('skills a crashed session held go at the next start; a live session skills stay', async () => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      const s = await setup();
+      const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+      const skillsDir = join(s.sandbox.configDir, 'skills');
+      const a = await s.shift('shift-a', s.wt('P4-1'), s.wt('R-one'), { grantedSkills: [skill('live')] });
+      await s.started('shift-a');
+      // left by a session of a runner that crashed: its folder and manifest, and its skill in the shared folder
+      const dead = join(s.sessionsDir, 'crashed.0000aaaa');
+      mkdirSync(dead, { recursive: true });
+      writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+      mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+      writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+      // the sweep (runner start) removes the dead folder, the next start its skill
+      expect(sweepSessionDirs(s.paths.agents)).toBe(1);
+      const b = await s.chat('chat-b', s.wt('P4-2'), s.wt('R-two'), { grantedSkills: [skill('next')] });
+      await s.started('chat-b');
+      expect(readdirSync(skillsDir).sort()).toEqual(['live', 'next']);
+      for (const [tag, run] of [
+        ['chat-b', b],
+        ['shift-a', a],
+      ] as const) {
+        s.release(tag);
+        await s.drain(run);
+      }
+      expect(existsSync(skillsDir)).toBe(false);
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  });
+
   it('the own files are removed when the session ends, when it is stopped, and when the start fails', async () => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {

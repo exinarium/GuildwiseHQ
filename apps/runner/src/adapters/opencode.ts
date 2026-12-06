@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type AgentPermissions, OPENCODE_RUNTIME, type ReportedModel, runtimeRoleProblem } from '@aom/shared';
 import { execa } from 'execa';
-import { materializeSkills } from '../capabilities/materialize.ts';
+import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { OpencodeRuntimeConfig } from '../config.ts';
 import type { ProviderConfig, ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
@@ -452,11 +452,30 @@ export class OpencodeAdapter implements RuntimeAdapter {
     for (const d of ['config', 'data', 'cache', 'state'].map((x) => join(ohome, x)))
       mkdirSync(d, { recursive: true, mode: 0o700 });
     mkdirSync(confDir, { recursive: true, mode: 0o700 });
-    const own = openSessionDir(
+    const opened = openSessionDir(
       join(ohome, AOM_SESSIONS_DIR),
       'shiftId' in input ? input.shiftId : input.chatId,
     );
+    let lease: SkillLease | undefined;
+    // remove() releases the session's skills after its own dir (and manifest) is gone
+    const own: OwnSessionDir = {
+      ...opened,
+      remove() {
+        opened.remove();
+        lease?.release();
+      },
+    };
     try {
+      // the granted skills (a folder shared by the agent's sessions): the live sessions' grants, nothing from the owner or an
+      // earlier shift, and never a change to another live session's skill
+      lease = leaseSkills({
+        destRoot: join(confDir, 'skills'),
+        trustedRoot: ohome,
+        sessionsRoot: join(ohome, AOM_SESSIONS_DIR),
+        ownDir: own.dir,
+        skills: input.grantedSkills ?? [],
+        warn: (m) => process.stderr.write(`WARN opencode skills: ${m}\n`),
+      });
       return await this.runIn(input, opts, used, all, ohome, confDir, own);
     } catch (err) {
       own.remove();
@@ -480,8 +499,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
     confDir: string,
     own: OwnSessionDir,
   ): Promise<RuntimeSession> {
-    // the granted skills, exactly: nothing from the owner or an earlier shift
-    materializeSkills(join(confDir, 'skills'), input.grantedSkills ?? [], ohome);
     rmSync(join(confDir, 'skill'), { recursive: true, force: true });
     // GWP-77: the session's own global instructions; an earlier version's shared file would be read by every session
     rmSync(join(confDir, 'AGENTS.md'), { force: true });

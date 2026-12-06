@@ -315,7 +315,11 @@ Status (GWP-77, checked against Claude Code 2.1.332): follow-ups 1 and 2 are don
   `archived_sessions`. opencode: the session's own `AGENTS.md`, named first in the inline config's `instructions`.
 - `sweepSessionDirs` (called as `sweepSessionSettings` at runner start and stop) removes dead per-session folders of all four
   adapters and dead `GEMINI.aom-<key>.md` files, never following a link.
-- Still shared: the skills folders of every adapter (the union-of-live-sessions lease of the GWP-77 design, D3, is not built yet).
+- Skills: no CLI can be pointed at a skills folder of its own, so each adapter's skills folder stays shared but holds the
+  union of the live sessions' grants (`capabilities/live-skills.ts`, `leaseSkills`). Each session records what it holds in
+  `<own dir>/skills.json`; a start never rewrites or removes a skill a live session holds, refuses a same-named skill with
+  other content to the new session (with a warning), and removes everything no live session holds. A session's skills are
+  released when it ends (after its own dir is removed); a crashed session's are removed at the next start.
 
 ## Sources
 

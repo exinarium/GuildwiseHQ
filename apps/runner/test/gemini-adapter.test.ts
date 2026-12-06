@@ -10,6 +10,7 @@ import {
 import { dirname, join } from 'node:path';
 import { runtimeRoleProblem, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { sweepSessionDirs } from '../src/adapters/claude-session-settings.ts';
 import {
   buildGeminiCommand,
   detectGemini,
@@ -996,7 +997,8 @@ describe('the Gemini adapter (fake binary)', () => {
         for await (const _ of s.events());
       });
     expect(w.fake.calls()[1].skills).toEqual(['b']);
-    expect(readdirSync(join(geminiHomeOf(w.sb), '.gemini', 'skills'))).toEqual(['b']);
+    // released with the session: no other session of the agent holds it
+    expect(existsSync(join(geminiHomeOf(w.sb), '.gemini', 'skills'))).toBe(false);
     void utimesSync;
   });
 
@@ -1048,7 +1050,13 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     for await (const e of s.events()) ev.push(e);
     return ev;
   };
-  const shift = (w: Awaited<ReturnType<typeof world>>, id: string, prompt: string, md: string) =>
+  const shift = (
+    w: Awaited<ReturnType<typeof world>>,
+    id: string,
+    prompt: string,
+    md: string,
+    over: object = {},
+  ) =>
     w.adapter.start({
       shiftId: id,
       prompt,
@@ -1059,8 +1067,15 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
       env: { PATH: '/usr/bin', HOME: w.sb.home },
       maxShiftMinutes: 5,
       agent: w.agent(),
+      ...over,
     } as never);
-  const chat = (w: Awaited<ReturnType<typeof world>>, id: string, message: string, md: string) =>
+  const chat = (
+    w: Awaited<ReturnType<typeof world>>,
+    id: string,
+    message: string,
+    md: string,
+    over: object = {},
+  ) =>
     w.adapter.startChat({
       chatId: id,
       message,
@@ -1070,6 +1085,7 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
       agent: w.agent({ roleKey: 'reviewer' }),
       env: { PATH: '/usr/bin' },
       readOnly: true,
+      ...over,
     } as never);
   const sessions = (w: Awaited<ReturnType<typeof world>>) => {
     try {
@@ -1112,6 +1128,71 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     expect(aEnd.geminiMd).toBe(aStart.geminiMd);
     expect(sessions(w)).toEqual([]);
     expect(ownMd(w)).toEqual([]);
+  });
+
+  it('a chat started during a shift never changes or removes the shift skills; each keeps only its own', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const skill = (name: string, body = 'b') => ({
+      name,
+      files: { 'SKILL.md': `---\nname: ${name}\n---\n${body}\n` },
+    });
+    const skillsDir = join(geminiHomeOf(w.sb), '.gemini', 'skills');
+    const names = () => (existsSync(skillsDir) ? readdirSync(skillsDir).sort() : []);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'shift-a', 'WAIT do the card', 'A', {
+      grantedSkills: [skill('sa'), skill('same')],
+    });
+    await waitFor(() => w.fake.calls().length === 1);
+    expect(w.fake.calls()[0].skills).toEqual(['sa', 'same']);
+    const sameText = readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8');
+    // a stopped chat with a conflicting skill: refused to it (warned), the shift's copy untouched
+    const c = await chat(w, 'chat-c', 'WAIT', 'C', { grantedSkills: [skill('sc'), skill('same', 'other')] });
+    await waitFor(() => w.fake.calls().length === 2);
+    expect(w.fake.calls()[1].skills).toEqual(['sa', 'same', 'sc']);
+    expect(w.warnings.some((m) => m.includes('same'))).toBe(true);
+    await c.stop('test');
+    await drain(c);
+    await waitFor(() => names().length === 2);
+    expect(names()).toEqual(['sa', 'same']);
+    // a chat that ends normally before the shift
+    w.fake.set({ lines: REAL_LINES });
+    await drain(await chat(w, 'chat-b', 'hello', 'B', { grantedSkills: [skill('sb')] }));
+    expect(w.fake.calls()[2].skills).toEqual(['sa', 'same', 'sb']);
+    expect(names()).toEqual(['sa', 'same']);
+    expect(readFileSync(join(skillsDir, 'same', 'SKILL.md'), 'utf8')).toBe(sameText);
+    writeFileSync(release, '');
+    await drain(a);
+    // the shift saw its own skills to its end; then they go
+    expect(w.fake.ends()[0].skills).toEqual(['sa', 'same']);
+    expect(names()).toEqual([]);
+  });
+
+  it('skills of a crashed session go at the next start, a live session skills stay; a failed start leaves them', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const skill = (name: string) => ({ name, files: { 'SKILL.md': `---\nname: ${name}\n---\n` } });
+    const skillsDir = join(geminiHomeOf(w.sb), '.gemini', 'skills');
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, 'shift-a', 'WAIT', 'A', { grantedSkills: [skill('live')] });
+    await waitFor(() => w.fake.calls().length === 1);
+    const dead = join(geminiHomeOf(w.sb), 'aom-sessions', 'crashed.0000aaaa');
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, 'skills.json'), JSON.stringify([{ name: 'orphan', hash: 'x' }]));
+    mkdirSync(join(skillsDir, 'orphan'), { recursive: true });
+    writeFileSync(join(skillsDir, 'orphan', 'SKILL.md'), 'crashed');
+    expect(sweepSessionDirs(w.paths.agents)).toBe(1);
+    // a start that fails after the lease releases its own skill only
+    (w.adapter as any).host.launch = async () => {
+      throw new Error('launch failed');
+    };
+    await expect(shift(w, 'f', 'p', 'F', { grantedSkills: [skill('failed')] })).rejects.toThrow(
+      'launch failed',
+    );
+    expect(readdirSync(skillsDir).sort()).toEqual(['live']);
+    writeFileSync(release, '');
+    await drain(a);
+    expect(existsSync(skillsDir)).toBe(false);
   });
 
   it('a single session sees the same merged settings as the one settings.json written before', async () => {

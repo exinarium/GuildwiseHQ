@@ -14,7 +14,7 @@ import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { type AgentPermissions, GEMINI_RUNTIME, runtimeRoleProblem } from '@aom/shared';
 import { execa } from 'execa';
-import { materializeSkills } from '../capabilities/materialize.ts';
+import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
@@ -827,6 +827,7 @@ export class GeminiAdapter implements RuntimeAdapter {
     loginFiles: string[];
     defaultsFile: string;
     instructionsFile: string | undefined;
+    lease: SkillLease;
   } {
     const ghome = geminiHomeOf(sandbox);
     const dir = dotGemini(ghome);
@@ -849,12 +850,20 @@ export class GeminiAdapter implements RuntimeAdapter {
     writeFileAtomic(policyFile, geminiPolicy(policy));
     // the shared policy file of an earlier version is not read any more
     rmSync(join(dir, 'aom-policy.toml'), { force: true });
-    // the CLI's user-scope skills: exactly the granted ones, nothing from the owner or an earlier shift
-    materializeSkills(join(dir, 'skills'), grantedSkills ?? [], ghome);
+    // the CLI's user-scope skills (shared by the agent's sessions, no flag points elsewhere): the live sessions' grants,
+    // nothing from the owner or an earlier shift, and never a change to another live session's skill
+    const lease = leaseSkills({
+      destRoot: join(dir, 'skills'),
+      trustedRoot: ghome,
+      sessionsRoot: join(ghome, AOM_SESSIONS_DIR),
+      ownDir: own.dir,
+      skills: grantedSkills ?? [],
+      warn: this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)),
+    });
     rmSync(join(ghome, '.agents'), { recursive: true, force: true });
     const loginFiles = LOGIN_FILES.map((n) => join(dir, n));
     if (sel.via === 'key') for (const f of loginFiles) rmSync(f, { force: true });
-    return { ghome, policyFile, loginFiles, defaultsFile, instructionsFile };
+    return { ghome, policyFile, loginFiles, defaultsFile, instructionsFile, lease };
   }
 
   /** In-process chain plus a lock folder beside the owner's login, so two runners or the owner's own CLI cannot interleave with us. */
@@ -1015,9 +1024,12 @@ export class GeminiAdapter implements RuntimeAdapter {
       'shiftId' in input ? input.shiftId : input.chatId,
     );
     let instructionsFile: string | undefined;
+    let lease: SkillLease | undefined;
+    // the lease goes after the own dir (and its manifest): only what no live session holds is removed
     const dropOwn = (): void => {
       own.remove();
       if (instructionsFile) rmSync(instructionsFile, { force: true });
+      lease?.release();
     };
     try {
       const home = this.prepareHome(
@@ -1029,6 +1041,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         input.instructionsMarkdown,
       );
       instructionsFile = home.instructionsFile;
+      lease = home.lease;
       return await this.runPrepared(input, opts, sel, home, own, dropOwn);
     } catch (err) {
       dropOwn();
