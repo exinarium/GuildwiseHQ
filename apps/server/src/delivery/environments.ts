@@ -864,6 +864,7 @@ export async function buildStatus(
           r.status !== 'cancelled' &&
           r.status !== 'refused',
       ) ?? envRuns[0];
+    const ownScript = ownScriptStatus(recipe, name, runs as never);
     const waiting = envRuns.find((r) => r.status === 'waiting_release');
     const ciHold = envRuns.find((r) => r.status === 'waiting_ci');
     const ciRepos = ((ciHold?.ci as { repos?: CiHoldRepo[] } | null)?.repos ?? []) as CiHoldRepo[];
@@ -949,6 +950,12 @@ export async function buildStatus(
         `${last.summary ?? ''} ${JSON.stringify(last.result ?? '')}`,
       );
       text = `The last update did not work${rolled ? ' and went back to the earlier version by itself' : ''}${last.summary ? `: ${String(last.summary).slice(0, 200)}` : '.'}`;
+    } else if (ownScript?.problem) {
+      state = 'changed';
+      text =
+        ownScript.problem === 'missing'
+          ? `Your deploy script ${ownScript.path} is not in the project vault any more. Nothing ran. Pick a script again and approve it.`
+          : `Your deploy script ${ownScript.path} changed since it was approved. Nothing ran. Review it and approve it again.`;
     } else if (inSaved && approvalBase === 'changed') {
       state = 'changed';
       text =
@@ -991,6 +998,7 @@ export async function buildStatus(
         | 'test'
         | 'live'
         | 'other',
+      ownScript,
       hosting: v?.hosting ?? 'this_computer',
       runtime: v?.runtime ?? 'docker',
       placeId: t?.id ?? null,
@@ -1175,4 +1183,39 @@ export async function requestRollback(
     commitSource: 'rollback',
     requester: { kind: role, id: user.id, name: user.displayName, provenance: 'session' },
   });
+}
+
+/**
+ * The own deploy script an environment's recipe pins, and whether it needs a new approval: the vault file changed or went
+ * away (the stored inspect lint says so, or the runner refused the last deploy for it after the last approval).
+ */
+export function ownScriptStatus(
+  recipe: { parsed?: unknown; lint?: unknown; approved_at?: unknown } | undefined,
+  env: string,
+  runs: Array<{ env: string; status: string; summary?: unknown; created_at: unknown }>,
+): EnvironmentStatusDto['ownScript'] {
+  const parsed = recipe?.parsed as { environments?: Array<{ name: string; ownScript?: { path: string; sha256: string } }> } | null;
+  const pin = parsed?.environments?.find((e) => e.name === env)?.ownScript;
+  if (!pin) return null;
+  const lint = (Array.isArray(recipe?.lint) ? recipe.lint : []) as Array<{ code?: string; env?: string }>;
+  const fromLint = lint.find(
+    (l) => l.env === env && (l.code === 'own_script_changed' || l.code === 'own_script_missing'),
+  );
+  if (fromLint)
+    return { path: pin.path, sha256: pin.sha256, problem: fromLint.code === 'own_script_missing' ? 'missing' : 'changed' };
+  const approvedAt = recipe?.approved_at ? new Date(recipe.approved_at as string).getTime() : 0;
+  const lastDone = runs.find(
+    (r) => r.env === env && !['requested', 'queued', 'running', 'waiting_release', 'waiting_ci', 'cancelled'].includes(r.status),
+  );
+  // the summary of a refused run is `refused: <ownScriptRefusalText>`
+  const summary = lastDone?.status === 'refused' ? String(lastDone.summary ?? '') : '';
+  const problem: 'changed' | 'missing' | null =
+    summary === `refused: script changed since approval, approve again (${pin.path})`
+      ? 'changed'
+      : summary.startsWith(`refused: the deploy script ${pin.path} is not in the vault`)
+        ? 'missing'
+        : null;
+  if (problem && new Date(lastDone?.created_at as string).getTime() > approvedAt)
+    return { path: pin.path, sha256: pin.sha256, problem };
+  return { path: pin.path, sha256: pin.sha256, problem: null };
 }

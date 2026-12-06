@@ -8,6 +8,7 @@ import {
   ProbeReportSchema,
   ProbeScopeSchema,
 } from '../delivery/probe.ts';
+import { DeployScriptsResultSchema } from '../delivery/protocol.ts';
 import { DeliverySetupSchema } from '../delivery/setup.ts';
 import { DeployTargetSigningSchema } from '../security/index.ts';
 import { ProposalDtoSchema, ScanStateDtoSchema } from './api.ts';
@@ -191,6 +192,15 @@ export const BuildCommandLineSchema = z.object({
 });
 export type BuildCommandLineDto = z.infer<typeof BuildCommandLineSchema>;
 
+export const OwnScriptPreviewSchema = z.object({
+  path: z.string(),
+  sha256: z.string(),
+  command: z.string(),
+  cwd: z.string(),
+  env: z.array(z.string()),
+  rollbackServices: z.array(z.string()),
+});
+
 export const SetupPreviewDtoSchema = z.object({
   ok: z.boolean(),
   /** Why it cannot be compiled, in plain words. */
@@ -214,8 +224,20 @@ export const SetupPreviewDtoSchema = z.object({
   needsDryRun: z.array(z.string()),
   /** The build command(s) of each guided Docker environment, by environment name; secret values show as `****`. */
   buildCommands: z.record(z.string(), z.array(BuildCommandLineSchema)).optional(),
+  /** The own deploy script of each environment that runs one, by environment name; secret values show as `****`. */
+  ownScripts: z.record(z.string(), OwnScriptPreviewSchema).optional(),
 });
 export type SetupPreviewDto = z.infer<typeof SetupPreviewDtoSchema>;
+
+/** `deploy.scripts` asked through the server: the vault's script files (and one file with its content). */
+export const VaultScriptsRequestSchema = z.object({ path: z.string().max(200).optional() });
+export type VaultScriptsRequest = z.infer<typeof VaultScriptsRequestSchema>;
+export const VaultScriptsStatusDtoSchema = z.object({
+  commandId: z.string(),
+  status: z.enum(['pending', 'done', 'failed', 'expired']),
+  result: DeployScriptsResultSchema.nullable(),
+});
+export type VaultScriptsStatusDto = z.infer<typeof VaultScriptsStatusDtoSchema>;
 
 export const PublishSetupRequestSchema = z.object({
   setup: z.unknown(),

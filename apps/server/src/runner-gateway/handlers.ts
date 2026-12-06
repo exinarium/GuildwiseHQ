@@ -825,7 +825,7 @@ export class RunnerHandlers {
       // Terminal: the outcome (up to date, found, paused, disabled, failed) is stored for the Workstations page.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyUpdateCheckResult(this.ctx, conn.workstationId, msg.ok, msg.result, msg.error);
-    } else if (cmd?.type === 'runner.diagnostics') {
+    } else if (cmd?.type === 'runner.diagnostics' || cmd?.type === 'deploy.scripts') {
       // Terminal: the CEO's call is waiting on the row. The answer is kept on it until read (operational data, never an event).
       if (msg.ok && msg.result !== undefined)
         await exec(this.ctx.pool, `UPDATE runner_commands SET result=$2::jsonb WHERE id=$1`, [

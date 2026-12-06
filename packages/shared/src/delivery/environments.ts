@@ -193,6 +193,15 @@ export const EnvironmentStatusDtoSchema = z.object({
   savedState: z.enum(['none', 'draft', 'saved']),
   triedState: z.enum(['none', 'needs_try', 'tried']),
   approvalState: z.enum(['none', 'unapproved', 'approved', 'changed']),
+  /** The project's own deploy script this environment runs, and whether it needs a new approval (older servers: absent). */
+  ownScript: z
+    .object({
+      path: z.string(),
+      sha256: z.string(),
+      problem: z.enum(['changed', 'missing']).nullable(),
+    })
+    .nullable()
+    .optional(),
   /** Open questions of a DevOps proposal that concern this environment. */
   openQuestions: z.number().int(),
   state: EnvCardStateSchema,
