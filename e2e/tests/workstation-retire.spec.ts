@@ -4,6 +4,7 @@ import { pool, q } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { pairRunner } from '../support/runner.ts';
+import { stepUp } from '../support/step-up.ts';
 
 // Retiring a workstation hands its agents over: move them all to another workstation, or mark them as needing a new
 // home. A retired workstation is unpaired, holds no agent and is no longer offered as a target. Refused while one of its
@@ -57,6 +58,8 @@ async function join(who: typeof RETMEM, role: 'admin' | 'member'): Promise<APIRe
     data: { displayName: who.name, password: who.password },
   });
   expect(acc.status(), await acc.text()).toBe(201);
+  // an invitation session is not "fresh": adding a machine needs "Confirm it's you"
+  await stepUp(ctx, { password: who.password });
   return ctx;
 }
 
