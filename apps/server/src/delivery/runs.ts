@@ -1435,6 +1435,11 @@ export async function applyDeployProgress(
   ]);
 }
 
+/** The stored summary of a run the runner refused (`refused` is its code, like `script_changed:<path>`). */
+export function deployRefusalSummary(refused: string): string {
+  return `refused: ${ownScriptRefusalText(refused) ?? refused}`;
+}
+
 /** `command.result` of `deploy.exec`: a refusal or a failed deploy is an answer; the run's final state and the audit follow. */
 export async function applyDeployResult(
   ctx: Ctx,
@@ -1459,7 +1464,7 @@ export async function applyDeployResult(
   const outcome = r.outcome;
   const summary =
     r.refused && outcome === 'refused'
-      ? `refused: ${ownScriptRefusalText(r.refused) ?? r.refused}`
+      ? deployRefusalSummary(r.refused)
       : (r.summary || (outcome === 'succeeded' ? 'deployed' : 'the deploy failed')).slice(0, 500);
   await ctx.store.append([
     {

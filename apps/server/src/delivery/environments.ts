@@ -41,7 +41,7 @@ import { revokeKeyOnRemoval } from './connect.ts';
 import { effectiveGates, evaluateEnvGate } from './gate.ts';
 import { releasesPaused } from './mode.ts';
 import { guidedEnvsWithoutDryRun, loadRecipeRow } from './recipes.ts';
-import { envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
+import { deployRefusalSummary, envRepo, type RequestDeployResult, requestDeployRun } from './runs.ts';
 import { projectOwnerOrThrow } from './setup.ts';
 
 /**
@@ -1215,12 +1215,13 @@ export function ownScriptStatus(
       r.env === env &&
       !['requested', 'queued', 'running', 'waiting_release', 'waiting_ci', 'cancelled'].includes(r.status),
   );
-  // the summary of a refused run is `refused: <ownScriptRefusalText>`
+  // applyDeployResult stores a refusal as `refused: <ownScriptRefusalText(code)>` (deploy_runs keeps no refusal code):
+  // compare with the same function, so the two cannot drift apart
   const summary = lastDone?.status === 'refused' ? String(lastDone.summary ?? '') : '';
   const problem: 'changed' | 'missing' | null =
-    summary === `refused: script changed since approval, approve again (${pin.path})`
+    summary === deployRefusalSummary(`script_changed:${pin.path}`)
       ? 'changed'
-      : summary.startsWith(`refused: the deploy script ${pin.path} is not in the vault`)
+      : summary === deployRefusalSummary(`script_missing:${pin.path}`)
         ? 'missing'
         : null;
   if (problem && new Date(lastDone?.created_at as string).getTime() > approvedAt)

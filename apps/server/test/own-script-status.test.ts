@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ownScriptStatus } from '../src/delivery/environments.ts';
+import { deployRefusalSummary } from '../src/delivery/runs.ts';
 
 const PATH = 'deploy/gwp/deploy-uat.sh';
 const SHA = 'a'.repeat(64);
@@ -37,5 +38,23 @@ describe('ownScriptStatus', () => {
     expect(ownScriptStatus(recipe(), 'uat', [refused(gone)])?.problem).toBe('missing');
     const ok = { env: 'uat', status: 'succeeded', summary: 'deployed', created_at: '2026-12-03T10:00:00Z' };
     expect(ownScriptStatus(recipe(), 'uat', [ok, refused(text)])?.problem).toBeNull();
+  });
+
+  it('reads exactly the summary applyDeployResult stores for the runner refusal codes', () => {
+    expect(deployRefusalSummary(`script_changed:${PATH}`)).toBe(
+      `refused: script changed since approval, approve again (${PATH})`,
+    );
+    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_changed:${PATH}`))])?.problem).toBe(
+      'changed',
+    );
+    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary(`script_missing:${PATH}`))])?.problem).toBe(
+      'missing',
+    );
+    // another script's refusal, or another refusal, is not this environment's problem
+    expect(
+      ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('script_changed:deploy/other.sh'))])?.problem,
+    ).toBeNull();
+    expect(ownScriptStatus(recipe(), 'uat', [refused(deployRefusalSummary('missing_secret:X'))])?.problem).toBeNull();
+    expect(deployRefusalSummary('hash_mismatch')).toBe('refused: hash_mismatch');
   });
 });

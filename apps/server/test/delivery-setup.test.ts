@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   compileSetup,
+  DEPLOY_OWN_SCRIPT_CAPABILITY,
   DEPLOY_SETUP_CAPABILITY,
   localAdoptEnv,
+  OWN_SCRIPT_ENV_NAMES,
   parseRecipe,
   type RecipeInspectResult,
   SETUP_GENERATOR,
@@ -896,6 +898,121 @@ describe('Scan with DevOps for the deploy setup', () => {
 });
 
 // last: a rebuild also drops the world's directly inserted deploy targets
+describe("the project's own deploy script", () => {
+  const OWN_PATH = 'deploy/p5/deploy-uat.sh';
+  const OWN_SHA = 'ab'.repeat(32);
+  const ownSetup = (own: Record<string, unknown> = {}) => {
+    const s = setup() as unknown as { environments: Array<Record<string, any>> };
+    const uat = s.environments[0] as Record<string, any>;
+    uat.steps = uat.steps.filter((x: { kind: string }) => x.kind === 'db_backup');
+    uat.secrets = ['P5_ADMIN_PASSWORD'];
+    uat.ownScript = { path: OWN_PATH, sha256: OWN_SHA, args: ['--env', 'uat'], services: [], ...own };
+    return { environments: [uat] };
+  };
+  const withOwnCap = () =>
+    q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      [...CAPS, DEPLOY_OWN_SCRIPT_CAPABILITY],
+    ]);
+
+  it('the preview shows the path, hash, exact command and env names, secrets masked; no build command', async () => {
+    await withOwnCap();
+    const p = await call('POST', `${base()}/delivery/setup/preview`, { setup: ownSetup() });
+    expect(p.ok).toBe(true);
+    expect(p.ownScripts.uat).toEqual({
+      path: OWN_PATH,
+      sha256: OWN_SHA,
+      command: `"$AOM_DEPLOY_OWN_SCRIPT" '--env' 'uat'`,
+      cwd: 'the checkout of the commit being deployed',
+      env: [...OWN_SCRIPT_ENV_NAMES, 'P5_ADMIN_PASSWORD=****'],
+      rollbackServices: ['app'],
+    });
+    expect(p.ownScripts.production).toBeUndefined();
+    expect(p.buildCommands.uat).toBeUndefined();
+    expect(p.lint.map((l: any) => l.code)).not.toContain('runner_update_needed');
+    expect(p.lint.map((l: any) => l.code)).not.toContain('own_script_path');
+    // the recipe the Owner approves pins the script by its hash
+    const recipe = p.files.find((f: any) => f.path === 'recipe.yaml').content as string;
+    expect(recipe).toContain(OWN_PATH);
+    expect(recipe).toContain(OWN_SHA);
+  });
+
+  it('a script inside the delivery folder of the project is a lint error', async () => {
+    await withOwnCap();
+    const p = await call('POST', `${base()}/delivery/setup/preview`, {
+      setup: ownSetup({ path: `${d.folder}/delivery/scripts/x.sh` }),
+    });
+    expect(p.lint).toContainEqual(expect.objectContaining({ level: 'error', code: 'own_script_path', env: 'uat' }));
+  });
+
+  it('a runner without deploy-own-script:1: the preview says it needs an update and the publish is refused', async () => {
+    const p = await call('POST', `${base()}/delivery/setup/preview`, { setup: ownSetup() });
+    expect(p.lint).toContainEqual(
+      expect.objectContaining({
+        code: 'runner_update_needed',
+        message: expect.stringContaining('needs an update to run your own deploy script'),
+      }),
+    );
+    const c = compiled(ownSetup());
+    const pub = await req('POST', `${base()}/delivery/setup/publish`, { setup: ownSetup(), setupHash: c.hash });
+    expect(pub.status).toBe(409);
+    expect(pub.body.error.code).toBe('runner_outdated');
+    expect(commands('recipe.write')).toHaveLength(0);
+  });
+
+  it('a runner that knows it gets the write, and the commit message names the script', async () => {
+    await withOwnCap();
+    const c = compiled(ownSetup());
+    await call('POST', `${base()}/delivery/setup/publish`, { setup: ownSetup(), setupHash: c.hash }, 202);
+    const w = await sinceCommands('recipe.write', 1);
+    expect(w.payload.commitMessage).toContain(`own script ${OWN_PATH}`);
+    expect(w.payload.expectedHash).toBe(c.hash);
+  });
+
+  it('vault-scripts: the owner asks the vault computer, the answer is kept on the command and read back', async () => {
+    await withOwnCap();
+    await q(`DELETE FROM runner_commands WHERE type='deploy.scripts'`);
+    const started = await call('POST', `${base()}/delivery/setup/vault-scripts`, { path: OWN_PATH }, 202);
+    const cmd = await sinceCommands('deploy.scripts', 1);
+    expect(cmd.commandId).toBe(started.commandId);
+    expect(cmd.payload).toMatchObject({ projectId: d.w.projectId, path: OWN_PATH, vault: { folder: d.folder } });
+    const pending = await call('GET', `${base()}/delivery/setup/vault-scripts/${started.commandId}`);
+    expect(pending.status).toBe('pending');
+    const listing = {
+      ok: true,
+      vaultCommit: null,
+      files: [{ path: OWN_PATH, size: 42, sha256: OWN_SHA, executable: true, shebang: true, secret: null }],
+      file: { path: OWN_PATH, sha256: OWN_SHA, content: '#!/bin/bash\necho hi\n' },
+    };
+    r.send('command.result', { commandId: started.commandId, ok: true, result: listing });
+    await until(
+      async () =>
+        (await call('GET', `${base()}/delivery/setup/vault-scripts/${started.commandId}`)).status === 'done',
+      4000,
+      'listing stored',
+    );
+    const done = await call('GET', `${base()}/delivery/setup/vault-scripts/${started.commandId}`);
+    expect(done.result).toEqual(listing);
+  });
+
+  it('vault-scripts refuses a path outside the vault or in delivery/, a member, and an old runner', async () => {
+    await withOwnCap();
+    for (const path of ['../etc/passwd', '.git/config', `${d.folder}/delivery/recipe.yaml`])
+      expect((await req('POST', `${base()}/delivery/setup/vault-scripts`, { path })).status).toBe(400);
+    const member = await d.member();
+    expect(
+      (await req('POST', `${base()}/delivery/setup/vault-scripts`, {}, member.cookie)).status,
+    ).toBeGreaterThanOrEqual(403);
+    await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      d.w.workstationId,
+      CAPS,
+    ]);
+    const old = await req('POST', `${base()}/delivery/setup/vault-scripts`, {});
+    expect(old.status).toBe(409);
+    expect(old.body.error.code).toBe('runner_outdated');
+  });
+});
+
 describe('replay safety', () => {
   it('rebuilding the projections from the events gives the same drafts, probes, connections and observed setup', async () => {
     const one = { environments: [setup().environments[0]] };
