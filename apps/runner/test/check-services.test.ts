@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { handoffCheckDoctorLines, sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import {
   type CheckLaunch,
+  capture,
   countsText,
   environmentProblem,
   type LaunchOptions,
@@ -402,12 +403,9 @@ describe.skipIf(!bwrapOk || !socatOk || !canListenUnix || process.platform !== '
       const two = await launch('two', a.port);
       const other = await launch('three', b.port);
       expect(one.network).toBe('none');
-      expect(one.env.AOM_TEST_RUN_ID).toBe('c0test');
+      expect(one.fdArgs?.join('\0')).toContain('AOM_TEST_RUN_ID\0c0test');
       const go = (l: Awaited<ReturnType<typeof launch>>) =>
-        new Promise<{ code: number | null; out: string }>((resolve) => {
-          const r = spawnSync(l.cmd, l.args, { env: l.env, encoding: 'utf8', timeout: 20_000 });
-          resolve({ code: r.status, out: r.stdout });
-        });
+        capture(l, tmp(), 20_000, undefined, spawn).then((c) => ({ code: c.exitCode, out: c.output }));
       const [r1, r2, r3] = await Promise.all([go(one), go(two), go(other)]);
       for (const l of [one, two, other]) l.forwards?.close();
       expect(r1).toMatchObject({ code: 0, out: expect.stringContaining(`open ${a.port}`) });

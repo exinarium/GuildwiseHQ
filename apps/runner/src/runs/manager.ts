@@ -61,6 +61,7 @@ import {
   scopeCommand,
   scrubEnv,
 } from './sandbox.ts';
+import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
   type EnvState,
   isLiveEnv,
@@ -129,6 +130,8 @@ export interface RunManagerDeps {
   /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`) when it exists and the tool folder verified. */
   browsersPath?(): string | undefined;
   fetchImpl?: typeof fetch;
+  /** Test hook: replaces `child_process.spawn` for steps, services and stop commands. */
+  spawnImpl?: typeof spawn;
   timing?: Partial<RunTiming>;
   /** Test hook: where services are looked up for ports (default: real sockets). */
   isPortFree?: (port: number) => Promise<boolean>;
@@ -1257,6 +1260,17 @@ export class RunManager {
     );
   }
 
+  /** The whole environment of a process that runs bwrap: an allow-list, never a copy of the runner's environment. */
+  private bwrapHostEnv(tmp: string): Record<string, string> {
+    return {
+      PATH: this.baseEnv(true).PATH ?? '',
+      HOME: this.deps.realHome ?? homedir(),
+      LANG: 'C.UTF-8',
+      LC_ALL: 'C.UTF-8',
+      TMPDIR: tmp,
+    };
+  }
+
   private scrubbedEnv(): Record<string, string> {
     const out = scrubEnv(process.env);
     const dirs = this.deps.pathDirs?.() ?? [];
@@ -1295,11 +1309,11 @@ export class RunManager {
     /** A CI step: refuse instead of running outside the sandbox (default false: the handoff checks keep their fallback). */
     requireSandbox?: boolean;
     /**
-     * CI steps and handoff checks: bwrap itself starts with only PATH, HOME, LANG, LC_ALL and TMPDIR, and the sandbox
+     * Always on for a sandboxed launch: bwrap itself starts with only PATH, HOME, LANG, LC_ALL and TMPDIR, and the sandbox
      * environment goes in over fd 3 (`--args 3`: `--clearenv`, `--setenv K V`...), never in the world-readable command line.
-     * Only applies when sandboxed.
+     * Accepted for older callers; there is no way to turn it off.
      */
-    minimalHostEnv?: boolean;
+    minimalHostEnv?: true;
   }): Promise<{
     cmd: string;
     args: string[];
@@ -1372,29 +1386,18 @@ export class RunManager {
     env.NO_COLOR = '1';
     env.FORCE_COLOR = '0';
     if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
-    if (kind === 'sandboxed' && o.minimalHostEnv) {
-      const fdArgs = ['--clearenv'];
-      for (const [k, v] of Object.entries(env)) {
-        // fd 3 is NUL-separated: a NUL in a name or value would add bwrap options of its own (fail closed, as spawn did)
-        if (k.includes('\0') || k.includes('=') || v.includes('\0')) {
-          forwards?.close();
-          throw new Error(
-            `the environment variable ${JSON.stringify(k.replace(/\0/g, ''))} has a name or value that cannot be passed to the sandbox (NUL byte or "=" in the name)`,
-          );
-        }
-        fdArgs.push('--setenv', k, v);
+    if (kind === 'sandboxed') {
+      let fdArgs: string[];
+      try {
+        fdArgs = sandboxEnvArgs(env);
+      } catch (err) {
+        forwards?.close();
+        throw err;
       }
       return {
         cmd,
         args: ['--args', '3', ...args],
-        // an allow-list, never a copy of the runner's or the job's environment
-        env: {
-          PATH: this.baseEnv(true).PATH ?? '',
-          HOME: this.deps.realHome ?? homedir(),
-          LANG: 'C.UTF-8',
-          LC_ALL: 'C.UTF-8',
-          TMPDIR: tmp,
-        },
+        env: this.bwrapHostEnv(tmp),
         fdArgs,
         sandbox: 'sandboxed',
         tmp,
@@ -1406,7 +1409,7 @@ export class RunManager {
       cmd,
       args,
       env,
-      sandbox: kind === 'sandboxed' ? 'sandboxed' : 'off',
+      sandbox: 'off',
       tmp,
       network,
       ...(forwards ? { forwards } : {}),
@@ -1430,11 +1433,14 @@ export class RunManager {
     cmd: string;
     args: string[];
     env: Record<string, string>;
+    /** Sandboxed: the sandbox environment, for bwrap's fd 3 (`--args 3`). */
+    fdArgs?: string[];
     sandbox: 'sandboxed' | 'docker' | 'off';
   }> {
     const sandbox = await this.sandboxKind(argv, o.docker);
     let cmd = argv[0] as string;
     let args = argv.slice(1);
+    let fdArgs: string[] | undefined;
     if (sandbox === 'sandboxed') {
       this.ensureRunTmp(env);
       const cacheRoot = sharedCacheRoot(this.deps.paths);
@@ -1451,10 +1457,15 @@ export class RunManager {
         argv,
       );
       cmd = c.cmd;
-      args = c.args;
+      // the sandbox environment goes over fd 3 (`--clearenv` first), never into bwrap's own environment or command line
+      fdArgs = sandboxEnvArgs({ ...this.baseEnv(true), ...extraEnv });
+      args = ['--args', '3', ...c.args];
       this.warnSandbox(c.warning);
     }
-    const childEnv = { ...this.baseEnv(sandbox === 'sandboxed'), ...extraEnv };
+    const childEnv =
+      sandbox === 'sandboxed'
+        ? this.bwrapHostEnv(env.runTmp as string)
+        : { ...this.baseEnv(false), ...extraEnv };
     // Services leave the runner's cgroup (systemd scope) so a runner restart or update does not kill them.
     if (o.service && (await this.launcher.scopeAvailable())) {
       let inner = [cmd, ...args];
@@ -1473,7 +1484,7 @@ export class RunManager {
       cmd = c.cmd;
       args = c.args;
     }
-    return { cmd, args, env: childEnv, sandbox };
+    return { cmd, args, env: childEnv, ...(fdArgs ? { fdArgs } : {}), sandbox };
   }
 
   private checkEnv(env: Record<string, string>): void {
@@ -1579,12 +1590,13 @@ export class RunManager {
           const l = await this.launch(env, step.cmd, extra, { docker: false });
           step.sandbox = l.sandbox;
           writeSync(fd, `[aom] ${formatCommandLine(step.cmd)}${sandboxNote(l.sandbox)}\n`);
-          const child = spawn(l.cmd, l.args, {
+          const child = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
             cwd,
             env: l.env,
             detached: true,
-            stdio: ['ignore', fd, fd],
+            stdio: l.fdArgs ? ['ignore', fd, fd, 'pipe'] : ['ignore', fd, fd],
           });
+          if (l.fdArgs) writeFdArgs(child, l.fdArgs);
           (child as unknown as { aomStep?: boolean }).aomStep = true;
           stepProcs.set(`${env.envId}/${step.name.toLowerCase()}`, child);
           const timer = setTimeout(() => {
@@ -1842,12 +1854,13 @@ export class RunManager {
       });
       svc.sandbox = l.sandbox;
       writeSync(fd, `[aom] starting ${svc.def.name}: ${formatCommandLine(argv)}${sandboxNote(l.sandbox)}\n`);
-      const child = spawn(l.cmd, l.args, {
+      const child = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
         cwd: resolve(src.path, svc.def.cwd),
         env: l.env,
         detached: true, // setsid: its own process group, so the whole tree can be stopped and it survives the runner
-        stdio: ['ignore', fd, fd],
+        stdio: l.fdArgs ? ['ignore', fd, fd, 'pipe'] : ['ignore', fd, fd],
       });
+      if (l.fdArgs) writeFdArgs(child, l.fdArgs);
       svc.state = 'starting';
       svc.lastError = undefined;
       svc.exitCode = undefined;
@@ -2039,12 +2052,13 @@ export class RunManager {
           const l = await this.launch(env, svc.def.stopCmd as string[], this.serviceEnv(env, svc), {
             docker: svc.def.docker,
           });
-          const c = spawn(l.cmd, l.args, {
+          const c = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
             cwd: resolve(src.path, svc.def.cwd),
             env: l.env,
-            stdio: 'ignore',
+            stdio: l.fdArgs ? ['ignore', 'ignore', 'ignore', 'pipe'] : 'ignore',
             detached: true,
           });
+          if (l.fdArgs) writeFdArgs(c, l.fdArgs);
           const t = setTimeout(() => {
             if (c.pid) signalGroup(c.pid, 'SIGKILL');
             done();

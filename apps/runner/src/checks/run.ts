@@ -10,6 +10,7 @@ import {
   UNIT_BUDGET_MS,
   UNIT_HANDOFF_TIMEOUT_MIN,
 } from '@aom/shared';
+import { setenvArgs, writeFdArgs } from '../runs/sandbox-env.ts';
 import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
@@ -40,6 +41,13 @@ export interface CheckLaunch {
   };
   /** The test service decisions of this run, refused ones included (to say why a port is closed). */
   services?: readonly TestServiceDecision[];
+}
+
+/** Adds variables to what the launched command sees: inside the sandbox (fd 3) when it has one, else its environment. */
+export function withExtraEnv(l: CheckLaunch, extra: Record<string, string>): CheckLaunch {
+  return l.fdArgs
+    ? { ...l, fdArgs: [...l.fdArgs, ...setenvArgs(extra)] }
+    : { ...l, env: { ...l.env, ...extra } };
 }
 
 /** What a launch is for: `unit` (a builder's handoff unit run, which may reach the declared test services) or a check. */
@@ -166,16 +174,7 @@ export function capture(
         shell: process.platform === 'win32',
         stdio: l.fdArgs ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
       });
-      if (l.fdArgs) {
-        const fd3 = child.stdio?.[3] as (NodeJS.WritableStream & { resume?: () => void }) | null | undefined;
-        if (fd3) {
-          // bwrap failed to start or exited early: EPIPE must not crash the runner
-          fd3.on('error', () => {});
-          // a job writing to its inherited fd 3 must never block
-          fd3.resume?.();
-          fd3.end(Buffer.from(l.fdArgs.map((a) => `${a}\0`).join(''), 'utf8'));
-        }
-      }
+      if (l.fdArgs) writeFdArgs(child, l.fdArgs);
     } catch (err) {
       resolveP({
         output: '',
