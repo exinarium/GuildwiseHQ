@@ -85,7 +85,26 @@ export function mapLegacyDocker(v: unknown): unknown {
   return v;
 }
 
-export const PolicySchema = z
+/** `deployPinCommitTargets` entry for every deploy target, also ones added later and ones without an id. */
+export const PIN_COMMIT_ALL = '*';
+/** The most entries `deployPinCommitTargets` may hold. */
+export const DEPLOY_PIN_COMMIT_TARGETS_MAX = 200;
+const PinCommitTarget = z.union([Uuid, z.literal(PIN_COMMIT_ALL)]);
+
+/**
+ * Policies of before per-target pinning: the boolean `deployPinCommit` becomes `deployPinCommitTargets`. `true` (or any
+ * value but `false`: fail closed) binds every target (`["*"]`), `false` is dropped. Pure, so it runs on every read
+ * without touching the file (the seal is checked on the raw body); the boolean is never written again because the next
+ * write stores the parsed shape.
+ */
+export function migrateLegacyPolicy(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('deployPinCommit' in raw)) return raw;
+  const { deployPinCommit, ...rest } = raw as Record<string, unknown>;
+  if (deployPinCommit === false) return rest;
+  return { ...rest, deployPinCommitTargets: [PIN_COMMIT_ALL] };
+}
+
+const PolicyObjectSchema = z
   .object({
     version: z.literal(POLICY_VERSION).default(POLICY_VERSION),
     /**
@@ -122,8 +141,13 @@ export const PolicySchema = z
     deploy: z.enum(['ask', 'off']).default('ask'),
     /** Whole-command hashes of deploys approved with `--pin` (they redeploy unattended while unchanged) [rv4-4]. */
     deployPins: z.array(Sha256Hex).max(1000).default([]),
-    /** Pins also bind the commit, so a new commit needs approval again [rv4-5]. */
-    deployPinCommit: z.boolean().default(false),
+    /**
+     * Deploy targets whose pins also bind the commit [rv4-5]: a new commit of a pinned command is held as
+     * `deploy.commit_redeploy` (a passkey may approve it). A pinned command for an unlisted target redeploys any commit.
+     * Entries are deploy target ids (the server's deploy target UUID) or `"*"` (every target, also ones added later and
+     * ones without an id). A stale id (a removed target) matches nothing and is ignored.
+     */
+    deployPinCommitTargets: z.array(PinCommitTarget).max(DEPLOY_PIN_COMMIT_TARGETS_MAX).default([]),
     /** DevOps tasks not started on this machine wait for a local yes (`ask`) or run (`auto`) [rv4-2]. */
     devopsRequests: z.enum(['ask', 'auto']).default('ask'),
     /** Origins whose unsigned update manifests are accepted (test machines only) [rv5-6]. */
@@ -294,7 +318,14 @@ export const PolicySchema = z
       ids.add(k.keyId);
     }
   });
+export const PolicySchema = z.preprocess(migrateLegacyPolicy, PolicyObjectSchema);
 export type Policy = z.infer<typeof PolicySchema>;
+
+/** Does a pinned deploy to this target also bind the commit? `"*"` covers every target, a null id included. */
+export function pinsCommitFor(p: Policy, targetId: string | null | undefined): boolean {
+  const list = p.deployPinCommitTargets;
+  return list.includes(PIN_COMMIT_ALL) || (!!targetId && list.includes(targetId));
+}
 
 /** A12.4: the most repositories `dependencyInstallRepos` may hold. */
 export const DEPENDENCY_INSTALL_REPOS_MAX = 500;

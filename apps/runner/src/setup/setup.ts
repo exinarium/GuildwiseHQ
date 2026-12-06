@@ -6,7 +6,7 @@ import { entryDir, loadIndex } from '../pairings.ts';
 import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
 import { localCli } from '../policy/local-command.ts';
-import type { Policy } from '../policy/schema.ts';
+import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { adminCommand, dedicatedUserOf, instanceOfUser, isDedicatedUser } from './admin-command.ts';
 import { applyChoices, initialChoices, replacedGrants } from './choices.ts';
@@ -431,7 +431,8 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   }
 
   // ---- 5. deploy defaults [R20 step 5]: the mode is item 4 of the screen; pinning to the commit keeps its flag
-  next.deployPinCommit = opts.deployPinCommit ?? current.deployPinCommit;
+  // (--deploy-pin-commit binds every deploy target; one target: `guildwise-runner deploy pin-commit on --target <id>`)
+  next.deployPinCommitTargets = opts.deployPinCommit ? [PIN_COMMIT_ALL] : current.deployPinCommitTargets;
   if (opts.allowUnsignedFrom) next.allowUnsignedUpdatesFrom = opts.allowUnsignedFrom;
   else if (p && current.allowUnsignedUpdatesFrom.length > 0) {
     const keep: string[] = [];
@@ -493,7 +494,10 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     });
     if (t12) say(`  WARNING          ${t12}`);
   }
-  say(`  deploys          ${written.deploy}${written.deployPinCommit ? ', pinned to the commit' : ''}`);
+  const bound = written.deployPinCommitTargets;
+  say(
+    `  deploys          ${written.deploy}${bound.includes(PIN_COMMIT_ALL) ? ', pinned to the commit for every target' : bound.length ? `, pinned to the commit for ${bound.length} target${bound.length === 1 ? '' : 's'}` : ''}`,
+  );
   say(
     `  install scripts  ${Object.keys(written.installScripts).length} repositor${Object.keys(written.installScripts).length === 1 ? 'y' : 'ies'} allowed`,
   );

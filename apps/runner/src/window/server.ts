@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from '../log.ts';
+import type { SeenTarget } from '../policy/deploy-targets-seen.ts';
 import type { HeldRecord, HeldStore } from '../policy/held.ts';
 import { localCommand, runnerCli } from '../policy/local-command.ts';
 import type { PasskeyStore } from '../policy/passkey-store.ts';
@@ -80,6 +81,8 @@ export interface ApprovalsWindowDeps {
   policy: PolicyStore;
   passkeys: PasskeyStore;
   offers: () => WindowOffers;
+  /** The deploy targets seen on this computer (default: `deploy-targets.json` beside the policy). */
+  deployTargets?: () => SeenTarget[];
   log: Logger;
   decide: (
     id: string,

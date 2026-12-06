@@ -296,6 +296,7 @@ import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
 import { defaultAuthority, FileAuthority, type LocalAuthority } from './policy/authority.ts';
 import { ApprovedBundles, describeBundle } from './policy/deploy-detail.ts';
+import { DeployTargetsSeen } from './policy/deploy-targets-seen.ts';
 import { boxBrokenText, devopsShiftInput, isRequestShift, routeDevopsShift } from './policy/devops-route.ts';
 import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
@@ -756,6 +757,8 @@ export class Runner {
     return this.cliText;
   }
   private readonly narrowing: NarrowingStore;
+  /** The deploy targets seen at the gate (display only: names for the per-target commit binding). */
+  private readonly deployTargetsSeen: DeployTargetsSeen;
   private readonly artefacts: ArtefactIndex;
   private readonly approvedBundles: ApprovedBundles;
   /** Deploy commands whose approval text is being read before they are held (a re-delivery is not held twice). */
@@ -802,6 +805,7 @@ export class Runner {
         },
       });
     this.narrowing = new NarrowingStore(pdir);
+    this.deployTargetsSeen = new DeployTargetsSeen(pdir);
     this.artefacts = new ArtefactIndex(pdir);
     this.approvedBundles = new ApprovedBundles(pdir);
     this.refusedReason = opts.startupRefused ?? null;
@@ -3402,6 +3406,11 @@ export class Runner {
       for (const r of repos as Array<{ repoId?: unknown; remoteUrlNormalized?: unknown }>)
         this.learnRepo(r.repoId, r.remoteUrlNormalized);
     this.learnRepo(payload.repoId, payload.remoteUrlNormalized);
+    // display only, before the decision: a target whose first deploy is held already gets its own toggle
+    if (command === 'deploy.exec') {
+      const dp = DeployExecPayloadSchema.safeParse(payload);
+      if (dp.success) this.deployTargetsSeen.record(dp.data);
+    }
     const policy = this.authority.policy();
     const d = gateCommand(policy, command, payload, {
       remoteOf: (id) => this.remoteOfRepo(id),

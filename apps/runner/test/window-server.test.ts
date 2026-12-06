@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from 'node:path';
 import { PAIR_CODE_RE } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DeployTargetsSeen } from '../src/policy/deploy-targets-seen.ts';
 import { type HeldRecord, heldVersion } from '../src/policy/held.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { readAudit } from '../src/window/audit.ts';
@@ -61,6 +62,25 @@ async function session(e: Env, b: Browser): Promise<string> {
   expect(r.status).toBe(200);
   return r.json().token as string;
 }
+
+const BOUND_TARGET = '0190a000-0000-7000-8000-0000000000d1';
+/** A deploy.exec payload for a target (what a held deploy replays). */
+const deployPayloadFor = (targetId: string) => ({
+  runId: '0190a000-0000-7000-8000-0000000000aa',
+  orgId: '0190a000-0000-7000-8000-000000000001',
+  projectId: '0190a000-0000-7000-8000-000000000003',
+  projectKey: 'GWP',
+  vault: { vaultId: 'v1', storage: 'local', folder: 'gwp' },
+  vaultCommit: null,
+  hash: 'a'.repeat(64),
+  env: 'production',
+  target: { id: targetId, name: 'prod', kind: 'docker', host: 'box', appUrl: null },
+  commit: 'c'.repeat(40),
+  repo: null,
+  trial: false,
+  dryRun: false,
+  expiresAt: '2030-01-01T00:00:00.000Z',
+});
 
 function heldItem(e: Env, over: Partial<HeldRecord> = {}): HeldRecord {
   const at = new Date(e.clock.t).toISOString();
@@ -632,13 +652,13 @@ describe('what the page may change [S1]', () => {
         .status,
     ).toBe(403);
     await ok({ action: 'deploy.mode', mode: 'off' });
-    await ok({ action: 'deploy.pinCommit', on: true });
+    await ok({ action: 'deploy.pinCommit', target: '*', on: true });
     await ok({ action: 'formatter.pin', hash: 'd'.repeat(64), add: true });
     const p = e.policy.get();
     expect(p.devopsRequests).toBe('auto');
     expect(p.installScripts).toEqual({ 'github.com/acme/website': true });
     expect(p.deploy).toBe('off');
-    expect(p.deployPinCommit).toBe(true);
+    expect(p.deployPinCommitTargets).toEqual(['*']);
     expect(p.formatterPins).toEqual(['d'.repeat(64)]);
     const lines = readAudit(e.dir);
     for (const a of ['devops.requests', 'repo.scripts', 'deploy.mode', 'deploy.pinCommit', 'formatter.pin'])
@@ -647,6 +667,77 @@ describe('what the page may change [S1]', () => {
     const text = readFileSync(join(e.dir, 'window', 'audit.log'), 'utf8');
     expect(text).not.toContain(token);
     expect(JSON.stringify(e.log.info.mock.calls)).not.toContain(token);
+  });
+
+  it('one pin-commit toggle per deploy target: each changes only its target, audited', async () => {
+    const T1 = '0190a000-0000-7000-8000-0000000000d1';
+    const T2 = '0190a000-0000-7000-8000-0000000000d2';
+    const UNKNOWN = '0190a000-0000-7000-8000-0000000000d9';
+    const { e, b, token } = await signedIn();
+    const seen = new DeployTargetsSeen(e.dir);
+    seen.record({
+      env: 'test',
+      projectKey: 'GWP',
+      target: { id: T2, name: 'Test site', kind: 'docker', host: null, appUrl: null },
+    });
+    seen.record({
+      env: 'production',
+      projectKey: 'GWP',
+      target: { id: T1, name: 'Production', kind: 'docker', host: null, appUrl: null },
+    });
+    const state = async () =>
+      ((await authed(e.port, token, '/api/state')).json() as { allows: { deploy: Record<string, unknown> } })
+        .allows.deploy as {
+        pinCommitAll: boolean;
+        targets: Array<{ id: string; name: string | null; pinCommit: boolean; seen: boolean }>;
+      };
+    expect((await state()).targets.map((t) => [t.id, t.name, t.pinCommit])).toEqual([
+      [T1, 'Production', false],
+      [T2, 'Test site', false],
+    ]);
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: T1, on: true })).status).toBe(
+      200,
+    );
+    expect(e.policy.get().deployPinCommitTargets).toEqual([T1]);
+    let st = await state();
+    expect(st.pinCommitAll).toBe(false);
+    expect(st.targets.map((t) => t.pinCommit)).toEqual([true, false]);
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: T2, on: true })).status).toBe(
+      200,
+    );
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: T1, on: false })).status).toBe(
+      200,
+    );
+    expect(e.policy.get().deployPinCommitTargets).toEqual([T2]);
+    // a target never seen here cannot be turned on from the page; a missing target is refused as off the list
+    expect(
+      (await change(e.port, token, { action: 'deploy.pinCommit', target: UNKNOWN, on: true })).status,
+    ).toBe(403);
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', on: true })).status).toBe(403);
+    expect(e.policy.get().deployPinCommitTargets).toEqual([T2]);
+    // every target: one target cannot be turned off until "every target" is
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: '*', on: true })).status).toBe(
+      200,
+    );
+    st = await state();
+    expect(st.pinCommitAll).toBe(true);
+    expect(st.targets.every((t) => t.pinCommit)).toBe(true);
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: T2, on: false })).status).toBe(
+      409,
+    );
+    expect((await change(e.port, token, { action: 'deploy.pinCommit', target: '*', on: false })).status).toBe(
+      200,
+    );
+    expect(e.policy.get().deployPinCommitTargets).toEqual([]);
+    const lines = readAudit(e.dir).filter((l) => l.action === 'deploy.pinCommit');
+    expect(lines.map((l) => [l.target, l.before, l.after])).toEqual([
+      [`deployPinCommitTargets:${T1}`, false, true],
+      [`deployPinCommitTargets:${T2}`, false, true],
+      [`deployPinCommitTargets:${T1}`, true, false],
+      ['deployPinCommitTargets:*', false, true],
+      ['deployPinCommitTargets:*', true, false],
+    ]);
+    expect(lines.every((l) => l.device === b.keyHash.slice(0, 12))).toBe(true);
   });
 
   it('removing a remembered vault online location only narrows; an unknown one is 404', async () => {
@@ -728,6 +819,27 @@ describe('what the page may change [S1]', () => {
     expect(e.held.get(r.id)).toMatchObject({ state: 'approved', decidedBy: 'local', pinned: true });
     expect(e.policy.get().deployPins).toEqual(['a'.repeat(64)]);
     expect((await change(e.port, token, { action: 'held.approve', id: r.id, version })).status).toBe(404);
+    // per deploy target: a held deploy to a target bound to its commit also pins the commit-bound hash
+    e.policy.update((p) => ({ ...p, deployPinCommitTargets: [BOUND_TARGET] }));
+    const bound = heldItem(e, {
+      id: 'b0und00000',
+      pin: { base: 'e'.repeat(64), bound: 'f'.repeat(64) },
+      replay: {
+        type: 'command',
+        body: { commandId: 'c1', command: 'deploy.exec', payload: deployPayloadFor(BOUND_TARGET) },
+      },
+    });
+    expect(
+      (
+        await change(e.port, token, {
+          action: 'held.approve',
+          id: bound.id,
+          version: heldVersion(bound),
+          pin: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(e.policy.get().deployPins).toEqual(['a'.repeat(64), 'e'.repeat(64), 'f'.repeat(64)]);
     const d = heldItem(e, { id: 'den1ed0000', kind: 'devops.task', pin: undefined });
     expect(
       (await change(e.port, token, { action: 'held.approve', id: d.id, version: heldVersion(d), pin: true }))

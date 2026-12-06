@@ -26,13 +26,19 @@ import { ToolchainRegistry } from '../toolchain/registry.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 import { type ApprovalAuditEntry, groupAuditEntries } from './approvals.ts';
 import { openOwnerTurn } from './authority.ts';
+import {
+  type DeployTargetRow,
+  DeployTargetsSeen,
+  deployTargetRows,
+  type SeenTarget,
+} from './deploy-targets-seen.ts';
 import { setupPending } from './gate.ts';
 import * as grants from './grants.ts';
 import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
 import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
 import { PasskeyStore } from './passkey-store.ts';
-import type { Policy } from './schema.ts';
+import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
 import { recordSharedDocker, type SharedDockerDeps, sharedDockerProbe } from './shared-docker.ts';
 import { PolicyStore, policyDir } from './store.ts';
 import {
@@ -70,6 +76,8 @@ export interface PolicyCliDeps {
   logsDir?: () => string;
   /** Writes one line of the local audit log (device `cli`); absent: nothing is written. */
   audit?: (e: ApprovalAuditEntry) => void;
+  /** The deploy targets seen on this computer (names for `deploy settings`). Default: `deploy-targets.json` beside the policy. */
+  deployTargets?: () => SeenTarget[];
 }
 
 /** The offers of every pairing under the data dir (what `setup` shows); none when the runner is not paired. */
@@ -152,7 +160,8 @@ export function pendingList(d: PolicyCliDeps): HeldRecord[] {
 
 /**
  * `guildwise-runner approve <id> [--pin]`: prints the command as the runner received it, asks, and records the yes. A
- * deploy approved with `--pin` also writes its whole-command hash (and with `deployPinCommit`, the commit-bound hash) to
+ * deploy approved with `--pin` also writes its whole-command hash (and, when its deploy target is bound to its commit in
+ * `deployPinCommitTargets`, the commit-bound hash) to
  * policy.json, so unchanged redeploys run unattended. `release.sign` signs here, at the keyboard, so a passphrase key
  * works; only the signature goes to the runner.
  */
@@ -189,11 +198,12 @@ export async function approve(
   // S2: the version printed here is the one approved; a newer shift of the same request after the yes aborts
   const shown = r.version ?? heldVersion(r);
   d.out(`version: ${shown}`);
+  const targetId = grants.heldDeployTargetId(r);
   if (opts.pin)
     d.out(
-      policy.policy.deployPinCommit
-        ? 'With --pin, redeploys of exactly this command AT THIS COMMIT run without asking.'
-        : 'With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (`guildwise-runner deploy pin-commit on` binds pins to a commit).',
+      pinsCommitFor(policy.policy, targetId)
+        ? 'With --pin, redeploys of exactly this command AT THIS COMMIT run without asking (this deploy target is bound to its commit: a new commit asks again, and a passkey may approve it).'
+        : `With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (\`guildwise-runner deploy pin-commit on --target ${targetId ?? '<target id>'}\` binds this target's pins to a commit).`,
     );
   if (always) d.out(alwaysWritesText(always));
   if (!(await confirm(d, `Run this ${r.kind}?`))) throw new Error('not approved');
@@ -232,7 +242,7 @@ export async function approve(
   }
   if (opts.pin && r.pin) {
     const pin = r.pin;
-    d.store.update((p) => grants.deployPinHeld(p, pin));
+    d.store.update((p) => grants.deployPinHeld(p, pin, targetId));
   }
   // p8 (S1): only after the compare-and-set succeeded, from the matched record (its version covers writes and scope)
   if (always) {
@@ -438,15 +448,77 @@ export function formatterPin(d: PolicyCliDeps, hash: string, add: boolean): Poli
   return d.store.update((p) => grants.formatterPin(p, hash, add));
 }
 
-export function deploySettings(d: PolicyCliDeps, what: 'mode' | 'pin-commit', value: string): Policy {
+/**
+ * `deploy mode ask|off` and `deploy pin-commit on|off [--target <id-or-name>]`. Without a target, pin-commit binds the
+ * pins of every deploy target (also new ones) to the commit, or of none. With one, only that target changes: a UUID is
+ * taken as is (also one not seen here yet), a name must match exactly one target seen on this computer.
+ */
+export function deploySettings(
+  d: PolicyCliDeps,
+  what: 'mode' | 'pin-commit',
+  value: string,
+  opts: { target?: string } = {},
+): Policy {
   if (what === 'mode' && value !== 'ask' && value !== 'off') throw new Error('use: deploy mode ask|off');
   if (what === 'pin-commit' && value !== 'on' && value !== 'off')
-    throw new Error('use: deploy pin-commit on|off');
-  return d.store.update((p) =>
-    what === 'mode'
-      ? grants.deployMode(p, value as 'ask' | 'off')
-      : grants.deployPinCommit(p, value === 'on'),
+    throw new Error('use: deploy pin-commit on|off [--target <id or name>]');
+  if (what === 'mode') return d.store.update((p) => grants.deployMode(p, value as 'ask' | 'off'));
+  const on = value === 'on';
+  if (opts.target === undefined) {
+    const next = d.store.update((p) => grants.deployPinCommitAll(p, on));
+    deploySettingsShow(d);
+    return next;
+  }
+  const seen = seenTargets(d);
+  const id = resolveDeployTarget(opts.target, seen);
+  const next = d.store.update((p) => grants.deployPinCommitTarget(p, id, on));
+  if (!seen.some((t) => t.id === id)) d.out(`Deploy target ${id} has not been seen on this computer yet.`);
+  deploySettingsShow(d);
+  return next;
+}
+
+function seenTargets(d: PolicyCliDeps): SeenTarget[] {
+  try {
+    return d.deployTargets ? d.deployTargets() : new DeployTargetsSeen(d.store.dir).list();
+  } catch {
+    return [];
+  }
+}
+
+/** A deploy target id (UUID, taken as is) or the name of exactly one target seen on this computer. */
+export function resolveDeployTarget(target: string, seen: SeenTarget[]): string {
+  const t = target.trim();
+  if (grants.UUID_RE.test(t)) return t.toLowerCase();
+  const hits = seen.filter((s) => s.name.toLowerCase() === t.toLowerCase());
+  const known = seen.map((s) => `  ${s.id}  ${s.name} (${s.env}, ${s.projectKey})`);
+  if (hits.length === 1) return (hits[0] as SeenTarget).id;
+  if (hits.length > 1)
+    throw new Error(
+      `several deploy targets are called "${t}"; use the id:\n${hits.map((s) => `  ${s.id}  ${s.name} (${s.env}, ${s.projectKey})`).join('\n')}`,
+    );
+  throw new Error(
+    known.length
+      ? `no deploy target called "${t}" was seen on this computer; use one of these ids (or the id the website shows):\n${known.join('\n')}`
+      : `no deploy target called "${t}" was seen on this computer; use the deploy target id the website shows`,
   );
+}
+
+/** `deploy settings`: the deploy mode, the pins, and which deploy targets are bound to their commit. */
+export function deploySettingsShow(d: PolicyCliDeps): DeployTargetRow[] {
+  const read = d.store.read();
+  if (read.error) throw new Error(`${d.store.file} is not a valid policy (${read.error}); fix it first`);
+  const p = read.policy;
+  const rows = deployTargetRows(p, seenTargets(d));
+  d.out(`deploys        ${p.deploy}`);
+  d.out(`pins           ${p.deployPins.length} pinned deploys (redeploy unattended while unchanged)`);
+  d.out('pinned to the commit (a new commit asks again; a passkey may approve it):');
+  if (p.deployPinCommitTargets.includes(PIN_COMMIT_ALL)) d.out('  every deploy target (also new ones)');
+  if (!rows.length && !p.deployPinCommitTargets.length) d.out('  no deploy target');
+  for (const r of rows) {
+    const label = r.seen ? `${r.name} (${r.env}, ${r.projectKey})` : '(not seen on this computer)';
+    d.out(`  ${r.pinCommit ? 'on ' : 'off'}  ${r.id}  ${label}`);
+  }
+  return rows;
 }
 
 export function deployUnpin(d: PolicyCliDeps, hashOrAll: string): Policy {
@@ -647,7 +719,24 @@ export function registerPolicyCommands(
 
   const deploy = program.command('deploy').description('deploy approval settings (R18-S)');
   deploy.command('mode <ask|off>').action(run((v: string) => deploySettings(make(), 'mode', v)));
-  deploy.command('pin-commit <on|off>').action(run((v: string) => deploySettings(make(), 'pin-commit', v)));
+  deploy
+    .command('pin-commit <on|off>')
+    .description(
+      'pinned redeploys also bind the commit (a new commit asks again; a passkey may approve it): every target, or one',
+    )
+    .option(
+      '--target <id-or-name>',
+      'only this deploy target (its id, or its name as `deploy settings` shows it)',
+    )
+    .action(
+      run((v: string, o: { target?: string }) =>
+        deploySettings(make(), 'pin-commit', v, o.target !== undefined ? { target: o.target } : {}),
+      ),
+    );
+  deploy
+    .command('settings')
+    .description('the deploy mode, the pins, and which deploy targets are bound to their commit')
+    .action(run(() => deploySettingsShow(make())));
   deploy.command('unpin <hash|all>').action(run((h: string) => deployUnpin(make(), h)));
 
   const updates = program

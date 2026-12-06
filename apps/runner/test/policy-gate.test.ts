@@ -11,6 +11,7 @@ import {
   narrowAccess,
   rememberVaultRemotes,
 } from '../src/policy/gate.ts';
+import { passkeyMayApprove } from '../src/policy/passkey-kinds.ts';
 import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.ts';
 
 const ORG = '0190a000-0000-7000-8000-000000000001';
@@ -103,9 +104,9 @@ describe('the deploy gate', () => {
     ).toBe('hold');
   });
 
-  it('with deployPinCommit a new commit is held as the passkey kind "deploy.commit_redeploy"', () => {
+  it('with every target bound to its commit a new commit is held as the passkey kind "deploy.commit_redeploy"', () => {
     const h = deployPinHashes(deploy());
-    const policy = set({ deployPinCommit: true, deployPins: [h.base, h.bound as string] });
+    const policy = set({ deployPinCommitTargets: ['*'], deployPins: [h.base, h.bound as string] });
     expect(gateDeploy(policy, deploy())).toEqual({ action: 'run' });
     expect(gateDeploy(policy, deploy({ commit: 'f'.repeat(40) }))).toMatchObject({
       action: 'hold',
@@ -113,6 +114,71 @@ describe('the deploy gate', () => {
     });
     // a deploy that is not pinned at all is a plain deploy.exec, never the passkey kind
     expect(gateDeploy(policy, deploy({ env: 'prod' }))).toMatchObject({ kind: 'deploy.exec' });
+  });
+
+  describe('per deploy target (deployPinCommitTargets)', () => {
+    const LISTED = deploy().target.id as string;
+    const OTHER = '0190a000-0000-7000-8000-0000000000ee';
+    const unlistedTarget = { ...deploy().target, id: OTHER, name: 'test-site' };
+    const newCommit = 'f'.repeat(40);
+
+    it('a listed target holds a pinned deploy at a new commit as deploy.commit_redeploy, which a passkey may approve', () => {
+      const h = deployPinHashes(deploy());
+      const policy = set({ deployPinCommitTargets: [LISTED], deployPins: [h.base, h.bound as string] });
+      expect(gateDeploy(policy, deploy())).toEqual({ action: 'run' });
+      const d = gateDeploy(policy, deploy({ commit: newCommit }));
+      expect(d).toMatchObject({ action: 'hold', kind: 'deploy.commit_redeploy' });
+      if (d.action !== 'hold') throw new Error('expected hold');
+      expect(passkeyMayApprove(d.kind)).toBe(true);
+      // the held item binds the new commit: approving it with --pin adds this commit's hash
+      expect(d.commandHash).toBe(deployPinHashes(deploy({ commit: newCommit })).bound);
+    });
+
+    it('an unlisted target runs a pinned redeploy at a new commit without asking', () => {
+      const p = deploy({ target: unlistedTarget });
+      const h = deployPinHashes(p);
+      for (const list of [[], [LISTED]])
+        expect(
+          gateDeploy(
+            set({ deployPinCommitTargets: list, deployPins: [h.base] }),
+            deploy({ target: unlistedTarget, commit: newCommit }),
+          ),
+        ).toEqual({ action: 'run' });
+    });
+
+    it('a changed deploy command needs the local yes, listed or not', () => {
+      for (const target of [deploy().target, unlistedTarget]) {
+        const h = deployPinHashes(deploy({ target }));
+        const policy = set({ deployPinCommitTargets: [LISTED], deployPins: [h.base, h.bound as string] });
+        for (const changed of [
+          deploy({ target: { ...target, host: 'elsewhere' } }),
+          deploy({ target, hash: 'e'.repeat(64) }),
+          deploy({ target, hash: 'e'.repeat(64), commit: newCommit }),
+        ]) {
+          const d = gateDeploy(policy, changed);
+          expect(d).toMatchObject({ action: 'hold', kind: 'deploy.exec' });
+          if (d.action === 'hold') expect(passkeyMayApprove(d.kind)).toBe(false);
+        }
+      }
+    });
+
+    it('a stale id in the list is ignored; a target without an id is bound only by "*"', () => {
+      const noId = { ...deploy().target, id: null };
+      const h = deployPinHashes(deploy({ target: noId }));
+      const pins = [h.base, h.bound as string];
+      expect(
+        gateDeploy(
+          set({ deployPinCommitTargets: [OTHER], deployPins: pins }),
+          deploy({ target: noId, commit: newCommit }),
+        ),
+      ).toEqual({ action: 'run' });
+      expect(
+        gateDeploy(
+          set({ deployPinCommitTargets: ['*'], deployPins: pins }),
+          deploy({ target: noId, commit: newCommit }),
+        ),
+      ).toMatchObject({ action: 'hold', kind: 'deploy.commit_redeploy' });
+    });
   });
 
   it('setup pending holds even a pinned deploy; deploy "off" refuses', () => {
