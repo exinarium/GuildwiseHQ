@@ -93,6 +93,7 @@ import {
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
+  statusLinesWithoutStubs,
   usedSince,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
@@ -4848,7 +4849,7 @@ export class ShiftSupervisor {
       const startSha = s.startSha;
       const abort = s.checkAbort;
       const tmps: string[] = [];
-      const startStatus = await gitOk(wt.path, ['status', '--porcelain']);
+      const startStatus = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
       const state = { att: attach, packNote: '' };
       const task = (async () => {
         try {
@@ -4925,7 +4926,8 @@ export class ShiftSupervisor {
               };
               if (s.checksInFlight) s.checksInFlight.headSha = headSha;
               // the pack commit is ours: the worktree must not count as changed by it
-              if (s.checksInFlight) s.checksInFlight.status = await gitOk(wt.path, ['status', '--porcelain']);
+              if (s.checksInFlight)
+                s.checksInFlight.status = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
             }
           }
           const gi = this.guardInput(s, wt.path, startSha);
@@ -5046,7 +5048,7 @@ export class ShiftSupervisor {
     const packNote = running.packNote;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
-    if ((await gitOk(wt.path, ['status', '--porcelain'])) !== running.status)
+    if ((await statusLinesWithoutStubs(wt.path)).lines.join('\n') !== running.status)
       return {
         refused:
           'files in the worktree changed while the checks ran, so the result may not match the committed work: commit or undo those changes, then run `aom handoff` again',

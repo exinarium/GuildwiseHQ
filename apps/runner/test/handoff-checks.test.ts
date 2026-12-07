@@ -170,20 +170,34 @@ describe('checks at aom handoff', () => {
     expect(comments()).toHaveLength(0);
   }, 60_000);
 
-  it('files changed in the worktree while the checks ran refuse the joining call', async () => {
+  it('a tester: files changed in the worktree while the checks ran refuse the joining call', async () => {
     const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const checks = { suites: [slow], detect: false };
     const posts: Post[] = [];
-    await run(
-      { suites: [slow], detect: false },
-      async (wt, post) => {
-        commit(wt, 'a.txt', 'ok\n', 'change');
-        posts.push(await post());
-        writeFileSync(join(wt, 'half-edited.txt'), 'x\n');
-        posts.push(await post());
-      },
-      {},
-      { handoffCallWaitMs: 2000 },
+    const adapter = new ScriptedAdapter(async (i, ctl) => {
+      const post = () =>
+        ctl.post('/v1/report', { report: { kind: 'outcome', outcomeId: 'handoff', note: 'done' } });
+      commit(i.cwd, 'a.txt', 'ok\n', 'change');
+      posts.push(await post());
+      writeFileSync(join(i.cwd, 'half-edited.txt'), 'x\n');
+      posts.push(await post());
+    });
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]), handoffCallWaitMs: 2000 });
+    const tester = BUILTIN_ROLES.find((r) => r.key === 'tester')!;
+    const base = makeShiftStart({ stage: 'build', remoteNormalized: h.repo.remoteNormalized }) as {
+      agent: Record<string, unknown>;
+    };
+    h.server.send(
+      'shift.start',
+      makeShiftStart({
+        stage: 'build',
+        remoteNormalized: h.repo.remoteNormalized,
+        outcomes: [{ id: 'handoff', label: 'Hand off', kind: 'success' }],
+        briefExtra: { checks },
+        startExtra: { agent: { ...base.agent, roleKey: 'tester', permissions: tester.permissions } },
+      }),
     );
+    await h.server.waitFor('shift.ended', undefined, 60_000);
     expect(posts[0]?.json.error).toContain('the handoff checks are still running');
     expect(posts[1]?.json.accepted).toBe(false);
     expect(posts[1]?.json.error).toContain('changed while the checks ran');
