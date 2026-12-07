@@ -198,6 +198,9 @@ export const DeskItemDtoSchema = z.object({
       allowOnce: z.boolean().optional(),
       allowAlways: z.boolean().optional(),
       alwaysPath: z.string().max(4000).optional(),
+      /** `video_manual_post`: the Reels copy download and the video post the owner posts by hand. */
+      downloadPath: z.string().max(500).optional(),
+      postPath: z.string().max(500).optional(),
       /** `gate` for an escalated gate (the desk hides "Continue the journey"). */
       waitKind: z.string().optional(),
       /** Runner-offline items (`form_offline_link`, `form_offline_hold_expired`): strings only, never an email address. */
