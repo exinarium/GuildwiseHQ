@@ -149,7 +149,9 @@ describe('requirement gate: owner / API finalize', () => {
     expect(cmd.payload).toMatchObject({ cardId: card.id, action: 'merge' });
     expect(await cardRow(card.id)).toMatchObject({ finalize_state: 'running' });
     expect((await cardRow(card.id)).requirement_agreements).toHaveLength(2);
-    expect((await eventsOfType('RequirementGapAccepted')).filter((e) => e.cardId === card.id)).toHaveLength(1);
+    expect((await eventsOfType('RequirementGapAccepted')).filter((e) => e.cardId === card.id)).toHaveLength(
+      1,
+    );
 
     const backlog = await q(`SELECT * FROM backlog_items WHERE source_card_id=$1 ORDER BY created_at`, [
       card.id,
