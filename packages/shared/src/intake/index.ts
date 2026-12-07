@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BACKLOG_SEND_MAX } from '../backlog/index.ts';
 import { PriorityInput } from '../cards/priority.ts';
 import { IntakeTitleSchema } from '../cards/title.ts';
 import { CardType, RiskTier, StoredCompletionAction, StoredFinalizeAction } from '../cards/types.ts';
@@ -67,14 +68,24 @@ export const CardDraftSchema = z.object({
   phase: z.string().max(200).optional(),
   /** The ticket key; copied into `fields.externalRef`. */
   externalRef: z.string().optional(),
+  /** Ids of open backlog items of the card's project that this card closes: they drop when it finishes. */
+  backlogItemIds: z.array(z.uuid()).max(BACKLOG_SEND_MAX).optional(),
   fields: CardDraftFieldsSchema.default({}),
 });
 export type CardDraft = z.infer<typeof CardDraftSchema>;
 
 /** `aom card update <ref> --file patch.json`: any subset of a draft. */
-export const CardDraftPatchSchema = CardDraftSchema.omit({ workflowKey: true }).partial().extend({
-  fields: CardDraftFieldsSchema.optional(),
-});
+export const CardDraftPatchSchema = CardDraftSchema.omit({ workflowKey: true })
+  .partial()
+  .extend({
+    fields: CardDraftFieldsSchema.optional(),
+    /** Backlog item ids to unlink (`backlogItemIds` adds links; linking a linked item does nothing). */
+    removeBacklogItemIds: z.array(z.uuid()).max(BACKLOG_SEND_MAX).optional(),
+  })
+  .refine((p) => !(p.backlogItemIds ?? []).some((id) => (p.removeBacklogItemIds ?? []).includes(id)), {
+    message: 'a backlog item id cannot be both in backlogItemIds and removeBacklogItemIds',
+    path: ['removeBacklogItemIds'],
+  });
 export type CardDraftPatch = z.infer<typeof CardDraftPatchSchema>;
 
 export const IntakeMapParamsSchema = z.object({ project: z.string().min(1) });

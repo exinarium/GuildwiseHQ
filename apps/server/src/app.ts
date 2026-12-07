@@ -31,6 +31,7 @@ import { ChatRelay } from './chat/relay.ts';
 import { type Clock, createClock } from './clock.ts';
 import { createGithubApi } from './cloud/github.ts';
 import { realSshConnector } from './cloud/ssh.ts';
+import { createBacklogLinkReactor } from './commands/backlog-links.ts';
 import { registerBudgetHook } from './commands/budgets.ts';
 import { registerDecisionHook } from './commands/decisions.ts';
 import { registerDefinitionHook } from './commands/designer.ts';
@@ -444,6 +445,8 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createOrgStatusInterceptor(ctx));
   // Prices are stamped on shift events when they are appended, so a price-table change never reprices history on rebuild.
   store.intercept(createCostStampInterceptor());
+  // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
+  store.react(createBacklogLinkReactor(ctx));
   app.decorate('ctx', ctx);
   app.decorateRequest('auth', null);
 

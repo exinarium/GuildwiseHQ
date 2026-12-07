@@ -34,10 +34,16 @@ export function rowToEvent(r: Record<string, any>): StoredEvent {
 export type Subscriber = (e: StoredEvent) => void | Promise<void>;
 /** Runs inside the append transaction, before the events are stored: may adjust payloads and add events to the batch. */
 export type Interceptor = (tx: Tx, inputs: AppendInput[]) => Promise<AppendInput[]>;
+/**
+ * Runs inside the append transaction after the batch is stored and projected, so it sees the projected state. It may
+ * append follow-up events in `tx` (which run the reactors again on that batch). Live appends only: a rebuild skips it.
+ */
+export type Reactor = (tx: Tx, stored: StoredEvent[]) => Promise<void>;
 
 export class PgEventStore implements EventStore {
   private subscribers = new Set<Subscriber>();
   private interceptors: Interceptor[] = [];
+  private reactors: Reactor[] = [];
   /** Operational tables of the extensions that a projection rebuild must save and restore (set by createApp). */
   extraSaved: PreservedTable[] = [];
 
@@ -112,6 +118,7 @@ export class PgEventStore implements EventStore {
         stored.push(se);
         for (const p of this.projectors[se.event.type] ?? []) await p(tx, se);
       }
+      for (const react of this.reactors) await react(tx, stored);
       const last = stored[stored.length - 1] as StoredEvent;
       await tx.query('SELECT pg_notify($1, $2)', ['aom_events', last.seq.toString()]);
       return stored;
@@ -122,6 +129,11 @@ export class PgEventStore implements EventStore {
   /** Registers a hook that runs inside every append transaction (desk routing, `ceo/routing.ts`). */
   intercept(fn: Interceptor): void {
     this.interceptors.push(fn);
+  }
+
+  /** Registers a hook that runs inside every live append transaction after projection (`commands/backlog-links.ts`). */
+  react(fn: Reactor): void {
+    this.reactors.push(fn);
   }
 
   /** Runs the projectors for an already stored event (used by `projections:rebuild`). */

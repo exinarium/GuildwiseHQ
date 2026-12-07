@@ -63,7 +63,8 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['desk'],
       ];
     case 'backlog':
-      return [['backlog']];
+      // A card shows the backlog items linked to it (BacklogItemLinked/Unlinked/Dropped).
+      return [['backlog'], ['card']];
     case 'thread':
       // Card threads show on the card; chat threads have their own message list and the chat list.
       return [

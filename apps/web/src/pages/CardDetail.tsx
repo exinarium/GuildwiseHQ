@@ -33,6 +33,7 @@ import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
+import { BacklogItemsPanel } from '../components/BacklogItemsPanel.tsx';
 import { BackoffBadge } from '../components/BackoffBadge.tsx';
 import {
   CompletionControl,
@@ -569,6 +570,7 @@ export function CardDetailView({
           <div className="flex min-w-0 flex-col gap-4">
             <Sec t="brief">
               <DependenciesPanel card={card} />
+              <BacklogItemsPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
               <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}

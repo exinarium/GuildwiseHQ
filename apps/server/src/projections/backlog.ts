@@ -8,6 +8,8 @@ const ev = <
     | 'BacklogItemEdited'
     | 'BacklogItemFlagged'
     | 'BacklogItemDropped'
+    | 'BacklogItemLinked'
+    | 'BacklogItemUnlinked'
     | 'BacklogItemSent'
     | 'BacklogSuggestionsReported',
 >(
@@ -69,10 +71,28 @@ export const backlogProjectors: Record<string, Projector> = {
 
   BacklogItemDropped: async (tx, e) => {
     const p = ev<'BacklogItemDropped'>(e).payload;
-    await exec(tx, `UPDATE backlog_items SET status='dropped', updated_at=$2 WHERE id=$1`, [
-      p.itemId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE backlog_items SET status='dropped', dropped_by_card_id=$3, dropped_by_card_ref=$4, updated_at=$2
+       WHERE id=$1`,
+      [p.itemId, e.createdAt, p.cardId ?? null, p.cardRef ?? null],
+    );
+  },
+
+  /** Links are kept after a drop (the item shows which card closed it); only a removal or a cancel deletes one. */
+  BacklogItemLinked: async (tx, e) => {
+    const p = ev<'BacklogItemLinked'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO backlog_item_cards (item_id, card_id, org_id, project_id, card_ref, linked_at)
+       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (item_id, card_id) DO NOTHING`,
+      [p.itemId, p.cardId, e.scope.orgId, e.scope.projectId, p.cardRef, e.createdAt],
+    );
+  },
+
+  BacklogItemUnlinked: async (tx, e) => {
+    const p = ev<'BacklogItemUnlinked'>(e).payload;
+    await exec(tx, `DELETE FROM backlog_item_cards WHERE item_id=$1 AND card_id=$2`, [p.itemId, p.cardId]);
   },
 
   BacklogItemSent: async (tx, e) => {

@@ -11,6 +11,7 @@ import {
   addBacklogItem,
   dropBacklogItem,
   editBacklogItem,
+  getBacklogItem,
   listBacklog,
   sendBacklogItem,
   sendBacklogItems,
@@ -45,6 +46,11 @@ export function backlogRoutes(ctx: Ctx) {
         return { item };
       },
     );
+
+    app.get('/api/backlog/:itemId', { schema: { params: ItemParams } }, async (req) => {
+      const s = await requireUser(ctx, req);
+      return { item: await getBacklogItem(ctx, s.user, req.params.itemId) };
+    });
 
     app.patch(
       '/api/backlog/:itemId',

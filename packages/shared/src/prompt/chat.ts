@@ -144,8 +144,8 @@ function renderChatCardsSection(ctx: ChatContext): string {
   out.push(
     [
       '- `aom intake map --project <KEY>`: cards of this chat belong to this project (skip it when a project is in context).',
-      `- \`aom card create --json '<draft json>'\`: draft a card (project, title, cardType, docsNeeded, priority, repo, dependencies, externalRef, fields). Prints the new ref and what is still missing. Never set completionAction: the project decides, and only the manager changes it. \`--file <path>\` or \`--file -\` (stdin) also work.`,
-      "- `aom card update <REF> --json '<patch json>'`: change a card you created.",
+      `- \`aom card create --json '<draft json>'\`: draft a card (project, title, cardType, docsNeeded, priority, repo, dependencies, externalRef, backlogItemIds, fields). backlogItemIds: ids of open backlog items of the project this card closes (\`aom ceo backlog list --json\`); they drop when it finishes. Prints the new ref and what is still missing. Never set completionAction: the project decides, and only the manager changes it. \`--file <path>\` or \`--file -\` (stdin) also work.`,
+      "- `aom card update <REF> --json '<patch json>'`: change a card you created (backlogItemIds adds backlog links, removeBacklogItemIds removes them).",
       '- `aom card specify <REF>`: validate the card and move it to the build queue; refused while required fields are missing.',
       '- `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY> [--description "<text>"]`: ask the project owner to create a new repository for the project (name shape: `owner/repo` for GitHub, `group/subgroup/project` GitLab, `organization/project/repo` Azure DevOps, `workspace/repo` Bitbucket Cloud). They approve on the desk and their own runner creates it, so never try `gh` or `git push` yourself; you are told the result in the conversation, then use the repo in your cards.',
       'You may write drafts and notes in your scratch directory with the file tools, but you do not need a file to create a card: pass the JSON inline.',
@@ -228,8 +228,8 @@ function renderIntakeSection(
       '- `aom card attach <path> [--card <REF>]`: attach a downloaded file (from your scratch directory) to a card you drafted, so the builder and tester can look at it.',
       '- `aom intake map --project <KEY>`: the ticket belongs to this project.',
       '- `aom intake unmapped --note "<why>"`: no project fits; the manager is asked on the desk and you are told the answer.',
-      "- `aom card create --json '<draft json>'`: draft a card (project, title, cardType, docsNeeded, priority, repo, dependencies, externalRef, fields). Prints the new ref and what is still missing. Never set completionAction: the project decides, and only the manager changes it. `--file <path>` and `--file -` (stdin) also work: you do not need to write a file first.",
-      "- `aom card update <REF> --json '<patch json>'`: change a card you created.",
+      "- `aom card create --json '<draft json>'`: draft a card (project, title, cardType, docsNeeded, priority, repo, dependencies, externalRef, backlogItemIds, fields). backlogItemIds: ids of open backlog items of the project this card closes (`aom ceo backlog list --json`); they drop when it finishes. Prints the new ref and what is still missing. Never set completionAction: the project decides, and only the manager changes it. `--file <path>` and `--file -` (stdin) also work: you do not need to write a file first.",
+      "- `aom card update <REF> --json '<patch json>'`: change a card you created (backlogItemIds adds backlog links, removeBacklogItemIds removes them).",
       '- `aom card specify <REF>`: validate the card and move it to the build queue; refused while required fields are missing.',
       '',
       'Intake is read-only towards external systems: never post, comment on or transition a ticket.',
