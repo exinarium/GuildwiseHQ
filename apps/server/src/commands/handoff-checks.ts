@@ -25,7 +25,8 @@ export async function handoffRefusalEvents(
       handoffChecks: { refused: true, headSha: headSha ?? null, checks },
     }),
   ];
-  const broken = checks.filter((c) => c.status === 'error' || c.status === 'timeout');
+  // A unit run that did not finish with no failures is not "cannot run": it has its own once-per-card rule.
+  const broken = checks.filter((c) => (c.status === 'error' || c.status === 'timeout') && !c.unfinished);
   if (broken.length === 0) return out;
   // The project's last refusal before this one (the projection has not seen this one yet).
   const prev = await one<{ data: { handoffChecks?: { checks?: CheckEvidence[] } } }>(
@@ -42,7 +43,8 @@ export async function handoffRefusalEvents(
       (b) =>
         b.name === c.name &&
         (b.kind ?? 'check') === (c.kind ?? 'check') &&
-        (b.status === 'error' || b.status === 'timeout'),
+        (b.status === 'error' || b.status === 'timeout') &&
+        !b.unfinished,
     );
     if (!again) continue;
     const title = `Handoff check "${c.name}" cannot run`;
@@ -76,6 +78,34 @@ export async function handoffRefusalEvents(
     });
   }
   return out;
+}
+
+/**
+ * How many times this card's handoff was refused because its unit runs did not finish with no failures (GWP-118): the card
+ * thread messages the server wrote for it (`data.handoffChecks.unfinished`). Never reset: counted from the event store's
+ * projection, so it survives runner restarts and new shifts. Only the server writes the flag, under the card's row lock.
+ */
+export async function unfinishedRefusals(db: Queryable, cardId: string): Promise<number> {
+  const r = await one<{ n: number }>(
+    db,
+    `SELECT count(*)::int AS n FROM thread_messages
+      WHERE thread_id = $1 AND data->'handoffChecks'->>'unfinished' = 'true'`,
+    [cardId],
+  );
+  return r?.n ?? 0;
+}
+
+/** The card message of the first unfinished refusal (the count above reads it). */
+export function unfinishedRefusalEvent(
+  card: Row,
+  agentId: string,
+  text: string,
+  checks: readonly CheckEvidence[],
+  headSha: string | undefined,
+): AppendInput {
+  return cardMessage(card, { kind: 'agent', agentId }, 'comment', text, {
+    handoffChecks: { refused: true, unfinished: true, headSha: headSha ?? null, checks },
+  });
 }
 
 /**

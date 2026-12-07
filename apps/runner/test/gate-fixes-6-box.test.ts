@@ -18,7 +18,7 @@ import { binHome, homeTemp } from './bin-home.ts';
 /**
  * The test homes live OUTSIDE /tmp: every box has a writable tmpfs at /tmp and the guard treats /tmp as the session's own,
  * so a home under /tmp would hide exactly what is tested here (a write that needs the real disk). They live under
- * ~/.aom-test (0700 parent, owner pid file, removed after the file, swept after a killed run). `outerRun` makes the home
+ * the test root of tmp-root.ts (0700 parent, owner pid file, removed after the file, swept after a killed run). `outerRun` makes the home
  * and its ceiling roots 0755: not an access need (the parent is 0700, the box runs as the same uid and the runner only
  * refuses folders writable by others); it keeps the home and roots the box sees shaped like a real home, as before.
  */

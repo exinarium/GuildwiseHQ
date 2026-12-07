@@ -259,15 +259,27 @@ describe('Run CI now and the fix card', () => {
   });
 
   it('when CI passes, the Desk item closes with "CI passes again" naming the fix card', async () => {
-    const ref = (await status()).ciManual.fixCards[0].ref;
+    const { id: cardId, ref } = (await status()).ciManual.fixCards[0];
     const item = await deskItem();
+    // the fix card's note names the environment by the label of the guided setup
+    await q('UPDATE delivery_recipes SET setup=$2::jsonb WHERE project_id=$1', [
+      d.w.projectId,
+      JSON.stringify({ version: 1, generator: 'setup-1.4', environments: [{ name: 'local', label: 'UAT' }] }),
+    ]);
     await ok(runNow(), 202);
     await finish(SHA_B, 'passed');
+    await q('UPDATE delivery_recipes SET setup=NULL WHERE project_id=$1', [d.w.projectId]);
     const resolved = await q(
       `SELECT payload FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId'=$1`,
       [item!.id],
     );
     expect((resolved.at(-1) as any).payload.note).toBe(`CI passes again. Fix card: ${ref}.`);
+    const notes = (await q(`SELECT body FROM thread_messages WHERE thread_id=$1 ORDER BY created_at`, [
+      cardId,
+    ])) as Array<{ body: string }>;
+    expect(notes.map((n) => n.body)).toContain(
+      'CI passes again (UAT). This card can be closed when its own work is done.',
+    );
     const s = await status();
     expect(s.ciManual.streak).toBeNull();
     expect(s.ciManual.fixCards).toEqual([]);

@@ -31,7 +31,7 @@ afterEach(async () => {
 const ORG = '0190a000-0000-7000-8000-000000000001';
 /**
  * A ceiling root outside every temp root: each box has its own tmpfs at /tmp and the guard treats /tmp as the session's
- * own, so a root there would hide the write to the real disk this suite checks. It lives under ~/.aom-test (0700 parent,
+ * own, so a root there would hide the write to the real disk this suite checks. It lives under the test root of tmp-root.ts (0700 parent,
  * owner pid file, removed after the file, swept after a killed run). Mode 0700: no box or other process reads it (the
  * runner here is scripted); it used to be 0755 for no access reason.
  */

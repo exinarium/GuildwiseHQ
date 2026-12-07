@@ -35,6 +35,7 @@ import {
   DiffUploadSchema,
   E2eAreaMapSchema,
 } from '../cards/lean-v6.ts';
+import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
@@ -667,6 +668,16 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
+   * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
+   */
+  handoffUnfinished: z
+    .object({
+      note: z.string().max(1000),
+      suites: z.array(z.string().max(60)).max(UNIT_SUITES_MAX),
+    })
+    .optional(),
   /** lean team: the build and unit test evidence of the card's handoff, bound to a commit (reviewers read it instead of building). */
   buildEvidence: z
     .object({
@@ -780,6 +791,8 @@ export const ChatContextSchema = z.object({
   localReadRepos: z.array(LocalReadRepoSchema).optional(),
   /** M7: set for the BA's intake chat (project list, mapping state, cards created so far). */
   intake: IntakeContextSchema.optional(),
+  /** The board's priority scale, for a BA chat that drafts cards (absent from an older server: no scale is shown). */
+  priorityScale: PriorityScaleSchema.optional(),
   /** Plugin MCP servers the project's Owner granted (names only; the runner holds the configuration). */
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */

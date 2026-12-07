@@ -58,6 +58,31 @@ export interface SandboxSpec {
   resolvConf?: string;
   /** The system paths that are masked (default `containerRuntimeMasks()`; injectable for tests). */
   systemMasks?: string[];
+  /** A unit run's private test root: `host` (inside `runTmp`) bound read-write at `inside`. */
+  testRoot?: { host: string; inside: string };
+}
+
+/** The variable a unit run reads its test root from (the runner tests' `test/tmp-root.ts`). */
+export const TEST_ROOT_ENV = 'AOM_TEST_TMP';
+/** Name of a unit run's test root inside the tmpfs that masks the runner data dir. */
+export const CHECK_TEST_ROOT_NAME = 'check-test-root';
+
+/**
+ * Where a unit run's test root shows inside the sandbox: a mount point in the tmpfs that masks the runner data dir
+ * (outside every tmp root, and nothing is created on the host). Undefined when the data dir is not masked as a directory
+ * (a symlinked or missing data dir): bwrap could not create the mount point on the read-only root.
+ */
+export function checkTestRootInside(
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+): string | undefined {
+  try {
+    if (lstatSync(spec.runnerRoot).isSymbolicLink()) return undefined;
+    const real = realpathSync(spec.runnerRoot);
+    if (!lstatSync(real).isDirectory() || !maskedPaths(spec).includes(real)) return undefined;
+    return join(real, CHECK_TEST_ROOT_NAME);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The services' HOME inside the sandbox (inside the private `/tmp`). */
@@ -153,6 +178,8 @@ function bwrapSetup(spec: SandboxSpec): { args: string[]; warning?: string } {
   for (const g of [...(spec.gitDirs ?? []), ...safe]) if (existsSync(g)) args.push('--ro-bind', g, g);
   args.push('--bind', spec.runTmp, '/tmp');
   for (const w of [...spec.worktrees, spec.cacheRoot]) args.push('--bind', w, w);
+  // a unit run's test root: the one writable path a unit run adds (binaries may run from it: outside every tmp root)
+  if (spec.testRoot) args.push('--bind', spec.testRoot.host, spec.testRoot.inside);
   // .NET user secrets (`dotnet run` in Development reads them): read-only, at the services' HOME. Services only: an
   // agent's shell never gets them.
   const secrets = userSecretsDir(spec.realHome);

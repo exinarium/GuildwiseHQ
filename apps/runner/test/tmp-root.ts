@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { userInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 /*
  * One temp root per test run (test/global-setup.ts) and one dir per test file inside it (test/setup-git.ts): every
@@ -188,18 +188,31 @@ export function sweepStaleRoots(base: string): void {
 
 /*
  * Home temp folders: a few suites need a folder outside every temp root (the bare-binary rule refuses a binary under
- * `/tmp`, the system tmp, the agent tmp root and the runner data root). They all live under one parent, `~/.aom-test`
+ * `/tmp`, the system tmp, the agent tmp root and the runner data root). They all live under one parent, the test root
  * (mode 0700), each with an owner pid file, so the next run can remove what a killed run left behind.
+ *
+ * The test root is `$AOM_TEST_TMP` when it is set to an absolute path (the runner's check sandbox sets it to a private,
+ * writable folder outside every tmp root, because the account home is read-only there), else `~/.aom-test`.
  */
 
 export const HOME_TEST_DIR = '.aom-test';
 export const OWNER_FILE = '.owner-pid';
 /** Set by globalSetup to the pid of vitest's main process: the owner of this run's home folders. */
 export const RUN_PID_ENV = 'AOM_TEST_RUN_PID';
+/** Set by the runner's check sandbox to a private folder outside every tmp root; unset elsewhere. */
+export const TEST_ROOT_ENV = 'AOM_TEST_TMP';
 const HOME_STALE_MS = 6 * 3600_000;
 
-/** `~/.aom-test` from the passwd entry (tests change HOME). */
-export const homeTestRoot = (): string => join(userInfo().homedir, HOME_TEST_DIR);
+/** `$AOM_TEST_TMP` when it is an absolute path, else undefined (empty and relative values are ignored). */
+export function sandboxTestRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const v = env[TEST_ROOT_ENV];
+  if (!v || !isAbsolute(v)) return undefined;
+  return v.replace(/\/+$/, '') || undefined;
+}
+
+/** The parent of every home temp folder: `$AOM_TEST_TMP`, else `~/.aom-test` from the passwd entry (tests change HOME). */
+export const homeTestRoot = (env: NodeJS.ProcessEnv = process.env): string =>
+  sandboxTestRoot(env) ?? join(userInfo().homedir, HOME_TEST_DIR);
 
 /** Creates `root` (0700) or checks the existing one: a real directory (not a link), ours; the mode is forced to 0700. */
 export function ensureHomeTestRoot(root: string = homeTestRoot()): string {
@@ -302,12 +315,12 @@ export function removeHomeTempsOwnedBy(pid: number, root: string = homeTestRoot(
 
 /**
  * Seven suites used to make their folders in `~/.cache/aom-runner-tests` with no owner file. They now live under
- * `~/.aom-test`; globalSetup sweeps what older or killed runs left in the old folder with the same rule, then removes the
+ * the test root; globalSetup sweeps what older or killed runs left in the old folder with the same rule, then removes the
  * folder when it is empty and nothing changed in it for 6 h (a run of an older checkout may still use it).
  */
 export const legacyCacheRoot = (): string => join(userInfo().homedir, '.cache', 'aom-runner-tests');
 
-/** globalSetup: sweeps `root` like `~/.aom-test`, then removes `root` itself when empty and idle for 6 h. Never throws. */
+/** globalSetup: sweeps `root` like the test root, then removes `root` itself when empty and idle for 6 h. Never throws. */
 export function sweepLegacyCacheRoot(root: string = legacyCacheRoot(), now: number = Date.now()): void {
   let idle = false;
   try {
@@ -325,4 +338,17 @@ export function sweepLegacyCacheRoot(root: string = legacyCacheRoot(), now: numb
   } catch {
     /* not empty or busy: a later run tries again */
   }
+}
+
+/**
+ * globalSetup: the stale sweep of this run's test root, and of the old `~/.cache` folder only when no `$AOM_TEST_TMP` is
+ * set (a sandboxed run never touches the account home). Never throws.
+ */
+export function sweepTestRoots(
+  env: NodeJS.ProcessEnv = process.env,
+  legacy: string = legacyCacheRoot(),
+  root: string = homeTestRoot(env),
+): void {
+  sweepStaleHomeTemps(root);
+  if (!sandboxTestRoot(env)) sweepLegacyCacheRoot(legacy);
 }

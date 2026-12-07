@@ -169,6 +169,7 @@ describe('run settings', () => {
   it('has the owner decisions as defaults: 8 hours, Docker off', () => {
     expect(RunSettingsSchema.parse({})).toEqual({
       ttlHours: 8,
+      idleMinutes: 30,
       allowDocker: false,
       services: [],
       buildGuides: [],

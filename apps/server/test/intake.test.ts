@@ -524,3 +524,78 @@ async function rpc2(
     error?: string;
   };
 }
+
+describe('Docs needed, the board priority scale and the TITLE: prefix on intake cards', () => {
+  const cardOf = async (ref: string) => (await q('SELECT * FROM cards WHERE ref=$1', [ref]))[0]!;
+
+  it('the BA intake chat is given the board priority scale', async () => {
+    await setup();
+    const { start } = await openIntake();
+    expect(start.context.priorityScale.levels.map((l: any) => [l.label, l.value])).toEqual([
+      ['Urgent', 1],
+      ['High', 3],
+      ['Normal', 5],
+      ['Low', 8],
+    ]);
+    expect(start.context.priorityScale.default).toBe(5);
+  });
+
+  it('card.create stores docsNeeded and resolves a priority label on the scale; no priority is the board default', async () => {
+    await setup();
+    const { start } = await openIntake();
+    await rpc(start.chatId, 'intake.map', { project: 'TOY' });
+    const a = await rpc(start.chatId, 'card.create', draft({ docsNeeded: true, priority: 'Medium' }));
+    expect(a.ok, a.error).toBe(true);
+    // on this board Medium is an alias of Normal (5)
+    expect(await cardOf(a.result.ref)).toMatchObject({ docs_needed: true, priority: 5 });
+    const b = await rpc(start.chatId, 'card.create', draft({ docsNeeded: false, priority: 'High' }));
+    expect(await cardOf(b.result.ref)).toMatchObject({ docs_needed: false, priority: 3 });
+    const c = await rpc(start.chatId, 'card.create', draft({ docsNeeded: undefined }));
+    expect(await cardOf(c.result.ref)).toMatchObject({ docs_needed: false, priority: 5 });
+    const d = await rpc(start.chatId, 'card.create', draft({ priority: 7 }));
+    expect((await cardOf(d.result.ref)).priority).toBe(7);
+    const before = (await q('SELECT count(*)::int AS n FROM cards'))[0]!.n;
+    const bad = await rpc(start.chatId, 'card.create', draft({ priority: 'Whenever' }));
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/priority: 'Whenever' is not on the board's priority scale/);
+    expect((await q('SELECT count(*)::int AS n FROM cards'))[0]!.n).toBe(before);
+  });
+
+  it('card.update toggles docsNeeded, keeps it when left out, and resolves a priority label', async () => {
+    await setup();
+    const { start } = await openIntake();
+    await rpc(start.chatId, 'intake.map', { project: 'TOY' });
+    const made = await rpc(start.chatId, 'card.create', draft({ docsNeeded: true, fields: {} }));
+    const ref = made.result.ref;
+    expect((await rpc(start.chatId, 'card.update', { ref, title: 'Only the title' })).ok).toBe(true);
+    expect((await cardOf(ref)).docs_needed).toBe(true);
+    expect((await rpc(start.chatId, 'card.update', { ref, docsNeeded: false })).ok).toBe(true);
+    expect((await cardOf(ref)).docs_needed).toBe(false);
+    expect((await rpc(start.chatId, 'card.update', { ref, priority: 'urgent' })).ok).toBe(true);
+    expect((await cardOf(ref)).priority).toBe(1);
+    const bad = await rpc(start.chatId, 'card.update', { ref, priority: 'asap' });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/priority/);
+    expect((await cardOf(ref)).priority).toBe(1);
+  });
+
+  it('strips a leading TITLE: on create and update, leaves text later alone, and refuses an empty title', async () => {
+    await setup();
+    const { start } = await openIntake();
+    await rpc(start.chatId, 'intake.map', { project: 'TOY' });
+    const a = await rpc(start.chatId, 'card.create', draft({ title: 'TITLE: Fix login' }));
+    expect((await cardOf(a.result.ref)).title).toBe('Fix login');
+    const b = await rpc(start.chatId, 'card.create', draft({ title: 'Fix TITLE: parsing' }));
+    expect((await cardOf(b.result.ref)).title).toBe('Fix TITLE: parsing');
+    expect(
+      (await rpc(start.chatId, 'card.update', { ref: b.result.ref, title: 'title:   Renamed' })).ok,
+    ).toBe(true);
+    expect((await cardOf(b.result.ref)).title).toBe('Renamed');
+    const empty = await rpc(start.chatId, 'card.create', draft({ title: 'TITLE:' }));
+    expect(empty.ok).toBe(false);
+    expect(empty.error).toMatch(/title/);
+    const emptyUpdate = await rpc(start.chatId, 'card.update', { ref: b.result.ref, title: ' TITLE: ' });
+    expect(emptyUpdate.ok).toBe(false);
+    expect((await cardOf(b.result.ref)).title).toBe('Renamed');
+  });
+});

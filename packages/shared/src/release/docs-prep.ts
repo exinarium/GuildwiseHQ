@@ -8,6 +8,7 @@
  */
 
 import { VIDEOS_STEP } from './docs-prep-videos.ts';
+import { DEFAULT_HELP_DIR } from './help-articles.ts';
 
 export type ReleaseDocsPrepStepId = string;
 
@@ -103,6 +104,33 @@ export const HELP_STEP: ReleaseDocsPrepStepDef = {
 export const ASSISTANT_PACK_GENERATOR_PATH = 'apps/server/scripts/build-assistant-pack.ts';
 /** The generated pack (index.md and topics/<slug>.md): the only files the step may change. */
 export const ASSISTANT_PACK_DIR = 'apps/server/src/assistant/pack';
+/** The generator command (pnpm filter, script), and its check mode that writes nothing. */
+export const ASSISTANT_PACK_ARGV = ['pnpm', '--filter', '@aom/server', 'assistant:pack'] as const;
+export const ASSISTANT_PACK_CHECK_ARGV = [...ASSISTANT_PACK_ARGV, '--check'] as const;
+/** What a person or agent runs to fix a stale pack. */
+export const ASSISTANT_PACK_COMMAND = ASSISTANT_PACK_ARGV.join(' ');
+export const ASSISTANT_PACK_CHECK_NAME = 'assistant pack';
+/** The pack's inputs: a change here can change the pack. Folder prefixes end in '/'. */
+export const ASSISTANT_PACK_INPUTS = [
+  `${DEFAULT_HELP_DIR}/`,
+  'docs/assistant/topics/',
+  'docs/assistant/product-facts.md',
+  'apps/server/src/assistant/pack-builder.ts',
+  ASSISTANT_PACK_GENERATOR_PATH,
+] as const;
+const slashed = (p: string): string => p.replace(/\\/g, '/');
+export const assistantPackInputChanged = (paths: readonly string[]): boolean =>
+  paths.some((raw) => {
+    const p = slashed(raw);
+    return ASSISTANT_PACK_INPUTS.some((i) => (i.endsWith('/') ? p.startsWith(i) : p === i));
+  });
+/** An input or the pack itself (a hand edit) changed. */
+export const touchesAssistantPack = (paths: readonly string[]): boolean =>
+  assistantPackInputChanged(paths) ||
+  paths.some((raw) => {
+    const p = slashed(raw);
+    return p === ASSISTANT_PACK_DIR || p.startsWith(`${ASSISTANT_PACK_DIR}/`);
+  });
 export const NO_ASSISTANT_PACK_NOTE = 'skipped: no assistant pack in this repository';
 export const ASSISTANT_PACK_RUNNER_TOO_OLD_NOTE = 'skipped: needs a newer runner';
 

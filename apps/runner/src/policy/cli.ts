@@ -41,6 +41,7 @@ import { PasskeyStore } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
 import { recordSharedDocker, type SharedDockerDeps, sharedDockerProbe } from './shared-docker.ts';
 import { PolicyStore, policyDir } from './store.ts';
+import { normalizeTargetId } from './target-id.ts';
 import {
   alwaysWritesTarget,
   alwaysWritesText,
@@ -472,7 +473,8 @@ export function deploySettings(
   const seen = seenTargets(d);
   const id = resolveDeployTarget(opts.target, seen);
   const next = d.store.update((p) => grants.deployPinCommitTarget(p, id, on));
-  if (!seen.some((t) => t.id === id)) d.out(`Deploy target ${id} has not been seen on this computer yet.`);
+  if (!seen.some((t) => normalizeTargetId(t.id) === id))
+    d.out(`Deploy target ${id} has not been seen on this computer yet.`);
   deploySettingsShow(d);
   return next;
 }
@@ -488,10 +490,13 @@ function seenTargets(d: PolicyCliDeps): SeenTarget[] {
 /** A deploy target id (UUID, taken as is) or the name of exactly one target seen on this computer. */
 export function resolveDeployTarget(target: string, seen: SeenTarget[]): string {
   const t = target.trim();
-  if (grants.UUID_RE.test(t)) return t.toLowerCase();
+  if (grants.UUID_RE.test(t)) return normalizeTargetId(t) as string;
   const hits = seen.filter((s) => s.name.toLowerCase() === t.toLowerCase());
   const known = seen.map((s) => `  ${s.id}  ${s.name} (${s.env}, ${s.projectKey})`);
-  if (hits.length === 1) return (hits[0] as SeenTarget).id;
+  if (hits.length === 1) {
+    const hit = (hits[0] as SeenTarget).id;
+    return normalizeTargetId(hit) ?? hit;
+  }
   if (hits.length > 1)
     throw new Error(
       `several deploy targets are called "${t}"; use the id:\n${hits.map((s) => `  ${s.id}  ${s.name} (${s.env}, ${s.projectKey})`).join('\n')}`,

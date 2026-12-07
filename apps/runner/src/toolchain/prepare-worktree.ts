@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeProjectPath } from '@aom/shared';
 import { TRUST_LOCKFILE_ENV } from '../checks/offline-env.ts';
-import { type CheckLaunch, capture } from '../checks/run.ts';
+import { type CheckLaunch, capture, withExtraEnv } from '../checks/run.ts';
 import { git } from '../git/git.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import { depCommand } from './ensure.ts';
@@ -42,7 +42,7 @@ export interface PrepareWorktreeInput {
   worktree: string;
   /** The project's sub directory in the repository (absent: the root): dependencies are installed there. */
   projectPath?: string;
-  /** The run-step sandbox command line (`RunsManager.checkLaunch`); may throw. Absent: dependencies are skipped. */
+  /** The run-step sandbox command line (`RunsManager.checkLaunch`, a minimal host env; extra variables go in with `withExtraEnv`); may throw. Absent: dependencies are skipped. */
   launch?: (argv: string[], key: string) => Promise<CheckLaunch>;
   platform: Platform;
   budgetMs?: number;
@@ -222,10 +222,10 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
         }
         try {
           const c = await capture(
-            {
-              ...l,
-              env: { ...l.env, ...IN_PROJECT_ENV, ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV) },
-            },
+            withExtraEnv(l, {
+              ...IN_PROJECT_ENV,
+              ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV),
+            }),
             dir,
             remaining,
             i.signal,

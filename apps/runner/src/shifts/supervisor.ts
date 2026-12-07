@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
@@ -16,6 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
+  ASSISTANT_PACK_GENERATOR_PATH,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
@@ -80,6 +82,7 @@ import {
   type TranscriptRef,
   takesShiftSlot,
   UNLIMITED_SHIFTS,
+  unfinishedOnly,
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
@@ -111,9 +114,10 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
+import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -249,7 +253,7 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
-import { sealBranch } from '../git/sign-off.ts';
+import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { redactGitError } from '../git/submodule-fill.ts';
 import {
@@ -784,6 +788,9 @@ interface ActiveShift {
     totalMs: number;
     /** `git status --porcelain` when the run started: a change to it while the checks ran voids the result. */
     status: string;
+    /** The attachment and note of the run: the regenerated assistant pack moves the head and the changed paths. */
+    att: Record<string, unknown>;
+    packNote: string;
     promise: Promise<RunChecksResult>;
     waiting?: boolean;
   };
@@ -933,6 +940,9 @@ export function cardScopedVaults(
     c.kind === 'org' && c.folder ? [{ dir: c.addDir, keep: join(c.addDir, ...c.folder.split('/')) }] : [],
   );
 }
+
+/** A refusal raised inside the background checks run (the assistant pack could not be regenerated). */
+class HandoffRefused extends Error {}
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
@@ -4773,7 +4783,9 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (wt && (cb.detect || cb.detectUnits)) void this.proposeChecks(s, cb);
     const units = msg.agent.roleKey === 'builder' ? (cb.units ?? []) : [];
-    if (cb.suites.length === 0 && units.length === 0) return { attach, summary: '' };
+    // the built-in assistant pack check can apply with no confirmed suites (docs/RUNNER.md "Handoff checks")
+    const packPossible = !!wt && !!s.startSha && existsSync(join(wt.path, ASSISTANT_PACK_GENERATOR_PATH));
+    if (cb.suites.length === 0 && units.length === 0 && !packPossible) return { attach, summary: '' };
     if (!wt || !s.startSha)
       return {
         refused:
@@ -4812,11 +4824,13 @@ export class ShiftSupervisor {
         const ac = await this.leftoversCommit(s, 'report');
         if (ac.refused) return { refused: refusedReport(ac.refused) };
       }
-      const headSha =
+      let headSha =
         typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
-      const changedPaths = Array.isArray(attach.changedPaths)
+      let changedPaths = Array.isArray(attach.changedPaths)
         ? (attach.changedPaths as string[])
         : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+      if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+        return { attach, summary: '' };
       // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
       // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
       const budget = handoffBudget(
@@ -4835,11 +4849,85 @@ export class ShiftSupervisor {
       const abort = s.checkAbort;
       const tmps: string[] = [];
       const startStatus = await gitOk(wt.path, ['status', '--porcelain']);
+      const state = { att: attach, packNote: '' };
       const task = (async () => {
         try {
           // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
           await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, totalMs));
           const runs = this.deps.runs;
+          if (
+            runs &&
+            msg.agent.roleKey === 'writer' &&
+            data !== 'buildHandoff' &&
+            data !== 'diffStats' &&
+            msg.agent.permissions.mayCommit
+          ) {
+            // The docs stage: the pack follows the help articles (the writer normally ran the generator itself)
+            const gen = await regenerateAssistantPack({
+              worktree: wt.path,
+              changedPaths,
+              launch: async (argv) => {
+                const l = await runs.checkLaunch({
+                  key: `${msg.shiftId.slice(0, 8)}-pack`,
+                  worktree: wt.path,
+                  argv,
+                  network: 'none',
+                  minimalHostEnv: true,
+                });
+                tmps.push(l.tmp);
+                return l;
+              },
+              run: (l) =>
+                capture(
+                  l,
+                  wt.path,
+                  Math.min(2 * 60_000, Math.max(1000, totalMs - (Date.now() - startedAt))),
+                  abort.signal,
+                  nodeSpawn,
+                ),
+              commit: async (files) => {
+                const base = ticketOf(msg);
+                let message = base
+                  ? `${base}: Regenerate the assistant knowledge pack`
+                  : 'Regenerate the assistant knowledge pack';
+                if (this.signOffOn(s)) {
+                  const id = identityOfEnv(s.env);
+                  if (id) message = addSignOff(message, id);
+                }
+                await git(wt.path, ['add', '-A', '--', ...files], { env: s.env });
+                const c = await git(wt.path, ['commit', '--no-verify', '-m', message, '--', ...files], {
+                  env: s.env,
+                });
+                if (c.exitCode !== 0)
+                  throw new Error(`could not commit the regenerated pack: ${c.stderr.trim()}`);
+              },
+            });
+            if ('refused' in gen) throw new HandoffRefused(gen.refused);
+            if (gen.ran && !gen.ok)
+              this.addProgress(
+                s,
+                'status',
+                `the assistant pack could not be regenerated: ${gen.reason}`.slice(0, 300),
+              );
+            if (gen.ran && gen.ok && gen.files.length) {
+              this.addProgress(
+                s,
+                'status',
+                `regenerated the assistant knowledge pack (${gen.files.length} files)`,
+              );
+              state.packNote = ` assistant pack regenerated (${gen.files.length} files).`;
+              headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+              changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+              state.att = {
+                ...attach,
+                headSha,
+                ...(Array.isArray(attach.changedPaths) ? { changedPaths } : {}),
+              };
+              if (s.checksInFlight) s.checksInFlight.headSha = headSha;
+              // the pack commit is ours: the worktree must not count as changed by it
+              if (s.checksInFlight) s.checksInFlight.status = await gitOk(wt.path, ['status', '--porcelain']);
+            }
+          }
           const gi = this.guardInput(s, wt.path, startSha);
           const role = msg.agent.roleKey;
           // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
@@ -4896,7 +4984,9 @@ export class ShiftSupervisor {
                       argv,
                       network: 'none',
                       minimalHostEnv: true,
-                      ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
+                      ...(opts.unit
+                        ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                        : {}),
                     });
                     tmps.push(l.tmp);
                     return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
@@ -4917,22 +5007,33 @@ export class ShiftSupervisor {
         startedAt: Date.now(),
         totalMs,
         status: startStatus,
+        get att() {
+          return state.att;
+        },
+        get packNote() {
+          return state.packNote;
+        },
         promise: task,
       };
     }
     const running = flight;
-    const headSha = running.headSha;
     running.waiting = true;
     let timer: NodeJS.Timeout | undefined;
-    const waited = await Promise.race([
-      running.promise,
-      new Promise<'wait'>((res) => {
-        timer = setTimeout(() => res('wait'), Math.max(0, callWaitMs - (Date.now() - callStarted)));
-      }),
-    ]).finally(() => {
+    let waited: RunChecksResult | 'wait';
+    try {
+      waited = await Promise.race([
+        running.promise,
+        new Promise<'wait'>((res) => {
+          timer = setTimeout(() => res('wait'), Math.max(0, callWaitMs - (Date.now() - callStarted)));
+        }),
+      ]);
+    } catch (err) {
+      if (err instanceof HandoffRefused) return { refused: err.message };
+      throw err;
+    } finally {
       clearTimeout(timer);
       running.waiting = false;
-    });
+    }
     if (waited === 'wait') {
       const left = Math.max(1, Math.ceil((running.startedAt + running.totalMs - Date.now()) / 60_000));
       return {
@@ -4940,6 +5041,9 @@ export class ShiftSupervisor {
       };
     }
     const r = waited;
+    const headSha = running.headSha;
+    const att = running.att;
+    const packNote = running.packNote;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
     if ((await gitOk(wt.path, ['status', '--porcelain'])) !== running.status)
@@ -4947,18 +5051,20 @@ export class ShiftSupervisor {
         refused:
           'files in the worktree changed while the checks ran, so the result may not match the committed work: commit or undo those changes, then run `aom handoff` again',
       };
-    if (r.blocking.length) {
+    // Unit runs that only ran out of time with no failing test: the server decides (first time on the card it refuses
+    // and records it, later it accepts with a note), so the runner neither refuses nor keeps a count.
+    if (r.blocking.length && !unfinishedOnly(r.evidence, CHECKS_POLICY)) {
       this.postRefusal(s, r.refusal, r.evidence, headSha);
       return { refused: r.refusal };
     }
     return {
       attach: {
-        ...attach,
-        headSha: attach.headSha ?? headSha,
+        ...att,
+        headSha: att.headSha ?? headSha,
         checks: r.evidence,
         checksPolicy: CHECKS_POLICY,
       },
-      summary: r.summary,
+      summary: `${r.summary}${packNote}`.trim(),
     };
   }
 
@@ -5039,7 +5145,17 @@ export class ShiftSupervisor {
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
         if (!runs) throw new Error('this runner cannot run unit suites');
-        const l = await runs.checkLaunch({ key: `${key}-${k}`, worktree: wt.path, argv, network: 'host' });
+        // An ordinary card's whole suites (its handoff did not finish them) get their own per-run test database, so two
+        // testers never share `aom_test`; a suite card keeps the shared one.
+        const runId = s.msg.brief.handoffUnfinished ? checkRunId(s.msg.shiftId, s.startSha ?? '') : undefined;
+        const l = await runs.checkLaunch({
+          key: `${key}-${k}`,
+          worktree: wt.path,
+          argv,
+          network: 'host',
+          ...(runId ? { runId } : {}),
+          testRoot: true,
+        });
         tmps.push(l.tmp);
         return l;
       },

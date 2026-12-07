@@ -482,6 +482,27 @@ async function world(
     });
   const launches: HarnessLaunch[] = [];
   const warnings: string[] = [];
+  // another adapter of the same agent (same paths, store, owner home and hooks) in another auth mode
+  const adapterFor = (authMode: 'auto' | 'login' | 'api_key') =>
+    new GeminiAdapter(
+      GeminiRuntimeConfigSchema.parse({ bin: fake.bin, authMode, models: ['gemini-9-custom'] }) as never,
+      paths,
+      store,
+      {
+        home: ownerHome,
+        parent: { PATH: process.env.PATH ?? '', GH_TOKEN: 'runner-token' },
+        warn: (m) => warnings.push(m),
+        sandboxProbe: () => ({ ok: true, reason: 'test' }),
+        launch: async (l) => {
+          launches.push(l);
+          return {
+            command: l.cmd,
+            proxy: { close: async () => {}, denied: () => [], asked: () => [] },
+            cleanup: async () => {},
+          };
+        },
+      },
+    );
   const adapter = new GeminiAdapter(
     GeminiRuntimeConfigSchema.parse({
       bin: fake.bin,
@@ -560,6 +581,7 @@ async function world(
     store,
     keys,
     adapter,
+    adapterFor,
     launches,
     warnings,
     start,
@@ -796,7 +818,9 @@ describe('the Gemini adapter (fake binary)', () => {
       upstream: 'https://generativelanguage.googleapis.com',
       headers: { 'x-goog-api-key': 'AIza-secret-key-1234' },
     });
-    expect(l.hiddenFromShell).toEqual([]);
+    // the login paths are hidden from the shell in a key session too (a login copy may be there)
+    const dot = join(geminiHomeOf(w.sb), '.gemini');
+    expect(l.hiddenFromShell).toEqual([join(dot, 'gemini-credentials.json'), join(dot, 'oauth_creds.json')]);
   });
 
   it('never picks an organization key for a run that names no organization (finding 13)', async () => {
@@ -1256,5 +1280,127 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     expect(l.sandbox.readonly.some((p) => /GEMINI\.aom-.+\.md$/.test(p))).toBe(true);
     expect(l.unsetForShell).toContain('GEMINI_CLI_SYSTEM_DEFAULTS_PATH');
     expect(c.argv[c.argv.indexOf('--admin-policy') + 1].startsWith(own)).toBe(true);
+  });
+});
+
+describe('a key session of an agent that also has a login (the shared login copy stays)', () => {
+  const OWNER = {
+    access_token: 'owner-access-token-0001',
+    refresh_token: 'shared-refresh-token',
+    expiry_date: 1_000,
+  };
+  const AGENT = {
+    access_token: 'agent-access-token-0002',
+    refresh_token: 'shared-refresh-token',
+    expiry_date: NOW + 3_000_000,
+  };
+  const waitFor = async (cond: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(cond()).toBe(true);
+  };
+  const drain = async (s: { events(): AsyncIterable<RuntimeEvent> }): Promise<RuntimeEvent[]> => {
+    const ev: RuntimeEvent[] = [];
+    for await (const e of s.events()) ev.push(e);
+    return ev;
+  };
+  const shift = (w: Awaited<ReturnType<typeof world>>, adapter: GeminiAdapter, id: string, prompt: string) =>
+    adapter.start({
+      shiftId: id,
+      orgId: ORG,
+      prompt,
+      instructionsMarkdown: '',
+      cwd: w.cwd,
+      sandbox: w.sb,
+      addDirs: [],
+      env: { PATH: '/usr/bin', HOME: w.sb.home },
+      maxShiftMinutes: 5,
+      agent: w.agent(),
+    } as never);
+  /** The agent's login copy in its Gemini home, fresher than the owner's (an earlier session refreshed it). */
+  const seed = (w: Awaited<ReturnType<typeof world>>) => {
+    const dot = join(geminiHomeOf(w.sb), '.gemini');
+    mkdirSync(dot, { recursive: true });
+    const files = [join(dot, 'oauth_creds.json'), join(dot, 'gemini-credentials.json')];
+    writeFileSync(files[0] as string, j(AGENT));
+    const token = {
+      accessToken: AGENT.access_token,
+      refreshToken: AGENT.refresh_token,
+      expiresAt: AGENT.expiry_date,
+      tokenType: 'Bearer',
+    };
+    writeFileSync(
+      files[1] as string,
+      encryptGeminiStore({
+        'gemini-cli-oauth': {
+          'main-account': JSON.stringify({ serverName: 'main-account', token, updatedAt: 1 }),
+        },
+      }),
+    );
+    return { files, before: files.map((f) => readFileSync(f)) };
+  };
+  const same = (s: ReturnType<typeof seed>) => {
+    for (const [i, f] of s.files.entries()) {
+      expect(existsSync(f), f).toBe(true);
+      expect(readFileSync(f).equals(s.before[i] as Buffer), f).toBe(true);
+    }
+  };
+
+  it('leaves the login files byte-identical, selects the key, and hides the login from the shell', async () => {
+    const w = await world({ key: 'org', login: j(OWNER), mode: { lines: REAL_LINES } });
+    const s = seed(w);
+    const ev = await drain(await shift(w, w.adapterFor('api_key'), 'key-1', 'do the card'));
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    same(s);
+    const c = w.fake.calls()[0];
+    expect(JSON.parse(c.settings).security.auth.selectedType).toBe('gemini-api-key');
+    expect(c.env.GEMINI_API_KEY).toBe('aom-key-is-added-by-the-runner');
+    expect(c.env.GOOGLE_GEMINI_BASE_URL).toBe('http://127.0.0.1:3128/gemini');
+    expect(JSON.stringify(c.env)).not.toContain('AIza-secret-key-1234');
+    // the shared settings file names no auth type: it comes from the session's own layer only
+    const shared = JSON.parse(readFileSync(join(geminiHomeOf(w.sb), '.gemini', 'settings.json'), 'utf8'));
+    expect(shared.security?.auth?.selectedType).toBeUndefined();
+    const l = w.launches[0] as HarnessLaunch;
+    expect(l.cliHosts).toEqual(['generativelanguage.googleapis.com']);
+    expect(l.routes?.[0]).toMatchObject({ headers: { 'x-goog-api-key': 'AIza-secret-key-1234' } });
+    expect([...(l.hiddenFromShell ?? [])].sort()).toEqual([...s.files].sort());
+    expect(l.sandbox.writable).toEqual([geminiHomeOf(w.sb)]);
+    // the tokens of the copy are redacted, though the key session never reads them
+    expect(redact(`x ${AGENT.access_token} y`)).not.toContain(AGENT.access_token);
+    // the owner's login is not touched either
+    expect(JSON.parse(readFileSync(w.loginFile, 'utf8'))).toEqual(OWNER);
+  });
+
+  it('a later login session of the same agent starts from the copy the key session left, with no new login', async () => {
+    const w = await world({ key: 'org', login: j(OWNER), mode: { lines: REAL_LINES } });
+    seed(w);
+    await drain(await shift(w, w.adapterFor('api_key'), 'key-1', 'do the card'));
+    await drain(await shift(w, w.adapter, 'oauth-2', 'do the card'));
+    const c = w.fake.calls()[1];
+    expect(JSON.parse(c.settings).security.auth.selectedType).toBe('oauth-personal');
+    expect(JSON.parse(c.oauth).access_token).toBe(AGENT.access_token);
+    expect(w.warnings.filter((m) => /not handed back/.test(m))).toEqual([]);
+  });
+
+  it('a login session keeps its login while a key session of the same agent starts and ends', async () => {
+    const w = await world({ key: 'org', login: j(OWNER), mode: { lines: REAL_LINES } });
+    seed(w);
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const a = await shift(w, w.adapter, 'oauth-a', 'WAIT do the card');
+    await waitFor(() => w.fake.calls().length === 1);
+    const aStart = w.fake.calls()[0];
+    expect(JSON.parse(aStart.oauth).access_token).toBe(AGENT.access_token);
+    const copy = join(geminiHomeOf(w.sb), '.gemini', 'oauth_creds.json');
+    const during = readFileSync(copy);
+    const b = await drain(await shift(w, w.adapterFor('api_key'), 'key-b', 'do the card'));
+    expect(b.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    expect(JSON.parse(w.fake.calls()[1].settings).security.auth.selectedType).toBe('gemini-api-key');
+    expect(readFileSync(copy).equals(during)).toBe(true);
+    writeFileSync(release, '');
+    await drain(a);
+    const aEnd = w.fake.ends()[0];
+    expect(aEnd.oauth).toBe(aStart.oauth);
+    expect(JSON.parse(aEnd.settings).security.auth.selectedType).toBe('oauth-personal');
+    expect(w.warnings.filter((m) => /not handed back/.test(m))).toEqual([]);
   });
 });

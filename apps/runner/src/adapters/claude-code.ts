@@ -105,6 +105,7 @@ import {
 import { SHIFT_ENV_POINTER, sessionEnvDirOf } from '../session/shift-credential.ts';
 import { selfCommand } from '../shims.ts';
 import { detectionRoots } from '../toolchain/registry.ts';
+import { versionAtLeast } from '../toolchain/version.ts';
 import { type AccountCredential, type ClaudeAccount, ClaudeAccountRegistry } from './claude-accounts.ts';
 import {
   type ClaudeAuthMonitor,
@@ -399,18 +400,47 @@ export interface ClaudeCommandFiles {
   mcpFile?: string;
   /** The session's own instructions (`--append-system-prompt-file`). */
   instructionsFile?: string;
+  /** The CLI version `capabilities()` detected; decides `--system-prompt-snapshot`. */
+  cliVersion?: string;
 }
 
 /** The session's own instructions file of a per-session folder. */
 export const INSTRUCTIONS_FILE = 'instructions.md';
 
 /**
+ * First Claude Code version that accepts `--system-prompt-snapshot`. Claude Code's CHANGELOG.md lists it under 2.1.267
+ * ("Added `--system-prompt-snapshot off` to render the system prompt fresh on every request ...",
+ * https://raw.githubusercontent.com/anthropics/claude-code/v2.1.267/CHANGELOG.md). The CLI reference
+ * (https://code.claude.com/docs/en/cli-reference) says "Requires Claude Code v2.1.257 or later". We take the later of the
+ * two: an older CLI exits with "unknown option" (seen on 2.1.221), while a version below this one only loses the flag.
+ */
+export const SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION = '2.1.267';
+
+const warnStderr = (m: string): void => {
+  process.stderr.write(`WARN claude: ${m}\n`);
+};
+
+/**
  * GWP-77: the instructions travel per process as an appended system prompt (Claude Code re-reads the shared user CLAUDE.md
  * after compaction, so a file in the shared config dir would reach a running session). Snapshots off: a resumed chat turn sends
- * this launch's text, not the first launch's recorded prompt.
+ * this launch's text, not the first launch's recorded prompt. The snapshot flag goes only to a CLI known to accept it: below
+ * SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION, or with no detected version, the file flag goes alone (same system prompt text).
  */
-const instructionArgs = (file: string | undefined): string[] =>
-  file ? ['--append-system-prompt-file', file, '--system-prompt-snapshot', 'off'] : [];
+export function instructionArgs(
+  file: string | undefined,
+  cliVersion: string | undefined,
+  warn: (m: string) => void = warnStderr,
+): string[] {
+  if (!file) return [];
+  const args = ['--append-system-prompt-file', file];
+  if (cliVersion === undefined)
+    warn(
+      `Claude Code version unknown: starting without --system-prompt-snapshot off (needs ${SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION} or newer)`,
+    );
+  else if (versionAtLeast(cliVersion, SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION))
+    args.push('--system-prompt-snapshot', 'off');
+  return args;
+}
 
 /** The exact argv/env of docs/ARCHITECTURE.md section 12.2. Pure; unit tested. */
 export function buildClaudeCommand(
@@ -438,7 +468,7 @@ export function buildClaudeCommand(
     '--setting-sources',
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
-    ...instructionArgs(opts.instructionsFile),
+    ...instructionArgs(opts.instructionsFile, opts.cliVersion),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -509,7 +539,7 @@ export function buildClaudeChatCommand(
     '--setting-sources',
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
-    ...instructionArgs(opts.instructionsFile),
+    ...instructionArgs(opts.instructionsFile, opts.cliVersion),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -1353,6 +1383,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   private warnedTruncated = false;
+  /** The version the last `capabilities()` probe parsed (undefined: not probed or the probe failed). */
+  private cliVersion: string | undefined;
 
   /** The accounts as reported in hello / runtimes.report: at most `MAX_REPORTED_ACCOUNTS` (main first), so validation never fails. */
   private accountInfos(): ClaudeAccountInfo[] {
@@ -1407,8 +1439,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     try {
       const r = await execa(this.cfg.bin, ['--version'], { reject: false, timeout: 10_000, stdin: 'ignore' });
       const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(r.stdout));
-      if (r.exitCode !== 0 || !m)
+      if (r.exitCode !== 0 || !m) {
+        this.cliVersion = undefined;
         return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
+      }
+      this.cliVersion = m[0];
       const major = Number(m[1]);
       const minor = Number(m[2]);
       let ok = major > 2 || (major === 2 && minor >= 1);
@@ -1432,6 +1467,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(backends.length ? { backends } : {}),
       };
     } catch {
+      this.cliVersion = undefined;
       return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
     }
   }
@@ -2437,6 +2473,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           agentsFile: join(own.dir, AGENTS_FILE),
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
+          ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);
@@ -2642,6 +2679,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           agentsFile: join(own.dir, AGENTS_FILE),
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
+          ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);

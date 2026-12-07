@@ -350,6 +350,7 @@ import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
 import {
   removeOrphanAgentTmps,
+  removeStaleCheckTmps,
   sandboxFor,
   sharedCacheRoot,
   sweepAgentTmps,
@@ -398,7 +399,12 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
-import { PLAYWRIGHT_TOOL_ID, playwrightBrowsersPath } from './toolchain/playwright.ts';
+import {
+  chromiumMarkersIncomplete,
+  PLAYWRIGHT_TOOL_ID,
+  playwrightBrowsersPath,
+  runnerChromiumStatus,
+} from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -1966,6 +1972,12 @@ export class Runner {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
+    // check tmp dirs (and unit runs' test roots) a crashed runner left behind
+    await removeStaleCheckTmps()
+      .then((n) => {
+        if (n) this.log.info(`temp sweep: removed ${n} check temp dir(s) left by an earlier runner`);
+      })
+      .catch((err) => this.log.warn(`check temp sweep failed: ${String(err)}`));
     // install caches of worktrees that are gone (`aom devops install`)
     await sweepInstallCaches(installCacheRoot(this.paths))
       .then((n) => {
@@ -2122,7 +2134,19 @@ export class Runner {
     const abort = new AbortController();
     const done = (async () => {
       const st = await this.pdf.status();
-      if (st.ready || abort.signal.aborted) return;
+      if (abort.signal.aborted) return;
+      if (st.ready) {
+        // installed by an older runner without DEPENDENCIES_VALIDATED: fill it in through env.ensure (no download,
+        // the ensure lock, the tool folder pin at the end) before any Playwright launch can create it
+        const c = runnerChromiumStatus({ root: this.opts.toolchainsRoot ?? toolchainsRoot() });
+        if (!c.supported || !chromiumMarkersIncomplete(c.browsersPath, c.revision)) return;
+        this.log.info('pdf renderer: completing the shared browser folder under the tool folder pin');
+        const t = await (this.opts.pdfBrowserEnsure ?? (() => this.ensurePinnedTool(PLAYWRIGHT_TOOL_ID)))();
+        if (abort.signal.aborted) return;
+        if (!t || (t.status !== 'ok' && t.status !== 'installed'))
+          this.log.warn(`pdf renderer: could not complete the browser folder: ${t?.detail ?? 'no report'}`);
+        return;
+      }
       if (st.reason === 'unpinned') {
         this.log.info(`pdf renderer: ${st.detail}; PDF copies of form answers stay off`);
         return;
