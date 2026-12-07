@@ -100,7 +100,9 @@ describe('desk DTO of journey items', () => {
   });
 
   it('a refused Reels copy drops links that leave the app', () => {
-    const out = dto(row('video_manual_post', { downloadPath: 'https://evil.test/x', postPath: '//evil.test' }));
+    const out = dto(
+      row('video_manual_post', { downloadPath: 'https://evil.test/x', postPath: '//evil.test' }),
+    );
     expect(out.data).toEqual({});
   });
 });
