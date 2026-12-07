@@ -374,7 +374,30 @@ export async function requirementGapEvents(
     `SELECT id FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,
     [card.id, DESK_SUBKIND.requirementGap],
   );
-  if (open) return { deskItemId: open.id as string, events: [] };
+  if (open) {
+    // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item.
+    return {
+      deskItemId: open.id as string,
+      events: [
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'RequirementGapRaised',
+            payload: {
+              cardId: card.id,
+              deskItemId: open.id as string,
+              action,
+              missing,
+              requestedBy: who.requestedBy,
+              via: who.via,
+            },
+          },
+          actor: who.actor,
+          scope: projectScope(card.org_id, card.project_id),
+        },
+      ],
+    };
+  }
   const scope = projectScope(card.org_id, card.project_id);
   const deskItemId = randomUUID();
   const title = requirementGapTitle(card.ref, missing);

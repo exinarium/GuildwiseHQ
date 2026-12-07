@@ -89,6 +89,25 @@ describe('requirement gate: owner / API finalize', () => {
     await resolve(items[0]!.id, 'dismissed', 400);
   });
 
+  it('a card moved back to Finalize while its Desk item is open is held again on that same item', async () => {
+    const card = await cardAtFinalize([item('Pin the digests', 'not_met')]);
+    const out = await finalize(card.id);
+    // what a manager move leaves behind: the card queued in Finalize, the Desk item still open
+    await q(`UPDATE cards SET status='queued', finalize_state=NULL WHERE id=$1`, [card.id]);
+    const again = await finalize(card.id);
+    expect(again).toMatchObject({ state: 'awaiting_approval', gate: 'requirement_gap' });
+    const items = await gapItems(card.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toBe(out.deskItemId);
+    expect(await cardRow(card.id)).toMatchObject({
+      status: 'waiting',
+      finalize_state: 'awaiting_approval',
+      finalize_desk_item_id: out.deskItemId,
+    });
+    await resolve(out.deskItemId, 'approved');
+    expect(await q(`SELECT 1 FROM backlog_items WHERE source_card_id=$1`, [card.id])).toHaveLength(1);
+  });
+
   it('refuses a required item deferred without the owner agreement; with a verified agreement it does not block', async () => {
     const card = await cardAtFinalize([item('Pin the digests', 'deferred')]);
     expect(await finalize(card.id)).toMatchObject({ gate: 'requirement_gap' });
@@ -130,7 +149,7 @@ describe('requirement gate: owner / API finalize', () => {
     expect(cmd.payload).toMatchObject({ cardId: card.id, action: 'merge' });
     expect(await cardRow(card.id)).toMatchObject({ finalize_state: 'running' });
     expect((await cardRow(card.id)).requirement_agreements).toHaveLength(2);
-    expect(await eventsOfType('RequirementGapAccepted')).toHaveLength(1);
+    expect((await eventsOfType('RequirementGapAccepted')).filter((e) => e.cardId === card.id)).toHaveLength(1);
 
     const backlog = await q(`SELECT * FROM backlog_items WHERE source_card_id=$1 ORDER BY created_at`, [
       card.id,
