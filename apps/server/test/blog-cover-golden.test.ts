@@ -35,23 +35,23 @@ const release: Release = {
 describe('cover golden output (posts without a generated cover)', () => {
   it('list page', async () => {
     const html = listPage(origin, { posts: posts as PublicBlogPost[], total: 2, page: 1, perPage: 12 });
-    await expect(html).toMatchFileSnapshot('./__snapshots__/blog-cover-golden/list.html');
+    await expect(html).toMatchFileSnapshot('./__snapshots__/blog-cover-golden/list.html.snap');
   });
   it('article page (hero, og:image, twitter:image, JSON-LD)', async () => {
     for (const p of posts)
       await expect(postPage(origin, p, {}, { model: 'm', agentName: 'a' })).toMatchFileSnapshot(
-        `./__snapshots__/blog-cover-golden/post-${p.slug}.html`,
+        `./__snapshots__/blog-cover-golden/post-${p.slug}.html.snap`,
       );
   });
   it('RSS feed', async () => {
-    await expect(rssFeed(origin, posts)).toMatchFileSnapshot('./__snapshots__/blog-cover-golden/rss.xml');
+    await expect(rssFeed(origin, posts)).toMatchFileSnapshot('./__snapshots__/blog-cover-golden/rss.xml.snap');
   });
   it('release pages', async () => {
     await expect(releasePage(origin, release)).toMatchFileSnapshot(
-      './__snapshots__/blog-cover-golden/release.html',
+      './__snapshots__/blog-cover-golden/release.html.snap',
     );
     await expect(releasesIndexPage(origin, [release])).toMatchFileSnapshot(
-      './__snapshots__/blog-cover-golden/releases.html',
+      './__snapshots__/blog-cover-golden/releases.html.snap',
     );
   });
 });

@@ -17,7 +17,7 @@ import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
-import { assertCoverAssetsStored, keepGeneratedCover } from './blog-cover.ts';
+import { assertCoverAssetsStored, keepGeneratedCover, sameGeneratedCover } from './blog-cover.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -477,7 +477,7 @@ export async function revisePost(
   const errs = contentErrors(content);
   if (errs.length) throw badRequest('validation_error', 'the post breaks a content rule', errs);
   const generated = content.coverImage.generated;
-  if (generated && JSON.stringify(generated) !== JSON.stringify(r.content.coverImage?.generated))
+  if (generated && !sameGeneratedCover(generated, r.content.coverImage?.generated))
     await assertCoverAssetsStored(ctx.pool, generated);
   const hash = contentHash(content);
   if (hash === r.content_hash && JSON.stringify(content) === JSON.stringify(r.content))

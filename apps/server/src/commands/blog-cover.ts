@@ -73,7 +73,11 @@ export async function storeCoverAsset(
 }
 
 /** The PNG of one size, or null. Called only with a key and size that passed the asset file pattern. */
-export async function readCoverAsset(ctx: Ctx, assetKey: string, size: BlogCoverSize): Promise<Buffer | null> {
+export async function readCoverAsset(
+  ctx: Ctx,
+  assetKey: string,
+  size: BlogCoverSize,
+): Promise<Buffer | null> {
   if (!BLOG_COVER_ASSET_KEY_RE.test(assetKey) || !BLOG_COVER_SIZES.includes(size)) return null;
   const r = await one<{ data: Buffer }>(
     ctx.pool,
@@ -118,8 +122,16 @@ export function keepGeneratedCover(next: BlogContent, prev: BlogContent): BlogCo
   return { ...next, coverImage: { ...next.coverImage, generated: prev.coverImage.generated } };
 }
 
-const sameCover = (a: BlogGeneratedCover | null | undefined, b: BlogGeneratedCover | null | undefined) =>
-  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** Equal covers, whatever the key order (a jsonb column does not keep it); null and absent are equal. */
+export function sameGeneratedCover(
+  a: BlogGeneratedCover | null | undefined,
+  b: BlogGeneratedCover | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  const canon = (g: BlogGeneratedCover) =>
+    JSON.stringify([g.assetKey, g.prompt, g.style, g.candidates ?? null]);
+  return canon(a) === canon(b);
+}
 
 /** Choose (an object) or clear (null) the generated cover of a post: appends `BlogPostCoverChosen`. */
 export async function setGeneratedCover(
@@ -145,7 +157,8 @@ export async function setGeneratedCover(
   const r = await getPostRow(ctx, 'id', postId);
   if (!r) throw notFound('post not found', 'post_not_found');
   if (value) await assertCoverAssetsStored(ctx.pool, value);
-  if (sameCover((r.content as BlogContent).coverImage?.generated, value)) return getPost(ctx, 'id', postId);
+  if (sameGeneratedCover((r.content as BlogContent).coverImage?.generated, value))
+    return getPost(ctx, 'id', postId);
   await ctx.store.append([
     {
       streamId: blogStream(postId),
