@@ -166,6 +166,69 @@ describe('Instagram Reels', () => {
     });
   });
 
+  it('a Reel cover goes on the container as cover_url; without one the container form is exactly the plain Reels form', async () => {
+    const publishes = () => {
+      router = (c) => {
+        if (path(c).endsWith('/ig-1/media')) return { json: { id: 'c1' } };
+        if (c.url.startsWith('https://rupload.facebook.com/ig-api-upload/v26.0/c1'))
+          return { json: { success: true } };
+        if (c.url.includes('/c1?fields=status_code')) return { json: { status_code: 'FINISHED' } };
+        if (path(c).endsWith('/ig-1/media_publish')) return { json: { id: 'm1' } };
+        if (c.url.includes('/m1?fields=permalink'))
+          return { json: { permalink: 'https://www.instagram.com/reel/abc/' } };
+        return undefined;
+      };
+    };
+    publishes();
+    await client.publish(payload('instagram', { accountId: 'ig-1' }), io());
+    expect([...new URLSearchParams(String(calls[0]?.body)).entries()]).toEqual([
+      ['media_type', 'REELS'],
+      ['upload_type', 'resumable'],
+      ['caption', 'Caption #ai'],
+      ['share_to_feed', 'true'],
+      ['access_token', 'the-token'],
+    ]);
+    calls = [];
+
+    const cover = `https://guildwise.example/blog/cover/g/${'ab'.repeat(32)}-1080x1080.jpg`;
+    publishes();
+    const out = await client.publish(
+      payload('instagram', { accountId: 'ig-1', instagramCoverUrl: cover }),
+      io(),
+    );
+    expect(out).toMatchObject({ done: true, externalId: 'm1' });
+    expect([...new URLSearchParams(String(calls[0]?.body)).entries()]).toEqual([
+      ['media_type', 'REELS'],
+      ['upload_type', 'resumable'],
+      ['caption', 'Caption #ai'],
+      ['share_to_feed', 'true'],
+      ['access_token', 'the-token'],
+      ['cover_url', cover],
+    ]);
+    // the video bytes still go through the chunked upload; the cover is only a URL Meta fetches
+    expect(calls.some((c) => c.url.startsWith('https://rupload.facebook.com/ig-api-upload/v26.0/c1'))).toBe(
+      true,
+    );
+    expect(calls.filter((c) => c.body !== undefined && String(c.body).includes('cover_url'))).toHaveLength(1);
+  });
+
+  it('a container refused while it carries a cover is a container-stage failure (nothing published)', async () => {
+    router = (c) =>
+      path(c).endsWith('/ig-1/media')
+        ? {
+            status: 400,
+            json: { error: { code: 100, message: 'Invalid parameter', error_subcode: 2207005 } },
+          }
+        : undefined;
+    const cover = `https://guildwise.example/blog/cover/g/${'ab'.repeat(32)}-1080x1080.jpg`;
+    const err = await client
+      .publish(payload('instagram', { accountId: 'ig-1', instagramCoverUrl: cover }), io())
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DestinationError);
+    expect(err).toMatchObject({ kind: 'final', diagnosis: { stage: 'container' } });
+    expect(calls.some((c) => c.url.includes('media_publish'))).toBe(false);
+  });
+
   it('still processing after the polls: comes back later; a dead container starts over next time', async () => {
     router = (c) => {
       if (path(c).endsWith('/media')) return { json: { id: 'c2' } };
