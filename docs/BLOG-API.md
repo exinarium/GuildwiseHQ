@@ -626,8 +626,9 @@ waits for the owner (there is no limit of one a day: the schedule decides when a
 at once. `unlisted` and `private` are set at once. Fields: `categoryId` `28`, `defaultLanguage` and
 `defaultAudioLanguage` `en`, `selfDeclaredMadeForKids` false, `containsSyntheticMedia` false (the description says "Narrated
 with a synthetic voice."). Steps: resumable `videos.insert` (resumed after a 5xx or a dropped connection; the session is kept
-in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos; skipped with a warning when the channel is not
-phone-verified), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
+in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos: the generated `thumb.jpg` when the render made one, else the
+template `thumb.png`; a 403 is skipped with a warning and one Desk notice per channel, closed by the next thumbnail that is
+set), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
 to read back what YouTube did: a video that stayed private although another privacy was asked for and carries no `publishAt`
 is `locked_private` (YouTube locks videos of unaudited API projects): the owner is mailed the audit form
 (https://support.google.com/youtube/contact/yt_api_form), uploads pause until `resolve-locked`. Failures retry after 1, 5, 30
@@ -718,3 +719,10 @@ Routes (all `/api/platform/video`, session cookie, platform accounts only):
 > data about YouTube viewers. The owner can revoke access at any time in the
 > [Google security settings](https://security.google.com/settings/security/permissions) and by disconnecting the channel in
 > Guildwise HQ, which deletes the stored token.
+
+### Video script: the thumbnail title
+
+A video script may carry `thumbnailTitle` (optional, at most 5 words and 40 characters): the short title on the generated
+thumbnail of a long video. Without it the thumbnail shows the title when it has at most 5 words, else its first whole words
+(a trailing filler word such as "the" or "for" is dropped; a word is never cut). The generated thumbnail is made only for an
+article video whose blog post has a generated picture; every other video keeps the plain thumbnail.

@@ -57,7 +57,16 @@ overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, 
 - The template is offline: everything is inlined, a Content-Security-Policy allows only inline styles and `data:`
   images, and the page renders with JavaScript off, offline, with every request aborted. `blockedRequests` in the
   result counts refused requests and is 0.
-- The video thumbnail (`thumb.png`) does not use this template and is unchanged.
+- The video thumbnail: given a background (`thumbnailBackground` in the render options), a long video's thumbnail is
+  this template at the `video` size with the short title (`thumbnailTitle()`, at most 5 whole words) and the kicker,
+  rendered locked as a JPEG (quality 85) to `thumb.jpg`. It is refused, deleted and replaced by the plain template
+  `thumb.png` (exactly as before) when the background is not a picture, the page made a request, the render failed or
+  took over 30 seconds, or the file is empty, over 1,000,000 bytes or not 1280x720. The log says `thumbnail: generated`
+  or `thumbnail: template (<reason>)`. Without a background the thumbnail step is the template alone, as before.
+- Where the background comes from: the in-process worker reads the blog post's generated 1280x720 picture from the
+  database; the remote worker gets `options.thumbnailBackground` (`path`, `sha256`, `bytes`) in its job input and
+  downloads that public cover path from its own server without its token, checking the size and the hash. Any problem
+  gives the plain thumbnail; the render never fails because of it.
 
 ## Needs
 
