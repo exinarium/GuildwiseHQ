@@ -3,6 +3,9 @@ export * from './audio.ts';
 export * from './captions.ts';
 export * from './ffmpeg.ts';
 export * from './gpu.ts';
+export * from './gpu-mutex.ts';
+export * from './image-runtime.ts';
+export * from './image-weights.ts';
 export {
   type ComposedImages,
   type CompositionInput,
@@ -10,6 +13,7 @@ export {
   renderComposition,
 } from './jobs.ts';
 export * from './mp4-duration.ts';
+export * from './net-isolation.ts';
 export * from './process.ts';
 export * from './reels.ts';
 export * from './reels-copy.ts';
