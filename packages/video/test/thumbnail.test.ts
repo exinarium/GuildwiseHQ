@@ -86,7 +86,8 @@ describe('thumbnailTitle', () => {
     expect(got).toBe(want);
     expect(got.split(' ').length).toBeLessThanOrEqual(5);
     // whole words only: every word (bar trailing punctuation) is a word of the source
-    const src = `${s.title} ${s.thumbnailTitle ?? ''}`.split(/\s+/);
+    const short = (s as { thumbnailTitle?: string }).thumbnailTitle ?? '';
+    const src = `${s.title} ${short}`.split(/\s+/);
     for (const w of got.split(' ')) expect(src.some((x) => x.startsWith(w))).toBe(true);
   });
 
