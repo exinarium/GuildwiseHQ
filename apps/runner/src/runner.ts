@@ -218,6 +218,12 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import {
+  DEVOPS_SWEEP_INTERVAL_MS,
+  type DevopsSweepResult,
+  describeRemovals,
+  sweepDevopsFolders,
+} from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { ProviderStore } from './direct/store.ts';
@@ -360,12 +366,6 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
-import {
-  DEVOPS_SWEEP_INTERVAL_MS,
-  type DevopsSweepResult,
-  describeRemovals,
-  sweepDevopsFolders,
-} from './devops/request-folders.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';

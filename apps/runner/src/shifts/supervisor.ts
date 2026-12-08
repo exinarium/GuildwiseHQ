@@ -181,6 +181,7 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
   cardPayload,
@@ -306,7 +307,6 @@ import {
   sandboxEnv,
 } from '../sandbox/sandbox.ts';
 import { DEFAULT_SCRATCH_POLICY, describePrune, pruneScratch } from '../sandbox/scratch.ts';
-import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   allowedServices,
   decideCheckServices,
@@ -1314,7 +1314,8 @@ export class ShiftSupervisor {
     const req = shift.msg.devops?.requestId ?? '?';
     try {
       const r = await removeEntry(path);
-      if (r.error) this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${r.error}`);
+      if (r.error)
+        this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${r.error}`);
       else
         this.log.info(
           `devops clean-up: shift ${id8} agent ${shift.msg.agent.agentId} request ${req}: removed the scratch clone (${formatBytes(r.bytes)})`,

@@ -125,7 +125,11 @@ export async function sweepDevopsFolders(
       // the parent of what goes is still the folder that was listed (not swapped for a link meanwhile)
       const contained = async (target: string, parentReal: string): Promise<boolean> =>
         (await realpath(dirname(target)).catch(() => null)) === parentReal;
-      const remove = async (target: string, parentReal: string, item: Omit<FolderRemoval, 'bytes' | 'path'>) => {
+      const remove = async (
+        target: string,
+        parentReal: string,
+        item: Omit<FolderRemoval, 'bytes' | 'path'>,
+      ) => {
         if (inUse(id)) return;
         if (!(await contained(target, parentReal))) return;
         const r = await removeEntry(target);

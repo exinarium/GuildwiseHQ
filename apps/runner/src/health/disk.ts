@@ -47,8 +47,7 @@ export function diskProblem(
   return `disk_full: ${lines.join('; ')}. No shift can start on this workstation until space is freed (the DevOps engineer can clean up).`;
 }
 
-const size = (n: number): string =>
-  n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : mb(n);
+const size = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : mb(n));
 
 /**
  * Why a scratch clone of about `repoBytes` cannot be made in `dir` (a DevOps conflict request), or null when there is
