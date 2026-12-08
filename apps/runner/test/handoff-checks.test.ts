@@ -177,9 +177,13 @@ describe('checks at aom handoff', () => {
     const adapter = new ScriptedAdapter(async (i, ctl) => {
       const post = () =>
         ctl.post('/v1/report', { report: { kind: 'outcome', outcomeId: 'handoff', note: 'done' } });
-      commit(i.cwd, 'a.txt', 'ok\n', 'change');
+      // a tester may only change E2E files: the post-shift guard passes, so the calls reach the checks
+      execFileSync('mkdir', ['-p', join(i.cwd, 'e2e')]);
+      writeFileSync(join(i.cwd, 'e2e', 'a.spec.ts'), 'ok\n');
+      sh(i.cwd, 'git', ['add', '-A']);
+      execFileSync('git', ['commit', '-q', '-m', 'spec'], { cwd: i.cwd });
       posts.push(await post());
-      writeFileSync(join(i.cwd, 'half-edited.txt'), 'x\n');
+      writeFileSync(join(i.cwd, 'e2e', 'half.spec.ts'), 'x\n');
       posts.push(await post());
     });
     h = await startHarness({}, { adapters: new Map([['mock', adapter]]), handoffCallWaitMs: 2000 });
