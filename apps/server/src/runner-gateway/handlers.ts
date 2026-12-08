@@ -103,6 +103,7 @@ import {
   applyRunRestartResult,
   applyRunStartResult,
   applyRunStatus,
+  resendStuckStopsOnReconnect,
 } from '../commands/runs.ts';
 import { applyDeliverySendResult } from '../commands/schedule-delivery.ts';
 import { applyIntegrationResult } from '../commands/schedule-triggers.ts';
@@ -1420,6 +1421,10 @@ export class RunnerHandlers {
       ctx.log.warn({ err }, 'could not queue the project graph indexes'),
     );
     await queueApprovedFor(ctx, conn.userId, conn.workstationId);
+    // Stops whose final status was lost: run.stop once more for this workstation's long-stopping environments.
+    await resendStuckStopsOnReconnect(ctx, conn.workstationId).catch((err) =>
+      ctx.log.warn({ err }, 'stuck stops not re-sent on reconnect'),
+    );
     await this.deliverPending(conn.workstationId);
     ctx.services.dispatcher.trigger();
   }

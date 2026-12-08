@@ -15,8 +15,10 @@ import {
   isSuiteCard,
   type RunnerToServerOf,
   type RunStartPayload,
+  RunStopProblemSchema,
   resolveOutcome,
   type ShiftEnvironment,
+  stopProblemText,
   streamId,
   suitesWithoutPass,
   type TestEnvProblem,
@@ -570,8 +572,18 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
 }
 
 /**
+ * Failed only because it could not free its ports after a stop, not a failed start. `stop_reason` is the runner's end
+ * reason: a start that failed and then left ports held ends as 'failed' and keeps the failed-start handling.
+ */
+function couldNotStop(env: Row): boolean {
+  return env.stop_problem != null && env.stop_reason !== 'failed';
+}
+
+/**
  * A test environment that failed (its plan did not work and the DevOps engineer could not repair it, or the runner
- * refused it): the card waits for that DevOps request and then tries again; a second failure needs a person.
+ * refused it): the card waits for that DevOps request and then tries again; a second failure needs a person. An
+ * environment that failed only because it could not stop cleanly (ports still held after a stop) is not a failed start:
+ * it is explained on the card thread, and the card is neither hard-stopped nor parked.
  */
 async function handleFailedEnvironments(ctx: Ctx): Promise<void> {
   const failed = await rows<{ id: string }>(
@@ -591,6 +603,23 @@ async function handleFailedEnvironments(ctx: Ctx): Promise<void> {
         // Nothing waits for it any more: the card moved on, was cancelled, or got another environment.
         if (!card || card.status !== 'queued' || card.claim_id) return;
         if ((await stageEnvironmentOf(tx, card)) !== 'project') return;
+        if (couldNotStop(env)) {
+          const problem = RunStopProblemSchema.safeParse(env.stop_problem).data;
+          await ctx.store.append(
+            [
+              cardMessage(
+                card,
+                { kind: 'system' },
+                'system',
+                `The previous test environment of ${card.ref} could not stop cleanly${problem ? `: ${stopProblemText(problem)}` : ''}. ` +
+                  'This is not a failed start, so the card is not parked: a new environment is started for it and waits for those ports if it needs them.',
+                { envId: env.id },
+              ),
+            ],
+            { tx },
+          );
+          return;
+        }
         const reason = (env.last_error as string | null) ?? 'it did not come up';
         const events: AppendInput[] = [];
         const attempts = Number(card.env_parks);
