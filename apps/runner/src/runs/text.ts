@@ -59,12 +59,16 @@ export function substitute(
   text: string,
   own: { ports: Array<{ name: string; port: number }> },
   services: ReadonlyMap<string, { ports: Array<{ name: string; port: number }> }>,
+  /** The standard port variables (`PORT`, `WEB_PORT`, `API_URL`, ...): `${NAME}` falls back to them. */
+  vars?: Readonly<Record<string, string>>,
 ): string {
   return text.replace(/\$\{([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+))?\}/g, (whole, a: string, b?: string) => {
     if (b === undefined) {
       if (a === 'port') return own.ports[0] ? String(own.ports[0].port) : whole;
       const p = own.ports.find((x) => x.name.toLowerCase() === a.toLowerCase());
-      return p ? String(p.port) : whole;
+      if (p) return String(p.port);
+      const v = vars?.[a];
+      return v !== undefined ? v : whole;
     }
     const svc = services.get(a.toLowerCase());
     if (!svc) return whole;
@@ -72,6 +76,24 @@ export function substitute(
     const p = svc.ports.find((x) => x.name.toLowerCase() === b.toLowerCase());
     return p ? String(p.port) : whole;
   });
+}
+
+/**
+ * In a loopback URL (`localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]`) replaces the port an app was written for by the port
+ * this environment allocated instead. `moved` lists only the ports that moved (`wanted !== port`). Never used on commands.
+ */
+export function rewriteLoopbackPorts(
+  text: string,
+  moved: ReadonlyArray<{ wanted: number; port: number }>,
+): string {
+  if (moved.length === 0) return text;
+  return text.replace(
+    /((?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):)(\d{2,5})(?![0-9])/g,
+    (whole, host: string, num: string) => {
+      const m = moved.find((x) => x.wanted === Number(num));
+      return m ? `${host}${m.port}` : whole;
+    },
+  );
 }
 
 /** Replaces every known secret value in a log line. Values shorter than 6 characters are too ambiguous to hide. */

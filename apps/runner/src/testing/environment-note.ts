@@ -11,6 +11,8 @@ export interface EnvironmentView {
     health: string;
     ports: Array<{ name: string; port: number; url?: string }>;
   }>;
+  /** This environment's own web and API URLs (set in the tester's shell as BASE_URL and API_URL). */
+  urls?: { baseUrl: string | null; apiUrl: string | null };
 }
 
 /**
@@ -35,6 +37,10 @@ export function environmentNote(env: ShiftEnvironment, view?: EnvironmentView | 
           }`,
         );
     }
+    if (view?.urls && (view.urls.baseUrl || view.urls.apiUrl))
+      lines.push(
+        `\`BASE_URL\`=${view.urls.baseUrl ?? '(none)'} (the web app) and \`API_URL\`=${view.urls.apiUrl ?? '(none)'} (the server) are set in your shell and point at this card's own environment. Pass them to your tests (for example Playwright \`baseURL: process.env.BASE_URL\`). If a tool cannot reach \`localhost\`, use \`127.0.0.1\` with the same port.`,
+      );
     lines.push(
       'Run every command that talks to the app as `aom-env --timeout <minutes> -- <command>` (for example `aom-env --timeout 20 -- npx playwright test`). Inside it `http://localhost:<port>` is the app, with the same port numbers as above; nothing else on this machine is reachable. A command that outlives the timeout is killed.',
     );

@@ -18,7 +18,7 @@ let w: World;
 let r: FakeRunner;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  r = await w.connectRunner({ capabilities: ['runs:1'] });
+  r = await w.connectRunner({ capabilities: ['runs:1'], maxRunEnvironments: 2 });
 });
 afterAll(async () => {
   r.close();

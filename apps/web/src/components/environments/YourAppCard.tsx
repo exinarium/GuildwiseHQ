@@ -1,4 +1,5 @@
 import { useRunPlanOverview } from '../../api/queries/run-plan.ts';
+import { PortVariablesNote } from '../runs/PortVariablesNote.tsx';
 import { RunSettingsTechnical } from '../runs/RunSettingsTechnical.tsx';
 import { RunStepsCard } from '../runs/RunStepsCard.tsx';
 import { Badge, Disclosure, Spinner } from '../ui.tsx';
@@ -41,6 +42,7 @@ export function YourAppCard({ projectId, canEdit }: { projectId: string; canEdit
       collapsible={!!plan && !o.proposal && !o.scan}
     >
       <RunStepsCard projectId={projectId} canEdit={canEdit} />
+      {plan && <PortVariablesNote services={plan.services} />}
       <Disclosure
         summary="Running two copies side by side"
         className="border-t border-line pt-3"
