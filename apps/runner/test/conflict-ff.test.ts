@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CheckLaunch } from '../src/checks/run.ts';
 import {
   applyConflictResolution,
@@ -570,6 +570,16 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     cardFiles?: number;
     /** Send `devops_done` a second time once this file exists (a retry while the runner still checks). */
     retryAfter?: string;
+    /** The session sends `devops_done`, does not wait for the answer and ends once this file exists. */
+    leaveAfter?: string | (() => boolean);
+    /** The session's last assistant text (a fallback report). */
+    finalText?: string;
+    /** The server stops the shift once this file exists. */
+    stopAfter?: { marker: string; reason: 'card_cancelled' | 'manager' };
+    /** How long the shift end waits for the conflict report still in its checks. */
+    conflictSubmitWaitMs?: number;
+    /** Runs once the harness is up, before the shift starts. */
+    before?: (h: Harness) => void;
   }) {
     const repo = makeRepo();
     // what the install writes is ignored by git (else the preparation restores it away)
@@ -577,6 +587,8 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     const launches: Array<{ argv: string[]; network: unknown }> = [];
     let cwd = '';
     const answers: Array<{ status: number; json: Record<string, any> }> = [];
+    /** The answer to a `devops_done` the session left without (`leaveAfter`). */
+    let inflight: Promise<void> = Promise.resolve();
     const adapter = new BoxScripted(async (input, ctl) => {
       cwd = input.cwd;
       o.resolve(join(input.cwd, 'clone'));
@@ -590,12 +602,23 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
           },
         });
       const first = done();
+      if (o.leaveAfter) {
+        inflight = first.then(
+          () => undefined,
+          () => undefined,
+        );
+        const leave = o.leaveAfter;
+        const ready = typeof leave === 'string' ? () => existsSync(leave) : leave;
+        for (let i = 0; i < 600 && !ready(); i++) await new Promise((r) => setTimeout(r, 50));
+        return o.finalText ? { finalText: o.finalText } : undefined;
+      }
       if (o.retryAfter) {
         const marker = o.retryAfter;
         for (let i = 0; i < 600 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 50));
         answers.push(await done());
       }
       answers.unshift(await first);
+      return o.finalText ? { finalText: o.finalText } : undefined;
     });
     h = await startHarness(
       {},
@@ -607,9 +630,13 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
                 prepareWorktree({ ...i, stacks: () => o.stacks ?? [] }),
             }
           : {}),
+        ...(o.conflictSubmitWaitMs ? { conflictSubmitWaitMs: o.conflictSubmitWaitMs } : {}),
+        // a report sent after its shift ended gets no verdict: it waits this long, then goes to the outbox
+        ...(o.leaveAfter ? { reportWaitMs: 3_000 } : {}),
       },
       repo,
     );
+    o.before?.(h);
     if (o.plainLaunch) {
       const runs = h.runner.runs as unknown as {
         checkLaunch: (x: { argv: string[]; network?: unknown }) => Promise<CheckLaunch>;
@@ -659,9 +686,23 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
         conflictCard: { ref: 'TOY-1', branch: CARD },
       },
     };
-    h.server.send('shift.start', msg);
+    const server = h.server;
+    server.send('shift.start', msg);
+    let stoppedAt = 0;
+    if (o.stopAfter) {
+      const { marker, reason } = o.stopAfter;
+      void (async () => {
+        for (let i = 0; i < 1200 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 50));
+        stoppedAt = Date.now();
+        server.send('shift.stop', { shiftId: msg.shiftId, reason });
+      })();
+    }
     await h.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 90_000);
+    const endedAt = Date.now();
     await h.runner.supervisor.whenSettled(msg.shiftId);
+    const frames = h.server.received
+      .filter((m) => (m as { shiftId?: string }).shiftId === msg.shiftId)
+      .map((m) => m.type as string);
     const sent = h.server.of('shift.report').find((m) => m.shiftId === msg.shiftId) as
       | { report?: { data?: Record<string, any> } }
       | undefined;
@@ -679,6 +720,10 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       progress,
       shiftId: msg.shiftId as string,
       answers,
+      inflight: () => inflight,
+      frames,
+      stoppedAt,
+      endedAt,
       reports: h.server.of('shift.report').filter((m) => m.shiftId === msg.shiftId) as Array<{
         report?: { data?: Record<string, any> };
       }>,
@@ -893,6 +938,92 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     expect(JSON.stringify(r.answers[1]?.json)).toMatch(/already recorded/);
   }, 120_000);
 
+  /** An offline install step that marks its start and then takes `secs` seconds. */
+  const slowInstall = (marker: string, secs: number) => [
+    {
+      id: 'node',
+      steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', `touch '${marker}'; sleep ${secs}`] }],
+    },
+  ];
+  const slowMarker = () => join(mkdtempSync(join(tmp(), 'slow-')), 'started');
+  const FALLBACK =
+    'Done.\n```aom-report\n{"kind":"outcome","outcomeId":"devops_done","note":"Resolved: kept both headings","data":{"summary":"Resolved: kept both headings","commands":[]}}\n```\n';
+
+  it('a session that ends while its devops-done is still in the checks: the report with conflictMove goes before shift.ended', async () => {
+    const marker = slowMarker();
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      leaveAfter: marker,
+      stacks: slowInstall(marker, 2),
+      checks: lint(['sh', '-c', 'exit 3']),
+    });
+    expect(r.reports).toHaveLength(1);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check' });
+    const report = r.frames.indexOf('shift.report');
+    expect(report).toBeGreaterThanOrEqual(0);
+    expect(report).toBeLessThan(r.frames.indexOf('shift.ended'));
+  }, 120_000);
+
+  it('a cancel while the devops-done is still in the checks ends the shift at once', async () => {
+    const marker = slowMarker();
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      leaveAfter: marker,
+      stopAfter: { marker, reason: 'card_cancelled' },
+      stacks: slowInstall(marker, 8),
+      checks: lint(['true']),
+    });
+    expect(r.stoppedAt).toBeGreaterThan(0);
+    // well before the 8 s install step ends
+    expect(r.endedAt - r.stoppedAt).toBeLessThan(4_000);
+    expect(r.frames).toContain('shift.ended');
+    // the checks cannot be cancelled: they finish in the background (and are answered) before the runner stops
+    await r.inflight();
+  }, 120_000);
+
+  it('a conflict submit that fails is caught: the fallback report and shift.ended still go out', async () => {
+    let called = false;
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      leaveAfter: () => called,
+      finalText: FALLBACK,
+      before: (hh) => {
+        const sup = hh.runner.supervisor as unknown as { submitOnce: (...a: unknown[]) => Promise<unknown> };
+        vi.spyOn(sup, 'submitOnce').mockImplementationOnce(() => {
+          called = true;
+          return new Promise((_r, reject) => setTimeout(() => reject(new Error('boom')), 1_000));
+        });
+      },
+    });
+    // the first devops-done failed; the fallback went out (chained behind it) and the shift ended after it
+    expect(r.reports).toHaveLength(1);
+    expect(r.frames.indexOf('shift.report')).toBeLessThan(r.frames.indexOf('shift.ended'));
+  }, 120_000);
+
+  it('a conflict submit still in its checks past the bound: the shift ends without waiting for it', async () => {
+    const marker = slowMarker();
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      leaveAfter: marker,
+      conflictSubmitWaitMs: 300,
+      stacks: slowInstall(marker, 5),
+      checks: lint(['true']),
+    });
+    // ended before the report: the wait stopped at its bound, and nothing was sent in between
+    expect(r.frames).toContain('shift.ended');
+    const report = r.frames.indexOf('shift.report');
+    expect(report === -1 || report > r.frames.indexOf('shift.ended')).toBe(true);
+    // the checks finish in the background (and are answered) before the runner stops
+    await r.inflight();
+  }, 120_000);
+
   it("GWP-164: a conflictMove the agent sends is replaced by the runner's own measurement", async () => {
     const r = await boxedConflict({
       summary: 'Resolved: kept both headings',
@@ -995,4 +1126,31 @@ describe('D1 part 3: the conflict fast-forward reads only the private repository
     expect(r.moved).toBe(false);
     expect(rev(c.repo.clone, `refs/heads/${CARD}`)).toBe(rev(c.repo.clone, 'origin/main'));
   }, 120_000);
+});
+
+describe('a shift with no conflict report in flight ends as before', () => {
+  let h: Harness | undefined;
+  afterEach(async () => {
+    await h?.stop();
+    h = undefined;
+  });
+
+  it('the report, then shift.ended, with no wait for a conflict submit', async () => {
+    const adapter = new ScriptedAdapter(async (_i, ctl) => {
+      await ctl.post('/v1/report', { report: { kind: 'outcome', outcomeId: 'handoff', note: 'n', data: {} } });
+    });
+    // a bound that would show: the end never waits for it without a conflict submit
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]), conflictSubmitWaitMs: 60_000 });
+    const t0 = Date.now();
+    const { shiftId } = await h.runShift({
+      stage: 'build',
+      startExtra: { commitAs: { name: 'Owner', email: 'owner@example.test' } },
+    });
+    const frames = h.server.received
+      .filter((m) => (m as { shiftId?: string }).shiftId === shiftId)
+      .map((m) => m.type as string);
+    expect(frames.filter((f) => f === 'shift.report')).toHaveLength(1);
+    expect(frames.indexOf('shift.report')).toBeLessThan(frames.indexOf('shift.ended'));
+    expect(Date.now() - t0).toBeLessThan(30_000);
+  }, 90_000);
 });
