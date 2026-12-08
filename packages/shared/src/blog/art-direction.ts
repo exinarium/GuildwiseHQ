@@ -222,7 +222,12 @@ function negated(tokens: string[], start: number, end: number): boolean {
       if (plainSinceComma) return false;
       continue;
     }
-    if (CONNECTORS.has(t) || FILTER_WORDS.has(t)) continue;
+    if (CONNECTORS.has(t)) continue;
+    if (FILTER_WORDS.has(t)) {
+      // A plain word between that earlier term and this one: the negator belongs to the earlier term.
+      if (plainSinceComma) return false;
+      continue;
+    }
     plainSinceComma = true;
     steps++;
   }

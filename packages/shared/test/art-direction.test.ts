@@ -136,6 +136,7 @@ describe('artDirectionIssues', () => {
     'Never any people',
     'no text, logos or people',
     'no text, logos, or people',
+    'no blurry faces',
   ])('allows a negated mention: %s', (v) => {
     expect(artDirectionIssues({ subject: 'A quiet harbour', compositionNotes: v })).toEqual([]);
   });
@@ -148,6 +149,10 @@ describe('artDirectionIssues', () => {
     expect(cat({ compositionNotes: 'no logos, two people shaking hands' })).toContain('person');
     expect(cat({ compositionNotes: 'without text, a man coding' })).toContain('person');
     expect(cat({ compositionNotes: 'no words, a child' })).toContain('person');
+    expect(cat({ compositionNotes: 'No text and a woman at a desk' })).toContain('person');
+    expect(cat({ compositionNotes: 'no logos and two people shaking hands' })).toContain('person');
+    expect(cat({ compositionNotes: 'without logos with a man at a laptop' })).toContain('person');
+    expect(cat({ compositionNotes: 'no text with a child' })).toContain('person');
   });
 
   it('reports each category once per field', () => {
