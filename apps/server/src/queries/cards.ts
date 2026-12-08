@@ -323,6 +323,12 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     gateWf && workflowHasDesignGate(gateWf.definition) ? designGateDto(card, manage) : undefined;
   const lastDiff = [...handoffs].reverse().find((h) => h.data?.diffStats);
   const workability = (await cardWorkability(ctx, [card])).get(card.id);
+  const backlogItems = await rows(
+    ctx.pool,
+    `SELECT b.id, b.title, b.status FROM backlog_item_cards l JOIN backlog_items b ON b.id = l.item_id
+      WHERE l.card_id=$1 ORDER BY b.created_at, b.id`,
+    [card.id],
+  );
   const followUps = await rows(
     ctx.pool,
     `SELECT id, title, status FROM backlog_items WHERE source_card_id=$1 AND source_kind='owner' ORDER BY created_at`,
@@ -335,7 +341,18 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       status: f.status as string,
       cardRef: card.ref as string,
     })),
-    card: await toCardDto(ctx, card),
+    card: {
+      ...(await toCardDto(ctx, card)),
+      ...(backlogItems.length
+        ? {
+            backlogItems: backlogItems.map((b) => ({
+              id: b.id as string,
+              title: b.title as string,
+              status: b.status as 'open' | 'done' | 'dropped',
+            })),
+          }
+        : {}),
+    },
     ...(workability ? { workability } : {}),
     handoffs: handoffs.map((h) => ({
       id: h.id,

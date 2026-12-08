@@ -79,6 +79,42 @@ describe('PgEventStore', () => {
     await expect(q('DELETE FROM events')).rejects.toThrow(/append-only/);
   });
 
+  it('runs reactors after projection inside the transaction; their appends roll back with it; project() skips them', async () => {
+    const seen: string[] = [];
+    const projectors: ProjectorMap = {
+      WorkstationRenamed: [
+        async (tx, e) => {
+          await tx.query('SELECT 1');
+          seen.push(`projected:${(e.event.payload as { name: string }).name}`);
+        },
+      ],
+    };
+    const store = new PgEventStore(pool, projectors, createClock());
+    store.react(async (tx, stored) => {
+      const names = stored.map((e) => (e.event.payload as { name: string }).name);
+      seen.push(`reacted:${names.join(',')}`);
+      // a follow-up event in the same transaction (re-runs the reactors on that batch)
+      if (names.includes('a')) await store.append([renamed(randomUUID(), 'follow')], { tx });
+      if (names.includes('boom')) throw new Error('reactor failed');
+    });
+    await store.append([renamed(randomUUID(), 'a')]);
+    expect(seen).toEqual(['projected:a', 'reacted:a', 'projected:follow', 'reacted:follow']);
+    expect(await q('SELECT 1 FROM events')).toHaveLength(2);
+    await expect(store.append([renamed(randomUUID(), 'boom')])).rejects.toThrow('reactor failed');
+    expect(await q('SELECT 1 FROM events')).toHaveLength(2);
+    seen.length = 0;
+    const [stored] = await store.read(
+      (await q('SELECT stream_id FROM events ORDER BY seq LIMIT 1'))[0]!.stream_id,
+    );
+    const client = await pool.connect();
+    try {
+      await store.project(client as never, stored!);
+    } finally {
+      client.release();
+    }
+    expect(seen).toEqual(['projected:a']);
+  });
+
   it('uses the injected clock for created_at', async () => {
     const clock = createClock();
     clock.advance(3600_000);

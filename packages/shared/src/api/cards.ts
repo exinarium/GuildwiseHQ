@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
+import { CardBacklogItem } from '../backlog/index.ts';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -152,6 +153,8 @@ export const CardDtoSchema = z.object({
       landed: z.boolean().optional(),
     }),
   ),
+  /** Backlog items this card will close (they drop when it finishes). Only on the card detail, never on board lists. */
+  backlogItems: z.array(CardBacklogItem).optional(),
   /** A design made before dependencies landed: the assumptions to review, and the review once done (backlog #80). */
   designReview: z
     .object({

@@ -28,6 +28,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { dedupMatches } from '../queries/ledger.ts';
+import { linkBacklogItemsIn, unlinkBacklogItemsIn } from './backlog.ts';
 import { resolveRepo } from './card-repo.ts';
 import { cardView, createCardIn, patchCardIn, specifyCardIn } from './cards.ts';
 import { agentActor, cardMessage, orgScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -605,6 +606,14 @@ async function createDraft(
       );
     if (draft.phase) await proposeCardPhaseIn(ctx, tx, { intake, agent }, created.cardId, draft.phase);
     const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [created.cardId])) as Row;
+    // All or nothing: an invalid backlog id rolls back the card too.
+    const backlogItemIds = await linkBacklogItemsIn(
+      ctx,
+      tx,
+      card,
+      draft.backlogItemIds,
+      agentActor(agent.id),
+    );
     await ctx.store.append(
       [
         {
@@ -626,7 +635,12 @@ async function createDraft(
       ],
       { tx },
     );
-    return { ref: created.ref, id: created.cardId, missing: await missingFor(tx, created.cardId) };
+    return {
+      ref: created.ref,
+      id: created.cardId,
+      missing: await missingFor(tx, created.cardId),
+      ...(backlogItemIds.length ? { backlogItemIds } : {}),
+    };
   });
   return [true, result];
 }
@@ -675,9 +689,16 @@ async function updateDraft(
     const fields = { ...(patch.fields ?? {}) } as Record<string, unknown>;
     if (patch.externalRef !== undefined) fields.externalRef = patch.externalRef;
     if (Object.keys(fields).length > 0) changes.fields = fields;
-    await patchCardIn(ctx, tx, pseudoUser(intake.started_by), card.id, changes, {
-      actor: agentActor(agent.id),
-    });
+    const backlogOnly =
+      Object.keys(changes).length === 0 &&
+      (patch.backlogItemIds !== undefined || patch.removeBacklogItemIds !== undefined);
+    if (!backlogOnly)
+      await patchCardIn(ctx, tx, pseudoUser(intake.started_by), card.id, changes, {
+        actor: agentActor(agent.id),
+      });
+    // All or nothing: an invalid backlog id rolls back the whole patch.
+    await unlinkBacklogItemsIn(ctx, tx, card, patch.removeBacklogItemIds, 'removed', agentActor(agent.id));
+    await linkBacklogItemsIn(ctx, tx, card, patch.backlogItemIds, agentActor(agent.id));
     // `phase: ""` takes the draft out of its phase.
     if (patch.phase !== undefined)
       await proposeCardPhaseIn(ctx, tx, { intake, agent }, card.id, patch.phase === '' ? null : patch.phase);

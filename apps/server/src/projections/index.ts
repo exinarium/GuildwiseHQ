@@ -332,6 +332,7 @@ export const PROJECTION_TABLES = [
   'intake_batches',
   'intake_batch_items',
   'backlog_items',
+  'backlog_item_cards',
   'relay_integrations',
   'storage_connections',
   'org_app_integrations',

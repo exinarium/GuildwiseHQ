@@ -24,6 +24,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from '../dispatcher/ba-agent-sql.ts';
+import { copyBacklogLinksIn } from './backlog.ts';
 import { needsRepoScoping, resolveRepo } from './card-repo.ts';
 import {
   architectFlags,
@@ -529,6 +530,14 @@ async function applySplit(
       );
       if (made1.missing?.length)
         throw new Error(`child ${i + 1} would still lack ${missingText(made1.missing)}`);
+      // Every child closes the parent's backlog items: copied before the parent is cancelled (which unlinks it).
+      await copyBacklogLinksIn(
+        ctx,
+        tx,
+        card,
+        { id: made1.cardId, ref: made1.ref, org_id: card.org_id, project_id: card.project_id },
+        actor,
+      );
       made.push({ id: made1.cardId, ref: made1.ref, title: plan.child.title, repo: plan.child.repo });
     }
     const dependedOn = new Set(planned.plans.flatMap((p) => p.child.dependsOn ?? []));
