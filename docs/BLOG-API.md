@@ -173,6 +173,21 @@ rule and type are exported from `@aom/shared` (`ArtDirectionSchema`, `checkArtDi
 `artDirectionPrompt`). A bundle never carries a brief. The picture job of the post uses the stored `prompt`; when it picks
 a picture, the post's `generated` gets its `assetKey` and keeps the `brief`.
 
+#### Suggest a picture (hand-written articles)
+
+On the hosted service the article editor has **Suggest a picture**: the blog writer reads the saved article and answers
+with a brief (the hosted writer's brief call; it counts toward the writer's monthly cap and has its own daily limits).
+The person can keep the suggestion with **Save to the article**, which calls:
+
+`PUT /api/platform/blog/manual/:id/cover-brief` with `{ "brief": { "subject": "...", ... } }`
+
+- Access: super admin; hand-written posts only (`404 post_not_found` for any other post).
+- Errors: `400 brief_not_allowed` (the brief breaks the rules above, with a plain message); `404 post_not_found`.
+- It stores the brief on `coverImage.generated` and queues new cover pictures made from it, unless pictures are already
+  being made: then the brief is still stored and no second request is queued. Saving the same brief again changes nothing.
+- The answer is the cover picker state (`GET /api/platform/blog/posts/:id/cover`).
+- Public pages, the feed and social posts change only when a picture exists; a stored brief is never shown publicly.
+
 ## Calls
 
 ### Meta

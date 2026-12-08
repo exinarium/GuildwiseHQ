@@ -70,6 +70,17 @@ export const RegenerateCoverRequestSchema = z.strictObject({
 });
 export type RegenerateCoverRequest = z.infer<typeof RegenerateCoverRequestSchema>;
 
+/**
+ * "Suggest a picture": the hosted writer's answer, as the article editor reads it. The hosted contract also sends
+ * `run` and `message`; the editor reads only `brief`. `null`: no usable suggestion.
+ */
+export const CoverBriefSuggestionSchema = z.object({ brief: ArtDirectionSchema.nullable() });
+export type CoverBriefSuggestion = z.infer<typeof CoverBriefSuggestionSchema>;
+
+/** Saves a picture brief on a hand-written article (the server checks it with the shared filter). */
+export const SaveCoverBriefRequestSchema = z.strictObject({ brief: z.record(z.string(), z.unknown()) });
+export type SaveCoverBriefRequest = z.infer<typeof SaveCoverBriefRequestSchema>;
+
 /** Blog: the stock cover to use. */
 export const StockCoverRequestSchema = z.strictObject({ key: z.enum(BLOG_COVER_KEYS) });
 export type StockCoverRequest = z.infer<typeof StockCoverRequestSchema>;
