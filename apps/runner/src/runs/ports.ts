@@ -201,8 +201,10 @@ export class PortAllocator {
     wanted: number,
     held: ReadonlySet<number>,
     canMove: boolean,
+    /** Ports not to use (the one an app just found taken). */
+    exclude?: ReadonlySet<number>,
   ): Promise<{ port: number; moved: boolean } | null> {
-    const usable = (p: number) => !held.has(p) && !RESERVED_RUN_PORTS.includes(p);
+    const usable = (p: number) => !held.has(p) && !exclude?.has(p) && !RESERVED_RUN_PORTS.includes(p);
     if (usable(wanted) && (await this.free(wanted))) return { port: wanted, moved: false };
     if (!canMove) return null;
     const size = this.range.to - this.range.from + 1;

@@ -1,14 +1,15 @@
+import { basename } from 'node:path';
 import { type BranchCheckMergedPayload, type BranchCheckMergedResult, isSafeGitRef } from '@aom/shared';
 import { git, hasRemote, originAuth, type RemoteAuth, revParse } from './git.ts';
 import {
   fetchOrigin,
+  hasCommitIn,
   ingest,
   isAncestorIn,
-  originTipIn,
+  originRefsIn,
   pushDeleteFrom,
   withMergeRepo,
 } from './merge-repo.ts';
-import { baseTarget } from './rebase.ts';
 
 /** Is `a` an ancestor of (or the same commit as) `b`? Pure git; deletes nothing. */
 export async function isAncestor(repoPath: string, a: string, b: string): Promise<boolean> {
@@ -47,30 +48,40 @@ export async function checkBranchMerged(input: {
     await git(repoPath, [...a.args, 'fetch', '--prune', '--', 'origin', p.workingBranch], { env: a.env });
     await git(repoPath, [...a.args, 'fetch', '--', 'origin', p.branchName], { env: a.env });
   }
-  const target = await baseTarget(repoPath, p.workingBranch);
-  if (!(await revParse(repoPath, target)))
+  if (remote && !a)
+    return result(false, {
+      reason: `the working branch ${p.workingBranch} could not be confirmed: origin of ${basename(repoPath)} cannot be read without credentials`,
+    });
+  const hasLocal = !!(await revParse(repoPath, `refs/heads/${p.branchName}`));
+  const localHead = hasLocal ? await revParse(repoPath, `refs/heads/${p.branchName}`) : null;
+  const localTarget = remote ? null : await revParse(repoPath, `refs/heads/${p.workingBranch}`);
+  if (!remote && !localTarget)
     return result(false, { reason: `the working branch ${p.workingBranch} was not found` });
 
-  const hasLocal = !!(await revParse(repoPath, `refs/heads/${p.branchName}`));
-  const hasRemoteRef = !!(await revParse(repoPath, `refs/remotes/origin/${p.branchName}`));
-  const head: string | null = hasLocal
-    ? `refs/heads/${p.branchName}`
-    : hasRemoteRef
-      ? `refs/remotes/origin/${p.branchName}`
-      : null;
-  if (!head)
-    return result(false, { reason: `the branch ${p.branchName} was not found, locally or on the remote` });
-
   // D1: the decision reads the runner's private repository, never objects of the shared clone it did not hash: both
-  // commits come in by upload-pack (a forged one fails the transfer), origin's working branch is fetched into it
+  // commits come in by upload-pack (a forged one fails the transfer), origin's working branch is fetched into it.
+  // GWP-108: origin's tips come from one ls-remote (both branches), never from the clone's `refs/remotes/origin/*`.
   return withMergeRepo(repoPath, async (mr) => {
-    let targetSha = (await revParse(repoPath, target)) as string;
-    const headSha = (await revParse(repoPath, head)) as string;
+    let targetSha = localTarget as string;
+    let originHead: string | null = null;
     if (a) {
       await fetchOrigin(mr, [p.workingBranch], a);
-      const tip = await originTipIn(mr, p.workingBranch, a);
-      if (tip) targetSha = tip;
+      let refs: Awaited<ReturnType<typeof originRefsIn>>;
+      try {
+        refs = await originRefsIn(mr, [p.workingBranch, p.branchName], a);
+      } catch (err) {
+        return result(false, { reason: err instanceof Error ? err.message : String(err) });
+      }
+      const tip = refs.tips.get(p.workingBranch) ?? null;
+      if (!tip || !(await hasCommitIn(mr, tip)))
+        return result(false, { reason: `the working branch ${p.workingBranch} was not found` });
+      targetSha = tip;
+      originHead = refs.tips.get(p.branchName) ?? null;
     }
+    const headSha = localHead ?? originHead;
+    if (!headSha)
+      return result(false, { reason: `the branch ${p.branchName} was not found, locally or on the remote` });
+    const hasRemoteRef = originHead !== null;
     for (const [what, sha] of [
       [p.workingBranch, targetSha],
       [p.branchName, headSha],

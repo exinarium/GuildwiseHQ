@@ -6,6 +6,7 @@ import {
   DEFAULT_RUN_PORT_RANGE,
   type DevopsRun,
   type ExtendRunRequest,
+  envUrls,
   expandEnvId,
   isLiveRunState,
   isOrgManager,
@@ -176,6 +177,20 @@ async function toDto(
     inUse: r.purpose === 'test' && live && r.verdict_at == null && r.card_claim_id != null,
     idleMinutes: manual ? RunSettingsSchema.parse(r.project_run_settings ?? {}).idleMinutes : null,
     canTouch: manual && live && r.state !== 'stopping' && manage,
+    urls: envUrls(
+      (
+        (r.services_status ?? []) as Array<{ name: string; ports?: Array<{ name: string; port: number }> }>
+      ).map((s) => ({ name: s.name, ports: s.ports ?? [] })),
+    ),
+    queue:
+      r.state === 'queued' && r.waiting_for
+        ? {
+            label: String((r.waiting_for as { label?: string }).label ?? ''),
+            envId: ((r.waiting_for as { envId?: string }).envId as string | undefined) ?? null,
+            ports: ((r.waiting_for as { ports?: number[] }).ports ?? []) as number[],
+            since: iso(r.queued_at),
+          }
+        : null,
   };
 }
 
@@ -1208,7 +1223,9 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
               stopped_at = CASE WHEN $8::boolean THEN $6 ELSE stopped_at END,
               stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END,
               docker = COALESCE($10::jsonb, docker),
-              stop_problem = CASE WHEN $8::boolean THEN $11::jsonb ELSE stop_problem END
+              stop_problem = CASE WHEN $8::boolean THEN $11::jsonb ELSE stop_problem END,
+              waiting_for = CASE WHEN $2::text = 'queued' THEN $12::jsonb ELSE NULL END,
+              queued_at = CASE WHEN $2::text = 'queued' THEN COALESCE(queued_at, $6) ELSE NULL END
         WHERE id=$1`,
       [
         r.id,
@@ -1222,9 +1239,33 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         msg.endReason ?? (state === 'failed' ? 'failed' : 'stopped'),
         msg.docker ? JSON.stringify(msg.docker) : null,
         state === 'failed' && msg.stopProblem ? JSON.stringify(msg.stopProblem) : null,
+        state === 'queued' && msg.waitingFor ? JSON.stringify(msg.waitingFor) : null,
       ],
     );
     const events: AppendInput[] = [];
+    // Leaving the queue: the time spent waiting counts neither against the idle ceiling nor the longest run.
+    if (r.state === 'queued' && state !== 'queued' && !terminal) {
+      await exec(tx, 'UPDATE run_environments SET started_at=$2 WHERE id=$1', [r.id, now]);
+      if (r.purpose === 'manual' && r.expires_at !== null) {
+        const ttlHours = RunSettingsSchema.parse(r.project_run_settings ?? {}).ttlHours;
+        await exec(tx, 'UPDATE run_environments SET expires_at=$2 WHERE id=$1', [
+          r.id,
+          new Date(now.getTime() + ttlHours * 3600_000),
+        ]);
+      }
+    }
+    if (state === 'queued' && r.state !== 'queued' && msg.waitingFor) {
+      const w = msg.waitingFor;
+      const ports = w.ports.join(', ');
+      const text = w.external
+        ? `The test environment waits for port ${ports}, which ${w.label} holds. The app has a fixed port, so it cannot move. It starts by itself once the port is free.`
+        : `The test environment waits for the environment of ${w.label} to stop: the app has a fixed port${ports ? ` (${ports})` : ''}. It starts by itself afterwards.`;
+      if (r.card_id) {
+        const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [r.card_id]);
+        if (card) events.push(cardMessage(card, { kind: 'system' }, 'system', text));
+      } else if (r.devops_request_id)
+        events.push(threadMessage(r.devops_request_id, r.org_id, { kind: 'system' }, 'system', text));
+    }
     // A try of the run steps has answered its question once the app is healthy: it is stopped to free its ports
     // (unless the owner ticked "keep it running"). A failed try is already stopped by the runner.
     let tryVerdict = false;
@@ -1545,7 +1586,7 @@ export async function pastPurpose(
     `SELECT e.id, e.workstation_id, e.project_id, e.purpose, e.state, e.devops_request_id, e.verdict_at,
             CASE
               WHEN e.purpose = 'manual' AND e.expires_at IS NOT NULL AND e.expires_at <= $1
-                AND e.state NOT IN ('requested','preparing','starting') THEN 'idle'
+                AND e.state NOT IN ('requested','preparing','queued','starting') THEN 'idle'
               WHEN e.purpose = 'test' AND c.id IS NOT NULL
                 AND (c.status IN ('done','cancelled') OR st.environment IS DISTINCT FROM 'project') THEN 'card_left_test'
               WHEN e.purpose = 'test' AND e.verdict_at IS NOT NULL AND e.expires_at IS NOT NULL AND e.expires_at <= $1

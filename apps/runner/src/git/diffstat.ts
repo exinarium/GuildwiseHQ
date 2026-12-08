@@ -11,13 +11,6 @@ import { DiffBaseError, type ReviewRefs, resolveReviewRefsIn } from './review-re
 
 const TEST_GLOBS = ['**/*.test.*', '**/*.spec.*', '**/test/**', '**/tests/**', '**/__tests__/**'];
 
-/** Ref to diff against: `origin/<base>` when present, else `<base>`. */
-export async function baseRef(worktree: string, baseBranch: string): Promise<string> {
-  return (await revParse(worktree, `refs/remotes/origin/${baseBranch}`))
-    ? `origin/${baseBranch}`
-    : baseBranch;
-}
-
 /**
  * Where and against what the diff helpers read: `head` (default `HEAD`: an explicit sha when the commits are read from
  * the private merge repository) and `run` (git in that repository; default: git in the worktree).

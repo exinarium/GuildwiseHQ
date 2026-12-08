@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { originRefsIn, withMergeRepo } from '../src/git/merge-repo.ts';
+import { noteOriginTips, originTipsSeen, resetOriginSeen } from '../src/git/origin-seen.ts';
 import { autoCommit } from '../src/shifts/autocommit.ts';
 import {
   discardOutOfScope,
-  fetchedRemoteTip,
   type GuardInput,
   runGuard,
   snapshotBranches,
@@ -275,8 +276,13 @@ describe('the shift-end sequence after a base merge (GWP-63 replay)', () => {
   });
 });
 
+/** What the runner itself learned of origin's `branch` (its ls-remote reads and pushes), newest last. */
+const seenTip = async (dir: string, branch: string): Promise<string | null> =>
+  (await originTipsSeen(dir, { branches: [branch] })).at(-1) ?? null;
+
 describe('the base moves while the shift runs', () => {
   it('a merge of a newer origin/<base> than the start tip is exempt once the tip is refreshed; the discard and autoCommit revert nothing', async () => {
+    resetOriginSeen();
     const t = await setup();
     t.releasePush({ 'rel/early.ts': 'early\n' });
     const startTips = t.tips();
@@ -286,7 +292,9 @@ describe('the base moves while the shift runs', () => {
       'later',
     );
     sh(t.path, 'git', ['merge', '--no-ff', '-m', 'merge release', `origin/${REL}`]);
-    const fresh = await fetchedRemoteTip(t.path, REL);
+    // that shift's runner read origin (one ls-remote from the private repository): the registry has the new tip
+    await withMergeRepo(t.repo.clone, (mr) => originRefsIn(mr, [REL]));
+    const fresh = await seenTip(t.path, REL);
     expect(fresh).toBe(t.tips()[0]);
     expect(startTips).not.toContain(fresh);
     const input = t.input({ baseTipShas: [...startTips, fresh as string] });
@@ -307,7 +315,8 @@ describe('the base moves while the shift runs', () => {
     expect(existsSync(join(t.path, 'rel/late.ts'))).toBe(true);
   });
 
-  it('a newer origin/<base> landed by a push from the same clone (no fetch) is trusted; the merge of it reverts nothing', async () => {
+  it('a newer origin/<base> landed by a runner push (no fetch) is trusted; the merge of it reverts nothing', async () => {
+    resetOriginSeen();
     const t = await setup();
     const startTips = t.tips();
     // the runner lands another card on the base by pushing from this clone (as git/worktrees.ts and completion do)
@@ -320,12 +329,10 @@ describe('the base moves while the shift runs', () => {
     sh(landing, 'git', ['commit', '-m', 'other card lands']);
     const landed = sh(landing, 'git', ['rev-parse', 'HEAD']);
     sh(landing, 'git', ['push', 'origin', `${landed}:refs/heads/${REL}`]);
-    expect(
-      sh(t.path, 'git', ['reflog', 'show', '--format=%gs', '-n', '1', `refs/remotes/origin/${REL}`]),
-    ).toBe('update by push');
-    // a later fetch is a no-op and writes no reflog entry
+    // the runner's push (pushFrom) records what it sent
+    await noteOriginTips(t.repo.clone, [[REL, landed]], 'push');
     sh(t.path, 'git', ['fetch', 'origin', REL]);
-    const fresh = await fetchedRemoteTip(t.path, REL);
+    const fresh = await seenTip(t.path, REL);
     expect(fresh).toBe(landed);
     expect(startTips).not.toContain(fresh);
 
@@ -357,15 +364,20 @@ describe('the base moves while the shift runs', () => {
     );
   });
 
-  it('only a runner fetch or push makes origin/<base> a trusted tip; a hand-moved ref is not', async () => {
+  it("only the runner's own origin reads and pushes make a trusted tip; a hand-moved ref with a forged fetch reflog is not", async () => {
+    resetOriginSeen();
     const t = await setup();
     t.releasePush({ 'rel/x.ts': 'x\n' });
-    expect(await fetchedRemoteTip(t.path, REL)).toBe(t.tips()[0]);
-    // the agent moves the remote-tracking ref to its own commit
+    await withMergeRepo(t.repo.clone, (mr) => originRefsIn(mr, [REL]));
+    const real = t.tips()[0];
+    expect(await seenTip(t.path, REL)).toBe(real);
+    // the agent moves the remote-tracking ref to its own commit and forges the reflog subject of a fetch
     write(t.path, 'mine.ts', 'mine\n');
     t.commit('mine');
-    sh(t.path, 'git', ['update-ref', `refs/remotes/origin/${REL}`, 'HEAD']);
-    expect(await fetchedRemoteTip(t.path, REL)).toBeNull();
-    expect(await fetchedRemoteTip(t.path, 'no-such-branch')).toBeNull();
+    const mine = sh(t.path, 'git', ['rev-parse', 'HEAD']);
+    sh(t.path, 'git', ['update-ref', '-m', 'fetch: fast-forward', `refs/remotes/origin/${REL}`, mine]);
+    expect(await originTipsSeen(t.path)).not.toContain(mine);
+    expect(await seenTip(t.path, REL)).toBe(real);
+    expect(await seenTip(t.path, 'no-such-branch')).toBeNull();
   });
 });

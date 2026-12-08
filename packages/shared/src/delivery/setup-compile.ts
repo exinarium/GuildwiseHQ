@@ -1,6 +1,7 @@
 import { stringify as stringifyYaml } from 'yaml';
 import { sha256Hex } from '../graph/sha256.ts';
 import { type BundleEntry, bundleHash, DELIVERY_DIR, RECIPE_FILE, RECIPE_VERSION } from './recipe.ts';
+import { reservedBuildArgReason } from './script-names.ts';
 import {
   buildSecretNames,
   type DeliverySetup,
@@ -9,6 +10,7 @@ import {
   hasBuildSettings,
   isSecretArg,
   type OwnScript,
+  releaseDestOf,
   SETUP_FILE,
   SETUP_GENERATOR,
   type ServiceBuild,
@@ -183,6 +185,44 @@ export function stepNumberComment(i: number, text: string): string[] {
 
 const customArgv = (s: Extract<DeployStep, { kind: 'custom_command' }>) => s.argv.map(shq).join(' ');
 
+/**
+ * copy_runner_release, the same lines on this computer and for a server (both build here): the signed runner release folder
+ * the deploying computer checked for this place (`AOM_DEPLOY_RUNNER_RELEASE_DIR`) is copied into the checkout before the
+ * build. Nothing is copied over an existing file or through a symbolic link, so the copy stays inside the checkout.
+ */
+function copyRunnerReleaseLines(
+  s: Extract<DeployStep, { kind: 'copy_runner_release' }>,
+  i: number,
+): string[] {
+  const dest = releaseDestOf(s);
+  const n = i + 1;
+  const segs = dest.split('/');
+  const parents = segs.slice(0, -1).map((_, k) => segs.slice(0, k + 1).join('/'));
+  return [
+    ...stepNumberComment(i, `copy the signed runner release into the build context (${dest}/)`),
+    `RELEASE_TO=${shq(dest)}`,
+    'if [ "$DRY_RUN" = 1 ]; then',
+    '  would "copy the signed runner release into $RELEASE_TO/ of the approved version (the release is prepared and checked when the deploy runs)"',
+    'else',
+    sh`  RELEASE_FROM="@{AOM_DEPLOY_RUNNER_RELEASE_DIR:-}"`,
+    `  [ -n "$RELEASE_FROM" ] || die ${shq(`step ${n}: no signed runner release was prepared for this deploy (the place must take only signed runners, and the release must be packaged and signed for it); nothing was built`)}`,
+    sh`  case "$RELEASE_FROM" in /*) ;; *) die ${shq(`step ${n}: the signed runner release folder is not a full path; nothing was built`)} ;; esac`,
+    `  [ -d "$RELEASE_FROM" ] && [ ! -L "$RELEASE_FROM" ] || die ${shq(`step ${n}: the signed runner release folder is missing; nothing was built`)}`,
+    `  [ -f "$RELEASE_FROM/manifest.json" ] && [ -f "$RELEASE_FROM/manifest.json.minisig" ] || die ${shq(`step ${n}: the signed runner release is incomplete (manifest.json and its signature); nothing was built`)}`,
+    '  [ -d "$CHECKOUT" ] || die "AOM_DEPLOY_CHECKOUT is not a folder"',
+    sh`  case "$CHECKOUT" in /*) ;; *) die "AOM_DEPLOY_CHECKOUT must be a full path" ;; esac`,
+    ...parents.map(
+      (p) =>
+        `  [ ! -L "$CHECKOUT"/${shq(p)} ] && { [ ! -e "$CHECKOUT"/${shq(p)} ] || [ -d "$CHECKOUT"/${shq(p)} ]; } || die ${shq(`step ${n}: ${p} in the approved version is not a plain folder; nothing was built`)}`,
+    ),
+    `  [ ! -e "$CHECKOUT/$RELEASE_TO" ] && [ ! -L "$CHECKOUT/$RELEASE_TO" ] || die ${shq(`step ${n}: ${dest} already exists in the approved version: the signed release is never mixed with files from the repository; nothing was built`)}`,
+    '  mkdir -p -- "$CHECKOUT/$RELEASE_TO"',
+    `  cp -R -- "$RELEASE_FROM/." "$CHECKOUT/$RELEASE_TO/" || die ${shq(`step ${n}: could not copy the signed runner release; nothing was built`)}`,
+    `  say "copied the signed runner release into $RELEASE_TO/: $(cd -- "$CHECKOUT/$RELEASE_TO" && ls -1 | tr '\\n' ' ')"`,
+    'fi',
+  ];
+}
+
 // ------------------------------------------------------------------------------------------------ build settings
 
 /** One service that a deploy rebuilds: the app is number 1 (`$SERVICE`, `$TAG`), the others 2, 3, ... (`$SERVICE_2`). */
@@ -274,14 +314,12 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
   const kinds = env.steps.map((s) => s.kind);
   if (kinds.includes('build_image_local')) {
     const b = a.build;
-    const flags = [
-      ...(b?.target ? [`--target ${b.target}`] : []),
-      ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
-    ];
+    if (b)
+      return [line(a.service, `docker compose -p guildwise-build -f <build override> build ${a.service}`, b)];
     return [
       line(
         a.service,
-        `docker build -t ${a.registry ? `${a.registry}/` : ''}${a.imageName}:<version>${flags.map((f) => ` ${f}`).join('')} <the approved version>`,
+        `docker build -t ${a.registry ? `${a.registry}/` : ''}${a.imageName}:<version> <the approved version>`,
         b,
       ),
     ];
@@ -642,6 +680,8 @@ function localStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         `  ${customArgv(s)}`,
         'fi',
       ];
+    case 'copy_runner_release':
+      return copyRunnerReleaseLines(s, i);
     default:
       return [
         `# step ${i + 1}: ${s.kind} is not available on this computer`,
@@ -1024,6 +1064,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
     'BACKUP_FILE=""',
     '',
     ...sshGuard(env),
+    ...(a.build ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])] : []),
   );
   env.steps.forEach((s, i) => {
     out.push(...sshStep(s, i, env));
@@ -1268,6 +1309,8 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
           : `  ${customArgv(s)}`,
         'fi',
       ];
+    case 'copy_runner_release':
+      return copyRunnerReleaseLines(s, i);
     default:
       return [
         `# step ${i + 1}: ${s.kind} is not available on a server`,
@@ -1276,29 +1319,36 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
   }
 }
 
-/** build_image_local with build settings: `docker build --build-arg NAME` takes each value from the environment of a subshell. */
+/**
+ * build_image_local with build settings: the same build override as on this computer (`write_build_override`), so a build
+ * argument only ever travels as `AOM_BA_1_j`: it can never change the tag, the build context, PATH or the Docker engine.
+ * The temporary folder and its trap live inside the subshell, so the script's own EXIT trap stays in place.
+ */
 function sshBuildCustom(i: number, env: SetupEnv): string[] {
   const u = buildUnits(env)[0] as BuildUnit;
   const b = env.app.build;
   const stepNo = i + 1;
-  const flags = [
-    ...(b?.target ? [`--target ${shq(b.target)}`] : []),
-    ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
-  ];
+  const composeCheck =
+    '  docker compose version >/dev/null 2>&1 || die "docker compose (version 2) is needed on this computer to build with build settings"';
   return [
     'elif [ "$DRY_RUN" = 1 ]; then',
+    composeCheck,
     ...buildCommandLines(env).map((c) => `  would ${shq(c.text)}`),
     'else',
+    composeCheck,
     ...secretChecks(u, stepNo).map((l) => `  ${l}`),
     '  (',
-    ...(b?.args ?? []).map((x) =>
-      isSecretArg(x) ? sh`    export ${x.name}="@{${x.secret}:-}"` : `    export ${x.name}=${shq(x.value)}`,
-    ),
-    `    docker build -t "$TAG" ${flags.join(' ')} "$CHECKOUT"`,
+    '    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
+    `    trap 'rm -rf -- "$BUILD_DIR"' EXIT`,
+    '    write_build_override "$BUILD_DIR/override.yml"',
+    `    docker compose -p ${SSH_BUILD_PROJECT} -f "$BUILD_DIR/override.yml" build "$SERVICE" </dev/null`,
     `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
     'fi',
   ];
 }
+
+/** The compose project of a server build on this computer (only the build runs in it; nothing is started). */
+const SSH_BUILD_PROJECT = 'guildwise-build';
 
 function sshTail(env: SetupEnv): string[] {
   const out: string[] = ['', '# the end: check, go back if needed'];
@@ -1542,6 +1592,35 @@ export function compileEnvScript(setup: DeliverySetup, env: SetupEnv): string {
 }
 
 /**
+ * Build argument names (and the secret names they read) the generated scripts, the shell or Docker rely on. Checked after
+ * parsing, not in the schema, so a stored setup with such a name still loads and shows the message. Never names a value.
+ */
+export function reservedNameIssues(e: SetupEnv): string[] {
+  if (e.mode !== 'guided' || e.runtime === 'direct' || e.ownScript) return [];
+  const out: string[] = [];
+  const builds = [
+    { service: e.app.service, build: e.app.build },
+    ...(e.app.alsoRebuild ?? []).map((x) => ({ service: x.service, build: x.build })),
+  ];
+  for (const b of builds)
+    for (const x of b.build?.args ?? []) {
+      const why = reservedBuildArgReason(x.name);
+      if (why)
+        out.push(
+          `${e.name}: the build argument ${x.name} of "${b.service}" cannot be used: ${why}. Rename the argument.`,
+        );
+      if (isSecretArg(x)) {
+        const sWhy = reservedBuildArgReason(x.secret);
+        if (sWhy)
+          out.push(
+            `${e.name}: the build argument ${x.name} of "${b.service}" reads the secret ${x.secret}, which cannot be used: ${sWhy}. Rename the secret.`,
+          );
+      }
+    }
+  return out;
+}
+
+/**
  * Validates and compiles. `customScripts` holds the text of hand-written scripts of `custom` environments; a custom
  * environment without text keeps the file that is in `delivery/` now (`keep`).
  */
@@ -1565,6 +1644,7 @@ export function compileSetup(
       if (!e.app.appUrl)
         issues.push(`${e.name}: the health check uses the app address, but no app address is set`);
     }
+  for (const e of setup.environments) issues.push(...reservedNameIssues(e));
   if (issues.length) return { ok: false, issues };
 
   const files: CompiledFile[] = [];

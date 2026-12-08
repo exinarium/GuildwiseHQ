@@ -564,7 +564,7 @@ GitHub uses your machine's `gh` CLI login (run `gh auth login` once).
 - **What takes a slot.** Card, question, DevOps and BA task shifts. Chat turns (owner chat, CEO owner/order turns, @mention work) and the CEO shift do not (`SHIFT_KINDS_OUTSIDE_LIMIT`). The runner, the dispatcher and the Workstations page count with this one rule; the page shows chat/CEO turns apart as "not counted". Unlimited removes Guildwise's own cap only: memory, CPU and the model usage limit remain, and `AOM_MAX_SHIFTS_PER_WORKSTATION` stays a platform ceiling the super admin controls (`0` = no ceiling).
 - **vaultSyncIntervalSec** (default `300`): how often to pull/commit/push vaults
 - **prepareWorktrees** (default `true`): prepare a card worktree the runner creates (the project's dependencies in the run-step sandbox; the submodules are filled separately, see "A new card worktree is prepared") before the agent starts; see "A new card worktree is prepared".
-- **maxRunEnvironments** (default `2`): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
+- **maxRunEnvironments** (default `3`, enough for two test cards and a manual try): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
 - **runPortRange** (default `{ "from": 20000, "to": 29999 }`): where ports are allocated from when a service's default port is taken.
 
 ### Setting credentials
@@ -3528,8 +3528,23 @@ and the DevOps engineer split the work:
 - **Services.** Each runs in its own process group (Node `detached`, i.e. `setsid`), stdout and stderr go to
   `runs/<env>/<service>.log` (copy-truncate rotation at 20 MB, one older file `.log.1`), state to `runs/<env>/state.json`
   (pid and process start time). Ports: the default is used when it is free (a real bind test) and not held by another
-  environment, otherwise one is allocated from `runPortRange` and written to the port's environment variable; a port with no
-  variable that is taken makes the call fail with that explanation. `after` is honoured (the dependency must be healthy).
+  environment, otherwise one is allocated from `runPortRange` and written to the port's environment variable. The free check binds
+  `127.0.0.1`, `0.0.0.0`, `::1` and `::` (IPv4 and IPv6). When a saved plan is replayed, every port of the plan is
+  **reserved before the setup steps run**, so two environments that start together cannot take the same port. Each
+  service (and each setup step) gets the standard variables: `PORT` (the service's own first port), `WEB_PORT`,
+  `API_PORT`, `<SERVICE>_PORT` and `<SERVICE>_<PORTNAME>_PORT`; services also get `BASE_URL` and `API_URL`, and a tester's
+  shell gets `BASE_URL` (the web app) and `API_URL` (the server) of its own environment. A key the plan's `env` sets itself
+  wins over a standard variable; a port's own `envVar` always wins. `${WEB_PORT}`, `${API_URL}` and the like also work in
+  commands, `env` values and health URLs. Loopback URLs in `env` values and http health checks that name a port which moved
+  (`http://127.0.0.1:4600`) are rewritten to the allocated port; commands are never rewritten. A service that fails with
+  "address already in use" on a port that can move is started again on another port (twice at most).
+  **The queue.** A port that cannot move (no variable, or the start command hard-codes it) and is held by another
+  environment, by an environment that could not stop, or by a process outside every environment puts the new environment in
+  the state `queued`: "waiting for the environment of GWP-77 to stop" (or "manual (branch)"). It starts by itself when the
+  holder's teardown and port check finished (`finish` and `portsFreed` wake the queue), oldest first. A queued environment never
+  stops or signals the holder; it only reads port state. A holder outside every environment (or one that could not stop)
+  that does not free within `queueExternalMs` (10 minutes) fails the replay like any other replay failure. The DevOps path
+  (`aom run service`, no plan yet) does not queue: it fails with a message naming the holder. `after` is honoured (the dependency must be healthy).
   Health: `http` (2xx, or 2xx and 3xx), `tcp`, `log` (regex), `none` (alive after a grace period), re-checked every 10 s once
   healthy (three failures: unhealthy). A service that was healthy and exits after `aom run ready` is restarted three times
   (1, 5 and 15 s); the fourth exit fails the environment. Stop: `--stop-cmd`, then SIGTERM to the group, SIGKILL after 10 s.

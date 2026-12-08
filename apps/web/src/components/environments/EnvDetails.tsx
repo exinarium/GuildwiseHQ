@@ -17,7 +17,10 @@ export function DockerDetails({
   checking,
   healthOptions = [],
   projectId,
+  signedRunner = false,
 }: {
+  /** The environment's place takes only signed runners (the copy of the signed runner release is offered). */
+  signedRunner?: boolean;
   /** Set: the "How does each update run?" choice is offered (this computer only). */
   projectId?: string | undefined;
   answers: Answers;
@@ -107,7 +110,9 @@ export function DockerDetails({
             )}
           </fieldset>
         )}
-        {answers.updateBy !== 'own' && <BuildSettings answers={answers} set={set} stack={stack} />}
+        {answers.updateBy !== 'own' && (
+          <BuildSettings answers={answers} set={set} stack={stack} signedRunner={signedRunner} />
+        )}
         {server && (
           <Select
             label="How is the version of the app named on the server?"

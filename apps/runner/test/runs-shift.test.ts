@@ -181,7 +181,7 @@ describe('run a branch through the runner', () => {
     h = await startHarness({}, {}, repo);
     const hello = h.server.of('hello')[0];
     expect(hello?.capabilities).toContain('runs:1');
-    expect(hello?.maxRunEnvironments).toBe(2);
+    expect(hello?.maxRunEnvironments).toBe(3);
   });
 
   it('refuses aom run to a shift that is not a DevOps run request', async () => {

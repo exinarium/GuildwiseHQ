@@ -832,6 +832,10 @@ export function EnvironmentDialog({
           ) : (
             <DockerDetails
               projectId={projectId}
+              signedRunner={
+                s.targets.find((t) => t.name.toLowerCase() === answers.targetName.toLowerCase())?.signing
+                  ?.required === true
+              }
               answers={answers}
               set={set}
               stack={chosenStack}
