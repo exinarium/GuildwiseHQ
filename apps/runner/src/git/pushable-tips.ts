@@ -38,7 +38,9 @@ export type TipHow =
   | 'release'
   | 'tag'
   | 'user'
-  | 'seed';
+  | 'seed'
+  /** origin's tip as the runner read it (ls-remote), kept under a `refs/guildwise/origin-read/*` key, never pushed. */
+  | 'origin-read';
 const HOWS: readonly TipHow[] = [
   'created',
   'conflict-ff',
@@ -50,6 +52,7 @@ const HOWS: readonly TipHow[] = [
   'tag',
   'user',
   'seed',
+  'origin-read',
 ];
 
 export interface TipRecord {

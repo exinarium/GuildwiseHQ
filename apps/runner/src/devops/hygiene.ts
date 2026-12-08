@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { sep } from 'node:path';
+import { basename, sep } from 'node:path';
 import {
   HYGIENE_PROBLEM_LABEL,
   type HygieneProblemKind,
@@ -35,8 +35,10 @@ import {
   withMergeRepo,
   withPrivateWorktree,
 } from '../git/merge-repo.ts';
-import { markTipPushed, recordTip, ruleA } from '../git/pushable-tips.ts';
+import { noteOriginTips, originTipsSeen } from '../git/origin-seen.ts';
+import { latestTip, markTipPushed, recordTip, ruleA } from '../git/pushable-tips.ts';
 import { changedFiles } from '../git/sweep.ts';
+import { withTrustedHistory } from '../git/trusted-history.ts';
 import { type ChangeStateLookup, cleanFinishedCards } from './branch-cleanup.ts';
 import { migrateSavedWorkBranches, saveCommitsStash, saveUncommittedWork } from './saved-work.ts';
 import { mayDeleteLocal } from './tidy-up-rules.ts';
@@ -148,40 +150,71 @@ async function checkedOut(repo: Repo): Promise<Set<string>> {
   return out;
 }
 
-const isAncestor = async (repo: Repo, a: string, b: string): Promise<boolean> =>
-  (await repo.git(['merge-base', '--is-ancestor', a, b])).exitCode === 0;
+/**
+ * GWP-108: is `a` an ancestor of (or the same commit as) `b`? Read in the runner's private repository (both commits
+ * re-hashed on the way in), never in the shared clone's object store. When it cannot be answered there the hygiene run
+ * is marked as an error and the answer is no (fail closed: nothing is moved forward or pushed on it).
+ */
+async function isAncestor(repo: Repo, res: HygieneRepoResult, a: string, b: string): Promise<boolean> {
+  try {
+    return await withTrustedHistory(repo.path, (h) => h.isAncestor(a, b));
+  } catch (err) {
+    mark(res, 'error', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+/** The key of the runner's private record of origin's tip of `wb` as hygiene last read it (not a ref of any clone). */
+export const originReadRef = (wb: string): string => `refs/guildwise/origin-read/heads/${wb}`;
 
 /**
- * Did the remote force-update `origin/<wb>`? Yes when an earlier value of the remote-tracking ref (its reflog) was
- * dropped from the branch (not reachable from the current tip) and the local branch is that value, behind it or on top
- * of it, while the local branch is not simply contained in the remote. `unique` are the local commits that were never
- * on the remote (oldest first), the only work a realignment could lose.
+ * Did origin force-update `<wb>`? Yes when an earlier tip of origin's branch, as the runner itself learned it (its own
+ * ls-remote reads and pushes, and the tips it recorded as pushed or fast-forwarded to origin), was dropped from the
+ * branch (not reachable from origin's tip `originSha`) and the local branch `tip` is that value, behind it or on top of
+ * it, while the local branch is not simply contained in origin's. `unique` are the local commits that were never on
+ * origin (oldest first), the only work a realignment could lose. Never reads the clone's `refs/remotes/origin/<wb>` or
+ * its reflog; every ancestry question is read in the runner's private repository (an old tip that cannot be read there
+ * is skipped). A tip the runner cannot read there: no answer (null) and an error is marked.
  */
-async function rewrittenRemote(repo: Repo, wb: string): Promise<{ unique: string[] } | null> {
-  const local = `refs/heads/${wb}`;
-  const origin = `refs/remotes/origin/${wb}`;
-  if (await isAncestor(repo, local, origin)) return null;
-  const log = await repo.git(['log', '-g', '--format=%H', '-n', '100', origin]);
-  if (log.exitCode !== 0) return null;
-  const olds = [
-    ...new Set(
-      log.stdout
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean),
-    ),
-  ];
-  let dropped = false;
-  for (const o of olds) {
-    if (await isAncestor(repo, o, origin)) continue;
-    if ((await isAncestor(repo, local, o)) || (await isAncestor(repo, o, local))) {
-      dropped = true;
-      break;
-    }
+async function rewrittenRemote(
+  repo: Repo,
+  res: HygieneRepoResult,
+  wb: string,
+  tip: string,
+  originSha: string,
+  priorOriginRead: string | null = null,
+): Promise<{ unique: string[] } | null> {
+  const olds = new Set(await originTipsSeen(repo.path, { branches: [wb] }));
+  if (priorOriginRead) olds.add(priorOriginRead);
+  const rec = await latestTip(repo.path, `refs/heads/${wb}`).catch(() => null);
+  if (rec && (rec.pushed || rec.how === 'merged')) olds.add(rec.sha);
+  olds.delete(originSha);
+  try {
+    return await withTrustedHistory(repo.path, async (h) => {
+      if (await h.isAncestor(tip, originSha)) return null;
+      const readable: string[] = [];
+      let dropped = false;
+      for (const o of olds) {
+        try {
+          if (!dropped) {
+            if (await h.isAncestor(o, originSha)) {
+              readable.push(o);
+              continue;
+            }
+            if ((await h.isAncestor(tip, o)) || (await h.isAncestor(o, tip))) dropped = true;
+          }
+          readable.push(o);
+        } catch {
+          // an old tip that cannot be read in the private repository is skipped
+        }
+      }
+      if (!dropped) return null;
+      return { unique: (await h.only(tip, [originSha, ...readable])).reverse() };
+    });
+  } catch (err) {
+    mark(res, 'error', err instanceof Error ? err.message : String(err));
+    return null;
   }
-  if (!dropped) return null;
-  const r = await repo.git(['rev-list', '--reverse', local, '--not', origin, ...olds]);
-  return { unique: r.stdout.split('\n').filter(Boolean) };
 }
 
 /**
@@ -451,12 +484,6 @@ export async function hygieneRepo(
     return done();
   }
   const hasLocal = !!(await revParse(spec.localPath, `refs/heads/${wb}`));
-  const hasRemoteRef = !!(await revParse(spec.localPath, `refs/remotes/origin/${wb}`));
-  if (!hasLocal && !hasRemoteRef) {
-    res.uncommitted = dirty;
-    mark(res, 'branch_missing', `the working branch ${wb} exists neither locally nor on origin`);
-    return done();
-  }
 
   // gate-fixes-2 Rule B: origin's tip from the network (`ls-remote`), read once and used as a sha everywhere below, never
   // `refs/remotes/origin/<wb>` (an agent session can change it). The local tip is read once too (B2, B3).
@@ -466,10 +493,16 @@ export async function hygieneRepo(
   let online = false;
   let fromOrigin: OriginRefs | null = null;
   let unreadWhy = 'origin could not be fetched';
+  /** origin's tip of `wb` at the runner's previous hygiene read (kept in its private store, so it outlives a restart). */
+  let priorOriginRead: string | null = null;
   if (remote && fetched) {
     try {
       fromOrigin = await originRefs(spec.localPath, 'all', repo.net ?? undefined);
+      // GWP-108: the runner's own record of origin's tips (a later run tells a force-update from it)
+      await noteOriginTips(spec.localPath, fromOrigin.tips, 'ls-remote');
       originSha = fromOrigin.tips.get(wb) ?? null;
+      priorOriginRead = (await latestTip(spec.localPath, originReadRef(wb)))?.sha ?? null;
+      if (originSha) await recordTip(spec.localPath, originReadRef(wb), originSha, 'origin-read');
       if (originSha && !(await hasCommit(spec.localPath, originSha))) {
         unreadWhy = `origin's ${wb} (${originSha.slice(0, 10)}) is not in this clone after the fetch`;
         mark(res, 'error', unreadWhy);
@@ -480,6 +513,20 @@ export async function hygieneRepo(
       mark(res, AUTH_RE.test(why) ? 'auth_failed' : 'error', `git ls-remote failed: ${first(why)}`);
     }
   } else if (remote && !reachable) unreadWhy = 'origin could not be reached with the app identity';
+  // GWP-108: whether origin has the working branch comes from origin's answer, never the clone's `refs/remotes/origin`
+  if (!hasLocal) {
+    const originHas = !remote ? false : online && fromOrigin ? fromOrigin.tips.get(wb) != null : null;
+    if (originHas === false) {
+      res.uncommitted = dirty;
+      mark(res, 'branch_missing', `the working branch ${wb} exists neither locally nor on origin`);
+      return done();
+    }
+    if (originHas === null) {
+      res.uncommitted = dirty;
+      mark(res, 'error', `origin of ${basename(spec.localPath)} could not be read for ${wb}: ${unreadWhy}`);
+      return done();
+    }
+  }
   const ref = `refs/heads/${wb}`;
   const tip = hasLocal ? await revParse(spec.localPath, ref) : null;
   const notPushed = (why: string, sha?: string) => {
@@ -600,8 +647,8 @@ export async function hygieneRepo(
 
   // A remote that was force-updated is followed, never merged back (and the dropped commits are never sent again).
   let rewritten = false;
-  if (online && originSha && tip && hasRemoteRef) {
-    const rw = await rewrittenRemote(repo, wb);
+  if (online && originSha && tip) {
+    const rw = await rewrittenRemote(repo, res, wb, tip, originSha, priorOriginRead);
     if (rw) {
       rewritten = true;
       if (dirty.length > 0) await stashOrDefer();
@@ -625,7 +672,7 @@ export async function hygieneRepo(
       else if (tip === originSha) {
         // in order
         res.pushChecked = true;
-      } else if (await isAncestor(repo, tip, originSha)) {
+      } else if (await isAncestor(repo, res, tip, originSha)) {
         // behind: fast-forward onto the Rule B sha (B3: detached, compare-and-swap), recorded as the runner's move
         res.pushChecked = true; // nothing of the local tip is unpushed
         if (shiftBusy) defer(`update ${wb} from origin`);
@@ -641,7 +688,7 @@ export async function hygieneRepo(
             res.actions.push(`${wb} not updated yet: your own unsaved edits are in the way`);
           else mark(res, 'error', `${wb} could not be moved forward to origin/${wb}: ${m.reason}`);
         }
-      } else if (await isAncestor(repo, originSha, tip)) await pushTip(tip);
+      } else if (await isAncestor(repo, res, originSha, tip)) await pushTip(tip);
       else if (shiftBusy) {
         // F6a: diverged while a card shift runs: the update waits, never a conflict here
         defer(`update ${wb} from origin`);
@@ -677,8 +724,8 @@ export async function hygieneRepo(
       else if (tip === originSha) {
         // in order
         res.pushChecked = true;
-      } else if (await isAncestor(repo, originSha, tip)) await pushTip(tip);
-      else if (await isAncestor(repo, tip, originSha)) {
+      } else if (await isAncestor(repo, res, originSha, tip)) await pushTip(tip);
+      else if (await isAncestor(repo, res, tip, originSha)) {
         res.pushChecked = true; // behind: nothing of the local tip is unpushed
         if (shiftBusy) defer(`update ${wb} from origin`);
         else if (!(await checkedOut(repo)).has(wb)) {
@@ -753,8 +800,9 @@ export async function hygieneRepo(
     for (const b of spec.finishedBranches) {
       if (handled.has(b)) continue;
       if (!isSafeGitRef(b) || busy.has(b) || !mayDeleteLocal(deps.ledger, repoKey, b, tidyCtx)) continue;
-      if (!(await revParse(spec.localPath, `refs/heads/${b}`))) continue;
-      if (!(await isAncestor(repo, `refs/heads/${b}`, target))) continue;
+      const bSha = await revParse(spec.localPath, `refs/heads/${b}`);
+      if (!bSha) continue;
+      if (!(await isAncestor(repo, res, bSha, target))) continue;
       if ((await repo.git(['branch', '-D', '--', b], true)).exitCode === 0) res.removedBranches.push(b);
     }
     if (res.removedBranches.length)
