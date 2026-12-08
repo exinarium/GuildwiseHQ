@@ -91,6 +91,7 @@ A generated cover is stored once in three sizes and served at stable addresses:
 /blog/cover/g/<assetKey>-1200x630.png    list, article, previews, RSS, Facebook, LinkedIn, X, Bluesky
 /blog/cover/g/<assetKey>-1080x1080.png   Instagram (square)
 /blog/cover/g/<assetKey>-1280x720.png    wide (16:9)
+/blog/cover/g/<assetKey>-1080x1080.jpg   the square as JPEG (Instagram Reel cover; branded pictures only)
 ```
 
 The key is a hash of the images' content, so the address of a picture never changes and the responses carry
@@ -109,10 +110,16 @@ stock cover. A post submitted with its own `generated` cover gets no job. See "I
 background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
 cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its
 1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
-for the post gets the 1280x720 size as its thumbnail. The 1080x1080 size is stored but is not sent to Instagram.
+for the post gets the 1280x720 size as its thumbnail. When the post's Short goes to Instagram, the 1080x1080 size is
+the Reel's cover (`cover_url`): Instagram takes JPEG covers only and fetches them itself, so the server also serves the
+square as `<assetKey>-1080x1080.jpg` (encoded once from the stored PNG, same headers). Articles are still not shared to
+Instagram as photos. If Instagram refuses a Reel that carried the cover (at the container or while processing), the
+share fails with a plain message, and Retry posts the Reel without the cover. Reels of releases, tutorials and
+recorded help videos, and Shorts of articles without a branded picture, go out exactly as before.
 Changing the title or the generated background removes the branded picture and a new one is made. Posts without a
 generated cover, and posts without a branded picture yet, show exactly what they showed before. In the app, the
-social post review shows which picture goes to which network, and the video review shows the YouTube thumbnail.
+social post review shows which picture goes to which network, and the video review shows the YouTube thumbnail or
+the Instagram Reel cover.
 
 ## Calls
 

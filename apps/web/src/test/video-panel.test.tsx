@@ -242,7 +242,13 @@ describe('Videos tab', () => {
       video({
         instagramCoverUrl: url,
         shares: [
-          { network: 'instagram', status: 'sent', url: null, error: null, cover: { status: 'sent', error: null } },
+          {
+            network: 'instagram',
+            status: 'sent',
+            url: null,
+            error: null,
+            cover: { status: 'sent', error: null },
+          },
         ],
       }),
     ];
@@ -253,7 +259,9 @@ describe('Videos tab', () => {
     expect(fig.querySelector('img')?.getAttribute('src')).toBe(url);
     expect(fig.textContent).toContain("Instagram Reel cover: the article's branded picture");
     expect(fig.textContent).not.toContain('cd'.repeat(32));
-    expect(screen.getByTestId('video-share-cover').textContent).toContain("cover image: the article's branded picture");
+    expect(screen.getByTestId('video-share-cover').textContent).toContain(
+      "cover image: the article's branded picture",
+    );
     first.unmount();
 
     // a refused cover: the share line says Retry posts the Reel without it

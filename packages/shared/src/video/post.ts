@@ -262,9 +262,7 @@ export const VideoShareSchema = z.object({
    * Instagram only: the Reel cover (the article's branded square). `sent` went with the Reel; `refused` means Instagram
    * refused the Reel while it carried the cover, and a retry posts it without the cover. Absent when no cover was sent.
    */
-  cover: z
-    .object({ status: z.enum(['sent', 'refused']), error: z.string().nullable() })
-    .nullish(),
+  cover: z.object({ status: z.enum(['sent', 'refused']), error: z.string().nullable() }).nullish(),
 });
 export type VideoShare = z.infer<typeof VideoShareSchema>;
 

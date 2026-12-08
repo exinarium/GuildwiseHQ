@@ -63,7 +63,7 @@ const UPLOAD_LABEL = {
 /** The only address the Reel cover preview may have: a composed square served by this site. */
 const SQUARE_PREVIEW_RE = /^\/blog\/cover\/g\/[0-9a-f]{64}-1080x1080\.png$/;
 
-const AUDIT_FORM ='https://support.google.com/youtube/contact/yt_api_form';
+const AUDIT_FORM = 'https://support.google.com/youtube/contact/yt_api_form';
 
 /** About 2.6 spoken words a second, plus a short pause per cue. */
 const estimateSeconds = (texts: string[]): number =>
@@ -339,8 +339,8 @@ export function VideoReview({
               className="rounded-card border border-border"
             />
             <figcaption className="text-sm text-muted">
-              Instagram Reel cover: the article's branded picture. The feed shows the whole square; the Reels tab
-              shows its centre strip.
+              Instagram Reel cover: the article's branded picture. The feed shows the whole square; the Reels
+              tab shows its centre strip.
             </figcaption>
           </figure>
         )}
@@ -480,7 +480,7 @@ export function VideoReview({
                 <span data-testid="video-share-cover">
                   {s.cover.status === 'refused'
                     ? ' · Instagram refused the Reel with its cover image; Retry posts it without the cover image'
-                    : ' · cover image: the article\'s branded picture'}
+                    : " · cover image: the article's branded picture"}
                 </span>
               )}
               {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}

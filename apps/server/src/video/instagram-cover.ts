@@ -34,7 +34,10 @@ export function readIgCover(detail: unknown): IgCover | undefined {
 }
 
 const takesCover = (post: Row): boolean =>
-  post.kind === 'article' && post.format === 'short' && typeof post.ref === 'string' && !isLibraryRef(post.ref);
+  post.kind === 'article' &&
+  post.format === 'short' &&
+  typeof post.ref === 'string' &&
+  !isLibraryRef(post.ref);
 
 /** The composed square of the article behind an article Short, or null (then the Reel goes out exactly as before). */
 export async function instagramCoverKey(ctx: Ctx, post: Row): Promise<string | null> {
@@ -42,9 +45,11 @@ export async function instagramCoverKey(ctx: Ctx, post: Row): Promise<string | n
   const b = await one(ctx.pool, 'SELECT content, cover_composed FROM blog_posts WHERE slug=$1', [post.ref]);
   const key = b ? composedKeyOf(coverRefOf(b)) : null;
   if (!key) return null;
-  const has = await one(ctx.pool, `SELECT 1 AS ok FROM blog_cover_assets WHERE asset_key=$1 AND size='1080x1080'`, [
-    key,
-  ]);
+  const has = await one(
+    ctx.pool,
+    `SELECT 1 AS ok FROM blog_cover_assets WHERE asset_key=$1 AND size='1080x1080'`,
+    [key],
+  );
   return has ? key : null;
 }
 

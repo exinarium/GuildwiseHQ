@@ -67,7 +67,9 @@ export function imageForNetwork(origin: string, cover: CoverRef, target: CoverTa
  */
 export function squareImageUrl(origin: string, cover: CoverRef): string | null {
   const key = composedKeyOf(cover);
-  return key ? coverUrl(origin, { defaultKey: cover.defaultKey, composed: { assetKey: key } }, '1080x1080') : null;
+  return key
+    ? coverUrl(origin, { defaultKey: cover.defaultKey, composed: { assetKey: key } }, '1080x1080')
+    : null;
 }
 
 /** `<assetKey>-<size>.png` -> its parts, or null. The only parser of a generated cover's file name. */

@@ -50,13 +50,6 @@ import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
 import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
-import {
-  coverRefusedMessage,
-  type IgCover,
-  instagramCoverJpegUrl,
-  instagramCoverKey,
-  readIgCover,
-} from './instagram-cover.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
@@ -67,6 +60,13 @@ import {
   rejectionReasons,
   sameArtifact,
 } from './file-rejection.ts';
+import {
+  coverRefusedMessage,
+  type IgCover,
+  instagramCoverJpegUrl,
+  instagramCoverKey,
+  readIgCover,
+} from './instagram-cover.ts';
 import { libraryCatalog } from './library.ts';
 import { signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';
@@ -1020,7 +1020,12 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       const key = await instagramCoverKey(ctx, post);
       const prev = readIgCover(detail);
       if (key && !(prev?.status === 'refused' && prev.assetKey === key)) {
-        detail.igCover = { assetKey: key, status: 'sent', at: now.toISOString(), error: null } satisfies IgCover;
+        detail.igCover = {
+          assetKey: key,
+          status: 'sent',
+          at: now.toISOString(),
+          error: null,
+        } satisfies IgCover;
         instagramCoverUrl = instagramCoverJpegUrl(ctx.config.publicOrigin, key);
       }
     }

@@ -569,7 +569,9 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
       upload: share ? uploadDto(share) : null,
       crossPost,
       ...(thumbs.has(p.id) ? { youtubeThumbnailUrl: thumbs.get(p.id) } : {}),
-      ...(covers.has(p.id) ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) } : {}),
+      ...(covers.has(p.id)
+        ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) }
+        : {}),
     };
   });
 }
