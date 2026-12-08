@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { type APIRequestContext, expect, request, test } from '@playwright/test';
 import { q } from '../support/db.ts';
 import { BASE_URL, DATABASE_URL, ROOT, SMTP_URL } from '../support/env.ts';
@@ -281,6 +282,169 @@ test('the platform editor opens a post with a brief and a save keeps the brief',
   expect(after.title).toBe(`Edited in the editor ${r.body.slug}`);
   expect(after.coverImage.generated?.brief).toEqual(BRIEF);
   await ctx.close();
+  await key.dispose();
+});
+
+// ---- the picture job: a stored brief is its prompt, and the picture it brings keeps the brief
+
+const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+function crc32(buf: Buffer) {
+  let c = ~0;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+function pngChunk(type: string, data: Buffer) {
+  const t = Buffer.concat([Buffer.from(type), data]);
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const c = Buffer.alloc(4);
+  c.writeUInt32BE(crc32(t));
+  return Buffer.concat([len, t, c]);
+}
+/** A plain RGB PNG of w x h; `shade` makes each candidate a different picture. */
+function png(w: number, h: number, shade: number) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.alloc(1 + w * 3);
+  for (let x = 0; x < w; x++) {
+    row[1 + x * 3] = shade;
+    row[2 + x * 3] = (x * 255) / w;
+    row[3 + x * 3] = 180;
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+const SIZES = ['1200x630', '1080x1080', '1280x720'] as const;
+
+type Job = { id: string; brief: { prompt: string; source: string; style: string } };
+const jobOf = async (postId: string) =>
+  (
+    await q<Job>(
+      `SELECT id, brief FROM image_jobs WHERE subject_kind='blog_post' AND subject_id=$1 ORDER BY created_at`,
+      [postId],
+    )
+  )[0];
+
+test('the picture job of a post with a brief uses the brief; the picture it brings keeps the brief', async () => {
+  const key = await writerKey();
+  const r = await submit(key, { ...content(slug()), artDirection: BRIEF });
+  expect(r.status).toBe(201);
+  const g = r.body.coverImage.generated;
+
+  // queued with the brief's own prompt, not one derived from the article
+  const job = await jobOf(r.body.id);
+  expect(job, 'an image job is queued for the post').toBeTruthy();
+  expect(job?.brief.source).toBe('post_prompt');
+  expect(job?.brief.prompt).toBe(g.prompt);
+  expect(job?.brief.style).toBe('brand');
+
+  // a dropped brief never reaches the picture job: the job is derived from the article
+  const bad = await submit(key, {
+    ...content(slug()),
+    artDirection: { ...BRIEF, subject: 'a woman at a desk' },
+  });
+  expect(bad.status).toBe(201);
+  const badJob = await jobOf(bad.body.id);
+  expect(badJob?.brief.source).toBe('derived');
+  expect(badJob?.brief.prompt).not.toContain('woman');
+
+  // a render worker of this spec's own picks the job up first (oldest first) and brings three pictures
+  const token = `aomv_${randomBytes(32).toString('base64url')}`;
+  const workerId = randomUUID();
+  await q(`INSERT INTO render_workers (id, name, token_hash, created_at) VALUES ($1, $2, $3, now())`, [
+    workerId,
+    `e2e art direction ${RUN}`,
+    sha256(token),
+  ]);
+  await q(`UPDATE image_jobs SET created_at = '2000-01-01' WHERE id = $1`, [job?.id]);
+  const firstKeyParts: string[] = [];
+  const w = await request.newContext({
+    baseURL: BASE_URL,
+    extraHTTPHeaders: { authorization: `Bearer ${token}` },
+  });
+  try {
+    const claim = await w.post('/api/render/image-jobs/claim', { data: { version: '999.0.0' } });
+    expect(claim.status(), await claim.text()).toBe(200);
+    const c = await claim.json();
+    expect(c.jobId).toBe(job?.id);
+    expect(c.input.prompt).toBe(g.prompt);
+    expect(c.input.prompt).toContain(BRIEF.subject);
+
+    const files: Record<string, { sha256: string; size: number }> = {};
+    for (let n = 1; n <= 3; n++) {
+      for (const size of SIZES) {
+        const [wd, ht] = size.split('x').map(Number) as [number, number];
+        const body = png(wd, ht, 40 * n);
+        const name = `c${n}-${size}.png`;
+        const put = await w.put(c.uploadUrls[name], {
+          data: body,
+          headers: { 'content-type': 'application/octet-stream', 'x-content-sha256': sha256(body) },
+        });
+        expect(put.ok(), `${name}: ${await put.text()}`).toBeTruthy();
+        files[name] = { sha256: sha256(body), size: body.length };
+        if (n === 1) firstKeyParts.push(sha256(body));
+      }
+    }
+    const done = await w.post(`/api/render/image-jobs/${c.jobId}/complete`, {
+      data: { attempt: c.attempt, files },
+    });
+    expect(done.ok(), await done.text()).toBeTruthy();
+    expect(await done.json()).toEqual({ status: 'done', candidates: 3, picked: true });
+  } finally {
+    await q(`UPDATE render_workers SET revoked_at = now() WHERE id = $1`, [workerId]);
+    await w.dispose();
+  }
+
+  // the picture replaces the stock cover; the brief and its prompt stay on the post
+  const pictureKey = sha256(firstKeyParts.join('\n'));
+  const admin = await (await platform.get(`/api/platform/blog/posts/${r.body.id}`)).json();
+  const after = admin.coverImage.generated;
+  expect(after.assetKey).toBe(pictureKey);
+  expect(after.brief).toEqual(BRIEF);
+  expect(after.prompt).toBe(g.prompt);
+  expect(after.candidates).toHaveLength(3);
+  expect(await eventTypes(r.body.id)).toEqual([
+    'BlogPostSubmitted',
+    'BlogPostCoverChosen',
+    'BlogPostCoverChosen',
+  ]);
+  // and it is a candidate for the branded image (the video worker composes it; not running in this stack)
+  const composable = await q<{ id: string }>(
+    `SELECT id FROM blog_posts WHERE id=$1 AND content->'coverImage'->'generated'->>'assetKey' IS NOT NULL
+       AND cover_composed IS NULL`,
+    [r.body.id],
+  );
+  expect(composable).toHaveLength(1);
+
+  // published: the page and the public JSON show the picture, never the brief
+  const pub = await platform.post(`/api/platform/blog/posts/${r.body.id}/publish`);
+  expect(pub.ok(), await pub.text()).toBeTruthy();
+  const anon = await request.newContext({ baseURL: BASE_URL });
+  const html = await (await anon.get(`/blog/${r.body.slug}`)).text();
+  expect(html).toContain(`/blog/cover/g/${pictureKey}-1200x630.png`);
+  expect(html).not.toContain('/blog/cover/ai-agents.png');
+  for (const text of [BRIEF.subject, BRIEF.visualMetaphor, BRIEF.compositionNotes])
+    expect(html).not.toContain(text);
+  expect((await anon.get(`/blog/cover/g/${pictureKey}-1200x630.png`)).status()).toBe(200);
+  await anon.dispose();
+  const json = await (await platform.get(`/api/blog/posts/${r.body.slug}`)).json();
+  expect(json.coverImage.generated?.assetKey).toBe(pictureKey);
+  // a cover with a picture shows its prompt as any generated cover does; the brief itself stays private
+  expect(json.coverImage.generated).not.toHaveProperty('brief');
+  const { prompt: _prompt, ...rest } = json.coverImage.generated;
+  const shown = JSON.stringify({ ...json, coverImage: { ...json.coverImage, generated: rest } });
+  for (const text of [BRIEF.subject, BRIEF.visualMetaphor, BRIEF.compositionNotes])
+    expect(shown).not.toContain(text);
   await key.dispose();
 });
 
