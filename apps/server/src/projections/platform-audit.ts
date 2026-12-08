@@ -779,6 +779,24 @@ export const platformAuditProjectors: Record<string, Projector> = {
       meta: p.meta,
     };
   }),
+  AnalyticsReportingChanged: always(async (_tx, e) => {
+    const p = ev<'AnalyticsReportingChanged'>(e).payload;
+    const text: Record<(typeof p.change)[number], string> = {
+      propertyId: p.propertyId ? `property ID changed to ${p.propertyId}` : 'property ID changed',
+      clientId: 'client ID changed',
+      clientSecretReplaced: 'client secret replaced',
+      connected: 'connected',
+      disconnected: 'disconnected',
+      reconnectNeeded: 'reconnect needed',
+    };
+    const words = p.change.map((c) => text[c]);
+    return {
+      action: e.event.type,
+      summary: `Google Analytics reporting: ${words.join(', ')}${p.by === null ? ' (system change)' : ''}`,
+      details: { change: p.change, ...(p.propertyId !== undefined ? { propertyId: p.propertyId } : {}) },
+      meta: p.meta,
+    };
+  }),
   PlatformBlockAdded: always(async (_tx, e) => {
     const p = ev<'PlatformBlockAdded'>(e).payload;
     return {

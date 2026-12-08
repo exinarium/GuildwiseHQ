@@ -11,6 +11,8 @@ export const orgScope = (orgId: string) => ({ orgId, projectId: null, audience: 
 /** Per-user events (workstations, addressed items): only that user's browser receives them. */
 export const userScope = (userId: string) =>
   ({ orgId: null, projectId: null, audience: 'user', userId }) as const;
+/** Platform-wide events only a super admin's browser receives. */
+export const adminScope = { orgId: null, projectId: null, audience: 'admin' } as const;
 export const userActor = (id: string) => ({ kind: 'user', id }) as const;
 export const agentActor = (id: string) => ({ kind: 'agent', id }) as const;
 export const runnerActor = (workstationId: string) => ({ kind: 'runner', id: workstationId }) as const;

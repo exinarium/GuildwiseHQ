@@ -94,4 +94,32 @@ export const platformEvents = [
       meta: EventMetaSchema,
     }),
   ),
+  /**
+   * The cloud's Google Analytics reporting settings changed. Field names only, never a client ID, secret or token
+   * value; a null `by` is a system change (for example reconnectNeeded).
+   */
+  defineEvent(
+    'AnalyticsReportingChanged',
+    z.object({
+      change: z
+        .array(
+          z.enum([
+            'propertyId',
+            'clientId',
+            'clientSecretReplaced',
+            'connected',
+            'disconnected',
+            'reconnectNeeded',
+          ]),
+        )
+        .min(1),
+      propertyId: z
+        .string()
+        .regex(/^\d{1,20}$/)
+        .nullable()
+        .optional(),
+      by: Id.nullable(),
+      meta: EventMetaSchema.optional(),
+    }),
+  ),
 ] as const;
