@@ -44,7 +44,7 @@ describe('NetworkImages', () => {
     expect(within(yt).getByRole('img').getAttribute('src')).toBe(`/blog/cover/g/${K}-1280x720.png`);
     const ig = screen.getByTestId('network-images-instagram');
     expect(ig.textContent).toContain('Gets the video only.');
-    expect(ig.textContent).toContain('not posted yet');
+    expect(ig.textContent).toContain("this square picture is the Reel's cover");
     expect(within(ig).getByRole('img').getAttribute('src')).toBe(`/blog/cover/g/${K}-1080x1080.png`);
     // no keys or ids in the visible text
     const text = screen.getByTestId('network-images').textContent ?? '';
