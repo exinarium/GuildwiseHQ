@@ -40,6 +40,7 @@ import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
+import { imageJobWatch } from '../video/image-jobs.ts';
 import { videoWatch } from '../video/sweep.ts';
 
 const TICK_MS = 15_000;
@@ -244,6 +245,8 @@ export class Scheduler {
     await blogDigestTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'blog digest failed'));
     // the video schedule: a post that will not be rendered in time slips, and the owner hears about it (DB only)
     await videoWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'video watch failed'));
+    // image jobs: lease timeouts, unclaimed jobs expire, staged files are pruned (DB only)
+    await imageJobWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'image job watch failed'));
   }
 
   /** The interests' run schedules, then their delivery schedules (digests to the desk within the quiet cap). */

@@ -54,6 +54,7 @@ import {
   touchWorker,
   workerByToken,
 } from '../video/render-workers.ts';
+import { imageJobRoutes } from './image-jobs.ts';
 import { typed } from './util.ts';
 
 /**
@@ -406,5 +407,8 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
         return { worker: await revokeRenderWorker(ctx, s.user.id, req.params.id) };
       },
     );
+
+    // the image job queue (generated cover backgrounds): same worker tokens and limits, a queue of its own
+    await fastify.register(imageJobRoutes(ctx, { worker }));
   };
 }
