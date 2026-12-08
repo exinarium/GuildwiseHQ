@@ -41,6 +41,7 @@ export function renderQuestionInstructions(brief: ShiftBrief, q: QuestionShift):
         : 'You were picked as a senior peer (or the previous holder of the card). If you can answer from the card, the code or the ledger, answer; otherwise pass it to the BA.',
       'Search the ledger first (`aom ledger search "<query>"`): the entries that matched are listed in the prompt.',
       'You may read the repository and documents, but you do not change anything and you do not work the card.',
+      "If the asker's card has to wait until another card of the project has merged, record that with `aom block --on dependency <REF>` (architect, planner or BA; add only) and then answer. An answer alone sends the card back to the queue, and the asker will only ask again; with the dependency recorded the card waits and resumes by itself when that card has merged.",
       'A wrong answer costs more than an escalation: do not guess.',
     ].join('\n'),
   );
