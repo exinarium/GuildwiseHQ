@@ -29,9 +29,10 @@ import {
   YouTubeError,
   type YouTubeVideoStatus,
 } from '../src/video/youtube.ts';
-import { createTestApp, type TestApp } from './helpers/app.ts';
+import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { blogContent, CaptureMailer, FakeSocial } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
 import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
@@ -482,28 +483,23 @@ describe('review and upload', () => {
       q(`SELECT status, data FROM desk_items WHERE subject_key=$1 ORDER BY created_at`, [
         thumbnailNoticeKey('UC123'),
       ]);
-    // the platform team as the sweep reads it (an organisation; the notice needs no project)
+    // the platform team as production designates it: a real organisation and project (made through events, so a
+    // later projection rebuild in this file replays the Desk items onto an organisation that exists)
+    let team: { orgId: string; projectId: string } | null = null;
     const designate = async () => {
-      const orgId = randomUUID();
-      await q(
-        `INSERT INTO organizations (id, name, owner_user_id, status, status_changed_at, plan, created_via, created_at)
-         VALUES ($1,'Platform',$2,'active',now(),'team','cli',now())`,
-        [orgId, sa.id],
-      );
-      await q(
-        `INSERT INTO platform_settings (key, value, updated_by, updated_at) VALUES ($1,$2::jsonb,NULL,now())
-         ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
-        [PLATFORM_TEAM_KEY, JSON.stringify({ orgId, projectId: randomUUID() })],
-      );
-      seededOrg = orgId;
+      if (!team) {
+        const owner = await t.userSession(uniqueEmail('video-platform-owner'));
+        const p = await ok(
+          t.req('POST', '/api/projects', { cookie: owner.cookie, body: { key: 'VYT', name: 'Platform' } }),
+          201,
+        );
+        team = { orgId: owner.id, projectId: p.project.id };
+      }
+      await designatePlatformTeam(t, team.orgId, team.projectId);
     };
-    let seededOrg: string | null = null;
     const undesignate = async () => {
+      await clearPlatformTeam(t);
       await q(`DELETE FROM platform_settings WHERE key=$1`, [PLATFORM_TEAM_KEY]);
-      if (!seededOrg) return;
-      await q(`DELETE FROM desk_items WHERE org_id=$1`, [seededOrg]);
-      await q(`DELETE FROM organizations WHERE id=$1`, [seededOrg]);
-      seededOrg = null;
     };
     afterAll(async () => {
       await undesignate();
@@ -2312,3 +2308,128 @@ function reviseTitle(id: string, title: string) {
     script: { ...script('article', 'long', 'x'), title, meta: { ...LONG.meta, title } },
   });
 }
+
+describe("the video cross-post's picture, and posts made before generated thumbnails", () => {
+  const NETS = ['bluesky', 'linkedin', 'x'] as const;
+  beforeAll(async () => {
+    await settings({
+      enabled: true,
+      schedule: {
+        long: { days: ALL_DAYS, renderLeadHours: 168 },
+        short: { days: ALL_DAYS, renderLeadHours: 168 },
+      },
+    });
+    await connectYoutube();
+    await ok(
+      api('PUT', '/api/platform/social/channels/facebook', {
+        accountId: '12345',
+        accountName: 'FB',
+        accessToken: 'EAAB-secret-facebook-token-123456',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/linkedin', {
+        accountId: '5515715',
+        accountName: 'LinkedIn',
+        accessToken: 'linkedin-secret-token-0123456789',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/x', {
+        apiKey: 'key12345',
+        apiSecret: 'sssss12345',
+        accessToken: 'atoken-12345',
+        accessSecret: 'asecret',
+        accountName: 'X',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/bluesky', {
+        handle: 'gw.bsky.social',
+        appPassword: 'abcd-efgh-ijkl',
+      }),
+    );
+  });
+  afterAll(async () => {
+    await q(`DELETE FROM social_channels WHERE network = ANY($1::text[])`, [[...NETS]]);
+  });
+  beforeEach(clean);
+
+  /** fakeRender, but the long video's thumbnail is a generated thumb.jpg (as with a usable background). */
+  const jpgRender: RenderFn = async (sc, opts) => {
+    const out = await fakeRender(sc, opts);
+    if (out.artifacts.thumb) {
+      rmSync(out.artifacts.thumb);
+      const jpg = join(opts.outDir, 'thumb.jpg');
+      writeFileSync(jpg, 'jpeg bytes');
+      out.artifacts.thumb = jpg;
+    }
+    return out;
+  };
+  /** A long tutorial rendered with `render`, uploaded, cross-posted, the cross-post approved and shared. */
+  async function crossPosted(ref: string, render: RenderFn) {
+    const p = await approved('tutorial', 'long', ref);
+    await videoTick(t.app.ctx, { render });
+    expect((await post(p.id)).upload.status).toBe('sent');
+    const cp = await ok(api('POST', `/api/platform/video/posts/${p.id}/crosspost`));
+    await ok(api('POST', `/api/platform/social/posts/${cp.crossPost.id}/approve`));
+    await socialTick(t.app.ctx);
+    const calls = new Map(social.calls.map((c) => [c.network, c.p]));
+    return { id: p.id as string, crossPostId: cp.crossPost.id as string, calls };
+  }
+
+  it('Bluesky and LinkedIn get the same generated thumb.jpg as YouTube; Facebook and X are unchanged', async () => {
+    const { id, calls } = await crossPosted('xpost-generated', jpgRender);
+    const thumb = yt.thumbFiles[0] as string;
+    expect(thumb).toMatch(/thumb\.jpg$/);
+    const render = (await q(`SELECT artifacts FROM video_renders WHERE post_id=$1`, [id]))[0];
+    expect(render?.artifacts.thumb).toMatch(/thumb\.jpg$/);
+    for (const n of ['bluesky', 'linkedin'] as const) {
+      const p = calls.get(n);
+      expect(p?.imageFile).toBe(thumb);
+      expect(p?.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+    for (const n of ['facebook', 'x'] as const) {
+      const p = calls.get(n);
+      expect(p).toBeDefined();
+      expect(p && 'imageFile' in p).toBe(false);
+      expect(p?.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+
+  it('a template thumb.png: no network gets a picture file, the payload is as before', async () => {
+    const { calls } = await crossPosted('xpost-template', fakeRender);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.png$/);
+    expect([...calls.keys()].sort()).toEqual(['bluesky', 'facebook', 'linkedin', 'x']);
+    for (const p of calls.values()) {
+      expect(Object.keys(p).sort()).toEqual(
+        ['accessToken', 'accountId', 'description', 'imageUrl', 'link', 'tags', 'text', 'title'].sort(),
+      );
+      expect(p.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+
+  it('replay: posts and cross-posts made without a short title rebuild to the same rows, and a short title survives', async () => {
+    const old = await crossPosted('replay-old', fakeRender); // a script as before: no thumbnailTitle
+    expect(script('tutorial', 'long', 'x')).not.toHaveProperty('thumbnailTitle');
+    const brief = await submit('article', 'long', 'replay-brief', {
+      script: { ...script('article', 'long', 'replay-brief'), thumbnailTitle: 'Agents that ship' },
+    });
+    const ids = [old.id, brief.id];
+    const posts = () => q(`SELECT * FROM video_posts WHERE id = ANY($1::uuid[]) ORDER BY id`, [ids]);
+    const socials = () => q(`SELECT * FROM social_posts WHERE id=$1`, [old.crossPostId]);
+    const before = { posts: await posts(), socials: await socials() };
+    expect(before.posts).toHaveLength(2);
+    expect(before.socials).toHaveLength(1);
+    await rebuildProjections(t.app.ctx.pool, t.app.ctx.store);
+    expect(await posts()).toEqual(before.posts);
+    expect(await socials()).toEqual(before.socials);
+    expect((await post(brief.id)).script.thumbnailTitle).toBe('Agents that ship');
+    expect((await post(old.id)).script).not.toHaveProperty('thumbnailTitle');
+    // the old cross-post shares exactly as before: the stock cover, no picture file
+    for (const p of old.calls.values()) {
+      expect(p).not.toHaveProperty('imageFile');
+      expect(p.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+});

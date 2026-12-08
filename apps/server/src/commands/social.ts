@@ -402,6 +402,11 @@ async function loadShareable(
         `SELECT url, status FROM social_shares WHERE post_id=$1 AND network='youtube' AND source='video'`,
         [c.videoPostId],
       );
+      // the same picture as the video's YouTube thumbnail, when it is a generated one (networks that upload a picture)
+      const imageFile =
+        network === 'bluesky' || network === 'linkedin'
+          ? await crossPostThumbnail(ctx, c.videoPostId).catch(() => undefined)
+          : undefined;
       return {
         live: sp.status === 'approved' && yt?.status === 'sent' && !!yt.url,
         at: sp.approved_at ? new Date(sp.approved_at) : null,
@@ -411,12 +416,7 @@ async function loadShareable(
         title: sp.title,
         description: c.summary,
         imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
-        // the same picture as the video's YouTube thumbnail, when it is a generated one
-        ...(await (async () => {
-          if (network !== 'bluesky' && network !== 'linkedin') return {};
-          const imageFile = await crossPostThumbnail(ctx, c.videoPostId).catch(() => undefined);
-          return imageFile ? { imageFile } : {};
-        })()),
+        ...(imageFile ? { imageFile } : {}),
         ...captionFor(network, c.captions, c.summary),
       };
     }
