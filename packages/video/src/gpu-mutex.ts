@@ -54,7 +54,7 @@ class FlockHold {
   constructor(private readonly child: ChildProcess) {
     this.gone = new Promise((r) => {
       if (child.exitCode !== null || child.signalCode !== null) r();
-      else child.once('close', () => r());
+      else child.once('exit', () => r());
     });
   }
   async release(): Promise<void> {
@@ -82,6 +82,8 @@ function flockHold(
 ): Promise<FlockHold | null> {
   if (signal?.aborted) return Promise.reject(abortError());
   const args = [
+    // the lock stays with the flock process alone (not its shell), so killing flock always frees it
+    '--close',
     `--${mode}`,
     ...(block ? [] : ['--nonblock', '--conflict-exit-code', String(BUSY_EXIT)]),
     file,
