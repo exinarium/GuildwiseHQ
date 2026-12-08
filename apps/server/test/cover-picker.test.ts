@@ -79,7 +79,8 @@ async function replayPosts(ids: string[]) {
   }
 }
 
-const videoCols = 'id, kind, format, ref, title, status, revision, script, meta, thumbnail_brief, thumbnail_choice';
+const videoCols =
+  'id, kind, format, ref, title, status, revision, script, meta, thumbnail_brief, thumbnail_choice';
 const videoRows = (ids: string[]) =>
   q(`SELECT ${videoCols} FROM video_posts WHERE id = ANY($1::uuid[]) ORDER BY id`, [ids]);
 
@@ -207,7 +208,9 @@ describe('who may use the picker', () => {
     }
     expect(await contentOf(post.id)).toEqual(before);
     expect(await q('SELECT 1 FROM image_jobs')).toHaveLength(0);
-    expect((await q('SELECT thumbnail_choice FROM video_posts WHERE id=$1', [video]))[0]?.thumbnail_choice).toBeNull();
+    expect(
+      (await q('SELECT thumbnail_choice FROM video_posts WHERE id=$1', [video]))[0]?.thumbnail_choice,
+    ).toBeNull();
   });
 
   it('answers 404 for an unknown post or video', async () => {
@@ -441,7 +444,14 @@ describe('event sourcing', () => {
     await ok(admin('POST', cover(back.post.id, '/stock'), { key: 'how-to' }));
     await ok(admin('POST', cover(back.post.id, '/choose'), { assetKey: back.keys[1] }));
 
-    const ids = [old.id, oldWithPictures.post.id, chosen.post.id, stock.post.id, stockKeep.post.id, back.post.id];
+    const ids = [
+      old.id,
+      oldWithPictures.post.id,
+      chosen.post.id,
+      stock.post.id,
+      stockKeep.post.id,
+      back.post.id,
+    ];
     const before = await blogRows(ids);
     expect(before.find((r) => r.id === old.id)?.cover_parked).toBeNull();
     expect(before.find((r) => r.id === oldWithPictures.post.id)?.cover_parked).toBeNull();
@@ -476,7 +486,12 @@ describe('video thumbnail', () => {
       201,
     );
     const s = await state(thumb(p.id));
-    expect(s).toMatchObject({ candidates: [], requests: [], pending: false, inUse: { kind: 'stock', key: 'template' } });
+    expect(s).toMatchObject({
+      candidates: [],
+      requests: [],
+      pending: false,
+      inUse: { kind: 'stock', key: 'template' },
+    });
     const r = await admin('POST', thumb(p.id, '/stock'), {});
     expect([r.status, r.body.error?.code]).toEqual([400, 'no_thumbnail_choice']);
     expect((await admin('POST', thumb(p.id, '/regenerate'), {})).status).toBe(400);

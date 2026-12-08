@@ -2123,6 +2123,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'Change the text, tags, cover, sources, search texts and the social captions, with the result next to it.',
       },
       {
+        name: 'Cover',
+        text: 'When pictures were made for the post, each one is shown and the one in use says "In use". Use this one makes a picture the cover of the card, the article, link previews and the next social post. Make new covers asks for more pictures (you can change the description first); the status shows while they are made, and Try again asks once more after a failure. Use a stock cover instead switches to a stock picture and keeps the made pictures to choose again later. The cover description is required. Save your changes before you change the cover.',
+      },
+      {
         name: 'Social shares',
         text: 'Whether the post reached each network, with a link, and a button to try again for failed ones.',
       },
