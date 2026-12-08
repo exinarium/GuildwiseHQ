@@ -30,6 +30,8 @@ export const streamId = {
   platformTeam: () => 'platform-team',
   /** The blog writer's topic queue: one stream for the platform, with no organization in it (ceo-blog-topics.md 3.2). */
   blogTopics: () => 'blog-topics',
+  /** The cloud's Google Analytics reporting settings: one platform stream. */
+  analyticsReporting: () => 'analytics-reporting',
   ledger: (id: string) => `ledger-${id}`,
   /** One stream per organization and rule pack (business mode). */
   rulePack: (orgId: string, packId: string) => `rule-pack-${orgId}-${packId}`,
