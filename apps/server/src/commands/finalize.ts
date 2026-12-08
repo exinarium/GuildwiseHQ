@@ -338,16 +338,19 @@ export async function requirementGap(
   ].filter((r) => /^[0-9a-f-]{36}$/i.test(r));
   const agreedRefs = new Set<string>();
   if (refs.length > 0) {
+    // Only an item a person answered counts: never a dismissal, a refusal, or a requirement gap the owner kept open.
+    const agreed = `d.status = 'answered' AND d.answered_by IS NOT NULL
+          AND COALESCE(d.answer_option, '') NOT IN ('rejected', 'dismissed')
+          AND (d.subkind IS DISTINCT FROM $3 OR d.answer_option = 'approved')
+          AND (d.card_id = $2 OR $2 = ANY(d.affected_card_ids))`;
     const found = await rows(
       db,
       `SELECT d.id::text AS ref FROM desk_items d
-        WHERE d.id::text = ANY($1::text[]) AND d.answered_by IS NOT NULL
-          AND (d.card_id = $2 OR $2 = ANY(d.affected_card_ids))
+        WHERE d.id::text = ANY($1::text[]) AND ${agreed}
        UNION
        SELECT l.id::text AS ref FROM ledger_entries l JOIN desk_items d ON d.id = l.source_desk_item_id
-        WHERE l.id::text = ANY($1::text[]) AND d.answered_by IS NOT NULL
-          AND (d.card_id = $2 OR $2 = ANY(d.affected_card_ids))`,
-      [refs, card.id],
+        WHERE l.id::text = ANY($1::text[]) AND ${agreed}`,
+      [refs, card.id, DESK_SUBKIND.requirementGap],
     );
     for (const r of found) agreedRefs.add(String(r.ref).toLowerCase());
   }
@@ -356,6 +359,23 @@ export async function requirementGap(
     agreedTexts,
     agreedRefs,
   );
+}
+
+/** The Desk item body: one line per missing item, then what each answer does. */
+function requirementGapBody(ref: string, missing: ChecklistItem[]): string {
+  return [
+    ...missing.map(
+      (m) =>
+        `- [${m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement'}] ${m.text}: ${m.verdict === 'deferred' ? 'deferred' : 'not met'}, ${m.reason}`,
+    ),
+    '',
+    `Finish anyway finalizes ${ref} as usual and files one backlog item per line above, linked to ${ref}. Keep it open sends ${ref} back to Build.`,
+  ].join('\n');
+}
+
+/** Identity of a missing list, to tell whether an open Desk item still asks about the same items. */
+function gapKey(missing: ChecklistItem[]): string {
+  return JSON.stringify(missing.map((m) => [m.kind, m.text, m.verdict, m.reason]));
 }
 
 /**
@@ -369,16 +389,36 @@ export async function requirementGapEvents(
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; via: 'ba' | 'manager' },
 ): Promise<{ deskItemId: string; events: AppendInput[] }> {
+  const scope = projectScope(card.org_id, card.project_id);
+  const title = requirementGapTitle(card.ref, missing);
+  const body = requirementGapBody(card.ref, missing);
   const open = await one(
     tx,
-    `SELECT id FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,
+    `SELECT id, data FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open' ORDER BY created_at LIMIT 1`,
     [card.id, DESK_SUBKIND.requirementGap],
   );
   if (open) {
-    // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item.
+    // Re-hold the card on the item that is still open (the manager may have moved it meanwhile): no second item. When
+    // the missing items changed (a rework, a new checklist), the item is rewritten first: the owner decides on the
+    // current list, and "Finish anyway" files and agrees to exactly that list.
+    const before = ((open.data as { missing?: ChecklistItem[] } | null)?.missing ?? []) as ChecklistItem[];
+    const changed = gapKey(before) !== gapKey(missing);
     return {
       deskItemId: open.id as string,
       events: [
+        ...(changed
+          ? [
+              {
+                streamId: streamId.desk(open.id as string),
+                event: {
+                  type: 'DeskItemUpdated' as const,
+                  payload: { deskItemId: open.id as string, title, body, data: { missing } },
+                },
+                actor: SYSTEM_ACTOR,
+                scope,
+              },
+            ]
+          : []),
         {
           streamId: streamId.card(card.id),
           event: {
@@ -393,22 +433,22 @@ export async function requirementGapEvents(
             },
           },
           actor: who.actor,
-          scope: projectScope(card.org_id, card.project_id),
+          scope,
         },
+        ...(changed
+          ? [
+              cardMessage(
+                card,
+                { kind: 'system' },
+                'system',
+                `${title} The open decision on the Desk now lists these.`,
+              ),
+            ]
+          : []),
       ],
     };
   }
-  const scope = projectScope(card.org_id, card.project_id);
   const deskItemId = randomUUID();
-  const title = requirementGapTitle(card.ref, missing);
-  const body = [
-    ...missing.map(
-      (m) =>
-        `- [${m.kind === 'acceptance' ? 'acceptance criterion' : 'requirement'}] ${m.text}: ${m.verdict === 'deferred' ? 'deferred' : 'not met'}, ${m.reason}`,
-    ),
-    '',
-    `Finish anyway finalizes ${card.ref} as usual and files one backlog item per line above, linked to ${card.ref}. Keep it open sends ${card.ref} back to Build.`,
-  ].join('\n');
   return {
     deskItemId,
     events: [

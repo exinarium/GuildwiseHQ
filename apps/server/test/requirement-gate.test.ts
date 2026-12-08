@@ -136,6 +136,76 @@ describe('requirement gate: owner / API finalize', () => {
     expect(await finalize(card.id)).toMatchObject({ gate: 'requirement_gap' });
   });
 
+  it('a dismissed or refused Desk item does not count as an agreement', async () => {
+    const dismissed = randomUUID();
+    const refused = randomUUID();
+    const card = await cardAtFinalize([
+      item('Pin the digests', 'deferred', { agreement: dismissed }),
+      item('Pin the arm64 digests', 'deferred', { agreement: refused }),
+    ]);
+    await q(
+      `INSERT INTO desk_items (id, org_id, card_id, kind, title, status, answer_option, answered_by, created_at, updated_at)
+       VALUES ($1,$3,$4,'approval','Pin now?','dismissed','dismissed',$3,now(),now()),
+              ($2,$3,$4,'approval','Pin later?','answered','rejected',$3,now(),now())`,
+      [dismissed, refused, w.owner.id, card.id],
+    );
+    const out = await finalize(card.id);
+    expect(out).toMatchObject({ gate: 'requirement_gap' });
+    const [gap] = await gapItems(card.id);
+    expect(gap!.data.missing.map((m: any) => m.text)).toEqual(['Pin the digests', 'Pin the arm64 digests']);
+  });
+
+  it("the owner's Keep it open on the requirement gap is never an agreement to defer", async () => {
+    const card = await cardAtFinalize([item('Pin the digests', 'not_met')]);
+    const out = await finalize(card.id);
+    await resolve(out.deskItemId, 'rejected', 200, 'wait for the values');
+    // the next reviewer cites the kept-open item as the agreement, and the card comes back to Finalize
+    await q(
+      `UPDATE cards SET stage='finalize', status='queued', requirement_checklist=$2::jsonb WHERE id=$1`,
+      [
+        card.id,
+        JSON.stringify({ items: [item('Pin the digests', 'deferred', { agreement: out.deskItemId })] }),
+      ],
+    );
+    const again = await finalize(card.id);
+    expect(again).toMatchObject({ state: 'awaiting_approval', gate: 'requirement_gap' });
+    expect(again.deskItemId).not.toBe(out.deskItemId);
+    expect(await executes()).toHaveLength(0);
+    expect((await gapItems(card.id)).filter((i) => i.status === 'open')).toHaveLength(1);
+  });
+
+  it('a held card whose missing items changed is held on the same item, rewritten to the new list', async () => {
+    const card = await cardAtFinalize([item('Pin the digests', 'not_met')]);
+    const out = await finalize(card.id);
+    // a manager move and a rework: the item stays open, the new checklist misses something else
+    await q(
+      `UPDATE cards SET status='queued', finalize_state=NULL, requirement_checklist=$2::jsonb WHERE id=$1`,
+      [
+        card.id,
+        JSON.stringify({ items: [item('Pin the digests', 'met'), item('Sign the release', 'not_met')] }),
+      ],
+    );
+    const again = await finalize(card.id);
+    expect(again).toMatchObject({ gate: 'requirement_gap', deskItemId: out.deskItemId });
+    const items = await gapItems(card.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toBe(
+      `${card.ref} would finish without: Sign the release. Finish anyway, or keep it open?`,
+    );
+    expect(items[0]!.body).toContain('Sign the release');
+    expect(items[0]!.body).not.toContain('Pin the digests');
+    expect(items[0]!.data.missing.map((m: any) => m.text)).toEqual(['Sign the release']);
+    const msgs = await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [card.id]);
+    expect(msgs.some((m) => /Sign the release/.test(m.body) && /now lists these/.test(m.body))).toBe(true);
+
+    await resolve(out.deskItemId, 'approved');
+    const backlog = await q(`SELECT title FROM backlog_items WHERE source_card_id=$1`, [card.id]);
+    expect(backlog.map((b) => b.title)).toEqual([`Follow-up to ${card.ref}: Sign the release`]);
+    expect((await cardRow(card.id)).requirement_agreements.map((a: any) => a.text)).toEqual([
+      'sign the release',
+    ]);
+  });
+
   it('Finish anyway records the agreement, finalizes, and files one linked backlog item per missing item', async () => {
     const card = await cardAtFinalize([
       item('Pin the digests', 'not_met'),
