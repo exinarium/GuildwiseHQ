@@ -329,7 +329,18 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
       WHERE l.card_id=$1 ORDER BY b.created_at, b.id`,
     [card.id],
   );
+  const followUps = await rows(
+    ctx.pool,
+    `SELECT id, title, status FROM backlog_items WHERE source_card_id=$1 AND source_kind='owner' ORDER BY created_at`,
+    [card.id],
+  );
   return {
+    followUps: followUps.map((f) => ({
+      backlogItemId: f.id as string,
+      title: f.title as string,
+      status: f.status as string,
+      cardRef: card.ref as string,
+    })),
     card: {
       ...(await toCardDto(ctx, card)),
       ...(backlogItems.length

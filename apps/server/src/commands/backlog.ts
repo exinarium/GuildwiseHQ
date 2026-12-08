@@ -49,7 +49,7 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
             agentName: r.source_agent_name ?? 'An agent',
             cardRef: r.source_card_ref ?? null,
           }
-        : { kind: 'owner' },
+        : { kind: 'owner', ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}) },
     cardRef: r.card_ref ?? null,
     cardId: r.card_id ?? null,
     linkedCards: links,
@@ -151,7 +151,7 @@ async function itemDto(db: Queryable, r: Row): Promise<BacklogItemDto> {
 }
 
 export type BacklogActor =
-  | { kind: 'owner'; user: AuthSession['user'] }
+  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string }
   | {
       kind: 'agent';
       agentId: string;
@@ -175,7 +175,12 @@ export async function addBacklogItemIn(
   const itemId = randomUUID();
   const source =
     by.kind === 'owner'
-      ? ({ kind: 'owner', userId: by.user.id } as const)
+      ? ({
+          kind: 'owner',
+          userId: by.user.id,
+          ...(by.cardId ? { cardId: by.cardId } : {}),
+          ...(by.cardRef ? { cardRef: by.cardRef } : {}),
+        } as const)
       : ({
           kind: 'agent',
           agentId: by.agentId,

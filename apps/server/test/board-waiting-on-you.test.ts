@@ -82,13 +82,13 @@ async function createItem(over: Record<string, unknown>): Promise<string> {
   return deskItemId;
 }
 
-const finalize = (cardId: string) =>
+const finalize = (cardId: string, toStage = 'done') =>
   seed(w, [
     {
       streamId: streamId.card(cardId),
       event: {
         type: 'CardFinalized',
-        payload: { cardId, action: 'merge', resultRef: { mergeCommit: 'abc1234' }, toStage: 'done' },
+        payload: { cardId, action: 'merge', resultRef: { mergeCommit: 'abc1234' }, toStage },
       },
       actor: system,
       scope: scope(),
@@ -159,6 +159,15 @@ describe('board: Waiting on you', () => {
     );
     expect(item).toMatchObject({ status: 'open', attention: 'fyi' });
     expect(item.releasedNote).toContain(`${a.ref} merged`);
+  });
+
+  it('a blocking question on a merged card parked in qa_steps keeps its marker', async () => {
+    const a = await w.card();
+    await finalize(a.id, 'qa_steps');
+    const id = await raise({ blocking: true, cardId: a.id, affectedCardIds: [a.id] });
+    const expected = [{ deskItemId: id, action: 'answer_question', label: 'answer question' }];
+    expect(await marks(a.id)).toEqual(expected);
+    expect((await tileOf(a.id)).waitingOnYou).toEqual(expected);
   });
 
   it('a question on two cards marks only the card that has not moved on', async () => {

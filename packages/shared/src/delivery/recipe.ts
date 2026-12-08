@@ -212,7 +212,8 @@ export interface LintItem {
     | 'own_script_missing'
     | 'own_script_changed'
     | 'own_script_path'
-    | 'own_script_no_shebang';
+    | 'own_script_no_shebang'
+    | 'signed_release_unavailable';
   message: string;
   env?: string;
   path?: string;

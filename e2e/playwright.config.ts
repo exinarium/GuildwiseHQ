@@ -43,6 +43,11 @@ const config = defineConfig({
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
+    {
+      name: 'desk-video-manual-post',
+      testMatch: 'desk-video-manual-post.spec.ts',
+      dependencies: ['desk-mark-read'],
+    },
     { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk-mark-read'] },
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
@@ -59,6 +64,8 @@ const config = defineConfig({
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
+    // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
+    { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
     // Boardroom (phase C): its own user and runner; needs only the shared stack.

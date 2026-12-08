@@ -151,13 +151,6 @@ async function failRebase(worktree: string, target: string, args: string[], r: G
   );
 }
 
-/** `origin/<base>` when the remote branch exists in this repo, else `<base>`. */
-export async function baseTarget(worktree: string, baseBranch: string): Promise<string> {
-  return (await revParse(worktree, `refs/remotes/origin/${baseBranch}`))
-    ? `origin/${baseBranch}`
-    : baseBranch;
-}
-
 /**
  * Runner-side rebase before test and finalize (docs/ARCHITECTURE.md section 13.6): `git fetch origin <base>`, then
  * `git rebase origin/<base>`. A branch that already contains the base is left alone (no rebase, head unchanged). On a

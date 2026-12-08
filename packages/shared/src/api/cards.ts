@@ -294,6 +294,10 @@ export const CardDetailResponseSchema = z.object({
   transitions: z.array(TransitionDtoSchema),
   /** Edits and risk tier overrides, shown in the timeline between the transitions (ordered by time). */
   activity: z.array(CardActivityDtoSchema).default([]),
+  /** Backlog items filed when the owner finished the card without a required item (GWP-114). */
+  followUps: z
+    .array(z.object({ backlogItemId: z.uuid(), title: z.string(), status: z.string(), cardRef: z.string() }))
+    .optional(),
   threadId: z.uuid().nullable(),
   thread: z.array(ThreadMessageDtoSchema),
   /** Files attached to the card (metadata; the bytes come from `/api/cards/:id/attachments/:attachmentId`). */

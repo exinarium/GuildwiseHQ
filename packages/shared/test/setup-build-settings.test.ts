@@ -190,13 +190,27 @@ describe('build settings: the compiled files', () => {
     expect(res.status).toBe(0);
   });
 
-  it('a server that builds here passes the arguments by name only', () => {
+  it('a server that builds here passes the arguments only through private names and the build override', () => {
     const s = fileOf(compile(withBuild({}, { build: CLOUD.build })), 'scripts/production.sh');
     expect(s).toContain(
-      `docker build -t "$TAG" --target 'runtime' --build-arg RUNNER_RELEASE --build-arg AOM_RUNNER_RELEASE_PUBKEY "$CHECKOUT"`,
+      'docker compose -p guildwise-build -f "$BUILD_DIR/override.yml" build "$SERVICE" </dev/null',
     );
-    expect(s).toContain('export AOM_RUNNER_RELEASE_PUBKEY="${UAT_RUNNER_PUBKEY:-}"');
+    expect(s).toContain(`export AOM_BA_1_1='own-key'`);
+    expect(s).toContain('export AOM_BA_1_2="${UAT_RUNNER_PUBKEY:-}"');
+    expect(s).not.toContain('export RUNNER_RELEASE=');
+    expect(s).not.toContain('export AOM_RUNNER_RELEASE_PUBKEY=');
+    expect(s).not.toContain('--build-arg');
+    expect(s).toContain(`printf '        %s: "\${%s}"\\n' 'RUNNER_RELEASE' 'AOM_BA_1_1'`);
+    // the temporary folder's trap stays inside the subshell: the script's own EXIT trap is not replaced
+    expect(s).toContain(`    trap 'rm -rf -- "$BUILD_DIR"' EXIT`);
+    expect(s).toContain('docker compose (version 2) is needed on this computer to build with build settings');
     expect(spawnSync('bash', ['-n'], { input: s }).status).toBe(0);
+  });
+
+  it('a server that builds here without build settings keeps its plain docker build', () => {
+    const s = fileOf(compile(FIRST_ADOPTER()), 'scripts/production.sh');
+    expect(s).toContain('  docker build -t "$TAG" "$CHECKOUT"');
+    expect(s).not.toContain('write_build_override');
   });
 });
 

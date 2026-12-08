@@ -28,9 +28,9 @@ export function commandForOutcome(outcome: BriefOutcome): string {
         return 'aom investigate --report <report path> --summary "<what you found and recommend>"';
       return `aom outcome report --note "<summary>"`;
     case 'approve':
-      return 'aom review approve --score <1-5> --risk <low|medium|high> --risk-file <risk-analysis.md> [--qa-focus "<what a person should test>"] --note "<why this meets the card>"';
+      return 'aom review approve --score <1-5> --checklist-file <checklist.json> --risk <low|medium|high> --risk-file <risk-analysis.md> [--qa-focus "<what a person should test>"] --note "<why this meets the card>"';
     case 'changes':
-      return 'aom review changes --reason <reason>[,<reason>] --score <1-5> --risk <low|medium|high> --risk-file <risk-analysis.md> --criteria-missed "<criterion>" --note "<specific, actionable comments>"';
+      return 'aom review changes --reason <reason>[,<reason>] --score <1-5> --checklist-file <checklist.json> --risk <low|medium|high> --risk-file <risk-analysis.md> --criteria-missed "<criterion>" --note "<specific, actionable comments>"';
     case 'pass':
       return 'aom test pass --evidence "<what you ran and saw>" --command "<command you ran>"';
     case 'fail':
@@ -44,7 +44,7 @@ export function commandForOutcome(outcome: BriefOutcome): string {
     case 'steps':
       return 'aom outcome steps --note-file <steps.md>   # markdown: scenarios as headings, each step "- [ ] do ... / expect ..."; read-only, change nothing';
     case 'finalized':
-      return 'aom finalize --note "<note>"   # runs the card\'s own completion action; never pass --action, only the manager changes it';
+      return 'aom finalize --note "<note>" --checklist-file <checklist.json>   # the requirement checklist: every requirement and acceptance criterion with class (required|optional), verdict (met|not_met|deferred) and reason; runs the card\'s own completion action; never pass --action, only the manager changes it';
     case 'devops_done':
       return 'aom devops-done --summary "<what you did>" --command "<command you ran>"';
     case 'devops_not_needed':

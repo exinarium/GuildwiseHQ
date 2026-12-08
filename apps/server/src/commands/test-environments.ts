@@ -347,6 +347,7 @@ export async function startTestRunIn(
     projectKey: project.key,
     projectName: project.name,
     purpose: 'test',
+    cardRef: card.ref,
     requestId,
     sources: sources.map((s) => ({
       repoId: s.repo.id,

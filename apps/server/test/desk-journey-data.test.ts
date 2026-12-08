@@ -83,4 +83,26 @@ describe('desk DTO of journey items', () => {
     expect(out.data).toEqual({ workstationId: 'ws-1' });
     expect(dto(row('some_notice', { waitId })).data).toBeUndefined();
   });
+
+  it('a refused Reels copy keeps its two links and they pass the response schema', () => {
+    const data = {
+      downloadPath: '/api/platform/video/posts/p1/shares/instagram/reels-copy.mp4',
+      postPath: '/platform/videos/p1',
+      other: 'x',
+    };
+    const out = dto(row('video_manual_post', data));
+    expect(out.data).toEqual({ downloadPath: data.downloadPath, postPath: data.postPath });
+    const parsed = DeskItemDtoSchema.safeParse(out);
+    expect(parsed.success ? parsed.data.data : parsed.error).toEqual({
+      downloadPath: data.downloadPath,
+      postPath: data.postPath,
+    });
+  });
+
+  it('a refused Reels copy drops links that leave the app', () => {
+    const out = dto(
+      row('video_manual_post', { downloadPath: 'https://evil.test/x', postPath: '//evil.test' }),
+    );
+    expect(out.data).toEqual({});
+  });
 });

@@ -712,6 +712,10 @@ Heartbeats are not events.
 | `CardMovedByManager` | `{cardId, fromStage, toStage, status, reason}` | manual override (manager) |
 | `CardReopened` | `{cardId, fromStage, fromStatus, toStage, status, reason, by}` | a done or cancelled card goes back to an agent or manual stage (`POST /api/cards/:id/reopen`); branch, worktree and the finalize result stay |
 | `FinalizeRequested` | `{cardId, action, requestedBy, withoutApproval?}` (`withoutApproval`: a large merge that skipped the desk because the project setting allows it; adds a `merge_policy` row to the card timeline) | (M4) status `waiting`; runner command `finalize.execute` queued to the card's home workstation; its `command.result` produces `CardFinalized` (or a desk escalation on failure) |
+| `RequirementChecklistRecorded` | `{cardId, stage, agentId, role:'reviewer'\|'ba', items[]}` (item: `{kind:'requirement'\|'acceptance', text, class:'required'\|'optional', verdict:'met'\|'not_met'\|'deferred', reason, agreement?}`) | `cards.requirement_checklist` (the latest one wins; migration `3037_requirement_checklist.sql`); appended for the checklist of a reviewer's `aom review` or the BA's `aom finalize` |
+| `RequirementGapRaised` | `{cardId, deskItemId, action, missing[], requestedBy, via:'ba'\|'manager'}` | the requirement gate in `commands/finalize.ts` held a finalize: status `waiting`, `finalize_state='awaiting_approval'`, `finalize_desk_item_id` = the one `requirement_gap` Desk approval of the card |
+| `RequirementGapAccepted` | `{cardId, deskItemId, acceptedBy, items[{text, kind, reason, backlogItemId}]}` | the owner's "Finish anyway": appends the agreed texts to `cards.requirement_agreements`, clears the finalize hold; one backlog item per missing item (owner source with the card); the usual finalize tail follows |
+| `RequirementGapKeptOpen` | `{cardId, deskItemId, keptBy, note?}` | the owner's "Keep it open": stage build, status queued, rework_round+1, finalize state cleared |
 | **`CardFinalized`** | `{cardId, action, resultRef: {mergeCommit?, prUrl?, pushedBranch?}, toStage:'done'}` | stage done, status done, finalized_at; queues `worktree.remove` runner command; dependents become claimable |
 | `CardCancelled` | `{cardId, reason, cause?, childCardIds?}` | status cancelled; claim released first. `cause`: `project_archived`, `project_converted`, or `split` (repository scoping: the draft was replaced by the cards in `childCardIds`; the projector ignores both) |
 | `ThreadMessagePosted` | `{threadId, messageId, cardId?, authorKind, authorUserId?, authorAgentId?, kind, body, data}` | thread_messages |
@@ -1612,6 +1616,8 @@ type Envelope<T extends string, P> = { v: 1; id: string /* uuid v7 */; type: T; 
 
 Messages marked **acked** are retried until the peer replies `{type:'ack', ackOf:<id>}`. Runner-side acked messages are persisted in `outbox/` before sending and deleted on ack; the server dedupes via `runner_inbox(message_id)` inserted in the same transaction as the resulting events (so a duplicate is acked without effect).
 
+A final `run.status` (`stopped`/`failed`) is acked when the server announces `run-status-ack:1` in `welcome.features`: the runner then keeps it in the outbox (at most one per environment) until the ack. Otherwise it is sent only on a ready connection, never recorded as delivered while offline, and re-sent after the next `welcome` (and on `run.stop`). Live statuses are never acked.
+
 Runner → server:
 
 | type | Payload | Acked |
@@ -1836,8 +1842,8 @@ aom question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing
 aom handoff --note "<text>"|--note-file <path>     # builder/writer/researcher/scout: stage's success outcome
 aom design --report <path> --summary "<t>" [--tests-only]   # architect: hand the designed card to build; --tests-only (1.7.0): the Build stage is a tester stage
 aom risk <small|large> --reason "<why>"            # BA (either tier); planner and architect (large only, 1.7.0)
-aom review approve --score <1-5> --note ...        # reviewer
-aom review changes --reason <r>[,<r>] --score <1-5> [--criteria-missed "<c>"]... --note ...
+aom review approve --score <1-5> --checklist-file <json> --note ...   # reviewer (the requirement checklist)
+aom review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json> [--criteria-missed "<c>"]... --note ...
 aom test pass --evidence-file <path>|--evidence "<text>" [--command "<cmd>"]...
 aom test fail --title "<bug title>" --note ... --evidence-file <path>
 aom outcome <outcomeId> --note ... [--data-file <json>]   # generic form for custom workflows
@@ -1846,7 +1852,7 @@ aom devops-approval --action ... --reason ... --command ...   # M3 DevOps only: 
 aom devops-done --summary ... [--command ...]...  # M3 DevOps only: terminal, EnvironmentChanged
 aom publish --file <md> --path <vault-relative> --citations-file <json>   # M6 checker
 aom digest --file <items.json>                     # M5 curator
-aom finalize                                      # M7 BA: runs the card's own completion action (agents never choose it)
+aom finalize --checklist-file <json>              # M7 BA: runs the card's own completion action (agents never choose it); the requirement checklist
 aom answer --item <deskItemId> --text ...          # M7 BA/senior in a question shift
 aom escalate --item <deskItemId> --note ...        # M7
 aom phase list|propose|assign|submit ...           # BA intake chat: propose a phase and its cards (the manager confirms on the desk)
@@ -2048,7 +2054,7 @@ Enforcement: every route calls a guard from `apps/server/src/auth/guards.ts` (`r
 
 - **Passwords**: argon2id via `@node-rs/argon2` (memoryCost 19456 KiB, timeCost 2, parallelism 1 — OWASP baseline). Minimum length 12, max 256. Login failure responses are uniform; `@fastify/rate-limit` 10/min per IP+email on `/api/auth/login` plus a global 30/min per IP on login, 5/min per account on `/api/auth/password`, 5/min per IP on `/api/runner/pair` and invitation accept.
 - **Sessions**: cookie `aom_sid` = 32 random bytes base64url; DB stores `sha256(token)`. `HttpOnly; Secure (prod); SameSite=Lax; Path=/`; 30-day absolute expiry, 7-day idle expiry (sliding `last_seen_at`, updated at most every 5 min). Logout deletes the row; deactivation deletes all of the user's rows and closes their browser sockets.
-- **CSRF**: SameSite=Lax cookie + strict `Origin` check on every non-GET request and on WS upgrades (`Origin` must equal `AOM_PUBLIC_ORIGIN`; requests without `Origin` are rejected for cookie-authenticated routes) + mutating endpoints accept only `application/json` (blocks HTML form posts). No CSRF token needed with these three. The one deliberate exception is the cookie-less `/api/public/forms/` prefix, where the `Origin` value is not compared (a missing `Origin` is still rejected).
+- **CSRF**: SameSite=Lax cookie + strict `Origin` check on every non-GET request and on WS upgrades (`Origin` must equal `AOM_PUBLIC_ORIGIN`; requests without `Origin` are rejected for cookie-authenticated routes) + mutating endpoints accept only `application/json` (blocks HTML form posts). No CSRF token needed with these three. The one deliberate exception is the cookie-less `/api/public/forms/` prefix, where the `Origin` value is not compared (a missing `Origin` is still rejected). In development only (not `NODE_ENV=production`, and not with `AOM_PORT=0`) the server's own `http://127.0.0.1:<AOM_PORT>` and `http://localhost:<AOM_PORT>` are accepted too, for the dev proxy's Origin rewrite (`API_PROXY_REWRITE_ORIGIN`, section 22); production is unchanged.
 - **Runner tokens**: 32 random bytes with prefix `aomr_`; only `sha256` stored (high-entropy secret; slow hashing unnecessary); compared via unique index lookup. Unlink invalidates immediately and closes the socket. Token rotation: `guildwise-runner rotate-token` (M2 hardening) issues a new token over the authenticated WS.
 - **Deactivation**: also unlinks the user's workstations and removes their memberships (see `UserDeactivated`); the runner gateway and the dispatcher additionally refuse any workstation whose user is not `active`.
 - **Pairing codes**: single use, 10 min, max 5 attempts per code, stored as `sha256(normalized code)`; at most 3 active codes per user.
@@ -2151,6 +2157,7 @@ Web dev/preview env (`apps/web/vite.config.ts`, read at startup by `vite` and `v
 | --- | --- | --- |
 | `API_PROXY_TARGET` | `http://127.0.0.1:4600` | Full http(s) origin the dev/preview proxy forwards `/api`, `/ws`, `/blog`, `/sitemap.xml`, `/robots.txt` and `/videos` to, e.g. `http://localhost:24150`. Empty = default. Any other value (not an http(s) origin, or with a path, query or credentials) stops startup with an error naming the variable. Only the target is set; the `Origin` header is left as sent, so it matches `AOM_PUBLIC_ORIGIN` |
 | `AOM_API_TARGET` | unset | Older alias used by the screenshot harness; also sets `Origin` to the target. `API_PROXY_TARGET` wins when both are set |
+| `API_PROXY_REWRITE_ORIGIN` | unset (off) | `true` (case-insensitive; anything else is off) also sets `Origin` to the proxy target (HTTP and WS), for test environments on moved ports, where the server accepts its own address in development (section 18). Read by the Vite config only; not in the bundle |
 | `AOM_WEB_PORT` | `5173` | Port of the Vite dev server |
 
 Server env (`apps/server/src/config.ts`, zod-validated):

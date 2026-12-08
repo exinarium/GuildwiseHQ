@@ -66,6 +66,7 @@ const TRIGGER_TYPES = new Set([
   'OrgMemberAdded',
   'RebaseConflict',
   'InternalRefInHistory',
+  'RequirementGapKeptOpen',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',

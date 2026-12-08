@@ -23,6 +23,8 @@ export const FLAKY_WINDOW_DAYS = 7;
 /** Desk `subkind` values M4 introduces. */
 export const DESK_SUBKIND = {
   largeMerge: 'large_merge',
+  /** Finalize would skip a required requirement: the owner decides to finish anyway or keep the card open. */
+  requirementGap: 'requirement_gap',
   testerBottleneck: 'tester_bottleneck',
   testEnvironment: 'test_environment',
   /** A suite that failed and passed again (flaky) three times in seven days: a notice per project and suite. */

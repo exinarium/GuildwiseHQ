@@ -14,6 +14,7 @@ import { RunPlanSchema, RunSettingsSchema } from './plan.ts';
 export const RUN_ENV_STATES = [
   'requested',
   'preparing',
+  'queued',
   'starting',
   'healthy',
   'degraded',
@@ -27,6 +28,7 @@ export type RunEnvState = z.infer<typeof RunEnvStateSchema>;
 export const LIVE_RUN_STATES: readonly RunEnvState[] = [
   'requested',
   'preparing',
+  'queued',
   'starting',
   'healthy',
   'degraded',
@@ -193,7 +195,7 @@ const DEFAULT_RUN_IDLE_MINUTES_TEXT = 30;
 
 /** Default range for allocated ports, and the workstation cap on environments. */
 export const DEFAULT_RUN_PORT_RANGE = { from: 20000, to: 29999 } as const;
-export const DEFAULT_MAX_RUN_ENVIRONMENTS = 2;
+export const DEFAULT_MAX_RUN_ENVIRONMENTS = 3;
 /** Ports the sandbox proxy bridges use: never given to a service. */
 export const RESERVED_RUN_PORTS: readonly number[] = [3128, 1080];
 
@@ -206,6 +208,8 @@ export const RunStartPayloadSchema = z.object({
   projectKey: z.string(),
   projectName: z.string(),
   purpose: RunPurposeSchema,
+  /** The card this environment is for (its ref), named in the queue text of other environments. */
+  cardRef: z.string().max(60).optional(),
   /** The DevOps request working this environment (`aom run` only answers its shift). */
   requestId: z.uuid().nullable(),
   sources: z
@@ -290,6 +294,16 @@ export const RunStartResultSchema = z.object({
   error: z.string().max(2000).optional(),
 });
 
+/** A queued environment waits for the environment (or process) that holds a fixed port. */
+export const RunWaitingForSchema = z.object({
+  envId: z.uuid().optional(),
+  /** "GWP-77", "manual (main)" or "a process outside the environments (node, pid 12)". */
+  label: z.string().max(300),
+  ports: z.array(z.number().int()).max(50).default([]),
+  external: z.boolean().optional(),
+});
+export type RunWaitingFor = z.infer<typeof RunWaitingForSchema>;
+
 /** What the runner knows of the environment, sent on every change (`run.status` message). */
 export const RunStatusSchema = z.object({
   envId: z.uuid(),
@@ -313,6 +327,8 @@ export const RunStatusSchema = z.object({
    * as stopped. Optional (an older server strips it; the error text names the ports too).
    */
   stopProblem: RunStopProblemSchema.optional(),
+  /** With `state: 'queued'`: what the environment waits for (it never touches it). */
+  waitingFor: RunWaitingForSchema.optional(),
 });
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 
@@ -415,6 +431,20 @@ export const RunEnvironmentDtoSchema = z.object({
   idleMinutes: z.number().int().nullable().default(null),
   /** An open panel keeps this environment alive (POST /runs/:id/touch). */
   canTouch: z.boolean().default(false),
+  /** The environment's own URLs (the web app and the API), from its allocated ports. */
+  urls: z
+    .object({ baseUrl: z.string().nullable(), apiUrl: z.string().nullable() })
+    .default({ baseUrl: null, apiUrl: null }),
+  /** Set while the environment waits in the queue for a fixed port. */
+  queue: z
+    .object({
+      label: z.string(),
+      envId: z.string().nullable(),
+      ports: z.array(z.number().int()),
+      since: z.string().nullable(),
+    })
+    .nullable()
+    .default(null),
 });
 export type RunEnvironmentDto = z.infer<typeof RunEnvironmentDtoSchema>;
 export const RunEnvironmentsResponseSchema = z.object({ environments: z.array(RunEnvironmentDtoSchema) });

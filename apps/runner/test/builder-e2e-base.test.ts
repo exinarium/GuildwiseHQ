@@ -42,6 +42,8 @@ async function setup() {
   write('e2e/a.spec.ts', 'tester change\n', true);
   const startSha = String(sh(path, 'git', ['rev-parse', 'HEAD'])).trim();
   const branchesAtStart = await snapshotBranches(path);
+  // origin's tip of the base as the runner reads it at the shift start (the trusted base of the comparison)
+  const baseSha = sh(repo.origin, 'git', ['rev-parse', 'main']);
   const guard = (baseBranch: string | undefined = 'main') =>
     runGuard({
       worktree: path,
@@ -51,7 +53,7 @@ async function setup() {
       startSha,
       branchesAtStart,
       e2eGlobs: E2E,
-      ...(baseBranch ? { baseBranch } : {}),
+      ...(baseBranch ? { baseBranch, baseSha, baseFromOrigin: true } : {}),
     });
   return { path, write, guard, startSha, branchesAtStart };
 }

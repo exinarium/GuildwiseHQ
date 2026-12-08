@@ -15,9 +15,16 @@ import type { Row } from '../db/sql.ts';
 /** The cards an item holds: its card and its affected cards. */
 export const HELD_CARDS_SQL = `(d.affected_card_ids || CASE WHEN d.card_id IS NULL THEN '{}'::uuid[] ELSE ARRAY[d.card_id] END)`;
 
-/** A card that moved on (alias `c`): done, cancelled, or merged and waiting only for manual QA. */
+/** A card (alias `c`) parked on an open Desk item: blocked, with a blocker row whose item is still open. */
+export const cardParkedOnDeskSql = (c: string) =>
+  `(${c}.status = 'blocked' AND EXISTS (SELECT 1 FROM card_blockers pb JOIN desk_items pd ON pd.id = pb.desk_item_id WHERE pb.card_id = ${c}.id AND pd.status = 'open'))`;
+
+/**
+ * A card that moved on (alias `c`): done, cancelled, or merged and waiting only for manual QA. A merged card in QA that
+ * is parked on an open Desk item is still live.
+ */
 export const cardSettledSql = (c: string) =>
-  `(${c}.status IN ('done','cancelled') OR (${c}.finalize_result->>'mergeCommit' IS NOT NULL AND ${c}.stage IN ('qa_steps','manual_qa')))`;
+  `(${c}.status IN ('done','cancelled') OR (${c}.finalize_result->>'mergeCommit' IS NOT NULL AND ${c}.stage IN ('qa_steps','manual_qa') AND NOT ${cardParkedOnDeskSql(c)}))`;
 
 const CARD_OPEN = `hc.id = d.card_id AND hc.status NOT IN ('done','cancelled')`;
 
@@ -30,6 +37,8 @@ export const DECISION_SUBJECTS: Readonly<Record<string, string | null>> = {
   approval_step: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.stage = d.data->>'stageId')`,
   // The merge still waits for the approval (or its approved merge is running).
   large_merge: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.finalize_state IN ('awaiting_approval','running'))`,
+  // The card still waits for the owner's decision on the requirement gap.
+  requirement_gap: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN} AND hc.finalize_desk_item_id = d.id)`,
   // Manual QA of a card that is still open.
   manual_qa: `EXISTS (SELECT 1 FROM cards hc WHERE ${CARD_OPEN})`,
   journey_gate: null,
@@ -99,7 +108,7 @@ function actionOf(r: Row): { action: DeskHoldAction; label: string } {
       ? { action: 'approve_design', label: LABEL.approve_design }
       : { action: 'other', label: 'approve' };
   }
-  if (sub === 'large_merge') return { action: 'merge', label: LABEL.merge };
+  if (sub === 'large_merge' || sub === 'requirement_gap') return { action: 'merge', label: LABEL.merge };
   if (sub === 'manual_qa') return { action: 'other', label: 'test' };
   if (sub === PLATFORM_DESK_SUBKIND.deployApproval || sub === PLATFORM_DESK_SUBKIND.downtimeApproval)
     return { action: 'approve_deploy', label: LABEL.approve_deploy };
