@@ -190,6 +190,49 @@ describe('ModelHost', () => {
     expect(events).toContain('runtime.stop');
   });
 
+  it('a job that times out while the weights are verified never starts the model', async () => {
+    vi.useFakeTimers();
+    let finish: (dir: string) => void = () => {};
+    const { h, rt, mutex } = host({
+      jobTimeoutMs: 1_000,
+      verify: () => new Promise<string>((r) => (finish = r)),
+    });
+    await h.tryReserve();
+    const p = h.generate(job, new AbortController().signal).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(await p).toBeInstanceOf(ImageJobTimeout);
+    finish('/cache/sdxl');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rt.spawned()).toBe(0);
+    expect(h.state).toBe('free');
+    const g = await mutex.tryAcquireImage();
+    expect(g).not.toBeNull();
+    await g?.release();
+  });
+
+  it('a job aborted while the weights are verified never starts the model, even after a new reservation', async () => {
+    let finish: (dir: string) => void = () => {};
+    const verify = vi
+      .fn<() => Promise<string>>()
+      .mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
+    verify.mockImplementation(async () => '/cache/sdxl');
+    const { h, rt } = host({ verify });
+    await h.tryReserve();
+    const ac = new AbortController();
+    const p = h.generate(job, ac.signal).catch((e) => e);
+    ac.abort();
+    expect((await p).name).toBe('AbortError');
+    expect(h.state).toBe('free');
+    // the image side reserves again before the old verify finishes: the stale work still must not spawn
+    expect(await h.tryReserve()).toBe(true);
+    finish('/cache/sdxl');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(rt.spawned()).toBe(0);
+    expect(h.state).toBe('reserved');
+    await h.releaseIfIdle();
+    expect(h.state).toBe('free');
+  });
+
   it('releaseIfIdle frees a reservation with no job', async () => {
     const { h, mutex } = host({});
     await h.tryReserve();

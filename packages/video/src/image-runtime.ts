@@ -167,6 +167,8 @@ export class ModelHost {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribe: (() => void) | null = null;
   private unloading: Promise<void> | null = null;
+  /** The live job; cleared by unload, so work that outlived its job (timeout, abort) never starts the model. */
+  private job: object | null = null;
   private readonly now: () => number;
   private readonly idleUnloadMs: number;
   private readonly jobTimeoutMs: number;
@@ -226,6 +228,8 @@ export class ModelHost {
     if (this.busy) throw new Error('the model host is busy');
     this.busy = true;
     this.clearIdle();
+    const job = {};
+    this.job = job;
     const started = this.now();
     const candidates: CandidateFiles[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -238,7 +242,7 @@ export class ModelHost {
     });
     let failed = false;
     try {
-      const work = this.run(req, candidates);
+      const work = this.run(req, candidates, job);
       // after a timeout the work rejects too (its process was ended); that rejection is already handled here
       work.catch(() => {});
       stopped.catch(() => {});
@@ -257,6 +261,7 @@ export class ModelHost {
     } finally {
       clearTimeout(timer);
       if (onAbort) signal.removeEventListener('abort', onAbort);
+      if (this.job === job) this.job = null;
       this.busy = false;
       if (!failed) {
         if (this.yieldAfterJob) await this.unload('video');
@@ -265,9 +270,12 @@ export class ModelHost {
     }
   }
 
-  private async run(req: JobRequest, out: CandidateFiles[]): Promise<DoneInfo> {
+  private async run(req: JobRequest, out: CandidateFiles[], job: object): Promise<DoneInfo> {
     if (!this.proc) {
       const dir = await this.o.verify();
+      // the job may have timed out or been aborted while the weights were hashed: the GPU is then already
+      // released, and starting the model now would load it next to a video render
+      if (this.job !== job || !this.hold) throw new Error('the job ended before the model was started');
       const t0 = this.now();
       const proc = this.o.spawnRuntime(dir);
       this.proc = proc;
@@ -319,6 +327,7 @@ export class ModelHost {
       this.pollTimer = null;
       this.unsubscribe?.();
       this.unsubscribe = null;
+      this.job = null;
       const proc = this.proc;
       this.proc = null;
       if (proc) {

@@ -36,6 +36,8 @@ import { HttpFailure, MAX_BACKOFF_MS, type WorkerApi } from './worker-api.ts';
 export const IMAGE_IDLE_POLL_MS = 15_000;
 /** After refused weights (reported) or no network isolation, image work pauses this long, then checks again. */
 export const IMAGE_REFUSED_PAUSE_MS = 6 * 3_600_000;
+/** After an unexpected error in the image loop (for example the GPU lock failing), image work waits this long. */
+export const IMAGE_ERROR_PAUSE_MS = 60_000;
 
 export interface ImageWorkerConfig {
   /** The weight cache on the host (absolute). Setting AOM_IMAGE_WEIGHTS_DIR switches image jobs on. */
@@ -388,7 +390,16 @@ export class ImageWorker {
 
   async loop(stopping: () => boolean): Promise<void> {
     while (!stopping()) {
-      const { waitMs } = await this.tick();
+      let waitMs: number;
+      try {
+        ({ waitMs } = await this.tick());
+      } catch (e) {
+        // an unexpected error (for example the GPU lock failing) must never end the worker: the video loop
+        // runs beside this one and a render may be in flight
+        this.log(`image jobs off for now: ${(e as Error).message.slice(0, 300)}`);
+        await this.host.releaseIfIdle().catch(() => {});
+        waitMs = IMAGE_ERROR_PAUSE_MS;
+      }
       if (waitMs > 0 && !stopping()) await this.sleep(waitMs);
     }
     await this.host.unload('shutdown');

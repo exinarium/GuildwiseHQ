@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { BLOG_COVER_SIZES, ImageFailRequestSchema } from '@aom/shared';
 import { ImageJobTimeout, ModelHost, memoryGpuMutex, WeightsRefused } from '@aom/video';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ImageWorker, imageWorkerConfig } from '../src/video/image-worker.ts';
+import { IMAGE_ERROR_PAUSE_MS, ImageWorker, imageWorkerConfig } from '../src/video/image-worker.ts';
 import { WorkerApi } from '../src/video/worker-api.ts';
 
 /** The image loop of the remote worker against a fake job API and a fake model host (no database, no GPU). */
@@ -274,5 +274,32 @@ describe('ImageWorker', () => {
     await w.start();
     expect((await w.tick()).outcome).toBe('idle');
     expect(calls.filter((c) => c.url.endsWith('/api/render/image-jobs/claim'))).toHaveLength(1);
+  });
+
+  it('a GPU lock error in tryReserve does not end the loop: logged, paused, then claims again', async () => {
+    const { api, calls } = fakeApi([null]);
+    const { host, seen } = fakeHost();
+    let reserves = 0;
+    host.tryReserve = async () => {
+      reserves++;
+      if (reserves === 1) throw new Error('flock exited with code 2');
+      return true;
+    };
+    const logs: string[] = [];
+    const waits: number[] = [];
+    const w = new ImageWorker(api, host, cfg(), {
+      ...ready,
+      log: (l) => logs.push(l),
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    await w.start();
+    await expect(w.loop(() => reserves >= 2)).resolves.toBeUndefined();
+    expect(logs).toContain('image jobs off for now: flock exited with code 2');
+    expect(waits[0]).toBe(IMAGE_ERROR_PAUSE_MS);
+    expect(reserves).toBe(2);
+    expect(calls.filter((c) => c.url.endsWith('/claim'))).toHaveLength(1);
+    expect(seen.released).toBeGreaterThanOrEqual(1);
   });
 });
