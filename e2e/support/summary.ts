@@ -10,7 +10,12 @@ type Spec = {
   tests: { projectName: string; results: { status: string }[] }[];
 };
 type Report = {
-  config?: { metadata?: { excludedProjects?: { name: string; reason: string }[] } };
+  config?: {
+    metadata?: {
+      excludedProjects?: { name: string; reason: string }[];
+      stack?: { database: string; baseUrl: string };
+    };
+  };
   suites?: Suite[];
   stats?: { duration?: number };
 };
@@ -25,6 +30,7 @@ export type Summary = {
   failedTitles: string[];
   didNotRunByProject: Record<string, number>;
   notRunHere: string[];
+  stack?: string;
 };
 
 export function summarize(report: Report): Summary {
@@ -59,6 +65,8 @@ export function summarize(report: Report): Summary {
     }
     for (const c of suite.suites ?? []) walk(c);
   };
+  const st = report.config?.metadata?.stack;
+  if (st) s.stack = `${st.database} on ${st.baseUrl}`;
   for (const suite of report.suites ?? []) walk(suite);
   for (const p of report.config?.metadata?.excludedProjects ?? [])
     s.notRunHere.push(`not run here: ${p.name} (${p.reason})`);
@@ -73,6 +81,7 @@ export function formatSummary(s: Summary): string {
   const dnr = Object.entries(s.didNotRunByProject);
   if (dnr.length) lines.push('did not run per project:', ...dnr.map(([p, n]) => `  ${p}: ${n}`));
   lines.push(...s.notRunHere);
+  if (s.stack) lines.push(`stack: ${s.stack}`);
   return lines.join('\n');
 }
 
