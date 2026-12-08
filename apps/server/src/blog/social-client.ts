@@ -45,14 +45,21 @@ export interface SharePayload {
 }
 
 /** The share's picture: the local file when there is one, else `imageUrl` fetched. Null when it cannot be had. */
-async function shareImage(p: SharePayload): Promise<{ bytes: Buffer; type: string | null } | null> {
+async function shareImage(
+  p: SharePayload,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string | null } | null> {
   if (p.imageFile) {
     const bytes = await readFile(p.imageFile);
-    return { bytes, type: /\.jpe?g$/i.test(p.imageFile) ? 'image/jpeg' : 'image/png' };
+    return {
+      bytes: new Uint8Array(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      ),
+      type: /\.jpe?g$/i.test(p.imageFile) ? 'image/jpeg' : 'image/png',
+    };
   }
   const img = await fetch(p.imageUrl, { signal: AbortSignal.timeout(20_000) });
   if (!img.ok) return null;
-  return { bytes: Buffer.from(await img.arrayBuffer()), type: img.headers.get('content-type') };
+  return { bytes: new Uint8Array(await img.arrayBuffer()), type: img.headers.get('content-type') };
 }
 export interface ShareResult {
   externalId: string;
