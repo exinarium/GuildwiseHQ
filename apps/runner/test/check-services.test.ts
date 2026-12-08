@@ -447,6 +447,33 @@ describe('checkLaunch without a namespace', () => {
   });
 });
 
+describe('checksIsolated (parallel handoff unit runs need a sandbox and a network namespace)', () => {
+  const make = (mode: 'required' | 'off' | undefined, sandbox: boolean, netns: boolean) => {
+    const mgr = new RunManager({
+      paths: runnerPaths(tmp()),
+      findRepo: async () => undefined,
+      send: () => {},
+      log: { info() {}, warn() {}, error() {} },
+      maxEnvironments: () => 1,
+      portRange: () => ({ from: 43000, to: 43010 }),
+      realHome: '/nonexistent-home',
+      ...(mode ? { sandboxMode: () => ({ mode, allowUnsandboxed: false }) } : {}),
+    });
+    (mgr as unknown as { launcher: object }).launcher = {
+      sandboxAvailable: async () => sandbox,
+      networkIsolationAvailable: async () => netns,
+    };
+    return mgr;
+  };
+  it('true only with the sandbox on, available, and able to unshare the network', async () => {
+    expect(await make('required', true, true).checksIsolated()).toBe(true);
+    expect(await make('required', true, false).checksIsolated()).toBe(false);
+    expect(await make('required', false, true).checksIsolated()).toBe(false);
+    expect(await make('off', true, true).checksIsolated()).toBe(false);
+    expect(await make(undefined, true, true).checksIsolated()).toBe(false);
+  });
+});
+
 describe('doctor: handoff checks lines', () => {
   const seen = (decisions: TestServiceDecision[]) => ({ GWP: { at: '2026-11-16T10:00:00.000Z', decisions } });
   const sb = { state: 'enforced' as const, reason: 'bubblewrap + socat' };

@@ -139,6 +139,56 @@ describe('integration test settings', () => {
     expect(cap).toHaveValue(8);
   });
 
+  it('a unit suite takes names it must never run next to; a bad name is refused before saving; empty saves none', async () => {
+    const unit = {
+      name: 'server',
+      repoId: WEB,
+      cwd: '.',
+      cmd: ['pnpm', 'test'],
+      kind: 'unit',
+      timeoutMin: 30,
+      destructive: false,
+      handoffCmd: ['npx', 'vitest', 'related', '{files}'],
+      handoffTimeoutMin: 10,
+      exclusive: ['pg'],
+      confirmed: true,
+    };
+    routes[`GET ${URL_}`] = () =>
+      json(
+        response({
+          settings: {
+            mode: 'off',
+            services: [],
+            suites: [unit],
+            keepOnFailureMin: 60,
+            flakyRetry: 1,
+            handoffBudgetCapMin: 20,
+          },
+        }),
+      );
+    routes[`PUT ${URL_}`] = (init) => json(response({ settings: JSON.parse(String(init.body)).settings }));
+    const user = userEvent.setup();
+    wrap(<IntegrationTestsSettings projectId={PROJECT} canEdit />);
+    const field = await screen.findByLabelText('Never at the same time as (optional)');
+    expect(field).toHaveValue('pg');
+    fireEvent.change(field, { target: { value: 'pg, port-5173 ,pg' } });
+    await user.click(screen.getByTestId('integration-save'));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
+    expect(calls.find((c) => c.method === 'PUT')?.body.settings.suites[0].exclusive).toEqual([
+      'pg',
+      'port-5173',
+    ]);
+    calls.length = 0;
+    fireEvent.change(field, { target: { value: 'bad name!' } });
+    await user.click(screen.getByTestId('integration-save'));
+    expect(await screen.findByText(/is not a valid name/)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')).toBeUndefined();
+    fireEvent.change(field, { target: { value: '' } });
+    await user.click(screen.getByTestId('integration-save'));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
+    expect(calls.find((c) => c.method === 'PUT')?.body.settings.suites[0]).not.toHaveProperty('exclusive');
+  });
+
   it('shows a suite a tester proposed and confirms it', async () => {
     const proposed = {
       name: 'smoke',

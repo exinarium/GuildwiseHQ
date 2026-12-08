@@ -253,3 +253,25 @@ describe('environment stages', () => {
     expect(v.issues.filter((i) => i.severity === 'error')).toEqual([]);
   });
 });
+
+describe('unit suite exclusive resources (handoff parallel runs)', () => {
+  const base = {
+    name: 'server',
+    repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+    kind: 'unit',
+    cmd: ['pnpm', 'test'],
+  };
+  it('is optional, takes up to five plain names and refuses a bad or a sixth one', async () => {
+    const { IntegrationSuiteSchema } = await import('../src/runs/integration.ts');
+    expect(IntegrationSuiteSchema.parse(base).exclusive).toBeUndefined();
+    expect(IntegrationSuiteSchema.parse({ ...base, exclusive: ['pg', 'port-5173'] }).exclusive).toEqual([
+      'pg',
+      'port-5173',
+    ]);
+    expect(IntegrationSuiteSchema.safeParse({ ...base, exclusive: ['bad name'] }).success).toBe(false);
+    expect(IntegrationSuiteSchema.safeParse({ ...base, exclusive: [''] }).success).toBe(false);
+    expect(
+      IntegrationSuiteSchema.safeParse({ ...base, exclusive: ['a', 'b', 'c', 'd', 'e', 'f'] }).success,
+    ).toBe(false);
+  });
+});

@@ -2343,7 +2343,7 @@ Every **success handoff of a builder, a tester and a writer** on a card with a w
 `aom outcome done`), and any role's build handoff at a stage that keeps build evidence (a custom role), runs the project's confirmed checks (kind `check`: lint, format, typecheck), and at a builder's
 handoff the unit tests of the files the card changed. The server sends them in `brief.checks` (`suites`, and `units` for a
 builder only); the runner runs them, never the agent, on the committed head (a tester's or writer's leftovers are committed
-first, as a builder's are), one after the other in the order format, lint, typecheck, then the unit runs. Each check and
+first, as a builder's are), one after the other in the order format, lint, typecheck, then the unit runs, which run in parallel where the workstation allows ("Parallel unit runs" below). Each check and
 each unit run has its own limit (a check's `timeoutMin`, a unit suite's `handoffTimeoutMin`, default 5 minutes); together
 they share one total (below).
 
@@ -2411,7 +2411,7 @@ they share one total (below).
     `apps/server` suite then uses the database `aom_test_<id>`: `test/global-setup.ts` creates it, marks it with the
     comment `aom-test-run <time>`, migrates it and drops it (`WITH (FORCE)`) at teardown; a killed run's database is
     dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test` or one made by
-    hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, or a handoff during a regression run, never
+    hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, the parallel unit runs of one handoff, or a handoff during a regression run, never
     share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, `aom_test`.
   - **Environment problem.** When the runner's forwarder cannot connect to a declared service, the bridge cannot start
     (exit 125, `aom-check: environment: ...`, for example socat missing), or the output has a refused connection to a
@@ -2471,6 +2471,30 @@ they share one total (below).
   argument of its own; one argument per file, a name starting with `-` given as `./-name`) gets the card's changed paths that exist at the head and lie in the suite's folder (the deepest folder wins), relative to it; more
   than 200 runs the whole suite. A failing test file, a timeout or an error refuses. A suite without `handoffCmd` is
   `regression_only` ("not run at handoff: runs at regression") and does not block. Testers never get unit suites.
+- **Parallel unit runs (GWP-119).** The checks (format, lint, typecheck) always run first and one at a time. The unit
+  runs of one handoff (for example `apps/server`, `apps/web` and `packages/shared`) then run at the same time, so a slow
+  suite no longer leaves the others unreached when the total deadline passes.
+  - **The limit** is half the CPUs of the workstation (`os.availableParallelism()`), and 1 (one after another, the
+    earlier behaviour) on 2 CPUs or fewer. It is divided by the number of handoffs running their checks in this runner at
+    that moment (two builders on 8 CPUs get 2 runs each), never above the number of unit runs or 16. The runner config key
+    `handoffChecksConcurrency` (1 to 16) replaces "half the CPUs"; 1 turns the parallel run off. Three test processes use
+    more memory than one: lower the key on a small workstation.
+  - **Only with isolation.** The limit is 1 when the checks have no sandbox of their own, or bubblewrap cannot give them a
+    network namespace (the host network and its fixed ports would be shared). Each parallel run has its own sandbox,
+    network namespace, tmp dir (its launch key is `u<index>-<head>`, so HOME, `/tmp` and the service forwarders' sockets
+    are not shared) and `AOM_TEST_RUN_ID`, so its own database.
+  - **`exclusive`.** A unit suite may name resources it must not share with another unit run of the same handoff (field
+    `exclusive`, "Never at the same time as" on the Environments page; up to 5 names such as a test service name or
+    `port-5173`, compared without regard to case). Runs that name the same resource run one after another; the others
+    run next to them. Set it for a suite that uses a declared test service without a database of its own per run, or
+    anything else shared. Absent: independent.
+  - **Time.** Each run still stops at its own `handoffTimeoutMin` and all stop at the total deadline; a run that had to
+    wait for a slot or a resource gets what is left when it starts, and is "not run: the handoff deadline was reached" when
+    nothing is left, as in a sequential run.
+  - **Same report.** The rows, the summary and the refusal are in the same order and format as a sequential run (the
+    order of the suites, with each run's own duration); a failing suite refuses with the same text and the other suites'
+    rows are still reported. The runner adds only a status line ("handoff unit runs: up to N at a time"), never to the
+    evidence.
 - **Not finished, no failures.** A unit run that runs out of time (its own timeout, the group budget or the handoff
   deadline) is read for failures first: any failing test in its output (a `FAIL <file>` line, a vitest `file (N tests | M
   failed)` line or `×` mark, which a non-TTY vitest prints before its final summary, a jest `✕`, or an `N failed` count)

@@ -33,6 +33,8 @@ interface Row {
   /** A unit suite only: the command that runs the tests of given files at a builder's handoff (contains `{files}`). */
   handoffCmd: string;
   handoffTimeoutMin: number;
+  /** A unit suite only: names of what its handoff run must not share with another run at the same time (comma separated). */
+  exclusive: string;
   confirmed: boolean;
 }
 
@@ -49,8 +51,26 @@ const toRow = (s: IntegrationSuite, key: number): Row => ({
   fix: s.fix ? formatCommandLine(s.fix) : '',
   handoffCmd: s.handoffCmd ? formatCommandLine(s.handoffCmd) : '',
   handoffTimeoutMin: s.handoffTimeoutMin ?? UNIT_HANDOFF_TIMEOUT_MIN,
+  exclusive: (s.exclusive ?? []).join(', '),
   confirmed: s.confirmed,
 });
+
+/** The names in a comma separated list, for the field `exclusive`; a name the schema would refuse is an error here too. */
+export function exclusiveNames(text: string): string[] {
+  const names = [
+    ...new Set(
+      text
+        .split(',')
+        .map((n) => n.trim())
+        .filter(Boolean),
+    ),
+  ];
+  for (const n of names)
+    if (n.length > 40 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n))
+      throw new Error(`"${n}" is not a valid name: use letters, digits and "_ . -" (40 characters at most)`);
+  if (names.length > 5) throw new Error('at most 5 names');
+  return names;
+}
 
 function fromRow(r: Row): IntegrationSuite {
   const what = r.kind === 'check' ? 'Check' : r.kind === 'unit' ? 'Unit suite' : 'Suite';
@@ -70,6 +90,9 @@ function fromRow(r: Row): IntegrationSuite {
       ...(r.kind === 'check' && r.fix.trim() ? { fix: parseCommandLine(r.fix) } : {}),
       ...(r.kind === 'unit' && r.handoffCmd.trim()
         ? { handoffCmd: parseCommandLine(r.handoffCmd), handoffTimeoutMin: r.handoffTimeoutMin }
+        : {}),
+      ...(r.kind === 'unit' && exclusiveNames(r.exclusive).length
+        ? { exclusive: exclusiveNames(r.exclusive) }
         : {}),
       confirmed: r.confirmed,
     };
@@ -400,6 +423,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
                           fix: '',
                           handoffCmd: '',
                           handoffTimeoutMin: UNIT_HANDOFF_TIMEOUT_MIN,
+                          exclusive: '',
                           confirmed: true,
                         },
                       ])
@@ -536,6 +560,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
                       fix: '',
                       handoffCmd: '',
                       handoffTimeoutMin: UNIT_HANDOFF_TIMEOUT_MIN,
+                      exclusive: '',
                       confirmed: true,
                     },
                   ])
@@ -620,6 +645,14 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
                   hint="Runs the tests of the changed files at a builder's handoff; must contain {files}."
                   onChange={(e) => patchRow(r.key, { handoffCmd: e.target.value })}
                 />
+                <TextInput
+                  label="Never at the same time as (optional)"
+                  value={r.exclusive}
+                  disabled={!canEdit}
+                  placeholder="postgres"
+                  hint="Unit runs of one handoff run in parallel. Runs that name the same resource here (for example a test service without its own database per run) run one after another."
+                  onChange={(e) => patchRow(r.key, { exclusive: e.target.value })}
+                />
                 <div className="grid gap-2 sm:grid-cols-2">
                   <TextInput
                     label="Longest handoff run (minutes)"
@@ -680,6 +713,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
                       fix: '',
                       handoffCmd: '',
                       handoffTimeoutMin: UNIT_HANDOFF_TIMEOUT_MIN,
+                      exclusive: '',
                       confirmed: true,
                     },
                   ])

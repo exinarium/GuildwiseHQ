@@ -20,6 +20,7 @@ import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { assistantPackApplies, packAttribution } from './assistant-pack.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
 import { narrowUnitRun, RELATED_SCOPE_NOTE } from './related-scope.ts';
+import { runScheduled } from './schedule.ts';
 import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
 
 /** The most output of one check the runner keeps in memory (the rest is dropped and the result says so). */
@@ -100,6 +101,11 @@ export interface RunChecksInput {
    * groups' own caps follow the total (the suites' own limits still apply to each run).
    */
   handoffBudgetMs?: number;
+  /**
+   * How many unit runs may run at once (absent: 1, one after the other). The checks always run one at a time, first.
+   * Suites that name the same `exclusive` resource never overlap whatever the limit.
+   */
+  concurrency?: number;
   /** Results by head and check, so a second `aom handoff` at the same head does not run them again (never `error`/`timeout`). */
   cache?: Map<string, { evidence: CheckEvidence; log: string }>;
   /** Absent: every file counts as the role's own (nothing is deferred). */
@@ -521,7 +527,7 @@ function splitFindings(
 /**
  * Runs the confirmed checks of the card's repository on the committed tree (the worktree, after the autocommit), one after
  * the other under a shared budget, in the order format, lint, typecheck; then a builder's unit test runs under their own
- * budget. Whole repository: a finding in any file refuses the handoff (findings are grouped by "this card changed" only to
+ * budget, up to `concurrency` at a time (never two that name the same `exclusive` resource); their rows keep the job order. Whole repository: a finding in any file refuses the handoff (findings are grouped by "this card changed" only to
  * guide the agent). A check that produced no verdict (error, timeout) refuses too. A builder's findings only in files it
  * may not edit (E2E test content) are `deferred`, owed by the tester.
  */
@@ -599,9 +605,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   }
 
   const handoffMin = i.handoffBudgetMs ? Math.round(i.handoffBudgetMs / 60_000) : 0;
-  const runGroup = async (jobs: Job[], budget: number, deadlineCut = false): Promise<void> => {
-    const started = now();
-    for (const job of jobs) {
+  /** What one job came to: its evidence row, its log file, and the cache key when the row may be cached. */
+  type JobRow = { ev: CheckEvidence; log: string; cacheKey?: string };
+  type Group = { started: number; budget: number; deadlineCut: boolean };
+  const runJob = async (job: Job, ix: number, group: Group): Promise<JobRow> => {
+    const { budget, deadlineCut } = group;
+    {
       const { suite } = job;
       const base = {
         name: suite.name.slice(0, 60),
@@ -610,8 +619,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         kind: job.kind,
         ...(suite.fix ? { fix: suite.fix.join(' ').slice(0, 500) } : {}),
       };
-      const fail = (status: 'error' | 'timeout', summary: string, durationMs = 0): void => {
-        evidence.push({
+      const fail = (status: 'error' | 'timeout', summary: string, durationMs = 0): JobRow => ({
+        ev: {
           ...base,
           status,
           exitCode: null,
@@ -620,63 +629,59 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           introduced: [],
           elsewhere: [],
           elsewhereCount: 0,
-        });
-        logs.push('');
-      };
-      if (!isSafeRelativeDir(suite.cwd)) {
-        fail('error', 'the folder must stay inside the repository');
-        continue;
-      }
+        },
+        log: '',
+      });
+      if (!isSafeRelativeDir(suite.cwd)) return fail('error', 'the folder must stay inside the repository');
       const nar = job.narrowed;
       const noteText = nar
         ? `${RELATED_SCOPE_NOTE} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
         : '';
       if (nar && nar.ran === 0) {
-        evidence.push({
-          ...base,
-          status: 'passed',
-          exitCode: null,
-          durationMs: 0,
-          summary: `passed: no test file imports or is named after the changed files; ${noteText}`.slice(
-            0,
-            500,
-          ),
-          introduced: [],
-          elsewhere: [],
-          elsewhereCount: 0,
-          narrowed: nar,
-        });
-        logs.push('');
-        continue;
-      }
-      const key = `${i.headSha}\0${job.kind}\0${suite.name}\0${job.argv.join(' ')}\0${suite.cwd}`;
-      const hit = i.cache?.get(key);
-      if (hit) {
-        evidence.push(hit.evidence);
-        logs.push(hit.log);
-        continue;
-      }
-      const remaining = budget - (now() - started);
-      if (remaining <= 1000) {
-        if (job.kind === 'unit') {
-          evidence.push({
+        return {
+          ev: {
             ...base,
-            status: 'timeout',
-            unfinished: 'not_run',
+            status: 'passed',
             exitCode: null,
             durationMs: 0,
-            summary:
-              deadlineCut && handoffMin
-                ? `not run: the handoff deadline was reached (the ${handoffMin}-minute handoff budget was used up)`
-                : 'not run: deadline reached',
+            summary: `passed: no test file imports or is named after the changed files; ${noteText}`.slice(
+              0,
+              500,
+            ),
             introduced: [],
             elsewhere: [],
             elsewhereCount: 0,
-          });
-          logs.push('');
-          continue;
+            narrowed: nar,
+          },
+          log: '',
+        };
+      }
+      const key = `${i.headSha}\0${job.kind}\0${suite.name}\0${job.argv.join(' ')}\0${suite.cwd}`;
+      const hit = i.cache?.get(key);
+      if (hit) return { ev: hit.evidence, log: hit.log };
+      // taken when the job really starts, after it waited for a slot or for a resource it must not share
+      const remaining = budget - (now() - group.started);
+      if (remaining <= 1000) {
+        if (job.kind === 'unit') {
+          return {
+            ev: {
+              ...base,
+              status: 'timeout',
+              unfinished: 'not_run',
+              exitCode: null,
+              durationMs: 0,
+              summary:
+                deadlineCut && handoffMin
+                  ? `not run: the handoff deadline was reached (the ${handoffMin}-minute handoff budget was used up)`
+                  : 'not run: deadline reached',
+              introduced: [],
+              elsewhere: [],
+              elsewhereCount: 0,
+            },
+            log: '',
+          };
         }
-        fail(
+        return fail(
           'error',
           deadlineCut
             ? handoffMin
@@ -684,20 +689,16 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               : 'not run: the handoff deadline was reached'
             : `not run: the ${Math.round(budget / 60_000)}-minute budget was used up`,
         );
-        continue;
       }
-      if (!i.launch) {
-        fail('error', 'this runner cannot run checks');
-        continue;
-      }
+      if (!i.launch) return fail('error', 'this runner cannot run checks');
       let l: CheckLaunch;
       try {
-        l = await i.launch(job.argv, `${job.kind === 'unit' ? 'u-' : ''}${sha8}`, {
+        // one key per job: the tmp dir (HOME, /tmp, the service forwarders' sockets) is named after it, so runs at the same time share none
+        l = await i.launch(job.argv, `${job.kind === 'unit' ? 'u' : 'c'}${ix}-${sha8}`, {
           unit: job.kind === 'unit',
         });
       } catch (err) {
-        fail('error', (err instanceof Error ? err.message : String(err)).slice(0, 500));
-        continue;
+        return fail('error', (err instanceof Error ? err.message : String(err)).slice(0, 500));
       }
       const t0 = now();
       const cwd = resolve(i.worktree, suite.cwd);
@@ -835,9 +836,38 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           }
         }
       }
-      evidence.push(ev);
-      logs.push(log);
-      if (ev.status !== 'error' && ev.status !== 'timeout') i.cache?.set(key, { evidence: ev, log });
+      return { ev, log, ...(ev.status !== 'error' && ev.status !== 'timeout' ? { cacheKey: key } : {}) };
+    }
+  };
+  /** Runs the jobs with at most `limit` at once; the rows are pushed in job order, so the report is the same at any limit. */
+  const runGroup = async (jobs: Job[], budget: number, deadlineCut = false, limit = 1): Promise<void> => {
+    const group: Group = { started: now(), budget, deadlineCut };
+    const rows = await runScheduled<Job, JobRow>(
+      jobs,
+      limit,
+      (j) => j.suite.exclusive ?? [],
+      (j, ix) => runJob(j, ix, group),
+      (j, _ix, err): JobRow => ({
+        ev: {
+          name: j.suite.name.slice(0, 60),
+          command: cmdText(j.argv),
+          cwd: j.suite.cwd,
+          kind: j.kind,
+          status: 'error',
+          exitCode: null,
+          durationMs: 0,
+          summary: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+          introduced: [],
+          elsewhere: [],
+          elsewhereCount: 0,
+        },
+        log: '',
+      }),
+    );
+    for (const r of rows) {
+      evidence.push(r.ev);
+      logs.push(r.log);
+      if (r.cacheKey) i.cache?.set(r.cacheKey, { evidence: r.ev, log: r.log });
     }
   };
 
@@ -849,7 +879,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   await runGroup(checkJobs, Math.min(checksOwn, total), total <= checksOwn);
   const unitsOwn = i.unitBudgetMs ?? (hasTotal ? total : UNIT_BUDGET_MS);
   const unitsLeft = total - (now() - t0);
-  await runGroup(unitJobs, Math.min(unitsOwn, unitsLeft), unitsLeft <= unitsOwn);
+  await runGroup(
+    unitJobs,
+    Math.min(unitsOwn, unitsLeft),
+    unitsLeft <= unitsOwn,
+    Math.max(1, i.concurrency ?? 1),
+  );
 
   // the report holds at most CHECK_EVIDENCE_MAX entries (a project at both caps plus the pack check): blocking ones first
   if (evidence.length > CHECK_EVIDENCE_MAX) {
