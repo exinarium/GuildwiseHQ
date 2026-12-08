@@ -1,4 +1,10 @@
-import { BuildArgNameSchema, BuildTargetSchema } from '@aom/shared';
+import {
+  BuildArgNameSchema,
+  BuildTargetSchema,
+  CheckoutSubdirSchema,
+  DEFAULT_RELEASE_DEST,
+  reservedBuildArgReason,
+} from '@aom/shared';
 import { Button, Disclosure, Select, TextInput } from '../ui.tsx';
 import {
   type AlsoRebuildAnswers,
@@ -7,12 +13,74 @@ import {
   type BuildArgAnswer,
   emptyBuild,
   guessExtraImage,
+  releaseCopyUnavailable,
   type Stack,
 } from './answers.ts';
 
 const SECRET_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 const errorOf = (ok: boolean, message: string): string | undefined => (ok ? undefined : message);
+
+/** The message of a name the deploy scripts rely on (the save refuses it too). */
+export function reservedError(name: string): string | undefined {
+  const why = name ? reservedBuildArgReason(name) : null;
+  return why ? `${name} cannot be used: ${why}` : undefined;
+}
+
+/** Copy the signed runner release into the build context: on only for a place that takes only signed runners. */
+export function RunnerReleaseCopy({
+  answers,
+  set,
+  signedRunner,
+}: {
+  answers: Answers;
+  set: (p: Partial<Answers>) => void;
+  signedRunner: boolean;
+}) {
+  const why = releaseCopyUnavailable(answers, signedRunner);
+  const rr = answers.runnerRelease ?? { on: false, dest: DEFAULT_RELEASE_DEST };
+  const on = rr.on && !why;
+  const destOk = CheckoutSubdirSchema.safeParse(rr.dest.trim()).success;
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="size-4"
+          checked={on}
+          disabled={!!why}
+          onChange={(e) => set({ runnerRelease: { ...rr, on: e.target.checked } })}
+          data-testid="runner-release-copy"
+        />
+        <span>Copy the signed runner release into the build context</span>
+      </label>
+      {why ? (
+        <p className="text-sm text-fg-muted" data-testid="runner-release-unavailable">
+          {why}
+        </p>
+      ) : (
+        on && (
+          <div className="ml-6">
+            <TextInput
+              label="Folder in the approved version"
+              value={rr.dest}
+              placeholder={DEFAULT_RELEASE_DEST}
+              hint="The signed release checked for this place is copied here before the build. If none was prepared, the update stops before anything is built."
+              autoCapitalize="none"
+              spellCheck={false}
+              error={errorOf(
+                destOk,
+                "a folder inside the approved version, like runner-release/ (no leading /, no '..')",
+              )}
+              onChange={(e) => set({ runnerRelease: { ...rr, dest: e.target.value.trim() } })}
+              data-testid="runner-release-dest"
+            />
+          </div>
+        )
+      )}
+    </div>
+  );
+}
 
 /** The target and the build arguments of one service. */
 function BuildEditor({
@@ -54,10 +122,12 @@ function BuildEditor({
             placeholder="RUNNER_RELEASE"
             autoCapitalize="none"
             spellCheck={false}
-            error={errorOf(
-              !a.name || BuildArgNameSchema.safeParse(a.name).success,
-              'letters, digits and _ only',
-            )}
+            error={
+              errorOf(
+                !a.name || BuildArgNameSchema.safeParse(a.name).success,
+                'letters, digits and _ only',
+              ) ?? reservedError(a.name)
+            }
             onChange={(e) => setArg(i, { name: e.target.value.trim() })}
             data-testid={`${testId}-arg-name`}
           />
@@ -80,7 +150,7 @@ function BuildEditor({
             spellCheck={false}
             error={
               a.kind === 'secret'
-                ? errorOf(!a.value || SECRET_RE.test(a.value), 'UPPER_SNAKE_CASE')
+                ? (errorOf(!a.value || SECRET_RE.test(a.value), 'UPPER_SNAKE_CASE') ?? reservedError(a.value))
                 : errorOf(!/[\r\n]/.test(a.value), 'one line')
             }
             onChange={(e) =>
@@ -124,10 +194,13 @@ export function BuildSettings({
   answers,
   set,
   stack,
+  signedRunner = false,
 }: {
   answers: Answers;
   set: (p: Partial<Answers>) => void;
   stack: Stack | undefined;
+  /** The environment's place takes only signed runners. */
+  signedRunner?: boolean;
 }) {
   const server = answers.hosting === 'ssh';
   const allowSecret = !(server && answers.method === 'build_on_server');
@@ -138,10 +211,11 @@ export function BuildSettings({
     .filter((n) => n !== answers.appService && n !== answers.dbService);
   for (const x of extra) if (!others.includes(x.service)) others.push(x.service);
   const setExtra = (list: AlsoRebuildAnswers[]) => set({ alsoRebuild: list });
-  const open = !!answers.appBuild || extra.length > 0;
+  const open = !!answers.appBuild || extra.length > 0 || !!answers.runnerRelease?.on;
   return (
     <Disclosure summary="Build settings" defaultOpen={open} data-testid="build-settings">
       <div className="flex flex-col gap-4 pt-2">
+        <RunnerReleaseCopy answers={answers} set={set} signedRunner={signedRunner} />
         <BuildEditor
           value={appBuild}
           onChange={(b) => set({ appBuild: b })}

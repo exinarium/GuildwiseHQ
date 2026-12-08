@@ -1,5 +1,6 @@
 import {
   type ConnectionState,
+  DEFAULT_RELEASE_DEST,
   type DeliverySetup,
   type DirectApp,
   type DirectManager,
@@ -421,6 +422,36 @@ export interface Answers {
   updateBy?: 'generated' | 'own';
   /** The own deploy script, when `updateBy` is `own`. */
   ownScript?: OwnScriptAnswers;
+  /** Copy the signed runner release into the build context (a place that takes only signed runners; built on this computer). */
+  runnerRelease?: { on: boolean; dest: string };
+}
+
+/** Can this environment copy the signed runner release? Only Docker builds on this computer (not "build on the server"). */
+export const releaseCopyPossible = (a: Pick<Answers, 'runtime' | 'hosting' | 'method'>): boolean =>
+  a.runtime !== 'native' && (a.hosting === 'this_computer' || a.method !== 'build_on_server');
+
+/** Why the copy of the signed runner release cannot be turned on here, or null when it can. */
+export function releaseCopyUnavailable(
+  a: Pick<Answers, 'runtime' | 'hosting' | 'method' | 'targetName'>,
+  signedRunner: boolean,
+): string | null {
+  if (a.hosting === 'ssh' && a.method === 'build_on_server')
+    return 'The release is copied into the build on this computer: choose Build here and copy it.';
+  if (!signedRunner)
+    return `Available for a place that takes only signed runners: turn on Runner signing for ${a.targetName || 'this place'} under Places.`;
+  return null;
+}
+
+/** The copy step first (a missing release stops the update before anything else happens). */
+function withReleaseCopy(env: SetupEnv, a: Answers): SetupEnv {
+  if (!a.runnerRelease?.on || !releaseCopyPossible(a)) return env;
+  return {
+    ...env,
+    steps: [
+      { kind: 'copy_runner_release', dest: a.runnerRelease.dest.trim() || DEFAULT_RELEASE_DEST },
+      ...env.steps,
+    ],
+  };
 }
 
 export interface OwnScriptAnswers {
@@ -651,7 +682,7 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   const shaped =
     a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
       ? withOwnScript(env, a.ownScript)
-      : withBuildSettings(env, a);
+      : withReleaseCopy(withBuildSettings(env, a), a);
   return {
     ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
@@ -819,6 +850,10 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
           },
         }
       : {}),
+    ...(() => {
+      const s = env.steps.find((x) => x.kind === 'copy_runner_release');
+      return s?.kind === 'copy_runner_release' ? { runnerRelease: { on: true, dest: s.dest } } : {};
+    })(),
     ...(env.app.build ? { appBuild: buildAnswersOf(env.app.build) } : {}),
     ...(env.app.alsoRebuild
       ? {
