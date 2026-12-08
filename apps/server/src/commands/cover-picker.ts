@@ -13,8 +13,8 @@ import {
   type CoverRequest,
   type CoverRequestStatus,
   type CoverState,
-  type StockCoverRequest,
   isLibraryRef,
+  type StockCoverRequest,
   VIDEO_POST_LIMITS,
 } from '@aom/shared';
 import { coverUrl } from '../blog/cover.ts';
@@ -80,7 +80,8 @@ async function picturesOf(ctx: Ctx, r: Row): Promise<Pictures> {
   for (const k of g?.assetKey ? (g.candidates ?? []) : []) add(k);
   add(parked?.assetKey);
   for (const k of parked?.candidates ?? []) add(k);
-  for (const j of jobs) for (const k of (j.result as { assetKeys?: unknown[] } | null)?.assetKeys ?? []) add(k);
+  for (const j of jobs)
+    for (const k of (j.result as { assetKeys?: unknown[] } | null)?.assetKeys ?? []) add(k);
   const missing = new Set(await missingCoverAssets(ctx.pool, all));
   return {
     content,
@@ -101,7 +102,8 @@ function requestsOf(jobs: Row[]): { requests: CoverRequest[]; pending: boolean }
       requestedAt: iso(j.created_at) as string,
       finishedAt: status === 'ready' || status === 'failed' ? iso(j.finished_at) : null,
       brief: brief?.success ? brief.data : null,
-      added: status === 'ready' ? ((j.result as { assetKeys?: unknown[] } | null)?.assetKeys?.length ?? 0) : 0,
+      added:
+        status === 'ready' ? ((j.result as { assetKeys?: unknown[] } | null)?.assetKeys?.length ?? 0) : 0,
     };
   });
   return { requests, pending: jobs.some((j) => j.status === 'queued' || j.status === 'running') };
@@ -144,7 +146,12 @@ const unknownCandidate = () =>
   badRequest('unknown_candidate', "That picture is not one of this post's pictures.");
 
 /** Makes one of the post's pictures its cover (through `setGeneratedCover`: card, hero, og:image and social follow). */
-export async function chooseCover(ctx: Ctx, by: string, postId: string, assetKey: string): Promise<CoverState> {
+export async function chooseCover(
+  ctx: Ctx,
+  by: string,
+  postId: string,
+  assetKey: string,
+): Promise<CoverState> {
   const p = await picturesOf(ctx, await blogRow(ctx, postId));
   if (!p.keys.includes(assetKey)) throw unknownCandidate();
   const job = p.jobs.find((j) =>
@@ -160,7 +167,10 @@ export async function chooseCover(ctx: Ctx, by: string, postId: string, assetKey
   const brief = storedBrief(p);
   const prompt = (from?.prompt || (brief ? artDirectionPrompt(brief) : '') || 'cover').slice(0, 2000);
   const style = (from?.style || BLOG_COVER_STYLE_DEFAULT).slice(0, 100);
-  const candidates = [assetKey, ...p.keys.filter((k) => k !== assetKey)].slice(0, BLOG_COVER_ASSET.candidatesMax);
+  const candidates = [assetKey, ...p.keys.filter((k) => k !== assetKey)].slice(
+    0,
+    BLOG_COVER_ASSET.candidatesMax,
+  );
   await setGeneratedCover(ctx, postId, { assetKey, prompt, style, candidates }, { userId: by });
   return blogCoverState(ctx, postId);
 }
@@ -339,8 +349,8 @@ export async function videoThumbnailState(ctx: Ctx, videoPostId: string): Promis
   const revision = Number(v.revision);
   const rerenderNeeded =
     !!choice &&
-    !(await hasRender(ctx, videoPostId, revision, '='))
-    && (await hasRender(ctx, videoPostId, revision, '<'));
+    !(await hasRender(ctx, videoPostId, revision, '=')) &&
+    (await hasRender(ctx, videoPostId, revision, '<'));
   return {
     inUse,
     stockKey: 'template',

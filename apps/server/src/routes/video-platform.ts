@@ -2,18 +2,18 @@ import { existsSync } from 'node:fs';
 import {
   ChooseCoverRequestSchema,
   CreateVideoTopicRequestSchema,
-  RegenerateCoverRequestSchema,
-  TemplateThumbnailRequestSchema,
   EditVideoPostRequestSchema,
   IdParamsSchema,
   ImportVideoLibraryRequestSchema,
   MoveVideoPostRequestSchema,
   PatchVideoSettingsRequestSchema,
+  RegenerateCoverRequestSchema,
   RejectVideoPostRequestSchema,
   RejectVideoTopicRequestSchema,
   ScheduleVideoPostRequestSchema,
   SubmitVideoPostRequestSchema,
   SwapVideoPostRequestSchema,
+  TemplateThumbnailRequestSchema,
   UnscheduleVideoPostRequestSchema,
   VIDEO_DESTINATIONS,
   VIDEO_POST_STATUSES,
@@ -131,10 +131,14 @@ export function videoPlatformRoutes(ctx: Ctx) {
     });
 
     // The thumbnail picker: the article's pictures, the one in use, the requests for new pictures.
-    app.get('/api/platform/video/posts/:id/thumbnail', { schema: { params: IdParamsSchema } }, async (req) => {
-      await requireSuperAdmin(ctx, req);
-      return videoThumbnailState(ctx, req.params.id);
-    });
+    app.get(
+      '/api/platform/video/posts/:id/thumbnail',
+      { schema: { params: IdParamsSchema } },
+      async (req) => {
+        await requireSuperAdmin(ctx, req);
+        return videoThumbnailState(ctx, req.params.id);
+      },
+    );
     app.post(
       '/api/platform/video/posts/:id/thumbnail/choose',
       { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },

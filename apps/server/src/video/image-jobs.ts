@@ -132,7 +132,12 @@ export function editorImageBrief(
   const stored = content.coverImage?.generated?.brief ?? parked?.brief ?? null;
   const art = edited ?? stored;
   const prompt = art ? artDirectionPrompt(art) : oneLine(lastJobPrompt) || imageBriefFor(content).prompt;
-  return { ...IMAGE_BRAND_STYLE, prompt: oneLine(prompt).slice(0, PROMPT_MAX), source: 'editor', art: edited };
+  return {
+    ...IMAGE_BRAND_STYLE,
+    prompt: oneLine(prompt).slice(0, PROMPT_MAX),
+    source: 'editor',
+    art: edited,
+  };
 }
 
 /**

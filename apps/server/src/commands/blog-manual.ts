@@ -124,10 +124,7 @@ export async function updateManualPost(
   }
   // the editor sends only the stock cover: a generated one stays
   const usedPicker = !req.coverImage && (!!old.coverImage?.generated || !!r.cover_parked);
-  const content = keepGeneratedCover(
-    manualContent(req, slug, usedPicker ? old.coverImage : undefined),
-    old,
-  );
+  const content = keepGeneratedCover(manualContent(req, slug, usedPicker ? old.coverImage : undefined), old);
   checkContent(content);
   const authorName = (req.authorName ?? r.author_name ?? user.displayName).slice(0, 80);
   const hash = contentHash(content);

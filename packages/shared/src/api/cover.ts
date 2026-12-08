@@ -76,4 +76,3 @@ export type StockCoverRequest = z.infer<typeof StockCoverRequestSchema>;
 
 /** Video: the plain template thumbnail (no body fields). */
 export const TemplateThumbnailRequestSchema = z.strictObject({});
-
