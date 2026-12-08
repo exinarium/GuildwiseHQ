@@ -1,0 +1,150 @@
+/*
+ * Composed images: a background picture under the brand overlay (mark, kicker, headline).
+ * Colours come from the CSS variables written by compositionHtml (COMPOSITION_PALETTE in scenes.ts);
+ * do not hard-code them here. Fonts are local system fonts only: nothing is loaded from elsewhere.
+ */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html,
+body {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+body.compose {
+  position: relative;
+  background: var(--ink);
+  color: var(--headline);
+  font-family: Inter, "Liberation Sans", "DejaVu Sans", "Helvetica Neue", Arial, sans-serif;
+  --pad: 56px;
+  --mark: 44px;
+  --wordmark-size: 24px;
+  --kicker-size: 22px;
+  --h1-size: 56px;
+  --h1-line: 1.1;
+}
+/* thin lime bar at the left edge, as on the scene cards */
+body.compose::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: var(--kicker);
+  z-index: 3;
+}
+.bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+/* the scrim: every readable element lives inside it */
+.panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: calc(var(--pad) * 0.75) var(--pad) var(--pad);
+  background: var(--scrim);
+}
+/* a soft fade above the panel, for looks only: no text sits on it */
+.panel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 120px;
+  background: linear-gradient(0deg, var(--scrim) 0%, transparent 100%);
+  pointer-events: none;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: calc(var(--mark) * 0.3);
+  row-gap: 8px;
+  margin-bottom: calc(var(--pad) * 0.4);
+}
+.mark {
+  display: block;
+  width: var(--mark);
+  height: var(--mark);
+  flex: none;
+}
+.wordmark {
+  color: var(--wordmark);
+  font-weight: 600;
+  font-size: var(--wordmark-size);
+  white-space: nowrap;
+}
+.kicker {
+  color: var(--kicker);
+  font-weight: 700;
+  font-size: var(--kicker-size);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-left: calc(var(--mark) * 0.3);
+  padding-left: calc(var(--mark) * 0.3);
+  border-left: 2px solid var(--wordmark);
+  overflow-wrap: anywhere;
+}
+h1 {
+  color: var(--headline);
+  font-weight: 800;
+  font-size: var(--h1-size);
+  line-height: var(--h1-line);
+  letter-spacing: -0.01em;
+  overflow-wrap: break-word;
+  /* safety net for pathological text: the last line ends with an ellipsis instead of overflowing */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 1200x630: blog hero and og:image */
+body.compose-hero {
+  --pad: 56px;
+  --mark: 44px;
+  --wordmark-size: 24px;
+  --kicker-size: 22px;
+  --h1-size: 56px;
+  --h1-line: 1.1;
+}
+body.compose-hero h1 {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+/* 1080x1080: Instagram */
+body.compose-square {
+  --pad: 72px;
+  --mark: 56px;
+  --wordmark-size: 30px;
+  --kicker-size: 28px;
+  --h1-size: 72px;
+  --h1-line: 1.08;
+}
+body.compose-square h1 {
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+/* 1280x720: YouTube */
+body.compose-video {
+  --pad: 64px;
+  --mark: 48px;
+  --wordmark-size: 26px;
+  --kicker-size: 26px;
+  --h1-size: 68px;
+  --h1-line: 1.1;
+}
+body.compose-video h1 {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}

@@ -36,6 +36,29 @@ with the core count. `render.log` (and the worker log, with the post and render 
 Each scene still costs about 70 MB of peak memory in the final encode: a typical 10 to 30 scene video peaks at 1.4 to
 2.9 GB, and very long scripts (over about 45 scenes) need more than 4 GB.
 
+## Composed images
+
+`renderComposition({ headline, kicker, background }, outDir)` (`packages/video/src/jobs.ts`, template
+`compositionHtml` in `scenes.ts` with `assets/templates/composition.css`) puts a background picture under the brand
+overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, in the 2.0 palette
+(`COMPOSITION_PALETTE`). One call renders three PNGs in one browser launch:
+
+| Size | File | Use |
+|---|---|---|
+| 1200x630 | `composed-1200x630.png` | blog hero and og:image |
+| 1080x1080 | `composed-1080x1080.png` | Instagram |
+| 1280x720 | `composed-1280x720.png` | YouTube |
+
+- The headline is limited to `HEADLINE_MAX` (90) characters and the kicker to `KICKER_MAX` (32); longer text is cut at a
+  word boundary and ends with an ellipsis. The layout of each size fits the longest allowed headline without cropping.
+- `background` is an optional local file. Only PNG, JPEG and WebP are used (recognised by their bytes, at most 15 MB; SVG
+  is refused). Without one, or with anything else, the composition uses the plain ink background
+  (`background: 'plain'` in the result).
+- The template is offline: everything is inlined, a Content-Security-Policy allows only inline styles and `data:`
+  images, and the page renders with JavaScript off, offline, with every request aborted. `blockedRequests` in the
+  result counts refused requests and is 0.
+- The video thumbnail (`thumb.png`) does not use this template and is unchanged.
+
 ## Needs
 
 The voice and a static ffmpeg: `e2e/video/setup-voice.sh` (installs into `~/.cache/aom-video`, `AOM_VIDEO_HOME`).

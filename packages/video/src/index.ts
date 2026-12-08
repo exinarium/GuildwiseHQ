@@ -3,6 +3,12 @@ export * from './audio.ts';
 export * from './captions.ts';
 export * from './ffmpeg.ts';
 export * from './gpu.ts';
+export {
+  type ComposedImages,
+  type CompositionInput,
+  compositionJobs,
+  renderComposition,
+} from './jobs.ts';
 export * from './mp4-duration.ts';
 export * from './process.ts';
 export * from './reels.ts';

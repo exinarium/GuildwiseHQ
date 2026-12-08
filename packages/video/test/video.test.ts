@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,12 +19,14 @@ import {
   sceneHtml,
   srt,
   streamDurations,
+  thumbnailHtml,
   voiceAvailable,
   vtt,
   wavSeconds,
   writeSilentWav,
   xfadeOffsets,
 } from '../src/index.ts';
+import { thumbnailJob } from '../src/jobs.ts';
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')) as VideoScript;
@@ -199,6 +202,33 @@ describe('MP4 without edit lists (Reels spec)', () => {
     expect(bytes.includes(Buffer.from('elst'))).toBe(false);
     // fast start: the index comes before the media data
     expect(bytes.indexOf(Buffer.from('moov'))).toBeLessThan(bytes.indexOf(Buffer.from('mdat')));
+  });
+});
+
+describe('video thumbnail', () => {
+  // Pinned HTML of the 1280x720 thumbnail (scene.css and the logo are inlined, so both are covered).
+  const PINNED = '401d114725687ecc4b4e004927ab9427c18d2ca617cdd5fad67d2154aa291906';
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+  it('renders exactly the same HTML as before', () => {
+    const html = thumbnailHtml('Hire your first agent', 'Tutorial');
+    expect(html).toHaveLength(5987);
+    expect(sha(html)).toBe(PINNED);
+  });
+
+  it('thumbnailJob is an unlocked 1280x720 job with that HTML', () => {
+    const job = thumbnailJob(
+      { kind: 'tutorial', title: 'Hire your first agent' } as VideoScript,
+      '/tmp/thumb.png',
+    );
+    expect(job).toEqual({
+      html: thumbnailHtml('Hire your first agent', 'Tutorial'),
+      out: '/tmp/thumb.png',
+      width: 1280,
+      height: 720,
+    });
+    expect(job.locked).toBeUndefined();
+    expect(sha(job.html)).toBe(PINNED);
   });
 });
 
