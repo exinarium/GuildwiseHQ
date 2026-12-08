@@ -51,7 +51,8 @@ const untakenStart = (name: string, kind: 'card' | 'question') =>
   r.received
     .slice(fromFrame)
     .find(
-      (f: any) => f.type === 'shift.start' && f.kind === kind && f.agent.name === name && !taken.has(f.shiftId),
+      (f: any) =>
+        f.type === 'shift.start' && f.kind === kind && f.agent.name === name && !taken.has(f.shiftId),
     ) as any;
 
 /** The next shift of `kind` for `name` that nobody took yet, started. */
