@@ -10,6 +10,7 @@ import {
 } from '@aom/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { ANALYTICS_HEADER, publicAnalyticsId, withAnalyticsTag } from '../analytics/public-analytics.ts';
 import { requireSession, requireSuperAdmin, requireUser } from '../auth/guards.ts';
 import { parseCoverAssetFile } from '../blog/cover.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
@@ -70,6 +71,7 @@ export function blogPublicRoutes(ctx: Ctx) {
       type: string,
       render: () => Promise<string>,
       status = 200,
+      opts: { analytics?: boolean } = {},
     ) {
       const v = await version();
       let hit = cache.get(key);
@@ -81,7 +83,13 @@ export function blogPublicRoutes(ctx: Ctx) {
       // a page with a YouTube embed may frame youtube-nocookie.com (the onSend hook of app.ts widens frame-src)
       if (hit.body.includes(EMBED_MARK))
         void reply.header('x-aom-frame-src', 'https://www.youtube-nocookie.com');
-      const etag = `"${createHash('sha1').update(hit.body).digest('base64url')}"`;
+      // The analytics tag goes in per request (the cache stays without it), before the 304 check: a revalidated page
+      // must get the same widened CSP, and the ETag covers the final bytes, so switching the tag on or off revalidates.
+      const id = opts.analytics && status === 200 ? await publicAnalyticsId(ctx) : null;
+      const tagged = id ? withAnalyticsTag(hit.body, id) : null;
+      const body = tagged ?? hit.body;
+      if (tagged) void reply.header(ANALYTICS_HEADER, '1');
+      const etag = `"${createHash('sha1').update(body).digest('base64url')}"`;
       void reply
         .header('content-type', type)
         .header('cache-control', status === 200 ? CACHE_CONTROL : 'no-cache');
@@ -89,20 +97,30 @@ export function blogPublicRoutes(ctx: Ctx) {
         void reply.header('etag', etag);
         if (req.headers['if-none-match'] === etag) return reply.code(304).send();
       }
-      return reply.code(status).send(hit.body);
+      return reply.code(status).send(body);
     }
 
     const HTML = 'text/html; charset=utf-8';
+    /** Only the five public HTML pages may carry the analytics tag (never the feed, the sitemap or a message page). */
+    const PUBLIC_PAGE = { analytics: true };
 
     app.get(
       '/blog',
       { schema: { querystring: z.object({ page: z.coerce.number().int().min(1).max(500).default(1) }) } },
       async (req, reply) => {
         const page = req.query.page;
-        return serve(req, reply, `list:${page}`, HTML, async () => {
-          const r = await listPublished(ctx, { limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
-          return listPage(origin, { ...r, page, perPage: PER_PAGE });
-        });
+        return serve(
+          req,
+          reply,
+          `list:${page}`,
+          HTML,
+          async () => {
+            const r = await listPublished(ctx, { limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
+            return listPage(origin, { ...r, page, perPage: PER_PAGE });
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -122,10 +140,18 @@ export function blogPublicRoutes(ctx: Ctx) {
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'There is no such topic.'));
         const page = req.query.page;
-        return serve(req, reply, `tag:${tag}:${page}`, HTML, async () => {
-          const r = await listPublished(ctx, { tag, limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
-          return listPage(origin, { ...r, page, perPage: PER_PAGE, tag });
-        });
+        return serve(
+          req,
+          reply,
+          `tag:${tag}:${page}`,
+          HTML,
+          async () => {
+            const r = await listPublished(ctx, { tag, limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
+            return listPage(origin, { ...r, page, perPage: PER_PAGE, tag });
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -176,19 +202,27 @@ export function blogPublicRoutes(ctx: Ctx) {
             .code(404)
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'We could not find that article.'));
-        return serve(req, reply, `post:${slug}`, HTML, async () => {
-          const again = await getPublished(ctx, slug);
-          if (!again || again === 'gone')
-            return messagePage(origin, 'Not found', 'We could not find that article.');
-          const c = again.row.content as BlogContent;
-          return postPage(
-            origin,
-            again.post,
-            c.seo,
-            c.aiDisclosure,
-            await publicVideoEmbed(ctx, 'article', slug),
-          );
-        });
+        return serve(
+          req,
+          reply,
+          `post:${slug}`,
+          HTML,
+          async () => {
+            const again = await getPublished(ctx, slug);
+            if (!again || again === 'gone')
+              return messagePage(origin, 'Not found', 'We could not find that article.');
+            const c = again.row.content as BlogContent;
+            return postPage(
+              origin,
+              again.post,
+              c.seo,
+              c.aiDisclosure,
+              await publicVideoEmbed(ctx, 'article', slug),
+            );
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -201,7 +235,15 @@ export function blogPublicRoutes(ctx: Ctx) {
 
     app.get('/releases', async (req, reply) => {
       if (!(await blogEnabled(ctx))) return releasesOff(reply);
-      return serve(req, reply, 'releases', HTML, async () => releasesIndexPage(origin, loadReleases(ctx)));
+      return serve(
+        req,
+        reply,
+        'releases',
+        HTML,
+        async () => releasesIndexPage(origin, loadReleases(ctx)),
+        200,
+        PUBLIC_PAGE,
+      );
     });
     app.get(
       '/releases/:version',
@@ -216,8 +258,14 @@ export function blogPublicRoutes(ctx: Ctx) {
             .code(404)
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'We could not find that release.'));
-        return serve(req, reply, `release:${r.version}`, HTML, async () =>
-          releasePage(origin, r, await publicVideoEmbed(ctx, 'release', r.version)),
+        return serve(
+          req,
+          reply,
+          `release:${r.version}`,
+          HTML,
+          async () => releasePage(origin, r, await publicVideoEmbed(ctx, 'release', r.version)),
+          200,
+          PUBLIC_PAGE,
         );
       },
     );

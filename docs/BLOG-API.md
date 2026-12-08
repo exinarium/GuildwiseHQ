@@ -203,6 +203,10 @@ network is never shared to it twice.
 `/blog`, `/blog/<slug>`, `/blog/tag/<tag>`, `/blog/rss.xml`, `/sitemap.xml` (server-rendered, cached, with canonical
 and Open Graph tags and JSON-LD) and Help > Blog (`/help/blog`). An unpublished post answers `410 Gone`.
 
+The server-rendered blog and release pages (`/blog`, a topic, an article, `/releases`, a release) may carry an analytics
+tag when a hosting extension turns it on (`publicAnalytics`, see docs/SELF-HOSTING.md, "Analytics on public pages"). The
+core sends none. The RSS feed, the sitemap, error pages, the unsubscribe pages and Help > Blog never carry it.
+
 The RSS feed (`/blog/rss.xml`, newest 30 posts) is built for syndication (Dev.to, Hashnode) and auto-posters (Buffer,
 dlvr.it). Each item carries `<content:encoded>` (the full rendered HTML body in CDATA, same renderer as the post page,
 cover image first, all relative URLs made absolute), the cover as `<enclosure>` and `<media:content>`, `<dc:creator>`

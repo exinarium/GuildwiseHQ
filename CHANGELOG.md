@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- An extension point for an analytics tag on the public pages only (blog, releases and the landing pages an extension names). The core sends no analytics and nothing changes without an extension. A tagged page loads a self-hosted script with no inline code, gets a wider Content-Security-Policy for that response only, and honours Global Privacy Control and Do Not Track. The app, the API, the platform, forms and files never get it. See docs/SELF-HOSTING.md, "Analytics on public pages".
+
 ### Fixed
 
 - Environments tear themselves down when their purpose is served and free their ports. A manual environment stops after 30 minutes without use (new setting **Idle timeout**, default 30 minutes; the hours setting is now the longest run), an open panel keeps it alive. **Test these steps** stops the app once it has started, unless **Keep it running** is ticked, and closing its panel stops it. A card's test copy also stops when the card leaves Test or its tester's shift ends without a verdict, and is never stopped by a timeout while the tester works on it. Starting an environment first stops the project's environments that are past their purpose. The runner now stops a service's whole process group (it waits until the group is empty) and never signals a process outside it, then checks that the ports are free (IPv4 and IPv6); a held port is shown as **Could not stop** with the port and the process, and **Stop again**. The reason an environment stopped is shown in plain words. New API: `POST /api/runs/:id/touch` and `POST /api/runs/:id/panel-closed`. Operator note: an additive migration (3037) runs at start. Needs runner 1.10.5 for the port check.
