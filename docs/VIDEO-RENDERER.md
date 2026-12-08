@@ -58,6 +58,9 @@ overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, 
   images, and the page renders with JavaScript off, offline, with every request aborted. `blockedRequests` in the
   result counts refused requests and is 0.
 - The video thumbnail (`thumb.png`) does not use this template and is unchanged.
+- The worker's render role composes the blog posts that have a generated cover (`apps/server/src/video/compose.ts`),
+  one per pass, and composes again after a title or picture change. An article video uploads the composed 1280x720
+  image as its YouTube thumbnail when there is one (at most 2 MB), else its own `thumb.png`.
 
 ## Needs
 
@@ -142,6 +145,123 @@ The in-process worker (`video-worker --loop`, the default for self-hosters) stay
 - Update the worker together with the server. Once an updated worker beats, the flag clears and it renders again with no manual
   step. There is no override. A worker from before version reporting that writes to the shared volume (no push) cannot be
   refused, only flagged.
+
+## Image jobs
+
+Generated cover backgrounds for blog posts (plain pictures, no text) are made by a render worker through a queue of
+their own: the `image_jobs` table, its own claim lock (`image-job-claim`), its own lease and heartbeat. An image job is
+never a kind of video render, so a cover never waits behind a video and a video never waits behind a cover; the video
+claim, its lock and its leases are unchanged. Code: `apps/server/src/video/image-jobs.ts` (database side) and
+`apps/server/src/routes/image-jobs.ts` (the worker API). The tables are operational, like `video_renders`: not
+projections, untouched by a projection rebuild. The only domain write is the existing `BlogPostCoverChosen`.
+
+**Which posts get a job.** Every new post: from the agent API (the blog writer included), the platform POST and the
+hand-written editor. Not a revision, a retry of the same post, an imported article, or a post that already came with
+its own generated cover. A post has at most one open job. The brief is the post's own picture prompt when it has one
+without a picture yet; otherwise the server builds it from the title, summary, tags and cover description, plus a fixed
+brand style (flat geometric illustration, deep ink-blue with lime accents, nothing written in the picture).
+
+**The worker API.** Same worker tokens, the same 120 requests a minute per worker and the same failed-login limit as
+the video job API (the routes are registered inside it):
+
+```
+POST /api/render/image-jobs/claim {version}                              -> 204 | {jobId, attempt, leaseUntil, heartbeatMs, input, uploadUrls}
+POST /api/render/image-jobs/:id/heartbeat {attempt}                      -> {leaseUntil} | 409 lease_lost
+PUT  /api/render/image-jobs/:id/files/c<n>-<size>.png?attempt&exp&sig    -> {ok, name, bytes[, repeated]}
+POST /api/render/image-jobs/:id/complete {attempt, files}                 -> {status: 'done', candidates, picked}
+POST /api/render/image-jobs/:id/fail {attempt, message, reason, weights?} -> {status}
+```
+
+The brief travels inline in the claim (`input`: prompt, style, style words, negative prompt, candidate count and the
+three sizes). Uploads use the same protocol as the video push (`push-client.ts` `pushFile`: bearer token, signed link,
+`x-content-sha256`, `content-length`), at most 5 MB per file. Each candidate is uploaded in the three cover sizes
+(1200x630, 1080x1080, 1280x720), as `c1-...` to `c4-...`. The files are staged in Postgres until complete. An outdated
+worker gets `409 worker_outdated`, as for video. Heartbeat, upload, complete and fail are bound to the claiming worker
+and attempt; upload and complete also need a live lease, so a result that arrives after the lease ran out is refused
+even before another worker takes the job.
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `IMAGE_JOB_LEASE_MS` | 2 min | a claim holds the job this long; each heartbeat extends it |
+| `IMAGE_HEARTBEAT_MS` | 30 s | how often the worker beats while it works |
+| `IMAGE_JOB_ATTEMPT_MAX_MS` | 6 min | hard limit of one attempt from its claim; later heartbeats are refused |
+| `IMAGE_JOB_MAX_ATTEMPTS` | 2 | one retry, then the job has failed for good |
+| `IMAGE_JOB_RETRY_WAIT_MS` | 1 min | a failed or timed-out attempt waits this long before the next claim |
+| `IMAGE_JOB_QUEUE_TTL_MS` | 24 h | a job nobody claims in time expires (log line only) |
+| `IMAGE_WEIGHTS_WAIT_MS` | 15 min | the wait after the worker refused its model files |
+| `IMAGE_JOB_CANDIDATES` | 3 to 4 (asks 4) | candidates per job |
+
+A job whose lease runs out without a heartbeat goes back to the queue (the next claim or the scheduler's watch notices)
+and another worker can take it. The watch also expires jobs nobody claimed in 24 hours, so a worker that comes online
+late does not dress up old, already published posts, and prunes staged files.
+
+**Results.** Complete stores each candidate as a generated cover asset (three sizes each, the same store as
+`BLOG-API.md` "Generated covers"). The first candidate becomes the post's cover, with the others listed as
+`coverImage.generated.candidates`, unless the post got a cover in the meantime (then the pictures are stored and the
+post is left alone). The brand overlay is applied later, at composition. Choosing another candidate comes with the blog
+editor.
+
+**Failures.** A job that fails or times out leaves the stock cover in place and writes a log line, nothing louder.
+Desk items go to the platform organisation's desk (a mail to the super admins when no platform team is designated):
+
+- When 3 jobs in a row fail for good (after their retry), one item: "Cover pictures could not be made for the last 3
+  posts". Further failures add nothing. The next successful job resets the count and closes the item; another 3 failures
+  in a row raise a new one. Expired jobs (never claimed) do not count.
+- When a worker reports that its model files do not match the approved version (`reason: 'weights_refused'` with the
+  file name and version), one item right away: "The picture model on <worker> failed its safety check". It names the
+  worker and the version, never a path or a digest. The same file and version never raise a second item; a new version
+  does. The attempt does not count, and the job waits 15 minutes before it may be claimed again.
+
+## Images (local model)
+
+The worker side of [Image jobs](#image-jobs). Only the remote render worker (`video-worker --remote`) makes pictures,
+in a second loop next to its video loop (video claiming is unchanged). The in-process worker (`--loop`) is CPU-only and
+never makes pictures. Image jobs switch on when `AOM_IMAGE_WEIGHTS_DIR` is set.
+
+| Env | Meaning | Default |
+| --- | --- | --- |
+| `AOM_IMAGE_WEIGHTS_DIR` | Weight cache on the host (absolute path, local disk, about 8 GB free). Setting it switches image jobs on | unset (off) |
+| `AOM_IMAGE_PYTHON` | Python of the image runtime (torch, diffusers, transformers, safetensors, Pillow) | `$AOM_VIDEO_HOME/image-venv/bin/python` |
+| `AOM_IMAGE_IDLE_UNLOAD_SECONDS` | Unload the model after this much idle time (30 to 86400) | `300` |
+| `AOM_GPU_LOCK_FILE` | The host GPU lock. Every GPU process on one host must point at the same file | `<AOM_IMAGE_WEIGHTS_DIR>/gpu.lock` |
+
+**GPU sharing.** The picture model and a video render never hold VRAM at the same time. A host lock (`flock` on the lock
+file, so it works across processes and containers that share the directory; not on NFS) decides who owns the GPU.
+Videos always win: a video render on NVENC raises a "video wants the GPU" flag (a shared lock on `<lock>.video`) and
+then waits for the GPU; it holds it for the whole render (voice, browser and every encode) and for the NVENC test
+encode at start. The picture side takes the GPU only without waiting and never while that flag is up, and it claims a
+job only once it holds the GPU, so a picture lease never waits behind a video. When a video wants the GPU, the picture
+side finishes its current job (at most 3 minutes), ends the model process and releases the GPU; the video then starts
+on NVENC as before. Renders on the CPU encoder take no lock. The model is also unloaded after the idle time. VRAM is
+logged in three lines: at load, after each job and at unload (`unknown` when `nvidia-smi` is absent). Without `flock`
+the picture side stays off; video renders without the lock.
+
+**Model.** SDXL base 1.0 (fp16, diffusers), chosen over FLUX.1-schnell because it fits whole in 10 GB next to NVENC
+without quantization or offload, comes from one first-party source, has a real negative prompt for "no text", and makes
+4 candidates in about 70 s cold on an RTX 3080 (the devbox run measures it). It renders 1344x768 and each candidate is
+resized and centre-cropped to the three cover sizes. The prompt, style words and negative prompt come from the server;
+the style words are always kept whole within the model's 77-token limit, and the brief is shortened if needed. One job
+(check, load and every candidate) must finish within 180 s, or the model process is ended and the job fails with a
+`timeout:` message. Licence: CreativeML Open RAIL++-M; the operator's host downloads the weights, they are not
+redistributed.
+
+**Weight cache.** Each weight file has a pinned URL and an owner-approved SHA-256 in
+`packages/video/src/image-weights.ts` (safetensors, JSON and text only). Until the pins are approved the list is empty
+and image jobs stay off with one log line. The worker downloads the files once, before it claims any job, into
+`<AOM_IMAGE_WEIGHTS_DIR>/sdxl-base-1.0/<revision>/` (no credentials are sent), checks each against its digest, and
+checks every file again before every load. A file that does not match is refused: deleted after a download, or moved to
+`<AOM_IMAGE_WEIGHTS_DIR>/quarantine/` before a load, and never loaded. Weights are never in an image or the repository.
+
+**No network.** The model runs in a child process under `net-jail.py`: a seccomp filter makes every `socket()` (and
+`io_uring_setup`) fail, the jail checks that it holds, and only then starts the model. The child gets an allow-listed
+environment with the offline switches and no tokens. If the filter cannot be installed (an unknown CPU type, a kernel
+without seccomp), picture jobs stay off ("image jobs off: no network isolation") and are checked again after 6 hours;
+they never run with network.
+
+**"The picture model on <worker> failed its safety check".** This Desk item means the worker found model files that
+differ from the approved version and refused to use them. Nothing was loaded, and covers keep the stock picture. The
+worker pauses pictures for 6 hours, then downloads the files again and checks them. If the item comes back, the source
+of the model changed, and a newly approved version is needed.
 
 ## Tests
 

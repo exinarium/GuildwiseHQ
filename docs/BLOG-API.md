@@ -103,6 +103,22 @@ way to clear it. Carried-over articles (below) arrive with their stock cover: th
 `assetKey` stays required when you send `generated`: a cover without its picture is refused with `400`. You cannot send
 a `brief` either; the server writes it (see "Picture brief"). The key is for a picture the server already stores.
 
+New posts get candidate pictures automatically when a render worker can make them: the server queues one picture job
+per new post and, when it is done, picks the first of 3 or 4 candidates as the generated cover.
+`coverImage.generated.candidates` lists all of them. Until then, and when no picture can be made, the post keeps its
+stock cover. A post submitted with its own `generated` cover gets no job. A post that came with a picture brief (see
+"Picture brief") gets a job made from that brief. See "Image jobs" in docs/VIDEO-RENDERER.md.
+
+**Branded cover.** For a post with a generated picture, the server also makes a branded picture (the generated
+background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
+cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its
+1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
+for the post gets the 1280x720 size as its thumbnail. The 1080x1080 size is stored but is not sent to Instagram.
+Changing the title or the generated background removes the branded picture and a new one is made. Posts without a
+generated picture (including a post that has only a picture brief so far), and posts without a branded picture yet,
+show exactly what they showed before. In the app, the social post review shows which picture goes to which network,
+and the video review shows the YouTube thumbnail.
+
 ### Picture brief
 
 A post can come with a short description of the picture that would suit it (an art-direction brief), sent next to the post
@@ -138,7 +154,8 @@ A good brief is stored on the post as `coverImage.generated`: `prompt` (the fiel
 (`brand`) and `brief`. While no picture exists yet `generated` has **no `assetKey`**, and every page, link preview, feed and
 social post keeps showing the stock cover. The public JSON never shows a picture-less `generated` or a `brief`. The same
 rule and type are exported from `@aom/shared` (`ArtDirectionSchema`, `checkArtDirection`, `artDirectionIssues`,
-`artDirectionPrompt`). A bundle never carries a brief.
+`artDirectionPrompt`). A bundle never carries a brief. The picture job of the post uses the stored `prompt`; when it picks
+a picture, the post's `generated` gets its `assetKey` and keeps the `brief`.
 
 ## Calls
 
@@ -228,6 +245,10 @@ network is never shared to it twice.
 
 `/blog`, `/blog/<slug>`, `/blog/tag/<tag>`, `/blog/rss.xml`, `/sitemap.xml` (server-rendered, cached, with canonical
 and Open Graph tags and JSON-LD) and Help > Blog (`/help/blog`). An unpublished post answers `410 Gone`.
+
+The server-rendered blog and release pages (`/blog`, a topic, an article, `/releases`, a release) may carry an analytics
+tag when a hosting extension turns it on (`publicAnalytics`, see docs/SELF-HOSTING.md, "Analytics on public pages"). The
+core sends none. The RSS feed, the sitemap, error pages, the unsubscribe pages and Help > Blog never carry it.
 
 The RSS feed (`/blog/rss.xml`, newest 30 posts) is built for syndication (Dev.to, Hashnode) and auto-posters (Buffer,
 dlvr.it). Each item carries `<content:encoded>` (the full rendered HTML body in CDATA, same renderer as the post page,

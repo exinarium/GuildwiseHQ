@@ -78,6 +78,8 @@ export const streamId = {
   projectCapabilities: (projectId: string) => `project-capabilities-${projectId}`,
   /** Platform security: the block list and the security settings (1.10.0). */
   platformSecurity: () => 'platform-security',
+  /** Platform settings changes that are audited (the Google Analytics settings). */
+  platformSettings: () => 'platform-settings',
   /** A remote render worker of the render job API (R16). */
   renderWorker: (id: string) => `render-worker-${id}`,
 } as const;

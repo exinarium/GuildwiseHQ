@@ -404,6 +404,21 @@ export const platformAuditProjectors: Record<string, Projector> = {
       details: { postId: p.postId, assetKey: p.generated?.assetKey ?? null, by: p.by },
     };
   }),
+  BlogPostCoverComposed: always(async (tx, e) => {
+    const p = ev<'BlogPostCoverComposed'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
+    const why =
+      p.reason === 'title_changed'
+        ? ' (title changed)'
+        : p.reason === 'background_changed'
+          ? ' (picture changed)'
+          : '';
+    return {
+      action: e.event.type,
+      summary: `Blog post image ${p.composed ? 'made' : `removed${why}`}: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, assetKey: p.composed?.assetKey ?? null, reason: p.reason ?? null },
+    };
+  }),
   BlogPostPublished: always(async (tx, e) => {
     const p = ev<'BlogPostPublished'>(e).payload;
     const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
@@ -744,6 +759,23 @@ export const platformAuditProjectors: Record<string, Projector> = {
       action: e.event.type,
       summary: `${name} turned ${p.value ? 'on' : 'off'}${p.unlinked ? ` (${p.unlinked} unsigned workstation(s) unlinked)` : ''}`,
       details: { key: p.key, value: p.value, ...(p.unlinked !== undefined ? { unlinked: p.unlinked } : {}) },
+      meta: p.meta,
+    };
+  }),
+  PlatformAnalyticsSettingChanged: always(async (_tx, e) => {
+    const p = ev<'PlatformAnalyticsSettingChanged'>(e).payload;
+    const summary =
+      p.key === 'analyticsEnabled'
+        ? `Google Analytics turned ${p.after ? 'on' : 'off'}`
+        : p.after === null
+          ? `Google Analytics Measurement ID cleared (was ${p.before})`
+          : p.before === null
+            ? `Google Analytics Measurement ID set to ${p.after}`
+            : `Google Analytics Measurement ID changed from ${p.before} to ${p.after}`;
+    return {
+      action: e.event.type,
+      summary,
+      details: { key: p.key, before: p.before, after: p.after },
       meta: p.meta,
     };
   }),

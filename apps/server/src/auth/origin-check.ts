@@ -20,6 +20,8 @@ const EXEMPT_PREFIXES = [
   '/api/worker/video/',
   // The render job API (R16): a remote render worker with its own token (Bearer), no cookie and no Origin.
   '/api/render/jobs/',
+  // Its image job part (generated cover backgrounds): the same worker token, no cookie and no Origin.
+  '/api/render/image-jobs/',
 ];
 
 const PUBLIC_FORMS_PREFIX = '/api/public/forms/';
@@ -93,7 +95,8 @@ export function checkContentType(req: FastifyRequest, formPostPaths: ReadonlySet
     path === '/api/forms/logos' ||
     /^\/api\/public\/forms\/[^/]+\/submissions\/[^/]+\/parts\/\d+$/.test(path) ||
     path.startsWith('/api/runner/uploads/') ||
-    path.startsWith('/api/worker/video/')
+    path.startsWith('/api/worker/video/') ||
+    /^\/api\/render\/image-jobs\/[^/]+\/files\/[^/]+$/.test(path)
   )
     return;
   const ct = req.headers['content-type'];

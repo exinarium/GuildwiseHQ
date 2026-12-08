@@ -641,6 +641,32 @@ A form published from the forms builder is open to anyone with its address (`htt
 | `AOM_FORMS_IP_SUBMITS_PER_HOUR`, `AOM_FORMS_IP_SUBMIT_BURST` | `10`, `5` | Submissions started per client address. |
 | `AOM_FORMS_FORM_SUBMITS_PER_MIN`, `AOM_FORMS_FORM_SUBMIT_BURST` | `60`, `30` | Submissions started per form, whatever the address. |
 
+### Analytics on public pages
+
+The core sends no analytics: a self-hosted install loads no third-party script and ships no Measurement ID. The
+platform settings hold a Google Analytics switch (off by default) and a Measurement ID, but the core never reads them
+itself: without a server extension that implements the hook below, nothing loads whatever they say. A server extension (see docs/ARCHITECTURE.md, section 40) can turn on a Google Analytics 4 tag with two
+optional fields:
+
+- `publicAnalytics(ctx)` returns `{ measurementId: 'G-XXXXXXXXXX' }` or `null`. It is asked on every request to a public
+  page, so a change in the extension's own settings applies on the next request without a restart. An ID that does not
+  match `G-` followed by 4 to 16 capital letters or digits, a `null`, an error or no answer within 1 second all mean off.
+- `publicAnalyticsPages` lists the static pages that may carry the tag: `/` (the landing page; a signed-in visitor gets
+  the app there and never the tag), the legal pages (`/privacy`, `/terms`, `/trust`, `/popia`) and the extension's own
+  `publicPages`. Do not list a page whose address carries an id or a secret (such as `/license/:id`).
+
+Only these pages are affected: `/blog`, a topic page, an article, `/releases`, a release page, and the listed static
+pages. The app, `/api`, the platform pages, the Desk, public forms, attachments and images, the RSS feed, the sitemap,
+error pages and the unsubscribe pages never get the tag or a wider Content-Security-Policy. A tagged page loads the
+self-hosted `/assets/analytics.js` (no inline script) and its policy allows `https://www.googletagmanager.com` for
+scripts and the Google Analytics hosts for images and connections, for that response only.
+
+The script does nothing when the browser sends Global Privacy Control or Do Not Track. Otherwise it sets Consent Mode
+defaults for analytics only (`analytics_storage` granted; `ad_storage`, `ad_user_data` and `ad_personalization`
+denied), turns Google signals and ad personalisation off, reports the page address without its query (only `utm_*`
+parameters are kept) and sends one page view. Blog and release pages may be cached for up to 5 minutes, so a change can
+take that long to reach a visitor who already has the page.
+
 ## 11. Operations
 
 ```bash

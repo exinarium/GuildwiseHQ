@@ -2,22 +2,26 @@ import { randomUUID } from 'node:crypto';
 import {
   BLOG_AUTHOR,
   BLOG_LIMITS,
+  type BlogComposedCover,
   type BlogContent,
   type BlogOriginKind,
   type BlogPost,
   type BlogSettings,
   type BlogShare,
   type BlogStatus,
+  COVER_TARGETS,
   checkArtDirection,
   markdownLinks,
   type PublicBlogPost,
   type PublicBlogPostFull,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { imageForNetwork, squareImageUrl } from '../blog/cover.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { enqueueCoverJob } from '../video/image-jobs.ts';
 import {
   assertCoverAssetsStored,
   coverBriefEntry,
@@ -223,6 +227,44 @@ async function sharesOf(ctx: Ctx, postIds: string[]): Promise<Map<string, BlogSh
   return m;
 }
 
+/** The cover of a post row as every reader needs it: content.coverImage plus the composed image (its own column). */
+export function coverRefOf(r: Row): BlogContent['coverImage'] & { composed?: { assetKey: string } } {
+  const c = (r.content as BlogContent).coverImage;
+  const k = (r.cover_composed as BlogComposedCover | null | undefined)?.assetKey;
+  return k ? { ...c, composed: { assetKey: k } } : c; // posts without one: the very same object as before
+}
+
+/**
+ * A post that should get a (new) branded image: it has a generated background and no composed image of its current
+ * title and background. Posts without a generated picture (every stock-only post, and a cover that is only a brief so
+ * far) are never composed.
+ */
+export function needsComposition(r: Row): boolean {
+  const g = (r.content as BlogContent).coverImage?.generated;
+  if (!g?.assetKey || r.status === 'rejected') return false;
+  const c = r.cover_composed as BlogComposedCover | null | undefined;
+  return !c || c.title !== r.title || c.backgroundKey !== g.assetKey;
+}
+
+/**
+ * The event that removes a post's branded image when its title changes (the headline is baked into the pixels), to
+ * append in the same batch as the revision; none when the title stays or the post has no branded image.
+ */
+export function composedClearedByTitle(r: Row, newTitle: string, by: Origin) {
+  if (!r.cover_composed || newTitle === r.title) return [];
+  return [
+    {
+      streamId: blogStream(r.id),
+      event: {
+        type: 'BlogPostCoverComposed' as const,
+        payload: { postId: r.id as string, composed: null, reason: 'title_changed' as const, by },
+      },
+      actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+      scope: adminScope,
+    },
+  ];
+}
+
 export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []): BlogPost {
   const content = r.content as BlogContent;
   let autoPublishAt: string | null = null;
@@ -254,6 +296,11 @@ export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []
     origin: r.key_name ?? r.user_name ?? (r.origin_system === 'blog-writer' ? 'Blog writer' : null),
     autoPublishAt,
     shares,
+    // same-origin paths (empty origin) for the web app: the picture each network gets
+    coverImages: COVER_TARGETS.map((t) => imageForNetwork('', coverRefOf(r), t)),
+    composedCover: (r.cover_composed as BlogComposedCover | null | undefined) ?? null,
+    squareImageUrl: squareImageUrl('', coverRefOf(r)),
+    composedPending: needsComposition(r),
   };
 }
 
@@ -326,13 +373,19 @@ export function publicCover(cover: BlogContent['coverImage']): PublicBlogPost['c
   return { ...stock, generated: shown };
 }
 
+/** The public cover of a row: `publicCover`, plus the branded image's key when the post has one. */
+function publicCoverOf(r: Row): PublicBlogPost['coverImage'] {
+  const { composed, ...cover } = coverRefOf(r);
+  const shown = publicCover(cover);
+  return composed ? { ...shown, composed } : shown;
+}
+
 function publicDto(ctx: Ctx, r: Row): PublicBlogPost {
-  const c = r.content as BlogContent;
   return {
     slug: r.slug,
     title: r.title,
     summary: r.summary,
-    coverImage: publicCover(c.coverImage),
+    coverImage: publicCoverOf(r),
     tags: r.tags,
     publishedAt: iso(r.published_at) as string,
     updatedAt: iso(r.updated_at) as string,
@@ -479,6 +532,8 @@ export async function submitPost(
   const dropped = checked && checked.issues.length ? checked.issues : null;
   // the reasons only, never the brief's own text
   if (dropped) ctx.log.warn({ postId, issues: dropped }, 'art direction dropped');
+  // a new post asks a render worker for cover pictures (never fails the post); a stored brief is its prompt
+  await enqueueCoverJob(ctx, postId);
   return {
     post: await getPost(ctx, 'id', postId),
     created: true,
@@ -534,6 +589,7 @@ export async function revisePost(
       actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
       scope: adminScope,
     },
+    ...composedClearedByTitle(r, content.title, by),
   ]);
   return getPost(ctx, 'id', postId);
 }

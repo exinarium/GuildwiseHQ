@@ -46,3 +46,28 @@ export function diskProblem(
   if (lines.length === 0) return null;
   return `disk_full: ${lines.join('; ')}. No shift can start on this workstation until space is freed (the DevOps engineer can clean up).`;
 }
+
+const size = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : mb(n));
+
+/**
+ * Why a scratch clone of about `repoBytes` cannot be made in `dir` (a DevOps conflict request), or null when there is
+ * room. Needed: the repository plus the normal free-space margin of the data folder. A folder that cannot be measured
+ * passes, as in `diskProblem`.
+ */
+export function scratchCloneSpaceProblem(
+  dir: string,
+  repoBytes: number | null,
+  opts: { free?: (path: string) => number; margin?: number } = {},
+): string | null {
+  const margin = opts.margin ?? MIN_DATA_FREE_BYTES;
+  const need = (repoBytes ?? 0) + margin;
+  let have: number;
+  try {
+    have = (opts.free ?? freeBytes)(dir);
+  } catch {
+    return null;
+  }
+  if (have >= need) return null;
+  const repo = repoBytes === null ? 'size unknown' : `about ${size(repoBytes)}`;
+  return `disk_full: a scratch clone for this conflict needs about ${size(need)} in ${dir} (the repository, ${repo}, plus a ${size(margin)} margin), but only ${size(have)} is free. Free disk space on this workstation, then try the request again. DevOps requests that do not resolve a conflict still run.`;
+}

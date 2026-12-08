@@ -64,6 +64,25 @@ describe('submitPost with a brief', () => {
     expect(read.coverImage.defaultKey).toBe('ai-agents');
   });
 
+  it('the picture job of a post with a brief is made from the brief; a dropped brief gives a derived one', async () => {
+    const jobOf = async (id: string) =>
+      (await q(`SELECT brief FROM image_jobs WHERE subject_kind='blog_post' AND subject_id=$1`, [id])).map(
+        (j) => j.brief as { prompt: string; source: string },
+      );
+    const ok = await submitPost(t.app.ctx, blogContent(slug()), writer, 'in_review', { artDirection: brief });
+    const jobs = await jobOf(ok.post.id);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ source: 'post_prompt', prompt });
+    const bad = await submitPost(t.app.ctx, blogContent(slug()), writer, 'in_review', {
+      artDirection: { ...brief, subject: 'A woman at a desk' },
+    });
+    expect(bad.artDirectionDropped).toBeTruthy();
+    const derived = await jobOf(bad.post.id);
+    expect(derived).toHaveLength(1);
+    expect(derived[0]?.source).toBe('derived');
+    expect(derived[0]?.prompt).not.toContain('woman');
+  });
+
   it('strips a palette and other keys, and cleans spacing', async () => {
     const r = await submitPost(t.app.ctx, blogContent(slug()), writer, 'in_review', {
       artDirection: {

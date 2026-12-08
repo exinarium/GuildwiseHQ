@@ -12,7 +12,15 @@ import type { Ctx } from '../context.ts';
 
 import { exec, one, type Row } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
-import { blogStream, contentErrors, contentHash, getPost, getPostRow } from './blog.ts';
+import { enqueueCoverJob } from '../video/image-jobs.ts';
+import {
+  blogStream,
+  composedClearedByTitle,
+  contentErrors,
+  contentHash,
+  getPost,
+  getPostRow,
+} from './blog.ts';
 import { keepGeneratedCover } from './blog-cover.ts';
 import { userActor } from './common.ts';
 
@@ -83,6 +91,8 @@ export async function createManualPost(
       scope: adminScope,
     },
   ]);
+  // a new post asks a render worker for cover pictures (never fails the post)
+  await enqueueCoverJob(ctx, postId);
   return getPost(ctx, 'id', postId);
 }
 
@@ -138,6 +148,7 @@ export async function updateManualPost(
       actor: userActor(user.id),
       scope: adminScope,
     },
+    ...composedClearedByTitle(r, content.title, { userId: user.id }),
   ]);
   return getPost(ctx, 'id', postId);
 }

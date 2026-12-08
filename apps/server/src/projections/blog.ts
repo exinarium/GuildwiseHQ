@@ -23,6 +23,15 @@ export const blogProjectors: Record<string, Projector> = {
       [p.postId, p.generated ? JSON.stringify(p.generated) : null, e.createdAt],
     );
   },
+  /** The branded image recorded or removed: only `cover_composed` changes; `updated_at` is the page cache version. */
+  BlogPostCoverComposed: async (tx, e) => {
+    const p = (e.event as EventOf<'BlogPostCoverComposed'>).payload;
+    await exec(tx, 'UPDATE blog_posts SET cover_composed = $2::jsonb, updated_at = $3 WHERE id = $1', [
+      p.postId,
+      p.composed ? JSON.stringify(p.composed) : null,
+      e.createdAt,
+    ]);
+  },
   BlogPostSubmitted: async (tx, e) => {
     const p = (e.event as EventOf<'BlogPostSubmitted'>).payload;
     const s = stats(p.content.bodyMarkdown);

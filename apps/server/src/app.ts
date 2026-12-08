@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Anthropic from '@anthropic-ai/sdk';
@@ -12,12 +13,20 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import {
   hasZodFastifySchemaValidationErrors,
   serializerCompiler,
   validatorCompiler,
 } from 'fastify-type-provider-zod';
+import {
+  ANALYTICS_HEADER,
+  GA_CONNECT_IMG_SRC,
+  GA_SCRIPT_SRC,
+  publicAnalyticsId,
+  withAnalyticsTag,
+} from './analytics/public-analytics.ts';
+import { analyticsRoutes } from './analytics/script.ts';
 import type { AnthropicLike } from './assistant/service.ts';
 import { checkContentType, checkOrigin } from './auth/origin-check.ts';
 import { lookupSession, SESSION_COOKIE } from './auth/sessions.ts';
@@ -291,6 +300,7 @@ export const requestLogSerializer = (req: {
 export function contentSecurityPolicy(
   config: { publicOrigin: string; secureCookies: boolean },
   formActions: string[] = [],
+  opts: { analytics?: boolean } = {},
 ): string {
   let ws = '';
   try {
@@ -299,13 +309,16 @@ export function contentSecurityPolicy(
   } catch {
     // an unparsable origin falls back to 'self' only
   }
+  // A public page with the analytics tag (only ever that response) may load gtag.js and send its hits.
+  const gaScript = opts.analytics ? ` ${GA_SCRIPT_SRC.join(' ')}` : '';
+  const gaHits = opts.analytics ? ` ${GA_CONNECT_IMG_SRC.join(' ')}` : '';
   return [
     "default-src 'self'",
-    "script-src 'self'",
+    `script-src 'self'${gaScript}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    `img-src 'self' data:${gaHits}`,
     "font-src 'self'",
-    `connect-src 'self'${ws ? ` ${ws}` : ''}`,
+    `connect-src 'self'${ws ? ` ${ws}` : ''}${gaHits}`,
     "object-src 'none'",
     "base-uri 'self'",
     // extensions may post forms to a hosted page (a payment gateway)
@@ -533,23 +546,28 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     checkOrigin(config, req, originExempt);
     checkContentType(req, formPostPaths);
   });
-  const csp = contentSecurityPolicy(
-    config,
-    ctx.ext.list.flatMap((e) => e.cspFormActions ?? []),
-  );
+  const formActions = ctx.ext.list.flatMap((e) => e.cspFormActions ?? []);
+  const csp = contentSecurityPolicy(config, formActions);
+  const cspAnalytics = contentSecurityPolicy(config, formActions, { analytics: true });
   app.addHook('onSend', async (_req, reply, payload) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
     reply.header('referrer-policy', 'no-referrer');
     // An attachment sets its own, stricter policy (sandboxed: no script ever runs from an uploaded file).
     // A public page with a privacy-enhanced YouTube embed (blog article, release) may frame youtube-nocookie.com, nothing else.
+    // A public page with the analytics tag sets a flag (never sources): it gets the fixed Google sources on a 200 or a
+    // 304 only. Both internal headers are always removed, whatever else happens.
+    const analytics = reply.getHeader(ANALYTICS_HEADER) !== undefined;
+    if (analytics) reply.removeHeader(ANALYTICS_HEADER);
     const frame = reply.getHeader('x-aom-frame-src');
-    if (frame !== undefined) {
-      reply.removeHeader('x-aom-frame-src');
-      if (!reply.hasHeader('content-security-policy'))
-        reply.header('content-security-policy', `${csp}; frame-src ${String(frame)}`);
+    if (frame !== undefined) reply.removeHeader('x-aom-frame-src');
+    if (!reply.hasHeader('content-security-policy')) {
+      const base = analytics && (reply.statusCode === 200 || reply.statusCode === 304) ? cspAnalytics : csp;
+      reply.header(
+        'content-security-policy',
+        frame !== undefined ? `${base}; frame-src ${String(frame)}` : base,
+      );
     }
-    if (!reply.hasHeader('content-security-policy')) reply.header('content-security-policy', csp);
     reply.header('cross-origin-opener-policy', 'same-origin');
     reply.header('permissions-policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
     // HSTS only where the public origin is https (a plain-http dev server must not pin browsers to https).
@@ -671,6 +689,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(videoMediaRoutes(ctx));
   await app.register(blogApiRoutes(ctx));
   await app.register(blogPublicRoutes(ctx));
+  await app.register(analyticsRoutes());
   for (const e of ctx.ext.list) {
     await e.setup?.(ctx);
     for (const r of e.routes ?? []) await app.register(r(ctx));
@@ -804,24 +823,44 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
             .header('content-type', 'application/manifest+json; charset=utf-8');
         else if (path === '/offline.html') void reply.header('cache-control', 'no-cache');
       });
+      /**
+       * Sends a built page. A page the extension lists in `publicAnalyticsPages` (matched on the route pattern, never on
+       * the URL) gets the analytics tag when the hook returns a valid ID; the app shell (index.html) never does.
+       */
+      const sendPage = async (reply: FastifyReply, route: string, file: string) => {
+        if (file !== 'index.html' && ctx.ext.analyticsPages.has(route)) {
+          const id = await publicAnalyticsId(ctx);
+          if (id) {
+            const html = await readFile(join(root, file), 'utf8').catch(() => null);
+            const tagged = html ? withAnalyticsTag(html, id) : null;
+            if (tagged)
+              return reply.header(ANALYTICS_HEADER, '1').type('text/html; charset=utf-8').send(tagged);
+          }
+        }
+        return reply.sendFile(file);
+      };
       app.get('/', async (req, reply) => {
         void reply.header('cache-control', 'no-cache').header('vary', 'Cookie');
         const token = req.cookies[SESSION_COOKIE];
         const valid = token ? !!(await lookupSession(ctx, token).catch(() => null)) : false;
         if (token && !valid) void reply.clearCookie(SESSION_COOKIE, { path: '/' });
-        return reply.sendFile(landingFor(req.cookies, root, valid));
+        return sendPage(reply, '/', landingFor(req.cookies, root, valid));
       });
       // The public legal pages: prerendered from apps/web/src/legal/*.md at build time, for everyone (signed in or not).
       for (const doc of ['privacy', 'terms', 'trust', 'popia'] as const)
         app.get(`/${doc}`, (_req, reply) => {
           void reply.header('cache-control', 'no-cache');
-          return reply.sendFile(existsSync(join(root, `${doc}.html`)) ? `${doc}.html` : 'index.html');
+          return sendPage(
+            reply,
+            `/${doc}`,
+            existsSync(join(root, `${doc}.html`)) ? `${doc}.html` : 'index.html',
+          );
         });
       // Public pages an extension builds into the dist (the hosted pricing page, license certificates).
       for (const page of ctx.ext.list.flatMap((e) => e.publicPages ?? []))
         app.get(page.route, (_req, reply) => {
           void reply.header('cache-control', 'no-cache');
-          return reply.sendFile(existsSync(join(root, page.file)) ? page.file : 'index.html');
+          return sendPage(reply, page.route, existsSync(join(root, page.file)) ? page.file : 'index.html');
         });
     } else app.log.warn('AOM_SERVE_WEB is set but apps/web/dist was not found');
   }

@@ -312,6 +312,20 @@ export function VideoReview({
             </p>
           </>
         )}
+        {post.youtubeThumbnailUrl && (
+          <figure className="mt-2 flex items-center gap-3" data-testid="video-youtube-thumbnail">
+            <img
+              src={post.youtubeThumbnailUrl}
+              alt="The article's branded YouTube thumbnail"
+              width={160}
+              height={90}
+              className="rounded-card border border-border"
+            />
+            <figcaption className="text-sm text-muted">
+              YouTube thumbnail: the article's branded picture
+            </figcaption>
+          </figure>
+        )}
         {!post.library && (
           <p className="mt-1 text-xs text-subtle">
             Renders used: {post.rendersUsed} of 3. A preview render or the render before the slot uses one.

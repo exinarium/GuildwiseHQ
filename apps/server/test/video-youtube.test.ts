@@ -5,6 +5,7 @@ import type { VideoScript } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
 import { publishPost, submitPost } from '../src/commands/blog.ts';
+import { recordComposedCover, setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
 import { socialTick } from '../src/commands/social.ts';
 import {
   articlesNeedingVideo,
@@ -31,6 +32,7 @@ import {
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { blogContent, CaptureMailer, FakeSocial } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
 const defaultStatus = (_id: string, spec: UploadSpec | undefined): YouTubeVideoStatus => ({
@@ -46,6 +48,7 @@ class FakeYouTube implements YouTubeClient {
   calls: string[] = [];
   uploads: UploadSpec[] = [];
   thumbs: string[] = [];
+  thumbImages: Array<string | Uint8Array> = [];
   captions: string[] = [];
   playlist: Array<[string, string]> = [];
   channel: YouTubeChannelInfo = { id: 'UC123', title: 'Guildwise HQ', verified: true };
@@ -83,10 +86,11 @@ class FakeYouTube implements YouTubeClient {
     this.calls.push('findRecent');
     return this.recent;
   }
-  async setThumbnail(_t: string, id: string) {
+  async setThumbnail(_t: string, id: string, image: string | Uint8Array) {
     this.calls.push('thumb');
     if (this.thumbError) throw this.thumbError;
     this.thumbs.push(id);
+    this.thumbImages.push(image);
   }
   async insertCaption(_t: string, id: string) {
     this.calls.push('caption');
@@ -110,6 +114,7 @@ class FakeYouTube implements YouTubeClient {
     this.calls = [];
     this.uploads = [];
     this.thumbs = [];
+    this.thumbImages = [];
     this.captions = [];
     this.playlist = [];
     this.tokenError = null;
@@ -416,6 +421,51 @@ describe('review and upload', () => {
     await tick();
     expect(yt.uploads).toHaveLength(2); // no limit of one a day any more
     expect(yt.uploads.map((u) => u.status.publishAt)).toEqual([a.slotAt, b.slotAt]);
+  });
+
+  it("an article with a branded image sends its 1280x720 bytes as the thumbnail; one without sends the render's thumb.png", async () => {
+    const tickNoCompose = () =>
+      videoTick(t.app.ctx, {
+        render: fakeRender,
+        compose: async () => {
+          throw new Error('nothing is composed in this test');
+        },
+      });
+    const article = async (name: string, branded: boolean) => {
+      const c = blogContent(`${name}-${Math.random().toString(36).slice(2, 7)}`);
+      const { post: bp } = await submitPost(t.app.ctx, c, { userId: sa.id }, 'draft');
+      await publishPost(t.app.ctx, bp.id, { userId: sa.id });
+      if (!branded) return { slug: bp.slug, img: null };
+      const bg = await storeCoverAsset(t.app.ctx, coverImages([30, 60, 90]));
+      await setGeneratedCover(t.app.ctx, bp.id, { assetKey: bg, prompt: 'A desk', style: 'brand' }, {});
+      const img = coverImages([200, 10, 10]);
+      await recordComposedCover(t.app.ctx, bp.id, img, { backgroundKey: bg, title: bp.title }, {});
+      return { slug: bp.slug, img };
+    };
+
+    const branded = await article('yt-thumb-branded', true);
+    const bv = await approved('article', 'long', branded.slug);
+    // the review screen shows the same choice: the branded 1280x720 image, by its public address only
+    const composedKey = (await q(`SELECT cover_composed FROM blog_posts WHERE slug=$1`, [branded.slug]))[0]
+      ?.cover_composed.assetKey;
+    expect(bv.youtubeThumbnailUrl).toBe(`/blog/cover/g/${composedKey}-1280x720.png`);
+    expect((await post(bv.id)).youtubeThumbnailUrl).toBe(bv.youtubeThumbnailUrl);
+    await tickNoCompose();
+    expect(yt.uploads).toHaveLength(1);
+    expect(yt.thumbs).toEqual(['vid1abcdef']);
+    const sent = yt.thumbImages[0];
+    expect(sent).toBeInstanceOf(Uint8Array);
+    expect(Buffer.from(sent as Uint8Array).equals(branded.img?.['1280x720'] as Buffer)).toBe(true);
+
+    const plain = await article('yt-thumb-plain', false);
+    const pv = await approved('article', 'long', plain.slug);
+    expect('youtubeThumbnailUrl' in pv).toBe(false); // other videos' JSON is unchanged
+    await tickNoCompose();
+    expect(yt.uploads).toHaveLength(2);
+    expect(yt.thumbs).toEqual(['vid1abcdef', 'vid2abcdef']);
+    const own = yt.thumbImages[1];
+    expect(typeof own).toBe('string');
+    expect(own as string).toMatch(/thumb\.png$/);
   });
 
   it('skips the thumbnail with a warning when the channel is not verified', async () => {

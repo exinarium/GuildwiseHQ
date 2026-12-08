@@ -423,6 +423,7 @@ agents/
     claude/                     CLAUDE_CONFIG_DIR (credentials, memory, cache)
     claude-acct-<key>/          the same agent's CLAUDE_CONFIG_DIR on an additional Claude account (see "Claude accounts")
     scratch/                    working directory for the agent's own files
+    devops/<requestId>/         a DevOps request's working folder; clone/ is the scratch clone of a conflict request
 cache/                          package caches shared by all agents of this runner (nuget, npm, pnpm, pip, gradle, maven, ...)
 worktrees/
   <PROJECT>-<number>/
@@ -1585,7 +1586,9 @@ with claude 2.1.302: the init message lists 0 skills). The BA's role text leaves
 sections in background shifts, and the sections its kind of shift does not use.
 
 **Before a shift starts.** The runner refuses with `disk_full: ...` (reason `worktree_failed`, which the server backs off on)
-when the OS temp folder has under 512 MB or the data folder under 1 GB free; DevOps shifts are exempt. It checks the Claude login
+when the OS temp folder has under 512 MB or the data folder under 1 GB free; DevOps shifts are exempt, except a conflict
+request that needs a scratch clone: it is refused before the clone is made when the request folder's disk has less free space
+than the repository's size plus 1 GB (see "DevOps request folders and scratch clones"). It checks the Claude login
 (`auth_expired`, no penalty, instead of a crashed first shift): the expiry in `~/.claude/.credentials.json` is read and only when
 the token expires within 10 minutes does one minimal probe run (which also refreshes it). A card worktree left on its own
 `conflict/<ref>-aN` branch is switched back to the card branch when it is clean and the conflict branch has nothing the card
@@ -1985,6 +1988,30 @@ The stale-worktree sweep (above) now also runs every `scratch.sweepIntervalHours
 `worktrees/<KEY>-<project>/`: a folder that is not a registered git worktree (no `.git`, or one pointing at a clone that no
 longer lists it), that the server does not report as live, that no shift uses and that has been idle for an hour. A
 worktree of a live card, a busy one, or one with uncommitted changes is still never removed.
+
+### DevOps request folders and scratch clones
+
+A DevOps request works in `agents/<id>/devops/<requestId>/`. A conflict request in the inner box also gets a scratch clone,
+a full copy of the repository (often several GB), in `devops/<requestId>/clone/`.
+
+- **At the end of every shift** (success, failure, cancel, stop, timeout, idle stop, a crash of the runtime, a handover to
+  work outside the box, a pause for an approval) the runner removes `clone/`, after it has read the resolution from it. It
+  first renames it to `clone.removing-<shift>` (so a next shift of the same request can make its own clone at once) and
+  then removes it in the background. The request folder itself stays: it marks the request as seen on this workstation
+  and is reused on a handover and on a resume; a later shift that needs a clone makes a fresh one.
+- **A sweep at runner start and every hour** removes, in every agent's `devops/`: a `clone/` whose newest file is older
+  than 24 hours, any leftover `clone.removing-*` folder, and a request folder nothing inside has touched for 72 hours.
+  It skips every agent with a shift in progress, a shift about to resume after a restart, or a DevOps request held for a
+  yes or handed over to work outside the box. It uses `lstat` only: a link is unlinked and never followed, a `devops`
+  that is a link is left alone, and nothing outside `devops/` is removed.
+- **Disk.** A conflict shift is refused (`disk_full: a scratch clone for this conflict needs about ... but only ... is
+  free. Free disk space ...`, reason `worktree_failed`) before the clone is made when free space is below the
+  repository's size (its objects plus the checkout) plus 1 GB. Every other DevOps shift stays exempt, so DevOps can
+  still free a full disk.
+- **Logs.** `logs/runner.log` gets `devops clean-up: shift <id> agent <a> request <r>: removed the scratch clone (<size>)`
+  at a shift end and `devops sweep: removed <n> (agent <a> request <r> clone|request folder|leftover clone <size>; ...),
+  freed <size> in total` for a sweep. A removal that fails is a warning (`could not remove <path>: <error>`); it never
+  fails the shift or stops the sweep, and the next sweep tries again.
 
 In-use cases (0.1.57): every turn that gets a sandbox through `ensureSandbox` also holds its TMPDIR (`holdAgentTmp`), and the
 scratch prune checks that hold before and during each removal: shifts of every runtime (Claude Code, Codex, Gemini, opencode,
@@ -3728,7 +3755,7 @@ Since quiet approvals, no DevOps request runs unboxed. The runner decides where 
 - **A missing grant or a broken DevOps box parks the work.** The runner refuses such a shift with `shift.rejected` reason `devops_blocked` and a `devopsBlocked` field (cause `grant` or `box`, what is missing, the exact local command), when the server announced `devops-park:1`; an older server gets `internal` with the same text. It also pushes `devops.state` (the granted organization and agent pairs, the box state) at welcome and when it changes. The server parks the requests of that workstation, organization and agent (they stay queued and keep their place), raises one `devops_parked` Desk item, probes with a backoff (4 to 30 minutes with `devops.state`, 3 to 15 for a runner that does not push it) and resumes within about a minute of the fix; the item then closes itself. The runner's `devops.grant` local step is not shown as a second item while the park lasts.
 - **The Docker gatekeeper** (`box/docker-proxy.ts`): canonical re-serialised JSON per endpoint, the `guildwise.runner` label on everything, proxy-made networks only, binds only at exact runner roots, no privileges, host modes, devices or off-loopback ports, ambiguous framing and API versions below 1.40 refused. Fronts the policy's daemon (own rootless, shared, Desktop or installed).
 - **Test services** (`aom test-services up <recipe.json>`, approved requests): the runner creates an internal network, the digest-pinned services and a digest-pinned port bridge on 127.0.0.1 (`config.json` `testServicesBridgeImage`). Internet only when the ceiling allows it and a passkey on the Desk approved exactly that recipe (`test.recipe_egress`).
-- **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch.
+- **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch. The clone is removed at the end of the shift (see "DevOps request folders and scratch clones").
 - **Hygiene** is a fixed routine with no AI session (`hygiene: run` tick, else one local yes); clones must realpath inside `repoRoots`.
 - **The Docker gatekeeper, after Rework 1:** an attach or exec upgrade is spliced only after the daemon's `101`; networks only from the gate's own record of successful creates; a container without a network mode goes on the gate's own internal network; network connect and disconnect check the target container; only the gate's labelled volumes; exec create without `Privileged` or `User`; image pulls by name only; card worktrees bound read-only. BuildKit (`/session`, `/grpc`, `/build`) is not available through it, so `docker build` does not work in the outer box.
 - **The Docker gatekeeper and the real CLI (gate-fixes-2):** the docker CLI and compose send many keys at their zero value (`Domainname: ""`, `Privileged: false`, `CapAdd: null`, `LogConfig {Type:"",Config:{}}` and so on). A key off an allowlist passes only when its value is a zero value (`""`, false, 0, null, or an array or object whose leaves are all zero, looked at to depth 32) or one of four daemon defaults (`MemorySwappiness: -1`, network `Driver: "bridge"`, network `IPAM` with driver `default` and nothing else, volume `Driver: "local"`); such keys are dropped, never forwarded, and every level of the body is rebuilt from filtered objects (nested allowlists for health checks, restart policy, endpoints, port bindings and mount options). Any other value off a list is refused (`Privileged: true`, `CapAdd: ["SYS_ADMIN"]`, `MaskedPaths: ["0"]`); `__proto__` is refused anywhere; a check that fails in any way answers 400. The CLI's `default` endpoint is re-keyed to the gate's internal network. Compose v5 names its volumes in `Binds`: a named-volume bind gets the same labelled check as a volume mount (options rw, ro, nocopy); a host-path bind takes only `rw` or `ro`. The answer headers of a streamed request (`wait`) are flushed at once, and a container `resize` (`docker run -t`) is a scoped route. Supported: `docker run`, `docker create`, `docker exec`, network and volume create, and `docker compose up -d --wait` (attached `compose up` needs `/events` and `/info`, which stay refused). Fixtures captured from the real CLI: `apps/runner/test/fixtures/docker-cli/` (`capture.mjs`).
