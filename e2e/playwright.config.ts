@@ -145,6 +145,8 @@ const config = defineConfig({
     { name: 'blog-composed-cover', testMatch: 'blog-composed-cover.spec.ts', dependencies: ['auth'] },
     // The cover picker of the platform blog editor: its own platform administrator.
     { name: 'blog-cover-picker', testMatch: 'blog-cover-picker.spec.ts', dependencies: ['auth'] },
+    // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
+    { name: 'blog-suggest-picture', testMatch: 'blog-suggest-picture.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },
