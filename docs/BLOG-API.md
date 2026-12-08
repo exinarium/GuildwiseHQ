@@ -184,7 +184,7 @@ The person can keep the suggestion with **Save to the article**, which calls:
 - Access: super admin; hand-written posts only (`404 post_not_found` for any other post).
 - Errors: `400 brief_not_allowed` (the brief breaks the rules above, with a plain message); `404 post_not_found`.
 - It stores the brief on `coverImage.generated` and queues new cover pictures made from it, unless pictures are already
-  being made: then the brief is still stored and no second request is queued. Saving the same brief again changes nothing.
+  being made: then the brief is still stored and no second request is queued. While pictures are being made, saving the same brief again changes nothing.
 - The answer is the cover picker state (`GET /api/platform/blog/posts/:id/cover`).
 - Public pages, the feed and social posts change only when a picture exists; a stored brief is never shown publicly.
 
