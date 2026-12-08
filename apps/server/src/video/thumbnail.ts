@@ -15,9 +15,9 @@ export interface ThumbnailBackground extends ThumbnailBackgroundRef {
 }
 
 /**
- * The background of a video post's generated thumbnail, or null (the plain template). One place, so a video post's own
- * generated cover can be added in front of the article's when video posts get one.
- * Today: a long article video uses its blog post's generated cover (1280x720); every other video the template.
+ * The background of a video post's generated thumbnail, or null (the plain template). A long article video uses the
+ * picture chosen in the thumbnail picker (or the template, when that was chosen), else its blog post's generated cover
+ * (1280x720); every other video the template.
  */
 export async function thumbnailBackgroundFor(
   ctx: Ctx,
@@ -25,12 +25,23 @@ export async function thumbnailBackgroundFor(
 ): Promise<ThumbnailBackground | null> {
   if (!post || post.format !== 'long') return null;
   if (post.kind !== 'article' || typeof post.ref !== 'string') return null;
+  // the owner's choice in the thumbnail picker comes first (absent on older posts)
+  const choice = post.thumbnail_choice as { assetKey?: string; template?: boolean } | null | undefined;
+  if (choice?.template) return null;
+  if (choice?.assetKey) {
+    const chosen = await backgroundAsset(ctx, choice.assetKey);
+    if (chosen) return chosen;
+  }
   const b = await one(
     ctx.pool,
     `SELECT content->'coverImage'->'generated'->>'assetKey' AS k FROM blog_posts WHERE slug=$1`,
     [post.ref],
   );
-  const k = b?.k;
+  return backgroundAsset(ctx, b?.k);
+}
+
+/** The stored 1280x720 asset of `k` as a thumbnail background, or null. */
+async function backgroundAsset(ctx: Ctx, k: unknown): Promise<ThumbnailBackground | null> {
   if (typeof k !== 'string' || !BLOG_COVER_ASSET_KEY_RE.test(k)) return null;
   const a = await one(
     ctx.pool,

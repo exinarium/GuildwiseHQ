@@ -404,6 +404,24 @@ export const platformAuditProjectors: Record<string, Projector> = {
       details: { postId: p.postId, assetKey: p.generated?.assetKey ?? null, by: p.by },
     };
   }),
+  BlogPostStockCoverChosen: always(async (tx, e) => {
+    const p = ev<'BlogPostStockCoverChosen'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
+    return {
+      action: e.event.type,
+      summary: `Blog post switched to a stock cover: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, key: p.key, by: p.by },
+    };
+  }),
+  CoverRegenerationRequested: always(async (tx, e) => {
+    const p = ev<'CoverRegenerationRequested'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.blogPostId]);
+    return {
+      action: e.event.type,
+      summary: `New cover pictures requested: ${post?.title ?? p.blogPostId}`,
+      details: { subject: p.subject, blogPostId: p.blogPostId, briefEdited: !!p.brief },
+    };
+  }),
   BlogPostCoverComposed: always(async (tx, e) => {
     const p = ev<'BlogPostCoverComposed'>(e).payload;
     const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
@@ -651,6 +669,16 @@ export const platformAuditProjectors: Record<string, Projector> = {
       action: e.event.type,
       summary: `Preview render requested: ${post?.title ?? p.postId}`,
       details: { postId: p.postId, revision: p.revision },
+    };
+  }),
+  VideoThumbnailChosen: always(async (tx, e) => {
+    const p = ev<'VideoThumbnailChosen'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM video_posts WHERE id=$1', [p.postId]);
+    const what = 'assetKey' in p.choice ? 'a generated picture' : 'the plain template';
+    return {
+      action: e.event.type,
+      summary: `Video thumbnail set to ${what}: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, assetKey: 'assetKey' in p.choice ? p.choice.assetKey : null },
     };
   }),
   VideoPostRejected: always(async (tx, e) => {

@@ -18,6 +18,7 @@ export * from './chats.ts';
 export * from './cloud.ts';
 export * from './common.ts';
 export * from './costs.ts';
+export * from './cover.ts';
 export * from './delivery.ts';
 export * from './desk.ts';
 export * from './devops.ts';

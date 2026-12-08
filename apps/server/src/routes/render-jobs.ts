@@ -125,7 +125,7 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
     async function held(req: FastifyRequest, w: Row, renderId: string, attempt: number, action: string) {
       const r = await one(
         ctx.pool,
-        `SELECT x.*, p.format, p.kind, p.ref, p.script FROM video_renders x JOIN video_posts p ON p.id = x.post_id WHERE x.id=$1`,
+        `SELECT x.*, p.format, p.kind, p.ref, p.script, p.thumbnail_choice FROM video_renders x JOIN video_posts p ON p.id = x.post_id WHERE x.id=$1`,
         [renderId],
       );
       if (r?.status !== 'rendering' || r.attempts !== attempt || r.worker_id !== w.id) {

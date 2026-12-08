@@ -7,7 +7,9 @@ import {
   type VideoStatus,
 } from '@aom/shared';
 import { useEffect, useMemo, useState } from 'react';
+import { errorMessage } from '../../api/client.ts';
 import { useSocialPostAction } from '../../api/queries/blog.ts';
+import { useChooseCover, useCoverState, useRegenerateCover, useStockCover } from '../../api/queries/cover.ts';
 import {
   useEditVideo,
   useRenderAgainShare,
@@ -17,6 +19,7 @@ import {
 } from '../../api/queries/video.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { PHASE_LABEL, PHASE_TONE, safeHref } from '../../lib/video-schedule.ts';
+import { CoverCandidates, hasCoverPicker } from '../blog/CoverCandidates.tsx';
 import {
   Badge,
   Button,
@@ -315,6 +318,18 @@ export function VideoReview({
             </p>
           </>
         )}
+        {post.format === 'long' && post.kind === 'article' && !post.library && (
+          <ThumbnailPicker
+            post={post}
+            lockedReason={
+              post.status === 'approved'
+                ? 'A scheduled video cannot change its thumbnail.'
+                : changed
+                  ? 'Save your changes first to change the thumbnail.'
+                  : undefined
+            }
+          />
+        )}
         {post.instagramCoverUrl && SQUARE_PREVIEW_RE.test(post.instagramCoverUrl) && (
           <figure className="mt-2 flex items-center gap-3" data-testid="video-instagram-cover">
             <img
@@ -608,6 +623,40 @@ export function VideoReview({
         <ShortOfPost id={post.shortId} workerRunning={workerRunning} status={status} />
       )}
     </div>
+  );
+}
+
+/** The thumbnail of a long article video, chosen from its article's pictures (hidden when there are none). */
+export function ThumbnailPicker({
+  post,
+  lockedReason,
+}: {
+  post: VideoPost;
+  lockedReason?: string | undefined;
+}) {
+  const state = useCoverState('video', post.id);
+  const choose = useChooseCover('video', post.id);
+  const regenerate = useRegenerateCover('video', post.id);
+  const stock = useStockCover('video', post.id);
+  if (!hasCoverPicker(state.data)) return null;
+  const err = choose.error ?? regenerate.error ?? stock.error;
+  return (
+    <section className="mt-4" data-testid="video-thumbnail-picker">
+      <h3 className="mb-2 text-sm font-semibold text-fg">Thumbnail</h3>
+      <CoverCandidates
+        noun="thumbnail"
+        state={state.data}
+        stock={{ label: 'Thumbnail', options: [] }}
+        onChoose={(k) => choose.mutateAsync(k)}
+        onRegenerate={(b) => regenerate.mutateAsync(b)}
+        onStock={() => stock.mutateAsync(undefined)}
+        busy={
+          choose.isPending ? 'choose' : regenerate.isPending ? 'regenerate' : stock.isPending ? 'stock' : null
+        }
+        lockedReason={lockedReason}
+        error={err ? errorMessage(err) : null}
+      />
+    </section>
   );
 }
 

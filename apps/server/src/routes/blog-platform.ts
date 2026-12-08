@@ -1,5 +1,6 @@
 import {
   BLOG_IMAGE,
+  ChooseCoverRequestSchema,
   ConnectSocialChannelRequestSchema,
   CreateApiKeyRequestSchema,
   CreateBlogPostRequestSchema,
@@ -12,11 +13,13 @@ import {
   PatchBlogSettingsRequestSchema,
   PatchBlogWriterRequestSchema,
   PlatformBlogQuerySchema,
+  RegenerateCoverRequestSchema,
   RejectBlogPostRequestSchema,
   RejectBlogTopicRequestSchema,
   RejectSocialPostRequestSchema,
   SOCIAL_NETWORKS,
   SocialNetworkParamsSchema,
+  StockCoverRequestSchema,
   scrubTopic,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -39,6 +42,12 @@ import {
 import { digestTestMail } from '../commands/blog-digest.ts';
 import { apiKeyAudit, createApiKey, listApiKeys, revokeApiKey } from '../commands/blog-keys.ts';
 import { createManualPost, updateManualPost, uploadBlogImage } from '../commands/blog-manual.ts';
+import {
+  blogCoverState,
+  chooseCover,
+  chooseStockCover,
+  requestCoverRegeneration,
+} from '../commands/cover-picker.ts';
 import {
   connectChannel,
   disconnectChannel,
@@ -105,6 +114,38 @@ export function blogPlatformRoutes(ctx: Ctx) {
       await requireSuperAdmin(ctx, req);
       return getPost(ctx, 'id', req.params.id);
     });
+
+    // The cover picker: the post's generated pictures, the one in use, the requests for new pictures.
+    app.get('/api/platform/blog/posts/:id/cover', { schema: { params: IdParamsSchema } }, async (req) => {
+      await requireSuperAdmin(ctx, req);
+      return blogCoverState(ctx, req.params.id);
+    });
+    app.post(
+      '/api/platform/blog/posts/:id/cover/choose',
+      { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseCover(ctx, s.user.id, req.params.id, req.body.assetKey);
+      },
+    );
+    app.post(
+      '/api/platform/blog/posts/:id/cover/stock',
+      { schema: { params: IdParamsSchema, body: StockCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseStockCover(ctx, s.user.id, req.params.id, req.body.key);
+      },
+    );
+    app.post(
+      '/api/platform/blog/posts/:id/cover/regenerate',
+      { schema: { params: IdParamsSchema, body: RegenerateCoverRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        await requestCoverRegeneration(ctx, s.user.id, { kind: 'blog', id: req.params.id }, req.body.brief);
+        reply.code(202);
+        return blogCoverState(ctx, req.params.id);
+      },
+    );
 
     app.post(
       '/api/platform/blog/posts',

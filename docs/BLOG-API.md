@@ -110,6 +110,13 @@ per new post and, when it is done, picks the first of 3 or 4 candidates as the g
 stock cover. A post submitted with its own `generated` cover gets no job. A post that came with a picture brief (see
 "Picture brief") gets a job made from that brief. See "Image jobs" in docs/VIDEO-RENDERER.md.
 
+**Cover picker (platform editor only, not part of this API).** A platform super admin can pick another candidate,
+ask for new pictures (optionally with an edited picture brief) or switch the post to a stock cover in the blog editor.
+Pictures asked for there are only offered: they never replace the cover until someone chooses one. Switching to a
+stock cover removes `coverImage.generated` from the API content (its `defaultKey` becomes the chosen stock key, and a
+picture brief, if any, stays as a picture-less `generated`); the made pictures are kept on the server so the editor can
+choose one again. A later `PATCH` sees the post as it is now; nothing in the API calls changes.
+
 **Branded cover.** For a post with a generated picture, the server also makes a branded picture (the generated
 background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
 cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its

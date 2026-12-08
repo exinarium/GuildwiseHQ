@@ -146,6 +146,14 @@ export const videoPostProjectors: Record<string, Projector> = {
       [p.postId, p.reason, e.createdAt],
     );
   },
+  VideoThumbnailChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'VideoThumbnailChosen'>).payload;
+    await exec(
+      tx,
+      `UPDATE video_posts SET thumbnail_choice=$2::jsonb, updated_at=$3 WHERE id=$1 AND status <> 'approved'`,
+      [p.postId, JSON.stringify(p.choice), e.createdAt],
+    );
+  },
   VideoTopicQueued: async (tx, e) => {
     const p = (e.event as EventOf<'VideoTopicQueued'>).payload;
     await exec(
