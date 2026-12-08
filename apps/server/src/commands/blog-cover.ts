@@ -3,6 +3,8 @@ import {
   BLOG_COVER_ASSET,
   BLOG_COVER_ASSET_KEY_RE,
   BLOG_COVER_SIZES,
+  type BlogComposedCover,
+  BlogComposedCoverSchema,
   type BlogContent,
   type BlogCoverSize,
   type BlogGeneratedCover,
@@ -12,7 +14,7 @@ import {
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
-import { badRequest, notFound } from '../errors.ts';
+import { badRequest, conflict, notFound } from '../errors.ts';
 import { blogStream, getPost, getPostRow, type Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
@@ -157,12 +159,94 @@ export async function setGeneratedCover(
   const r = await getPostRow(ctx, 'id', postId);
   if (!r) throw notFound('post not found', 'post_not_found');
   if (value) await assertCoverAssetsStored(ctx.pool, value);
-  if (sameGeneratedCover((r.content as BlogContent).coverImage?.generated, value))
-    return getPost(ctx, 'id', postId);
+  const prev = (r.content as BlogContent).coverImage?.generated;
+  if (sameGeneratedCover(prev, value)) return getPost(ctx, 'id', postId);
+  const actor = by.userId ? userActor(by.userId) : SYSTEM_ACTOR;
+  // a new (or no) background makes the branded image wrong: remove it in the same batch (it is made again)
+  const backgroundChanged = !!r.cover_composed && (prev?.assetKey ?? null) !== (value?.assetKey ?? null);
   await ctx.store.append([
     {
       streamId: blogStream(postId),
       event: { type: 'BlogPostCoverChosen', payload: { postId, generated: value, by } },
+      actor,
+      scope: adminScope,
+    },
+    ...(backgroundChanged
+      ? [
+          {
+            streamId: blogStream(postId),
+            event: {
+              type: 'BlogPostCoverComposed' as const,
+              payload: { postId, composed: null, reason: 'background_changed' as const, by },
+            },
+            actor,
+            scope: adminScope,
+          },
+        ]
+      : []),
+  ]);
+  return getPost(ctx, 'id', postId);
+}
+
+/**
+ * Records the branded image of a post: stores the three PNGs and appends `BlogPostCoverComposed`. Refuses (409
+ * `stale_cover`) an image made for a title or background the post no longer has (they changed while it was made).
+ * Internal: the video worker's compose step is the only caller; no route writes it.
+ */
+export async function recordComposedCover(
+  ctx: Ctx,
+  postId: string,
+  images: CoverImages,
+  meta: { backgroundKey: string | null; title: string },
+  by: Origin,
+): Promise<BlogPost> {
+  const r = await getPostRow(ctx, 'id', postId);
+  if (!r) throw notFound('post not found', 'post_not_found');
+  const assetKey = await storeCoverAsset(ctx, images);
+  const parsed = BlogComposedCoverSchema.safeParse({ assetKey, ...meta });
+  if (!parsed.success)
+    throw badRequest(
+      'validation_error',
+      'invalid composed cover',
+      parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })),
+    );
+  const value = parsed.data;
+  const background = (r.content as BlogContent).coverImage?.generated?.assetKey ?? null;
+  if (value.title !== r.title || value.backgroundKey !== background)
+    throw conflict('stale_cover', 'the title or the picture of the post changed while the image was made');
+  const cur = r.cover_composed as BlogComposedCover | null;
+  if (
+    cur &&
+    cur.assetKey === value.assetKey &&
+    cur.backgroundKey === value.backgroundKey &&
+    cur.title === value.title
+  )
+    return getPost(ctx, 'id', postId);
+  await ctx.store.append([
+    {
+      streamId: blogStream(postId),
+      event: { type: 'BlogPostCoverComposed', payload: { postId, composed: value, by } },
+      actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+      scope: adminScope,
+    },
+  ]);
+  return getPost(ctx, 'id', postId);
+}
+
+/** Removes the branded image (the post falls back to its generated or stock cover). No event when it has none. */
+export async function clearComposedCover(
+  ctx: Ctx,
+  postId: string,
+  reason: 'title_changed' | 'background_changed' | 'removed',
+  by: Origin,
+): Promise<BlogPost> {
+  const r = await getPostRow(ctx, 'id', postId);
+  if (!r) throw notFound('post not found', 'post_not_found');
+  if (!r.cover_composed) return getPost(ctx, 'id', postId);
+  await ctx.store.append([
+    {
+      streamId: blogStream(postId),
+      event: { type: 'BlogPostCoverComposed', payload: { postId, composed: null, reason, by } },
       actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
       scope: adminScope,
     },

@@ -2,17 +2,20 @@ import { randomUUID } from 'node:crypto';
 import {
   BLOG_AUTHOR,
   BLOG_LIMITS,
+  type BlogComposedCover,
   type BlogContent,
   type BlogOriginKind,
   type BlogPost,
   type BlogSettings,
   type BlogShare,
   type BlogStatus,
+  COVER_TARGETS,
   markdownLinks,
   type PublicBlogPost,
   type PublicBlogPostFull,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { imageForNetwork, squareImageUrl } from '../blog/cover.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
@@ -216,6 +219,43 @@ async function sharesOf(ctx: Ctx, postIds: string[]): Promise<Map<string, BlogSh
   return m;
 }
 
+/** The cover of a post row as every reader needs it: content.coverImage plus the composed image (its own column). */
+export function coverRefOf(r: Row): BlogContent['coverImage'] & { composed?: { assetKey: string } } {
+  const c = (r.content as BlogContent).coverImage;
+  const k = (r.cover_composed as BlogComposedCover | null | undefined)?.assetKey;
+  return k ? { ...c, composed: { assetKey: k } } : c; // posts without one: the very same object as before
+}
+
+/**
+ * A post that should get a (new) branded image: it has a generated background and no composed image of its current
+ * title and background. Posts without a generated cover (every stock-only post) are never composed.
+ */
+export function needsComposition(r: Row): boolean {
+  const g = (r.content as BlogContent).coverImage?.generated;
+  if (!g || r.status === 'rejected') return false;
+  const c = r.cover_composed as BlogComposedCover | null | undefined;
+  return !c || c.title !== r.title || c.backgroundKey !== g.assetKey;
+}
+
+/**
+ * The event that removes a post's branded image when its title changes (the headline is baked into the pixels), to
+ * append in the same batch as the revision; none when the title stays or the post has no branded image.
+ */
+export function composedClearedByTitle(r: Row, newTitle: string, by: Origin) {
+  if (!r.cover_composed || newTitle === r.title) return [];
+  return [
+    {
+      streamId: blogStream(r.id),
+      event: {
+        type: 'BlogPostCoverComposed' as const,
+        payload: { postId: r.id as string, composed: null, reason: 'title_changed' as const, by },
+      },
+      actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+      scope: adminScope,
+    },
+  ];
+}
+
 export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []): BlogPost {
   const content = r.content as BlogContent;
   let autoPublishAt: string | null = null;
@@ -247,6 +287,11 @@ export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []
     origin: r.key_name ?? r.user_name ?? (r.origin_system === 'blog-writer' ? 'Blog writer' : null),
     autoPublishAt,
     shares,
+    // same-origin paths (empty origin) for the web app: the picture each network gets
+    coverImages: COVER_TARGETS.map((t) => imageForNetwork('', coverRefOf(r), t)),
+    composedCover: (r.cover_composed as BlogComposedCover | null | undefined) ?? null,
+    squareImageUrl: squareImageUrl('', coverRefOf(r)),
+    composedPending: needsComposition(r),
   };
 }
 
@@ -310,12 +355,11 @@ export async function pendingCount(ctx: Ctx): Promise<number> {
 const postUrl = (ctx: Ctx, slug: string) => `${ctx.config.publicOrigin}/blog/${slug}`;
 
 function publicDto(ctx: Ctx, r: Row): PublicBlogPost {
-  const c = r.content as BlogContent;
   return {
     slug: r.slug,
     title: r.title,
     summary: r.summary,
-    coverImage: c.coverImage,
+    coverImage: coverRefOf(r),
     tags: r.tags,
     publishedAt: iso(r.published_at) as string,
     updatedAt: iso(r.updated_at) as string,
@@ -500,6 +544,7 @@ export async function revisePost(
       actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
       scope: adminScope,
     },
+    ...composedClearedByTitle(r, content.title, by),
   ]);
   return getPost(ctx, 'id', postId);
 }

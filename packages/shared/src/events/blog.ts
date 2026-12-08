@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { BLOG_API_SCOPES, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
 import {
   BlogContentSchema,
+  BlogComposedCoverSchema,
   BlogGeneratedCoverSchema,
   BlogSlugSchema,
   ManualBlogContentSchema,
@@ -231,5 +232,16 @@ export const blogEvents = [
   defineEvent(
     'BlogPostCoverChosen',
     z.object({ postId: Id, generated: BlogGeneratedCoverSchema.nullable(), by: BlogOriginSchema }),
+  ),
+  /** The branded (composed) image of a post was recorded (`composed`), or removed (`null`). */
+  defineEvent(
+    'BlogPostCoverComposed',
+    z.object({
+      postId: Id,
+      composed: BlogComposedCoverSchema.nullable(),
+      /** Why it was removed; absent when recorded. */
+      reason: z.enum(['title_changed', 'background_changed', 'removed']).optional(),
+      by: BlogOriginSchema,
+    }),
   ),
 ];

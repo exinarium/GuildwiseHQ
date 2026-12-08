@@ -59,6 +59,7 @@ import {
   rejectionReasons,
   sameArtifact,
 } from './file-rejection.ts';
+import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
 import { libraryCatalog } from './library.ts';
 import { signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';
@@ -123,6 +124,8 @@ export interface SweepDeps {
   reelsCheck?: (file: string) => Promise<ReelsCheck>;
   /** Makes the strict Reels copy Instagram gets after it refused the original. Defaults to `makeReelsCopy` of @aom/video. */
   reelsCopy?: (src: string, dest: string) => Promise<ReelsCopyResult>;
+  /** Makes the branded images of a blog post. Defaults to `renderComposition` of @aom/video (loaded on first use). */
+  compose?: ComposeFn;
 }
 
 const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
@@ -681,15 +684,19 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
       }
     };
     const thumb = artifactPath(ctx, artifacts, 'thumb');
-    if (post.format === 'long' && thumb && existsSync(thumb))
+    // an article's branded 1280x720 image when its blog post has one, else the render's own thumbnail
+    const pick = post.format === 'long' ? await youtubeThumbnail(ctx, post, thumb) : null;
+    if (pick) {
+      if (pick.warning) warn(pick.warning);
       await step('thumbnail', async () => {
         const info = await call((t) => ctx.youtube.channelMine(t));
         if (info.verified === false) {
           warn('thumbnail: skipped, the channel is not phone-verified (YouTube refuses custom thumbnails)');
           return;
         }
-        await call((t) => ctx.youtube.setThumbnail(t, videoId, thumb));
+        await call((t) => ctx.youtube.setThumbnail(t, videoId, pick.image));
       });
+    }
     const vtt = artifactPath(ctx, artifacts, 'captionsVtt');
     if (vtt && existsSync(vtt))
       await step('captions', () => call((t) => ctx.youtube.insertCaption(t, videoId, vtt, 'en')));
@@ -1736,6 +1743,11 @@ export async function videoTick(
   const beat = deps.version !== undefined ? { version: deps.version } : {};
   if (doRender) await beatHeartbeat(ctx, 'render', beat);
   if (doPublish) await beatHeartbeat(ctx, 'publish', beat);
+  // the blog's branded images: the render role has the browser; they do not depend on a YouTube channel
+  if (doRender)
+    await composeNext(ctx, { compose: deps.compose }).catch((err) =>
+      ctx.log.error({ err }, 'composition step failed'),
+    );
   if (!(await videoActive(ctx))) {
     // no channel yet: a preview the owner asked for still renders (it uploads nothing), so the script can be checked
     // before YouTube is connected; scheduled renders wait for the channel
