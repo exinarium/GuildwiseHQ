@@ -90,3 +90,10 @@ export function parseCoverJpegFile(file: string): { assetKey: string } | null {
   const m = COVER_JPEG_FILE_RE.exec(file);
   return m ? { assetKey: m[1] as string } : null;
 }
+
+/** The public JPEG of the composed square that Meta fetches as the Instagram Reel cover. */
+export const instagramCoverJpegUrl = (origin: string, key: string): string =>
+  `${origin}/blog/cover/g/${key}-1080x1080.jpg`;
+
+/** The square PNG the owner sees as the Reel cover on the approval screen (same pixels as the JPEG). */
+export const instagramCoverPreviewPath = (key: string): string => `/blog/cover/g/${key}-1080x1080.png`;

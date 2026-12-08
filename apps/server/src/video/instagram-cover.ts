@@ -1,6 +1,9 @@
 import { isLibraryRef } from '@aom/shared';
 import { z } from 'zod';
 import { composedKeyOf } from '../blog/cover.ts';
+
+export { instagramCoverJpegUrl, instagramCoverPreviewPath } from '../blog/cover.ts';
+
 import { coverRefOf } from '../commands/blog.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
@@ -85,13 +88,6 @@ export async function instagramCoverKeys(ctx: Ctx, posts: Row[]): Promise<Map<st
   }
   return out;
 }
-
-/** The public JPEG Meta fetches as the Reel cover (Instagram takes JPEG covers only). */
-export const instagramCoverJpegUrl = (origin: string, key: string): string =>
-  `${origin}/blog/cover/g/${key}-1080x1080.jpg`;
-
-/** The square PNG the owner sees on the approval screen (same pixels as the JPEG). */
-export const instagramCoverPreviewPath = (key: string): string => `/blog/cover/g/${key}-1080x1080.png`;
 
 /** The plain message of a Reel that Instagram refused while it carried the cover; Retry posts it without the cover. */
 export const coverRefusedMessage = (reason: string): string =>
