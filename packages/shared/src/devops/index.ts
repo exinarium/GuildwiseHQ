@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
+import { ConflictMoveSchema } from './conflict-move.ts';
 import { DevOpsAccessSchema, DevOpsRequester } from '../events/devops.ts';
 import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
@@ -27,11 +28,20 @@ export const DevopsNotNeededDataSchema = z.object({
 });
 export type DevopsNotNeededData = z.infer<typeof DevopsNotNeededDataSchema>;
 
+export {
+  type CheckNotRun,
+  CheckNotRunSchema,
+  type ConflictMove,
+  ConflictMoveSchema,
+} from './conflict-move.ts';
+
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),
   commands: z.array(z.string()).default([]),
   /** Repository hygiene (`aom hygiene run`): what was done and found per repository. */
   hygiene: HygieneReportSchema.optional(),
+  /** Set by the runner only: what it did with a conflict resolution. */
+  conflictMove: ConflictMoveSchema.optional(),
 });
 export type DevopsDoneData = z.infer<typeof DevopsDoneDataSchema>;
 

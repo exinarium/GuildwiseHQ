@@ -580,6 +580,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
         `A merge conflict was resolved after the earlier approvals. Review the resolution only: \`git diff ${brief.mergeReview.oldHead ?? '<reviewed commit>'} ${brief.mergeReview.newHead ?? 'HEAD'}\`. The earlier approvals stand.${brief.mergeReview.touched.length ? `\nFiles the resolution touched beyond the merge:\n${brief.mergeReview.touched.map((p) => `- ${p}`).join('\n')}` : ''}`,
       ),
     );
+  if (brief.conflictChecksNotRun?.length)
+    parts.push(
+      section(
+        'Checks that did not run after the conflict resolution',
+        `The runner applied a merge-conflict resolution to this branch, but these checks could not run before the move. Run each one now in your worktree and treat a failure like any other finding:\n${brief.conflictChecksNotRun.map((c) => `- \`${c.command}\` (${c.name}): ${c.reason}`).join('\n')}`,
+      ),
+    );
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));
   parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));

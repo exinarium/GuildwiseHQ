@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { E2eAreaMapSchema, OwnerApprovalPolicySchema } from '../cards/lean-v6.ts';
+import { CheckNotRunSchema } from '../devops/conflict-move.ts';
 import { defineEvent, Id, IsoDate, Stage } from './define.ts';
 
 /**
@@ -149,6 +150,8 @@ export const codeV6Events = [
       oldHead: z.string().max(64).optional(),
       newHead: z.string().max(64).optional(),
       touched: z.array(z.string().max(500)).max(200).default([]),
+      /** Checks that could not run before the runner applied the resolution: review and test run them again. */
+      checksNotRun: z.array(CheckNotRunSchema).max(20).optional(),
     }),
   ),
 ] as const;

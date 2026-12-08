@@ -88,6 +88,8 @@ export const DESK_SUBKIND = {
   devopsParked: 'devops_parked',
   /** G-Q2: DevOps is trying to resolve a rebase/merge conflict (a notice). */
   conflictAttempt: 'conflict_attempt',
+  /** The runner set a DevOps conflict resolution aside (a check failed or a guard tripped); it names the quarantine branch. */
+  conflictSetAside: 'conflict_set_aside',
   /** G-Q2: two DevOps attempts failed; the conflict needs a person. */
   conflictUnresolved: 'conflict_unresolved',
   /** The latest main branch could not be merged into the working branch before a build (a notice). */

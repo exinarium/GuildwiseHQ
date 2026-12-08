@@ -20,7 +20,15 @@ export interface SubmoduleFillDeps {
    * goes through `resolveSubmoduleSource` with `auth(<that url>)`; a fill that works is never retried or changed.
    */
   httpsRetry?: (url: string) => Promise<string | undefined>;
+  /**
+   * No network at all: only a registered local clone that already holds the pinned commit is used (never a fetch into it,
+   * never the submodule's own url, never `httpsRetry`). Otherwise the submodule is skipped.
+   */
+  offline?: boolean;
 }
+
+/** Why an offline fill cannot fill a submodule (no source is used, nothing is fetched). */
+export class OfflineSourceMissing extends Error {}
 
 export interface SubmoduleSource {
   /**
@@ -92,6 +100,21 @@ export async function resolveSubmoduleSource(
 ): Promise<SubmoduleSource> {
   const active = ['-c', `submodule.${sub.name}.active=true`];
   const local = await deps.findRepo(sub.normalized).catch(() => undefined);
+  if (deps.offline) {
+    if (!local || !isAbsolute(local.localPath))
+      throw new OfflineSourceMissing(
+        'offline: no local clone of this repository is registered on this workstation',
+      );
+    if (!(await hasCommit(local.localPath, pinned)))
+      throw new OfflineSourceMissing(
+        `offline: the pinned commit ${pinned.slice(0, 10)} is not in the local clone`,
+      );
+    return {
+      args: ['-c', 'protocol.file.allow=always', ...active, '-c', `submodule.${sub.name}.url=${local.localPath}`],
+      env: {},
+      via: 'mirror',
+    };
+  }
   if (local && isAbsolute(local.localPath)) {
     const mirror = local.localPath;
     const ready = await withRepoLock(mirror, async () => {
@@ -243,7 +266,13 @@ async function fillOne(
     if (r.exitCode !== 0 && modules && !hadModules) await rm(modules, { recursive: true, force: true });
     return r;
   };
-  const src = await resolveSubmoduleSource(s, pinned, deps);
+  let src: SubmoduleSource;
+  try {
+    src = await resolveSubmoduleSource(s, pinned, deps);
+  } catch (err) {
+    if (err instanceof OfflineSourceMissing) return { ...withPin, status: 'skipped', detail: err.message };
+    throw err;
+  }
   let r = await update(src);
   if (r.exitCode !== 0 && src.via === 'remote' && deps.httpsRetry) {
     const retryUrl = await deps.httpsRetry(s.url).catch(() => undefined);

@@ -243,6 +243,7 @@ export const codeV6Projectors: Record<string, Projector> = {
         oldHead: p.oldHead ?? null,
         newHead: p.newHead ?? null,
         touched: p.touched,
+        ...(p.checksNotRun?.length ? { checksNotRun: p.checksNotRun } : {}),
         at: e.createdAt,
       }),
       e.createdAt,
