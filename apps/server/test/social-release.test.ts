@@ -11,7 +11,7 @@ import { newestUnannouncedRelease, submitSocialPost } from '../src/commands/soci
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { bearer, blogContent, CaptureMailer, FakeSocial, makeKey } from './helpers/blog.ts';
-import { closeAdminPool, q } from './helpers/db.ts';
+import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
 import { ok } from './helpers/world.ts';
 
 let t: TestApp;
@@ -490,19 +490,41 @@ describe('hardening', () => {
   it('migration 2720 runs twice on a database that already has share rows', async () => {
     const sql = readFileSync(new URL('../migrations/2720_social_posts.sql', import.meta.url), 'utf8');
     const old = '99999999-9999-4999-8999-999999999999';
-    await q(
-      `INSERT INTO social_shares (post_id, network, status, attempts, created_at, updated_at)
-       VALUES ($1,'facebook','sent',1,now(),now()) ON CONFLICT DO NOTHING`,
-      [old],
-    );
-    await q(sql);
-    await q(sql);
-    expect((await q('SELECT source FROM social_shares WHERE post_id=$1', [old]))[0]?.source).toBe('blog');
-    await expect(q(`UPDATE social_shares SET source='nope' WHERE post_id=$1`, [old])).rejects.toThrow();
-    expect(await q(`SELECT 1 FROM pg_constraint WHERE conname='blog_writer_runs_kind_check'`)).toHaveLength(
-      1,
-    );
-    await q('DELETE FROM social_shares WHERE post_id=$1', [old]);
+    // The test database may be shared with other migration sets that widened these constraints: whatever it holds
+    // before must be there after, so the passes run in a transaction that is always rolled back.
+    const schemaState = async () => ({
+      constraints: await q(
+        `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conname IN ('blog_writer_runs_kind_check','social_shares_source_check') ORDER BY conname`,
+      ),
+      migrations: await q('SELECT version, checksum FROM schema_migrations ORDER BY version'),
+    });
+    const before = await schemaState();
+    // Inside the transaction use only `db`: the migration's ALTER TABLE locks would make a q() call wait forever.
+    await inRolledBackTransaction(async (db) => {
+      await db.query(
+        `INSERT INTO social_shares (post_id, network, status, attempts, created_at, updated_at)
+         VALUES ($1,'facebook','sent',1,now(),now()) ON CONFLICT DO NOTHING`,
+        [old],
+      );
+      await db.query(sql);
+      await db.query(sql); // a second run must not fail
+      expect(
+        (await db.query('SELECT source FROM social_shares WHERE post_id=$1', [old])).rows[0]?.source,
+      ).toBe('blog');
+      // a rejected statement aborts the transaction: isolate it in a savepoint so the checks after it can run
+      await db.query('SAVEPOINT bad_source');
+      await expect(
+        db.query(`UPDATE social_shares SET source='nope' WHERE post_id=$1`, [old]),
+      ).rejects.toThrow(/social_shares_source_check/);
+      await db.query('ROLLBACK TO SAVEPOINT bad_source');
+      const kind = await db.query(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='blog_writer_runs_kind_check'`,
+      );
+      expect(kind.rows).toHaveLength(1);
+      expect(kind.rows[0].def).toMatch(/'scheduled'.*'manual'.*'release'/); // the shape 2720 defines
+    });
+    expect(await schemaState()).toEqual(before);
   });
 
   it('answers every platform route with 404 to anonymous callers and ordinary users', async () => {
