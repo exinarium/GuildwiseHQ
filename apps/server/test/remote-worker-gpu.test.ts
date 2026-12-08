@@ -92,6 +92,7 @@ function worker(o: {
     log: (l) => o.lines?.push(l),
     version: '2.0.0',
     heartbeatMs: 50,
+    sleep: (ms) => new Promise<void>((r) => setTimeout(r, Math.min(ms, 5))),
     gpu: o.gpu,
   });
   return { w, calls };
@@ -229,5 +230,55 @@ describe('a CPU render never takes the GPU', () => {
     expect(gpuPassed).toBeNull();
     expect(seen.acquired).toBe(afterStart);
     await image?.release();
+  });
+});
+
+describe('the video loop does not wait for the image side to start', () => {
+  it('renders a video while the image start (weight download) is still pending', async () => {
+    const { ImageWorker } = await import('../src/video/image-worker.ts');
+    const { WorkerApi } = await import('../src/video/worker-api.ts');
+    const { runWorkerLoops } = await import('../src/video/remote-worker.ts');
+    const gpu = memoryGpuMutex();
+    let finishDownload!: () => void;
+    const download = new Promise<void>((r) => (finishDownload = r));
+    let rendered = false;
+    const { w } = worker({
+      gpu,
+      render: async () => {
+        rendered = true;
+        return empty;
+      },
+    });
+    await w.start();
+    const imageCalls: string[] = [];
+    const image = new ImageWorker(
+      new WorkerApi(cfg.serverUrl, cfg.token, '2.0.0', (async (url: string) => {
+        imageCalls.push(String(url));
+        return new Response(null, { status: 204 });
+      }) as unknown as typeof fetch),
+      {
+        tryReserve: async () => true,
+        releaseIfIdle: async () => {},
+        unload: async () => {},
+      } as never,
+      { weightsDir: '/w', python: '/p', outRoot: cfg.videoDir },
+      {
+        checkIsolation: async () => ({ ok: true }),
+        ensureWeights: () => download,
+        sleep: async () => {
+          await new Promise((r) => setTimeout(r, 5));
+        },
+        log: () => {},
+      },
+    );
+    let stop = false;
+    const loops = runWorkerLoops({ loop: (s) => w.loop(s) }, image, () => stop);
+    await until(() => rendered);
+    // the image side is still downloading: it has claimed nothing yet
+    expect(imageCalls).toEqual([]);
+    finishDownload();
+    await until(() => imageCalls.some((u) => u.endsWith('/api/render/image-jobs/claim')));
+    stop = true;
+    await loops;
   });
 });

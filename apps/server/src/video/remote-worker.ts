@@ -439,9 +439,20 @@ export async function runRemoteWorker(
       log,
     });
     image = new ImageWorker(api, host, { ...imageCfg, outRoot: cfg.videoDir });
-    await image.start();
   }
   let stopping = false;
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stopping = true));
-  await Promise.all([worker.loop(() => stopping), image?.loop(() => stopping)]);
+  await runWorkerLoops(worker, image, () => stopping);
+}
+
+/**
+ * Runs the video loop and the image loop side by side. The image side's start (isolation check, weight download)
+ * happens inside its own branch, so video renders are claimed from the first moment.
+ */
+export async function runWorkerLoops(
+  video: Pick<RemoteWorker, 'loop'>,
+  image: Pick<ImageWorker, 'run'> | null,
+  stopping: () => boolean,
+): Promise<void> {
+  await Promise.all([video.loop(stopping), image?.run(stopping)]);
 }

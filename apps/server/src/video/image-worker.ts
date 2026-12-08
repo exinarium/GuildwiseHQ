@@ -372,6 +372,20 @@ export class ImageWorker {
     return files;
   }
 
+  /**
+   * Start (isolation check, weight download: can take long) and then loop. The video loop runs beside this from the
+   * first moment, so a long download never holds up a video render.
+   */
+  async run(stopping: () => boolean): Promise<void> {
+    try {
+      await this.start();
+    } catch (e) {
+      this.log(`image jobs off: ${(e as Error).message.slice(0, 300)}`);
+      this.pausedUntil = this.now() + IMAGE_REFUSED_PAUSE_MS;
+    }
+    await this.loop(stopping);
+  }
+
   async loop(stopping: () => boolean): Promise<void> {
     while (!stopping()) {
       const { waitMs } = await this.tick();
