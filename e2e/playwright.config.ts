@@ -133,6 +133,12 @@ const config = defineConfig({
     { name: 'ranking', testMatch: 'ranking.spec.ts', dependencies: ['interests-migration'] },
     { name: 'polish', testMatch: 'polish.spec.ts', dependencies: ['ranking'] },
     { name: 'platform', testMatch: 'platform.spec.ts', dependencies: ['polish'] },
+    // Platform settings for Google Analytics (switch + Measurement ID): its own platform administrator.
+    {
+      name: 'platform-analytics-settings',
+      testMatch: 'platform-analytics-settings.spec.ts',
+      dependencies: ['auth'],
+    },
     { name: 'blog-cover-assets', testMatch: 'blog-cover-assets.spec.ts', dependencies: ['auth'] },
     { name: 'blog-composed-cover', testMatch: 'blog-composed-cover.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
