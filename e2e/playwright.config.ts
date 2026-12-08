@@ -132,6 +132,7 @@ const config = defineConfig({
     { name: 'ranking', testMatch: 'ranking.spec.ts', dependencies: ['interests-migration'] },
     { name: 'polish', testMatch: 'polish.spec.ts', dependencies: ['ranking'] },
     { name: 'platform', testMatch: 'platform.spec.ts', dependencies: ['polish'] },
+    { name: 'blog-cover-assets', testMatch: 'blog-cover-assets.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },
