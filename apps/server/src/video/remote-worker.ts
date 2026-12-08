@@ -217,7 +217,11 @@ export class RemoteWorker {
     return this.api.resolve(path);
   }
 
-  private call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: ApiBody | null }> {
+  private call(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; json: ApiBody | null }> {
     return this.api.call(method, path, body);
   }
 
@@ -429,8 +433,7 @@ export async function runRemoteWorker(
     const host = new video.ModelHost({
       mutex: gpu,
       verify: () => video.verifyWeights(imageCfg.weightsDir, { log }),
-      spawnRuntime: (modelDir) =>
-        video.spawnImageRuntime({ python: imageCfg.python, modelDir, home, env }),
+      spawnRuntime: (modelDir) => video.spawnImageRuntime({ python: imageCfg.python, modelDir, home, env }),
       probe: video.nvidiaSmiProbe(),
       idleUnloadMs: imageCfg.idleUnloadMs,
       log,

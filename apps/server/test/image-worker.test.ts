@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BLOG_COVER_SIZES, ImageFailRequestSchema } from '@aom/shared';
-import { ImageJobTimeout, memoryGpuMutex, ModelHost, WeightsRefused } from '@aom/video';
+import { ImageJobTimeout, ModelHost, memoryGpuMutex, WeightsRefused } from '@aom/video';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ImageWorker, imageWorkerConfig } from '../src/video/image-worker.ts';
 import { WorkerApi } from '../src/video/worker-api.ts';
@@ -15,7 +15,8 @@ const JOB = '0b9a4f0e-2a7b-4a53-9a1c-6f7f4c1a2b3c';
 function claimBody() {
   const uploadUrls: Record<string, string> = {};
   for (let n = 1; n <= 4; n++)
-    for (const s of BLOG_COVER_SIZES) uploadUrls[`c${n}-${s}.png`] = `/api/render/image-jobs/${JOB}/files/c${n}-${s}.png`;
+    for (const s of BLOG_COVER_SIZES)
+      uploadUrls[`c${n}-${s}.png`] = `/api/render/image-jobs/${JOB}/files/c${n}-${s}.png`;
   return {
     jobId: JOB,
     attempt: 1,
@@ -93,9 +94,9 @@ describe('configuration', () => {
       gpuLockFile: '/srv/weights/gpu.lock',
     });
     expect(() => imageWorkerConfig({ AOM_IMAGE_WEIGHTS_DIR: 'rel' })).toThrow(/absolute/);
-    expect(() => imageWorkerConfig({ AOM_IMAGE_WEIGHTS_DIR: '/w', AOM_IMAGE_IDLE_UNLOAD_SECONDS: '5' })).toThrow(
-      /30 to 86400/,
-    );
+    expect(() =>
+      imageWorkerConfig({ AOM_IMAGE_WEIGHTS_DIR: '/w', AOM_IMAGE_IDLE_UNLOAD_SECONDS: '5' }),
+    ).toThrow(/30 to 86400/);
   });
 });
 
@@ -111,7 +112,11 @@ describe('ImageWorker', () => {
     expect(await w.start()).toBe('ready');
     expect((await w.tick()).outcome).toBe('failed');
     const fail = calls.find((c) => c.url.endsWith('/fail'));
-    expect(fail?.body).toMatchObject({ attempt: 1, reason: 'error', message: 'timeout: no result after 180 s' });
+    expect(fail?.body).toMatchObject({
+      attempt: 1,
+      reason: 'error',
+      message: 'timeout: no result after 180 s',
+    });
     expect(calls.some((c) => c.method === 'PUT' || c.url.endsWith('/complete'))).toBe(false);
   });
 
@@ -119,7 +124,12 @@ describe('ImageWorker', () => {
     const { api, calls } = fakeApi([claimBody(), claimBody()]);
     const { host, seen } = fakeHost({
       generate: async () => {
-        throw new WeightsRefused('unet/diffusion_pytorch_model.fp16.safetensors', 'e'.repeat(64), 'f'.repeat(64), 'load');
+        throw new WeightsRefused(
+          'unet/diffusion_pytorch_model.fp16.safetensors',
+          'e'.repeat(64),
+          'f'.repeat(64),
+          'load',
+        );
       },
     });
     const w = new ImageWorker(api, host, cfg(), { ...ready, log: () => {} });
@@ -198,7 +208,7 @@ describe('ImageWorker', () => {
     await w.start();
     expect((await w.tick()).outcome).toBe('failed');
     const fail = calls.find((c) => c.url.endsWith('/fail'));
-    expect((fail?.body as { message: string }).message).toMatch(/^invalid_output: /);
+    expect(fail?.body).toMatchObject({ message: expect.stringMatching(/^invalid_output: /) });
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 

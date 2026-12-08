@@ -39,7 +39,8 @@ export class GpuLockUnavailable extends Error {
   }
 }
 
-const abortError = () => Object.assign(new Error('aborted while waiting for the GPU'), { name: 'AbortError' });
+const abortError = () =>
+  Object.assign(new Error('aborted while waiting for the GPU'), { name: 'AbortError' });
 
 /** Exit code flock(1) uses for "busy" (passed with --conflict-exit-code, so it never mixes with other errors). */
 const BUSY_EXIT = 75;
@@ -143,7 +144,9 @@ export function hostGpuMutex(o: {
   if (!o.spawn) {
     const probe = spawnSync(flockBin, ['--version'], { stdio: 'ignore' });
     if (probe.error || probe.status !== 0)
-      throw new GpuLockUnavailable(`${flockBin} cannot run (${probe.error?.message ?? `exit ${probe.status}`})`);
+      throw new GpuLockUnavailable(
+        `${flockBin} cannot run (${probe.error?.message ?? `exit ${probe.status}`})`,
+      );
   }
   const intentFile = `${o.lockFile}.video`;
   const listeners = new Set<() => void>();

@@ -272,10 +272,12 @@ export class ModelHost {
       const proc = this.o.spawnRuntime(dir);
       this.proc = proc;
       const hello = await proc.hello();
-      if (hello.net !== 'blocked') throw new IsolationRefused(`the runtime reported net=${String(hello.net)}`);
+      if (hello.net !== 'blocked')
+        throw new IsolationRefused(`the runtime reported net=${String(hello.net)}`);
       const loaded = await proc.load();
       const vram = await this.o.probe.vram();
-      const torch = loaded.vram?.allocatedMiB !== undefined ? ` (torch ${Math.round(loaded.vram.allocatedMiB)} MiB)` : '';
+      const torch =
+        loaded.vram?.allocatedMiB !== undefined ? ` (torch ${Math.round(loaded.vram.allocatedMiB)} MiB)` : '';
       this.o.log(
         `image model: loaded ${IMAGE_MODEL.id} in ${((this.now() - t0) / 1000).toFixed(1)}s; VRAM ${fmtVram(vram)}${torch}`,
       );

@@ -142,13 +142,16 @@ export class ImageWorker {
       return 'off';
     }
     try {
-      await (this.deps.ensureWeights ?? ((d) => defaultEnsureWeights(d, { log: this.log })))(this.cfg.weightsDir);
+      await (this.deps.ensureWeights ?? ((d) => defaultEnsureWeights(d, { log: this.log })))(
+        this.cfg.weightsDir,
+      );
     } catch (e) {
       if (e instanceof WeightsRefused) {
         this.refuse(e);
         return 'refused';
       }
-      const why = e instanceof WeightsNotPinned ? e.message : `weights download failed: ${(e as Error).message}`;
+      const why =
+        e instanceof WeightsNotPinned ? e.message : `weights download failed: ${(e as Error).message}`;
       this.log(`image jobs off: ${why.slice(0, 300)}`);
       this.pausedUntil = this.now() + IMAGE_REFUSED_PAUSE_MS;
       return 'off';
@@ -256,7 +259,9 @@ export class ImageWorker {
       this.log(`image worker: claimed image job ${job.jobId} (attempt ${job.attempt})`);
       const sizes = job.input.sizes;
       if (sizes.length !== BLOG_COVER_SIZES.length || sizes.some((s, i) => s !== BLOG_COVER_SIZES[i]))
-        throw new InvalidOutput(`the job asks for sizes ${sizes.join(',')}, this worker makes ${BLOG_COVER_SIZES.join(',')}`);
+        throw new InvalidOutput(
+          `the job asks for sizes ${sizes.join(',')}, this worker makes ${BLOG_COVER_SIZES.join(',')}`,
+        );
       await rm(outDir, { recursive: true, force: true });
       await mkdir(outDir, { recursive: true });
       const candidates = await this.host.generate(
@@ -334,7 +339,11 @@ export class ImageWorker {
   }
 
   /** Every PNG checked before anything is uploaded; candidates c1..cN with no gaps, 3 <= N <= the job's count. */
-  private async validate(job: ImageClaimResponse, candidates: CandidateFiles[], outDir: string): Promise<string[]> {
+  private async validate(
+    job: ImageClaimResponse,
+    candidates: CandidateFiles[],
+    outDir: string,
+  ): Promise<string[]> {
     const sizes = job.input.sizes;
     const n = candidates.length;
     if (n < 3 || n > job.input.candidates)
@@ -344,7 +353,11 @@ export class ImageWorker {
       if (c.index !== i + 1) throw new InvalidOutput(`candidate c${i + 1} is missing`);
       for (const size of sizes) {
         const name = c.files[size];
-        if (name !== `c${c.index}-${size}.png` || !IMAGE_CANDIDATE_FILE_RE.test(name) || !job.uploadUrls[name])
+        if (
+          name !== `c${c.index}-${size}.png` ||
+          !IMAGE_CANDIDATE_FILE_RE.test(name) ||
+          !job.uploadUrls[name]
+        )
           throw new InvalidOutput(`candidate c${c.index} has no ${size} file`);
         await checkPng(join(outDir, name), name, size);
         files.push(name);

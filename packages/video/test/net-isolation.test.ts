@@ -5,8 +5,12 @@ import { checkIsolation, isolatedArgv, isolatedEnv, JAIL_EXIT, jailReason } from
 
 const PY = 'python3';
 const hasPython =
-  process.platform === 'linux' && ['x64', 'arm64'].includes(arch()) && spawnSync(PY, ['-c', '1']).status === 0;
-const pyPath = hasPython ? spawnSync(PY, ['-c', 'import sys; print(sys.executable)']).stdout.toString().trim() : '';
+  process.platform === 'linux' &&
+  ['x64', 'arm64'].includes(arch()) &&
+  spawnSync(PY, ['-c', '1']).status === 0;
+const pyPath = hasPython
+  ? spawnSync(PY, ['-c', 'import sys; print(sys.executable)']).stdout.toString().trim()
+  : '';
 
 const run = (code: string) => {
   const [bin, args] = isolatedArgv(PY, pyPath, ['-c', code]);
@@ -57,7 +61,10 @@ describe('isolation refused', () => {
     const r = await checkIsolation('sh', {
       argv: () => [
         'sh',
-        ['-c', `echo '{"error":"isolation_unavailable","reason":"PR_SET_SECCOMP failed"}' >&2; exit ${JAIL_EXIT}`],
+        [
+          '-c',
+          `echo '{"error":"isolation_unavailable","reason":"PR_SET_SECCOMP failed"}' >&2; exit ${JAIL_EXIT}`,
+        ],
       ],
     });
     expect(r).toEqual({ ok: false, reason: 'PR_SET_SECCOMP failed' });

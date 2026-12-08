@@ -5,8 +5,8 @@ import {
   ImageJobTimeout,
   IsolationRefused,
   type JobRequest,
-  memoryGpuMutex,
   ModelHost,
+  memoryGpuMutex,
   type RuntimeProcess,
   WeightsRefused,
 } from '../src/index.ts';
@@ -63,7 +63,9 @@ describe('ModelHost', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  const host = (o: Partial<ConstructorParameters<typeof ModelHost>[0]> & { rt?: ReturnType<typeof fakeRuntime> }) => {
+  const host = (
+    o: Partial<ConstructorParameters<typeof ModelHost>[0]> & { rt?: ReturnType<typeof fakeRuntime> },
+  ) => {
     const rt = o.rt ?? fakeRuntime(events);
     const mutex = o.mutex ?? memoryGpuMutex();
     const h = new ModelHost({
@@ -95,7 +97,9 @@ describe('ModelHost', () => {
       height: 768,
     });
     expect(rt.requests[0]?.seeds).toHaveLength(4);
-    expect(logs[0]).toMatch(/^image model: loaded sdxl-base-1.0 in .*VRAM 7312\/10240 MiB used \(torch 6950 MiB\)$/);
+    expect(logs[0]).toMatch(
+      /^image model: loaded sdxl-base-1.0 in .*VRAM 7312\/10240 MiB used \(torch 6950 MiB\)$/,
+    );
     expect(logs[1]).toMatch(/^image job job-1: 4 candidates in .*VRAM 7312\/10240 MiB used, peak 8930 MiB$/);
     for (const l of logs) expect(l).not.toContain(job.prompt);
     await h.unload('shutdown');

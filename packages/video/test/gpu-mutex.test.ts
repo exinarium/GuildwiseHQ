@@ -120,8 +120,8 @@ describe.skipIf(!hasFlock)('host GPU mutex (flock, two processes)', () => {
   });
 
   it('refuses to build without flock', () => {
-    expect(() => hostGpuMutex({ lockFile: '/tmp/x.lock', flockBin: '/nonexistent/flock', log: () => {} })).toThrow(
-      GpuLockUnavailable,
-    );
+    expect(() =>
+      hostGpuMutex({ lockFile: '/tmp/x.lock', flockBin: '/nonexistent/flock', log: () => {} }),
+    ).toThrow(GpuLockUnavailable);
   });
 });

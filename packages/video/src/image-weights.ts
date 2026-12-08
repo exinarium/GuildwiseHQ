@@ -55,11 +55,13 @@ export function pinProblems(pins: ImageModelPins): string[] {
   const seen = new Set<string>();
   for (const f of pins.files) {
     if (!PATH_RE.test(f.path) || f.path.includes('..')) p.push(`${f.path}: bad path`);
-    if (!ALLOWED_FILE.test(f.path)) p.push(`${f.path}: only .safetensors, .json and .txt files may be pinned`);
+    if (!ALLOWED_FILE.test(f.path))
+      p.push(`${f.path}: only .safetensors, .json and .txt files may be pinned`);
     if (!/^[0-9a-f]{64}$/.test(f.sha256)) p.push(`${f.path}: sha256 is not 64 lowercase hex`);
     if (!Number.isInteger(f.bytes) || f.bytes <= 0) p.push(`${f.path}: bytes must be a positive integer`);
     if (!f.url.startsWith('https://')) p.push(`${f.path}: url must be https`);
-    if (pins.revision && !f.url.includes(`/${pins.revision}/`)) p.push(`${f.path}: url is not at the pinned revision`);
+    if (pins.revision && !f.url.includes(`/${pins.revision}/`))
+      p.push(`${f.path}: url is not at the pinned revision`);
     if (seen.has(f.path)) p.push(`${f.path}: pinned twice`);
     seen.add(f.path);
     if (reportedFileName(f.path).length > 120) p.push(`${f.path}: name too long`);
@@ -155,7 +157,8 @@ async function downloadOnce(
   } finally {
     await new Promise<void>((r) => out.end(() => r()));
   }
-  if (bytes < pin.bytes) throw new ShortDownload(`${pin.path}: short download (${bytes} of ${pin.bytes} bytes)`);
+  if (bytes < pin.bytes)
+    throw new ShortDownload(`${pin.path}: short download (${bytes} of ${pin.bytes} bytes)`);
   return { sha256: h.digest('hex'), bytes };
 }
 

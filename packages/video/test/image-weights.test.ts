@@ -27,7 +27,12 @@ const pins: ImageModelPins = {
   id: 'sdxl-base-1.0',
   revision: REV,
   files: [
-    { path: 'unet/config.json', url: `https://models.example/r/${REV}/unet/config.json`, sha256: sha(CONFIG), bytes: CONFIG.length },
+    {
+      path: 'unet/config.json',
+      url: `https://models.example/r/${REV}/unet/config.json`,
+      sha256: sha(CONFIG),
+      bytes: CONFIG.length,
+    },
     {
       path: 'unet/diffusion_pytorch_model.fp16.safetensors',
       url: `https://models.example/r/${REV}/unet/diffusion_pytorch_model.fp16.safetensors`,
@@ -37,7 +42,10 @@ const pins: ImageModelPins = {
   ],
 };
 
-function fakeFetch(bodies: Record<string, Buffer>, seen: { url: string; init?: RequestInit }[] = []): typeof fetch {
+function fakeFetch(
+  bodies: Record<string, Buffer>,
+  seen: { url: string; init?: RequestInit }[] = [],
+): typeof fetch {
   return (async (url: string, init?: RequestInit) => {
     seen.push({ url, init });
     const b = bodies[url];
@@ -90,7 +98,12 @@ describe('pins', () => {
       version: `sdxl-base-1.0+${'a'.repeat(12)}`,
     });
     expect(ImageFailRequestSchema.safeParse(body).success).toBe(true);
-    expect(ImageFailRequestSchema.safeParse({ ...body, weights: { ...body.weights, version: imageModelVersion() } }).success).toBe(true);
+    expect(
+      ImageFailRequestSchema.safeParse({
+        ...body,
+        weights: { ...body.weights, version: imageModelVersion() },
+      }).success,
+    ).toBe(true);
   });
 
   it('nothing is downloaded or loaded without complete pins', async () => {
@@ -116,7 +129,10 @@ describe('download', () => {
   });
 
   it('a download that does not match its digest is deleted and refused', async () => {
-    const f = fakeFetch({ [pins.files[0]!.url]: CONFIG, [pins.files[1]!.url]: Buffer.from('x'.repeat(UNET.length)) });
+    const f = fakeFetch({
+      [pins.files[0]!.url]: CONFIG,
+      [pins.files[1]!.url]: Buffer.from('x'.repeat(UNET.length)),
+    });
     const logs: string[] = [];
     const e = await ensureWeights(dir, { pins, fetch: f, log: (l) => logs.push(l) }).catch((x) => x);
     expect(e).toBeInstanceOf(WeightsRefused);
