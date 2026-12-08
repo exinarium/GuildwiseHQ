@@ -6,6 +6,7 @@ export * from './gpu.ts';
 export * from './mp4-duration.ts';
 export * from './process.ts';
 export * from './reels.ts';
+export * from './reels-copy.ts';
 export * from './render.ts';
 export * from './scenes.ts';
 export * from './timeline.ts';

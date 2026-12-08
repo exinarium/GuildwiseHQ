@@ -233,6 +233,20 @@ export const MetaDiagnosisSchema = z.object({
 });
 export type MetaDiagnosis = z.infer<typeof MetaDiagnosisSchema>;
 
+/** The strict Reels copy made for Instagram after it refused the original; which file Instagram got. */
+export const VideoReelsCopySchema = z.object({
+  status: z.enum(['made', 'accepted', 'refused', 'transcode_failed']),
+  bytes: z.number().int().nullable(),
+  videoKbps: z.number().int().nullable(),
+  sizeOk: z.boolean(),
+  passes: z.number().int(),
+  downloadable: z.boolean(),
+  originalError: z.string().nullable(),
+  copyError: z.string().nullable(),
+  warnings: z.array(z.string()),
+});
+export type VideoReelsCopy = z.infer<typeof VideoReelsCopySchema>;
+
 export const VideoShareSchema = z.object({
   network: z.enum(VIDEO_DESTINATIONS),
   status: z.enum(VIDEO_UPLOAD_STATUSES),
@@ -243,6 +257,7 @@ export const VideoShareSchema = z.object({
   fileRejection: z.enum(VIDEO_FILE_REJECTIONS).nullish(),
   reelsCheck: ReelsCheckSchema.nullish(),
   metaDiagnosis: MetaDiagnosisSchema.nullish(),
+  reelsCopy: VideoReelsCopySchema.nullish(),
 });
 export type VideoShare = z.infer<typeof VideoShareSchema>;
 

@@ -176,13 +176,14 @@ export function runFfmpeg(args: string[], opts: { cwd?: string; bin?: string } =
 /** Runs ffmpeg (quiet) without blocking the event loop; a failure carries the tail of its output like `runFfmpeg`. */
 export async function runFfmpegAsync(
   args: string[],
-  opts: { cwd?: string; bin?: string } = {},
+  opts: { cwd?: string; bin?: string; timeoutMs?: number } = {},
 ): Promise<void> {
   const bin = opts.bin ?? findFfmpeg(RENDER_ENCODERS);
   try {
     await runProcess(bin, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       stderr: 'pipe',
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     });
   } catch (e) {
     const err = (e as { stderr?: string }).stderr?.slice(-2000) ?? String(e);

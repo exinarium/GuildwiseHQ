@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
   type BlogContent,
@@ -44,6 +45,7 @@ import {
   type VideoPostList,
   type VideoPostMeta,
   type VideoPostStatus,
+  type VideoReelsCopy,
   type VideoRender,
   type VideoSchedule,
   VideoScheduleSchema,
@@ -68,12 +70,36 @@ import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { YOUTUBE_AUDIT_FORM_URL } from '../mail/blog-mail.ts';
-import { isoOrNull, readFileRejection, rejectionReasons, sameArtifact } from '../video/file-rejection.ts';
+import {
+  isoOrNull,
+  readFileRejection,
+  readIgFallback,
+  rejectionReasons,
+  sameArtifact,
+} from '../video/file-rejection.ts';
 import { LIBRARY_MARKER, type LibraryEntry, libraryCatalog, libraryFile } from '../video/library.ts';
 import { renderWorkerHealth } from '../video/render-workers.ts';
 import { watchUrl } from '../video/youtube.ts';
 import type { Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
+
+function reelsCopyOf(s: Row, ctx: Ctx): VideoReelsCopy | null {
+  if (s.network !== 'instagram') return null;
+  const fb = readIgFallback(s.detail);
+  if (!fb) return null;
+  const full = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+  return {
+    status: fb.status,
+    bytes: fb.bytes === null ? null : Math.round(fb.bytes),
+    videoKbps: fb.videoKbps === null ? null : Math.round(fb.videoKbps),
+    sizeOk: fb.sizeOk,
+    passes: fb.passes,
+    downloadable: !!full && existsSync(full),
+    originalError: fb.original.error || null,
+    copyError: fb.copy?.error ?? null,
+    warnings: fb.warnings,
+  };
+}
 
 function readMetaDiagnosis(detail: unknown): MetaDiagnosis | null {
   const raw = (detail as Record<string, unknown> | null | undefined)?.metaDiagnosis;
@@ -467,6 +493,7 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
         error: s.error ?? null,
         rerender: rerenderOf((s.detail ?? {}) as Record<string, any>),
         // an Instagram file the network refused: only while the share is failed, so a retry after a re-render clears it
+        reelsCopy: reelsCopyOf(s, ctx),
         metaDiagnosis:
           s.status === 'failed' || (s.status === 'pending' && s.error) ? readMetaDiagnosis(s.detail) : null,
         ...(() => {
@@ -1480,15 +1507,23 @@ export async function retryShare(
   const uploaded = !!(share.detail as { videoId?: string } | null)?.videoId;
   const art = (share.artifacts ?? {}) as Record<string, unknown>;
   const rej = network === 'instagram' ? readFileRejection(share.detail) : undefined;
-  if (
-    rej &&
-    art.video &&
-    sameArtifact(rej.artifact, {
+  const fbRaw = network === 'instagram' ? readIgFallback(share.detail) : undefined;
+  const sameFile = (a: { renderId: string; finishedAt: string | null; bytes: number }) =>
+    sameArtifact(a, {
       renderId: share.render_id,
       finishedAt: isoOrNull(share.finished_at),
       bytes: Number(share.bytes ?? -1),
-    })
-  )
+    });
+  const fb = fbRaw && sameFile(fbRaw.artifact) ? fbRaw : undefined;
+  // a file that meets every rule may be tried again as it is while no Reels copy was tried; after a failed transcode the
+  // retry makes the copy again (one transcode per attempt)
+  const sameFileRetry = rej?.kind === 'rejected_compliant' && (!fb || fb.status === 'transcode_failed');
+  if (fb?.status === 'refused' && rej && art.video && sameFile(rej.artifact))
+    throw conflict(
+      'needs_rerender',
+      'Instagram refused this video and its Reels copy: post it by hand from the Desk item, or use Render again and retry.',
+    );
+  if (rej && art.video && sameFile(rej.artifact) && !sameFileRetry)
     throw conflict(
       'needs_rerender',
       `Instagram refused this video file${rej.rejections >= 2 ? ' twice' : ''}: it needs a new render (${rejectionReasons(rej)}). Use Render again and retry.`.slice(
@@ -1516,9 +1551,9 @@ export async function retryShare(
                             -- one only when TikTok reports it failed
                             (COALESCE(detail,'{}'::jsonb) - 'dest')
                               || jsonb_build_object('retryAt', $4::text, 'dest', COALESCE(detail->'dest','{}'::jsonb) - 'finalAttemptAt')
-                          ELSE (COALESCE(detail,'{}'::jsonb) - 'dest') || jsonb_build_object('retryAt', $4::text) END
+                          ELSE (COALESCE(detail,'{}'::jsonb) - 'dest' - CASE WHEN $5::boolean THEN 'igFallback' ELSE '' END) || jsonb_build_object('retryAt', $4::text) END
       WHERE post_id=$1 AND network=$2 AND source='video' AND status IN ('failed','skipped')`,
-    [postId, network, now, now.toISOString()],
+    [postId, network, now, now.toISOString(), fb?.status === 'transcode_failed'],
   );
   await auditRetry(ctx, postId, 'upload', by);
   return getVideoPost(ctx, postId);

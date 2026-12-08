@@ -103,7 +103,7 @@ export const videoEvents = [
       renderId: Id,
       passed: z.boolean(),
       failed: z.array(z.object({ rule: z.string().max(40), message: z.string().max(300) })).max(20),
-      outcome: z.enum(['needs_rerender', 'one_more_attempt', 'check_failed', 'preflight_ok']),
+      outcome: z.enum(['needs_rerender', 'one_more_attempt', 'check_failed', 'preflight_ok', 'reels_copy']),
     }),
   ),
   /** The owner asked for a render or an upload to be tried again, or said a locked upload was dealt with. */

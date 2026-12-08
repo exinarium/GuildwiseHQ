@@ -350,6 +350,7 @@ export function toDeskDto(
       isDesignGateData(r.data) ||
       r.subkind === RELEASE_SIGNATURE_SUBKIND ||
       r.subkind === CI_BLOCKED_SUBKIND ||
+      r.subkind === 'video_manual_post' ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
@@ -448,6 +449,17 @@ export function toDeskDto(
                   ...(typeof r.data.projectId === 'string' ? { projectId: r.data.projectId } : {}),
                   ...(typeof r.data.env === 'string' ? { env: r.data.env } : {}),
                   repos: ciBlockedRepos(r.data.repos),
+                }
+              : {}),
+            // A refused Reels copy: the two links the owner posts it by hand with
+            ...(r.subkind === 'video_manual_post'
+              ? {
+                  ...(typeof r.data.downloadPath === 'string' && r.data.downloadPath.startsWith('/api/')
+                    ? { downloadPath: r.data.downloadPath }
+                    : {}),
+                  ...(typeof r.data.postPath === 'string' && /^\/(?!\/)/.test(r.data.postPath)
+                    ? { postPath: r.data.postPath }
+                    : {}),
                 }
               : {}),
             ...(r.subkind === 'playbook_input_needed' && typeof r.data.threadId === 'string'

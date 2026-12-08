@@ -390,7 +390,8 @@ export function evaluateReels(facts: ReelsFacts, limits: ReelsLimits = REELS_LIM
 
 const CHECK_TIMEOUT_MS = 60_000;
 
-function ffmpegInfo(bin: string, file: string): Promise<string> {
+/** The text `ffmpeg -i` prints on stderr for a file. */
+export function ffmpegInfo(bin: string, file: string): Promise<string> {
   return new Promise((resolve) => {
     // `ffmpeg -i` with no output exits with an error and prints the stream facts on stderr
     execFile(

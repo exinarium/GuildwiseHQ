@@ -51,6 +51,7 @@ import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
+import { VideoManualPostBlock } from '../components/desk/VideoManualPostBlock.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { DevOpsRequestActions } from '../components/devops/DevOpsRequestActions.tsx';
 import { EscalationTrail } from '../components/EscalationTrail.tsx';
@@ -672,6 +673,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.subkind === CI_BLOCKED_SUBKIND && item.data && item.status === 'open' && item.canAnswer && (
         <CiBlockedActions data={item.data as Record<string, unknown>} />
       )}
+      {item.subkind === 'video_manual_post' && <VideoManualPostBlock data={item.data} />}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
       <CeoAnswered item={item} />
