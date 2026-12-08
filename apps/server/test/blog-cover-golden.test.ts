@@ -44,7 +44,9 @@ describe('cover golden output (posts without a generated cover)', () => {
       );
   });
   it('RSS feed', async () => {
-    await expect(rssFeed(origin, posts)).toMatchFileSnapshot('./__snapshots__/blog-cover-golden/rss.xml.snap');
+    await expect(rssFeed(origin, posts)).toMatchFileSnapshot(
+      './__snapshots__/blog-cover-golden/rss.xml.snap',
+    );
   });
   it('release pages', async () => {
     await expect(releasePage(origin, release)).toMatchFileSnapshot(
