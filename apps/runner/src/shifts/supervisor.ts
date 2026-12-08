@@ -24,6 +24,7 @@ import {
   BuildHandoffDataSchema,
   baseCommitNote,
   buildEvidenceProblem,
+  CHECKS_BUDGET_MS,
   CHECKS_POLICY,
   type CheckEvidence,
   type CheckNotRun,
@@ -630,6 +631,8 @@ export interface SupervisorDeps {
   prepareWorktree?: typeof prepareWorktree;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
+  /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
+  conflictSubmitWaitMs?: number;
   /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
   checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
@@ -780,6 +783,8 @@ interface ActiveShift {
    * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
    */
   conflictSubmit?: Promise<unknown>;
+  /** Aborted by `handleStop` (a server stop or cancel, or the runner's shutdown); never by the shift's own timeout. */
+  stopAbort: AbortController;
   finalText?: string;
   progress: Array<{ at: string; kind: 'text' | 'tool' | 'status'; text: string }>;
   env: Record<string, string>;
@@ -1184,6 +1189,7 @@ export class ShiftSupervisor {
       branchesAtStart: {},
       reportState: 'none',
       pendingReports: new Map(),
+      stopAbort: new AbortController(),
       guardViolations: [],
       guardRefusals: new Map(),
       progress: [],
@@ -1443,6 +1449,7 @@ export class ShiftSupervisor {
     }
     if (!afterAccepted) s.stopReason ??= reason;
     s.prepAbort?.abort();
+    s.stopAbort.abort();
     if (reason === 'claim_lost') {
       s.reportState = 'accepted'; // no further reports for a shift the server no longer holds
       this.deps.outbox.discard((e) => e.type === 'shift.report' && e.frame.shiftId === shiftId);
@@ -2755,8 +2762,32 @@ export class ShiftSupervisor {
       return;
     }
 
-    // Fallback: a fenced aom-report block in the last assistant message.
-    if (s.reportState === 'none' && !s.stopReason && s.finalText) {
+    // A conflict shift's terminal report may still be in the runner's checks before the move (minutes), before it is
+    // registered as pending: the report with the runner's conflictMove goes out before the shift ends. Bounded by the
+    // checks' own limits; a stop or cancel ends the wait at once.
+    let conflictWaitGaveUp = false;
+    if (s.conflictSubmit) {
+      const bound = this.deps.conflictSubmitWaitMs ?? CONFLICT_SUBMIT_WAIT_MS;
+      const w = await settleWithin(s.conflictSubmit, bound, s.stopAbort.signal);
+      const tag = msg.shiftId.slice(0, 8);
+      if (w.kind === 'rejected')
+        this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
+      else if (w.kind === 'timeout') {
+        conflictWaitGaveUp = true;
+        this.log.warn(
+          `shift ${tag}: stopped waiting for the conflict report after ${Math.round(bound / 1000)} s`,
+        );
+      } else if (w.kind === 'aborted') {
+        conflictWaitGaveUp = true;
+        this.log.info(
+          `shift ${tag}: the shift was stopped while the conflict report was still in its checks`,
+        );
+      }
+    }
+
+    // Fallback: a fenced aom-report block in the last assistant message. Not while a conflict report is still in its
+    // checks: the fallback would be chained behind it, without a bound.
+    if (s.reportState === 'none' && !s.stopReason && !conflictWaitGaveUp && s.finalText) {
       const fallback = extractFallbackReport(s.finalText);
       if (fallback) {
         const r = await this.submit(s, fallback);
@@ -6474,6 +6505,48 @@ const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => 
   ...(matches ? { matches } : {}),
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The longest the checks before a conflict move can take (offline submodule fill, offline install, the checks, one after
+ * the other): the end of a conflict shift waits at most this long for the report that carries the move.
+ */
+export const CONFLICT_SUBMIT_WAIT_MS =
+  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+
+export type SettleOutcome =
+  | { kind: 'settled' }
+  | { kind: 'rejected'; error: unknown }
+  | { kind: 'timeout' }
+  | { kind: 'aborted' };
+
+/** Waits for `p` to settle, at most `ms`, and no longer than until `signal` aborts. Never throws. */
+export async function settleWithin(
+  p: Promise<unknown>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<SettleOutcome> {
+  if (signal?.aborted) return { kind: 'aborted' };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race<SettleOutcome>([
+      p.then(
+        (): SettleOutcome => ({ kind: 'settled' }),
+        (error: unknown): SettleOutcome => ({ kind: 'rejected', error }),
+      ),
+      new Promise<SettleOutcome>((r) => {
+        timer = setTimeout(() => r({ kind: 'timeout' }), ms);
+      }),
+      new Promise<SettleOutcome>((r) => {
+        onAbort = () => r({ kind: 'aborted' });
+        signal?.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+  }
+}
 
 /** Finds a valid terminal ```aom-report {json}``` block in the last assistant text. */
 export function extractFallbackReport(text: string): ShiftReport | null {
