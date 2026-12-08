@@ -2,6 +2,11 @@ import {
   DEFAULT_FLAKY_RETRY,
   DEFAULT_KEEP_ON_FAILURE_MIN,
   formatCommandLine,
+  HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+  HANDOFF_BUDGET_CAP_MAX_MIN,
+  HANDOFF_BUDGET_CAP_MIN_MIN,
+  handoffBudget,
+  handoffBudgetLine,
   type IntegrationSuite,
   type IntegrationTests,
   parseCommandLine,
@@ -73,6 +78,12 @@ function fromRow(r: Row): IntegrationSuite {
   }
 }
 
+const clampCap = (n: number): number =>
+  Math.min(
+    HANDOFF_BUDGET_CAP_MAX_MIN,
+    Math.max(HANDOFF_BUDGET_CAP_MIN_MIN, Math.round(n) || HANDOFF_BUDGET_CAP_DEFAULT_MIN),
+  );
+
 /**
  * Environments > Test copies > Tests that run on a test copy (backlog #59): whether the tester runs integration and E2E tests
  * against a running copy of the branch, which suites it runs, and what happens after a failure. Every project starts
@@ -87,6 +98,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
   const [services, setServices] = useState('');
   const [keep, setKeep] = useState(DEFAULT_KEEP_ON_FAILURE_MIN);
   const [retry, setRetry] = useState(DEFAULT_FLAKY_RETRY);
+  const [capText, setCapText] = useState(String(HANDOFF_BUDGET_CAP_DEFAULT_MIN));
   const [target, setTarget] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [problem, setProblem] = useState<string | undefined>();
@@ -99,6 +111,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
     setServices(s.services.join(' '));
     setKeep(s.keepOnFailureMin);
     setRetry(s.flakyRetry);
+    setCapText(String(s.handoffBudgetCapMin));
     setTarget(s.deployTargetId ?? '');
     setRows(s.suites.map((x, i) => toRow(x, i)));
   }, [data]);
@@ -111,6 +124,26 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       </Panel>
     );
   const { repos, targets, canProvision, canRunChecks } = q.data;
+  const capNow = clampCap(Number(capText));
+  const budgetOf = (repoId: string) =>
+    handoffBudget(
+      {
+        checks: rows.filter((r) => r.kind === 'check' && r.confirmed && r.repoId === repoId),
+        units: rows
+          .filter((r) => r.kind === 'unit' && r.confirmed && r.repoId === repoId && r.handoffCmd.trim())
+          .map((r) => ({ handoffCmd: ['x'], handoffTimeoutMin: r.handoffTimeoutMin })),
+      },
+      capNow,
+    );
+  const withSuites = repos.filter((x) => !budgetOf(x.repoId).fallback);
+  const budgetLines =
+    withSuites.length === 0
+      ? [
+          `${handoffBudgetLine(handoffBudget({ checks: [], units: [] }, capNow))} (no confirmed check or unit suite with a handoff command)`,
+        ]
+      : withSuites.map(
+          (x) => `${withSuites.length > 1 ? `${x.name}: ` : ''}${handoffBudgetLine(budgetOf(x.repoId))}`,
+        );
   const patchRow = (key: number, over: Partial<Row>) =>
     setRows((cur) => cur.map((r) => (r.key === key ? { ...r, ...over } : r)));
 
@@ -131,6 +164,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       suites,
       keepOnFailureMin: keep,
       flakyRetry: retry,
+      handoffBudgetCapMin: clampCap(Number(capText)),
       checkDetection: q.data.settings.checkDetection,
       unitDetection: q.data.settings.unitDetection,
     };
@@ -656,6 +690,32 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
               </Button>
             </div>
           )}
+        </fieldset>
+
+        <fieldset className="flex flex-col gap-3" data-testid="handoff-budget">
+          <legend className="text-sm font-medium">Handoff budget</legend>
+          <p className="text-sm text-muted">
+            A handoff runs the confirmed checks, then the unit tests of the changed files. Each has its own
+            limit; together they get the sum of those limits, at most this cap. A builder's `aom handoff`
+            keeps waiting for longer runs. A cap above 20 minutes is for large suites only: it comes out of
+            the card's shift.
+          </p>
+          <TextInput
+            label="Handoff budget cap (minutes)"
+            type="number"
+            min={HANDOFF_BUDGET_CAP_MIN_MIN}
+            max={HANDOFF_BUDGET_CAP_MAX_MIN}
+            value={capText}
+            disabled={!canEdit}
+            data-testid="handoff-budget-cap"
+            onChange={(e) => setCapText(e.target.value)}
+            onBlur={() => setCapText(String(clampCap(Number(capText))))}
+          />
+          <ul className="flex flex-col gap-1 text-sm" data-testid="handoff-budget-total">
+            {budgetLines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
         </fieldset>
 
         {problem && (

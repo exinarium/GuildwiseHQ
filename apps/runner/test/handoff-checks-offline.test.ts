@@ -407,6 +407,29 @@ describe('judging with the role scope', () => {
     expect(r.evidence[1]?.summary).toBe('not run: deadline reached');
   }, 20_000);
 
+  it('names the real handoff budget when the deadline stops or cuts a run', async () => {
+    const notRun = await runHandoffChecks({
+      ...base(worktree()),
+      totalBudgetMs: 1500,
+      handoffBudgetMs: 20 * 60_000,
+      suites: [check('lint', 'sleep 1')],
+      units: [unit('shared', { cwd: '.', handoffCmd: ['sh', '-c', 'exit 0 #', '{files}'] })],
+    });
+    expect(notRun.evidence[1]?.summary).toBe(
+      'not run: the handoff deadline was reached (the 20-minute handoff budget was used up)',
+    );
+    const cut = await runHandoffChecks({
+      ...base(worktree()),
+      totalBudgetMs: 1500,
+      handoffBudgetMs: 20 * 60_000,
+      suites: [check('lint', 'sleep 10')],
+    });
+    expect(cut.evidence[0]).toMatchObject({
+      status: 'timeout',
+      summary: 'timed out: the 20-minute handoff budget ran out',
+    });
+  }, 30_000);
+
   it('route folders with brackets and parentheses are attributed to their file', async () => {
     const wt = worktree(['src/routes/[id].tsx', 'src/(group)/page.tsx', 'e2e/login.spec.ts']);
     const r = await runHandoffChecks({
@@ -552,6 +575,20 @@ describe('unit tests at a builder handoff', () => {
     expect(later.evidence[0]).toMatchObject({ kind: 'unit', status: 'regression_only' });
     expect(later.blocking).toEqual([]);
     expect(later.summary).toContain('not run at handoff (runs at regression)');
+  }, 20_000);
+
+  it("a unit suite's own handoff limit ends it even when the total budget has time left", async () => {
+    const t0 = Date.now();
+    const r = await runHandoffChecks({
+      ...base(worktree()),
+      suites: [],
+      totalBudgetMs: 20 * 60_000,
+      handoffBudgetMs: 20 * 60_000,
+      units: [{ ...unitRun('sleep 20'), handoffTimeoutMin: 0.02 }],
+    });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(r.evidence[0]).toMatchObject({ kind: 'unit', status: 'timeout' });
+    expect(r.evidence[0]?.summary).not.toContain('handoff budget ran out');
   }, 20_000);
 
   it('the checks and the unit runs together stay inside the total budget', async () => {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,6 +87,56 @@ describe('integration test settings', () => {
         confirmed: true,
       },
     ]);
+  });
+
+  it('shows the total handoff budget and updates it when a suite limit or the cap changes', async () => {
+    const unit = (name: string, handoffTimeoutMin: number) => ({
+      name,
+      repoId: WEB,
+      cwd: '.',
+      cmd: ['pnpm', 'test'],
+      kind: 'unit',
+      timeoutMin: 30,
+      destructive: false,
+      handoffCmd: ['npx', 'vitest', 'related', '{files}'],
+      handoffTimeoutMin,
+      confirmed: true,
+    });
+    routes[`GET ${URL_}`] = () =>
+      json(
+        response({
+          settings: {
+            mode: 'off',
+            services: [],
+            suites: [unit('a', 10), unit('b', 10), unit('c', 10)],
+            keepOnFailureMin: 60,
+            flakyRetry: 1,
+            handoffBudgetCapMin: 20,
+          },
+        }),
+      );
+    routes[`PUT ${URL_}`] = (init) => json(response({ settings: JSON.parse(String(init.body)).settings }));
+    const user = userEvent.setup();
+    wrap(<IntegrationTestsSettings projectId={PROJECT} canEdit />);
+    const total = await screen.findByTestId('handoff-budget-total');
+    expect(total).toHaveTextContent('Total handoff budget: 20 min (sum 30 min, capped at 20)');
+    const cap = screen.getByTestId('handoff-budget-cap');
+    expect(cap).toHaveValue(20);
+    await user.clear(cap);
+    await user.type(cap, '40');
+    expect(total).toHaveTextContent('Total handoff budget: 30 min');
+    await user.click(screen.getByTestId('integration-save'));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
+    expect(calls.find((c) => c.method === 'PUT')?.body.settings.handoffBudgetCapMin).toBe(40);
+    // a lower suite limit lowers the sum
+    const limits = screen.getAllByLabelText('Longest handoff run (minutes)');
+    fireEvent.change(limits[0] as HTMLElement, { target: { value: '4' } });
+    expect(total).toHaveTextContent('Total handoff budget: 24 min (sum of the suites');
+    // a cap typed out of range is clamped when the field is left
+    await user.clear(cap);
+    await user.type(cap, '3');
+    await user.tab();
+    expect(cap).toHaveValue(8);
   });
 
   it('shows a suite a tester proposed and confirms it', async () => {
