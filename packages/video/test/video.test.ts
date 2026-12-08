@@ -221,7 +221,12 @@ describe('video thumbnail', () => {
       { kind: 'tutorial', title: 'Hire your first agent' } as VideoScript,
       '/tmp/thumb.png',
     );
-    expect(job).toEqual({ html: thumbnailHtml('Hire your first agent', 'Tutorial'), out: '/tmp/thumb.png', width: 1280, height: 720 });
+    expect(job).toEqual({
+      html: thumbnailHtml('Hire your first agent', 'Tutorial'),
+      out: '/tmp/thumb.png',
+      width: 1280,
+      height: 720,
+    });
     expect(job.locked).toBeUndefined();
     expect(sha(job.html)).toBe(PINNED);
   });
