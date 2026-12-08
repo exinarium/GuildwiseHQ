@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { VideoScript } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
 import { publishPost, submitPost } from '../src/commands/blog.ts';
+import { setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
 import { socialTick } from '../src/commands/social.ts';
 import {
   articlesNeedingVideo,
@@ -16,8 +18,10 @@ import {
   submitVideoPost,
   videoCapacity,
 } from '../src/commands/video-posts.ts';
+import { PLATFORM_TEAM_KEY } from '../src/platform-team/settings.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
+import { THUMBNAIL_NOTICE, thumbnailNoticeKey } from '../src/video/thumbnail.ts';
 import {
   type UploadSpec,
   type YouTubeChannelInfo,
@@ -28,6 +32,7 @@ import {
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { blogContent, CaptureMailer, FakeSocial } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
 const defaultStatus = (_id: string, spec: UploadSpec | undefined): YouTubeVideoStatus => ({
@@ -43,6 +48,7 @@ class FakeYouTube implements YouTubeClient {
   calls: string[] = [];
   uploads: UploadSpec[] = [];
   thumbs: string[] = [];
+  thumbFiles: string[] = [];
   captions: string[] = [];
   playlist: Array<[string, string]> = [];
   channel: YouTubeChannelInfo = { id: 'UC123', title: 'Guildwise HQ', verified: true };
@@ -80,10 +86,11 @@ class FakeYouTube implements YouTubeClient {
     this.calls.push('findRecent');
     return this.recent;
   }
-  async setThumbnail(_t: string, id: string) {
+  async setThumbnail(_t: string, id: string, file: string) {
     this.calls.push('thumb');
     if (this.thumbError) throw this.thumbError;
     this.thumbs.push(id);
+    this.thumbFiles.push(file);
   }
   async insertCaption(_t: string, id: string) {
     this.calls.push('caption');
@@ -107,6 +114,7 @@ class FakeYouTube implements YouTubeClient {
     this.calls = [];
     this.uploads = [];
     this.thumbs = [];
+    this.thumbFiles = [];
     this.captions = [];
     this.playlist = [];
     this.tokenError = null;
@@ -415,14 +423,144 @@ describe('review and upload', () => {
     expect(yt.uploads.map((u) => u.status.publishAt)).toEqual([a.slotAt, b.slotAt]);
   });
 
-  it('skips the thumbnail with a warning when the channel is not verified', async () => {
-    yt.channel = { id: 'UC123', title: 'Guildwise HQ', verified: false };
-    const p = await approved('article', 'long', 'unverified');
-    await tick();
-    expect(yt.thumbs).toHaveLength(0);
+  /** A render like fakeRender that, given a background, writes the generated thumb.jpg and records the background. */
+  const backgrounds: Array<Buffer | null> = [];
+  const thumbRender: RenderFn = async (sc, opts) => {
+    const out = await fakeRender(sc, opts);
+    backgrounds.push(opts.thumbnailBackground ? readFileSync(opts.thumbnailBackground) : null);
+    if (opts.thumbnailBackground && out.artifacts.thumb) {
+      rmSync(out.artifacts.thumb);
+      const jpg = join(opts.outDir, 'thumb.jpg');
+      writeFileSync(jpg, 'jpeg bytes');
+      out.artifacts.thumb = jpg;
+    }
+    return out;
+  };
+  const article = async (name: string, generated: boolean) => {
+    const c = blogContent(`${name}-${randomUUID().slice(0, 6)}`);
+    const { post: bp } = await submitPost(t.app.ctx, c, { userId: sa.id }, 'draft');
+    await publishPost(t.app.ctx, bp.id, { userId: sa.id });
+    if (!generated) return { slug: bp.slug, bg: null };
+    const imgs = coverImages([20, 120, 220]);
+    const key = await storeCoverAsset(t.app.ctx, imgs);
+    await setGeneratedCover(t.app.ctx, bp.id, { assetKey: key, prompt: 'Bold shapes', style: 'brand' }, {});
+    return { slug: bp.slug, bg: imgs['1280x720'] };
+  };
+
+  it('an article whose blog post has a generated picture gets the generated thumb.jpg on YouTube; one without, the template', async () => {
+    backgrounds.length = 0;
+    const gen = await article('thumb-generated', true);
+    const p = await approved('article', 'long', gen.slug);
+    await videoTick(t.app.ctx, { render: thumbRender });
+    expect(backgrounds).toHaveLength(1);
+    expect(backgrounds[0]?.equals(gen.bg as Buffer)).toBe(true); // the stored 1280x720 picture, byte for byte
+    expect(yt.thumbFiles).toHaveLength(1);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.jpg$/);
+    expect(yt.calls).not.toContain('channelMine'); // no pre-check any more: thumbnails.set is called directly
     const d = await post(p.id);
-    expect(d.upload.status).toBe('sent');
-    expect(d.upload.warnings.join(' ')).toMatch(/not phone-verified/);
+    expect(d.render.files).toContain('thumb');
+    // the review poster address (thumb.png) serves the real file with its real type
+    const poster = await api('GET', `/api/platform/video/posts/${p.id}/files/thumb.png`);
+    expect([poster.status, poster.headers['content-type']]).toEqual([200, 'image/jpeg']);
+    // the background was scratch: never left next to the render
+    expect(
+      readdirSync(videoDir, { recursive: true })
+        .map(String)
+        .some((f) => f.endsWith('.thumb-background')),
+    ).toBe(false);
+
+    const plain = await article('thumb-plain', false);
+    await approved('article', 'long', plain.slug);
+    await videoTick(t.app.ctx, { render: thumbRender });
+    expect(backgrounds[1]).toBeNull();
+    expect(yt.thumbFiles[1]).toMatch(/thumb\.png$/);
+  });
+
+  describe('a channel that may not set custom thumbnails', () => {
+    const forbidden = () => new YouTubeError('forbidden', 'HTTP 403: The user is not verified', 403);
+    const items = () =>
+      q(`SELECT status, data FROM desk_items WHERE subject_key=$1 ORDER BY created_at`, [
+        thumbnailNoticeKey('UC123'),
+      ]);
+    // the platform team as the sweep reads it (an organisation; the notice needs no project)
+    const designate = async () => {
+      const orgId = randomUUID();
+      await q(
+        `INSERT INTO organizations (id, name, owner_user_id, status, status_changed_at, plan, created_via, created_at)
+         VALUES ($1,'Platform',$2,'active',now(),'team','cli',now())`,
+        [orgId, sa.id],
+      );
+      await q(
+        `INSERT INTO platform_settings (key, value, updated_by, updated_at) VALUES ($1,$2::jsonb,NULL,now())
+         ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
+        [PLATFORM_TEAM_KEY, JSON.stringify({ orgId, projectId: randomUUID() })],
+      );
+      seededOrg = orgId;
+    };
+    let seededOrg: string | null = null;
+    const undesignate = async () => {
+      await q(`DELETE FROM platform_settings WHERE key=$1`, [PLATFORM_TEAM_KEY]);
+      if (!seededOrg) return;
+      await q(`DELETE FROM desk_items WHERE org_id=$1`, [seededOrg]);
+      await q(`DELETE FROM organizations WHERE id=$1`, [seededOrg]);
+      seededOrg = null;
+    };
+    afterAll(async () => {
+      await undesignate();
+    });
+
+    it('two refusals give one open Desk notice; a later thumbnail closes it; the uploads are sent', async () => {
+      await designate();
+      await q(`DELETE FROM desk_items WHERE subject_key=$1`, [thumbnailNoticeKey('UC123')]);
+      yt.thumbError = forbidden();
+      const a = await approved('article', 'long', 'thumb-403-a');
+      await tick();
+      const b = await approved('article', 'long', 'thumb-403-b');
+      await tick();
+      for (const id of [a.id, b.id]) {
+        const d = await post(id);
+        expect(d.upload.status).toBe('sent');
+        expect(d.upload.warnings.join(' ')).toMatch(/thumbnail: HTTP 403/);
+      }
+      const shares = await q(`SELECT detail FROM social_shares WHERE post_id = ANY($1::uuid[])`, [
+        [a.id, b.id],
+      ]);
+      expect(shares.map((s) => s.detail.steps.thumbnail)).toEqual(['skipped', 'skipped']);
+      expect(yt.calls).not.toContain('channelMine');
+      const open = await items();
+      expect(open).toHaveLength(1);
+      expect(open[0]?.status).toBe('open');
+      const item = (
+        await q(`SELECT title, body FROM desk_items WHERE subject_key=$1`, [thumbnailNoticeKey('UC123')])
+      )[0];
+      expect(item).toMatchObject({ title: THUMBNAIL_NOTICE.title });
+      expect(item?.body).toContain('youtube.com/verify');
+
+      yt.thumbError = null;
+      const c = await approved('article', 'long', 'thumb-200');
+      await tick();
+      expect(yt.thumbs).toHaveLength(1);
+      expect((await post(c.id)).upload.status).toBe('sent');
+      const after = await items();
+      expect(after).toHaveLength(1);
+      expect(after[0]?.status).not.toBe('open');
+      await undesignate();
+    });
+
+    it('without a platform team: one mail, once', async () => {
+      await undesignate();
+      await q(`DELETE FROM platform_settings WHERE key=$1`, [`video_alert:${thumbnailNoticeKey('UC123')}`]);
+      mail.sent = [];
+      yt.thumbError = forbidden();
+      await approved('article', 'long', 'thumb-mail-a');
+      await tick();
+      await approved('article', 'long', 'thumb-mail-b');
+      await tick();
+      const mails = mail.sent.filter((m) => JSON.stringify(m).includes(THUMBNAIL_NOTICE.title));
+      expect(mails.length).toBeGreaterThanOrEqual(1);
+      const recipients = new Set(mails.map((m) => JSON.stringify((m as { to?: unknown }).to)));
+      expect(mails.length).toBe(recipients.size); // one per owner, not one per video
+    });
   });
 
   it('a Short gets no custom thumbnail and is approved separately on the same page data', async () => {
