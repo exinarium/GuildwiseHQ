@@ -60,19 +60,30 @@ export function missingRequired(
 
 const cut = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0, n - 3).trimEnd()}...`);
 
+/**
+ * The longest Desk item title: a rewritten open item goes through DeskItemUpdated, whose title is
+ * limited to 280 characters, so the title never grows past that.
+ */
+export const REQUIREMENT_GAP_TITLE_MAX = 280;
+
 /** The Desk item title: "<ref> would finish without: <requirement(s)>. Finish anyway, or keep it open?" */
 export function requirementGapTitle(ref: string, missing: readonly ChecklistItem[]): string {
   const shown: string[] = [];
   const head = `${ref} would finish without: `;
   const tail = '. Finish anyway, or keep it open?';
+  const more = (n: number): string => (n > 0 ? ` (and ${n} more)` : '');
   for (const m of missing) {
     const next = [...shown, cut(m.text, 120)];
-    const more = missing.length - next.length;
     const len =
-      head.length + next.join('; ').length + (more > 0 ? ` (and ${more} more)`.length : 0) + tail.length;
-    if (shown.length > 0 && len > 300) break;
+      head.length + next.join('; ').length + more(missing.length - next.length).length + tail.length;
+    if (shown.length > 0 && len > REQUIREMENT_GAP_TITLE_MAX) break;
     shown.push(cut(m.text, 120));
   }
   const rest = missing.length - shown.length;
-  return `${head}${shown.join('; ')}${rest > 0 ? ` (and ${rest} more)` : ''}${tail}`;
+  const title = `${head}${shown.join('; ')}${more(rest)}${tail}`;
+  if (title.length <= REQUIREMENT_GAP_TITLE_MAX) return title;
+  // Only the first item is ever over the limit (a very long card ref): shorten it to fit.
+  const room = REQUIREMENT_GAP_TITLE_MAX - head.length - more(rest).length - tail.length;
+  const first = room >= 4 ? cut(shown[0] ?? '', room) : '';
+  return `${head}${first}${more(rest)}${tail}`.slice(0, REQUIREMENT_GAP_TITLE_MAX);
 }

@@ -5,6 +5,7 @@ import {
   effectiveClass,
   missingRequired,
   normaliseItemText,
+  REQUIREMENT_GAP_TITLE_MAX,
   RequirementChecklistSchema,
   requirementGapTitle,
 } from '../src/index.ts';
@@ -58,8 +59,28 @@ describe('requirement checklist', () => {
       item({ text: `Requirement number ${i} ${'x'.repeat(100)}` }),
     );
     const title = requirementGapTitle('GWP-1', many);
-    expect(title.length).toBeLessThanOrEqual(320);
+    expect(title.length).toBeLessThanOrEqual(REQUIREMENT_GAP_TITLE_MAX);
     expect(title).toMatch(/\(and \d+ more\)\. Finish anyway, or keep it open\?$/);
+  });
+
+  it('never words a title longer than a Desk item update allows', () => {
+    // Two items of 120 (cut) and 100 characters on GWP-114: 285 characters before the cap.
+    const two = [item({ text: 'a'.repeat(150) }), item({ text: 'b'.repeat(100) })];
+    const title = requirementGapTitle('GWP-114', two);
+    expect(REQUIREMENT_GAP_TITLE_MAX).toBe(280);
+    expect(title.length).toBeLessThanOrEqual(280);
+    expect(title).toBe(
+      `GWP-114 would finish without: ${'a'.repeat(117)}... (and 1 more). Finish anyway, or keep it open?`,
+    );
+    for (const n of [1, 2, 3, 5, 40]) {
+      for (const len of [10, 99, 118, 119, 120, 121, 200]) {
+        const list = Array.from({ length: n }, (_, i) => item({ text: `${i} ${'y'.repeat(len)}` }));
+        expect(requirementGapTitle('GWP-114', list).length).toBeLessThanOrEqual(280);
+      }
+    }
+    // even an absurdly long card ref keeps the title in bounds
+    const long = requirementGapTitle('R'.repeat(260), two);
+    expect(long.length).toBeLessThanOrEqual(280);
   });
 
   it('validates the checklist shape', () => {

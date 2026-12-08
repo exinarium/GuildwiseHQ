@@ -206,6 +206,50 @@ describe('requirement gate: owner / API finalize', () => {
     ]);
   });
 
+  it('a held card rewritten to a long list keeps a title the Desk accepts, and each retry holds it on that item', async () => {
+    const card = await cardAtFinalize([item('Pin the digests', 'not_met')]);
+    const out = await finalize(card.id);
+    // two long missing items: their full title would run past 280 characters
+    const longA = `Sign every release artefact ${'a'.repeat(130)}`;
+    const longB = `Publish the checksums ${'b'.repeat(78)}`;
+    expect(longB).toHaveLength(100);
+    const uncapped = `${card.ref} would finish without: ${longA.slice(0, 117)}...; ${longB}. Finish anyway, or keep it open?`;
+    expect(uncapped.length).toBeGreaterThan(280);
+    await q(
+      `UPDATE cards SET status='queued', finalize_state=NULL, requirement_checklist=$2::jsonb WHERE id=$1`,
+      [
+        card.id,
+        JSON.stringify({
+          items: [item('Pin the digests', 'met'), item(longA, 'not_met'), item(longB, 'not_met')],
+        }),
+      ],
+    );
+    const again = await finalize(card.id);
+    expect(again).toMatchObject({
+      state: 'awaiting_approval',
+      gate: 'requirement_gap',
+      deskItemId: out.deskItemId,
+    });
+    let items = await gapItems(card.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title.length).toBeLessThanOrEqual(280);
+    expect(items[0]!.title).toMatch(/\(and 1 more\)\. Finish anyway, or keep it open\?$/);
+    expect(items[0]!.data.missing.map((m: any) => m.text)).toEqual([longA, longB]);
+    expect(items[0]!.body).toContain(longB);
+
+    // the card is moved back once more: the retry holds it again on the same rewritten item
+    await q(`UPDATE cards SET status='queued', finalize_state=NULL WHERE id=$1`, [card.id]);
+    expect(await finalize(card.id)).toMatchObject({ gate: 'requirement_gap', deskItemId: out.deskItemId });
+    items = await gapItems(card.id);
+    expect(items).toHaveLength(1);
+    expect(await cardRow(card.id)).toMatchObject({
+      status: 'waiting',
+      finalize_state: 'awaiting_approval',
+      finalize_desk_item_id: out.deskItemId,
+    });
+    expect(await executes()).toHaveLength(0);
+  });
+
   it('Finish anyway records the agreement, finalizes, and files one linked backlog item per missing item', async () => {
     const card = await cardAtFinalize([
       item('Pin the digests', 'not_met'),
