@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ArtDirectionSchema } from './art-direction.ts';
 import {
   BLOG_COVER_ASSET,
   BLOG_COVER_ASSET_KEY_RE,
@@ -115,6 +116,16 @@ export const BlogGeneratedCoverSchema = z.object({
 });
 export type BlogGeneratedCover = z.infer<typeof BlogGeneratedCoverSchema>;
 
+/**
+ * The stored shape of a generated cover (content, events, read model). A cover made from a brief has no picture yet,
+ * so `assetKey` is optional here and `brief` may be present. The input shape (`BlogGeneratedCoverSchema`) stays strict.
+ */
+export const BlogStoredCoverSchema = BlogGeneratedCoverSchema.extend({
+  assetKey: CoverAssetKey.optional(),
+  brief: ArtDirectionSchema.optional(),
+});
+export type BlogStoredCover = z.infer<typeof BlogStoredCoverSchema>;
+
 export const BlogContentSchema = z.object({
   slug: BlogSlugSchema,
   title: z.string().min(BLOG_LIMITS.titleMin).max(BLOG_LIMITS.titleMax),
@@ -124,7 +135,7 @@ export const BlogContentSchema = z.object({
     defaultKey: z.enum(BLOG_COVER_KEYS),
     alt: z.string().min(5).max(200),
     /** Optional generated cover; absent: the stock cover of `defaultKey` everywhere. */
-    generated: BlogGeneratedCoverSchema.optional(),
+    generated: BlogStoredCoverSchema.optional(),
   }),
   tags: z.array(z.enum(BLOG_TAG_KEYS)).min(1).max(BLOG_LIMITS.tagsMax),
   sources: z.array(BlogSourceSchema).max(BLOG_LIMITS.sourcesMax).default([]),

@@ -8,7 +8,7 @@ import {
 /** What a cover URL needs: the stock key and, optionally, a generated cover. */
 export interface CoverRef {
   defaultKey: string;
-  generated?: { assetKey: string } | undefined;
+  generated?: { assetKey?: string | undefined } | undefined;
 }
 
 /**
@@ -17,7 +17,7 @@ export interface CoverRef {
  */
 export function coverUrl(origin: string, cover: CoverRef, size: BlogCoverSize = '1200x630'): string {
   const g = cover.generated;
-  return g && BLOG_COVER_ASSET_KEY_RE.test(g.assetKey)
+  return g?.assetKey && BLOG_COVER_ASSET_KEY_RE.test(g.assetKey)
     ? `${origin}/blog/cover/g/${g.assetKey}-${size}.png`
     : `${origin}/blog/cover/${cover.defaultKey}.png`;
 }

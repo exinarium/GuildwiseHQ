@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { BLOG_API_SCOPES, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
 import {
   BlogContentSchema,
-  BlogGeneratedCoverSchema,
   BlogSlugSchema,
+  BlogStoredCoverSchema,
   ManualBlogContentSchema,
 } from '../blog/schema.ts';
 import { AnySocialPostContentSchema, SOCIAL_POST_KINDS } from '../blog/social-post.ts';
@@ -230,6 +230,6 @@ export const blogEvents = [
   /** A generated cover was chosen for the post (`generated`), or cleared (`null`: the stock cover again). */
   defineEvent(
     'BlogPostCoverChosen',
-    z.object({ postId: Id, generated: BlogGeneratedCoverSchema.nullable(), by: BlogOriginSchema }),
+    z.object({ postId: Id, generated: BlogStoredCoverSchema.nullable(), by: BlogOriginSchema }),
   ),
 ];

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { VideoPostMetaSchema } from '../video/post.ts';
+import { VideoPostMetaSchema, VideoThumbnailSchema } from '../video/post.ts';
 import { VIDEO_DESTINATIONS, VideoCaptionsSchema, VideoDestinationOptionsSchema } from '../video/schedule.ts';
 import { VIDEO_FORMATS, VIDEO_KINDS, VideoScriptSchema } from '../video/schema.ts';
 import { BlogOriginSchema } from './blog.ts';
@@ -27,6 +27,8 @@ export const videoEvents = [
       status: z.enum(['draft', 'in_review']),
       /** Default captions per destination from the drafter (optional; the owner edits them when scheduling). */
       captions: VideoCaptionsSchema.optional(),
+      /** The checked art-direction brief for the thumbnail (no picture yet). Absent on every older draft. */
+      thumbnail: VideoThumbnailSchema.optional(),
     }),
   ),
   /**

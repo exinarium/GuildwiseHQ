@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
 import {
+  type ArtDirection,
+  artDirectionPrompt,
   BLOG_COVER_ASSET,
   BLOG_COVER_ASSET_KEY_RE,
   BLOG_COVER_SIZES,
+  BLOG_COVER_STYLE_DEFAULT,
   type BlogContent,
   type BlogCoverSize,
-  type BlogGeneratedCover,
   BlogGeneratedCoverSchema,
   type BlogPost,
+  type BlogStoredCover,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
@@ -105,12 +108,15 @@ export async function missingCoverAssets(db: Queryable, keys: string[]): Promise
 }
 
 /** Refuses a generated cover whose images are not stored (a broken image on every page otherwise). */
-export async function assertCoverAssetsStored(db: Queryable, g: BlogGeneratedCover): Promise<void> {
-  const missing = new Set(await missingCoverAssets(db, [g.assetKey, ...(g.candidates ?? [])]));
+export async function assertCoverAssetsStored(db: Queryable, g: BlogStoredCover): Promise<void> {
+  // a cover made from a brief has no picture yet: nothing to check
+  const missing = new Set(
+    await missingCoverAssets(db, [...(g.assetKey ? [g.assetKey] : []), ...(g.candidates ?? [])]),
+  );
   if (!missing.size) return;
   const message = 'no stored cover image has this key';
   const errs: Array<{ field: string; message: string }> = [];
-  if (missing.has(g.assetKey)) errs.push({ field: 'coverImage.generated.assetKey', message });
+  if (g.assetKey && missing.has(g.assetKey)) errs.push({ field: 'coverImage.generated.assetKey', message });
   for (const [i, k] of (g.candidates ?? []).entries())
     if (missing.has(k)) errs.push({ field: `coverImage.generated.candidates.${i}`, message });
   throw badRequest('validation_error', 'the generated cover refers to images that are not stored', errs);
@@ -124,23 +130,67 @@ export function keepGeneratedCover(next: BlogContent, prev: BlogContent): BlogCo
 
 /** Equal covers, whatever the key order (a jsonb column does not keep it); null and absent are equal. */
 export function sameGeneratedCover(
-  a: BlogGeneratedCover | null | undefined,
-  b: BlogGeneratedCover | null | undefined,
+  a: BlogStoredCover | null | undefined,
+  b: BlogStoredCover | null | undefined,
 ): boolean {
   if (!a || !b) return !a && !b;
-  const canon = (g: BlogGeneratedCover) =>
-    JSON.stringify([g.assetKey, g.prompt, g.style, g.candidates ?? null]);
+  const canon = (g: BlogStoredCover) =>
+    JSON.stringify([
+      g.assetKey ?? null,
+      g.prompt,
+      g.style,
+      g.candidates ?? null,
+      g.brief ? [g.brief.subject, g.brief.visualMetaphor, g.brief.mood, g.brief.compositionNotes] : null,
+    ]);
   return canon(a) === canon(b);
+}
+
+/**
+ * The guard for a cover a caller sends (API, platform, the in-process writer): a generated cover needs its picture, and a
+ * client never writes the brief (only the server does, after the output filter). The brief the post already has is kept.
+ */
+export function coverFromInput(next: BlogContent, prev?: BlogContent): BlogContent {
+  const g = next.coverImage?.generated;
+  if (!g) return next;
+  const parsed = BlogGeneratedCoverSchema.safeParse(g);
+  if (!parsed.success)
+    throw badRequest(
+      'validation_error',
+      'invalid generated cover',
+      parsed.error.issues.map((i) => ({
+        field: ['coverImage', 'generated', ...i.path].join('.'),
+        message: i.message,
+      })),
+    );
+  const brief = prev?.coverImage?.generated?.brief;
+  return {
+    ...next,
+    coverImage: { ...next.coverImage, generated: { ...parsed.data, ...(brief ? { brief } : {}) } },
+  };
+}
+
+/** The `BlogPostCoverChosen` entry that stores a checked brief: on the cover the post has, or as a cover with no picture yet. */
+export function coverBriefEntry(postId: string, brief: ArtDirection, by: Origin, current?: BlogStoredCover) {
+  const generated: BlogStoredCover = current?.assetKey
+    ? { ...current, brief }
+    : { prompt: artDirectionPrompt(brief), style: BLOG_COVER_STYLE_DEFAULT, brief };
+  return {
+    streamId: blogStream(postId),
+    event: { type: 'BlogPostCoverChosen' as const, payload: { postId, generated, by } },
+    actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+    scope: adminScope,
+  };
 }
 
 /** Choose (an object) or clear (null) the generated cover of a post: appends `BlogPostCoverChosen`. */
 export async function setGeneratedCover(
   ctx: Ctx,
   postId: string,
-  generated: BlogGeneratedCover | null,
+  /** Read back from a post (a brief, or no picture, is refused or dropped by the strict parse below). */
+  generated: BlogStoredCover | null,
   by: Origin,
 ): Promise<BlogPost> {
-  let value: BlogGeneratedCover | null = null;
+  let value: BlogStoredCover | null = null;
   if (generated !== null) {
     const parsed = BlogGeneratedCoverSchema.safeParse(generated);
     if (!parsed.success)
@@ -156,9 +206,11 @@ export async function setGeneratedCover(
   }
   const r = await getPostRow(ctx, 'id', postId);
   if (!r) throw notFound('post not found', 'post_not_found');
+  const current = (r.content as BlogContent).coverImage?.generated;
+  // the picture comes and goes, the brief it was made from stays
+  if (value && current?.brief) value = { ...value, brief: current.brief };
   if (value) await assertCoverAssetsStored(ctx.pool, value);
-  if (sameGeneratedCover((r.content as BlogContent).coverImage?.generated, value))
-    return getPost(ctx, 'id', postId);
+  if (sameGeneratedCover(current, value)) return getPost(ctx, 'id', postId);
   await ctx.store.append([
     {
       streamId: blogStream(postId),

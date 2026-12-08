@@ -15,8 +15,11 @@ import {
   releaseVideoTopic,
   submitVideoPost,
   videoCapacity,
+  videoPostStream,
 } from '../src/commands/video-posts.ts';
+import { withTx } from '../src/db/tx.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
+import { videoPostProjectors } from '../src/projections/video-posts.ts';
 import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
 import {
   type UploadSpec,
@@ -2174,3 +2177,91 @@ function reviseTitle(id: string, title: string) {
     script: { ...script('article', 'long', 'x'), title, meta: { ...LONG.meta, title } },
   });
 }
+
+describe('thumbnail art-direction brief', () => {
+  beforeEach(clean);
+  const brief = { subject: 'A lighthouse above a calm sea', mood: 'calm', palette: ['#ff0000'] };
+  const input = (ref: string, extra: Record<string, unknown> = {}) => ({
+    kind: 'article' as const,
+    format: 'long' as const,
+    ref,
+    script: script('article', 'long', ref),
+    ...extra,
+  });
+  const writer = { system: 'blog-writer' as const };
+  const row = async (id: string) =>
+    (await q('SELECT thumbnail_brief FROM video_posts WHERE id=$1', [id]))[0]?.thumbnail_brief;
+
+  it('stores a clean brief on the video post and returns it', async () => {
+    await settings({ enabled: true });
+    const r = await submitVideoPost(
+      t.app.ctx,
+      input('tb-ok', { thumbnailBrief: brief }),
+      writer,
+      'in_review',
+    );
+    expect(r.thumbnailBriefDropped).toBeUndefined();
+    const prompt = 'Subject: A lighthouse above a calm sea. Mood: calm.';
+    expect(r.post.thumbnailImage).toEqual({
+      generated: { prompt, brief: { subject: 'A lighthouse above a calm sea', mood: 'calm' } },
+    });
+    expect(await row(r.post.id)).toEqual(r.post.thumbnailImage?.generated);
+    expect((await post(r.post.id)).thumbnailImage.generated.prompt).toBe(prompt);
+  });
+
+  it('a draft without a brief has no thumbnail field at all', async () => {
+    await settings({ enabled: true });
+    const r = await submitVideoPost(t.app.ctx, input('tb-none'), writer, 'in_review');
+    expect(r.post).not.toHaveProperty('thumbnailImage');
+    expect(await row(r.post.id)).toBeNull();
+    const event = (
+      await q(`SELECT payload FROM events WHERE type='VideoPostSubmitted' ORDER BY id DESC LIMIT 1`)
+    )[0];
+    expect(event?.payload).not.toHaveProperty('thumbnail');
+  });
+
+  it.each([
+    ['a logo', { subject: 'A harbour with the company logo' }, /logo/],
+    ['text', { subject: 'A harbour', mood: 'with a caption' }, /text/],
+    ['a person', { subject: 'A portrait of a woman' }, /person/],
+    ['markup', { subject: '<script>alert(1)</script> harbour' }, /not valid/],
+    ['a long field', { subject: 'x'.repeat(400) }, /not valid/],
+  ])('drops a brief that asks for %s and still creates the draft', async (_n, bad, why) => {
+    await settings({ enabled: true });
+    const r = await submitVideoPost(
+      t.app.ctx,
+      input(`tb-bad-${_n}`, { thumbnailBrief: bad }),
+      writer,
+      'in_review',
+    );
+    expect(r.created).toBe(true);
+    expect(r.thumbnailBriefDropped?.[0]).toMatch(why);
+    expect(r.post).not.toHaveProperty('thumbnailImage');
+    expect(await row(r.post.id)).toBeNull();
+  });
+
+  it('replays from its own events to the same row, and an old event gives no brief', async () => {
+    await settings({ enabled: true });
+    const a = await submitVideoPost(
+      t.app.ctx,
+      input('tb-replay-a', { thumbnailBrief: brief }),
+      writer,
+      'in_review',
+    );
+    const b = await submitVideoPost(t.app.ctx, input('tb-replay-b'), writer, 'in_review');
+    const cols = 'id, thumbnail_brief, script, meta, title, status';
+    const rowsOf = () =>
+      q(`SELECT ${cols} FROM video_posts WHERE id = ANY($1::uuid[]) ORDER BY id`, [[a.post.id, b.post.id]]);
+    const before = await rowsOf();
+    for (const id of [a.post.id, b.post.id]) {
+      const events = await t.app.ctx.store.read(videoPostStream(id));
+      await withTx(t.app.ctx.pool, async (tx) => {
+        await tx.query('DELETE FROM video_posts WHERE id=$1', [id]);
+        for (const e of events) await videoPostProjectors[e.event.type]?.(tx, e);
+      });
+    }
+    expect(await rowsOf()).toEqual(before);
+    expect(await row(a.post.id)).not.toBeNull();
+    expect(await row(b.post.id)).toBeNull();
+  });
+});

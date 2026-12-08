@@ -100,6 +100,43 @@ The images themselves are made and stored by the server; the API only names a ke
 (`PATCH`, or a save in the editor) that does not mention `generated` keeps the post's current one; the API offers no
 way to clear it. Carried-over articles (below) arrive with their stock cover: the images are not part of a bundle.
 
+`assetKey` stays required when you send `generated`: a cover without its picture is refused with `400`. You cannot send
+a `brief` either; the server writes it (see "Picture brief"). The key is for a picture the server already stores.
+
+### Picture brief
+
+A post can come with a short description of the picture that would suit it (an art-direction brief), sent next to the post
+as `artDirection`. It is optional; a post without one is stored and shown exactly as before.
+
+```json
+"artDirection": {
+  "subject": "A lighthouse above a calm sea",
+  "visualMetaphor": "A steady beam guiding small boats",
+  "mood": "calm, hopeful",
+  "compositionNotes": "Wide shot, horizon on the lower third"
+}
+```
+
+| Field | Required | Limit |
+| --- | --- | --- |
+| `subject` | yes | 3 to 160 characters |
+| `visualMetaphor` | no | up to 160 |
+| `mood` | no | up to 80 |
+| `compositionNotes` | no | up to 240 |
+
+Each field is one line of plain text (no markup, no link, no control character). There is no palette field: the colours
+come from the brand, and any other key (such as `palette`) is ignored. A brief must not ask for text, words, letters or
+captions, for logos or brand marks, or for real or identifiable people or faces. A mention that excludes them ("no text",
+"logo-free") is fine. A brief that breaks a rule is **dropped**: the post is still created (`201`), nothing of the brief is
+stored, and the answer lists the reasons in `artDirectionDropped`. It never adds a content warning, so it never keeps a post
+from auto-publishing.
+
+A good brief is stored on the post as `coverImage.generated`: `prompt` (the fields joined in a fixed order), `style`
+(`brand`) and `brief`. While no picture exists yet `generated` has **no `assetKey`**, and every page, link preview, feed and
+social post keeps showing the stock cover. The public JSON never shows a picture-less `generated` or a `brief`. The same
+rule and type are exported from `@aom/shared` (`ArtDirectionSchema`, `checkArtDirection`, `artDirectionIssues`,
+`artDirectionPrompt`). A bundle never carries a brief.
+
 ## Calls
 
 ### Meta
@@ -199,7 +236,8 @@ cover image first, all relative URLs made absolute), the cover as `<enclosure>` 
 The blog is written by the **blog writer**, a job that runs on the Guildwise server (owner decision of 2026-10-10, which
 replaced the earlier design of a writer agent on a workstation). It needs **no workstation, no organization, no agent and no
 `gwk_` key**: it uses the platform `ANTHROPIC_API_KEY` (the same key as the landing assistant) and submits through the same
-blog code as the API (`submitPost`), as a platform system actor. The blog API above stays for outside tools.
+blog code as the API (`submitPost`), as a platform system actor. It can pass the optional picture brief to `submitPost`
+(`opts.artDirection`, see "Picture brief"); a bad brief never fails the article. The blog API above stays for outside tools.
 
 Switch it on in **Platform > Blog > Writer** (off by default). Code: `apps/server/src/blog/writer/*`; routes
 `GET|PATCH /api/platform/blog/writer` and `POST /api/platform/blog/writer/run` (super admin only).
@@ -394,6 +432,11 @@ Faceless videos of articles, releases and tutorials, narrated by an offline voic
 after the super admin approved the **script** and gave it a slot. Everything is super admin only (404 for everyone else), in Platform > Blog >
 Videos. There is no agent-key endpoint: on a hosted installation the hosting business's writer calls the functions below inside
 the server. The renderer is described in `docs/VIDEO-RENDERER.md`; the worker in `docs/SELF-HOSTING.md` (profile `video`).
+
+**Thumbnail brief.** A video draft may carry an optional `thumbnailBrief` (the same fields and rules as the post's
+"Picture brief"). A clean one is stored on the draft and returned as `thumbnailImage.generated` (`prompt` and `brief`); a bad
+one is dropped, the draft is created, and `submitVideoPost` returns the reasons as `thumbnailBriefDropped`. A draft without it
+has no `thumbnailImage` field at all.
 
 **Off unless asked for.** All of it is a no-op unless a YouTube channel is connected with status `ok` **and** the core platform
 setting `videoPosts.enabled` is on (default off): the writer is offered nothing, the worker renders and uploads nothing, and the
