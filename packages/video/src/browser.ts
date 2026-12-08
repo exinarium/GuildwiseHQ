@@ -11,6 +11,12 @@ export interface PngJob {
    * network request aborted (and counted). Leave unset for the existing scene and thumbnail pages.
    */
   locked?: boolean;
+  /** Image type of the screenshot (locked jobs only); default png. */
+  format?: 'png' | 'jpeg';
+  /** JPEG quality (1-100), with format 'jpeg'; default 85. */
+  quality?: number;
+  /** Timeout for loading and the screenshot (ms, locked jobs only). Default: Playwright's own. */
+  timeoutMs?: number;
 }
 
 export interface PngResult {
@@ -58,9 +64,14 @@ export async function renderPngs(jobs: PngJob[]): Promise<PngResult[]> {
           return route.abort();
         });
         const page = await ctx.newPage();
+        if (job.timeoutMs) page.setDefaultTimeout(job.timeoutMs);
         await page.setContent(job.html, { waitUntil: 'load' });
         mkdirSync(dirname(job.out), { recursive: true });
-        await page.screenshot({ path: job.out, type: 'png' });
+        await page.screenshot(
+          job.format === 'jpeg'
+            ? { path: job.out, type: 'jpeg', quality: job.quality ?? 85 }
+            : { path: job.out, type: 'png' },
+        );
       } finally {
         await ctx.close();
       }

@@ -7,6 +7,7 @@ export {
   type ComposedImages,
   type CompositionInput,
   compositionJobs,
+  KICKER,
   renderComposition,
 } from './jobs.ts';
 export * from './mp4-duration.ts';
@@ -15,5 +16,6 @@ export * from './reels.ts';
 export * from './reels-copy.ts';
 export * from './render.ts';
 export * from './scenes.ts';
+export * from './thumbnail.ts';
 export * from './timeline.ts';
 export * from './voice.ts';

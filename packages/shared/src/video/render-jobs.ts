@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BLOG_COVER_ASSET } from '../blog/constants.ts';
 
 /**
  * The render job API (core DESIGN R16, R19, R23): a remote render worker on a GPU machine claims renders over HTTPS with
@@ -43,6 +44,7 @@ export const RENDER_ARTIFACT_NAMES = [
   'captions.vtt',
   'captions.srt',
   'thumb.png',
+  'thumb.jpg',
   'script.json',
   'description.txt',
   'render.log',
@@ -62,6 +64,16 @@ export const RenderClaimResponseSchema = z.object({
 export type RenderClaimResponse = z.infer<typeof RenderClaimResponseSchema>;
 
 /** What `GET <inputUrl>` returns: the script and the render options, nothing else. */
+/** Only a generated cover's 16:9 picture, by its public path. */
+export const THUMBNAIL_BACKGROUND_PATH_RE = /^\/blog\/cover\/g\/[0-9a-f]{64}-1280x720\.png$/;
+
+export const ThumbnailBackgroundRefSchema = z.object({
+  path: z.string().regex(THUMBNAIL_BACKGROUND_PATH_RE),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  bytes: z.number().int().min(1).max(BLOG_COVER_ASSET.maxBytes),
+});
+export type ThumbnailBackgroundRef = z.infer<typeof ThumbnailBackgroundRefSchema>;
+
 export const RenderJobInputSchema = z.object({
   renderId: z.uuid(),
   attempt: z.number().int().min(1),
@@ -70,6 +82,8 @@ export const RenderJobInputSchema = z.object({
   options: z.object({
     label: z.string().max(200),
     coverName: z.string().max(120).nullable().optional(),
+    /** The background of the generated thumbnail. Absent: the plain template, as before. */
+    thumbnailBackground: ThumbnailBackgroundRefSchema.nullable().optional(),
   }),
 });
 export type RenderJobInput = z.infer<typeof RenderJobInputSchema>;
