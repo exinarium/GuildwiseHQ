@@ -1649,6 +1649,80 @@ export async function sweepStuckStops(ctx: Ctx): Promise<{ resent: string[]; end
   return { resent, ended };
 }
 
+/** Minutes an environment must have been `stopping` before a runner reconnect sends `run.stop` again (below runStopTimeoutMin's default of 10). */
+export const STUCK_STOP_RECONNECT_MIN = 5;
+
+/**
+ * A runner (re)connected: its environments that have been `stopping` for more than STUCK_STOP_RECONNECT_MIN get
+ * `run.stop` once more (their final status may have been lost). Shares the timer's guard: `stop_resent_at` is set if
+ * not set yet, so sweepStuckStops sends no extra re-send and still ends the row runStopTimeoutMin after the first re-send.
+ * An environment that already has an open run.stop gets none. Only this workstation's rows. Returns the env ids. The
+ * caller delivers the queued commands.
+ */
+export async function resendStuckStopsOnReconnect(ctx: Ctx, workstationId: string): Promise<string[]> {
+  const now = ctx.clock.now();
+  const cutoff = new Date(now.getTime() - STUCK_STOP_RECONNECT_MIN * 60_000);
+  const resent: string[] = [];
+  const due = await rows<{ id: string }>(
+    ctx.pool,
+    `SELECT id FROM run_environments
+      WHERE workstation_id=$1 AND state='stopping' AND COALESCE(stopping_since, stop_requested_at) <= $2
+      ORDER BY COALESCE(stopping_since, stop_requested_at) LIMIT 50`,
+    [workstationId, cutoff],
+  );
+  for (const { id } of due) {
+    try {
+      await withAppendTx(ctx.pool, async (tx) => {
+        const r = await one(tx, `${ENV_SQL} WHERE e.id=$1 AND e.workstation_id=$2 FOR UPDATE OF e`, [
+          id,
+          workstationId,
+        ]);
+        if (!r || r.state !== 'stopping') return; // a report landed meanwhile
+        const since = r.stopping_since ?? r.stop_requested_at;
+        if (!since || new Date(since).getTime() > cutoff.getTime()) return;
+        const open = await one(
+          tx,
+          `SELECT 1 FROM runner_commands
+            WHERE workstation_id=$1 AND type='run.stop' AND status IN ('pending','sent') AND payload->>'envId'=$2 LIMIT 1`,
+          [workstationId, r.id],
+        );
+        if (open) return;
+        await exec(
+          tx,
+          `UPDATE run_environments SET stop_resent_at=COALESCE(stop_resent_at,$2),
+                  stopping_since=COALESCE(stopping_since,stop_requested_at,$2), updated_at=$2
+            WHERE id=$1 AND state='stopping'`,
+          [r.id, now],
+        );
+        const cause = RunStopCauseSchema.safeParse(r.stop_cause).data;
+        await ctx.store.append(
+          [
+            {
+              streamId: streamId.run(r.id),
+              event: {
+                type: 'RunEnvironmentStopResent',
+                payload: { envId: r.id, cause: cause ?? undefined },
+              },
+              actor: SYSTEM_ACTOR,
+              scope: projectScope(r.org_id, r.project_id),
+            },
+          ],
+          { tx },
+        );
+        await enqueueRunnerCommand(tx, workstationId, 'run.stop', {
+          envId: r.id,
+          reason: runEndReasonFor(cause ?? 'stopped_by_owner'),
+        });
+        resent.push(r.id);
+      });
+    } catch (err) {
+      ctx.log.warn({ err, envId: id }, 'stuck stop re-send on reconnect failed');
+    }
+  }
+  for (const id of resent) ctx.services.browser.runChanged(id);
+  return resent;
+}
+
 /** The Desk alert (and the card and request notes) for an environment the server ended after an unconfirmed stop. */
 async function raiseStopTimeoutAlert(ctx: Ctx, tx: Tx, r: Row): Promise<void> {
   const ws = String(r.workstation_name ?? 'its workstation');
