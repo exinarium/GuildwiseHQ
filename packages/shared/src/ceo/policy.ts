@@ -348,6 +348,7 @@ export function reservedKeyOfDesk(kind: string, subkind: string | null | undefin
     case 'manual_qa':
       return 'manual_qa';
     case 'large_merge':
+    case 'requirement_gap':
     case 'finalize_failed':
       return 'finalize_merge';
     case 'outbound':

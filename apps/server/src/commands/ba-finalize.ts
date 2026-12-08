@@ -1,4 +1,4 @@
-import { type CompletionAction, type FinalizeAction, streamId } from '@aom/shared';
+import { type CompletionAction, type FinalizeAction, type RequirementChecklist, streamId } from '@aom/shared';
 import type { Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -6,13 +6,11 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { agentActor, cardMessage, projectScope } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import {
-  builderGatedForLanding,
-  gateWaiver,
-  mergeApprovalEvents,
-  mergeGate,
+  finalizeTail,
   ownerApprovalLapse,
   ownerApprovalLapsedEvents,
-  queueExecute,
+  requirementGap,
+  requirementGapEvents,
   waiverText,
 } from './finalize.ts';
 import { investigationRecorded } from './investigation.ts';
@@ -96,7 +94,13 @@ export type BaFinalize =
  */
 export async function baFinalizeEvents(
   tx: Tx,
-  input: { card: Row; agent: Row; action?: FinalizeAction | undefined; note: string },
+  input: {
+    card: Row;
+    agent: Row;
+    action?: FinalizeAction | undefined;
+    note: string;
+    checklist?: RequirementChecklist | undefined;
+  },
 ): Promise<BaFinalize> {
   const { card, agent } = input;
   const scope = projectScope(card.org_id, card.project_id);
@@ -131,56 +135,68 @@ export async function baFinalizeEvents(
         'Recorded. The code changed after the owner approved it, so nothing was merged: the card is back at the owner approval. Finish now.',
       action,
     };
-  const gate = await mergeGate(tx, card, action);
-  const waiver = gateWaiver(gate);
-  if (gate === 'approval') {
-    const approval = mergeApprovalEvents(card, action, {
+  // The requirement checklist gate (GWP-114): the BA's fresh checklist, else the reviewer's stored one.
+  const fresh = input.checklist;
+  const recorded: AppendInput[] = fresh
+    ? [
+        {
+          streamId: streamId.card(card.id),
+          event: {
+            type: 'RequirementChecklistRecorded',
+            payload: {
+              cardId: card.id,
+              stage: card.stage,
+              agentId: agent.id,
+              role: 'ba',
+              items: fresh.items,
+            },
+          },
+          actor,
+          scope,
+        },
+      ]
+    : [];
+  const missing = await requirementGap(tx, card, fresh);
+  if (missing.length > 0) {
+    const gap = await requirementGapEvents(tx, card, missing, action, {
       requestedBy: agent.id,
       actor,
-      by,
-      gatedLanding: await builderGatedForLanding(tx, card),
+      via: 'ba',
     });
-    events.push(...approval.events);
+    return {
+      ok: true,
+      events: [...recorded, ...gap.events],
+      message: `Recorded. ${card.ref} would finish without required items: the owner decides on the Desk. Finish now.`,
+      action,
+    };
+  }
+  events.push(...recorded);
+  let tail: Awaited<ReturnType<typeof finalizeTail>>;
+  try {
+    tail = await finalizeTail(
+      tx,
+      card,
+      action,
+      { requestedBy: agent.id, actor, by },
+      (waiver) =>
+        `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  events.push(...tail.events);
+  if (tail.state === 'awaiting_approval')
     return {
       ok: true,
       events,
       message: 'Recorded. A large merge needs the manager: the approval is on the desk. Finish now.',
       action,
     };
-  }
-  let workstationId: string;
-  try {
-    workstationId = await queueExecute(tx, { ...card, completion_action: action }, action);
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-  events.push(
-    {
-      streamId: streamId.card(card.id),
-      event: {
-        type: 'FinalizeRequested',
-        payload: {
-          cardId: card.id,
-          action,
-          requestedBy: agent.id,
-          ...(waiver ? { withoutApproval: true, waiver } : {}),
-        },
-      },
-      actor,
-      scope,
-    },
-    cardMessage(
-      card,
-      { kind: 'system' },
-      'system',
-      `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
-    ),
-  );
   return {
     ok: true,
     events,
     message: `Recorded. The runner is executing the completion action (${action}). Finish now.`,
-    workstationId,
+    ...(tail.workstationId ? { workstationId: tail.workstationId } : {}),
     action,
   };
 }

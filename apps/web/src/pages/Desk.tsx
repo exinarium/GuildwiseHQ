@@ -1320,13 +1320,15 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
   const approveLabel =
     item.subkind === 'ceo_recommendation'
       ? 'Do it'
-      : item.subkind === 'large_merge'
-        ? 'Approve merge'
-        : item.subkind === 'repo_create'
-          ? 'Create repository'
-          : item.subkind === 'pack_assignment'
-            ? 'Allow the pack'
-            : 'Approve';
+      : item.subkind === 'requirement_gap'
+        ? 'Finish anyway'
+        : item.subkind === 'large_merge'
+          ? 'Approve merge'
+          : item.subkind === 'repo_create'
+            ? 'Create repository'
+            : item.subkind === 'pack_assignment'
+              ? 'Allow the pack'
+              : 'Approve';
   const approve = (merge = false) =>
     resolve.mutate(
       {
@@ -1343,9 +1345,11 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           toast.success(
             item.subkind === 'ceo_recommendation'
               ? 'Done'
-              : merge
-                ? t.reword('Merged into the ledger')
-                : 'Approved',
+              : item.subkind === 'requirement_gap'
+                ? 'Finishing; follow-ups filed'
+                : merge
+                  ? t.reword('Merged into the ledger')
+                  : 'Approved',
           );
         },
         onError: (err) => {
@@ -1407,7 +1411,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           item.kind === 'approval' ? 'max-sm:grid max-sm:grid-cols-2' : 'flex flex-col-reverse',
         )}
       >
-        <DismissButton item={item} />
+        {item.subkind === 'requirement_gap' ? null : <DismissButton item={item} />}
         {item.kind === 'approval' && item.subkind === 'playbook_workstation' ? (
           <PlaybookWorkstationActions item={item} />
         ) : item.kind === 'approval' ? (
@@ -1416,15 +1420,23 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
               onClick={() =>
                 resolve.mutate(
                   { id: item.id, body: { resolution: 'rejected' } },
-                  done(item.subkind === 'ceo_recommendation' ? 'Not now' : 'Rejected'),
+                  done(
+                    item.subkind === 'ceo_recommendation'
+                      ? 'Not now'
+                      : item.subkind === 'requirement_gap'
+                        ? 'Kept open: back to Build'
+                        : 'Rejected',
+                  ),
                 )
               }
             >
               {item.subkind === 'ceo_recommendation'
                 ? 'Not now'
-                : item.subkind === 'pack_assignment'
-                  ? 'Decline'
-                  : 'Reject'}
+                : item.subkind === 'requirement_gap'
+                  ? 'Keep it open'
+                  : item.subkind === 'pack_assignment'
+                    ? 'Decline'
+                    : 'Reject'}
             </Button>
             {/* gate-fixes-3 (d): a DevOps switch item answers with its own Allow once / Always allow, never a plain Approve */}
             {devopsAllowShown(item) ? null : (

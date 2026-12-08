@@ -631,6 +631,25 @@ export function CardDetailView({
               <CardDevOpsRequests cardId={card.id} />
               <SubworkflowsPanel data={data.subworkflows} />
             </Sec>
+            <Sec t="brief">
+              {(data.followUps ?? []).length > 0 && (
+                <section className="mt-4" aria-label="Follow-ups">
+                  <h3 className="text-sm font-semibold">Follow-ups</h3>
+                  <ul className="mt-1 list-disc pl-5 text-sm">
+                    {(data.followUps ?? []).map((f) => (
+                      <li key={f.backlogItemId}>
+                        <Link to="/backlog" className="underline">
+                          {f.title}
+                        </Link>{' '}
+                        <span className="text-subtle">
+                          ({f.status}, filed from {f.cardRef})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </Sec>
             <Sec t="thread">
               {card.origin === 'email' && <CardMailReply cardId={card.id} />}
               <ThreadPanel cardId={card.id} thread={thread} canComment={permissions.canComment} />
