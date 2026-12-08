@@ -449,4 +449,112 @@ describe('video thumbnail picker', () => {
     expect(await screen.findByText('A scheduled video cannot change its thumbnail.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Use thumbnail option 1 of 3' })).toBeDisabled();
   });
+
+  it.each([
+    ['queued', 'Waiting to start making new thumbnails.'],
+    ['failed', 'We could not make new thumbnails this time.'],
+  ] as const)('announces the %s status in a live region', async (status, text) => {
+    thumb = { ...thumb, requests: [req(status)], pending: status === 'queued' };
+    openPicker();
+    const live = await screen.findByRole('status');
+    expect(live).toHaveAttribute('aria-live', 'polite');
+    expect(live).toHaveTextContent(text);
+    if (status === 'failed') {
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/job|error|stack|model/i);
+    }
+  });
+
+  it('regenerates after editing the brief', async () => {
+    thumb = { ...thumb, brief: { subject: 'A calm harbour' } };
+    openPicker();
+    await userEvent.click(await screen.findByRole('button', { name: 'Make new thumbnails' }));
+    const dialog = await screen.findByRole('dialog');
+    const subject = within(dialog).getByLabelText('What the picture shows');
+    expect(subject).toHaveValue('A calm harbour');
+    await userEvent.clear(subject);
+    await userEvent.type(subject, 'A film reel beside a notebook');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make new thumbnails' }));
+    await waitFor(() => expect(posts('/thumbnail/regenerate')).toHaveLength(1));
+    expect(JSON.parse(posts('/thumbnail/regenerate')[0]?.body ?? '')).toEqual({
+      brief: { subject: 'A film reel beside a notebook' },
+    });
+  });
+
+  it('chooses a picture by keyboard', async () => {
+    openPicker();
+    const use = await screen.findByRole('button', { name: 'Use thumbnail option 3 of 3' });
+    use.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(posts('/thumbnail/choose')).toHaveLength(1));
+    expect(JSON.parse(posts('/thumbnail/choose')[0]?.body ?? '')).toEqual({ assetKey: K3 });
+  });
+
+  it('polls while a request is pending and stops when nothing is pending', async () => {
+    thumb = { ...thumb, requests: [req('generating')], pending: true };
+    openPicker();
+    expect(await screen.findByRole('status')).toHaveTextContent('Making new thumbnails.');
+    const count = () => calls.filter((c) => c.method === 'GET' && c.url.endsWith('/thumbnail')).length;
+    const first = count();
+    thumb = { ...thumb, requests: [{ ...req('ready'), added: 4 }], pending: false };
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('New thumbnails are ready.'), {
+      timeout: COVER_POLL_MS + 2000,
+    });
+    const after = count();
+    expect(after).toBeGreaterThan(first);
+    await new Promise((r) => setTimeout(r, COVER_POLL_MS + 500));
+    expect(count()).toBe(after);
+  }, 15_000);
+});
+
+describe('hand-written article editor cover picker', () => {
+  const manual = (over: Record<string, unknown> = {}) =>
+    blogPost({ originKind: 'manual', origin: 'Root', status: 'draft', ...over });
+
+  it('an article without pictures shows no picker', async () => {
+    currentPost = manual();
+    cover = state({ candidates: [], requests: [], inUse: { kind: 'stock', key: 'ai-agents' } });
+    openEditor();
+    expect(await screen.findByTestId('article-editor')).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/cover'))).toBe(true));
+    expect(screen.queryByTestId('article-cover-picker')).toBeNull();
+  });
+
+  it('shows the pictures, chooses one and switches to a stock cover', async () => {
+    currentPost = manual();
+    openEditor();
+    expect(await screen.findByTestId('article-cover-picker')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Use cover option 3 of 3' }));
+    await waitFor(() => expect(posts('/cover/choose')).toHaveLength(1));
+    expect(JSON.parse(posts('/cover/choose')[0]?.body ?? '')).toEqual({ assetKey: K3 });
+    await userEvent.selectOptions(screen.getByLabelText('Stock cover'), 'automation');
+    await userEvent.click(screen.getByRole('button', { name: 'Use a stock cover instead' }));
+    await waitFor(() => expect(posts('/cover/stock')).toHaveLength(1));
+  });
+
+  it('save sends the server stock key with the alt text, and an empty alt text blocks it', async () => {
+    currentPost = manual();
+    cover = { ...cover, stockKey: 'automation' };
+    openEditor();
+    const altInput = await screen.findByLabelText(/Cover description \(alt text\)/);
+    // an edited alt text is an unsaved change: the cover actions wait for the save
+    await userEvent.clear(altInput);
+    expect(screen.getByText('Save your changes first to change the cover.')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('article-save'));
+    expect(await screen.findByText(/Describe the cover in at least 5 characters/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await userEvent.type(altInput, 'A lighthouse at dusk');
+    await userEvent.click(screen.getByTestId('article-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const body = JSON.parse(calls.find((c) => c.method === 'PUT')?.body ?? '{}');
+    expect(body.coverImage).toEqual({ defaultKey: 'automation', alt: 'A lighthouse at dusk' });
+  });
+
+  it('publish is blocked while the stored alt text is too short', async () => {
+    currentPost = manual({ coverImage: { defaultKey: 'ai-agents', alt: 'abc' } });
+    openEditor();
+    await userEvent.click(await screen.findByTestId('article-publish'));
+    expect(await screen.findByText(/Describe the cover in at least 5 characters/)).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith('/publish'))).toBe(false);
+  });
 });
