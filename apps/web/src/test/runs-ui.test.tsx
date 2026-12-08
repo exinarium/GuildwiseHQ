@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunLogs } from '../components/runs/RunLogs.tsx';
-import { RunPanel, untilText } from '../components/runs/RunPanel.tsx';
+import { RunPanel, stoppingText, untilText } from '../components/runs/RunPanel.tsx';
 import { RunSettingsTechnical } from '../components/runs/RunSettingsTechnical.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
@@ -822,5 +822,63 @@ describe('environment lifecycle on the panel', () => {
       />,
     );
     expect(screen.getByTestId('run-stopped')).toHaveTextContent('(the card left Test)');
+  });
+});
+
+describe('a stop the runner does not confirm', () => {
+  const at = Date.parse('2026-12-08T10:00:00Z');
+  const ago = (min: number) => new Date(at - min * 60_000).toISOString();
+
+  it('stoppingText says how long and whether the stop was sent again', () => {
+    expect(stoppingText(ago(7), null, at)).toBe('Stopping for 7 min.');
+    expect(stoppingText(ago(0.5), null, at)).toBe('Stopping for less than a minute.');
+    expect(stoppingText(ago(75), null, at)).toBe('Stopping for 1 h 15 min.');
+    expect(stoppingText(ago(12), ago(2), at)).toBe('Stopping for 12 min. The stop was sent again 2 min ago.');
+  });
+
+  it('the panel shows the stopping line and the re-send note', () => {
+    const { unmount } = wrap(
+      <RunPanel
+        env={
+          env({ state: 'stopping', stoppingSince: new Date(Date.now() - 7 * 60_000).toISOString() }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopping')).toHaveTextContent('Stopping for 7 min.');
+    expect(screen.queryByTestId('run-stop-resent')).toBeNull();
+    unmount();
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'stopping',
+            stoppingSince: new Date(Date.now() - 12 * 60_000).toISOString(),
+            stopResentAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stop-resent')).toHaveTextContent('The stop was sent again 2 min ago.');
+  });
+
+  it('an environment ended by the timeout shows the reason', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'failed',
+            stopCause: 'card_left_test',
+            stopTimedOut: true,
+            failureReason: 'no stop confirmation from the runner',
+            lastError: 'no stop confirmation from the runner',
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the runner)');
+    expect(screen.getByTestId('run-stopped')).not.toHaveTextContent('the card left Test');
+    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the runner');
   });
 });

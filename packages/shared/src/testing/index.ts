@@ -27,6 +27,8 @@ export const DESK_SUBKIND = {
   requirementGap: 'requirement_gap',
   testerBottleneck: 'tester_bottleneck',
   testEnvironment: 'test_environment',
+  /** The runner never confirmed a stop (even after a re-send): the server ended the environment. One item per environment. */
+  runStopTimeout: 'run_stop_timeout',
   /** A suite that failed and passed again (flaky) three times in seven days: a notice per project and suite. */
   flakySuite: 'flaky_suite',
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
