@@ -112,7 +112,9 @@ cannot be set or cleared through the API. When a post has one, the hero, `og:ima
 1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
 for the post gets the 1280x720 size as its thumbnail. When the post's Short goes to Instagram, the 1080x1080 size is
 the Reel's cover (`cover_url`): Instagram takes JPEG covers only and fetches them itself, so the server also serves the
-square as `<assetKey>-1080x1080.jpg` (encoded once from the stored PNG, same headers). Articles are still not shared to
+square as `<assetKey>-1080x1080.jpg` (encoded once from the stored PNG, same headers). The JPEG answers only for a key that is some post's current
+branded picture (any other key is 404), and new encodes are limited per address and per minute (429 with
+`retry-after`); copies already encoded answer without a limit. Articles are still not shared to
 Instagram as photos. If Instagram refuses a Reel that carried the cover (at the container or while processing), the
 share fails with a plain message, and Retry posts the Reel without the cover. Reels of releases, tutorials and
 recorded help videos, and Shorts of articles without a branded picture, go out exactly as before.

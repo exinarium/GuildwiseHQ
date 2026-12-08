@@ -286,6 +286,29 @@ describe('Videos tab', () => {
     );
     second.unmount();
 
+    // after Retry posted the Reel without the refused cover: no Retry advice next to a share that went out
+    posts = [
+      video({
+        instagramCoverUrl: url,
+        shares: [
+          {
+            network: 'instagram',
+            status: 'sent',
+            url: null,
+            error: null,
+            cover: { status: 'refused', error: 'Instagram did not post the Reel with its cover image' },
+          },
+        ],
+      }),
+    ];
+    const retried = wrap(<PlatformVideo />);
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    const line = (await screen.findByTestId('video-share-cover')).textContent ?? '';
+    expect(line).toContain('posted without the cover image');
+    expect(line).not.toContain('Retry');
+    expect(line).not.toContain('refused');
+    retried.unmount();
+
     // an address that is not a composed square of this site is not rendered
     posts = [video({ instagramCoverUrl: 'https://evil.example/x.png' })];
     const third = wrap(<PlatformVideo />);

@@ -56,6 +56,20 @@ export async function instagramCoverKey(ctx: Ctx, post: Row): Promise<string | n
   return has ? key : null;
 }
 
+/**
+ * Whether `key` is some blog post's current composed square (one indexed lookup). The public JPEG copy answers only for
+ * these keys, so a generated background or an old composed image never gets encoded.
+ */
+export async function isCurrentComposedKey(ctx: Ctx, key: string): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(key)) return false;
+  const r = await one(
+    ctx.pool,
+    `SELECT 1 AS ok FROM blog_posts WHERE cover_composed IS NOT NULL AND cover_composed->>'assetKey' = $1 LIMIT 1`,
+    [key],
+  );
+  return !!r;
+}
+
 /** Batch form for the post list: video post id -> asset key, article Shorts only. */
 export async function instagramCoverKeys(ctx: Ctx, posts: Row[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();

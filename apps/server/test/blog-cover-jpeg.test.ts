@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseCoverJpegFile } from '../src/blog/cover.ts';
@@ -152,12 +153,28 @@ describe('PNG decode and JPEG encode (the Reel cover)', () => {
   });
 });
 
+/** Records `key` as the current composed image of a new blog post. */
+async function composedPost(t: TestApp, key: string): Promise<void> {
+  const slug = `jpeg-${randomUUID().slice(0, 8)}`;
+  await t.app.ctx.pool.query(
+    `INSERT INTO blog_posts (id, slug, content, title, summary, status, content_hash, created_at, updated_at, cover_composed)
+     VALUES ($1, $2, $3, 'An article', 'A summary', 'published', 'h', now(), now(), $4)`,
+    [
+      randomUUID(),
+      slug,
+      JSON.stringify({ body: 'Body', coverImage: { defaultKey: 'default' } }),
+      JSON.stringify({ assetKey: key, backgroundKey: null, title: 'An article' }),
+    ],
+  );
+}
+
 describe('GET /blog/cover/g/<key>-1080x1080.jpg', () => {
   let t: TestApp;
   let key: string;
   beforeAll(async () => {
     t = await createTestApp();
     key = await storeCoverAsset(t.app.ctx, coverImages([90, 120, 60]));
+    await composedPost(t, key);
   });
   afterAll(async () => {
     await t.close();
@@ -201,5 +218,39 @@ describe('GET /blog/cover/g/<key>-1080x1080.jpg', () => {
       `/blog/cover/g/x/${key}-1080x1080.jpg`,
     ])
       expect([url, (await get(url)).statusCode]).toEqual([url, 404]);
+  });
+
+  it("answers 404 for a stored square that is no post's composed image (a generated background)", async () => {
+    const generated = await storeCoverAsset(t.app.ctx, coverImages([10, 200, 30]));
+    expect((await get(`/blog/cover/g/${generated}-1080x1080.jpg`)).statusCode).toBe(404);
+    // the PNG of the same key is served as before
+    expect((await get(`/blog/cover/g/${generated}-1080x1080.png`)).statusCode).toBe(200);
+  });
+});
+
+describe('GET /blog/cover/g/<key>-1080x1080.jpg with rate limits on', () => {
+  let t: TestApp;
+  beforeAll(async () => {
+    t = await createTestApp({ env: { AOM_RATE_LIMIT: 'true' } });
+  });
+  afterAll(async () => {
+    await t.close();
+    await closeAdminPool();
+  });
+  const get = (url: string) => t.app.inject({ method: 'GET', url });
+
+  it('limits the encodes (cache misses) per address; cached copies still answer', async () => {
+    const key = await storeCoverAsset(t.app.ctx, coverImages([40, 50, 60]));
+    await composedPost(t, key);
+    expect((await get(`/blog/cover/g/${key}-1080x1080.jpg`)).statusCode).toBe(200);
+    // misses for other keys use up the per-address allowance (10 a minute, the first fetch included)
+    const unknown = (i: number) => `/blog/cover/g/${i.toString(16).padStart(64, 'a')}-1080x1080.jpg`;
+    for (let i = 0; i < 9; i++) expect((await get(unknown(i))).statusCode).toBe(404);
+    const limited = await get(unknown(99));
+    expect([limited.statusCode, limited.headers['retry-after']]).toEqual([429, '60']);
+    // the cached square is no encode, so it still answers
+    expect((await get(`/blog/cover/g/${key}-1080x1080.jpg`)).statusCode).toBe(200);
+    // the PNG route is not limited
+    expect((await get(`/blog/cover/g/${key}-1080x1080.png`)).statusCode).toBe(200);
   });
 });

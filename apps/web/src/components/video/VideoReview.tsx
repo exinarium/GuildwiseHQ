@@ -478,9 +478,11 @@ export function VideoReview({
               <ReelsCopyLine share={s} />
               {s.network === 'instagram' && s.cover && (
                 <span data-testid="video-share-cover">
-                  {s.cover.status === 'refused'
-                    ? ' · Instagram refused the Reel with its cover image; Retry posts it without the cover image'
-                    : " · cover image: the article's branded picture"}
+                  {s.cover.status !== 'refused'
+                    ? " · cover image: the article's branded picture"
+                    : s.status === 'sent'
+                      ? ' · posted without the cover image'
+                      : ' · Instagram refused the Reel with its cover image; Retry posts it without the cover image'}
                 </span>
               )}
               {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}

@@ -12,6 +12,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ANALYTICS_HEADER, publicAnalyticsId, withAnalyticsTag } from '../analytics/public-analytics.ts';
 import { requireSession, requireSuperAdmin, requireUser } from '../auth/guards.ts';
+import { SlidingLimit } from '../auth/limits.ts';
 import { parseCoverAssetFile, parseCoverJpegFile } from '../blog/cover.ts';
 import { pngToJpeg } from '../blog/cover-jpeg.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
@@ -41,9 +42,13 @@ import { embedsVersion, publicVideoEmbed } from '../commands/video-posts.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
+import { isCurrentComposedKey } from '../video/instagram-cover.ts';
 import { typed } from './util.ts';
 
 const COVER_JPEG_CACHE = 4;
+/** JPEG encodes (cache misses) per minute: per address, and for the whole process. */
+const COVER_JPEG_MISSES_PER_IP = 10;
+const COVER_JPEG_MISSES_ALL = 60;
 
 const PER_PAGE = 12;
 const CACHE_CONTROL = 'public, max-age=300';
@@ -295,14 +300,27 @@ export function blogPublicRoutes(ctx: Ctx) {
 
     // JPEG copies of composed squares, encoded once per key: the asset rows never change (content-addressed), so a
     // small LRU keeps repeated fetches (Meta, crawlers) from re-encoding.
+    // Encoding runs on the event loop, so a cache miss is limited per address and overall, and only the current composed
+    // square of some post is ever encoded (any other key answers 404 without reading the image).
     const jpegCache = new Map<string, Buffer>();
-    const coverJpeg = async (assetKey: string, req: FastifyRequest): Promise<Buffer | null> => {
+    const jpegMissPerIp = new SlidingLimit(COVER_JPEG_MISSES_PER_IP, 60_000);
+    const jpegMissAll = new SlidingLimit(COVER_JPEG_MISSES_ALL, 60_000);
+    const coverJpeg = async (assetKey: string, req: FastifyRequest): Promise<Buffer | null | 'limited'> => {
       const hit = jpegCache.get(assetKey);
       if (hit) {
         jpegCache.delete(assetKey);
         jpegCache.set(assetKey, hit);
         return hit;
       }
+      if (ctx.config.rateLimit) {
+        try {
+          jpegMissPerIp.hit(req.ip);
+          jpegMissAll.hit('all');
+        } catch {
+          return 'limited';
+        }
+      }
+      if (!(await isCurrentComposedKey(ctx, assetKey))) return null;
       const png = await readCoverAsset(ctx, assetKey, '1080x1080');
       if (!png) return null;
       let jpeg: Buffer;
@@ -327,6 +345,7 @@ export function blogPublicRoutes(ctx: Ctx) {
         // the JPEG copy of the square (the Instagram Reel cover; Meta takes JPEG only): <64 hex>-1080x1080.jpg
         const j = parseCoverJpegFile(file);
         const jpeg = j ? await coverJpeg(j.assetKey, req) : null;
+        if (jpeg === 'limited') return reply.code(429).header('retry-after', '60').send();
         if (!j || !jpeg) return reply.code(404).send();
         return reply
           .header('cache-control', 'public, max-age=31536000, immutable')
