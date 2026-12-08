@@ -422,7 +422,9 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   app.setSerializerCompiler(serializerCompiler);
 
   const clock = opts.clock ?? createClock();
-  const pool = createPool(config.databaseUrl);
+  const pool = createPool(config.databaseUrl, undefined, (err) =>
+    app.log.error({ err }, 'postgres idle connection error'),
+  );
   const store = new PgEventStore(pool, buildProjectors(), clock);
   const notifier = new Notifier(config.databaseUrl, store, (err) => app.log.error({ err }, 'notifier error'));
   const mailer = withSimulationPrefix(

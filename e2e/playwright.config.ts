@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { BASE_URL, RESULTS_DIR } from './support/env.ts';
+import { BASE_URL, DB_NAME, RESULTS_DIR } from './support/env.ts';
 
 /**
  * Projects that need a Docker daemon. Tester shifts have none: with AOM_E2E_NO_DOCKER=1 (script `full:shift`) they are left
@@ -16,12 +16,15 @@ export const DOCKER_PROJECTS = [
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
 const NO_DOCKER_REASON = 'Docker is not available in tester shifts: run by DevOps';
 
-// The specs share one stack (server on 4601 + aom_e2e database + a mock-adapter runner), so they run
+// The specs share one stack (a server on the run's own port + the run's own database, see support/env.ts, + a mock-adapter runner), so they run
 // in order in a single worker: auth -> pairing -> core-loop -> desk -> chat. Build first: `pnpm e2e` does it.
 const config = defineConfig({
-  metadata: NO_DOCKER
-    ? { excludedProjects: DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })) }
-    : {},
+  metadata: {
+    stack: { database: DB_NAME, baseUrl: BASE_URL },
+    ...(NO_DOCKER
+      ? { excludedProjects: DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })) }
+      : {}),
+  },
   outputDir: `${RESULTS_DIR}/test-results`,
   testDir: './tests',
   testMatch: '**/*.spec.ts',
