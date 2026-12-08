@@ -1,5 +1,5 @@
 ---
-title: Handoff unit tests of different packages now run at the same time
+title: Handoff unit tests of different packages run together
 date: 2026-12-08
 audience: owner
 help: /help/board-and-cards#checks
