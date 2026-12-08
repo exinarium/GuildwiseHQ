@@ -33,7 +33,12 @@ async function setup(page: Page) {
     return route.fulfill({ status: 200, contentType: 'image/gif', body: 'GIF89a' });
   });
   await page.route(`${BASE_URL}/_public-analytics-probe**`, (route) =>
-    route.fulfill({ status: 200, contentType: 'text/html', headers: { 'content-security-policy': CSP }, body: PAGE }),
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      headers: { 'content-security-policy': CSP },
+      body: PAGE,
+    }),
   );
   return { google, pageViews, violations };
 }
@@ -80,7 +85,9 @@ test.describe('analytics.js in a browser', () => {
     expect(seen.pageViews[0]).not.toContain('secret');
     const consent = await page.evaluate(() =>
       // biome-ignore lint/suspicious/noExplicitAny: the page global
-      (window as any).dataLayer.map((a: ArrayLike<unknown>) => Array.from(a)).find((a: unknown[]) => a[0] === 'consent'),
+      (window as any).dataLayer
+        .map((a: ArrayLike<unknown>) => Array.from(a))
+        .find((a: unknown[]) => a[0] === 'consent'),
     );
     expect(consent[2]).toEqual({
       analytics_storage: 'granted',
