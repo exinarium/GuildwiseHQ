@@ -134,7 +134,8 @@ async function bringPictures(postId: string): Promise<string> {
     for (let i = 1; i <= 3; i++) {
       for (const size of SIZES) {
         const [wd, ht] = size.split('x').map(Number) as [number, number];
-        const body = png(wd, ht, (shadeBase += 17));
+        shadeBase += 17;
+        const body = png(wd, ht, shadeBase);
         const name = `c${i}-${size}.png`;
         const put = await w.put(c.uploadUrls[name], {
           data: body,
