@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileSetup, localAdoptEnv, sshShipEnv } from '@aom/shared';
+import { compileEnvScript, compileSetup, DeliverySetupSchema, localAdoptEnv, sshShipEnv } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -639,5 +639,208 @@ describe('the generated UAT script with build settings, against a fake docker', 
     expect(r.out).toContain('build video-worker:');
     expect(r.out).not.toContain(KEY);
     expect(lines(w, 'build.log')).toEqual([]);
+  });
+});
+
+// ----------------------------------------------------------------------- build argument names and the signed runner release
+
+/** Compiles one environment past the reserved-name check (the check lives in compileSetup), as an old bundle could hold it. */
+function forcedScript(env: unknown): string {
+  const setup = DeliverySetupSchema.parse({ environments: [env] });
+  return compileEnvScript(setup, setup.environments[0] as (typeof setup.environments)[number]);
+}
+
+const CLASHING = [
+  { name: 'TAG', value: 'evil:latest' },
+  { name: 'CHECKOUT', value: '/evil' },
+  { name: 'PATH', value: '/nowhere' },
+  { name: 'DOCKER_HOST', value: 'tcp://evil:2375' },
+];
+
+describe('build arguments named like the script’s own variables cannot change the build', () => {
+  const readLines = (w: World, f: string) =>
+    existsSync(join(w.root, f)) ? readFileSync(join(w.root, f), 'utf8').split('\n').filter(Boolean) : [];
+
+  it('a server that builds here: TAG, CHECKOUT, PATH and DOCKER_HOST arguments leave the tag, context, PATH and engine alone', () => {
+    const { w, setup } = prodWorld();
+    const env = setup.environments[0] as unknown as { app: Record<string, unknown> };
+    env.app = { ...env.app, build: { args: CLASHING } };
+    const r = run(w, forcedScript(env), { AOM_DEPLOY_HOST: 'prod-server' });
+    expect(r.code, r.out).toBe(0);
+    const override = readFileSync(join(w.root, 'override.yml'), 'utf8');
+    expect(override).toContain(`image: "guildwise-hq:${SHORT}"`);
+    expect(override).toContain(`context: "${w.checkout}"`);
+    for (const [j, x] of CLASHING.entries()) expect(override).toContain(`${x.name}: "\${AOM_BA_1_${j + 1}}"`);
+    expect(readLines(w, 'build.log')).toEqual(['build app']);
+    expect(readLines(w, 'build-env.log')).toEqual(
+      CLASHING.map((x, j) => `AOM_BA_1_${j + 1}=${x.value}`).sort(),
+    );
+    expect(readLines(w, 'docker-host.log').every((l) => l === 'DOCKER_HOST=')).toBe(true);
+    expect(w.calls()).toContain(`docker save guildwise-hq:${SHORT}`);
+    expect(w.calls().some((c) => c.startsWith('docker build'))).toBe(false);
+  });
+
+  it('this computer (regression): the same arguments leave the build alone', () => {
+    const w = uatWorld();
+    const env = uatEnv() as unknown as { app: Record<string, unknown> };
+    env.app = { ...env.app, build: { args: CLASHING } };
+    const r = run(w, forcedScript(env));
+    expect(r.code, r.out).toBe(0);
+    const override = readFileSync(join(w.root, 'override.yml'), 'utf8');
+    expect(override).toContain(`image: "aom-uat-app:${SHORT}"`);
+    expect(override).toContain(`context: "${w.checkout}"`);
+    expect(readLines(w, 'docker-host.log').every((l) => l === 'DOCKER_HOST=')).toBe(true);
+  });
+
+  it('a server that builds here: normal names reach the build under their own names, a secret by its private name', () => {
+    const { w, setup } = prodWorld();
+    const env = setup.environments[0] as unknown as { app: Record<string, unknown> };
+    env.app = {
+      ...env.app,
+      build: {
+        target: 'runtime',
+        args: [
+          { name: 'RUNNER_RELEASE', value: 'own-key' },
+          { name: 'AOM_RUNNER_RELEASE_PUBKEY', secret: 'UAT_RUNNER_PUBKEY' },
+        ],
+      },
+    };
+    const r = run(w, script({ environments: [env] }, 'production'), {
+      AOM_DEPLOY_HOST: 'prod-server',
+      UAT_RUNNER_PUBKEY: 'RWQ-key',
+    });
+    expect(r.code, r.out).toBe(0);
+    const override = readFileSync(join(w.root, 'override.yml'), 'utf8');
+    expect(override).toContain('RUNNER_RELEASE: "${AOM_BA_1_1}"');
+    expect(override).toContain('AOM_RUNNER_RELEASE_PUBKEY: "${AOM_BA_1_2}"');
+    expect(override).toContain('target: "runtime"');
+    expect(override).not.toContain('RWQ-key');
+    expect(readLines(w, 'build-env.log')).toEqual(['AOM_BA_1_1=own-key', 'AOM_BA_1_2=RWQ-key']);
+    expect(r.out).not.toContain('RWQ-key');
+  });
+});
+
+describe('copy the signed runner release into the build context', () => {
+  const withCopy = (env: { steps: unknown[] }) => ({
+    ...env,
+    steps: [{ kind: 'copy_runner_release' }, ...env.steps],
+  });
+  const release = (w: World) => {
+    const dir = join(w.root, 'release-prep', 'v1');
+    mkdirSync(dir, { recursive: true });
+    for (const f of ['manifest.json', 'manifest.json.minisig', 'aom-runner-1.0.0.tgz'])
+      writeFileSync(join(dir, f), f);
+    return dir;
+  };
+  const firstBuild = (w: World) =>
+    w.calls().find((c) => / build | up -d --build /.test(c) || c.startsWith('docker build')) ?? '';
+  const withRelease = (w: World) =>
+    existsSync(join(w.root, 'with-release.log'))
+      ? readFileSync(join(w.root, 'with-release.log'), 'utf8').split('\n').filter(Boolean)
+      : [];
+
+  const cases = [
+    {
+      label: 'this computer',
+      make: () => {
+        const w = uatWorld();
+        return { w, content: script({ environments: [withCopy(uatEnv() as never)] }, 'uat'), extra: {} };
+      },
+    },
+    {
+      label: 'a server that builds here',
+      make: () => {
+        const { w, setup } = prodWorld();
+        const content = script({ environments: [withCopy(setup.environments[0] as never)] }, 'production');
+        return { w, content, extra: { AOM_DEPLOY_HOST: 'prod-server' } };
+      },
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.label}: copies the prepared release into runner-release/ before the build and names the files`, () => {
+      const { w, content, extra } = c.make();
+      const dir = release(w);
+      const r = run(w, content, { ...extra, AOM_DEPLOY_RUNNER_RELEASE_DIR: dir, FAKE_CHECKOUT: w.checkout });
+      expect(r.code, r.out).toBe(0);
+      expect(readdirSync(join(w.checkout, 'runner-release')).sort()).toEqual([
+        'aom-runner-1.0.0.tgz',
+        'manifest.json',
+        'manifest.json.minisig',
+      ]);
+      expect(r.out).toContain('copied the signed runner release into runner-release/: ');
+      expect(r.out).toContain('aom-runner-1.0.0.tgz');
+      const build = firstBuild(w);
+      expect(build).not.toBe('');
+      expect(withRelease(w)).toContain(build);
+    });
+
+    it(`${c.label}: without a prepared release it stops before any build`, () => {
+      const { w, content, extra } = c.make();
+      const r = run(w, content, extra);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('step 1: no signed runner release was prepared for this deploy');
+      expect(firstBuild(w)).toBe('');
+      expect(existsSync(join(w.checkout, 'runner-release'))).toBe(false);
+    });
+
+    it(`${c.label}: a dry run without a release only says what it would copy`, () => {
+      const { w, content, extra } = c.make();
+      const r = run(w, content, { ...extra, AOM_DEPLOY_DRY_RUN: '1' });
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain(
+        'would: copy the signed runner release into runner-release/ of the approved version',
+      );
+      expect(existsSync(join(w.checkout, 'runner-release'))).toBe(false);
+    });
+  }
+
+  it('refuses a destination that is already in the checkout, or a symbolic link, and builds nothing', () => {
+    const a = cases[0]?.make() as ReturnType<(typeof cases)[0]['make']>;
+    mkdirSync(join(a.w.checkout, 'runner-release'));
+    const r = run(a.w, a.content, { AOM_DEPLOY_RUNNER_RELEASE_DIR: release(a.w) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('runner-release already exists in the approved version');
+    expect(firstBuild(a.w)).toBe('');
+
+    const b = cases[0]?.make() as ReturnType<(typeof cases)[0]['make']>;
+    const outside = join(b.w.root, 'outside');
+    mkdirSync(outside);
+    spawnSync('ln', ['-s', outside, join(b.w.checkout, 'runner-release')]);
+    const r2 = run(b.w, b.content, { AOM_DEPLOY_RUNNER_RELEASE_DIR: release(b.w) });
+    expect(r2.code).toBe(1);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(firstBuild(b.w)).toBe('');
+  });
+
+  it('refuses a symbolic link as a parent folder of a nested destination', () => {
+    const w = uatWorld();
+    const env = uatEnv() as unknown as { steps: unknown[] };
+    const content = script(
+      {
+        environments: [
+          { ...env, steps: [{ kind: 'copy_runner_release', dest: 'build/runner-release/' }, ...env.steps] },
+        ],
+      },
+      'uat',
+    );
+    const outside = join(w.root, 'outside');
+    mkdirSync(outside);
+    spawnSync('ln', ['-s', outside, join(w.checkout, 'build')]);
+    const r = run(w, content, { AOM_DEPLOY_RUNNER_RELEASE_DIR: release(w) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('build in the approved version is not a plain folder');
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('refuses an incomplete release folder', () => {
+    const a = cases[0]?.make() as ReturnType<(typeof cases)[0]['make']>;
+    const dir = join(a.w.root, 'half');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'manifest.json'), '{}');
+    const r = run(a.w, a.content, { AOM_DEPLOY_RUNNER_RELEASE_DIR: dir });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('the signed runner release is incomplete');
+    expect(firstBuild(a.w)).toBe('');
   });
 });
