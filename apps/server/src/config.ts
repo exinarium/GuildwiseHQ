@@ -108,6 +108,8 @@ const EnvSchema = z.object({
   AOM_MEDIA_MAX_CONCURRENT_PER_IP: z.coerce.number().int().min(0).max(1000).default(8),
   AOM_MEDIA_RATE_PER_MIN: z.coerce.number().int().min(0).max(100000).default(240),
   AOM_RATE_LIMIT: bool(true),
+  /** A stop the runner has not confirmed after this many minutes is sent once more; after as long again the server ends the environment. */
+  AOM_RUN_STOP_TIMEOUT_MIN: z.coerce.number().int().min(1).max(1440).default(10),
   /** Which proxies may set X-Forwarded-For; parsed by parseTrustProxy (trust-proxy.ts), which owns the validation. */
   AOM_TRUST_PROXY: z.string().optional(),
   AOM_TEST_CLOCK: bool(false),
@@ -382,6 +384,8 @@ export interface Config {
   mediaMaxConcurrentPerIp: number;
   mediaRatePerMin: number;
   rateLimit: boolean;
+  /** Minutes until an unconfirmed run.stop is sent again, and again until the environment is ended (`AOM_RUN_STOP_TIMEOUT_MIN`). */
+  runStopTimeoutMin: number;
   /** Which proxies may set `X-Forwarded-For` (`AOM_TRUST_PROXY`); unset: loopback only. Decides `req.ip` for every per-address limit. */
   trustProxy: TrustProxy;
   testClock: boolean;
@@ -650,6 +654,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     mediaMaxConcurrentPerIp: e.AOM_MEDIA_MAX_CONCURRENT_PER_IP,
     mediaRatePerMin: e.AOM_MEDIA_RATE_PER_MIN,
     rateLimit: e.AOM_RATE_LIMIT,
+    runStopTimeoutMin: e.AOM_RUN_STOP_TIMEOUT_MIN,
     trustProxy: parseTrustProxy(e.AOM_TRUST_PROXY),
     testClock: e.AOM_TEST_CLOCK,
     allowLocalRemotes: e.AOM_ALLOW_LOCAL_REMOTES,

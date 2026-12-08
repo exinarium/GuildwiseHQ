@@ -21,7 +21,7 @@ import { dispatchPrReviews, sweepStalePrReviewRuns } from '../commands/pr-review
 import { deliverSplitNotices } from '../commands/pr-size-check.ts';
 import { deliverSizeStatuses } from '../commands/pr-size-status.ts';
 import { pruneFormSubmissions } from '../commands/public-forms.ts';
-import { expireRuns } from '../commands/runs.ts';
+import { expireRuns, sweepStuckStops } from '../commands/runs.ts';
 import { deliverDue } from '../commands/schedule-delivery.ts';
 import { sweepEventTriggers } from '../commands/schedule-triggers.ts';
 import { fireDueSchedules } from '../commands/schedules.ts';
@@ -184,6 +184,8 @@ export class Scheduler {
         this.ctx.log.error({ err }, 'reachability checks failed'),
       );
       await expireRuns(this.ctx).catch((err) => this.ctx.log.error({ err }, 'run environment expiry failed'));
+      // Stops the runner never confirmed: sent once more after N minutes, ended N minutes after that.
+      await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.

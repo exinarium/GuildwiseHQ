@@ -127,6 +127,7 @@ All optional. The defaults below are what a server without the variable does.
 | `AOM_MIGRATE_ON_BOOT` | `true` | Apply migrations on start. |
 | `AOM_EXTRA_ORIGINS` | unset | Extra exact origins the web app may be opened from (comma-separated, never `*`). |
 | `AOM_RATE_LIMIT` | `true` | Request rate limiting. |
+| `AOM_RUN_STOP_TIMEOUT_MIN` | `10` | Minutes a run environment may stay in "stopping" without the runner confirming. After this long the server sends the stop once more; after as long again it ends the environment as failed ("no stop confirmation from the runner"), frees its test slot and raises a Desk alert. |
 | `AOM_TRUST_PROXY` | loopback only (the Compose file sets `loopback,uniquelocal`) | Which proxies may set `X-Forwarded-For`, and so the client address every per-address limit uses. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `AOM_MAX_SHIFTS_PER_WORKSTATION` | `16` | Platform ceiling on shifts per workstation (`0` means no ceiling). |
 | `AOM_DATA_MIGRATIONS` | on | Set to `false` to skip data migrations on boot. |

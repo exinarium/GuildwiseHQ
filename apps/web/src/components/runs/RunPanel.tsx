@@ -1,5 +1,6 @@
 import {
   isLiveRunState,
+  RUN_STOP_TIMEOUT_REASON,
   type RunEnvironmentDto,
   type RunEnvState,
   type RunServiceState,
@@ -69,6 +70,24 @@ export function untilText(iso: string, now = Date.now()): string {
   const h = Math.floor(mins / 60);
   const body = h > 0 ? `${h} h ${mins % 60} min` : `${mins} min`;
   return diff >= 0 ? `in ${body}` : `${body} ago`;
+}
+
+const minutesText = (ms: number) => {
+  const mins = Math.floor(Math.max(0, ms) / 60_000);
+  if (mins < 1) return 'less than a minute';
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `${h} h ${mins % 60} min` : `${mins} min`;
+};
+
+/** "Stopping for 7 min." and, once the server sent the stop again, "The stop was sent again 2 min ago." */
+export function stoppingText(since: string, resentAt: string | null, now = Date.now()): string {
+  const base = `Stopping for ${minutesText(now - Date.parse(since))}.`;
+  return resentAt ? `${base} ${resentText(resentAt, now)}` : base;
+}
+
+/** The re-send sentence of `stoppingText`. */
+export function resentText(resentAt: string, now = Date.now()): string {
+  return `The stop was sent again ${minutesText(now - Date.parse(resentAt))} ago.`;
 }
 
 /** Only web links are made clickable (a URL comes from the runner, so `javascript:` and the like are never links). */
@@ -428,12 +447,20 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             )}
           </div>
         )}
+        {env.state === 'stopping' && env.stoppingSince && (
+          <p className="text-xs text-muted" data-testid="run-stopping">
+            {stoppingText(env.stoppingSince, null)}
+            {env.stopResentAt && <span data-testid="run-stop-resent"> {resentText(env.stopResentAt)}</span>}
+          </p>
+        )}
         {!live && !problem && env.stoppedAt && (
           <p className="text-xs text-muted" data-testid="run-stopped">
             {env.state === 'failed' ? 'Failed' : 'Stopped'} {untilText(env.stoppedAt)}
-            {env.stopCause || (env.stopReason && env.stopReason !== 'stopped')
-              ? ` (${stopCauseText(env.stopCause, env.stopReason, { idleMinutes: env.idleMinutes })})`
-              : ''}
+            {env.stopTimedOut
+              ? ` (${RUN_STOP_TIMEOUT_REASON})`
+              : env.stopCause || (env.stopReason && env.stopReason !== 'stopped')
+                ? ` (${stopCauseText(env.stopCause, env.stopReason, { idleMinutes: env.idleMinutes })})`
+                : ''}
             .
           </p>
         )}

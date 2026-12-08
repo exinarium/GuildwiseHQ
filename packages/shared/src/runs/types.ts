@@ -123,6 +123,9 @@ const END_REASON_FOR: Record<RunStopCause, RunEndReason> = {
   failed: 'failed',
 };
 
+/** Why the server ended an environment whose stop the runner never confirmed (after one re-send). */
+export const RUN_STOP_TIMEOUT_REASON = 'no stop confirmation from the runner';
+
 /** The runner's end reason for a stop cause (what `run.stop` sends). */
 export function runEndReasonFor(cause: RunStopCause): RunEndReason {
   return END_REASON_FOR[cause];
@@ -445,6 +448,12 @@ export const RunEnvironmentDtoSchema = z.object({
     })
     .nullable()
     .default(null),
+  /** While stopping: since when (the server's request or the runner's own stop). */
+  stoppingSince: z.iso.datetime().nullable().default(null),
+  /** While stopping: when the server sent run.stop a second time (null: not yet). */
+  stopResentAt: z.iso.datetime().nullable().default(null),
+  /** Failed because the runner never confirmed the stop (failureReason is RUN_STOP_TIMEOUT_REASON). */
+  stopTimedOut: z.boolean().default(false),
 });
 export type RunEnvironmentDto = z.infer<typeof RunEnvironmentDtoSchema>;
 export const RunEnvironmentsResponseSchema = z.object({ environments: z.array(RunEnvironmentDtoSchema) });

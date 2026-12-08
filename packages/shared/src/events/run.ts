@@ -123,6 +123,11 @@ export const runEvents = [
     z.object({ envId: Id, by: Id.nullable(), cause: z.string().max(40).optional() }),
   ),
   defineEvent(
+    'RunEnvironmentStopResent',
+    // The runner did not confirm the stop in time: the server sent run.stop once more (audit only, no projector).
+    z.object({ envId: Id, cause: z.string().max(40).optional() }),
+  ),
+  defineEvent(
     'RunEnvironmentEnded',
     z.object({ envId: Id, reason: RunEndReasonSchema, detail: z.string().max(4000).optional() }),
   ),
