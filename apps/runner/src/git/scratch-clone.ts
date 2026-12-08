@@ -174,3 +174,31 @@ takes your \`conflict/*\` branch from the scratch clone and moves the real branc
 Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`), not \`cd ${dir} && git ...\`: a compound
 \`cd\` plus \`git\` is refused on some runners.`;
 }
+
+/**
+ * Bytes a scratch clone of `branch` will take: the main clone's objects (loose and packed; the clone fetches every
+ * branch) plus the checkout of `branch`. null when it cannot be told. Never throws.
+ */
+export async function estimateScratchCloneBytes(mainRepo: string, branch: string): Promise<number | null> {
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch) || branch.includes('..')) return null;
+  try {
+    const co = await git(mainRepo, ['count-objects', '-v']);
+    if (co.exitCode !== 0) return null;
+    let kib = 0;
+    for (const line of co.stdout.split('\n')) {
+      const m = /^(size|size-pack):\s*(\d+)$/.exec(line.trim());
+      if (m) kib += Number(m[2]);
+    }
+    const tree = await git(mainRepo, ['ls-tree', '-r', '-l', '-z', `refs/heads/${branch}`]);
+    if (tree.exitCode !== 0) return null;
+    let checkout = 0;
+    for (const entry of tree.stdout.split('\0')) {
+      // <mode> SP <type> SP <object> SP+ <size> TAB <path>
+      const m = /^\d+ blob [0-9a-f]+\s+(\d+)\t/.exec(entry);
+      if (m) checkout += Number(m[1]);
+    }
+    return kib * 1024 + checkout;
+  } catch {
+    return null;
+  }
+}
