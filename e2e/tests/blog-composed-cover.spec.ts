@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { q } from '../support/db.ts';
 
@@ -6,6 +7,43 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64',
 );
+
+function crc(buf: Buffer) {
+  let c = ~0;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+function chunk(type: string, data: Buffer) {
+  const t = Buffer.concat([Buffer.from(type), data]);
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const c = Buffer.alloc(4);
+  c.writeUInt32BE(crc(t));
+  return Buffer.concat([len, t, c]);
+}
+function squarePng(n: number) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(n, 0);
+  ihdr.writeUInt32BE(n, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.alloc(1 + n * 3);
+  for (let x = 0; x < n; x++) {
+    row[1 + x * 3] = (x * 255) / n;
+    row[2 + x * 3] = 120;
+    row[3 + x * 3] = 200;
+  }
+  const raw = Buffer.concat(Array.from({ length: n }, () => row));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const COMPOSED = sha('e2e-composed-cover');
 const GENERATED = sha('e2e-composed-background');
@@ -59,6 +97,14 @@ test.describe('composed blog cover', () => {
       { assetKey: GENERATED },
     );
     await insertPost(STOCK_SLUG, null, null);
+    const sq = squarePng(1080);
+    for (const key of [COMPOSED, GENERATED]) {
+      await q(
+        `INSERT INTO blog_cover_assets (asset_key, size, bytes, sha256, data, created_at)
+         VALUES ($1, '1080x1080', $2, $3, $4, now()) ON CONFLICT DO NOTHING`,
+        [key, sq.length, sha('sq'), sq],
+      );
+    }
   });
   test.afterAll(async () => {
     await q('DELETE FROM blog_posts WHERE id = ANY($1)', [ids]);
@@ -80,5 +126,20 @@ test.describe('composed blog cover', () => {
     const html = await (await request.get(`/blog/${STOCK_SLUG}`)).text();
     expect(html).toMatch(/property="og:image"[^>]*\/blog\/cover\/automation\.png/);
     expect(html).not.toContain('/blog/cover/g/');
+  });
+
+  test('the Instagram Reel cover: a post square is served as JPEG; other keys answer 404', async ({
+    request,
+  }) => {
+    const ok = await request.get(`/blog/cover/g/${COMPOSED}-1080x1080.jpg`);
+    expect(ok.status()).toBe(200);
+    expect(ok.headers()['content-type']).toContain('image/jpeg');
+    const body = await ok.body();
+    expect([body[0], body[1]]).toEqual([0xff, 0xd8]);
+    // a generated background with a 1080 row is not a post's composed square
+    expect((await request.get(`/blog/cover/g/${GENERATED}-1080x1080.jpg`)).status()).toBe(404);
+    expect((await request.get(`/blog/cover/g/${sha('nothing')}-1080x1080.jpg`)).status()).toBe(404);
+    // the PNG branch is unchanged
+    expect((await request.get(`/blog/cover/g/${COMPOSED}-1080x1080.png`)).status()).toBe(200);
   });
 });
