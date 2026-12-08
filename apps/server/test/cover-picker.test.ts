@@ -566,6 +566,39 @@ describe('video thumbnail', () => {
     expect(await eventsOf('VideoPostRevised', videoPostStream(id))).toHaveLength(0);
   });
 
+  it('a remote render worker gets the chosen picture, or no background for the template, in its input', async () => {
+    const token = await addWorker();
+    /** Approves the video, lets the worker claim its render and returns the input's thumbnail background. */
+    const remoteBackground = async (id: string) => {
+      await ok(admin('POST', `/api/platform/video/posts/${id}/approve`));
+      const claimed = await call(token, 'POST', '/api/render/jobs/claim', {
+        version: '2.0.0',
+        encoder: 'nvenc',
+      });
+      expect(claimed.statusCode).toBe(200);
+      const job = claimed.json();
+      const render = (await q('SELECT post_id FROM video_renders WHERE id=$1', [job.renderId]))[0];
+      expect(render?.post_id).toBe(id);
+      const input = await call(token, 'GET', job.inputUrl);
+      expect(input.statusCode).toBe(200);
+      const bg = input.json().options.thumbnailBackground;
+      await q('DELETE FROM video_renders');
+      return bg;
+    };
+
+    // (a) a chosen picture other than the article's cover
+    const a = await postWithPictures(3);
+    const picked = await articleVideo(a.post.slug);
+    await ok(admin('POST', thumb(picked, '/choose'), { assetKey: a.keys[2] }));
+    expect((await remoteBackground(picked))?.path).toBe(`/blog/cover/g/${a.keys[2]}-1280x720.png`);
+
+    // (b) the template, although the article has a generated cover
+    const b = await postWithPictures(2);
+    const template = await articleVideo(b.post.slug);
+    await ok(admin('POST', thumb(template, '/stock'), {}));
+    expect(await remoteBackground(template)).toBeUndefined();
+  });
+
   it('a scheduled (approved) video cannot change its thumbnail: 409', async () => {
     const { post, keys } = await postWithPictures(2);
     const id = await articleVideo(post.slug);
