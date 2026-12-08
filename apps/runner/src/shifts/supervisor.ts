@@ -2358,6 +2358,9 @@ export class ShiftSupervisor {
         );
         s.env.AOM_ENV_FORWARDS = s.forwards.spec;
         s.env.AOM_ENV_ID = envId;
+        const urls = runs.testEnvironment(envId)?.urls;
+        if (urls?.baseUrl) s.env.BASE_URL = urls.baseUrl;
+        if (urls?.apiUrl) s.env.API_URL = urls.apiUrl;
       } catch (err) {
         this.log.warn(`could not start the environment forwarders for ${msg.brief.card.ref}: ${String(err)}`);
       }

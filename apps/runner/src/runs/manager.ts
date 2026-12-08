@@ -3,6 +3,9 @@ import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSyn
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
+  envPortVariables,
+  envUrls,
+  fixedPorts,
   formatCommandLine,
   type IpcRpcResponse,
   isSafeRelativeDir,
@@ -22,11 +25,13 @@ import {
   type RunSetupStep,
   type RunStartPayload,
   type RunStatus,
+  type RunWaitingFor,
   type RunStopPayload,
   runDockerAccess,
   runDockerLine,
   runDockerOffText,
   runOrder,
+  servicePortVariables,
   signOffFor,
   validateRunPlan,
   withDependencies,
@@ -51,7 +56,15 @@ import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from '
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
 import { FileFollower, rotateIfBig, tailLines } from './logs.ts';
-import { checkPortsFree, heldPortsText, PortAllocator, type PortHeld, type PortRange } from './ports.ts';
+import {
+  checkPortsFree,
+  heldPortsText,
+  isPortFree,
+  PortAllocator,
+  type PortHeld,
+  type PortRange,
+  portHolder,
+} from './ports.ts';
 import { pidAlive, procStartTime, sameProcess, signalGroup, stopGroup } from './proc.ts';
 import {
   checkTestRootInside,
@@ -72,7 +85,7 @@ import {
   type SourceState,
   type StepState,
 } from './state.ts';
-import { readEnvFile, redactValues, substitute } from './text.ts';
+import { readEnvFile, redactValues, rewriteLoopbackPorts, substitute } from './text.ts';
 
 /**
  * The runner side of "run a branch" (docs/design/run-and-integration-tests.md): detached run worktrees, setup steps and
@@ -97,6 +110,8 @@ export interface RunTiming {
   backoffMs: number[];
   /** The runner stops an environment this long after its expiry when the server did not (it may be unreachable). */
   ttlGraceMs: number;
+  /** A queued environment gives up on a holder outside every environment after this long. */
+  queueExternalMs: number;
 }
 export const DEFAULT_TIMING: RunTiming = {
   waitMs: 100_000,
@@ -107,6 +122,7 @@ export const DEFAULT_TIMING: RunTiming = {
   recheckMs: 10_000,
   backoffMs: [1000, 5000, 15_000],
   ttlGraceMs: 10 * 60_000,
+  queueExternalMs: 10 * 60_000,
 };
 
 export interface RunManagerDeps {
@@ -229,6 +245,7 @@ export class RunManager {
   private timer: NodeJS.Timeout | null = null;
   private shuttingDown = false;
   private allocator: PortAllocator | null = null;
+  private readonly queueWakers = new Set<() => void>();
   private readonly launcher: ServiceLauncher;
   private readonly restarting = new Set<string>();
   private netnsWarned = false;
@@ -366,6 +383,7 @@ export class RunManager {
       projectKey: p.projectKey,
       projectName: p.projectName,
       purpose: p.purpose,
+      ...(p.cardRef ? { cardRef: p.cardRef } : {}),
       requestId: p.requestId,
       sources: [],
       wanted: p.services,
@@ -632,6 +650,7 @@ export class RunManager {
     env.reportedFinal = false;
     this.save(env);
     this.report(env, true);
+    this.wakeQueue();
   }
 
   /** The services stopped but ports are still held: failed (never stopped), with the ports and their holders. */
@@ -723,6 +742,7 @@ export class RunManager {
     for (const s of env.services) if (s.state !== 'failed' && s.state !== 'exited') s.state = 'stopped';
     this.save(env);
     this.report(env, true);
+    this.wakeQueue();
   }
 
   extend(p: RunExtendPayload): void {
@@ -812,6 +832,9 @@ export class RunManager {
     try {
       env.steps = [];
       env.services = [];
+      const admitted = await this.admit(env, plan);
+      if (admitted === 'aborted' || gone()) return aborted;
+      if (admitted !== 'ok') return { ok: false, reason: admitted.reason, tail: '' };
       for (const [i, st] of plan.setup.entries()) {
         if (gone()) return aborted;
         const src = env.sources.find((x) => x.repoId === st.repoId);
@@ -849,7 +872,7 @@ export class RunManager {
         env.activity = `running ${st.name}`;
         this.save(env);
         this.report(env);
-        await this.runStep(env, step, cwd, {});
+        await this.runStep(env, step, cwd, envPortVariables(this.portView(env)));
         if (gone()) return aborted;
         if (step.status !== 'ok')
           return {
@@ -1072,6 +1095,7 @@ export class RunManager {
       ...(env.rebaseError ? { rebaseError: env.rebaseError } : {}),
       ...(dockerOf(env) ? { docker: dockerOf(env) } : {}),
       ...(env.stopProblem ? { stopProblem: env.stopProblem } : {}),
+      ...(env.state === 'queued' && env.waitingFor ? { waitingFor: env.waitingFor } : {}),
     };
   }
 
@@ -1114,7 +1138,7 @@ export class RunManager {
   /** Aggregate state from the services (only meaningful while the environment is up). */
   private recompute(env: EnvState): void {
     if (env.state === 'stopping' || !isLiveEnv(env)) return;
-    if (env.state === 'preparing' || env.state === 'requested') return;
+    if (env.state === 'preparing' || env.state === 'requested' || env.state === 'queued') return;
     if (!env.readyAt) {
       env.state = 'starting';
       return;
@@ -1764,7 +1788,227 @@ export class RunManager {
       if (isLiveEnv(e))
         for (const s of e.services)
           if (s.state !== 'stopped' && s.state !== 'failed') for (const p of s.ports) held.add(p.port);
+    for (const e of this.envs.values())
+      if (isLiveEnv(e) && e.reserved) for (const port of Object.values(e.reserved)) held.add(port);
     return held;
+  }
+
+  // ------------------------------------------------------------------------------ queue and reservations
+
+  /** Wakes every environment waiting in the queue: a holder finished or its ports freed. */
+  private wakeQueue(): void {
+    for (const w of [...this.queueWakers]) w();
+  }
+
+  private waitQueue(ms: number): Promise<void> {
+    return new Promise<void>((resolveWait) => {
+      const done = () => {
+        clearTimeout(t);
+        this.queueWakers.delete(done);
+        resolveWait();
+      };
+      const t = setTimeout(done, ms);
+      t.unref();
+      this.queueWakers.add(done);
+    });
+  }
+
+  private isFree(port: number): Promise<boolean> {
+    return (this.deps.isPortFree ?? isPortFree)(port);
+  }
+
+  /** How other environments name this one: the card, or "manual (branch)". */
+  private labelOf(e: EnvState): string {
+    if (e.cardRef) return e.cardRef;
+    const branch = e.sources[0]?.branch;
+    return `manual${branch ? ` (${branch})` : ''}`;
+  }
+
+  /** The services of an environment with their ports: the started ones, and the planned ones that reserved ports. */
+  private portView(env: EnvState): Array<{ name: string; ports: Array<{ name: string; port: number }> }> {
+    const out = env.services.map((s) => ({
+      name: s.def.name,
+      ports: s.ports.map((p) => ({ name: p.name, port: p.port })),
+    }));
+    if (env.reserved && env.plan)
+      for (const def of env.plan.services) {
+        if (out.some((o) => o.name.toLowerCase() === def.name.toLowerCase())) continue;
+        const ports = def.ports.flatMap((p) => {
+          const port = env.reserved?.[`${def.name}/${p.name}`.toLowerCase()];
+          return port === undefined ? [] : [{ name: p.name, port }];
+        });
+        if (ports.length > 0) out.push({ name: def.name, ports });
+      }
+    return out;
+  }
+
+  /** The ports of this environment that moved from the ones the app was written for (loopback URLs follow them). */
+  private movedPorts(env: EnvState): Array<{ wanted: number; port: number }> {
+    return env.services.flatMap((s) =>
+      s.ports.filter((p) => p.wanted !== p.port).map((p) => ({ wanted: p.wanted, port: p.port })),
+    );
+  }
+
+  /** Another environment (or a stopped one that could not free the port) that holds `port` right now. */
+  private holderEnv(env: EnvState, port: number): { env: EnvState; couldNotStop: boolean } | null {
+    for (const e of this.envs.values()) {
+      if (e === env) continue;
+      if (isLiveEnv(e)) {
+        const live = e.services.some(
+          (s) => s.state !== 'stopped' && s.state !== 'failed' && s.ports.some((p) => p.port === port),
+        );
+        if (live || Object.values(e.reserved ?? {}).includes(port)) return { env: e, couldNotStop: false };
+      } else if (e.stopProblem?.ports.some((p) => p.port === port)) return { env: e, couldNotStop: true };
+    }
+    return null;
+  }
+
+  private serial: Promise<unknown> = Promise.resolve();
+  private serialized<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.serial.then(fn, fn);
+    this.serial = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Reserves every port of the plan before its setup steps run. A port that cannot move (no variable, or the command
+   * hard-codes it) and is held by another environment, or by a process outside every environment, puts this environment in
+   * the queue: it waits (it never touches the holder) and starts by itself once the port is free. Movable ports get a free
+   * port of their own.
+   */
+  private async admit(
+    env: EnvState,
+    plan: RunPlan,
+  ): Promise<'ok' | 'aborted' | { reason: string }> {
+    const gone = () => !isLiveEnv(env) || env.state === 'stopping';
+    const wanted = env.wanted.length ? withDependencies(plan.services, env.wanted) : (runOrder(plan.services) ?? plan.services);
+    if (env.wanted.some((w) => !plan.services.some((s) => s.name.toLowerCase() === w.toLowerCase()))) return 'ok';
+    env.reserved = undefined;
+    let externalSince: number | undefined;
+    for (;;) {
+      if (gone()) return 'aborted';
+      const verdict = await this.serialized(() => this.admitOnce(env, wanted));
+      if (gone()) return 'aborted';
+      if (verdict.kind === 'error') return { reason: verdict.reason };
+      if (verdict.kind === 'reserved') {
+        if (env.state === 'queued') {
+          env.state = 'starting';
+          env.activity = `replaying the saved plan`;
+        }
+        env.waitingFor = undefined;
+        env.queuedAt = undefined;
+        this.save(env);
+        this.report(env, true);
+        return 'ok';
+      }
+      // blocked
+      const w = verdict.waitingFor;
+      if (w.external || verdict.couldNotStop) {
+        externalSince ??= Date.now();
+        if (Date.now() - externalSince >= this.timing.queueExternalMs)
+          return {
+            reason: `port ${w.ports.join(', ')} is held by ${w.label} and did not free within ${Math.round(this.timing.queueExternalMs / 60_000)} min; this app cannot be told another port (give the port an environment variable)`,
+          };
+      } else externalSince = undefined;
+      const text = w.external
+        ? `waiting for ${w.label} to release port ${w.ports.join(', ')}`
+        : `waiting for the environment of ${w.label} to stop`;
+      const first = env.state !== 'queued';
+      if (first || env.activity !== text || JSON.stringify(env.waitingFor) !== JSON.stringify(w)) {
+        env.state = 'queued';
+        env.queuedAt ??= Date.now();
+        env.waitingFor = w;
+        env.activity = text;
+        this.save(env);
+        this.report(env, true);
+      }
+      await this.waitQueue(this.timing.superviseMs);
+    }
+  }
+
+  /** One attempt to reserve: holders are looked at, nothing is signalled. Runs one at a time across environments. */
+  private async admitOnce(
+    env: EnvState,
+    order: RunService[],
+  ): Promise<
+    | { kind: 'reserved' }
+    | { kind: 'error'; reason: string }
+    | { kind: 'blocked'; waitingFor: RunWaitingFor; couldNotStop: boolean }
+  > {
+    const entries = order.flatMap((def) => {
+      const fixed = new Set(fixedPorts(def).map((p) => p.name));
+      return def.ports.map((p) => ({
+        key: `${def.name}/${p.name}`.toLowerCase(),
+        def,
+        port: p,
+        movable: !fixed.has(p.name),
+      }));
+    });
+    // an older queued environment that wants the same fixed port goes first
+    const mine = env.queuedAt ?? Number.MAX_SAFE_INTEGER;
+    for (const e of this.envs.values()) {
+      if (e === env || e.state !== 'queued' || !e.waitingFor) continue;
+      if ((e.queuedAt ?? 0) >= mine) continue;
+      const fixedWanted = entries.filter((x) => !x.movable).map((x) => x.port.default);
+      if (e.waitingFor.ports.some((p) => fixedWanted.includes(p)))
+        return {
+          kind: 'blocked',
+          couldNotStop: false,
+          waitingFor: {
+            envId: e.envId,
+            label: this.labelOf(e),
+            ports: e.waitingFor.ports.filter((p) => fixedWanted.includes(p)),
+          },
+        };
+    }
+    for (const x of entries) {
+      if (x.movable) continue;
+      const port = x.port.default;
+      const h = this.holderEnv(env, port);
+      if (h) {
+        const label = h.couldNotStop
+          ? `${this.labelOf(h.env)} (it could not stop: ${heldPortsText(h.env.stopProblem?.ports ?? [])})`
+          : this.labelOf(h.env);
+        return {
+          kind: 'blocked',
+          couldNotStop: h.couldNotStop,
+          waitingFor: { envId: h.env.envId, label, ports: [port] },
+        };
+      }
+      if (!(await this.isFree(port))) {
+        await sleep(300);
+        if (!(await this.isFree(port))) {
+          const who = await portHolder(port).catch(() => null);
+          const name = who?.command ? `${who.command}${who.pid ? `, pid ${who.pid}` : ''}` : who?.pid ? `pid ${who.pid}` : '';
+          return {
+            kind: 'blocked',
+            couldNotStop: false,
+            waitingFor: {
+              label: `a process outside the environments${name ? ` (${name})` : ''}`,
+              ports: [port],
+              external: true,
+            },
+          };
+        }
+      }
+    }
+    const alloc = this.portAllocator(env);
+    const held = this.heldPorts();
+    const reserved: Record<string, number> = {};
+    for (const x of entries) if (!x.movable) { reserved[x.key] = x.port.default; held.add(x.port.default); }
+    for (const x of entries) {
+      if (!x.movable) continue;
+      const got = await alloc.pick(x.port.default, held, true);
+      if (!got)
+        return {
+          kind: 'error',
+          reason: `no free port in ${env.portRange.from}-${env.portRange.to} for ${x.def.name}:${x.port.name}`,
+        };
+      held.add(got.port);
+      reserved[x.key] = got.port;
+    }
+    env.reserved = reserved;
+    return { kind: 'reserved' };
   }
 
   private loadSecrets(env: EnvState, svc: ServiceState, rt: Runtime): void {
@@ -1866,13 +2110,32 @@ export class RunManager {
     // Ports: the default when free, else an allocated one (only when the app can be told which port to use).
     const alloc = this.portAllocator(env);
     const held = this.heldPorts();
+    const fixed = new Set(fixedPorts(def).map((p) => p.name));
     for (const port of def.ports) {
-      const got = await alloc.pick(port.default, held, !!port.envVar);
+      const key = `${def.name}/${port.name}`.toLowerCase();
+      const res = env.reserved?.[key];
+      let got: { port: number; moved: boolean } | null;
+      if (res !== undefined) {
+        got = { port: res, moved: res !== port.default };
+        // the reservation is re-checked just before the start: a movable port that was taken meanwhile moves again
+        if (!(await this.isFree(res))) {
+          if (fixed.has(port.name)) {
+            const who = await portHolder(res).catch(() => null);
+            return {
+              error: `port ${res} (${def.name}:${port.name}) is held by ${who?.command ?? 'another process'}${who?.pid ? ` (pid ${who.pid})` : ''} and this service cannot be told another port`,
+            };
+          }
+          got = await alloc.pick(port.default, held, true, new Set([res]));
+          if (got && env.reserved) env.reserved[key] = got.port;
+        }
+      } else {
+        got = await alloc.pick(port.default, held, !!port.envVar);
+      }
       if (!got)
         return {
           error: port.envVar
             ? `no free port in ${env.portRange.from}-${env.portRange.to} for ${def.name}:${port.name}`
-            : `port ${port.default} (${def.name}:${port.name}) is already in use on this workstation and this service cannot be told another port. Give the port an environment variable (--port ${port.name}:${port.default}:ENV_VAR) if the app reads one, or stop whatever holds port ${port.default}`,
+            : `port ${port.default} (${def.name}:${port.name}) is already in use${await this.holderNote(env, port.default)} and this service cannot be told another port. Give the port an environment variable (--port ${port.name}:${port.default}:ENV_VAR) if the app reads one, or wait for the other environment to stop and run the command again`,
         };
       held.add(got.port);
       svc.ports.push({
@@ -1888,7 +2151,41 @@ export class RunManager {
     this.report(env);
     await this.spawnService(env, svc, src);
     await this.waitHealthy(env, svc, deadline);
+    // A port that was taken between the check and the start: move to another one (twice at most).
+    for (let attempt = 0; attempt < 2 && svc.state === 'failed' && isLiveEnv(env); attempt++) {
+      const movable = def.ports.filter((p) => p.envVar && !fixed.has(p.name));
+      const tail = `${svc.lastError ?? ''}\n${tailLines(this.logPath(env, def.name), 30).join('\n')}`;
+      if (movable.length === 0 || !/EADDRINUSE|address already in use|port \d+ is (already )?in use/i.test(tail)) break;
+      await this.stopService(env, svc, true);
+      const exclude = new Set(svc.ports.map((p) => p.port));
+      const taken = this.heldPorts();
+      for (const p of def.ports) {
+        const st = svc.ports.find((x) => x.name === p.name);
+        if (!st || !movable.includes(p)) continue;
+        const got = await alloc.pick(p.default, taken, true, exclude);
+        if (!got) return { svc };
+        taken.add(got.port);
+        st.port = got.port;
+        if (p.url) st.url = p.url.replaceAll('${port}', String(got.port));
+        if (env.reserved) env.reserved[`${def.name}/${p.name}`.toLowerCase()] = got.port;
+      }
+      this.deps.log.warn(`run ${env.envId}: ${def.name} found its port taken; retrying on another port`);
+      svc.state = 'starting';
+      svc.lastError = undefined;
+      svc.exitCode = undefined;
+      this.save(env);
+      await this.spawnService(env, svc, src);
+      await this.waitHealthy(env, svc, deadline);
+    }
     return { svc };
+  }
+
+  /** " (held by the environment of GWP-77)" when another environment of this runner holds the port. */
+  private async holderNote(env: EnvState, port: number): Promise<string> {
+    const h = this.holderEnv(env, port);
+    if (h) return ` (held by the environment of ${this.labelOf(h.env)}; it stops at its verdict)`;
+    const who = await portHolder(port).catch(() => null);
+    return who?.command ? ` (held by ${who.command}${who.pid ? `, pid ${who.pid}` : ''})` : '';
   }
 
   private portAllocator(env: EnvState): PortAllocator {
@@ -1943,7 +2240,15 @@ export class RunManager {
       for (const v of Object.values(vars)) rt.secrets.add(v);
     }
     const others = new Map(env.services.map((s) => [s.def.name.toLowerCase(), s]));
-    for (const [k, v] of Object.entries(svc.def.env)) out[k] = substitute(v, svc, others);
+    const view = this.portView(env);
+    const vars = servicePortVariables(
+      { name: svc.def.name, ports: svc.ports.map((p) => ({ name: p.name, port: p.port })) },
+      view,
+    );
+    const moved = this.movedPorts(env);
+    for (const [k, v] of Object.entries(svc.def.env))
+      out[k] = rewriteLoopbackPorts(substitute(v, svc, others, vars), moved);
+    for (const [k, v] of Object.entries(vars)) if (!(k in svc.def.env)) out[k] = v;
     for (const [i, p] of svc.def.ports.entries()) {
       const st = svc.ports[i];
       if (p.envVar && st) out[p.envVar] = String(st.port);
@@ -1955,7 +2260,11 @@ export class RunManager {
     const rt = this.rt(env, svc.def.name);
     const log = this.logPath(env, svc.def.name);
     const others = new Map(env.services.map((s) => [s.def.name.toLowerCase(), s]));
-    const argv = svc.def.cmd.map((a) => substitute(a, svc, others));
+    const cmdVars = servicePortVariables(
+      { name: svc.def.name, ports: svc.ports.map((p) => ({ name: p.name, port: p.port })) },
+      this.portView(env),
+    );
+    const argv = svc.def.cmd.map((a) => substitute(a, svc, others, cmdVars));
     let fd: number;
     try {
       fd = openSync(log, 'a');
@@ -2031,13 +2340,18 @@ export class RunManager {
     let ok = false;
     let detail: string | undefined;
     if (h.kind === 'http') {
-      const r = await probeHttp(substitute(h.url, svc, others), h.expect, this.deps.fetchImpl);
+      const vars = servicePortVariables(
+        { name: svc.def.name, ports: svc.ports.map((p) => ({ name: p.name, port: p.port })) },
+        this.portView(env),
+      );
+      const url = rewriteLoopbackPorts(substitute(h.url, svc, others, vars), this.movedPorts(env));
+      const r = await probeHttp(url, h.expect, this.deps.fetchImpl);
       ok = r.ok;
       detail = r.detail;
     } else if (h.kind === 'tcp') {
       const port =
         typeof h.port === 'number'
-          ? h.port
+          ? (svc.ports.find((p) => p.wanted === h.port)?.port ?? h.port)
           : svc.ports.find((p) => p.name.toLowerCase() === String(h.port).toLowerCase())?.port;
       if (!port) detail = `the health check names a port that the service does not have: ${h.port}`;
       else {
@@ -2307,6 +2621,8 @@ export class RunManager {
       health: string;
       ports: Array<{ name: string; port: number; url?: string }>;
     }>;
+    urls: { baseUrl: string | null; apiUrl: string | null };
+    queue: RunWaitingFor | null;
   } | null {
     const env = this.envs.get(envId);
     if (!env) return null;
@@ -2327,6 +2643,8 @@ export class RunManager {
         health: s.health,
         ports: s.ports.map((p) => ({ name: p.name, port: p.port, ...(p.url ? { url: p.url } : {}) })),
       })),
+      urls: envUrls(this.portView(env)),
+      queue: env.state === 'queued' ? (env.waitingFor ?? null) : null,
     };
   }
 
@@ -2440,6 +2758,7 @@ export class RunManager {
 
   private async tick(): Promise<void> {
     const now = Date.now();
+    this.wakeQueue();
     for (const env of [...this.envs.values()]) {
       // An environment that could not free its ports: re-checked every 30 s (read-only; nothing is signalled here).
       if (env.stopProblem && !this.stopping.has(env.envId)) {
