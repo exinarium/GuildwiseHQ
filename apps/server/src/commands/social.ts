@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { decryptSecret, encryptSecret } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { coverUrl, socialCoverSize } from '../blog/cover.ts';
 import { getRelease } from '../blog/releases.ts';
 import { SocialError } from '../blog/social-client.ts';
 import type { Ctx } from '../context.ts';
@@ -406,7 +407,7 @@ async function loadShareable(
         link: yt?.url ?? '',
         title: sp.title,
         description: c.summary,
-        imageUrl: `${origin}/blog/cover/${c.coverKey}.png`,
+        imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
         ...captionFor(network, c.captions, c.summary),
       };
     }
@@ -422,7 +423,7 @@ async function loadShareable(
       link,
       title: sp.title,
       description: c.summary,
-      imageUrl: `${origin}/blog/cover/${c.coverKey}.png`,
+      imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
       ...captionFor(network, c.captions, c.summary),
     };
   }
@@ -437,7 +438,7 @@ async function loadShareable(
     link: `${origin}/blog/${post.slug}?utm_source=${network}&utm_medium=social`,
     title: post.title,
     description: post.summary,
-    imageUrl: `${origin}/blog/cover/${content.coverImage.defaultKey}.png`,
+    imageUrl: coverUrl(origin, content.coverImage, socialCoverSize(network)),
     ...captionFor(network, content.social, content.summary),
   };
 }

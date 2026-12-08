@@ -11,6 +11,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireSession, requireSuperAdmin, requireUser } from '../auth/guards.ts';
+import { parseCoverAssetFile } from '../blog/cover.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
 import {
   EMBED_MARK,
@@ -31,6 +32,7 @@ import {
   postsCount,
   publishedTags,
 } from '../commands/blog.ts';
+import { readCoverAsset } from '../commands/blog-cover.ts';
 import { digestPreference, setDigestPreference, userOfUnsubscribeToken } from '../commands/blog-digest.ts';
 import { readBlogImage } from '../commands/blog-manual.ts';
 import { embedsVersion, publicVideoEmbed } from '../commands/video-posts.ts';
@@ -239,6 +241,23 @@ export function blogPublicRoutes(ctx: Ctx) {
         },
       );
     }
+
+    // Generated covers: content-addressed PNGs from blog_cover_assets, served in every deployment. The whole prefix is
+    // caught here, so a path that is not exactly <64 hex>-<size>.png answers 404 (never the SPA). The file name is checked
+    // in the handler (a params schema would answer 400); nothing from the URL reaches the file system.
+    app.get('/blog/cover/g/*', async (req, reply) => {
+      const m = parseCoverAssetFile((req.params as { '*'?: string })['*'] ?? '');
+      const data = m ? await readCoverAsset(ctx, m.assetKey, m.size) : null;
+      if (!m || !data) return reply.code(404).send();
+      return reply
+        .header('cache-control', 'public, max-age=31536000, immutable')
+        .header('etag', `"${m.assetKey}-${m.size}"`)
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('content-disposition', 'inline')
+        .type('image/png')
+        .send(data);
+    });
 
     // Images of hand-written articles: public only while the article is published; a super admin sees them any time
     // (the preview). The bytes are served as stored, never sniffed, in a sandbox.

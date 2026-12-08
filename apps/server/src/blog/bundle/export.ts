@@ -134,6 +134,17 @@ export function extract(tables: Record<string, DumpRow[]>): Extracted {
   for (const r of blogRows.filter((x) => x.status === 'published')) {
     const what = `post ${r.slug}`;
     const content = json(r.content, what) as Record<string, unknown>;
+    // a generated cover's images are not in a bundle: the post goes over with its stock cover
+    const cover = content.coverImage as Record<string, unknown> | undefined;
+    if (cover && typeof cover === 'object' && 'generated' in cover) {
+      const { generated: _generated, ...stock } = cover;
+      content.coverImage = stock;
+      findings.push({
+        item: what,
+        level: 'record',
+        message: 'generated cover not carried over; the stock cover is used',
+      });
+    }
     const candidate = {
       id: r.id,
       slug: r.slug,

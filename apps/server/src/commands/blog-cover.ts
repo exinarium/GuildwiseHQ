@@ -1,0 +1,158 @@
+import { createHash } from 'node:crypto';
+import {
+  BLOG_COVER_ASSET,
+  BLOG_COVER_ASSET_KEY_RE,
+  BLOG_COVER_SIZES,
+  type BlogContent,
+  type BlogCoverSize,
+  type BlogGeneratedCover,
+  BlogGeneratedCoverSchema,
+  type BlogPost,
+} from '@aom/shared';
+import type { Ctx } from '../context.ts';
+import { one, type Queryable, rows } from '../db/sql.ts';
+import { withTx } from '../db/tx.ts';
+import { badRequest, notFound } from '../errors.ts';
+import { blogStream, getPost, getPostRow, type Origin } from './blog.ts';
+import { SYSTEM_ACTOR, userActor } from './common.ts';
+
+/**
+ * Generated blog covers: three PNGs per cover, stored in `blog_cover_assets` under a key that is a hash of their
+ * content (computed here, never taken from a request). Served by `GET /blog/cover/g/<key>-<size>.png`; the URL is built
+ * by `blog/cover.ts` only. Nothing here touches the file system.
+ */
+
+const adminScope = { orgId: null, projectId: null, audience: 'admin' } as const;
+
+export type CoverImages = Record<BlogCoverSize, Buffer>;
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+
+/** Why `b` is not a PNG of exactly `size`, or null when it is. */
+export function coverImageProblem(b: unknown, size: BlogCoverSize): string | null {
+  if (!Buffer.isBuffer(b)) return 'no image';
+  if (b.length === 0) return 'the image is empty';
+  if (b.length > BLOG_COVER_ASSET.maxBytes) return 'the image is larger than 5 MB';
+  if (b.length < 24 || !b.subarray(0, 8).equals(PNG_SIGNATURE)) return 'not a PNG image';
+  if (b.subarray(12, 16).toString('latin1') !== 'IHDR') return 'not a PNG image';
+  const [w, h] = size.split('x').map(Number);
+  const width = b.readUInt32BE(16);
+  const height = b.readUInt32BE(20);
+  if (width !== w || height !== h) return `the image is ${width}x${height}, expected ${size}`;
+  return null;
+}
+
+/** The key of a cover: sha256 over the sha256 of each size's PNG, in `BLOG_COVER_SIZES` order. */
+export const coverAssetKey = (images: CoverImages): string =>
+  sha256(BLOG_COVER_SIZES.map((s) => sha256(images[s])).join('\n'));
+
+/** Stores the three PNGs of one generated cover; returns its key. Idempotent (same bytes, same key, no new rows). */
+export async function storeCoverAsset(
+  ctx: Ctx,
+  images: CoverImages,
+  by: { userId?: string } = {},
+): Promise<string> {
+  for (const size of BLOG_COVER_SIZES) {
+    const problem = coverImageProblem(images?.[size], size);
+    if (problem) throw badRequest('invalid_cover_image', `${size}: ${problem}`);
+  }
+  const key = coverAssetKey(images);
+  const now = ctx.clock.now();
+  await withTx(ctx.pool, async (tx) => {
+    for (const size of BLOG_COVER_SIZES) {
+      const data = images[size];
+      await tx.query(
+        `INSERT INTO blog_cover_assets (asset_key, size, bytes, sha256, data, created_by, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (asset_key, size) DO NOTHING`,
+        [key, size, data.length, sha256(data), data, by.userId ?? null, now],
+      );
+    }
+  });
+  return key;
+}
+
+/** The PNG of one size, or null. Called only with a key and size that passed the asset file pattern. */
+export async function readCoverAsset(ctx: Ctx, assetKey: string, size: BlogCoverSize): Promise<Buffer | null> {
+  if (!BLOG_COVER_ASSET_KEY_RE.test(assetKey) || !BLOG_COVER_SIZES.includes(size)) return null;
+  const r = await one<{ data: Buffer }>(
+    ctx.pool,
+    'SELECT data FROM blog_cover_assets WHERE asset_key=$1 AND size=$2',
+    [assetKey, size],
+  );
+  return r?.data ?? null;
+}
+
+/** Keys (of a chosen cover and its candidates) that are not stored in all three sizes. */
+export async function missingCoverAssets(db: Queryable, keys: string[]): Promise<string[]> {
+  const want = [...new Set(keys)];
+  if (!want.length) return [];
+  const valid = want.filter((k) => BLOG_COVER_ASSET_KEY_RE.test(k));
+  const found = valid.length
+    ? await rows<{ asset_key: string }>(
+        db,
+        `SELECT asset_key FROM blog_cover_assets WHERE asset_key = ANY($1::text[])
+          GROUP BY asset_key HAVING count(DISTINCT size) = $2`,
+        [valid, BLOG_COVER_SIZES.length],
+      )
+    : [];
+  const have = new Set(found.map((r) => r.asset_key));
+  return want.filter((k) => !have.has(k));
+}
+
+/** Refuses a generated cover whose images are not stored (a broken image on every page otherwise). */
+export async function assertCoverAssetsStored(db: Queryable, g: BlogGeneratedCover): Promise<void> {
+  const missing = new Set(await missingCoverAssets(db, [g.assetKey, ...(g.candidates ?? [])]));
+  if (!missing.size) return;
+  const message = 'no stored cover image has this key';
+  const errs: Array<{ field: string; message: string }> = [];
+  if (missing.has(g.assetKey)) errs.push({ field: 'coverImage.generated.assetKey', message });
+  for (const [i, k] of (g.candidates ?? []).entries())
+    if (missing.has(k)) errs.push({ field: `coverImage.generated.candidates.${i}`, message });
+  throw badRequest('validation_error', 'the generated cover refers to images that are not stored', errs);
+}
+
+/** A revision that does not mention `generated` keeps the post's current one. */
+export function keepGeneratedCover(next: BlogContent, prev: BlogContent): BlogContent {
+  if (next.coverImage?.generated || !prev.coverImage?.generated) return next;
+  return { ...next, coverImage: { ...next.coverImage, generated: prev.coverImage.generated } };
+}
+
+const sameCover = (a: BlogGeneratedCover | null | undefined, b: BlogGeneratedCover | null | undefined) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Choose (an object) or clear (null) the generated cover of a post: appends `BlogPostCoverChosen`. */
+export async function setGeneratedCover(
+  ctx: Ctx,
+  postId: string,
+  generated: BlogGeneratedCover | null,
+  by: Origin,
+): Promise<BlogPost> {
+  let value: BlogGeneratedCover | null = null;
+  if (generated !== null) {
+    const parsed = BlogGeneratedCoverSchema.safeParse(generated);
+    if (!parsed.success)
+      throw badRequest(
+        'validation_error',
+        'invalid generated cover',
+        parsed.error.issues.map((i) => ({
+          field: ['coverImage', 'generated', ...i.path].join('.'),
+          message: i.message,
+        })),
+      );
+    value = parsed.data;
+  }
+  const r = await getPostRow(ctx, 'id', postId);
+  if (!r) throw notFound('post not found', 'post_not_found');
+  if (value) await assertCoverAssetsStored(ctx.pool, value);
+  if (sameCover((r.content as BlogContent).coverImage?.generated, value)) return getPost(ctx, 'id', postId);
+  await ctx.store.append([
+    {
+      streamId: blogStream(postId),
+      event: { type: 'BlogPostCoverChosen', payload: { postId, generated: value, by } },
+      actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+      scope: adminScope,
+    },
+  ]);
+  return getPost(ctx, 'id', postId);
+}

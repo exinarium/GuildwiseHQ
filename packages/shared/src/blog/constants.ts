@@ -17,6 +17,15 @@ export const BLOG_AUTHOR = 'The Guildwise HQ team';
 /** One branded cover per tag, in apps/web/public/blog/. */
 export const BLOG_COVER_KEYS = BLOG_TAG_KEYS;
 
+/** Sizes of a generated cover: social/OG card, square (Instagram), 16:9 (video, wide). */
+export const BLOG_COVER_SIZES = ['1200x630', '1080x1080', '1280x720'] as const;
+export type BlogCoverSize = (typeof BLOG_COVER_SIZES)[number];
+/** A generated cover's key: the server's sha256 (hex) over its three PNGs. */
+export const BLOG_COVER_ASSET_KEY_RE = /^[0-9a-f]{64}$/;
+/** The file part of a generated cover URL: `<assetKey>-<size>.png`. */
+export const BLOG_COVER_ASSET_FILE_RE = /^([0-9a-f]{64})-(1200x630|1080x1080|1280x720)\.png$/;
+export const BLOG_COVER_ASSET = { maxBytes: 5 * 1024 * 1024, candidatesMax: 8 } as const;
+
 export const BLOG_STATUSES = ['draft', 'in_review', 'published', 'rejected', 'unpublished'] as const;
 export type BlogStatus = (typeof BLOG_STATUSES)[number];
 
