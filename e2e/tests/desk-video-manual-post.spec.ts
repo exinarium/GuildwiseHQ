@@ -19,7 +19,8 @@ test('the Desk item offers the Reels copy download and the video post, with no t
   const api = await apiAs(MEMBER.email, MEMBER.password);
   const projects = (await (await api.get('/api/projects')).json()).projects;
   const projectId = projects.find((p: { key: string }) => p.key === 'TOY').id;
-  const orgId = (await q<{ org_id: string }>('SELECT org_id FROM projects WHERE id=$1', [projectId]))[0]!.org_id;
+  const orgId = (await q<{ org_id: string }>('SELECT org_id FROM projects WHERE id=$1', [projectId]))[0]!
+    .org_id;
   await q(
     `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, blocking, data, created_at, updated_at)
      VALUES ($1,$2,$3,'alert','video_manual_post',$4,false,$5,now(),now())`,
