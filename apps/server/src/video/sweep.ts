@@ -49,7 +49,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
-import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
+import { type ComposeFn, composeNext } from './compose.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
@@ -81,6 +81,13 @@ import {
   releaseOutdatedWaits,
 } from './render-jobs.ts';
 import { renderWorkerWatch, reportServerRender } from './render-workers.ts';
+import {
+  closeThumbnailNotice,
+  raiseThumbnailNotice,
+  thumbnailBackgroundFor,
+  uploadRenderOf,
+  writeThumbnailBackground,
+} from './thumbnail.ts';
 import { watchUrl, YouTubeError } from './youtube.ts';
 
 /**
@@ -117,7 +124,14 @@ export interface RenderOutcome {
 }
 export type RenderFn = (
   script: VideoScript,
-  opts: { outDir: string; log: (l: string) => void; encodeThreads?: number; renderLabel?: string },
+  opts: {
+    outDir: string;
+    log: (l: string) => void;
+    encodeThreads?: number;
+    renderLabel?: string;
+    /** A local picture for the generated thumbnail (absent: the plain template). */
+    thumbnailBackground?: string | null;
+  },
 ) => Promise<RenderOutcome>;
 
 export interface SweepDeps {
@@ -157,6 +171,7 @@ const defaultRender: RenderFn = async (script, opts) => {
     log: opts.log,
     encodeThreads: opts.encodeThreads,
     renderLabel: opts.renderLabel,
+    thumbnailBackground: opts.thumbnailBackground ?? null,
   });
 };
 
@@ -322,13 +337,17 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
     );
     void extendLease(ctx, held, IN_PROCESS_LEASE_MS).catch(() => {});
   }, 30_000);
+  let bgFile: string | null = null;
   try {
     const script = post?.script as VideoScript | null;
     if (!script) throw new Error('the post has no script');
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
+    // the generated thumbnail's background (never an artifact; removed after the render)
+    bgFile = await thumbnailBackgroundFile(ctx, post, join(outDir, THUMB_BACKGROUND_FILE));
     const out = await (deps.render ?? defaultRender)(script, {
       outDir,
+      ...(bgFile ? { thumbnailBackground: bgFile } : {}),
       encodeThreads: ctx.config.videoEncodeThreads,
       renderLabel: `post ${r.post_id} render ${r.id}`,
       // also to the worker log: render.log is only written at the end, so a killed render would leave nothing
@@ -364,8 +383,27 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
     ctx.log.warn({ err, postId: r.post_id }, 'video render failed');
   } finally {
     clearInterval(beat);
+    if (bgFile) await rm(bgFile, { force: true }).catch(() => {});
   }
   return true;
+}
+
+/** The scratch file of a generated thumbnail's background inside the render directory (never recorded or uploaded). */
+export const THUMB_BACKGROUND_FILE = '.thumb-background';
+
+/** Writes the post's thumbnail background next to the render; null (the plain template) when there is none or it fails. */
+async function thumbnailBackgroundFile(
+  ctx: Ctx,
+  post: Row | undefined,
+  file: string,
+): Promise<string | null> {
+  try {
+    const ref = await thumbnailBackgroundFor(ctx, post);
+    return ref ? await writeThumbnailBackground(ctx, ref, file) : null;
+  } catch (err) {
+    ctx.log.warn({ err, postId: post?.id }, 'thumbnail background: the plain thumbnail is used');
+    return null;
+  }
 }
 
 // ---- uploads
@@ -527,15 +565,7 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
   const now = ctx.clock.now();
   let post = await one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [share.post_id]);
   // the render the owner approved (older posts pin it), else the render of the revision that was scheduled
-  const render = post
-    ? await one(
-        ctx.pool,
-        post.approved_render_id
-          ? 'SELECT * FROM video_renders WHERE id=$1'
-          : 'SELECT * FROM video_renders WHERE post_id=$1 AND revision=$2',
-        post.approved_render_id ? [post.approved_render_id] : [post.id, post.revision],
-      )
-    : undefined;
+  const render = post ? await uploadRenderOf(ctx, post) : undefined;
   const skip = async (why: string) =>
     exec(
       ctx.pool,
@@ -691,19 +721,24 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
       }
     };
     const thumb = artifactPath(ctx, artifacts, 'thumb');
-    // an article's branded 1280x720 image when its blog post has one, else the render's own thumbnail
-    const pick = post.format === 'long' ? await youtubeThumbnail(ctx, post, thumb) : null;
-    if (pick) {
-      if (pick.warning) warn(pick.warning);
+    // the render's own thumbnail: the generated thumb.jpg or the template thumb.png (for article videos too)
+    if (post.format === 'long' && thumb && existsSync(thumb))
       await step('thumbnail', async () => {
-        const info = await call((t) => ctx.youtube.channelMine(t));
-        if (info.verified === false) {
-          warn('thumbnail: skipped, the channel is not phone-verified (YouTube refuses custom thumbnails)');
-          return;
+        try {
+          await call((t) => ctx.youtube.setThumbnail(t, videoId, thumb));
+        } catch (err) {
+          // a 403: custom thumbnails need a verified channel. One Desk notice per channel; step() records the step as
+          // skipped with YouTube's own text, and the upload goes on without a custom thumbnail
+          if (err instanceof YouTubeError && err.kind === 'forbidden')
+            await raiseThumbnailNotice(ctx, ch, alertVideoOnce).catch((e) =>
+              ctx.log.error({ err: e }, 'the thumbnail notice could not be raised'),
+            );
+          throw err;
         }
-        await call((t) => ctx.youtube.setThumbnail(t, videoId, pick.image));
+        await closeThumbnailNotice(ctx, ch).catch((e) =>
+          ctx.log.error({ err: e }, 'the thumbnail notice could not be closed'),
+        );
       });
-    }
     const vtt = artifactPath(ctx, artifacts, 'captionsVtt');
     if (vtt && existsSync(vtt))
       await step('captions', () => call((t) => ctx.youtube.insertCaption(t, videoId, vtt, 'en')));

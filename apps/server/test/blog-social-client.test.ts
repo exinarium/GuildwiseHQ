@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createSocialClient,
   GRAPH_VERSION,
@@ -179,5 +182,58 @@ describe('Facebook and LinkedIn adapters', () => {
     expect(JSON.parse(init.body as string).commentary).toBe(
       'Agents \\(v2\\) \\@team: a\\_b \\| c\n\n#AI #LLMOps',
     );
+  });
+});
+
+describe('a local picture (imageFile)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'share-image-'));
+  const file = join(dir, 'thumb.jpg');
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 0xff, 0xd9]);
+  writeFileSync(file, JPEG);
+  afterEach(() => vi.unstubAllGlobals());
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const bytesOf = (body: unknown) => Buffer.from(body as Uint8Array);
+
+  it('Bluesky uploads the file bytes as image/jpeg and never fetches imageUrl', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith('createSession')) return json(200, { accessJwt: 'jwt', did: 'did:plc:abc' });
+      if (url.endsWith('uploadBlob')) return json(200, { blob: { $type: 'blob', size: JPEG.length } });
+      if (url.endsWith('createRecord'))
+        return json(200, { uri: 'at://did:plc:abc/app.bsky.feed.post/3kabc', cid: 'c' });
+      throw new Error(`unexpected ${url}`);
+    });
+    await createSocialClient().post('bluesky', { ...payload(BSKY_CREDS), imageFile: file });
+    expect(calls.some((c) => c.url.includes('ai-agents.png'))).toBe(false);
+    const up = calls.find((c) => c.url.endsWith('uploadBlob'));
+    expect(up).toBeDefined();
+    expect(((up?.init.headers ?? {}) as Record<string, string>)['content-type']).toBe('image/jpeg');
+    expect(bytesOf(up?.init.body).equals(JPEG)).toBe(true);
+    const rec = JSON.parse(calls.find((c) => c.url.endsWith('createRecord'))?.init.body as string);
+    expect(rec.record.embed.external.thumb).toEqual({ $type: 'blob', size: JPEG.length });
+  });
+
+  it('LinkedIn uploads the file bytes and never fetches imageUrl', async () => {
+    const f = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('initializeUpload'))
+        return json(200, {
+          value: { uploadUrl: 'https://upload.linkedin.example/u', image: 'urn:li:image:1' },
+        });
+      if (url === 'https://upload.linkedin.example/u') return new Response('', { status: 201 });
+      if (url === 'https://api.linkedin.com/rest/posts')
+        return json(201, {}, { 'x-restli-id': 'urn:li:share:9' });
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal('fetch', f);
+    await createSocialClient().post('linkedin', { ...payload('tok-tok-tok-tok'), imageFile: file });
+    const urls = f.mock.calls.map((c) => c[0]);
+    expect(urls.some((u) => u.includes('ai-agents.png'))).toBe(false);
+    const put = f.mock.calls.find((c) => c[0] === 'https://upload.linkedin.example/u');
+    expect(put?.[1]?.method).toBe('PUT');
+    expect(bytesOf(put?.[1]?.body).equals(JPEG)).toBe(true);
+    const post = f.mock.calls.find((c) => c[0] === 'https://api.linkedin.com/rest/posts');
+    expect(JSON.stringify(JSON.parse(post?.[1]?.body as string))).toContain('urn:li:image:1');
   });
 });

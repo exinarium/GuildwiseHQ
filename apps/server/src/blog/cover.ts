@@ -37,8 +37,7 @@ export const socialCoverSize = (n: SocialChannelNetwork): BlogCoverSize =>
   n === 'instagram' ? '1080x1080' : '1200x630';
 
 /**
- * THE choice of picture per network for a blog post. Used by the share sweep (social.ts), the YouTube upload (sweep.ts)
- * and the approval screens (DTOs), so what the owner sees is what is sent.
+ * THE choice of picture per network for a blog post. Used by the share sweep (social.ts) and the approval screens (DTOs), so what the owner sees is what is sent.
  */
 export function imageForNetwork(origin: string, cover: CoverRef, target: CoverTarget): NetworkImage {
   const source = validKey(cover.composed?.assetKey)
@@ -48,10 +47,9 @@ export function imageForNetwork(origin: string, cover: CoverRef, target: CoverTa
       : 'stock';
   switch (target) {
     case 'youtube':
-      // only the branded image replaces the video's own thumbnail (a raw background never does)
-      return source === 'composed'
-        ? { target, source, size: '1280x720', url: coverUrl(origin, cover, '1280x720') }
-        : { target, source: 'video', size: null, url: null };
+      // a video always goes out with its own thumbnail (the render composes it from the same background with a short
+      // title, or the plain template), never the blog post's branded image
+      return { target, source: 'video', size: null, url: null };
     case 'instagram':
       // Instagram gets the video; the square branded image is the Reel cover of the article's Short
       // (video/instagram-cover.ts), not a picture of its own

@@ -66,7 +66,6 @@ import {
 } from '@aom/shared';
 import { appVersion } from '../app-version.ts';
 import type { AuthSession } from '../auth/sessions.ts';
-import { imageForNetwork } from '../blog/cover.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
 import { loadReleases } from '../blog/releases.ts';
 import type { Ctx } from '../context.ts';
@@ -85,7 +84,7 @@ import { instagramCoverKeys, instagramCoverPreviewPath, readIgCover } from '../v
 import { LIBRARY_MARKER, type LibraryEntry, libraryCatalog, libraryFile } from '../video/library.ts';
 import { renderWorkerHealth } from '../video/render-workers.ts';
 import { watchUrl } from '../video/youtube.ts';
-import { coverRefOf, type Origin } from './blog.ts';
+import type { Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
 function reelsCopyOf(s: Row, ctx: Ctx): VideoReelsCopy | null {
@@ -372,6 +371,7 @@ const ARTIFACT_NAMES: Record<string, string> = {
   'captions.vtt': 'captionsVtt',
   'captions.srt': 'captionsSrt',
   'thumb.png': 'thumb',
+  'thumb.jpg': 'thumb',
   'script.json': 'script',
   'render.log': 'log',
   'description.txt': 'description',
@@ -478,7 +478,6 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
     rows(ctx.pool, `SELECT id, parent_id FROM video_posts WHERE parent_id = ANY($1::uuid[])`, [ids]),
     rows(ctx.pool, `SELECT * FROM social_posts WHERE kind='video' AND ref = ANY($1::text[])`, [ids]),
   ]);
-  const thumbs = await brandedThumbnails(ctx, ps);
   const covers = await instagramCoverKeys(ctx, ps);
   const cpShares = crossPosts.length
     ? await rows(
@@ -573,34 +572,11 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
       crossPost,
       // only when the draft came with a thumbnail brief: every other post keeps the JSON it had
       ...(p.thumbnail_brief ? { thumbnailImage: { generated: p.thumbnail_brief as VideoThumbnail } } : {}),
-      ...(thumbs.has(p.id) ? { youtubeThumbnailUrl: thumbs.get(p.id) } : {}),
       ...(covers.has(p.id)
         ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) }
         : {}),
     };
   });
-}
-
-/**
- * The branded 1280x720 image YouTube gets as the thumbnail, per long article video whose blog post has one (the same
- * choice the upload makes). Other videos are not in the map, so their JSON stays as it was.
- */
-async function brandedThumbnails(ctx: Ctx, ps: Row[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const articles = ps.filter((p) => p.kind === 'article' && p.format === 'long');
-  if (!articles.length) return out;
-  const posts = await rows(
-    ctx.pool,
-    `SELECT slug, content, cover_composed FROM blog_posts
-      WHERE cover_composed IS NOT NULL AND slug = ANY($1::text[])`,
-    [[...new Set(articles.map((p) => p.ref as string))]],
-  );
-  for (const p of articles) {
-    const b = posts.find((r) => r.slug === p.ref);
-    const pick = b ? imageForNetwork('', coverRefOf(b), 'youtube') : null;
-    if (pick?.source === 'composed' && pick.url) out.set(p.id, pick.url);
-  }
-  return out;
 }
 
 export async function getVideoPost(ctx: Ctx, id: string): Promise<VideoPost> {

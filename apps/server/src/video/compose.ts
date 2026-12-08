@@ -1,14 +1,12 @@
-import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BlogComposedCover, BlogContent } from '@aom/shared';
+import type { BlogContent } from '@aom/shared';
 import type { ComposedImages, CompositionInput } from '@aom/video';
-import { imageForNetwork } from '../blog/cover.ts';
-import { coverRefOf, needsComposition } from '../commands/blog.ts';
+import { needsComposition } from '../commands/blog.ts';
 import { type CoverImages, readCoverAsset, recordComposedCover } from '../commands/blog-cover.ts';
 import type { Ctx } from '../context.ts';
-import { one, type Row, rows } from '../db/sql.ts';
+import { rows } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
 
 /**
@@ -107,31 +105,4 @@ export async function composeNext(ctx: Ctx, deps: { compose?: ComposeFn } = {}):
     await rm(dir, { recursive: true, force: true });
   }
   return true;
-}
-
-/** YouTube's limit for thumbnails.set. */
-export const YOUTUBE_THUMB_MAX_BYTES = 2 * 1024 * 1024;
-
-/**
- * The thumbnail a long video gets: an article's branded 1280x720 image when its blog post has one (and it is within
- * YouTube's limit), else the render's own thumb.png, exactly as before. Null: no thumbnail.
- */
-export async function youtubeThumbnail(
-  ctx: Ctx,
-  post: Row,
-  renderThumb: string | null,
-): Promise<{ image: string | Buffer; source: 'composed' | 'video'; warning?: string } | null> {
-  const own = renderThumb && existsSync(renderThumb) ? renderThumb : null;
-  if (post.kind === 'article') {
-    const r = await one(ctx.pool, 'SELECT content, cover_composed FROM blog_posts WHERE slug=$1', [post.ref]);
-    if (r && imageForNetwork('', coverRefOf(r), 'youtube').source === 'composed') {
-      const data = await readCoverAsset(ctx, (r.cover_composed as BlogComposedCover).assetKey, '1280x720');
-      if (data && data.length <= YOUTUBE_THUMB_MAX_BYTES) return { image: data, source: 'composed' };
-      const warning = data
-        ? "thumbnail: the branded image is over 2 MB, the video's own thumbnail was used"
-        : "thumbnail: the branded image was not found, the video's own thumbnail was used";
-      return own ? { image: own, source: 'video', warning } : null;
-    }
-  }
-  return own ? { image: own, source: 'video' } : null;
 }

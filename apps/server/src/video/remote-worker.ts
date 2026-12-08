@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   RENDER_HEARTBEAT_MS,
@@ -9,6 +10,9 @@ import {
   RenderClaimResponseSchema,
   type RenderJobInput,
   RenderJobInputSchema,
+  THUMBNAIL_BACKGROUND_PATH_RE,
+  type ThumbnailBackgroundRef,
+  WORKER_VERSION_HEADER,
 } from '@aom/shared';
 import {
   type EncoderChoice,
@@ -127,6 +131,8 @@ export type RemoteRenderFn = (
     onGpuFailure: (reason: string) => void;
     /** Called at the start of each render step. */
     onStep?: (step: RenderStep) => void;
+    /** A local picture for the generated thumbnail (absent: the plain template). */
+    thumbnailBackground?: string | null;
   },
 ) => Promise<RemoteRenderResult>;
 
@@ -146,6 +152,9 @@ export interface RemoteWorkerDeps {
   gpu?: GpuMutex;
 }
 
+/** Largest thumbnail background the worker downloads, whatever the server announces. */
+const THUMB_BACKGROUND_MAX_BYTES = 5 * 1024 * 1024;
+
 const defaultRender: RemoteRenderFn = async (script, opts) => {
   const { renderScript } = await import('./renders.ts');
   const r = await renderScript(script, {
@@ -156,6 +165,7 @@ const defaultRender: RemoteRenderFn = async (script, opts) => {
     gpu: opts.gpu,
     onGpuFailure: opts.onGpuFailure,
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
+    thumbnailBackground: opts.thumbnailBackground ?? null,
   });
   return {
     artifacts: { ...r.artifacts },
@@ -175,6 +185,7 @@ export class RemoteWorker {
   private readonly log: (line: string) => void;
   private readonly version: string | null;
   private readonly gpu: GpuMutex;
+  private readonly fetch: typeof fetch;
 
   constructor(
     private readonly cfg: RemoteWorkerConfig,
@@ -183,7 +194,8 @@ export class RemoteWorker {
     this.sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((l) => console.log(l));
     this.version = deps.version !== undefined ? deps.version : appVersion();
-    this.api = new WorkerApi(cfg.serverUrl, cfg.token, this.version, deps.fetch ?? fetch);
+    this.fetch = deps.fetch ?? fetch;
+    this.api = new WorkerApi(cfg.serverUrl, cfg.token, this.version, this.fetch);
     this.gpu = deps.gpu ?? memoryGpuMutex();
   }
 
@@ -215,6 +227,39 @@ export class RemoteWorker {
   /** A server-relative link resolved against AOM_RENDER_SERVER_URL; another origin is refused (see WorkerApi). */
   resolve(path: string): string {
     return this.api.resolve(path);
+  }
+
+  /**
+   * Downloads the generated thumbnail's background: a public cover asset on this worker's own server, fetched WITHOUT
+   * the bearer token, capped by its size and checked by its sha256. Any problem: null (the plain thumbnail is used).
+   */
+  async fetchBackground(ref: ThumbnailBackgroundRef, file: string): Promise<string | null> {
+    try {
+      if (!THUMBNAIL_BACKGROUND_PATH_RE.test(ref.path)) throw new Error('not a cover picture path');
+      const res = await this.fetch(this.resolve(ref.path), {
+        method: 'GET',
+        redirect: 'error',
+        ...(this.version ? { headers: { [WORKER_VERSION_HEADER]: this.version } } : {}),
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const max = Math.min(ref.bytes, THUMB_BACKGROUND_MAX_BYTES);
+      const chunks: Buffer[] = [];
+      let n = 0;
+      for await (const c of res.body as AsyncIterable<Uint8Array>) {
+        n += c.length;
+        if (n > max) throw new Error('larger than announced');
+        chunks.push(Buffer.from(c));
+      }
+      const data = Buffer.concat(chunks);
+      if (data.length !== ref.bytes) throw new Error('size does not match');
+      if (createHash('sha256').update(data).digest('hex') !== ref.sha256)
+        throw new Error('hash does not match');
+      await writeFile(file, data);
+      return file;
+    } catch (err) {
+      this.log(`render worker: thumbnail background: ${(err as Error).message}; the plain thumbnail is used`);
+      return null;
+    }
   }
 
   private call(
@@ -305,6 +350,9 @@ export class RemoteWorker {
       await heartbeat();
       await rm(outDir, { recursive: true, force: true });
       await mkdir(outDir, { recursive: true });
+      const bg = input.options.thumbnailBackground
+        ? await this.fetchBackground(input.options.thumbnailBackground, join(outDir, '.thumb-background'))
+        : null;
       // on NVENC the whole render holds the host GPU (voice, browser, every encode): the image model is never loaded
       // next to it. The wait is bounded by one image job plus its unload; heartbeats keep running meanwhile.
       if (this.encoder.encoder === 'nvenc') {
@@ -327,6 +375,7 @@ export class RemoteWorker {
       }
       const out = await (this.deps.render ?? defaultRender)(input.script, {
         outDir,
+        ...(bg ? { thumbnailBackground: bg } : {}),
         log: (l) => this.log(`video render: ${l}`),
         ...(this.cfg.encodeThreads ? { encodeThreads: this.cfg.encodeThreads } : {}),
         renderLabel: input.options.label,

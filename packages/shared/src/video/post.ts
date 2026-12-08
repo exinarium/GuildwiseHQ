@@ -339,11 +339,6 @@ export const VideoPostSchema = z.object({
   /** Present only when the draft came with a thumbnail brief (no picture yet). */
   thumbnailImage: z.object({ generated: VideoThumbnailSchema }).optional(),
   /**
-   * A long article video whose blog post has a branded image: that image's 1280x720 address, which YouTube gets as the
-   * thumbnail. Absent for every other video (the render's own thumbnail is used).
-   */
-  youtubeThumbnailUrl: z.string().nullable().optional(),
-  /**
    * An article Short whose blog post has a branded image: that image's 1080x1080 address, which Instagram gets as the
    * Reel cover. Absent for every other video (Instagram picks its own cover).
    */

@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { COVER_TARGETS } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { coverUrl, imageForNetwork, squareImageUrl } from '../src/blog/cover.ts';
@@ -28,8 +27,6 @@ import {
   type ComposeFn,
   composeNext,
   resetComposeBackoff,
-  YOUTUBE_THUMB_MAX_BYTES,
-  youtubeThumbnail,
 } from '../src/video/compose.ts';
 import { videoTick } from '../src/video/sweep.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
@@ -55,23 +52,19 @@ describe('the picture per network (imageForNetwork)', () => {
   });
 
   it.each([
-    ['stock', stock, 'stock', `${O}/blog/cover/ai-agents.png`, null],
-    ['generated', generated, 'generated', `${O}/blog/cover/g/${G}-1200x630.png`, null],
-    [
-      'composed',
-      composed,
-      'composed',
-      `${O}/blog/cover/g/${C}-1200x630.png`,
-      `${O}/blog/cover/g/${C}-1280x720.png`,
-    ],
-  ])('a %s cover', (_n, cover, source, card, youtube) => {
+    ['stock', stock, 'stock', `${O}/blog/cover/ai-agents.png`],
+    ['generated', generated, 'generated', `${O}/blog/cover/g/${G}-1200x630.png`],
+    ['composed', composed, 'composed', `${O}/blog/cover/g/${C}-1200x630.png`],
+  ])('a %s cover', (_n, cover, source, card) => {
     for (const t of ['blog', 'facebook', 'linkedin', 'x', 'bluesky'] as const)
       expect(imageForNetwork(O, cover, t)).toEqual({ target: t, source, size: '1200x630', url: card });
-    expect(imageForNetwork(O, cover, 'youtube')).toEqual(
-      youtube
-        ? { target: 'youtube', source: 'composed', size: '1280x720', url: youtube }
-        : { target: 'youtube', source: 'video', size: null, url: null },
-    );
+    // YouTube: the video's own thumbnail, whatever the cover (the render composes it with a short title)
+    expect(imageForNetwork(O, cover, 'youtube')).toEqual({
+      target: 'youtube',
+      source: 'video',
+      size: null,
+      url: null,
+    });
     // Instagram: video only, whatever the cover
     expect(imageForNetwork(O, cover, 'instagram')).toEqual({
       target: 'instagram',
@@ -180,12 +173,13 @@ describe('recording the branded image', () => {
     expect(page).toContain(`content="${hero}"`);
     expect(page).not.toContain(`/blog/cover/g/${bg}-`);
     expect((await get(`/blog/cover/g/${key}-1200x630.png`)).statusCode).toBe(200);
-    // the platform view: the per-network choice, the square image and no pending work
+    // the platform view: the per-network choice (YouTube keeps the video's own thumbnail), the square image and no
+    // pending work
     expect(done.coverImages?.find((i) => i.target === 'youtube')).toEqual({
       target: 'youtube',
-      source: 'composed',
-      size: '1280x720',
-      url: `/blog/cover/g/${key}-1280x720.png`,
+      source: 'video',
+      size: null,
+      url: null,
     });
     expect(done.squareImageUrl).toBe(`/blog/cover/g/${key}-1080x1080.png`);
     expect(done.composedPending).toBe(false);
@@ -381,57 +375,5 @@ describe('composing (the video worker step)', () => {
     expect(seen).toHaveLength(0);
     await videoTick(t.app.ctx, { role: 'render', compose: fakeCompose(seen) });
     expect(seen).toHaveLength(1);
-  });
-});
-
-describe('the YouTube thumbnail', () => {
-  const thumbFile = () => {
-    const f = join(mkdtempSync(join(tmpdir(), 'thumb-')), 'thumb.png');
-    writeFileSync(f, solidPng(1280, 720));
-    return f;
-  };
-
-  it('an article whose post has a branded image gets its 1280x720 bytes', async () => {
-    const { post, bg } = await publishWithBackground();
-    const img = coverImages([8, 8, 8]);
-    await recordComposedCover(t.app.ctx, post.id, img, { backgroundKey: bg, title: post.title }, {});
-    const thumb = thumbFile();
-    const pick = await youtubeThumbnail(t.app.ctx, { kind: 'article', ref: post.slug }, thumb);
-    expect(pick?.source).toBe('composed');
-    const bytes = pick?.image;
-    expect(Buffer.isBuffer(bytes) && bytes.equals(img['1280x720'])).toBe(true);
-    expect(pick?.warning).toBeUndefined();
-  });
-
-  it('without one (or for other videos) it is the render thumbnail path, as before', async () => {
-    const { post } = await publishWithBackground();
-    const thumb = thumbFile();
-    expect(await youtubeThumbnail(t.app.ctx, { kind: 'article', ref: post.slug }, thumb)).toEqual({
-      image: thumb,
-      source: 'video',
-    });
-    expect(await youtubeThumbnail(t.app.ctx, { kind: 'release', ref: '1.2.0' }, thumb)).toEqual({
-      image: thumb,
-      source: 'video',
-    });
-    expect(await youtubeThumbnail(t.app.ctx, { kind: 'tutorial', ref: 'x' }, null)).toBeNull();
-    expect(
-      await youtubeThumbnail(t.app.ctx, { kind: 'tutorial', ref: 'x' }, join(dirname(thumb), 'none.png')),
-    ).toBeNull();
-  });
-
-  it('a branded image over 2 MB falls back to the render thumbnail with a warning', async () => {
-    const { post, bg } = await publishWithBackground();
-    const img = coverImages([9, 9, 9]);
-    await recordComposedCover(t.app.ctx, post.id, img, { backgroundKey: bg, title: post.title }, {});
-    const key = (await getPostRow(t.app.ctx, 'id', post.id))?.cover_composed.assetKey;
-    await q(`UPDATE blog_cover_assets SET data=$2 WHERE asset_key=$1 AND size='1280x720'`, [
-      key,
-      Buffer.alloc(YOUTUBE_THUMB_MAX_BYTES + 1),
-    ]);
-    const thumb = thumbFile();
-    const pick = await youtubeThumbnail(t.app.ctx, { kind: 'article', ref: post.slug }, thumb);
-    expect(pick).toMatchObject({ image: thumb, source: 'video' });
-    expect(pick?.warning).toMatch(/over 2 MB/);
   });
 });

@@ -217,25 +217,6 @@ afterEach(() => {
 });
 
 describe('Videos tab', () => {
-  it("shows the article's branded picture as the YouTube thumbnail only when the video has one", async () => {
-    const url = `/blog/cover/g/${'ab'.repeat(32)}-1280x720.png`;
-    posts = [video({ youtubeThumbnailUrl: url })];
-    const first = wrap(<PlatformVideo />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByTestId('video-open-my-article-long'));
-    const fig = await screen.findByTestId('video-youtube-thumbnail');
-    expect(fig.querySelector('img')?.getAttribute('src')).toBe(url);
-    expect(fig.textContent).toContain("YouTube thumbnail: the article's branded picture");
-    expect(fig.textContent).not.toContain('ab'.repeat(32));
-    first.unmount();
-
-    posts = [video()];
-    wrap(<PlatformVideo />);
-    await user.click(await screen.findByTestId('video-open-my-article-long'));
-    await screen.findByTestId('video-player');
-    expect(screen.queryByTestId('video-youtube-thumbnail')).toBeNull();
-  });
-
   it("shows the article's branded square as the Instagram Reel cover only when the video has one", async () => {
     const url = `/blog/cover/g/${'cd'.repeat(32)}-1080x1080.png`;
     posts = [

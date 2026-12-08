@@ -43,7 +43,7 @@ export async function browserJobsFor(
   return jobs;
 }
 
-const KICKER = { article: 'New article', release: "What's new", tutorial: 'Tutorial' } as const;
+export const KICKER = { article: 'New article', release: "What's new", tutorial: 'Tutorial' } as const;
 
 export function thumbnailJob(script: VideoScript, out: string): PngJob {
   return { html: thumbnailHtml(script.title, KICKER[script.kind]), out, ...THUMB_SIZE };

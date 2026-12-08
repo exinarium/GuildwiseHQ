@@ -18,6 +18,9 @@ export const VIDEO_LIMITS = {
   cueGapSeconds: 0.7,
 } as const;
 
+/** The generated thumbnail shows a title of at most this many whole words. */
+export const THUMBNAIL_TITLE_MAX_WORDS = 5;
+
 export const VIDEO_KINDS = ['article', 'release', 'tutorial'] as const;
 export const VIDEO_FORMATS = ['long', 'short'] as const;
 export type VideoKind = (typeof VIDEO_KINDS)[number];
@@ -96,6 +99,13 @@ export const VideoScriptSchema = z
     /** The article slug, release version or topic id the video is about (for the description link). */
     ref: text(120).optional(),
     title: text(VIDEO_LIMITS.youtube.title),
+    /** Up to 5 whole words for the generated thumbnail (the writer's short title). Absent: derived from `title`. */
+    thumbnailTitle: text(40)
+      .refine(
+        (s) => s.split(/\s+/u).filter(Boolean).length <= THUMBNAIL_TITLE_MAX_WORDS,
+        `at most ${THUMBNAIL_TITLE_MAX_WORDS} words`,
+      )
+      .optional(),
     cues: z.array(VideoCueSchema).min(1).max(80),
     chapters: z.array(z.object({ title: text(80), fromCue: z.number().int().min(0) })).max(20),
     meta: VideoMetaSchema,

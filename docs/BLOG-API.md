@@ -114,7 +114,8 @@ stock cover. A post submitted with its own `generated` cover gets no job. A post
 background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
 cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its
 1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
-for the post gets the 1280x720 size as its thumbnail. When the post's Short goes to Instagram, the 1080x1080 size is
+for the post keeps its own thumbnail (made in the render from the same generated background with a short title, see
+the YouTube section). When the post's Short goes to Instagram, the 1080x1080 size is
 the Reel's cover (`cover_url`): Instagram takes JPEG covers only and fetches them itself, so the server also serves the
 square as `<assetKey>-1080x1080.jpg` (encoded once from the stored PNG, same headers). The JPEG answers only for a key that is some post's current
 branded picture (any other key is 404), and new encodes are limited per address and per minute (429 with
@@ -692,8 +693,9 @@ waits for the owner (there is no limit of one a day: the schedule decides when a
 at once. `unlisted` and `private` are set at once. Fields: `categoryId` `28`, `defaultLanguage` and
 `defaultAudioLanguage` `en`, `selfDeclaredMadeForKids` false, `containsSyntheticMedia` false (the description says "Narrated
 with a synthetic voice."). Steps: resumable `videos.insert` (resumed after a 5xx or a dropped connection; the session is kept
-in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos; skipped with a warning when the channel is not
-phone-verified), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
+in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos: the generated `thumb.jpg` when the render made one, else the
+template `thumb.png`; a 403 is skipped with a warning and one Desk notice per channel, closed by the next thumbnail that is
+set), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
 to read back what YouTube did: a video that stayed private although another privacy was asked for and carries no `publishAt`
 is `locked_private` (YouTube locks videos of unaudited API projects): the owner is mailed the audit form
 (https://support.google.com/youtube/contact/yt_api_form), uploads pause until `resolve-locked`. Failures retry after 1, 5, 30
@@ -784,3 +786,10 @@ Routes (all `/api/platform/video`, session cookie, platform accounts only):
 > data about YouTube viewers. The owner can revoke access at any time in the
 > [Google security settings](https://security.google.com/settings/security/permissions) and by disconnecting the channel in
 > Guildwise HQ, which deletes the stored token.
+
+### Video script: the thumbnail title
+
+A video script may carry `thumbnailTitle` (optional, at most 5 words and 40 characters): the short title on the generated
+thumbnail of a long video. Without it the thumbnail shows the title when it has at most 5 words, else its first whole words
+(a trailing filler word such as "the" or "for" is dropped; a word is never cut). The generated thumbnail is made only for an
+article video whose blog post has a generated picture; every other video keeps the plain thumbnail.

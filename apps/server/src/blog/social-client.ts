@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { SocialNetwork } from '@aom/shared';
 import { oauth1Header } from './oauth1.ts';
 import { composeCaption } from './social-text.ts';
@@ -36,6 +37,29 @@ export interface SharePayload {
   description: string;
   /** Absolute URL of the 1200x630 cover. */
   imageUrl: string;
+  /**
+   * A local picture used instead of fetching `imageUrl` (Bluesky and LinkedIn, which upload the picture; the others
+   * show the link's own preview). Set only by server code, never from a request.
+   */
+  imageFile?: string;
+}
+
+/** The share's picture: the local file when there is one, else `imageUrl` fetched. Null when it cannot be had. */
+async function shareImage(
+  p: SharePayload,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string | null } | null> {
+  if (p.imageFile) {
+    const bytes = await readFile(p.imageFile);
+    return {
+      bytes: new Uint8Array(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      ),
+      type: /\.jpe?g$/i.test(p.imageFile) ? 'image/jpeg' : 'image/png',
+    };
+  }
+  const img = await fetch(p.imageUrl, { signal: AbortSignal.timeout(20_000) });
+  if (!img.ok) return null;
+  return { bytes: new Uint8Array(await img.arrayBuffer()), type: img.headers.get('content-type') };
 }
 export interface ShareResult {
   externalId: string;
@@ -133,13 +157,13 @@ async function postToBluesky(p: SharePayload): Promise<ShareResult> {
 
   let thumb: unknown;
   try {
-    const img = await fetch(p.imageUrl, { signal: AbortSignal.timeout(20_000) });
-    if (img.ok) {
-      const bytes = Buffer.from(await img.arrayBuffer());
+    const img = await shareImage(p);
+    if (img) {
+      const bytes = img.bytes;
       if (bytes.length > 0 && bytes.length <= MAX_THUMB_BYTES) {
         const up = await call(`${BSKY}/com.atproto.repo.uploadBlob`, {
           method: 'POST',
-          headers: { ...auth, 'content-type': img.headers.get('content-type') ?? 'image/png' },
+          headers: { ...auth, 'content-type': img.type ?? 'image/png' },
           body: bytes,
         });
         if (up.status === 401) throw new SocialError('auth', 'HTTP 401 on upload');
@@ -225,12 +249,12 @@ export function createSocialClient(): SocialClient {
         if (init.status >= 300) throw classify(init.status, init.body);
         const v = (JSON.parse(init.body) as { value?: { uploadUrl?: string; image?: string } }).value;
         if (v?.uploadUrl && v.image) {
-          const img = await fetch(p.imageUrl, { signal: AbortSignal.timeout(20_000) });
-          if (img.ok) {
+          const img = await shareImage(p);
+          if (img) {
             const up = await call(v.uploadUrl, {
               method: 'PUT',
               headers: { authorization: `Bearer ${p.accessToken}` },
-              body: Buffer.from(await img.arrayBuffer()),
+              body: img.bytes,
             });
             if (up.status < 300) thumbnail = v.image;
           }

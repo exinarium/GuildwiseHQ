@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { VideoScript } from '@aom/shared';
@@ -19,9 +20,11 @@ import {
   videoPostStream,
 } from '../src/commands/video-posts.ts';
 import { withTx } from '../src/db/tx.ts';
+import { PLATFORM_TEAM_KEY } from '../src/platform-team/settings.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { videoPostProjectors } from '../src/projections/video-posts.ts';
 import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
+import { THUMBNAIL_NOTICE, thumbnailNoticeKey } from '../src/video/thumbnail.ts';
 import {
   type UploadSpec,
   type YouTubeChannelInfo,
@@ -29,9 +32,10 @@ import {
   YouTubeError,
   type YouTubeVideoStatus,
 } from '../src/video/youtube.ts';
-import { createTestApp, type TestApp } from './helpers/app.ts';
+import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { blogContent, CaptureMailer, FakeSocial } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
 import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
@@ -48,7 +52,7 @@ class FakeYouTube implements YouTubeClient {
   calls: string[] = [];
   uploads: UploadSpec[] = [];
   thumbs: string[] = [];
-  thumbImages: Array<string | Uint8Array> = [];
+  thumbFiles: string[] = [];
   captions: string[] = [];
   playlist: Array<[string, string]> = [];
   channel: YouTubeChannelInfo = { id: 'UC123', title: 'Guildwise HQ', verified: true };
@@ -86,11 +90,11 @@ class FakeYouTube implements YouTubeClient {
     this.calls.push('findRecent');
     return this.recent;
   }
-  async setThumbnail(_t: string, id: string, image: string | Uint8Array) {
+  async setThumbnail(_t: string, id: string, file: string) {
     this.calls.push('thumb');
     if (this.thumbError) throw this.thumbError;
     this.thumbs.push(id);
-    this.thumbImages.push(image);
+    this.thumbFiles.push(file);
   }
   async insertCaption(_t: string, id: string) {
     this.calls.push('caption');
@@ -114,7 +118,7 @@ class FakeYouTube implements YouTubeClient {
     this.calls = [];
     this.uploads = [];
     this.thumbs = [];
-    this.thumbImages = [];
+    this.thumbFiles = [];
     this.captions = [];
     this.playlist = [];
     this.tokenError = null;
@@ -423,59 +427,164 @@ describe('review and upload', () => {
     expect(yt.uploads.map((u) => u.status.publishAt)).toEqual([a.slotAt, b.slotAt]);
   });
 
-  it("an article with a branded image sends its 1280x720 bytes as the thumbnail; one without sends the render's thumb.png", async () => {
-    const tickNoCompose = () =>
-      videoTick(t.app.ctx, {
-        render: fakeRender,
-        compose: async () => {
-          throw new Error('nothing is composed in this test');
-        },
-      });
-    const article = async (name: string, branded: boolean) => {
-      const c = blogContent(`${name}-${Math.random().toString(36).slice(2, 7)}`);
-      const { post: bp } = await submitPost(t.app.ctx, c, { userId: sa.id }, 'draft');
-      await publishPost(t.app.ctx, bp.id, { userId: sa.id });
-      if (!branded) return { slug: bp.slug, img: null };
-      const bg = await storeCoverAsset(t.app.ctx, coverImages([30, 60, 90]));
-      await setGeneratedCover(t.app.ctx, bp.id, { assetKey: bg, prompt: 'A desk', style: 'brand' }, {});
-      const img = coverImages([200, 10, 10]);
-      await recordComposedCover(t.app.ctx, bp.id, img, { backgroundKey: bg, title: bp.title }, {});
-      return { slug: bp.slug, img };
-    };
+  /** A render like fakeRender that, given a background, writes the generated thumb.jpg and records the background. */
+  const backgrounds: Array<Buffer | null> = [];
+  const thumbRender: RenderFn = async (sc, opts) => {
+    const out = await fakeRender(sc, opts);
+    backgrounds.push(opts.thumbnailBackground ? readFileSync(opts.thumbnailBackground) : null);
+    if (opts.thumbnailBackground && out.artifacts.thumb) {
+      rmSync(out.artifacts.thumb);
+      const jpg = join(opts.outDir, 'thumb.jpg');
+      writeFileSync(jpg, 'jpeg bytes');
+      out.artifacts.thumb = jpg;
+    }
+    return out;
+  };
+  const article = async (name: string, generated: boolean) => {
+    const c = blogContent(`${name}-${randomUUID().slice(0, 6)}`);
+    const { post: bp } = await submitPost(t.app.ctx, c, { userId: sa.id }, 'draft');
+    await publishPost(t.app.ctx, bp.id, { userId: sa.id });
+    if (!generated) return { slug: bp.slug, bg: null };
+    const imgs = coverImages([20, 120, 220]);
+    const key = await storeCoverAsset(t.app.ctx, imgs);
+    await setGeneratedCover(t.app.ctx, bp.id, { assetKey: key, prompt: 'Bold shapes', style: 'brand' }, {});
+    return { slug: bp.slug, bg: imgs['1280x720'] };
+  };
 
-    const branded = await article('yt-thumb-branded', true);
-    const bv = await approved('article', 'long', branded.slug);
-    // the review screen shows the same choice: the branded 1280x720 image, by its public address only
-    const composedKey = (await q(`SELECT cover_composed FROM blog_posts WHERE slug=$1`, [branded.slug]))[0]
-      ?.cover_composed.assetKey;
-    expect(bv.youtubeThumbnailUrl).toBe(`/blog/cover/g/${composedKey}-1280x720.png`);
-    expect((await post(bv.id)).youtubeThumbnailUrl).toBe(bv.youtubeThumbnailUrl);
-    await tickNoCompose();
-    expect(yt.uploads).toHaveLength(1);
-    expect(yt.thumbs).toEqual(['vid1abcdef']);
-    const sent = yt.thumbImages[0];
-    expect(sent).toBeInstanceOf(Uint8Array);
-    expect(Buffer.from(sent as Uint8Array).equals(branded.img?.['1280x720'] as Buffer)).toBe(true);
+  it('an article whose blog post has a generated picture gets the generated thumb.jpg on YouTube; one without, the template', async () => {
+    backgrounds.length = 0;
+    const gen = await article('thumb-generated', true);
+    const p = await approved('article', 'long', gen.slug);
+    await videoTick(t.app.ctx, { render: thumbRender });
+    expect(backgrounds).toHaveLength(1);
+    expect(backgrounds[0]?.equals(gen.bg as Buffer)).toBe(true); // the stored 1280x720 picture, byte for byte
+    expect(yt.thumbFiles).toHaveLength(1);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.jpg$/);
+    expect(yt.calls).not.toContain('channelMine'); // no pre-check any more: thumbnails.set is called directly
+    const d = await post(p.id);
+    expect(d.render.files).toContain('thumb');
+    // the review poster address (thumb.png) serves the real file with its real type
+    const poster = await api('GET', `/api/platform/video/posts/${p.id}/files/thumb.png`);
+    expect([poster.status, poster.headers['content-type']]).toEqual([200, 'image/jpeg']);
+    // the background was scratch: never left next to the render
+    expect(
+      readdirSync(videoDir, { recursive: true })
+        .map(String)
+        .some((f) => f.endsWith('.thumb-background')),
+    ).toBe(false);
 
-    const plain = await article('yt-thumb-plain', false);
-    const pv = await approved('article', 'long', plain.slug);
-    expect('youtubeThumbnailUrl' in pv).toBe(false); // other videos' JSON is unchanged
-    await tickNoCompose();
-    expect(yt.uploads).toHaveLength(2);
-    expect(yt.thumbs).toEqual(['vid1abcdef', 'vid2abcdef']);
-    const own = yt.thumbImages[1];
-    expect(typeof own).toBe('string');
-    expect(own as string).toMatch(/thumb\.png$/);
+    const plain = await article('thumb-plain', false);
+    await approved('article', 'long', plain.slug);
+    await videoTick(t.app.ctx, { render: thumbRender });
+    expect(backgrounds[1]).toBeNull();
+    expect(yt.thumbFiles[1]).toMatch(/thumb\.png$/);
   });
 
-  it('skips the thumbnail with a warning when the channel is not verified', async () => {
-    yt.channel = { id: 'UC123', title: 'Guildwise HQ', verified: false };
-    const p = await approved('article', 'long', 'unverified');
-    await tick();
-    expect(yt.thumbs).toHaveLength(0);
-    const d = await post(p.id);
-    expect(d.upload.status).toBe('sent');
-    expect(d.upload.warnings.join(' ')).toMatch(/not phone-verified/);
+  it("an article whose blog post also has a branded image still sends the render's own thumbnail to YouTube", async () => {
+    backgrounds.length = 0;
+    const gen = await article('thumb-branded', true);
+    const bp = (await q(`SELECT id, title, content FROM blog_posts WHERE slug=$1`, [gen.slug]))[0];
+    await recordComposedCover(
+      t.app.ctx,
+      bp?.id,
+      coverImages([200, 10, 10]),
+      { backgroundKey: bp?.content.coverImage.generated.assetKey, title: bp?.title },
+      {},
+    );
+    const p = await approved('article', 'long', gen.slug);
+    expect('youtubeThumbnailUrl' in p).toBe(false);
+    await videoTick(t.app.ctx, {
+      render: thumbRender,
+      compose: async () => {
+        throw new Error('nothing is composed in this test');
+      },
+    });
+    expect(backgrounds).toEqual([gen.bg]);
+    expect(yt.thumbFiles).toHaveLength(1);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.jpg$/);
+    expect((await post(p.id)).upload.status).toBe('sent');
+  });
+
+  describe('a channel that may not set custom thumbnails', () => {
+    const forbidden = () => new YouTubeError('forbidden', 'HTTP 403: The user is not verified', 403);
+    const items = () =>
+      q(`SELECT status, data FROM desk_items WHERE subject_key=$1 ORDER BY created_at`, [
+        thumbnailNoticeKey('UC123'),
+      ]);
+    // the platform team as production designates it: a real organisation and project (made through events, so a
+    // later projection rebuild in this file replays the Desk items onto an organisation that exists)
+    let team: { orgId: string; projectId: string } | null = null;
+    const designate = async () => {
+      if (!team) {
+        const owner = await t.userSession(uniqueEmail('video-platform-owner'));
+        const p = await ok(
+          t.req('POST', '/api/projects', { cookie: owner.cookie, body: { key: 'VYT', name: 'Platform' } }),
+          201,
+        );
+        team = { orgId: owner.id, projectId: p.project.id };
+      }
+      await designatePlatformTeam(t, team.orgId, team.projectId);
+    };
+    const undesignate = async () => {
+      await clearPlatformTeam(t);
+      await q(`DELETE FROM platform_settings WHERE key=$1`, [PLATFORM_TEAM_KEY]);
+    };
+    afterAll(async () => {
+      await undesignate();
+    });
+
+    it('two refusals give one open Desk notice; a later thumbnail closes it; the uploads are sent', async () => {
+      await designate();
+      await q(`DELETE FROM desk_items WHERE subject_key=$1`, [thumbnailNoticeKey('UC123')]);
+      yt.thumbError = forbidden();
+      const a = await approved('article', 'long', 'thumb-403-a');
+      await tick();
+      const b = await approved('article', 'long', 'thumb-403-b');
+      await tick();
+      for (const id of [a.id, b.id]) {
+        const d = await post(id);
+        expect(d.upload.status).toBe('sent');
+        expect(d.upload.warnings.join(' ')).toMatch(/thumbnail: HTTP 403/);
+      }
+      const shares = await q(`SELECT detail FROM social_shares WHERE post_id = ANY($1::uuid[])`, [
+        [a.id, b.id],
+      ]);
+      expect(shares.map((s) => s.detail.steps.thumbnail)).toEqual(['skipped', 'skipped']);
+      expect(yt.calls).not.toContain('channelMine');
+      const open = await items();
+      expect(open).toHaveLength(1);
+      expect(open[0]?.status).toBe('open');
+      const item = (
+        await q(`SELECT title, body FROM desk_items WHERE subject_key=$1`, [thumbnailNoticeKey('UC123')])
+      )[0];
+      expect(item).toMatchObject({ title: THUMBNAIL_NOTICE.title });
+      expect(item?.body).toContain('youtube.com/verify');
+
+      yt.thumbError = null;
+      const c = await approved('article', 'long', 'thumb-200');
+      await tick();
+      expect(yt.thumbs).toHaveLength(1);
+      expect((await post(c.id)).upload.status).toBe('sent');
+      const after = await items();
+      expect(after).toHaveLength(1);
+      expect(after[0]?.status).not.toBe('open');
+      await undesignate();
+    });
+
+    it('without a platform team: one mail, once', async () => {
+      await undesignate();
+      await q(`DELETE FROM platform_settings WHERE key=$1`, [`video_alert:${thumbnailNoticeKey('UC123')}`]);
+      mail.sent = [];
+      yt.thumbError = forbidden();
+      await approved('article', 'long', 'thumb-mail-a');
+      await tick();
+      await approved('article', 'long', 'thumb-mail-b');
+      await tick();
+      const mails = mail.sent.filter((m) => JSON.stringify(m).includes(THUMBNAIL_NOTICE.title));
+      expect(mails.length).toBeGreaterThanOrEqual(1);
+      const recipients = new Set(mails.map((m) => JSON.stringify((m as { to?: unknown }).to)));
+      expect(mails.length).toBe(recipients.size); // one per owner, not one per video
+    });
   });
 
   it('a Short gets no custom thumbnail and is approved separately on the same page data', async () => {
@@ -2227,6 +2336,131 @@ function reviseTitle(id: string, title: string) {
     script: { ...script('article', 'long', 'x'), title, meta: { ...LONG.meta, title } },
   });
 }
+
+describe("the video cross-post's picture, and posts made before generated thumbnails", () => {
+  const NETS = ['bluesky', 'linkedin', 'x'] as const;
+  beforeAll(async () => {
+    await settings({
+      enabled: true,
+      schedule: {
+        long: { days: ALL_DAYS, renderLeadHours: 168 },
+        short: { days: ALL_DAYS, renderLeadHours: 168 },
+      },
+    });
+    await connectYoutube();
+    await ok(
+      api('PUT', '/api/platform/social/channels/facebook', {
+        accountId: '12345',
+        accountName: 'FB',
+        accessToken: 'EAAB-secret-facebook-token-123456',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/linkedin', {
+        accountId: '5515715',
+        accountName: 'LinkedIn',
+        accessToken: 'linkedin-secret-token-0123456789',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/x', {
+        apiKey: 'key12345',
+        apiSecret: 'sssss12345',
+        accessToken: 'atoken-12345',
+        accessSecret: 'asecret',
+        accountName: 'X',
+      }),
+    );
+    await ok(
+      api('PUT', '/api/platform/social/channels/bluesky', {
+        handle: 'gw.bsky.social',
+        appPassword: 'abcd-efgh-ijkl',
+      }),
+    );
+  });
+  afterAll(async () => {
+    await q(`DELETE FROM social_channels WHERE network = ANY($1::text[])`, [[...NETS]]);
+  });
+  beforeEach(clean);
+
+  /** fakeRender, but the long video's thumbnail is a generated thumb.jpg (as with a usable background). */
+  const jpgRender: RenderFn = async (sc, opts) => {
+    const out = await fakeRender(sc, opts);
+    if (out.artifacts.thumb) {
+      rmSync(out.artifacts.thumb);
+      const jpg = join(opts.outDir, 'thumb.jpg');
+      writeFileSync(jpg, 'jpeg bytes');
+      out.artifacts.thumb = jpg;
+    }
+    return out;
+  };
+  /** A long tutorial rendered with `render`, uploaded, cross-posted, the cross-post approved and shared. */
+  async function crossPosted(ref: string, render: RenderFn) {
+    const p = await approved('tutorial', 'long', ref);
+    await videoTick(t.app.ctx, { render });
+    expect((await post(p.id)).upload.status).toBe('sent');
+    const cp = await ok(api('POST', `/api/platform/video/posts/${p.id}/crosspost`));
+    await ok(api('POST', `/api/platform/social/posts/${cp.crossPost.id}/approve`));
+    await socialTick(t.app.ctx);
+    const calls = new Map(social.calls.map((c) => [c.network, c.p]));
+    return { id: p.id as string, crossPostId: cp.crossPost.id as string, calls };
+  }
+
+  it('Bluesky and LinkedIn get the same generated thumb.jpg as YouTube; Facebook and X are unchanged', async () => {
+    const { id, calls } = await crossPosted('xpost-generated', jpgRender);
+    const thumb = yt.thumbFiles[0] as string;
+    expect(thumb).toMatch(/thumb\.jpg$/);
+    const render = (await q(`SELECT artifacts FROM video_renders WHERE post_id=$1`, [id]))[0];
+    expect(render?.artifacts.thumb).toMatch(/thumb\.jpg$/);
+    for (const n of ['bluesky', 'linkedin'] as const) {
+      const p = calls.get(n);
+      expect(p?.imageFile).toBe(thumb);
+      expect(p?.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+    for (const n of ['facebook', 'x'] as const) {
+      const p = calls.get(n);
+      expect(p).toBeDefined();
+      expect(p && 'imageFile' in p).toBe(false);
+      expect(p?.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+
+  it('a template thumb.png: no network gets a picture file, the payload is as before', async () => {
+    const { calls } = await crossPosted('xpost-template', fakeRender);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.png$/);
+    expect([...calls.keys()].sort()).toEqual(['bluesky', 'facebook', 'linkedin', 'x']);
+    for (const p of calls.values()) {
+      expect(Object.keys(p).sort()).toEqual(
+        ['accessToken', 'accountId', 'description', 'imageUrl', 'link', 'tags', 'text', 'title'].sort(),
+      );
+      expect(p.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+
+  it('replay: posts and cross-posts made without a short title rebuild to the same rows, and a short title survives', async () => {
+    const old = await crossPosted('replay-old', fakeRender); // a script as before: no thumbnailTitle
+    expect(script('tutorial', 'long', 'x')).not.toHaveProperty('thumbnailTitle');
+    const brief = await submit('article', 'long', 'replay-brief', {
+      script: { ...script('article', 'long', 'replay-brief'), thumbnailTitle: 'Agents that ship' },
+    });
+    const ids = [old.id, brief.id];
+    const posts = () => q(`SELECT * FROM video_posts WHERE id = ANY($1::uuid[]) ORDER BY id`, [ids]);
+    const socials = () => q(`SELECT * FROM social_posts WHERE id=$1`, [old.crossPostId]);
+    const before = { posts: await posts(), socials: await socials() };
+    expect(before.posts).toHaveLength(2);
+    expect(before.socials).toHaveLength(1);
+    await rebuildProjections(t.app.ctx.pool, t.app.ctx.store);
+    expect(await posts()).toEqual(before.posts);
+    expect(await socials()).toEqual(before.socials);
+    expect((await post(brief.id)).script.thumbnailTitle).toBe('Agents that ship');
+    expect((await post(old.id)).script).not.toHaveProperty('thumbnailTitle');
+    // the old cross-post shares exactly as before: the stock cover, no picture file
+    for (const p of old.calls.values()) {
+      expect(p).not.toHaveProperty('imageFile');
+      expect(p.imageUrl).toBe(`${t.app.ctx.config.publicOrigin}/blog/cover/how-to.png`);
+    }
+  });
+});
 
 describe('thumbnail art-direction brief', () => {
   beforeEach(clean);
