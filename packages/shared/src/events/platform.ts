@@ -80,4 +80,18 @@ export const platformEvents = [
       meta: EventMetaSchema,
     }),
   ),
+  /**
+   * A super admin changed a Google Analytics platform setting: one event per changed field. Audit only (the setting
+   * lives in `platform_settings`); platform audit `always`.
+   */
+  defineEvent(
+    'PlatformAnalyticsSettingChanged',
+    z.object({
+      key: z.enum(['analyticsEnabled', 'analyticsMeasurementId']),
+      before: z.union([z.boolean(), z.string().max(64)]).nullable(),
+      after: z.union([z.boolean(), z.string().max(64)]).nullable(),
+      by: Id,
+      meta: EventMetaSchema,
+    }),
+  ),
 ] as const;

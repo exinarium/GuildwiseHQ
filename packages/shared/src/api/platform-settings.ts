@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MeasurementIdInputSchema } from './analytics.ts';
 import { IsoTime } from './common.ts';
 
 /** What the app attaches to a request for help, and the platform administrator's notification settings. */
@@ -44,6 +45,13 @@ export const PlatformSettingsSchema = z.object({
   notifyNewOrgs: z.boolean(),
   /** Also email the support address(es) about every platform audit event. Off by default. */
   notifyAuditEvents: z.boolean(),
+  /**
+   * Google Analytics on the public pages, through a server extension that implements the `publicAnalytics` hook. Off
+   * by default; the core alone loads nothing. Optional so older servers still parse.
+   */
+  analyticsEnabled: z.boolean().optional(),
+  /** The GA4 Measurement ID (G-XXXXXXXXXX). Unset: null. */
+  analyticsMeasurementId: z.string().max(64).nullable().optional(),
 });
 export type PlatformSettings = z.infer<typeof PlatformSettingsSchema>;
 /** An empty string clears the setting. */
@@ -52,4 +60,6 @@ export const PatchPlatformSettingsRequestSchema = z.object({
   contactEmail: z.union([EmailListSchema, z.literal('')]).optional(),
   notifyNewOrgs: z.boolean().optional(),
   notifyAuditEvents: z.boolean().optional(),
+  analyticsEnabled: z.boolean().optional(),
+  analyticsMeasurementId: MeasurementIdInputSchema.optional(),
 });
