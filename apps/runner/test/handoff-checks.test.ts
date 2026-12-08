@@ -192,7 +192,7 @@ describe('checks at aom handoff', () => {
       makeShiftStart({
         stage: 'build',
         remoteNormalized: h.repo.remoteNormalized,
-        outcomes: [{ id: 'handoff', label: 'Hand off', kind: 'success' }],
+        outcomes: [{ id: 'handoff', label: 'Hand off', kind: 'success', data: 'none' }],
         briefExtra: { checks },
         startExtra: { agent: { ...base.agent, roleKey: 'tester', permissions: tester.permissions } },
       }),
