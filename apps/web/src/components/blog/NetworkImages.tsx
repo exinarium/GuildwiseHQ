@@ -69,7 +69,9 @@ export function NetworkImages({ post }: { post: BlogPost }) {
           <h3 className="font-medium text-fg">Instagram</h3>
           <p className="mb-1 text-muted">
             Gets the video only.
-            {post.squareImageUrl ? ' The square picture is ready but not posted yet.' : ''}
+            {post.squareImageUrl
+              ? " When the article's Short goes to Instagram, this square picture is the Reel's cover."
+              : ''}
           </p>
           {post.squareImageUrl && (
             <img

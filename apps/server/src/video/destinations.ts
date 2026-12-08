@@ -77,6 +77,11 @@ export interface DestinationPayload {
   title: string;
   /** TikTok: what the owner chose, and the signed temporary URL TikTok pulls the file from. */
   tiktok?: { options: TikTokOptions; videoUrl: string };
+  /**
+   * Instagram: the public JPEG URL of the Reel's cover image (the article's composed square). Only set for an article
+   * Short whose article has one; without it the container request is exactly the plain Reels request.
+   */
+  instagramCoverUrl?: string;
 }
 
 export interface DestinationIO {
@@ -541,6 +546,19 @@ function instagramErrorRaw(r: Res, what: string): DestinationError {
   return general;
 }
 
+/** The Reels container form; `cover_url` is added only when the post has a cover image. */
+function instagramContainerForm(p: DestinationPayload, token: string): URLSearchParams {
+  const form = new URLSearchParams({
+    media_type: 'REELS',
+    upload_type: 'resumable',
+    caption: p.text,
+    share_to_feed: 'true',
+    access_token: token,
+  });
+  if (p.instagramCoverUrl) form.set('cover_url', p.instagramCoverUrl);
+  return form;
+}
+
 async function postToInstagram(
   p: DestinationPayload,
   io: DestinationIO,
@@ -553,13 +571,7 @@ async function postToInstagram(
     const r = await http(`${GRAPH}/${encodeURIComponent(p.accountId)}/media`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        media_type: 'REELS',
-        upload_type: 'resumable',
-        caption: p.text,
-        share_to_feed: 'true',
-        access_token: token,
-      }),
+      body: instagramContainerForm(p, token),
     });
     if (r.status >= 300) {
       const err = instagramError(r, 'Instagram container', token);

@@ -12,7 +12,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ANALYTICS_HEADER, publicAnalyticsId, withAnalyticsTag } from '../analytics/public-analytics.ts';
 import { requireSession, requireSuperAdmin, requireUser } from '../auth/guards.ts';
-import { parseCoverAssetFile } from '../blog/cover.ts';
+import { parseCoverAssetFile, parseCoverJpegFile } from '../blog/cover.ts';
+import { pngToJpeg } from '../blog/cover-jpeg.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
 import {
   EMBED_MARK,
@@ -41,6 +42,8 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 import { typed } from './util.ts';
+
+const COVER_JPEG_CACHE = 4;
 
 const PER_PAGE = 12;
 const CACHE_CONTROL = 'public, max-age=300';
@@ -290,13 +293,52 @@ export function blogPublicRoutes(ctx: Ctx) {
       );
     }
 
+    // JPEG copies of composed squares, encoded once per key: the asset rows never change (content-addressed), so a
+    // small LRU keeps repeated fetches (Meta, crawlers) from re-encoding.
+    const jpegCache = new Map<string, Buffer>();
+    const coverJpeg = async (assetKey: string, req: FastifyRequest): Promise<Buffer | null> => {
+      const hit = jpegCache.get(assetKey);
+      if (hit) {
+        jpegCache.delete(assetKey);
+        jpegCache.set(assetKey, hit);
+        return hit;
+      }
+      const png = await readCoverAsset(ctx, assetKey, '1080x1080');
+      if (!png) return null;
+      let jpeg: Buffer;
+      try {
+        jpeg = pngToJpeg(png);
+      } catch (err) {
+        req.log.warn({ err, assetKey }, 'cover JPEG encode failed');
+        return null;
+      }
+      jpegCache.set(assetKey, jpeg);
+      while (jpegCache.size > COVER_JPEG_CACHE) jpegCache.delete(jpegCache.keys().next().value as string);
+      return jpeg;
+    };
+
     // Generated covers: content-addressed PNGs from blog_cover_assets, served in every deployment. The whole prefix is
     // caught here, so a path that is not exactly <64 hex>-<size>.png answers 404 (never the SPA). The file name is checked
     // in the handler (a params schema would answer 400); nothing from the URL reaches the file system.
     app.get('/blog/cover/g/*', async (req, reply) => {
-      const m = parseCoverAssetFile((req.params as { '*'?: string })['*'] ?? '');
-      const data = m ? await readCoverAsset(ctx, m.assetKey, m.size) : null;
-      if (!m || !data) return reply.code(404).send();
+      const file = (req.params as { '*'?: string })['*'] ?? '';
+      const m = parseCoverAssetFile(file);
+      if (!m) {
+        // the JPEG copy of the square (the Instagram Reel cover; Meta takes JPEG only): <64 hex>-1080x1080.jpg
+        const j = parseCoverJpegFile(file);
+        const jpeg = j ? await coverJpeg(j.assetKey, req) : null;
+        if (!j || !jpeg) return reply.code(404).send();
+        return reply
+          .header('cache-control', 'public, max-age=31536000, immutable')
+          .header('etag', `"${j.assetKey}-1080x1080-jpg"`)
+          .header('x-content-type-options', 'nosniff')
+          .header('content-security-policy', "default-src 'none'; sandbox")
+          .header('content-disposition', 'inline')
+          .type('image/jpeg')
+          .send(jpeg);
+      }
+      const data = await readCoverAsset(ctx, m.assetKey, m.size);
+      if (!data) return reply.code(404).send();
       return reply
         .header('cache-control', 'public, max-age=31536000, immutable')
         .header('etag', `"${m.assetKey}-${m.size}"`)

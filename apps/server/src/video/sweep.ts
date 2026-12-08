@@ -50,6 +50,13 @@ import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
 import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
+import {
+  coverRefusedMessage,
+  type IgCover,
+  instagramCoverJpegUrl,
+  instagramCoverKey,
+  readIgCover,
+} from './instagram-cover.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
@@ -1006,6 +1013,17 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       credentials = await freshTiktokToken(ctx, ch);
       tiktok = { options: parsed.data, videoUrl: await signedMediaUrl(ctx, render.id) };
     }
+    // Instagram: the article's composed square as the Reel cover, decided only when a new container is made (an existing
+    // container already has whatever was sent). A cover Instagram refused is not sent again for the same image.
+    let instagramCoverUrl: string | undefined;
+    if (network === 'instagram' && !state.igContainer) {
+      const key = await instagramCoverKey(ctx, post);
+      const prev = readIgCover(detail);
+      if (key && !(prev?.status === 'refused' && prev.assetKey === key)) {
+        detail.igCover = { assetKey: key, status: 'sent', at: now.toISOString(), error: null } satisfies IgCover;
+        instagramCoverUrl = instagramCoverJpegUrl(ctx.config.publicOrigin, key);
+      }
+    }
     await beatHeartbeat(ctx, 'publish', { busy: 'post' });
     const payload: DestinationPayload = {
       network,
@@ -1018,6 +1036,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       facets: cap.facets,
       title: meta.title,
       ...(tiktok ? { tiktok } : {}),
+      ...(instagramCoverUrl ? { instagramCoverUrl } : {}),
     };
     const out = await ctx.videoDestinations.publish(payload, {
       state,
@@ -1227,6 +1246,19 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     // a retry the destination bounds itself (Instagram's processing failures) stops after its number of attempts
     const limit = err instanceof DestinationError ? err.maxAttempts : undefined;
     const exhausted = kind === 'retry' && limit !== undefined && attempts >= limit;
+    const cover = network === 'instagram' ? readIgCover(detail) : undefined;
+    if (
+      cover?.status === 'sent' &&
+      (kind === 'final' || exhausted) &&
+      (diag?.stage === 'container' || diag?.stage === 'processing')
+    ) {
+      // Instagram refused the Reel while it carried the cover: the share fails, and the owner's Retry posts it without
+      // the cover (the same image is not sent again)
+      const text = coverRefusedMessage(message);
+      detail.igCover = { ...cover, status: 'refused', error: text } satisfies IgCover;
+      await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+      return void (await fail(text, true));
+    }
     if (kind === 'final' || exhausted || now.getTime() + wait > deadline) {
       await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
       return void (await fail(

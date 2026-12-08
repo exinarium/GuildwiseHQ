@@ -60,7 +60,10 @@ const UPLOAD_LABEL = {
   skipped: 'Skipped',
   locked_private: 'Kept private by YouTube',
 } as const;
-const AUDIT_FORM = 'https://support.google.com/youtube/contact/yt_api_form';
+/** The only address the Reel cover preview may have: a composed square served by this site. */
+const SQUARE_PREVIEW_RE = /^\/blog\/cover\/g\/[0-9a-f]{64}-1080x1080\.png$/;
+
+const AUDIT_FORM ='https://support.google.com/youtube/contact/yt_api_form';
 
 /** About 2.6 spoken words a second, plus a short pause per cue. */
 const estimateSeconds = (texts: string[]): number =>
@@ -326,6 +329,21 @@ export function VideoReview({
             </figcaption>
           </figure>
         )}
+        {post.instagramCoverUrl && SQUARE_PREVIEW_RE.test(post.instagramCoverUrl) && (
+          <figure className="mt-2 flex items-center gap-3" data-testid="video-instagram-cover">
+            <img
+              src={post.instagramCoverUrl}
+              alt="The article's branded picture, the Instagram Reel cover"
+              width={108}
+              height={108}
+              className="rounded-card border border-border"
+            />
+            <figcaption className="text-sm text-muted">
+              Instagram Reel cover: the article's branded picture. The feed shows the whole square; the Reels tab
+              shows its centre strip.
+            </figcaption>
+          </figure>
+        )}
         {!post.library && (
           <p className="mt-1 text-xs text-subtle">
             Renders used: {post.rendersUsed} of 3. A preview render or the render before the slot uses one.
@@ -458,6 +476,13 @@ export function VideoReview({
                 </div>
               )}
               <ReelsCopyLine share={s} />
+              {s.network === 'instagram' && s.cover && (
+                <span data-testid="video-share-cover">
+                  {s.cover.status === 'refused'
+                    ? ' · Instagram refused the Reel with its cover image; Retry posts it without the cover image'
+                    : ' · cover image: the article\'s branded picture'}
+                </span>
+              )}
               {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}
               {safeHref(s.url) && (
                 <>
