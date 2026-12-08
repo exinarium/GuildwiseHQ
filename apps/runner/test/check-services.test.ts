@@ -229,7 +229,8 @@ describe('runHandoffChecks with test services', () => {
     expect(r.evidence[1]).toMatchObject({
       kind: 'unit',
       status: 'passed',
-      summary: 'passed: 4 tests in 1 file',
+      summary:
+        "passed: 4 tests in 1 file; related scope too wide: ran the package's own tests; the full suite runs in Test (related would select 1 of 1 test files, ran 1)",
     });
     expect(r.blocking).toEqual([]);
   });
@@ -267,7 +268,9 @@ describe('runHandoffChecks with test services', () => {
       status: 'failed',
       introduced: ['FAIL apps/server/test/a.test.ts'],
     });
-    expect(r.evidence[1]?.summary).toBe('1 test file failing (1 failed, 3 passed of 4 tests in 1 file)');
+    expect(r.evidence[1]?.summary).toBe(
+      "1 test file failing (1 failed, 3 passed of 4 tests in 1 file); related scope too wide: ran the package's own tests; the full suite runs in Test (related would select 1 of 1 test files, ran 1)",
+    );
     expect(r.evidence[1]?.environment).toBeUndefined();
   });
 

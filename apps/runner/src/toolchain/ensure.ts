@@ -1020,7 +1020,7 @@ async function probe(
       : { ok: true, ...(top ? { version: top } : {}), output: '' };
   }
   let output = '';
-  for (const c of spec.checks(params, deps.platform)) {
+  for (const c of spec.checks(params, deps.platform, rootOf(deps))) {
     const r = await deps.exec.run(c.cmd, c.args, { timeoutMs: 60_000, ...dotnetRunEnv(c.cmd, deps) });
     output = `${r.stdout}\n${r.stderr}`;
     if (r.exitCode !== 0) continue;

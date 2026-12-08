@@ -1,3 +1,4 @@
+import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -25,7 +26,7 @@ describe('hiring', () => {
     expect(r.body).toMatchObject({
       name: 'Ada',
       roleKey: 'builder',
-      roleVersion: 10,
+      roleVersion: BUILTIN_ROLES.find((r) => r.key === 'builder')?.version,
       seniority: 'junior',
       status: 'active',
       capacity: 1,

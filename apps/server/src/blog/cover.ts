@@ -96,3 +96,6 @@ export const instagramCoverJpegUrl = (origin: string, key: string): string =>
 
 /** The square PNG the owner sees as the Reel cover on the approval screen (same pixels as the JPEG). */
 export const instagramCoverPreviewPath = (key: string): string => `/blog/cover/g/${key}-1080x1080.png`;
+
+/** The stored 1280x720 asset of `key` as a path on this server (the thumbnail background). */
+export const thumbnailBackgroundPath = (key: string): string => `/blog/cover/g/${key}-1280x720.png`;

@@ -105,7 +105,12 @@ describe('the checks in the build brief', () => {
     await team();
     await cardInBuild();
     const start = await p.next('Bea');
-    expect(start.brief.checks).toEqual({ suites: [], detect: true, detectUnits: true });
+    expect(start.brief.checks).toEqual({
+      suites: [],
+      detect: true,
+      detectUnits: true,
+      handoffBudgetCapMin: 20,
+    });
     await p.startShift(r, start);
     const res = await rpc(start.shiftId, 'env.suites.propose', {
       suites: [{ name: 'lint', cmd: ['pnpm', 'lint'], kind: 'check', cwd: '.', timeoutMin: 5 }],
@@ -127,7 +132,12 @@ describe('the checks in the build brief', () => {
     await p.run('Pia', planned());
     await p.run('Arc', designed(card2.ref));
     const next = await p.next('Bea');
-    expect(next.brief.checks).toEqual({ suites: [], detect: false, detectUnits: true });
+    expect(next.brief.checks).toEqual({
+      suites: [],
+      detect: false,
+      detectUnits: true,
+      handoffBudgetCapMin: 20,
+    });
     await p.startShift(r, next);
     r.ended(next.shiftId, 'reported');
   });

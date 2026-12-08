@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { BLOG_COVER_ASSET_KEY_RE, type ThumbnailBackgroundRef } from '@aom/shared';
+import { thumbnailBackgroundPath } from '../blog/cover.ts';
 import { readCoverAsset } from '../commands/blog-cover.ts';
 import { artifactPath } from '../commands/video-posts.ts';
 import type { Ctx } from '../context.ts';
@@ -49,7 +50,7 @@ async function backgroundAsset(ctx: Ctx, k: unknown): Promise<ThumbnailBackgroun
     [k],
   );
   if (!a) return null;
-  return { assetKey: k, sha256: a.sha256, bytes: Number(a.bytes), path: `/blog/cover/g/${k}-1280x720.png` };
+  return { assetKey: k, sha256: a.sha256, bytes: Number(a.bytes), path: thumbnailBackgroundPath(k) };
 }
 
 /** The in-process render: writes the background's bytes to `file` after checking them; null when anything is off. */

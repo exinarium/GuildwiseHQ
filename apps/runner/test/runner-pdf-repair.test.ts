@@ -213,6 +213,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
       ensurePolicyKey(policyDir);
       const home = tmp('aom-pdfrep-home-');
       const tc = toolchainsRoot(home);
+      vi.stubEnv('HOME', home);
       mkdirSync(join(tc, 'bin'), { recursive: true });
       writeFileSync(join(tc, 'bin', 'tool'), '#!/bin/sh\n', { mode: 0o755 });
       const downloads: string[] = [];

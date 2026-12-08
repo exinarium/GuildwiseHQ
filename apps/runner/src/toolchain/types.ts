@@ -66,7 +66,7 @@ export interface ToolSpec {
   id: string;
   name: string;
   /** Tried in order; the first that exits 0 (and matches) proves the tool. */
-  checks: (p: Params, platform: Platform) => Check[];
+  checks: (p: Params, platform: Platform, root?: string) => Check[];
   /**
    * card 21: checks that must also exit 0 once a check proved the tool (npm beside Node.js); otherwise the tool counts as
    * missing.
