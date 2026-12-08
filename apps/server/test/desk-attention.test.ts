@@ -92,13 +92,13 @@ async function createItem(over: Record<string, unknown>): Promise<string> {
   return deskItemId;
 }
 
-const finalize = (cardId: string) =>
+const finalize = (cardId: string, toStage = 'done') =>
   seed(w, [
     {
       streamId: streamId.card(cardId),
       event: {
         type: 'CardFinalized',
-        payload: { cardId, action: 'merge', resultRef: { mergeCommit: 'abc1234' }, toStage: 'done' },
+        payload: { cardId, action: 'merge', resultRef: { mergeCommit: 'abc1234' }, toStage },
       },
       actor: system,
       scope: scope(),
@@ -300,6 +300,82 @@ describe('Desk attention: push', () => {
     ]);
     await flush();
     expect((await item(id)).attention).toBe('waiting');
+    const tags = send.mock.calls.map((c) => JSON.parse(c[1] as string).tag);
+    expect(tags).toEqual([`desk_blocking:${id}`]);
+  });
+});
+
+describe('Desk attention: merged card parked in QA on an open item', () => {
+  const answer = (id: string) =>
+    ok(
+      w.t.req('POST', `/api/desk/${id}/answer`, {
+        cookie: w.owner.cookie,
+        body: { answer: 'Use the local one.' },
+      }),
+    );
+  const release = () =>
+    withTx(w.t.app.ctx.pool, (tx) => releaseStaleHolds(tx, { eventSeq: null, source: 'backfill' }));
+
+  for (const stage of ['qa_steps', 'manual_qa']) {
+    it(`a blocking question on a merged card in ${stage} stays waiting, is counted and survives the release`, async () => {
+      const card = await w.card();
+      await finalize(card.id, stage);
+      const id = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+      expect((await item(id)).attention).toBe('waiting');
+      expect((await desk()).counts).toMatchObject({ open: 1, waiting: 1 });
+      expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(1);
+      expect(await release()).toEqual({ released: [], closed: [] });
+      expect((await row(id)).released_at).toBeNull();
+      expect((await item(id)).attention).toBe('waiting');
+    });
+  }
+
+  it('answering settles the card again; a second open question keeps it live', async () => {
+    const card = await w.card();
+    await finalize(card.id, 'qa_steps');
+    const a = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+    const b = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+    await answer(a);
+    expect((await item(b)).attention).toBe('waiting');
+    await answer(b);
+    expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(0);
+    expect((await desk()).counts.waiting).toBe(0);
+  });
+
+  it('a dismissed question no longer holds the merged card', async () => {
+    const card = await w.card();
+    await finalize(card.id, 'qa_steps');
+    const id = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id=$1`, [id]);
+    expect(await badgeCountFor(w.t.app.ctx, w.owner.id)).toBe(0);
+  });
+
+  it('regression: a question raised before the merge to qa_steps is released as merged', async () => {
+    const card = await w.card();
+    const id = await raise({ blocking: true, cardId: card.id, affectedCardIds: [card.id] });
+    await finalize(card.id, 'qa_steps');
+    expect((await item(id)).attention).toBe('fyi');
+    expect((await row(id)).released).toMatchObject({ reason: 'merged' });
+  });
+
+  it('a blocking question on a merged card in qa_steps sends the blocking push', async () => {
+    send.mockReset();
+    send.mockResolvedValue({ statusCode: 201 });
+    await q('DELETE FROM push_subscriptions');
+    await q('DELETE FROM push_deliveries');
+    await w.t.req('POST', '/api/push/subscriptions', {
+      cookie: w.owner.cookie,
+      body: { endpoint: `https://push.example.com/send/${randomUUID()}`, keys: { p256dh: 'k', auth: 'a' } },
+    });
+    const card = await w.card();
+    await finalize(card.id, 'qa_steps');
+    const id = await raise({
+      blocking: true,
+      cardId: card.id,
+      affectedCardIds: [card.id],
+      routedTo: 'manager',
+    });
+    await w.t.app.ctx.services.push?.flush();
     const tags = send.mock.calls.map((c) => JSON.parse(c[1] as string).tag);
     expect(tags).toEqual([`desk_blocking:${id}`]);
   });
