@@ -643,8 +643,9 @@ A form published from the forms builder is open to anyone with its address (`htt
 
 ### Analytics on public pages
 
-The core sends no analytics and has no setting for it: a self-hosted install loads no third-party script and ships no
-Measurement ID. A server extension (see docs/ARCHITECTURE.md, section 40) can turn on a Google Analytics 4 tag with two
+The core sends no analytics: a self-hosted install loads no third-party script and ships no Measurement ID. The
+platform settings hold a Google Analytics switch (off by default) and a Measurement ID, but the core never reads them
+itself: without a server extension that implements the hook below, nothing loads whatever they say. A server extension (see docs/ARCHITECTURE.md, section 40) can turn on a Google Analytics 4 tag with two
 optional fields:
 
 - `publicAnalytics(ctx)` returns `{ measurementId: 'G-XXXXXXXXXX' }` or `null`. It is asked on every request to a public

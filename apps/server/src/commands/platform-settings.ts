@@ -1,7 +1,16 @@
-import { type PlatformSettings, splitEmails } from '@aom/shared';
+import {
+  ANALYTICS_ID_REQUIRED,
+  type EventMeta,
+  isMeasurementId,
+  type PlatformSettings,
+  splitEmails,
+  streamId,
+} from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
-import { exec, one } from '../db/sql.ts';
+import { exec, one, type Queryable, rows } from '../db/sql.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
+import { badRequest } from '../errors.ts';
 import { type MailMessage, mailErrorLogged } from '../mail/mailer.ts';
 import { securityNoticeMail } from '../mail/security-notices.ts';
 import { resetAuditCursor } from './platform-notify.ts';
@@ -49,13 +58,125 @@ export async function contactAddresses(ctx: Ctx): Promise<string[]> {
   return own.length ? own : supportAddresses(ctx);
 }
 
+/** Where the Google Analytics settings are stored in `platform_settings`. Absent rows read as off / no ID. */
+export const ANALYTICS_KEYS = {
+  enabled: 'analytics.enabled',
+  measurementId: 'analytics.measurement_id',
+} as const;
+
+export interface AnalyticsSettings {
+  enabled: boolean;
+  measurementId: string | null;
+}
+
+/**
+ * The stored Google Analytics settings (absent = off / null). A stored ID that is not a valid Measurement ID reads as
+ * null. Pass `db` to read inside a transaction.
+ */
+export async function analyticsSettings(ctx: Ctx, db: Queryable = ctx.pool): Promise<AnalyticsSettings> {
+  const stored = new Map(
+    (
+      await rows<{ key: string; value: unknown }>(
+        db,
+        `SELECT key, value FROM platform_settings WHERE key = ANY($1::text[])`,
+        [[ANALYTICS_KEYS.enabled, ANALYTICS_KEYS.measurementId]],
+      )
+    ).map((r) => [r.key, r.value]),
+  );
+  const id = stored.get(ANALYTICS_KEYS.measurementId);
+  return {
+    enabled: stored.get(ANALYTICS_KEYS.enabled) === true,
+    measurementId: isMeasurementId(id) ? id : null,
+  };
+}
+
+/**
+ * For server extensions (their `publicAnalytics` hook): the Measurement ID to put on the public pages, or null when
+ * Google Analytics is off or no valid ID is set. The core itself never calls this, so it loads no analytics on its own.
+ */
+export async function activeMeasurementId(ctx: Ctx): Promise<string | null> {
+  const s = await analyticsSettings(ctx);
+  return s.enabled && s.measurementId ? s.measurementId : null;
+}
+
 export async function platformSettings(ctx: Ctx): Promise<PlatformSettings> {
+  const analytics = await analyticsSettings(ctx);
   return {
     supportEmail: await emailSetting(ctx, 'support_email'),
     contactEmail: await emailSetting(ctx, 'contact_email'),
     notifyNewOrgs: await flagSetting(ctx, NOTIFY_KEYS.notifyNewOrgs),
     notifyAuditEvents: await flagSetting(ctx, NOTIFY_KEYS.notifyAuditEvents),
+    analyticsEnabled: analytics.enabled,
+    analyticsMeasurementId: analytics.measurementId,
   };
+}
+
+const upsertSetting = (db: Queryable, key: string, value: unknown, by: string, at: Date) =>
+  exec(
+    db,
+    `INSERT INTO platform_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, $4)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+    [key, JSON.stringify(value), by, at],
+  );
+
+/**
+ * The Google Analytics part of a settings change, in one transaction under the append lock (so two changes cannot both
+ * pass the check). 400 `analytics_id_required` when the result would be on without a valid ID; nothing is written then.
+ * Each changed field appends one `PlatformAnalyticsSettingChanged` (platform audit); a repeat writes nothing.
+ */
+async function applyAnalyticsPatch(
+  ctx: Ctx,
+  by: { id: string },
+  patch: { analyticsEnabled?: boolean | undefined; analyticsMeasurementId?: string | undefined },
+  meta: EventMeta,
+): Promise<void> {
+  if (patch.analyticsEnabled === undefined && patch.analyticsMeasurementId === undefined) return;
+  await withAppendTx(ctx.pool, async (tx: Tx) => {
+    const before = await analyticsSettings(ctx, tx);
+    const nextId =
+      patch.analyticsMeasurementId === undefined
+        ? before.measurementId
+        : patch.analyticsMeasurementId.trim() || null;
+    if (nextId !== null && !isMeasurementId(nextId))
+      throw badRequest('invalid_measurement_id', 'not a Google Analytics Measurement ID');
+    const nextEnabled = patch.analyticsEnabled ?? before.enabled;
+    if (nextEnabled && !nextId)
+      throw badRequest(
+        ANALYTICS_ID_REQUIRED,
+        before.enabled && patch.analyticsEnabled === undefined
+          ? 'turn Google Analytics off before clearing the Measurement ID'
+          : 'enter a Google Analytics Measurement ID before turning Google Analytics on',
+      );
+    const now = ctx.clock.now();
+    const changes: Array<{
+      key: 'analyticsEnabled' | 'analyticsMeasurementId';
+      before: boolean | string | null;
+      after: boolean | string | null;
+    }> = [];
+    if (nextId !== before.measurementId) {
+      if (nextId === null)
+        await exec(tx, `DELETE FROM platform_settings WHERE key=$1`, [ANALYTICS_KEYS.measurementId]);
+      else await upsertSetting(tx, ANALYTICS_KEYS.measurementId, nextId, by.id, now);
+      changes.push({ key: 'analyticsMeasurementId', before: before.measurementId, after: nextId });
+    }
+    if (nextEnabled !== before.enabled) {
+      await upsertSetting(tx, ANALYTICS_KEYS.enabled, nextEnabled, by.id, now);
+      changes.push({ key: 'analyticsEnabled', before: before.enabled, after: nextEnabled });
+    }
+    if (!changes.length) return;
+    await ctx.store.append(
+      changes.map((c) => ({
+        streamId: streamId.platformSettings(),
+        event: {
+          type: 'PlatformAnalyticsSettingChanged' as const,
+          payload: { ...c, by: by.id, ...(meta ? { meta } : {}) },
+        },
+        actor: { kind: 'user' as const, id: by.id },
+        scope: { orgId: null, projectId: null, audience: 'admin' as const },
+      })),
+      { tx },
+    );
+  });
 }
 
 export async function patchPlatformSettings(
@@ -66,8 +187,13 @@ export async function patchPlatformSettings(
     contactEmail?: string | undefined;
     notifyNewOrgs?: boolean | undefined;
     notifyAuditEvents?: boolean | undefined;
+    analyticsEnabled?: boolean | undefined;
+    analyticsMeasurementId?: string | undefined;
   },
+  meta?: EventMeta,
 ): Promise<PlatformSettings> {
+  // First, and the only step that can refuse: a 400 here leaves every setting as it was.
+  await applyAnalyticsPatch(ctx, by, patch, meta);
   const changed: Array<{ field: keyof typeof SETTING_KEYS; before: string[] }> = [];
   for (const field of Object.keys(NOTIFY_KEYS) as Array<keyof typeof NOTIFY_KEYS>) {
     const v = patch[field];

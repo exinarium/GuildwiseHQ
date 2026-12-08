@@ -762,6 +762,23 @@ export const platformAuditProjectors: Record<string, Projector> = {
       meta: p.meta,
     };
   }),
+  PlatformAnalyticsSettingChanged: always(async (_tx, e) => {
+    const p = ev<'PlatformAnalyticsSettingChanged'>(e).payload;
+    const summary =
+      p.key === 'analyticsEnabled'
+        ? `Google Analytics turned ${p.after ? 'on' : 'off'}`
+        : p.after === null
+          ? `Google Analytics Measurement ID cleared (was ${p.before})`
+          : p.before === null
+            ? `Google Analytics Measurement ID set to ${p.after}`
+            : `Google Analytics Measurement ID changed from ${p.before} to ${p.after}`;
+    return {
+      action: e.event.type,
+      summary,
+      details: { key: p.key, before: p.before, after: p.after },
+      meta: p.meta,
+    };
+  }),
   PlatformBlockAdded: always(async (_tx, e) => {
     const p = ev<'PlatformBlockAdded'>(e).payload;
     return {
