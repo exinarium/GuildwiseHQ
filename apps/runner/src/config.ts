@@ -351,6 +351,12 @@ export const RunnerConfigSchema = z.object({
    * tools). The packages come only from the store, which agents filled through online, verified installs.
    */
   prepTrustLockfile: z.boolean().default(true),
+  /**
+   * How many unit runs of one handoff may run at once. Absent: half the CPUs (one on 2 CPUs or fewer), shared between the
+   * handoffs running their checks at that moment. 1 runs them one after another. Always 1 when the checks have no sandbox
+   * and network namespace of their own.
+   */
+  handoffChecksConcurrency: z.number().int().min(1).max(16).optional(),
 });
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 

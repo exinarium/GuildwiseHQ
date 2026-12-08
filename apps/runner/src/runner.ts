@@ -1307,6 +1307,7 @@ export class Runner {
       ...(opts.probeTarget ? { probeTarget: opts.probeTarget } : {}),
       ...(opts.prepareWorktree ? { prepareWorktree: opts.prepareWorktree } : {}),
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
+      checksConcurrency: () => opts.config.handoffChecksConcurrency,
       ...(opts.handoffCallWaitMs ? { handoffCallWaitMs: opts.handoffCallWaitMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
       // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation

@@ -1389,6 +1389,13 @@ export class RunManager {
     );
   }
 
+  /** Do handoff checks get the sandbox and a network namespace of their own here (concurrent runs then share no ports)? */
+  async checksIsolated(): Promise<boolean> {
+    const cfg = this.deps.sandboxMode?.();
+    if (!cfg || cfg.mode === 'off') return false;
+    return (await this.launcher.sandboxAvailable()) && (await this.launcher.networkIsolationAvailable());
+  }
+
   /** The whole environment of a process that runs bwrap: an allow-list, never a copy of the runner's environment. */
   private bwrapHostEnv(tmp: string): Record<string, string> {
     return {

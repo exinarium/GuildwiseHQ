@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
@@ -119,6 +119,7 @@ import { assistantPackApplies, regenerateAssistantPack } from '../checks/assista
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
 import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
+import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -608,6 +609,8 @@ export interface SupervisorDeps {
   prepareWorktree?: typeof prepareWorktree;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
+  /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
+  checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
   /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
@@ -5031,6 +5034,18 @@ export class ShiftSupervisor {
             : [];
           const svcAllowed = allowedServices(checkSvc);
           let svcProbed = false;
+          // Unit runs of independent packages run at once where this workstation allows (docs/RUNNER.md, parallel unit runs)
+          const busy = [...this.active.values()].filter((x) => x.checksRunning).length;
+          const isolated = runs && units.length > 1 ? await runs.checksIsolated().catch(() => false) : false;
+          const concurrency = handoffConcurrency({
+            cpus: availableParallelism(),
+            isolated,
+            override: this.deps.checksConcurrency?.(),
+            busy,
+            jobs: units.length,
+          });
+          if (concurrency > 1)
+            this.addProgress(s, 'status', `handoff unit runs: up to ${concurrency} at a time`);
           return await runHandoffChecks({
             suites: cb.suites,
             units,
@@ -5041,6 +5056,7 @@ export class ShiftSupervisor {
             signal: abort.signal,
             cache: s.checkCache,
             ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
+            concurrency,
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
             handoffBudgetMs: totalMs,
             scope: {
