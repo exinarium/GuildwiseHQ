@@ -126,8 +126,11 @@ as `artDirection`. It is optional; a post without one is stored and shown exactl
 
 Each field is one line of plain text (no markup, no link, no control character). There is no palette field: the colours
 come from the brand, and any other key (such as `palette`) is ignored. A brief must not ask for text, words, letters or
-captions, for logos or brand marks, or for real or identifiable people or faces. A mention that excludes them ("no text",
-"logo-free") is fine. A brief that breaks a rule is **dropped**: the post is still created (`201`), nothing of the brief is
+captions, for logos or brand marks, or for real or identifiable people or faces. The check ignores case and matches whole
+words, plural forms and common synonyms. A mention that excludes them ("no text", "logo-free") is fine, also as a list
+("no text, logos or people", "no human figures or faces", "no text overlays or logos"). The exclusion does not reach into
+a new phrase: "no text and a woman at a desk", "no text, a woman at a desk" and "without logos with a man at a laptop" ask
+for a person and are refused. A sentence end or "but" also ends an exclusion ("no text but a logo" asks for the logo). A brief that breaks a rule is **dropped**: the post is still created (`201`), nothing of the brief is
 stored, and the answer lists the reasons in `artDirectionDropped`. It never adds a content warning, so it never keeps a post
 from auto-publishing.
 
