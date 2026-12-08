@@ -212,6 +212,53 @@ describe('ImageWorker', () => {
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
+  it('a job refused before the model starts (wrong sizes) does not keep the GPU reserved', async () => {
+    const body = { ...claimBody(), input: { ...claimBody().input, sizes: ['1200x630', '1080x1080'] } };
+    const { api, calls } = fakeApi([body]);
+    const mutex = memoryGpuMutex();
+    const host = new ModelHost({
+      mutex,
+      spawnRuntime: () => {
+        throw new Error('not used');
+      },
+      verify: async () => '/x',
+      probe: { vram: async () => null },
+      log: () => {},
+    });
+    const w = new ImageWorker(api, host, cfg(), { ...ready, log: () => {} });
+    await w.start();
+    expect((await w.tick()).outcome).toBe('failed');
+    expect(calls.find((c) => c.url.endsWith('/fail'))?.body).toMatchObject({
+      message: expect.stringMatching(/^invalid_output: the job asks for sizes/),
+    });
+    expect(host.state).toBe('free');
+    // a video gets the GPU at once
+    const video = await mutex.acquireVideo({ onWaiting: () => expect.fail('the video had to wait') });
+    await video.release();
+  });
+
+  it('an upload refused with 409 (the lease went to another attempt) is lost: no fail, no complete', async () => {
+    const { api, calls } = fakeApi([claimBody()]);
+    const { host } = fakeHost({
+      generate: async (req) => {
+        const { coverPngs } = await import('./helpers/image-runtime.ts');
+        return coverPngs(req.outDir, 3);
+      },
+    });
+    const w = new ImageWorker(api, host, cfg(), {
+      ...ready,
+      log: () => {},
+      push: {
+        fetch: (async () => new Response('lease lost', { status: 409 })) as unknown as typeof fetch,
+        sleep: async () => {},
+        backoffMs: [0],
+      },
+    });
+    await w.start();
+    expect((await w.tick()).outcome).toBe('lost');
+    expect(calls.some((c) => c.url.endsWith('/fail') || c.url.endsWith('/complete'))).toBe(false);
+  });
+
   it('an image job is claimed while a video render holds no GPU (CPU encoder): real host, memory mutex', async () => {
     const { api, calls } = fakeApi([null]);
     const host = new ModelHost({

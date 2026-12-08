@@ -304,7 +304,11 @@ export class ImageWorker {
       );
       return 'done';
     } catch (err) {
-      if (lost || (err instanceof HttpFailure && err.status === 409)) {
+      // a 409 from complete or from an upload: the lease went to another attempt, nothing to report
+      const conflict =
+        (err instanceof HttpFailure && err.status === 409) ||
+        (err instanceof Error && /^push of \S+ refused: HTTP 409\b/.test(err.message));
+      if (lost || conflict) {
         this.log(`image worker: image job ${job.jobId} lost its lease`);
         return 'lost';
       }
@@ -326,6 +330,8 @@ export class ImageWorker {
     } finally {
       clearInterval(beat);
       await rm(outDir, { recursive: true, force: true }).catch(() => {});
+      // a job that ended before the model was started (a bad request) must not keep the GPU reserved
+      await this.host.releaseIfIdle().catch(() => {});
     }
   }
 
