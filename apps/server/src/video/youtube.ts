@@ -90,7 +90,8 @@ export interface YouTubeClient {
   channelMine(accessToken: string): Promise<YouTubeChannelInfo>;
   /** videos.insert, resumable. Resumes after a 5xx or a dropped connection. */
   upload(accessToken: string, spec: UploadSpec): Promise<{ videoId: string }>;
-  setThumbnail(accessToken: string, videoId: string, filePath: string): Promise<void>;
+  /** A PNG file path (the render's thumbnail) or its bytes (a blog post's branded image). */
+  setThumbnail(accessToken: string, videoId: string, image: string | Uint8Array): Promise<void>;
   insertCaption(accessToken: string, videoId: string, vttPath: string, language: string): Promise<void>;
   addToPlaylist(accessToken: string, playlistId: string, videoId: string): Promise<void>;
   /**
@@ -318,13 +319,13 @@ export function createYouTubeClient(opts: YouTubeClientOptions = {}): YouTubeCli
       }
     },
 
-    async setThumbnail(token, videoId, filePath) {
+    async setThumbnail(token, videoId, image) {
       const r = await call(
         `${UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`,
         {
           method: 'POST',
           headers: { ...auth(token), 'content-type': 'image/png' },
-          body: new Uint8Array(await readFile(filePath)),
+          body: typeof image === 'string' ? new Uint8Array(await readFile(image)) : new Uint8Array(image),
         },
       );
       if (r.status >= 300) throw classify(r.status, r.body);

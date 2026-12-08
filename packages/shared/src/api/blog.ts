@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BLOG_API_SCOPES,
   BLOG_COVER_KEYS,
+  BLOG_COVER_SIZES,
   BLOG_LIMITS,
   BLOG_ORIGIN_KINDS,
   BLOG_STATUSES,
@@ -12,7 +13,7 @@ import {
   SOCIAL_NETWORKS,
 } from '../blog/constants.ts';
 import { HashtagPoolInputSchema, HashtagPoolsSchema } from '../blog/hashtags.ts';
-import { BlogContentSchema, BlogSlugSchema } from '../blog/schema.ts';
+import { BlogComposedCoverSchema, BlogContentSchema, BlogSlugSchema } from '../blog/schema.ts';
 import {
   ReleaseSchema,
   ReleaseVersionSchema,
@@ -43,6 +44,28 @@ export const BlogShareSchema = z.object({
 });
 export type BlogShare = z.infer<typeof BlogShareSchema>;
 
+/** Every place a post's picture can go: the blog page, the link-card networks, YouTube and Instagram. */
+export const COVER_TARGETS = [
+  'blog',
+  'facebook',
+  'linkedin',
+  'x',
+  'bluesky',
+  'youtube',
+  'instagram',
+] as const;
+export type CoverTarget = (typeof COVER_TARGETS)[number];
+/** The picture one network gets. */
+export const NetworkImageSchema = z.object({
+  target: z.enum(COVER_TARGETS),
+  /** composed | generated | stock: a picture of ours; video: the network gets the video's own picture (or none). */
+  source: z.enum(['composed', 'generated', 'stock', 'video']),
+  size: z.enum(BLOG_COVER_SIZES).nullable(),
+  /** Same-origin path of the picture, null for `video`. */
+  url: z.string().nullable(),
+});
+export type NetworkImage = z.infer<typeof NetworkImageSchema>;
+
 export const BlogPostSchema = BlogContentSchema.extend({
   /** A hand-written article may have no tag. */
   tags: z.array(z.string()).max(BLOG_LIMITS.tagsMax),
@@ -64,6 +87,14 @@ export const BlogPostSchema = BlogContentSchema.extend({
   /** When the post will publish by itself (hold window), null if it waits for the owner. */
   autoPublishAt: IsoTime.nullable(),
   shares: z.array(BlogShareSchema),
+  /** The picture each network gets (platform views only). */
+  coverImages: z.array(NetworkImageSchema).optional(),
+  /** The branded image of the post, when one was made. */
+  composedCover: BlogComposedCoverSchema.nullable().optional(),
+  /** The square (1080x1080) branded image: made and stored, not posted anywhere yet. */
+  squareImageUrl: z.string().nullable().optional(),
+  /** A branded image is expected but not made yet. */
+  composedPending: z.boolean().optional(),
 });
 export type BlogPost = z.infer<typeof BlogPostSchema>;
 
@@ -74,6 +105,10 @@ export const PublicBlogPostSchema = BlogContentSchema.pick({
   summary: true,
   coverImage: true,
 }).extend({
+  /** The cover; `composed` (the branded image) only on posts that have one, so other posts' JSON is unchanged. */
+  coverImage: BlogContentSchema.shape.coverImage.extend({
+    composed: z.object({ assetKey: BlogComposedCoverSchema.shape.assetKey }).optional(),
+  }),
   tags: z.array(z.string()),
   /** Only present on a hand-written article, so the JSON of writer posts is unchanged. */
   origin: z.literal('manual').optional(),

@@ -58,6 +58,9 @@ overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, 
   images, and the page renders with JavaScript off, offline, with every request aborted. `blockedRequests` in the
   result counts refused requests and is 0.
 - The video thumbnail (`thumb.png`) does not use this template and is unchanged.
+- The worker's render role composes the blog posts that have a generated cover (`apps/server/src/video/compose.ts`),
+  one per pass, and composes again after a title or picture change. An article video uploads the composed 1280x720
+  image as its YouTube thumbnail when there is one (at most 2 MB), else its own `thumb.png`.
 
 ## Needs
 

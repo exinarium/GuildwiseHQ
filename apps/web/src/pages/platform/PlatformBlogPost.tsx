@@ -10,6 +10,7 @@ import {
   useUnpublishPost,
 } from '../../api/queries/blog.ts';
 import { BlogBody } from '../../components/blog/BlogBody.tsx';
+import { NetworkImages } from '../../components/blog/NetworkImages.tsx';
 import { SocialCaptionsEditor } from '../../components/blog/SocialCaptionsEditor.tsx';
 import {
   Badge,
@@ -206,6 +207,11 @@ function Editor({ post }: { post: BlogPost }) {
           Publishes by itself on {formatDateTime(post.autoPublishAt)} unless you reject it first.
         </Callout>
       )}
+      {post.coverImages?.length ? (
+        <div className="mb-5">
+          <NetworkImages post={post} />
+        </div>
+      ) : null}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Edit">
