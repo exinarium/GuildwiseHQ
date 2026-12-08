@@ -10,6 +10,19 @@ const stats = (body: string) => {
 };
 
 export const blogProjectors: Record<string, Projector> = {
+  /** A generated cover chosen or cleared: only `content.coverImage.generated` changes; `updated_at` is the page cache version. */
+  BlogPostCoverChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'BlogPostCoverChosen'>).payload;
+    await exec(
+      tx,
+      `UPDATE blog_posts SET
+         content = CASE WHEN $2::jsonb IS NULL THEN content #- '{coverImage,generated}'
+                        ELSE jsonb_set(content, '{coverImage,generated}', $2::jsonb, true) END,
+         updated_at = $3
+       WHERE id = $1`,
+      [p.postId, p.generated ? JSON.stringify(p.generated) : null, e.createdAt],
+    );
+  },
   BlogPostSubmitted: async (tx, e) => {
     const p = (e.event as EventOf<'BlogPostSubmitted'>).payload;
     const s = stats(p.content.bodyMarkdown);

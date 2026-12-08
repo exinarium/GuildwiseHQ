@@ -364,7 +364,8 @@ export async function applyImport(
             type: 'BlogPostImported',
             payload: {
               postId: p.id,
-              content: p.content,
+              // a generated cover's images never travel in a bundle: the stock cover is used
+              content: withoutGeneratedCover(p.content),
               contentHash: p.contentHash,
               origin,
               ...(p.originKind === 'manual' && p.authorName ? { manual: { authorName: p.authorName } } : {}),
@@ -495,4 +496,11 @@ export async function presentCounts(pool: pg.Pool, b: Bundle) {
       b.videos.map((p) => p.id),
     ),
   };
+}
+
+/** The content with its stock cover only (a bundle from a newer install may name a generated cover it does not carry). */
+function withoutGeneratedCover<C extends { coverImage: { generated?: unknown } }>(c: C): C {
+  if (!c.coverImage?.generated) return c;
+  const { generated: _generated, ...stock } = c.coverImage;
+  return { ...c, coverImage: stock };
 }

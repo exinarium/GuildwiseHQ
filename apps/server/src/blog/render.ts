@@ -8,6 +8,7 @@ import {
   type Release,
   renderMarkdownHtml,
 } from '@aom/shared';
+import { coverUrl } from './cover.ts';
 
 /**
  * Plain HTML templates of the public blog. Server-rendered per request (the
@@ -134,7 +135,6 @@ ${meta.jsonLd ? `<script type="application/ld+json">${jsonLd(meta.jsonLd)}</scri
 </body></html>`;
 }
 
-const coverUrl = (origin: string, key: string) => `${origin}/blog/cover/${key}.png`;
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -148,7 +148,7 @@ function tagList(tags: string[], active?: string): string {
 }
 
 function card(origin: string, p: PublicBlogPost): string {
-  return `<article class="card"><a href="/blog/${esc(p.slug)}" tabindex="-1" aria-hidden="true"><img src="${esc(coverUrl(origin, p.coverImage.defaultKey))}" alt="" loading="lazy" width="1200" height="630"></a>
+  return `<article class="card"><a href="/blog/${esc(p.slug)}" tabindex="-1" aria-hidden="true"><img src="${esc(coverUrl(origin, p.coverImage))}" alt="" loading="lazy" width="1200" height="630"></a>
 <div class="body">${tagList(p.tags)}<h2><a href="/blog/${esc(p.slug)}">${esc(p.title)}</a></h2><p>${esc(p.summary)}</p>
 <div class="meta">${p.author ? `${esc(p.author)} &middot; ` : ''}<time datetime="${esc(p.publishedAt)}">${esc(fmtDate(p.publishedAt))}</time> &middot; ${p.readingMinutes} min read</div></div></article>`;
 }
@@ -213,7 +213,7 @@ export function postPage(
     seo.canonicalUrl && new URL(seo.canonicalUrl).origin === new URL(origin).origin
       ? seo.canonicalUrl
       : `${origin}/blog/${post.slug}`;
-  const image = coverUrl(origin, post.coverImage.defaultKey);
+  const image = coverUrl(origin, post.coverImage);
   const sources = post.sources.length
     ? `<h2>Sources</h2><ol class="sources">${post.sources.map((s) => `<li><a href="${esc(s.url)}" rel="nofollow noopener noreferrer" target="_blank">${esc(s.title)}</a></li>`).join('')}</ol>`
     : '';
@@ -266,7 +266,7 @@ ${manual ? '' : `<p class="disclosure">This article was written by an AI agent f
 
 // ---- releases: /releases and /releases/:version (own pages, never part of the blog list, feed or digest)
 
-const RELEASE_COVER = (origin: string) => coverUrl(origin, 'release');
+const RELEASE_COVER = (origin: string) => coverUrl(origin, { defaultKey: 'release' });
 
 const SECTION_TITLES = { added: 'Added', changed: 'Changed', fixed: 'Fixed' } as const;
 
@@ -427,7 +427,7 @@ export function rssFeed(origin: string, posts: Array<PublicBlogPostFull>): strin
 <atom:link href="${xml(origin)}/blog/rss.xml" rel="self" type="application/rss+xml"/>
 ${posts
   .map((p) => {
-    const image = p.coverImage?.defaultKey ? coverUrl(origin, p.coverImage.defaultKey) : '';
+    const image = p.coverImage?.defaultKey ? coverUrl(origin, p.coverImage) : '';
     const body = absolutizeHtml(
       origin,
       `${image ? `<img src="${esc(image)}" alt="${esc(p.coverImage.alt)}" width="1200" height="630">\n` : ''}${renderMarkdownHtml(p.bodyMarkdown)}`,

@@ -63,7 +63,8 @@ count to the post cap.
 | `title` | 10 to 110 characters, plain text |
 | `summary` | 80 to 300 characters, plain text (listing, RSS, digest, search description) |
 | `bodyMarkdown` | 4,000 to 40,000 characters of restricted Markdown (below) |
-| `coverImage` | `{ "defaultKey": "<tag key>", "alt": "5 to 200 characters" }`. One branded cover per tag: `ai-agents`, `automation`, `llm-ops`, `case-study`, `how-to`, `industry-news` |
+| `coverImage` | `{ "defaultKey": "<tag key>", "alt": "5 to 200 characters" }`. One branded cover per tag: `ai-agents`, `automation`, `llm-ops`, `case-study`, `how-to`, `industry-news`. Optional `generated` (below) |
+| `coverImage.generated` | optional `{ "assetKey", "prompt", "style", "candidates"? }`: `assetKey` is the 64 lowercase hex key of a cover image already stored on this server (an unknown key is refused with 400), `prompt` 1 to 2,000 characters, `style` 1 to 100 characters, `candidates` up to 8 different stored keys |
 | `tags` | 1 to 5 of the same six keys. `industry-news` needs at least 2 sources. |
 | `sources` | up to 15 of `{ "title", "url" }` (http or https) |
 | `seo` | optional `metaTitle` (60), `metaDescription` (160), `canonicalUrl` (same origin), `noindex` |
@@ -76,6 +77,28 @@ The author is always **The Guildwise HQ team**; there is no author field.
 tables, `**bold**`, `*italic*`, `` `code` `` and `[links](https://...)`. No raw HTML is accepted (it is shown as text). The one exception is `<cite ...>` tags left by web search citations: they are removed and the cited text is kept.
 A link must be `http(s)` or a path on this site; anything else becomes plain text. External links get
 `rel="nofollow noopener noreferrer"`.
+
+### Generated covers
+
+Without `coverImage.generated` a post shows the stock picture of `defaultKey` everywhere, exactly as before. With it,
+the generated picture replaces the stock one on the blog list, the article, the link previews (`og:image`,
+`twitter:image`), the RSS feed (and so in mail readers) and the social posts. The stock `defaultKey` and `alt` stay
+required: they are the fallback, and `alt` describes either picture.
+
+A generated cover is stored once in three sizes and served at stable addresses:
+
+```
+/blog/cover/g/<assetKey>-1200x630.png    list, article, previews, RSS, Facebook, LinkedIn, X, Bluesky
+/blog/cover/g/<assetKey>-1080x1080.png   Instagram (square)
+/blog/cover/g/<assetKey>-1280x720.png    wide (16:9)
+```
+
+The key is a hash of the images' content, so the address of a picture never changes and the responses carry
+`Cache-Control: public, max-age=31536000, immutable`. Any other address under `/blog/cover/g/` answers 404.
+
+The images themselves are made and stored by the server; the API only names a key the server already has. A revision
+(`PATCH`, or a save in the editor) that does not mention `generated` keeps the post's current one; the API offers no
+way to clear it. Carried-over articles (below) arrive with their stock cover: the images are not part of a bundle.
 
 ## Calls
 

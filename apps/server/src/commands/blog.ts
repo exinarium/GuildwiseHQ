@@ -17,6 +17,7 @@ import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { assertCoverAssetsStored, keepGeneratedCover, sameGeneratedCover } from './blog-cover.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -416,6 +417,7 @@ export async function submitPost(
   assertBlogEnabled(await blogEnabled(ctx));
   const errs = contentErrors(content);
   if (errs.length) throw badRequest('validation_error', 'the post breaks a content rule', errs);
+  if (content.coverImage.generated) await assertCoverAssetsStored(ctx.pool, content.coverImage.generated);
   const hash = contentHash(content);
   const existing = await getPostRow(ctx, 'slug', content.slug);
   if (existing) {
@@ -470,9 +472,13 @@ export async function revisePost(
       throw conflict('not_editable', 'only a post in review or rejected can be changed through the API');
     assertBlogEnabled(await blogEnabled(ctx));
   }
-  const content: BlogContent = { ...(r.content as BlogContent), ...patch };
+  // a patch that does not mention a generated cover keeps the current one (a shallow merge would drop it)
+  const content: BlogContent = keepGeneratedCover({ ...(r.content as BlogContent), ...patch }, r.content);
   const errs = contentErrors(content);
   if (errs.length) throw badRequest('validation_error', 'the post breaks a content rule', errs);
+  const generated = content.coverImage.generated;
+  if (generated && !sameGeneratedCover(generated, r.content.coverImage?.generated))
+    await assertCoverAssetsStored(ctx.pool, generated);
   const hash = contentHash(content);
   if (hash === r.content_hash && JSON.stringify(content) === JSON.stringify(r.content))
     return getPost(ctx, 'id', postId);

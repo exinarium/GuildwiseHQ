@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { BLOG_API_SCOPES, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
-import { BlogContentSchema, BlogSlugSchema, ManualBlogContentSchema } from '../blog/schema.ts';
+import {
+  BlogContentSchema,
+  BlogGeneratedCoverSchema,
+  BlogSlugSchema,
+  ManualBlogContentSchema,
+} from '../blog/schema.ts';
 import { AnySocialPostContentSchema, SOCIAL_POST_KINDS } from '../blog/social-post.ts';
 import { TOPIC_LIMITS, TopicAreaSchema } from '../blog/topic.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
@@ -221,5 +226,10 @@ export const blogEvents = [
       error: z.string().max(500),
       final: z.boolean(),
     }),
+  ),
+  /** A generated cover was chosen for the post (`generated`), or cleared (`null`: the stock cover again). */
+  defineEvent(
+    'BlogPostCoverChosen',
+    z.object({ postId: Id, generated: BlogGeneratedCoverSchema.nullable(), by: BlogOriginSchema }),
   ),
 ];

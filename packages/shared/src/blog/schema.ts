@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  BLOG_COVER_ASSET,
+  BLOG_COVER_ASSET_KEY_RE,
   BLOG_COVER_KEYS,
   BLOG_LIMITS,
   BLOG_TAG_KEYS,
@@ -97,6 +99,22 @@ export function hashtagShortfalls(c: SocialCaptions): SocialNetwork[] {
   return SOCIAL_NETWORKS.filter((n) => (c.hashtags?.[n]?.length ?? 0) < SOCIAL_LIMITS[n].tags[0]);
 }
 
+const CoverAssetKey = z
+  .string()
+  .regex(BLOG_COVER_ASSET_KEY_RE, 'a cover asset key is 64 lowercase hex characters');
+/** A generated cover: the key of its stored images, how it was made and the other images it was chosen from. */
+export const BlogGeneratedCoverSchema = z.object({
+  assetKey: CoverAssetKey,
+  prompt: z.string().trim().min(1).max(2000),
+  style: z.string().trim().min(1).max(100),
+  candidates: z
+    .array(CoverAssetKey)
+    .max(BLOG_COVER_ASSET.candidatesMax)
+    .refine((l) => new Set(l).size === l.length, 'duplicate candidate')
+    .optional(),
+});
+export type BlogGeneratedCover = z.infer<typeof BlogGeneratedCoverSchema>;
+
 export const BlogContentSchema = z.object({
   slug: BlogSlugSchema,
   title: z.string().min(BLOG_LIMITS.titleMin).max(BLOG_LIMITS.titleMax),
@@ -105,6 +123,8 @@ export const BlogContentSchema = z.object({
   coverImage: z.object({
     defaultKey: z.enum(BLOG_COVER_KEYS),
     alt: z.string().min(5).max(200),
+    /** Optional generated cover; absent: the stock cover of `defaultKey` everywhere. */
+    generated: BlogGeneratedCoverSchema.optional(),
   }),
   tags: z.array(z.enum(BLOG_TAG_KEYS)).min(1).max(BLOG_LIMITS.tagsMax),
   sources: z.array(BlogSourceSchema).max(BLOG_LIMITS.sourcesMax).default([]),

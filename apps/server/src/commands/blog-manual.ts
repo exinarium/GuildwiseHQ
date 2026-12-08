@@ -13,6 +13,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { blogStream, contentErrors, contentHash, getPost, getPostRow } from './blog.ts';
+import { keepGeneratedCover } from './blog-cover.ts';
 import { userActor } from './common.ts';
 
 /**
@@ -105,7 +106,8 @@ export async function updateManualPost(
       throw slugTaken();
     slug = wantsSlug;
   }
-  const content = manualContent(req, slug);
+  // the editor sends only the stock cover: a generated one stays
+  const content = keepGeneratedCover(manualContent(req, slug), old);
   checkContent(content);
   const authorName = (req.authorName ?? r.author_name ?? user.displayName).slice(0, 80);
   const hash = contentHash(content);
