@@ -326,6 +326,11 @@ export const VideoPostSchema = z.object({
   shortId: z.uuid().nullable(),
   upload: VideoUploadSchema.nullable(),
   crossPost: VideoCrossPostSchema.nullable(),
+  /**
+   * A long article video whose blog post has a branded image: that image's 1280x720 address, which YouTube gets as the
+   * thumbnail. Absent for every other video (the render's own thumbnail is used).
+   */
+  youtubeThumbnailUrl: z.string().nullable().optional(),
 });
 export type VideoPost = z.infer<typeof VideoPostSchema>;
 
