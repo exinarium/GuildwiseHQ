@@ -1588,7 +1588,8 @@ sections in background shifts, and the sections its kind of shift does not use.
 **Before a shift starts.** The runner refuses with `disk_full: ...` (reason `worktree_failed`, which the server backs off on)
 when the OS temp folder has under 512 MB or the data folder under 1 GB free; DevOps shifts are exempt, except a conflict
 request that needs a scratch clone: it is refused before the clone is made when the request folder's disk has less free space
-than the repository's size plus 1 GB (see "DevOps request folders and scratch clones"). It checks the Claude login
+than the repository's size plus 1 GB (see "DevOps request folders and scratch clones"); the clone itself is made after the
+shift is accepted. It checks the Claude login
 (`auth_expired`, no penalty, instead of a crashed first shift): the expiry in `~/.claude/.credentials.json` is read and only when
 the token expires within 10 minutes does one minimal probe run (which also refreshes it). A card worktree left on its own
 `conflict/<ref>-aN` branch is switched back to the card branch when it is clean and the conflict branch has nothing the card
@@ -1994,6 +1995,16 @@ worktree of a live card, a busy one, or one with uncommitted changes is still ne
 A DevOps request works in `agents/<id>/devops/<requestId>/`. A conflict request in the inner box also gets a scratch clone,
 a full copy of the repository (often several GB), in `devops/<requestId>/clone/`.
 
+- **Order at the start of a DevOps shift.** The server releases a shift it has not seen accepted within 30 seconds, and
+  a scratch clone of a large repository takes longer, so nothing slow runs before the accept: (1) the checks that can
+  refuse the shift (cancelled request, another shift of the same request, grant and box route, free shift slot, account
+  and login, commit identity, the app identity of the request, the box, the request id, disk room for a clone, and the
+  conflict branch's ref snapshot), (2) `shift.accepted`, (3) the scratch clone (its fetch is cut off after 20 minutes),
+  (4) the card worktree snapshot of the card fence, (5) the agent's first command. A refused shift is never accepted. A
+  clone that fails after the accept still ends the shift as rejected with the same reason and message as before
+  (`internal`, `the scratch clone for the conflict could not be made: ...`), and the shift end removes the partial
+  clone, frees the slot and empties the agent's temp folder. A resumed shift sends no second accept but still makes a
+  fresh clone and snapshot before its agent starts.
 - **At the end of every shift** (success, failure, cancel, stop, timeout, idle stop, a crash of the runtime, a handover to
   work outside the box, a pause for an approval) the runner removes `clone/`, after it has read the resolution from it. It
   first renames it to `clone.removing-<shift>` (so a next shift of the same request can make its own clone at once) and
@@ -2012,6 +2023,12 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   at a shift end and `devops sweep: removed <n> (agent <a> request <r> clone|request folder|leftover clone <size>; ...),
   freed <size> in total` for a sweep. A removal that fails is a warning (`could not remove <path>: <error>`); it never
   fails the shift or stops the sweep, and the next sweep tries again.
+  Every DevOps shift that sends an accept logs `devops accept: shift <id> card <REF|-> conflict yes|no: accepted <ms> ms
+  after it was received` (from the start message's arrival to the accept), and after its preparation `devops prepare:
+  shift <id> card <REF|-> conflict yes|no: scratch clone <ms> ms|none, card worktree snapshot <ms> ms` (a failed clone:
+  `scratch clone failed after <ms> ms`, a warning). The accept time should stay well under 30 000 ms; tens of seconds for
+  the clone are normal on a large repository. A large accept time with a small clone time points at the checks before
+  the accept.
 
 In-use cases (0.1.57): every turn that gets a sandbox through `ensureSandbox` also holds its TMPDIR (`holdAgentTmp`), and the
 scratch prune checks that hold before and during each removal: shifts of every runtime (Claude Code, Codex, Gemini, opencode,
