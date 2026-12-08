@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { BLOG_API_SCOPES, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
 import {
-  BlogContentSchema,
   BlogComposedCoverSchema,
+  BlogContentSchema,
   BlogGeneratedCoverSchema,
   BlogSlugSchema,
   ManualBlogContentSchema,

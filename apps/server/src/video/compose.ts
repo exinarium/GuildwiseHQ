@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BlogComposedCover, BlogContent } from '@aom/shared';
-import type { CompositionInput, ComposedImages } from '@aom/video';
+import type { ComposedImages, CompositionInput } from '@aom/video';
 import { imageForNetwork } from '../blog/cover.ts';
 import { coverRefOf, needsComposition } from '../commands/blog.ts';
 import { type CoverImages, readCoverAsset, recordComposedCover } from '../commands/blog-cover.ts';

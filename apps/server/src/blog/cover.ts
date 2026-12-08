@@ -22,9 +22,7 @@ const validKey = (k: string | undefined): k is string => !!k && BLOG_COVER_ASSET
  */
 export function coverUrl(origin: string, cover: CoverRef, size: BlogCoverSize = '1200x630'): string {
   const key = [cover.composed?.assetKey, cover.generated?.assetKey].find(validKey);
-  return key
-    ? `${origin}/blog/cover/g/${key}-${size}.png`
-    : `${origin}/blog/cover/${cover.defaultKey}.png`;
+  return key ? `${origin}/blog/cover/g/${key}-${size}.png` : `${origin}/blog/cover/${cover.defaultKey}.png`;
 }
 
 /** Instagram is square; every other network gets the 1200x630 card. */

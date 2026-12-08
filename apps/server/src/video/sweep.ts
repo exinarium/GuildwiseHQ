@@ -49,6 +49,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
+import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
@@ -59,7 +60,6 @@ import {
   rejectionReasons,
   sameArtifact,
 } from './file-rejection.ts';
-import { type ComposeFn, composeNext, youtubeThumbnail } from './compose.ts';
 import { libraryCatalog } from './library.ts';
 import { signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';

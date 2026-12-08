@@ -45,7 +45,15 @@ export const BlogShareSchema = z.object({
 export type BlogShare = z.infer<typeof BlogShareSchema>;
 
 /** Every place a post's picture can go: the blog page, the link-card networks, YouTube and Instagram. */
-export const COVER_TARGETS = ['blog', 'facebook', 'linkedin', 'x', 'bluesky', 'youtube', 'instagram'] as const;
+export const COVER_TARGETS = [
+  'blog',
+  'facebook',
+  'linkedin',
+  'x',
+  'bluesky',
+  'youtube',
+  'instagram',
+] as const;
 export type CoverTarget = (typeof COVER_TARGETS)[number];
 /** The picture one network gets. */
 export const NetworkImageSchema = z.object({
