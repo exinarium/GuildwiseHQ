@@ -5,6 +5,7 @@ import {
   DEPLOY_TARGETS_SEEN_FILE,
   DeployTargetsSeen,
   deployTargetRows,
+  type SeenTarget,
 } from '../src/policy/deploy-targets-seen.ts';
 import { ensurePolicyKey } from '../src/policy/integrity.ts';
 import { PolicySchema } from '../src/policy/schema.ts';
@@ -65,5 +66,40 @@ describe('the deploy targets seen on this computer (display only)', () => {
     ]);
     const all = PolicySchema.parse({ deployPinCommitTargets: ['*'] });
     expect(deployTargetRows(all, s.list()).every((r) => r.pinCommit)).toBe(true);
+  });
+
+  it('records and lists ids lowercase; rows match listed and seen ids in any case', () => {
+    const s = new DeployTargetsSeen(tmp());
+    s.record(target(T1.toUpperCase(), 'Production'), new Date('2026-12-01T00:00:00Z'));
+    s.record(target(T1, 'Production (again)'), new Date('2026-12-02T00:00:00Z'));
+    expect(s.list().map((t) => [t.id, t.name])).toEqual([[T1, 'Production (again)']]);
+    const seenUpper = [{ ...(s.list()[0] as SeenTarget), id: T1.toUpperCase() }];
+    // a target seen in uppercase shows as pinned when it is listed, in one row
+    const p = PolicySchema.parse({ deployPinCommitTargets: [T1] });
+    expect(deployTargetRows(p, seenUpper).map((r) => [r.id, r.pinCommit, r.seen])).toEqual([
+      [T1, true, true],
+    ]);
+    // a listed uppercase entry matches the seen target (one row) and a stale uppercase entry shows lowercase
+    const upper = PolicySchema.parse({ deployPinCommitTargets: [T1.toUpperCase(), STALE.toUpperCase()] });
+    expect(deployTargetRows(upper, s.list()).map((r) => [r.id, r.pinCommit, r.seen])).toEqual([
+      [T1, true, true],
+      [STALE, true, false],
+    ]);
+    // unlisted, in any case
+    expect(deployTargetRows(PolicySchema.parse({}), seenUpper).map((r) => r.pinCommit)).toEqual([false]);
+  });
+
+  it('an older file holding an uppercase id lists it lowercase', () => {
+    const dir = tmp();
+    const entry = {
+      id: T2.toUpperCase(),
+      name: 'Test site',
+      kind: 'docker',
+      env: 'test',
+      projectKey: 'GWP',
+      seenAt: '2026-12-01T00:00:00.000Z',
+    };
+    writeFileSync(join(dir, DEPLOY_TARGETS_SEEN_FILE), JSON.stringify({ targets: [entry] }));
+    expect(new DeployTargetsSeen(dir).list().map((t) => t.id)).toEqual([T2]);
   });
 });

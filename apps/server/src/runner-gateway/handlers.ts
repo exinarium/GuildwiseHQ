@@ -15,6 +15,7 @@ import {
   PACKS_CAPABILITY,
   RELAY_FEATURE,
   ReleaseRefCleanupResultSchema,
+  RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
   type RunnerToServer,
   type RunnerToServerOf,
@@ -102,6 +103,7 @@ import {
   applyRunRestartResult,
   applyRunStartResult,
   applyRunStatus,
+  resendStuckStopsOnReconnect,
 } from '../commands/runs.ts';
 import { applyDeliverySendResult } from '../commands/schedule-delivery.ts';
 import { applyIntegrationResult } from '../commands/schedule-triggers.ts';
@@ -338,6 +340,8 @@ export class RunnerHandlers {
         return;
       case 'run.status':
         await applyRunStatus(this.ctx, conn.workstationId, msg);
+        // A final state is acked (the runner keeps it queued until then); a repeat is harmless.
+        if (msg.state === 'stopped' || msg.state === 'failed') this.ack(conn, msg);
         return;
       case 'run.log':
         this.ctx.services.browser.runLog(msg.envId, msg.service, msg.lines, msg.history);
@@ -1339,6 +1343,7 @@ export class RunnerHandlers {
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
         RUN_USAGE_FEATURE,
+        RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,
         CAPABILITY_REGISTRY_FEATURE,
         PACKS_CAPABILITY,
@@ -1416,6 +1421,10 @@ export class RunnerHandlers {
       ctx.log.warn({ err }, 'could not queue the project graph indexes'),
     );
     await queueApprovedFor(ctx, conn.userId, conn.workstationId);
+    // Stops whose final status was lost: run.stop once more for this workstation's long-stopping environments.
+    await resendStuckStopsOnReconnect(ctx, conn.workstationId).catch((err) =>
+      ctx.log.warn({ err }, 'stuck stops not re-sent on reconnect'),
+    );
     await this.deliverPending(conn.workstationId);
     ctx.services.dispatcher.trigger();
   }
@@ -1991,10 +2000,12 @@ export class RunnerHandlers {
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));
       if (msg.method === 'outbound.draft') return reply(...(await outboundDraftRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.risk') return reply(...(await riskTierRpc(ctx, shift, msg.params)));
-      // Lean Team v3: facts the server knows, recording a dependency, and the status of a waiting question.
+      // Lean Team v3: facts the server knows, recording a dependency (also from a question shift, on the question's
+      // card), and the status of a waiting question.
       if (msg.method === 'card.facts')
         return reply(...(await cardFactsRpc(ctx, await cardOfShift(ctx, shift), msg.params)));
-      if (msg.method === 'card.depend') return reply(...(await cardDependRpc(ctx, shift, msg.params)));
+      if (msg.method === 'card.depend')
+        return reply(...(await cardDependRpc(ctx, await cardOfShift(ctx, shift), msg.params)));
       if (msg.method === 'card.group') return reply(...(await cardGroupRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.brief') return reply(...(await cardBriefRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));

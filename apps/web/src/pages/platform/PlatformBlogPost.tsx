@@ -1,6 +1,7 @@
 import { BLOG_COVER_KEYS, BLOG_TAGS, type BlogPost, type SocialCaptions } from '@aom/shared';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
+import { errorMessage } from '../../api/client.ts';
 import {
   useEditPost,
   usePlatformPost,
@@ -9,7 +10,10 @@ import {
   useSharePost,
   useUnpublishPost,
 } from '../../api/queries/blog.ts';
+import { useChooseCover, useCoverState, useRegenerateCover, useStockCover } from '../../api/queries/cover.ts';
 import { BlogBody } from '../../components/blog/BlogBody.tsx';
+import { CoverCandidates, hasCoverPicker } from '../../components/blog/CoverCandidates.tsx';
+import { NetworkImages } from '../../components/blog/NetworkImages.tsx';
 import { SocialCaptionsEditor } from '../../components/blog/SocialCaptionsEditor.tsx';
 import {
   Badge,
@@ -63,6 +67,11 @@ export function PlatformBlogPost() {
   return <Editor post={q.data} />;
 }
 
+const ALT_MIN = 5;
+const ALT_INPUT_ID = 'blog-cover-alt';
+export const ALT_MESSAGE =
+  'Describe the cover in at least 5 characters (it is read aloud to people who cannot see it).';
+
 function Editor({ post }: { post: BlogPost }) {
   const edit = useEditPost(post.id);
   const publish = usePublishPost(post.id);
@@ -99,14 +108,49 @@ function Editor({ post }: { post: BlogPost }) {
     setSocial(post.social);
   }, [post.updatedAt]);
 
+  const coverState = useCoverState('blog', post.id);
+  const choose = useChooseCover('blog', post.id);
+  const regenerate = useRegenerateCover('blog', post.id);
+  const stock = useStockCover('blog', post.id);
+  const picker = hasCoverPicker(coverState.data) ? coverState.data : null;
+  const [altError, setAltError] = useState<string | undefined>();
+  const dirty =
+    title !== post.title ||
+    summary !== post.summary ||
+    body !== post.bodyMarkdown ||
+    JSON.stringify(tags) !== JSON.stringify(post.tags) ||
+    (!picker && cover !== post.coverImage.defaultKey) ||
+    alt !== post.coverImage.alt ||
+    sources !== sourcesToText(post) ||
+    metaTitle !== (post.seo.metaTitle ?? '') ||
+    metaDesc !== (post.seo.metaDescription ?? '') ||
+    noindex !== !!post.seo.noindex ||
+    JSON.stringify(cleanSocial(social)) !== JSON.stringify(cleanSocial(post.social));
+  /** Alt text is required: false (and the message, focus on the field) when it is too short. */
+  const altOk = (value: string) => {
+    if (value.trim().length >= ALT_MIN) {
+      setAltError(undefined);
+      return true;
+    }
+    setAltError(ALT_MESSAGE);
+    document.getElementById(ALT_INPUT_ID)?.focus();
+    return false;
+  };
+  const coverError = choose.error ?? regenerate.error ?? stock.error;
+
   const save = () =>
+    altOk(alt) &&
     edit.mutate(
       {
         title,
         summary,
         bodyMarkdown: body,
         tags,
-        coverImage: { defaultKey: cover as (typeof BLOG_COVER_KEYS)[number], alt },
+        // with the picker, the stock key is the server's (a save never undoes a stock switch)
+        coverImage: {
+          defaultKey: (picker ? picker.stockKey : cover) as (typeof BLOG_COVER_KEYS)[number],
+          alt,
+        },
         sources: textToSources(sources),
         seo: {
           ...(metaTitle ? { metaTitle } : {}),
@@ -145,7 +189,10 @@ function Editor({ post }: { post: BlogPost }) {
               <Button
                 variant="primary"
                 loading={publish.isPending}
-                onClick={() => publish.mutate(undefined, { onSuccess: () => toast.success('Published') })}
+                onClick={() =>
+                  altOk(post.coverImage.alt) &&
+                  publish.mutate(undefined, { onSuccess: () => toast.success('Published') })
+                }
                 data-testid="blog-publish"
               >
                 {post.status === 'unpublished' ? 'Publish again' : 'Approve and publish'}
@@ -206,6 +253,11 @@ function Editor({ post }: { post: BlogPost }) {
           Publishes by itself on {formatDateTime(post.autoPublishAt)} unless you reject it first.
         </Callout>
       )}
+      {post.coverImages?.length ? (
+        <div className="mb-5">
+          <NetworkImages post={post} />
+        </div>
+      ) : null}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Edit">
@@ -245,16 +297,51 @@ function Editor({ post }: { post: BlogPost }) {
                 ))}
               </div>
             </fieldset>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Select label="Cover" value={cover} onChange={(e) => setCover(e.target.value)}>
-                {BLOG_COVER_KEYS.map((k) => (
-                  <option key={k} value={k}>
-                    {k}
-                  </option>
-                ))}
-              </Select>
-              <TextInput label="Cover description" value={alt} onChange={(e) => setAlt(e.target.value)} />
-            </div>
+            {picker ? (
+              <fieldset className="flex flex-col gap-2" data-testid="blog-cover-picker">
+                <legend className="mb-1 text-sm font-medium text-fg">Cover</legend>
+                <CoverCandidates
+                  noun="cover"
+                  state={picker}
+                  stock={{
+                    label: 'Stock cover',
+                    options: BLOG_COVER_KEYS.map((k) => ({ value: k, label: k })),
+                  }}
+                  onChoose={(k) => choose.mutateAsync(k)}
+                  onRegenerate={(b) => regenerate.mutateAsync(b)}
+                  onStock={(k) => stock.mutateAsync(k)}
+                  busy={
+                    choose.isPending
+                      ? 'choose'
+                      : regenerate.isPending
+                        ? 'regenerate'
+                        : stock.isPending
+                          ? 'stock'
+                          : null
+                  }
+                  lockedReason={dirty ? 'Save your changes first to change the cover.' : undefined}
+                  error={coverError ? errorMessage(coverError) : null}
+                  alt={{ value: alt, onChange: setAlt, error: altError, inputId: ALT_INPUT_ID }}
+                />
+              </fieldset>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select label="Cover" value={cover} onChange={(e) => setCover(e.target.value)}>
+                  {BLOG_COVER_KEYS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </Select>
+                <TextInput
+                  id={ALT_INPUT_ID}
+                  label="Cover description"
+                  value={alt}
+                  error={altError}
+                  onChange={(e) => setAlt(e.target.value)}
+                />
+              </div>
+            )}
             <TextArea
               label="Sources (one per line: title | url)"
               rows={4}

@@ -16,6 +16,7 @@ import {
   type OrgRole,
   type PatchCardRequest,
   parseExternalRef,
+  resolvePriority,
   streamId,
   UNMAPPED_TICKET_SUBKIND,
 } from '@aom/shared';
@@ -27,11 +28,13 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { dedupMatches } from '../queries/ledger.ts';
+import { linkBacklogItemsIn, unlinkBacklogItemsIn } from './backlog.ts';
 import { resolveRepo } from './card-repo.ts';
 import { cardView, createCardIn, patchCardIn, specifyCardIn } from './cards.ts';
 import { agentActor, cardMessage, orgScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { batchIntakeOf } from './intake-batch.ts';
 import { phaseChatRpc, proposeCardPhaseIn } from './phases.ts';
+import { boardPriorityScale } from './priority-scale.ts';
 
 /** Reply of a chat-scoped rpc: `[ok, result?, error?]` (the gateway turns it into `rpc.response`). */
 export type RpcReply = [boolean, unknown?, string?];
@@ -546,6 +549,13 @@ async function createDraft(
   if (!project) return [false, undefined, 'the mapped project is gone'];
   if (draft.project && draft.project.toUpperCase() !== project.key)
     return [false, undefined, `this intake is mapped to ${project.key}, not ${draft.project}`];
+  // A label ("Medium") becomes the board's number before anything is written; absent, the board default applies.
+  let priority: number | undefined;
+  if (draft.priority !== undefined) {
+    const r = resolvePriority(draft.priority, await boardPriorityScale(ctx.pool, project.id));
+    if (!r.ok) return [false, undefined, `invalid card draft: priority: ${r.error}`];
+    priority = r.value;
+  }
   const result = await withAppendTx(ctx.pool, async (tx) => {
     // A PRD handed over from a discovery session: its cards trace back to the document.
     const linkedDocIds = Array.isArray(intake.linked_doc_ids) ? (intake.linked_doc_ids as string[]) : [];
@@ -573,7 +583,7 @@ async function createDraft(
       ...(draft.designNeeded !== undefined ? { designNeeded: draft.designNeeded } : {}),
       ...(draft.investigationOnly !== undefined ? { investigationOnly: draft.investigationOnly } : {}),
       ...(draft.mergeMainFirst !== undefined ? { mergeMainFirst: draft.mergeMainFirst } : {}),
-      ...(draft.priority !== undefined ? { priority: draft.priority } : {}),
+      ...(priority !== undefined ? { priority } : {}),
       ...(draft.dependencies
         ? { dependencies: await resolveDependencies(tx, project.id, draft.dependencies) }
         : {}),
@@ -596,6 +606,14 @@ async function createDraft(
       );
     if (draft.phase) await proposeCardPhaseIn(ctx, tx, { intake, agent }, created.cardId, draft.phase);
     const card = (await one(tx, 'SELECT * FROM cards WHERE id=$1', [created.cardId])) as Row;
+    // All or nothing: an invalid backlog id rolls back the card too.
+    const backlogItemIds = await linkBacklogItemsIn(
+      ctx,
+      tx,
+      card,
+      draft.backlogItemIds,
+      agentActor(agent.id),
+    );
     await ctx.store.append(
       [
         {
@@ -617,7 +635,12 @@ async function createDraft(
       ],
       { tx },
     );
-    return { ref: created.ref, id: created.cardId, missing: await missingFor(tx, created.cardId) };
+    return {
+      ref: created.ref,
+      id: created.cardId,
+      missing: await missingFor(tx, created.cardId),
+      ...(backlogItemIds.length ? { backlogItemIds } : {}),
+    };
   });
   return [true, result];
 }
@@ -650,7 +673,11 @@ async function updateDraft(
     const card = await draftOf(tx, intake, ref);
     const changes: PatchCardRequest = {};
     if (patch.title !== undefined) changes.title = patch.title;
-    if (patch.priority !== undefined) changes.priority = patch.priority;
+    if (patch.priority !== undefined) {
+      const r = resolvePriority(patch.priority, await boardPriorityScale(tx, card.project_id));
+      if (!r.ok) throw new Error(`invalid card patch: priority: ${r.error}`);
+      changes.priority = r.value;
+    }
     if (patch.docsNeeded !== undefined) changes.docsNeeded = patch.docsNeeded;
     if (patch.designNeeded !== undefined) changes.designNeeded = patch.designNeeded;
     if (patch.investigationOnly !== undefined) changes.investigationOnly = patch.investigationOnly;
@@ -662,9 +689,16 @@ async function updateDraft(
     const fields = { ...(patch.fields ?? {}) } as Record<string, unknown>;
     if (patch.externalRef !== undefined) fields.externalRef = patch.externalRef;
     if (Object.keys(fields).length > 0) changes.fields = fields;
-    await patchCardIn(ctx, tx, pseudoUser(intake.started_by), card.id, changes, {
-      actor: agentActor(agent.id),
-    });
+    const backlogOnly =
+      Object.keys(changes).length === 0 &&
+      (patch.backlogItemIds !== undefined || patch.removeBacklogItemIds !== undefined);
+    if (!backlogOnly)
+      await patchCardIn(ctx, tx, pseudoUser(intake.started_by), card.id, changes, {
+        actor: agentActor(agent.id),
+      });
+    // All or nothing: an invalid backlog id rolls back the whole patch.
+    await unlinkBacklogItemsIn(ctx, tx, card, patch.removeBacklogItemIds, 'removed', agentActor(agent.id));
+    await linkBacklogItemsIn(ctx, tx, card, patch.backlogItemIds, agentActor(agent.id));
     // `phase: ""` takes the draft out of its phase.
     if (patch.phase !== undefined)
       await proposeCardPhaseIn(ctx, tx, { intake, agent }, card.id, patch.phase === '' ? null : patch.phase);

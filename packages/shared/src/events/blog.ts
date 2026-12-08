@@ -1,6 +1,13 @@
 import { z } from 'zod';
-import { BLOG_API_SCOPES, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
-import { BlogContentSchema, BlogSlugSchema, ManualBlogContentSchema } from '../blog/schema.ts';
+import { ArtDirectionSchema } from '../blog/art-direction.ts';
+import { BLOG_API_SCOPES, BLOG_COVER_KEYS, SOCIAL_CHANNEL_NETWORKS } from '../blog/constants.ts';
+import {
+  BlogComposedCoverSchema,
+  BlogContentSchema,
+  BlogSlugSchema,
+  BlogStoredCoverSchema,
+  ManualBlogContentSchema,
+} from '../blog/schema.ts';
 import { AnySocialPostContentSchema, SOCIAL_POST_KINDS } from '../blog/social-post.ts';
 import { TOPIC_LIMITS, TopicAreaSchema } from '../blog/topic.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
@@ -220,6 +227,49 @@ export const blogEvents = [
       network: z.enum(SOCIAL_CHANNEL_NETWORKS),
       error: z.string().max(500),
       final: z.boolean(),
+    }),
+  ),
+  /** A generated cover was chosen for the post (`generated`), or cleared (`null`: the stock cover again). */
+  defineEvent(
+    'BlogPostCoverChosen',
+    z.object({ postId: Id, generated: BlogStoredCoverSchema.nullable(), by: BlogOriginSchema }),
+  ),
+  /**
+   * The post uses a stock cover (`key`) instead of its generated picture. The picture and its candidates are kept aside
+   * (projection: `blog_posts.cover_parked`) so they can be chosen again; `keep` is the brief-only cover that stays in
+   * the content (null: the post has no brief).
+   */
+  defineEvent(
+    'BlogPostStockCoverChosen',
+    z.object({
+      postId: Id,
+      key: z.enum(BLOG_COVER_KEYS),
+      keep: BlogStoredCoverSchema.nullable(),
+      by: BlogOriginSchema,
+    }),
+  ),
+  /**
+   * New cover pictures were asked for from the cover picker (audit only; the image job row is operational). `subject` is
+   * where the request was made; `blogPostId` is the post whose pictures are made. `brief`: an edited brief, or null.
+   */
+  defineEvent(
+    'CoverRegenerationRequested',
+    z.object({
+      subject: z.object({ kind: z.enum(['blog', 'video']), id: Id }),
+      blogPostId: Id,
+      brief: ArtDirectionSchema.nullable(),
+      by: Id,
+    }),
+  ),
+  /** The branded (composed) image of a post was recorded (`composed`), or removed (`null`). */
+  defineEvent(
+    'BlogPostCoverComposed',
+    z.object({
+      postId: Id,
+      composed: BlogComposedCoverSchema.nullable(),
+      /** Why it was removed; absent when recorded. */
+      reason: z.enum(['title_changed', 'background_changed', 'removed']).optional(),
+      by: BlogOriginSchema,
     }),
   ),
 ];

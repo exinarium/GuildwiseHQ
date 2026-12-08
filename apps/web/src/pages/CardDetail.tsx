@@ -33,6 +33,7 @@ import { useDecisionPolicy, useRehomeCard } from '../api/queries/members.ts';
 import { useRuns } from '../api/queries/runs.ts';
 import { ApprovalPanel } from '../components/ApprovalPanel.tsx';
 import { AttachmentsPanel } from '../components/AttachmentsPanel.tsx';
+import { BacklogItemsPanel } from '../components/BacklogItemsPanel.tsx';
 import { BackoffBadge } from '../components/BackoffBadge.tsx';
 import {
   CompletionControl,
@@ -569,6 +570,7 @@ export function CardDetailView({
           <div className="flex min-w-0 flex-col gap-4">
             <Sec t="brief">
               <DependenciesPanel card={card} />
+              <BacklogItemsPanel card={card} />
               <ReviewRiskPanel risk={card.reviewRisk} />
               <E2eChangesPanel entries={card.e2eChanges} />
               {data.qa && <QaPanel cardId={card.id} qa={data.qa} />}
@@ -630,6 +632,25 @@ export function CardDetailView({
             <Sec t="shifts">
               <CardDevOpsRequests cardId={card.id} />
               <SubworkflowsPanel data={data.subworkflows} />
+            </Sec>
+            <Sec t="brief">
+              {(data.followUps ?? []).length > 0 && (
+                <section className="mt-4" aria-label="Follow-ups">
+                  <h3 className="text-sm font-semibold">Follow-ups</h3>
+                  <ul className="mt-1 list-disc pl-5 text-sm">
+                    {(data.followUps ?? []).map((f) => (
+                      <li key={f.backlogItemId}>
+                        <Link to="/backlog" className="underline">
+                          {f.title}
+                        </Link>{' '}
+                        <span className="text-subtle">
+                          ({f.status}, filed from {f.cardRef})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </Sec>
             <Sec t="thread">
               {card.origin === 'email' && <CardMailReply cardId={card.id} />}

@@ -46,8 +46,8 @@ const SAFE = [
   'protocol.file.allow=always',
 ];
 
-const ok = async (cwd: string, args: string[]): Promise<void> => {
-  const r = await git(cwd, args);
+const ok = async (cwd: string, args: string[], timeoutMs?: number): Promise<void> => {
+  const r = await git(cwd, args, timeoutMs ? { timeoutMs } : {});
   if (r.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(0, 300)}`);
 };
 
@@ -64,20 +64,26 @@ export async function makeScratchClone(o: {
   requestDir: string;
   branch: string;
   identity?: { name: string; email: string } | null;
+  /** Upper bound for the fetch (ms): the shift is accepted before the clone, so nothing else cuts off a hung one. */
+  timeoutMs?: number;
 }): Promise<ScratchClone> {
   if (!/^[A-Za-z0-9._/-]{1,200}$/.test(o.branch) || o.branch.includes('..'))
     throw new Error(`branch ${o.branch}`);
   const dir = join(o.requestDir, SCRATCH_CLONE_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   await ok(dir, ['init', '-q']);
-  await ok(dir, [
-    'fetch',
-    '--quiet',
-    '--no-tags',
-    o.mainRepo,
-    '+refs/heads/*:refs/remotes/local/*',
-    '+refs/remotes/origin/*:refs/remotes/origin/*',
-  ]);
+  await ok(
+    dir,
+    [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      o.mainRepo,
+      '+refs/heads/*:refs/remotes/local/*',
+      '+refs/remotes/origin/*:refs/remotes/origin/*',
+    ],
+    o.timeoutMs,
+  );
   await ok(dir, ['checkout', '-q', '-b', o.branch, `refs/remotes/local/${o.branch}`]);
   if (o.identity) {
     await ok(dir, ['config', 'user.name', o.identity.name]);
@@ -172,5 +178,37 @@ a card worktree. Its \`origin/<branch>\` refs are this computer's view of the gi
 takes your \`conflict/*\` branch from the scratch clone and moves the real branch itself.
 
 Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`), not \`cd ${dir} && git ...\`: a compound
-\`cd\` plus \`git\` is refused on some runners.`;
+\`cd\` plus \`git\` is refused on some runners.
+
+Before the runner moves the branch it checks the resolution (guards, an offline install, the project's checks), which can
+take several minutes: give \`aom devops-done\` a Bash timeout of 15 minutes, as for \`aom handoff\`. If it was cut off
+anyway, run the same command again: it waits until the first one has finished.`;
+}
+
+/**
+ * Bytes a scratch clone of `branch` will take: the main clone's objects (loose and packed; the clone fetches every
+ * branch) plus the checkout of `branch`. null when it cannot be told. Never throws.
+ */
+export async function estimateScratchCloneBytes(mainRepo: string, branch: string): Promise<number | null> {
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch) || branch.includes('..')) return null;
+  try {
+    const co = await git(mainRepo, ['count-objects', '-v']);
+    if (co.exitCode !== 0) return null;
+    let kib = 0;
+    for (const line of co.stdout.split('\n')) {
+      const m = /^(size|size-pack):\s*(\d+)$/.exec(line.trim());
+      if (m) kib += Number(m[2]);
+    }
+    const tree = await git(mainRepo, ['ls-tree', '-r', '-l', '-z', `refs/heads/${branch}`]);
+    if (tree.exitCode !== 0) return null;
+    let checkout = 0;
+    for (const entry of tree.stdout.split('\0')) {
+      // <mode> SP <type> SP <object> SP+ <size> TAB <path>
+      const m = /^\d+ blob [0-9a-f]+\s+(\d+)\t/.exec(entry);
+      if (m) checkout += Number(m[1]);
+    }
+    return kib * 1024 + checkout;
+  } catch {
+    return null;
+  }
 }

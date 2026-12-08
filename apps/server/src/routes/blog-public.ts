@@ -10,7 +10,11 @@ import {
 } from '@aom/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { ANALYTICS_HEADER, publicAnalyticsId, withAnalyticsTag } from '../analytics/public-analytics.ts';
 import { requireSession, requireSuperAdmin, requireUser } from '../auth/guards.ts';
+import { SlidingLimit } from '../auth/limits.ts';
+import { parseCoverAssetFile, parseCoverJpegFile } from '../blog/cover.ts';
+import { pngToJpeg } from '../blog/cover-jpeg.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
 import {
   EMBED_MARK,
@@ -31,13 +35,20 @@ import {
   postsCount,
   publishedTags,
 } from '../commands/blog.ts';
+import { readCoverAsset } from '../commands/blog-cover.ts';
 import { digestPreference, setDigestPreference, userOfUnsubscribeToken } from '../commands/blog-digest.ts';
 import { readBlogImage } from '../commands/blog-manual.ts';
 import { embedsVersion, publicVideoEmbed } from '../commands/video-posts.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
+import { isCurrentComposedKey } from '../video/instagram-cover.ts';
 import { typed } from './util.ts';
+
+const COVER_JPEG_CACHE = 4;
+/** JPEG encodes (cache misses) per minute: per address, and for the whole process. */
+const COVER_JPEG_MISSES_PER_IP = 10;
+const COVER_JPEG_MISSES_ALL = 60;
 
 const PER_PAGE = 12;
 const CACHE_CONTROL = 'public, max-age=300';
@@ -68,6 +79,7 @@ export function blogPublicRoutes(ctx: Ctx) {
       type: string,
       render: () => Promise<string>,
       status = 200,
+      opts: { analytics?: boolean } = {},
     ) {
       const v = await version();
       let hit = cache.get(key);
@@ -79,7 +91,13 @@ export function blogPublicRoutes(ctx: Ctx) {
       // a page with a YouTube embed may frame youtube-nocookie.com (the onSend hook of app.ts widens frame-src)
       if (hit.body.includes(EMBED_MARK))
         void reply.header('x-aom-frame-src', 'https://www.youtube-nocookie.com');
-      const etag = `"${createHash('sha1').update(hit.body).digest('base64url')}"`;
+      // The analytics tag goes in per request (the cache stays without it), before the 304 check: a revalidated page
+      // must get the same widened CSP, and the ETag covers the final bytes, so switching the tag on or off revalidates.
+      const id = opts.analytics && status === 200 ? await publicAnalyticsId(ctx) : null;
+      const tagged = id ? withAnalyticsTag(hit.body, id) : null;
+      const body = tagged ?? hit.body;
+      if (tagged) void reply.header(ANALYTICS_HEADER, '1');
+      const etag = `"${createHash('sha1').update(body).digest('base64url')}"`;
       void reply
         .header('content-type', type)
         .header('cache-control', status === 200 ? CACHE_CONTROL : 'no-cache');
@@ -87,20 +105,30 @@ export function blogPublicRoutes(ctx: Ctx) {
         void reply.header('etag', etag);
         if (req.headers['if-none-match'] === etag) return reply.code(304).send();
       }
-      return reply.code(status).send(hit.body);
+      return reply.code(status).send(body);
     }
 
     const HTML = 'text/html; charset=utf-8';
+    /** Only the five public HTML pages may carry the analytics tag (never the feed, the sitemap or a message page). */
+    const PUBLIC_PAGE = { analytics: true };
 
     app.get(
       '/blog',
       { schema: { querystring: z.object({ page: z.coerce.number().int().min(1).max(500).default(1) }) } },
       async (req, reply) => {
         const page = req.query.page;
-        return serve(req, reply, `list:${page}`, HTML, async () => {
-          const r = await listPublished(ctx, { limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
-          return listPage(origin, { ...r, page, perPage: PER_PAGE });
-        });
+        return serve(
+          req,
+          reply,
+          `list:${page}`,
+          HTML,
+          async () => {
+            const r = await listPublished(ctx, { limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
+            return listPage(origin, { ...r, page, perPage: PER_PAGE });
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -120,10 +148,18 @@ export function blogPublicRoutes(ctx: Ctx) {
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'There is no such topic.'));
         const page = req.query.page;
-        return serve(req, reply, `tag:${tag}:${page}`, HTML, async () => {
-          const r = await listPublished(ctx, { tag, limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
-          return listPage(origin, { ...r, page, perPage: PER_PAGE, tag });
-        });
+        return serve(
+          req,
+          reply,
+          `tag:${tag}:${page}`,
+          HTML,
+          async () => {
+            const r = await listPublished(ctx, { tag, limit: PER_PAGE, offset: (page - 1) * PER_PAGE });
+            return listPage(origin, { ...r, page, perPage: PER_PAGE, tag });
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -174,19 +210,27 @@ export function blogPublicRoutes(ctx: Ctx) {
             .code(404)
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'We could not find that article.'));
-        return serve(req, reply, `post:${slug}`, HTML, async () => {
-          const again = await getPublished(ctx, slug);
-          if (!again || again === 'gone')
-            return messagePage(origin, 'Not found', 'We could not find that article.');
-          const c = again.row.content as BlogContent;
-          return postPage(
-            origin,
-            again.post,
-            c.seo,
-            c.aiDisclosure,
-            await publicVideoEmbed(ctx, 'article', slug),
-          );
-        });
+        return serve(
+          req,
+          reply,
+          `post:${slug}`,
+          HTML,
+          async () => {
+            const again = await getPublished(ctx, slug);
+            if (!again || again === 'gone')
+              return messagePage(origin, 'Not found', 'We could not find that article.');
+            const c = again.row.content as BlogContent;
+            return postPage(
+              origin,
+              again.post,
+              c.seo,
+              c.aiDisclosure,
+              await publicVideoEmbed(ctx, 'article', slug),
+            );
+          },
+          200,
+          PUBLIC_PAGE,
+        );
       },
     );
 
@@ -199,7 +243,15 @@ export function blogPublicRoutes(ctx: Ctx) {
 
     app.get('/releases', async (req, reply) => {
       if (!(await blogEnabled(ctx))) return releasesOff(reply);
-      return serve(req, reply, 'releases', HTML, async () => releasesIndexPage(origin, loadReleases(ctx)));
+      return serve(
+        req,
+        reply,
+        'releases',
+        HTML,
+        async () => releasesIndexPage(origin, loadReleases(ctx)),
+        200,
+        PUBLIC_PAGE,
+      );
     });
     app.get(
       '/releases/:version',
@@ -214,8 +266,14 @@ export function blogPublicRoutes(ctx: Ctx) {
             .code(404)
             .type(HTML)
             .send(messagePage(origin, 'Not found', 'We could not find that release.'));
-        return serve(req, reply, `release:${r.version}`, HTML, async () =>
-          releasePage(origin, r, await publicVideoEmbed(ctx, 'release', r.version)),
+        return serve(
+          req,
+          reply,
+          `release:${r.version}`,
+          HTML,
+          async () => releasePage(origin, r, await publicVideoEmbed(ctx, 'release', r.version)),
+          200,
+          PUBLIC_PAGE,
         );
       },
     );
@@ -239,6 +297,76 @@ export function blogPublicRoutes(ctx: Ctx) {
         },
       );
     }
+
+    // JPEG copies of composed squares, encoded once per key: the asset rows never change (content-addressed), so a
+    // small LRU keeps repeated fetches (Meta, crawlers) from re-encoding.
+    // Encoding runs on the event loop, so a cache miss is limited per address and overall, and only the current composed
+    // square of some post is ever encoded (any other key answers 404 without reading the image).
+    const jpegCache = new Map<string, Buffer>();
+    const jpegMissPerIp = new SlidingLimit(COVER_JPEG_MISSES_PER_IP, 60_000);
+    const jpegMissAll = new SlidingLimit(COVER_JPEG_MISSES_ALL, 60_000);
+    const coverJpeg = async (assetKey: string, req: FastifyRequest): Promise<Buffer | null | 'limited'> => {
+      const hit = jpegCache.get(assetKey);
+      if (hit) {
+        jpegCache.delete(assetKey);
+        jpegCache.set(assetKey, hit);
+        return hit;
+      }
+      if (ctx.config.rateLimit) {
+        try {
+          jpegMissPerIp.hit(req.ip);
+          jpegMissAll.hit('all');
+        } catch {
+          return 'limited';
+        }
+      }
+      if (!(await isCurrentComposedKey(ctx, assetKey))) return null;
+      const png = await readCoverAsset(ctx, assetKey, '1080x1080');
+      if (!png) return null;
+      let jpeg: Buffer;
+      try {
+        jpeg = pngToJpeg(png);
+      } catch (err) {
+        req.log.warn({ err, assetKey }, 'cover JPEG encode failed');
+        return null;
+      }
+      jpegCache.set(assetKey, jpeg);
+      while (jpegCache.size > COVER_JPEG_CACHE) jpegCache.delete(jpegCache.keys().next().value as string);
+      return jpeg;
+    };
+
+    // Generated covers: content-addressed PNGs from blog_cover_assets, served in every deployment. The whole prefix is
+    // caught here, so a path that is not exactly <64 hex>-<size>.png answers 404 (never the SPA). The file name is checked
+    // in the handler (a params schema would answer 400); nothing from the URL reaches the file system.
+    app.get('/blog/cover/g/*', async (req, reply) => {
+      const file = (req.params as { '*'?: string })['*'] ?? '';
+      const m = parseCoverAssetFile(file);
+      if (!m) {
+        // the JPEG copy of the square (the Instagram Reel cover; Meta takes JPEG only): <64 hex>-1080x1080.jpg
+        const j = parseCoverJpegFile(file);
+        const jpeg = j ? await coverJpeg(j.assetKey, req) : null;
+        if (jpeg === 'limited') return reply.code(429).header('retry-after', '60').send();
+        if (!j || !jpeg) return reply.code(404).send();
+        return reply
+          .header('cache-control', 'public, max-age=31536000, immutable')
+          .header('etag', `"${j.assetKey}-1080x1080-jpg"`)
+          .header('x-content-type-options', 'nosniff')
+          .header('content-security-policy', "default-src 'none'; sandbox")
+          .header('content-disposition', 'inline')
+          .type('image/jpeg')
+          .send(jpeg);
+      }
+      const data = await readCoverAsset(ctx, m.assetKey, m.size);
+      if (!data) return reply.code(404).send();
+      return reply
+        .header('cache-control', 'public, max-age=31536000, immutable')
+        .header('etag', `"${m.assetKey}-${m.size}"`)
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('content-disposition', 'inline')
+        .type('image/png')
+        .send(data);
+    });
 
     // Images of hand-written articles: public only while the article is published; a super admin sees them any time
     // (the preview). The bytes are served as stored, never sniffed, in a sandbox.

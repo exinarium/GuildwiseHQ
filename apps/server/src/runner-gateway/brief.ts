@@ -36,6 +36,8 @@ import {
   type ShiftBrief,
   scrubRemoteUrl,
   streamId,
+  unfinishedAcceptedNote,
+  unfinishedSuites,
   unitSuites,
   VAULT_UNAVAILABLE_NOTE,
   type WorktreeSpec,
@@ -487,7 +489,7 @@ async function testGapsOf(ctx: Ctx, card: Row, agent: Row): Promise<{ testGaps?:
 export function checksBrief(
   card: Row,
   project: Row,
-  stage: { worktree?: string; requireBuildEvidence?: boolean },
+  stage: { id?: string; worktree?: string; requireBuildEvidence?: boolean },
   agent: Row,
   policy2: boolean,
 ): Partial<ShiftBrief> {
@@ -507,15 +509,36 @@ export function checksBrief(
     !s.suites.some((x) => x.kind === 'unit' && x.repoId === repo);
   // An older runner (no `checks:2`) cannot run the unit suites of a suite card: it keeps today's behaviour for one release.
   const suiteCard = policy2 && agent.role_key === 'tester' && isSuiteCard(card.card_type, card.origin);
-  const regression = suiteCard ? unitSuites(s, repo) : [];
+  let regression = suiteCard ? unitSuites(s, repo) : [];
+  // GWP-118: the unit suites the builder's handoff did not finish (no failures) run in full in the Test stage, each with
+  // its own timeout. The latest build evidence decides: a later round that finished its checks clears it.
+  let handoffUnfinished: ShiftBrief['handoffUnfinished'];
+  if (policy2 && agent.role_key === 'tester' && stage.id === 'test') {
+    const left = unfinishedSuites(
+      (card.build_evidence as { checks?: CheckEvidence[] } | null | undefined)?.checks,
+    ).map((n) => n.toLowerCase());
+    const mine = unitSuites(s, repo).filter((u) => left.includes(u.name.toLowerCase()));
+    if (mine.length) {
+      regression = [...regression, ...mine.filter((u) => !regression.some((r) => r.name === u.name))];
+      const checks = ((card.build_evidence as { checks?: CheckEvidence[] }).checks ?? []).filter((c) =>
+        mine.some((u) => u.name.toLowerCase() === c.name.toLowerCase()),
+      );
+      handoffUnfinished = {
+        note: unfinishedAcceptedNote(checks).slice(0, 1000),
+        suites: mine.map((u) => u.name.slice(0, 60)),
+      };
+    }
+  }
   return {
     checks: {
       suites: checkSuites(s, repo),
       detect,
+      handoffBudgetCapMin: s.handoffBudgetCapMin,
       ...(units.length ? { units } : {}),
       ...(detectUnits ? { detectUnits } : {}),
     },
     ...(regression.length ? { regressionUnits: regression } : {}),
+    ...(handoffUnfinished ? { handoffUnfinished } : {}),
   };
 }
 
@@ -552,6 +575,30 @@ async function checksForRunner(ctx: Ctx, agent: Row, checks: CheckEvidence[]): P
 }
 
 const REVIEW_SIDE = new Set(['pre_review', 'review', 'merge_review']);
+
+/**
+ * GWP-164: the checks that could not run before the runner applied a conflict resolution (stored on the card's merge
+ * review), for the review and test stages, which run them again. Empty for any other stage.
+ */
+export function conflictChecksNotRunOf(
+  mergeReview: unknown,
+  stageId: string,
+): Array<{ name: string; command: string; reason: string }> {
+  if (!REVIEW_SIDE.has(stageId) && stageId !== 'test' && stageId !== 'qa_steps') return [];
+  const list = (mergeReview as { checksNotRun?: unknown } | null | undefined)?.checksNotRun;
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (x): x is { name: string; command: string; reason: string } =>
+        !!x &&
+        typeof x === 'object' &&
+        typeof (x as { name?: unknown }).name === 'string' &&
+        typeof (x as { command?: unknown }).command === 'string' &&
+        typeof (x as { reason?: unknown }).reason === 'string',
+    )
+    .slice(0, 20)
+    .map((x) => ({ name: x.name, command: x.command, reason: x.reason }));
+}
 
 /** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
 const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
@@ -615,6 +662,8 @@ async function leanBrief(
       touched: m.touched ?? [],
     };
   }
+  const notRun = conflictChecksNotRunOf(card.merge_review, stageId);
+  if (notRun.length) out.conflictChecksNotRun = notRun;
   if (stageId === 'test' && agent.role_key === 'tester') {
     const d = await one(ctx.pool, 'SELECT paths FROM card_diffs WHERE card_id=$1', [card.id]);
     if (d?.paths) {

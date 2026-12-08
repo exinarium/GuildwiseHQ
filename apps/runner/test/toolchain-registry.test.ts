@@ -369,6 +369,8 @@ describe('agent toolchain registry', () => {
     expect(add({ GCONV_PATH: '/x' })).toThrow(/managed by the runner/);
     expect(add({ LOCPATH: '/x' })).toThrow(/managed by the runner/);
     expect(add({ MALLOC_ARENA_MAX: '2' })).toThrow(/managed by the runner/);
+    for (const n of ['NLSPATH', 'HOSTALIASES', 'RES_OPTIONS', 'LOCALDOMAIN', 'TZDIR', 'GETCONF_DIR'])
+      expect(add({ [n]: 'x' })).toThrow(/managed by the runner/);
     expect(add({ AOM_SHIFT_TOKEN: 'x' })).toThrow(/managed by the runner/);
     expect(add({ 'BAD NAME': 'x' })).toThrow(/valid variable/);
     expect(add({ FOO: 'a\nb' })).toThrow(/one line/);

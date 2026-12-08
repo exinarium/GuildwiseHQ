@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { checkSeal, sealIfKeyed } from './integrity.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
 import { writeFileAtomic } from './store.ts';
+import { normalizeTargetId } from './target-id.ts';
 
 /**
  * The deploy targets whose deploys reached this computer (`<policy dir>/deploy-targets.json`, sealed when a policy key
@@ -42,7 +43,7 @@ export class DeployTargetsSeen {
       const out: SeenTarget[] = [];
       for (const t of raw) {
         const r = SeenTargetSchema.safeParse(t);
-        if (r.success) out.push(r.data);
+        if (r.success) out.push({ ...r.data, id: normalizeTargetId(r.data.id) ?? r.data.id });
       }
       return out;
     } catch {
@@ -52,11 +53,11 @@ export class DeployTargetsSeen {
 
   /** A deploy for this target reached the gate. Best effort: a failure never stops the deploy. */
   record(p: Pick<DeployExecPayload, 'env' | 'projectKey' | 'target'>, now: Date = new Date()): void {
-    const id = p.target.id;
-    if (!id) return;
+    const id = normalizeTargetId(p.target.id);
+    if (id === null) return;
     try {
       const entry = SeenTargetSchema.parse({
-        id: id.toLowerCase(),
+        id,
         name: p.target.name,
         kind: p.target.kind,
         env: p.env,
@@ -86,17 +87,24 @@ export interface DeployTargetRow {
 }
 
 export function deployTargetRows(p: Policy, seen: SeenTarget[]): DeployTargetRow[] {
-  const rows: DeployTargetRow[] = seen.map((t) => ({
-    id: t.id,
-    name: t.name,
-    env: t.env,
-    kind: t.kind,
-    projectKey: t.projectKey,
-    pinCommit: pinsCommitFor(p, t.id),
-    seen: true,
-  }));
-  for (const id of p.deployPinCommitTargets)
-    if (id !== PIN_COMMIT_ALL && !rows.some((r) => r.id === id))
-      rows.push({ id, name: null, env: null, kind: null, projectKey: null, pinCommit: true, seen: false });
+  const rows: DeployTargetRow[] = [];
+  for (const t of seen) {
+    const id = normalizeTargetId(t.id) ?? t.id;
+    if (rows.some((r) => r.id === id)) continue;
+    rows.push({
+      id,
+      name: t.name,
+      env: t.env,
+      kind: t.kind,
+      projectKey: t.projectKey,
+      pinCommit: pinsCommitFor(p, id),
+      seen: true,
+    });
+  }
+  for (const raw of p.deployPinCommitTargets) {
+    const id = normalizeTargetId(raw);
+    if (id === null || id === PIN_COMMIT_ALL || rows.some((r) => r.id === id)) continue;
+    rows.push({ id, name: null, env: null, kind: null, projectKey: null, pinCommit: true, seen: false });
+  }
   return rows;
 }

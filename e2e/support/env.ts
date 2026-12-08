@@ -1,12 +1,26 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { e2eDatabaseName, freeLoopbackPortSync } from '../../apps/server/test/helpers/run-database.ts';
 
 export const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-export const E2E_DIR = process.env.AOM_E2E_DIR ?? '/tmp/aom-e2e';
-export const PORT = Number(process.env.AOM_E2E_PORT ?? 4601);
+/** The runner's id of this run (handoff runs); a stack of its own is derived from it. */
+const RUN_ID = /^[a-z0-9]{1,40}$/.test(process.env.AOM_TEST_RUN_ID ?? '')
+  ? process.env.AOM_TEST_RUN_ID
+  : undefined;
+export const E2E_DIR = process.env.AOM_E2E_DIR ?? (RUN_ID ? `/tmp/aom-e2e-${RUN_ID}` : '/tmp/aom-e2e');
+// Port: AOM_E2E_PORT wins; else a free port picked once by the first process that loads this file (the Playwright main
+// process). AOM_E2E_RUN_PORT hands it to the workers, the server and every child; it is internal, never set it by hand.
+export const PORT_PINNED = !!process.env.AOM_E2E_PORT;
+if (!PORT_PINNED && !process.env.AOM_E2E_RUN_PORT)
+  process.env.AOM_E2E_RUN_PORT = String(freeLoopbackPortSync());
+export const PORT = Number(process.env.AOM_E2E_PORT || process.env.AOM_E2E_RUN_PORT);
 export const BASE_URL = `http://localhost:${PORT}`;
-export const DB_NAME = process.env.AOM_E2E_DB ?? 'aom_e2e';
+// Database: AOM_E2E_DB wins (dropped and created at setup, never dropped at teardown); else the run's own.
+export const DB_PINNED = !!process.env.AOM_E2E_DB;
+const derived = e2eDatabaseName({ runId: RUN_ID, root: ROOT });
+export const DB_NAME = process.env.AOM_E2E_DB || derived.name;
+export const DB_SOURCE = DB_PINNED ? 'AOM_E2E_DB' : derived.source;
 // the Postgres of the stack: the dev container by default; a private stack names its own (AOM_E2E_PG_HOSTPORT=127.0.0.1:55433)
 const PG_HOSTPORT = process.env.AOM_E2E_PG_HOSTPORT ?? '127.0.0.1:5433';
 export const PG_ADMIN_URL = `postgres://aom:aom@${PG_HOSTPORT}/postgres`;
@@ -270,6 +284,13 @@ export const ARCHITECT = {
   email: 'architect@e2e.test',
   name: 'E2E Architect',
   password: 'architect-password-12345',
+};
+
+/** Requirement gap spec: own user, own runner (mock), project RQG on the toy repo, a builder and a reviewer. */
+export const GAPPER = {
+  email: 'gapper@e2e.test',
+  name: 'E2E Gapper',
+  password: 'gapper-password-12345',
 };
 
 /** Mobile spec: an organization Owner on a phone (bottom tab bar, the More menu). */

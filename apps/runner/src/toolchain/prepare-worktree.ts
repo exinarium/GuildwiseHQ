@@ -1,9 +1,9 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { normalizeProjectPath } from '@aom/shared';
+import { isSafeRelativeDir, normalizeProjectPath } from '@aom/shared';
 import { TRUST_LOCKFILE_ENV } from '../checks/offline-env.ts';
-import { type CheckLaunch, capture } from '../checks/run.ts';
+import { type CheckLaunch, capture, withExtraEnv } from '../checks/run.ts';
 import { git } from '../git/git.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import { depCommand } from './ensure.ts';
@@ -42,7 +42,7 @@ export interface PrepareWorktreeInput {
   worktree: string;
   /** The project's sub directory in the repository (absent: the root): dependencies are installed there. */
   projectPath?: string;
-  /** The run-step sandbox command line (`RunsManager.checkLaunch`); may throw. Absent: dependencies are skipped. */
+  /** The run-step sandbox command line (`RunsManager.checkLaunch`, a minimal host env; extra variables go in with `withExtraEnv`); may throw. Absent: dependencies are skipped. */
   launch?: (argv: string[], key: string) => Promise<CheckLaunch>;
   platform: Platform;
   budgetMs?: number;
@@ -62,6 +62,11 @@ export interface PrepareWorktreeInput {
    * install without the verified metadata in the store fails fast, with a plain reason.
    */
   trustLockfile?: boolean;
+  /**
+   * Worktree-relative folders (filled submodules not covered by the root's workspace, see `submoduleInstallDirs`) whose
+   * dependencies are installed after the project folder's, the same way. Each step's name gets the folder as a prefix.
+   */
+  extraDirs?: string[];
 }
 
 /**
@@ -165,19 +170,66 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
       });
       return finish();
     }
+    await installIn(dir, '');
+    for (const extra of i.extraDirs ?? []) {
+      let rel = '';
+      try {
+        rel = normalizeProjectPath(extra) ?? '';
+      } catch {
+        rel = '';
+      }
+      if (!rel || !isSafeRelativeDir(rel)) {
+        add({ name: 'dependencies', status: 'failed', detail: `the folder "${extra}" is not valid`, ms: 0 });
+        continue;
+      }
+      await installIn(join(i.worktree, rel), `${rel}: `);
+    }
+
+    // 3. Leave the tree as git had it: restore what an install changed, remove what it added outside .gitignore.
+    const changed = (await changedPaths(i.worktree)).filter((c) => !before.has(c.path));
+    if (changed.length) {
+      const t = now();
+      const tracked = changed.filter((c) => !c.untracked).map((c) => c.path);
+      if (tracked.length) await git(i.worktree, ['checkout', 'HEAD', '--', ...tracked]);
+      for (const c of changed.filter((x) => x.untracked))
+        rmSync(join(i.worktree, c.path), { recursive: true, force: true });
+      const still = (await changedPaths(i.worktree)).filter((c) => !before.has(c.path));
+      const names = changed.map((c) => c.path);
+      const list = `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
+      add({
+        name: 'restore changed files',
+        status: still.length ? 'failed' : 'done',
+        detail: still.length
+          ? `the preparation changed files that could not be restored: ${still.map((c) => c.path).join(', ')}`
+          : `the preparation changed files in the repository; they were restored: ${list}`,
+        ms: now() - t,
+      });
+    }
+  } catch (err) {
+    add({ name: 'prepare', status: 'failed', detail: errText(err), ms: now() - started });
+  }
+  return finish();
+
+  function finish(): PrepResult {
+    return { ok: !steps.some((s) => s.status === 'failed'), steps };
+  }
+
+  /** The dependency steps of one folder, in the run-step sandbox; `prefix` names the folder in each step. */
+  async function installIn(dir: string, prefix: string): Promise<void> {
     let stacks: Array<{ id: string; steps: DepStep[] }> = [];
     try {
       stacks = (i.stacks ?? ((d: string) => defaultStacks(d, i.platform)))(dir);
     } catch (err) {
       add({
-        name: 'dependencies',
+        name: `${prefix}dependencies`,
         status: 'failed',
         detail: `detecting the stacks failed: ${errText(err)}`,
         ms: 0,
       });
     }
     for (const stack of stacks) {
-      for (const step of stack.steps) {
+      for (const step0 of stack.steps) {
+        const step = prefix ? { ...step0, name: `${prefix}${step0.name}` } : step0;
         const t = now();
         const argv = [depCommand(step, dir), ...step.args];
         if (i.signal?.aborted) {
@@ -222,10 +274,10 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
         }
         try {
           const c = await capture(
-            {
-              ...l,
-              env: { ...l.env, ...IN_PROJECT_ENV, ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV) },
-            },
+            withExtraEnv(l, {
+              ...IN_PROJECT_ENV,
+              ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV),
+            }),
             dir,
             remaining,
             i.signal,
@@ -247,35 +299,70 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
         }
       }
     }
+  }
+}
 
-    // 3. Leave the tree as git had it: restore what an install changed, remove what it added outside .gitignore.
-    const changed = (await changedPaths(i.worktree)).filter((c) => !before.has(c.path));
-    if (changed.length) {
-      const t = now();
-      const tracked = changed.filter((c) => !c.untracked).map((c) => c.path);
-      if (tracked.length) await git(i.worktree, ['checkout', 'HEAD', '--', ...tracked]);
-      for (const c of changed.filter((x) => x.untracked))
-        rmSync(join(i.worktree, c.path), { recursive: true, force: true });
-      const still = (await changedPaths(i.worktree)).filter((c) => !before.has(c.path));
-      const names = changed.map((c) => c.path);
-      const list = `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
-      add({
-        name: 'restore changed files',
-        status: still.length ? 'failed' : 'done',
-        detail: still.length
-          ? `the preparation changed files that could not be restored: ${still.map((c) => c.path).join(', ')}`
-          : `the preparation changed files in the repository; they were restored: ${list}`,
-        ms: now() - t,
-      });
+/** The patterns of a root `pnpm-workspace.yaml` `packages:` list (a small line reader, no YAML dependency). */
+function pnpmWorkspacePatterns(text: string): string[] {
+  const out: string[] = [];
+  let inPackages = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, '');
+    if (!line.trim()) continue;
+    if (/^\S/.test(line)) {
+      inPackages = /^packages\s*:/.test(line);
+      const inline = /^packages\s*:\s*\[(.*)\]\s*$/.exec(line);
+      if (inline?.[1]) out.push(...inline[1].split(','));
+      continue;
     }
-  } catch (err) {
-    add({ name: 'prepare', status: 'failed', detail: errText(err), ms: now() - started });
+    const item = inPackages ? /^\s+-\s*(.+)$/.exec(line) : null;
+    if (item?.[1]) out.push(item[1]);
   }
-  return finish();
+  return out.map((p) => p.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+}
 
-  function finish(): PrepResult {
-    return { ok: !steps.some((s) => s.status === 'failed'), steps };
+/** The root's workspace patterns: pnpm-workspace.yaml `packages`, else package.json `workspaces` (array or `{ packages }`). */
+function workspacePatterns(worktree: string): string[] {
+  const out: string[] = [];
+  try {
+    const ws = join(worktree, 'pnpm-workspace.yaml');
+    if (existsSync(ws)) out.push(...pnpmWorkspacePatterns(readFileSync(ws, 'utf8')));
+  } catch {
+    // unreadable: nothing covered
   }
+  try {
+    const pj = join(worktree, 'package.json');
+    if (existsSync(pj)) {
+      const w = (JSON.parse(readFileSync(pj, 'utf8')) as { workspaces?: unknown }).workspaces;
+      const list = Array.isArray(w)
+        ? w
+        : w && typeof w === 'object' && Array.isArray((w as { packages?: unknown }).packages)
+          ? ((w as { packages: unknown[] }).packages as unknown[])
+          : [];
+      for (const p of list) if (typeof p === 'string') out.push(p);
+    }
+  } catch {
+    // not JSON: nothing covered
+  }
+  return out.map((p) => p.replace(/^\.\//, '').replace(/\/+$/, '')).filter((p) => !p.startsWith('!'));
+}
+
+/** A manifest of a stack whose install belongs in the folder itself. */
+const MANIFESTS = ['package.json', 'pyproject.toml', 'requirements.txt', 'go.mod', 'Gemfile', 'Cargo.toml'];
+
+/**
+ * The filled submodule folders that need their own dependency install: those holding a manifest of their own that the
+ * root's workspace does not already cover. A covered submodule (Guildwise-Cloud's `core/`, listed as `core/apps/*` in the
+ * root `pnpm-workspace.yaml`) is installed by the root install; installing inside it would relink the root's workspace.
+ */
+export function submoduleInstallDirs(worktree: string, filled: string[]): string[] {
+  const patterns = workspacePatterns(worktree);
+  return filled.filter((path) => {
+    const p = path.replace(/\/+$/, '');
+    if (!p || !isSafeRelativeDir(p)) return false;
+    if (patterns.some((pat) => pat === p || pat.startsWith(`${p}/`))) return false;
+    return MANIFESTS.some((m) => existsSync(join(worktree, p, m)));
+  });
 }
 
 async function hasGitmodules(dir: string): Promise<boolean> {

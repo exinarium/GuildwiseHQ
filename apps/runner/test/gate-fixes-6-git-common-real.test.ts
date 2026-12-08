@@ -49,7 +49,7 @@ const role = (key: string) => {
 };
 
 let homeBaseDir = '';
-/** The base folder under ~/.aom-test, made on first use (inside a hook or test), never at collection. */
+/** The base folder under the test root (tmp-root.ts), made on first use (inside a hook or test), never at collection. */
 const homeBase = (): string => {
   homeBaseDir ||= homeTemp('rg6-');
   return homeBaseDir;

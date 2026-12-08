@@ -1,3 +1,4 @@
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
@@ -12,17 +13,22 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type AgentRuntimeSpec,
+  ASSISTANT_PACK_GENERATOR_PATH,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
   baseCommitNote,
   buildEvidenceProblem,
+  CHECKS_BUDGET_MS,
   CHECKS_POLICY,
   type CheckEvidence,
+  type CheckNotRun,
+  type ConflictMove,
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
@@ -31,8 +37,11 @@ import {
   type E2eChangeEntry,
   E2eChangeInputSchema,
   type GuardViolation,
+  HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+  HANDOFF_CALL_WAIT_MS,
   HANDOFF_PREP_BUDGET_MS,
-  HANDOFF_WORK_BUDGET_MS,
+  handoffBudget,
+  handoffBudgetLine,
   hasTranscript,
   type InvestigationData,
   type IpcReportRequest,
@@ -77,6 +86,7 @@ import {
   type TranscriptRef,
   takesShiftSlot,
   UNLIMITED_SHIFTS,
+  unfinishedOnly,
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
@@ -87,6 +97,7 @@ import {
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
+  statusLinesWithoutStubs,
   usedSince,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
@@ -108,9 +119,11 @@ import {
   type ProjectIndexResult,
   skillRpc,
 } from '../capabilities/registry.ts';
+import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { runHandoffChecks } from '../checks/run.ts';
+import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
+import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -121,6 +134,7 @@ import {
   delegateNote,
   delegateUsageReporter,
 } from '../delegate/delegate.ts';
+import { devopsAcceptLine, devopsPrepareLine } from '../devops/accept-log.ts';
 import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
 import {
   classifyOriginHost,
@@ -147,6 +161,13 @@ import {
   conflictRefSnapshot,
 } from '../devops/conflict-ff.ts';
 import {
+  CONFLICT_PREP_BUDGET_MS,
+  CONFLICT_SUBMODULE_TIMEOUT_MS,
+  classifyPreMove,
+  type PreMoveResult,
+  submodulesStepOf,
+} from '../devops/conflict-premove.ts';
+import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
   parseDependencyChange,
@@ -171,6 +192,7 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
   cardPayload,
@@ -203,15 +225,17 @@ import { type RunnerMove, runnerChain, runnerMoveNote } from '../git/branch-move
 import { computeCardDiff } from '../git/card-diff.ts';
 import { resolutionGuards } from '../git/conflict-checks.ts';
 import { conflictRecords } from '../git/conflict-record.ts';
-import { baseRef, computeDiffStats, riskTier } from '../git/diffstat.ts';
+import { computeDiffStats, riskTier } from '../git/diffstat.ts';
 import {
   git,
   gitOk,
   hasCommit,
   hasRemote,
+  OriginReadError,
   originAuth,
   originBranchNames,
   originRefs,
+  redactOriginReason,
   revParse,
 } from '../git/git.ts';
 import {
@@ -225,7 +249,8 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
-import { cloneRootOf, gitIn, hasCommitIn, ingest, withMergeRepo } from '../git/merge-repo.ts';
+import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
+import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -238,6 +263,7 @@ import {
 import { withRepoLock } from '../git/repo-lock.ts';
 import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
 import {
+  estimateScratchCloneBytes,
   makeScratchClone,
   promoteHandover,
   quarantineResolution,
@@ -246,9 +272,9 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
-import { sealBranch } from '../git/sign-off.ts';
+import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
-import { redactGitError } from '../git/submodule-fill.ts';
+import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import {
   abortMerge,
   mergeInProgress,
@@ -271,7 +297,7 @@ import {
 } from '../git/worktrees.ts';
 import { ContextCounter } from '../graph/measure.ts';
 import type { GraphService } from '../graph/service.ts';
-import { diskProblem } from '../health/disk.ts';
+import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
@@ -322,7 +348,13 @@ import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
-import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
+import {
+  type PrepResult,
+  type PrepStep,
+  prepareWorktree,
+  prepNote,
+  submoduleInstallDirs,
+} from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
   describeToolchains,
@@ -362,9 +394,9 @@ import {
   type DirtySnapshot,
   discardOutOfScope,
   discardTestArtifacts,
-  fetchedRemoteTip,
   type GuardInput,
   mayEdit,
+  type OriginReadFailure,
   ownerOf,
   resetReadOnlyWorktree,
   runGuard,
@@ -375,6 +407,8 @@ import {
 } from './guard.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
+/** GWP-159: the upper bound of a scratch clone's fetch (after the accept nothing else cuts off a hung clone). */
+export const SCRATCH_CLONE_TIMEOUT_MS = 20 * 60_000;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
 type StopReason = ServerToRunnerOf<'shift.stop'>['reason'];
 
@@ -535,6 +569,8 @@ export interface SupervisorDeps {
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
   reportWaitMs?: number;
+  /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
+  handoffCallWaitMs?: number;
   /** How long the session may linger after an accepted report. Default 2 min. */
   exitGraceMs?: number;
   progressFlushMs?: number;
@@ -595,8 +631,18 @@ export interface SupervisorDeps {
   prepareWorktree?: typeof prepareWorktree;
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
+  /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
+  conflictSubmitWaitMs?: number;
+  /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
+  checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
+  /** Test hook: the offline submodule fill of the conflict pre-move check folder. */
+  fillSubmodules?: typeof fillSubmodules;
+  /** Test hook: how a DevOps conflict's scratch clone is made (default: `makeScratchClone`). */
+  makeScratchClone?: typeof makeScratchClone;
+  /** The upper bound of a scratch clone's fetch in ms (default `SCRATCH_CLONE_TIMEOUT_MS`). */
+  scratchCloneTimeoutMs?: number;
   /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
   submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
   /** Called after the local test services seen at a shift start changed (the runner writes them to its status file). */
@@ -693,6 +739,10 @@ interface ActiveShift {
   outsideHandover?: boolean;
   /** quiet-approvals S7: the scratch clone of a conflict request in the box (the runner fetches its handover refs). */
   scratchClone?: ScratchClone;
+  /** GWP-158: the clone/ folder this shift may have made (set just before it is made); removed at the shift end. */
+  scratchCloneDir?: string;
+  /** GWP-158: the read of the resolution from the scratch clone while it runs (the shift end waits for it). */
+  conflictRead?: Promise<unknown>;
   /** What a delegate that works shares with this shift (its working directory and read folders). */
   delegateWork?: DelegateWork;
   startedAt: Date;
@@ -726,6 +776,15 @@ interface ActiveShift {
   cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number; ended?: boolean };
   /** T7: a server conflict request: the branch the runner may move after "Resolved:", and the conflict refs at start. */
   conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
+  /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
+  conflictMove?: ConflictMove;
+  /**
+   * GWP-164: the terminal report of a conflict shift being submitted (the runner's checks can take minutes). A second
+   * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
+   */
+  conflictSubmit?: Promise<unknown>;
+  /** Aborted by `handleStop` (a server stop or cancel, or the runner's shutdown); never by the shift's own timeout. */
+  stopAbort: AbortController;
   finalText?: string;
   progress: Array<{ at: string; kind: 'text' | 'tool' | 'status'; text: string }>;
   env: Record<string, string>;
@@ -761,6 +820,12 @@ interface ActiveShift {
    * `origin/HEAD`). null: origin names none; absent: it could not be read.
    */
   originHead?: string | null;
+  /** The start-of-shift origin read: origin's tips of the base, working and main branch (null: no such branch). */
+  originStartTips?: Record<string, string | null>;
+  /** Why origin's default branch could not be read at this shift's start (its own start note; text only). */
+  originHeadWhy?: string;
+  /** The start-of-shift origin read failed: named in a guard refusal (repo, branch, git's first line). */
+  originReadError?: OriginReadFailure;
   /** Fingerprints of the paths already dirty at the shift start: unchanged ones are not this shift's doing (guard). */
   dirtyAtStart?: DirtySnapshot;
   /** Refusals of the leftovers commit already noted on the card this shift (reason and tree): one note each. */
@@ -769,6 +834,22 @@ interface ActiveShift {
   startedAtMs?: number;
   /** A handoff's checks are running (a second `aom handoff` meanwhile is refused). */
   checksRunning?: boolean;
+  /**
+   * The running handoff checks (one run, at one commit): an `aom handoff` call waits for it at most `HANDOFF_CALL_WAIT_MS`
+   * and a repeat call at the same commit joins it.
+   */
+  checksInFlight?: {
+    headSha: string;
+    startedAt: number;
+    totalMs: number;
+    /** `git status --porcelain` when the run started: a change to it while the checks ran voids the result. */
+    status: string;
+    /** The attachment and note of the run: the regenerated assistant pack moves the head and the changed paths. */
+    att: Record<string, unknown>;
+    packNote: string;
+    promise: Promise<RunChecksResult>;
+    waiting?: boolean;
+  };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
@@ -849,6 +930,9 @@ interface PersistedShift {
   baseSha?: string;
   baseFromOrigin?: boolean;
   originHead?: string | null;
+  originStartTips?: Record<string, string | null>;
+  originHeadWhy?: string;
+  originReadError?: OriginReadFailure;
   dirtyAtStart?: DirtySnapshot;
 }
 
@@ -915,6 +999,9 @@ export function cardScopedVaults(
     c.kind === 'org' && c.folder ? [{ dir: c.addDir, keep: join(c.addDir, ...c.folder.split('/')) }] : [],
   );
 }
+
+/** A refusal raised inside the background checks run (the assistant pack could not be regenerated). */
+class HandoffRefused extends Error {}
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
@@ -1048,6 +1135,9 @@ export class ShiftSupervisor {
       baseSha?: string;
       baseFromOrigin?: boolean;
       originHead?: string | null;
+      originStartTips?: Record<string, string | null>;
+      originHeadWhy?: string;
+      originReadError?: OriginReadFailure;
       dirtyAtStart?: DirtySnapshot;
     },
     opts: {
@@ -1099,6 +1189,7 @@ export class ShiftSupervisor {
       branchesAtStart: {},
       reportState: 'none',
       pendingReports: new Map(),
+      stopAbort: new AbortController(),
       guardViolations: [],
       guardRefusals: new Map(),
       progress: [],
@@ -1111,6 +1202,9 @@ export class ShiftSupervisor {
       ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
       ...(resume?.baseFromOrigin ? { baseFromOrigin: true } : {}),
       ...(resume && resume.originHead !== undefined ? { originHead: resume.originHead } : {}),
+      ...(resume?.originStartTips ? { originStartTips: { ...resume.originStartTips } } : {}),
+      ...(resume?.originHeadWhy ? { originHeadWhy: resume.originHeadWhy } : {}),
+      ...(resume?.originReadError ? { originReadError: { ...resume.originReadError } } : {}),
       ...(resume?.dirtyAtStart ? { dirtyAtStart: { ...resume.dirtyAtStart } } : {}),
       autoCommitRefusals: new Set<string>(),
       ...(resume ? { resumed: true, startedSent: resume.startedSent } : {}),
@@ -1156,6 +1250,9 @@ export class ShiftSupervisor {
       shift.checkAbort?.abort();
       shift.releaseWorktree?.();
       shift.releaseCardBarrier?.();
+      // GWP-158: the scratch clone is moved aside while the shift still holds its request (no next shift of the same
+      // request can start and make its own clone meanwhile); it is removed below, off the critical path
+      const detached = await this.detachClone(shift);
       this.active.delete(msg.shiftId);
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
@@ -1170,6 +1267,7 @@ export class ShiftSupervisor {
         );
         if (r.pruned.length) this.log.info(describePrune(shift.msg.agent.agentId, r));
       }
+      if (detached) await this.removeDetachedClone(shift, detached);
       this.forget(msg.shiftId);
       if (this.settling.get(msg.shiftId) === settled) this.settling.delete(msg.shiftId);
       settle();
@@ -1214,6 +1312,9 @@ export class ShiftSupervisor {
             ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
             ...(rec.baseFromOrigin ? { baseFromOrigin: true } : {}),
             ...(rec.originHead !== undefined ? { originHead: rec.originHead } : {}),
+            ...(rec.originStartTips ? { originStartTips: rec.originStartTips } : {}),
+            ...(rec.originHeadWhy ? { originHeadWhy: rec.originHeadWhy } : {}),
+            ...(rec.originReadError ? { originReadError: rec.originReadError } : {}),
             ...(rec.dirtyAtStart ? { dirtyAtStart: rec.dirtyAtStart } : {}),
           },
           devopsMode ? { devopsMode } : {},
@@ -1222,6 +1323,42 @@ export class ShiftSupervisor {
         this.log.warn(`ignoring unreadable persisted shift ${f}: ${String(err)}`);
         rmSync(join(this.deps.paths.activeShifts, f), { force: true });
       }
+    }
+  }
+
+  /** GWP-158: agent ids of every shift in progress (preparing included): the devops/ sweep leaves them alone. */
+  activeAgentIds(): Set<string> {
+    return new Set([...this.active.values()].map((s) => s.msg.agent.agentId));
+  }
+
+  /** GWP-158: after the resolution was read, moves the shift's scratch clone aside (the request folder stays). */
+  private async detachClone(shift: ActiveShift): Promise<string | null> {
+    if (!shift.scratchCloneDir) return null;
+    try {
+      await shift.conflictRead?.catch(() => undefined);
+      return detachScratchClone(dirname(shift.scratchCloneDir), shift.msg.shiftId.slice(0, 8));
+    } catch (err) {
+      this.log.warn(
+        `devops clean-up: shift ${shift.msg.shiftId.slice(0, 8)} request ${shift.msg.devops?.requestId ?? '?'}: could not remove ${shift.scratchCloneDir}: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /** GWP-158: removes a detached scratch clone and logs it; a failure is a warning (the sweep removes it later). */
+  private async removeDetachedClone(shift: ActiveShift, path: string): Promise<void> {
+    const id8 = shift.msg.shiftId.slice(0, 8);
+    const req = shift.msg.devops?.requestId ?? '?';
+    try {
+      const r = await removeEntry(path);
+      if (r.error)
+        this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${r.error}`);
+      else
+        this.log.info(
+          `devops clean-up: shift ${id8} agent ${shift.msg.agent.agentId} request ${req}: removed the scratch clone (${formatBytes(r.bytes)})`,
+        );
+    } catch (err) {
+      this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${String(err)}`);
     }
   }
 
@@ -1260,6 +1397,9 @@ export class ShiftSupervisor {
         ...(s.baseSha ? { baseSha: s.baseSha } : {}),
         ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
         ...(s.originHead !== undefined ? { originHead: s.originHead } : {}),
+        ...(s.originStartTips ? { originStartTips: s.originStartTips } : {}),
+        ...(s.originHeadWhy ? { originHeadWhy: s.originHeadWhy } : {}),
+        ...(s.originReadError ? { originReadError: s.originReadError } : {}),
         ...(s.dirtyAtStart ? { dirtyAtStart: s.dirtyAtStart } : {}),
       };
       writeFileSync(`${file}.tmp`, JSON.stringify(rec), { mode: 0o600 });
@@ -1309,6 +1449,7 @@ export class ShiftSupervisor {
     }
     if (!afterAccepted) s.stopReason ??= reason;
     s.prepAbort?.abort();
+    s.stopAbort.abort();
     if (reason === 'claim_lost') {
       s.reportState = 'accepted'; // no further reports for a shift the server no longer holds
       this.deps.outbox.discard((e) => e.type === 'shift.report' && e.frame.shiftId === shiftId);
@@ -1687,8 +1828,7 @@ export class ShiftSupervisor {
     // A DevOps request about a card whose repository posts as an app (a conflict resolution): every commit of the
     // engineer is the app's, or the request does not run. Other DevOps requests keep today's identity.
     if (msg.kind === 'devops' && msg.agent.isDevops) {
-      // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
-      s.cardFence = { before: await snapshotCardWorktrees(paths.worktrees), startedAtMs: Date.now() };
+      // the card worktree snapshot (the fence) is taken after the accept, before the agent: prepareDevopsShift
       const target = await this.conflictTargetOf(msg);
       if (target) s.conflictFf = { target, before: await conflictRefSnapshot(target.repoPath) };
       const appIdentity = await devopsRequestIdentity(
@@ -1729,6 +1869,8 @@ export class ShiftSupervisor {
       this.reject(msg.shiftId, 'internal', `the DevOps safety box cannot start: ${boxGap}`);
       return;
     }
+    // the conflict's scratch clone, checked for room before the accept and made after it
+    let plannedClone: { dir: string; requestDir: string } | null = null;
     // quiet-approvals [B2]: a DevOps shift in a box (inner, or outer after a yes) works in its own request folder
     if ((s.devopsMode === 'box' || s.devopsMode === 'outside') && msg.devops) {
       if (!/^[0-9a-f-]{36}$/i.test(msg.devops.requestId)) {
@@ -1739,22 +1881,27 @@ export class ShiftSupervisor {
       mkdirSync(cwd, { recursive: true, mode: 0o700 });
       // S7: conflict work happens in a scratch clone the runner makes in the request's folder (hardened git)
       if (s.devopsMode === 'box' && s.conflictFf && !s.scratchClone) {
-        rmSync(join(cwd, SCRATCH_CLONE_DIR), { recursive: true, force: true });
-        try {
-          s.scratchClone = await makeScratchClone({
-            mainRepo: s.conflictFf.target.repoPath,
-            requestDir: cwd,
-            branch: s.conflictFf.target.branch,
-            identity: s.identity ?? null,
-          });
-        } catch (err) {
-          this.reject(
-            msg.shiftId,
-            'internal',
-            `the scratch clone for the conflict could not be made: ${String(err)}`,
-          );
+        const cloneDir = join(cwd, SCRATCH_CLONE_DIR);
+        // GWP-158: an earlier clone goes first (off the main loop), so its space counts as free
+        await rm(cloneDir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined);
+        // a clone is a full copy of the repository: refuse before making it when the disk has no room for it. Every
+        // other DevOps shift stays exempt from the free-space check (it is the one who frees the disk)
+        const repoBytes = await estimateScratchCloneBytes(
+          s.conflictFf.target.repoPath,
+          s.conflictFf.target.branch,
+        );
+        const room = scratchCloneSpaceProblem(cwd, repoBytes, {
+          ...(this.deps.diskFree ? { free: this.deps.diskFree } : {}),
+          ...(this.deps.diskLimits?.minData !== undefined ? { margin: this.deps.diskLimits.minData } : {}),
+        });
+        if (room) {
+          this.log.warn(`shift ${msg.shiftId} not started: ${room}`);
+          this.reject(msg.shiftId, 'worktree_failed', room);
           return;
         }
+        // the clone itself is made after the accept (prepareDevopsShift): it can take a minute on a large repository,
+        // and the server releases a shift that is not accepted within 30 s
+        plannedClone = { dir: cloneDir, requestDir: cwd };
       }
     }
 
@@ -2034,8 +2181,16 @@ export class ShiftSupervisor {
       }
     }
 
-    if (!s.resumed && !s.recheckOnly) this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
+    if (!s.resumed && !s.recheckOnly) {
+      this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
+      if (msg.kind === 'devops') this.log.info(devopsAcceptLine(msg, Date.now() - s.startedAt.getTime()));
+    }
     this.persist(s);
+
+    // A DevOps shift's slow preparation (the conflict's scratch clone, the card worktree snapshot) runs after the
+    // accept, before the agent. A resumed or re-check shift sends no accept but needs both all the same.
+    if (msg.kind === 'devops' && msg.agent.isDevops && !(await this.prepareDevopsShift(s, plannedClone)))
+      return;
 
     // The card worktree's submodules are filled before the agent starts (after the accept: the server releases a shift
     // that is not accepted within 30 s, and a submodule clone can take minutes). Fresh or reopened, never for a resumed
@@ -2354,6 +2509,9 @@ export class ShiftSupervisor {
         );
         s.env.AOM_ENV_FORWARDS = s.forwards.spec;
         s.env.AOM_ENV_ID = envId;
+        const urls = runs.testEnvironment(envId)?.urls;
+        if (urls?.baseUrl) s.env.BASE_URL = urls.baseUrl;
+        if (urls?.apiUrl) s.env.API_URL = urls.apiUrl;
       } catch (err) {
         this.log.warn(`could not start the environment forwarders for ${msg.brief.card.ref}: ${String(err)}`);
       }
@@ -2604,8 +2762,32 @@ export class ShiftSupervisor {
       return;
     }
 
-    // Fallback: a fenced aom-report block in the last assistant message.
-    if (s.reportState === 'none' && !s.stopReason && s.finalText) {
+    // A conflict shift's terminal report may still be in the runner's checks before the move (minutes), before it is
+    // registered as pending: the report with the runner's conflictMove goes out before the shift ends. Bounded by the
+    // checks' own limits; a stop or cancel ends the wait at once.
+    let conflictWaitGaveUp = false;
+    if (s.conflictSubmit) {
+      const bound = this.deps.conflictSubmitWaitMs ?? CONFLICT_SUBMIT_WAIT_MS;
+      const w = await settleWithin(s.conflictSubmit, bound, s.stopAbort.signal);
+      const tag = msg.shiftId.slice(0, 8);
+      if (w.kind === 'rejected')
+        this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
+      else if (w.kind === 'timeout') {
+        conflictWaitGaveUp = true;
+        this.log.warn(
+          `shift ${tag}: stopped waiting for the conflict report after ${Math.round(bound / 1000)} s`,
+        );
+      } else if (w.kind === 'aborted') {
+        conflictWaitGaveUp = true;
+        this.log.info(
+          `shift ${tag}: the shift was stopped while the conflict report was still in its checks`,
+        );
+      }
+    }
+
+    // Fallback: a fenced aom-report block in the last assistant message. Not while a conflict report is still in its
+    // checks: the fallback would be chained behind it, without a bound.
+    if (s.reportState === 'none' && !s.stopReason && !conflictWaitGaveUp && s.finalText) {
       const fallback = extractFallbackReport(s.finalText);
       if (fallback) {
         const r = await this.submit(s, fallback);
@@ -2631,7 +2813,7 @@ export class ShiftSupervisor {
       // (not while a main-branch merge waits for the architect: discarding paths would wreck the merge state)
       if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
-        const input = this.guardInput(s, s.worktree.path, s.startSha);
+        const input = await this.guardInput(s, s.worktree.path, s.startSha);
         const r = await discardOutOfScope(input);
         if (r.discarded.length > 0)
           this.log.warn(`discarded out-of-scope changes of shift ${msg.shiftId}: ${r.discarded.join(', ')}`);
@@ -2941,6 +3123,47 @@ export class ShiftSupervisor {
   }
 
   /**
+   * GWP-159: a DevOps shift's preparation after the accept, before the agent: the conflict's scratch clone (when one is
+   * planned) and the card worktree snapshot of the fence. A clone that cannot be made ends the shift as rejected with
+   * today's reason and message; the shift end removes whatever part of the clone was made. False: the shift ended.
+   */
+  private async prepareDevopsShift(
+    s: ActiveShift,
+    planned: { dir: string; requestDir: string } | null,
+  ): Promise<boolean> {
+    const t0 = Date.now();
+    let clone: number | 'none' | { failedAfterMs: number } = 'none';
+    if (planned && s.conflictFf && !s.scratchClone) {
+      // from here on the shift end removes it, whatever happens (a partial clone included)
+      s.scratchCloneDir = planned.dir;
+      const make = this.deps.makeScratchClone ?? makeScratchClone;
+      try {
+        s.scratchClone = await make({
+          mainRepo: s.conflictFf.target.repoPath,
+          requestDir: planned.requestDir,
+          branch: s.conflictFf.target.branch,
+          identity: s.identity ?? null,
+          timeoutMs: this.deps.scratchCloneTimeoutMs ?? SCRATCH_CLONE_TIMEOUT_MS,
+        });
+        clone = Date.now() - t0;
+      } catch (err) {
+        this.log.warn(devopsPrepareLine(s.msg, { failedAfterMs: Date.now() - t0 }, null));
+        this.reject(
+          s.msg.shiftId,
+          'internal',
+          `the scratch clone for the conflict could not be made: ${String(err)}`,
+        );
+        return false;
+      }
+    }
+    // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
+    const t1 = Date.now();
+    s.cardFence = { before: await snapshotCardWorktrees(this.deps.paths.worktrees), startedAtMs: Date.now() };
+    this.log.info(devopsPrepareLine(s.msg, clone, Date.now() - t1));
+    return true;
+  }
+
+  /**
    * Fills the card worktree's uninitialised submodules at their pinned commits (never throws, never fails the shift).
    * The outcome becomes the `submodules` step of the worktree preparation; each failure is logged and told to the owner
    * with the submodule's path and git's error, credentials redacted.
@@ -2966,41 +3189,14 @@ export class ShiftSupervisor {
     }
     const ms = Date.now() - started;
     if (fills.length === 0) return;
-    const failed = fills.filter((f) => f.status === 'failed');
-    for (const f of failed) {
+    for (const f of fills.filter((x) => x.status === 'failed')) {
       const what = f.path || f.name || 'submodules';
       this.log.warn(
         `could not fill the submodule ${f.name || what} of ${s.msg.shiftId}: ${f.detail ?? 'failed'}`,
       );
       this.addProgress(s, 'status', `the submodule ${what} could not be filled: ${f.detail ?? 'failed'}`);
     }
-    const describe = (f: (typeof fills)[number]) =>
-      `${f.path || f.name || 'submodules'}: ${f.detail ?? f.status}`;
-    if (failed.length) {
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'failed',
-        detail: failed.map(describe).join('; ').slice(0, 400),
-        ms,
-      };
-    } else if (fills.every((f) => f.status === 'skipped')) {
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'skipped',
-        detail: fills.map(describe).join('; ').slice(0, 400),
-        ms,
-      };
-    } else {
-      const skipped = fills.filter((f) => f.status === 'skipped');
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'done',
-        ...(skipped.length
-          ? { detail: `not filled: ${skipped.map(describe).join('; ')}`.slice(0, 400) }
-          : {}),
-        ms,
-      };
-    }
+    s.submodulesStep = submodulesStepOf(fills, ms);
     this.flushProgress(s);
   }
 
@@ -3698,9 +3894,10 @@ export class ShiftSupervisor {
 
   /**
    * gate-fixes-4 S1: the card's base sha for a new shift: the pre-shift rebase's Rule B sha, else origin's tip from
-   * ls-remote (Rule B), else `refs/remotes/origin/<base>` as read now, at the start. Never a reflog. GWP-80: the same
-   * ls-remote (`--symref HEAD`) also gives origin's default branch (`s.originHead`, which the guard protects), and
-   * `s.baseFromOrigin` records whether the sha came from origin (the clone fallback is not trusted for check proposals).
+   * ls-remote (Rule B). Never a clone ref or reflog (GWP-108: no `refs/remotes/origin/<base>` fallback). The same single
+   * ls-remote (`--symref HEAD`, from the runner's private repository) gives origin's default branch (`s.originHead`,
+   * which the guard protects) and origin's tips of the base, working and main branch (`s.originStartTips`, the guard's
+   * trusted origin tips). A failed read is kept on the shift (`originReadError`, `originHeadWhy`).
    */
   private async startBaseSha(
     s: ActiveShift,
@@ -3714,28 +3911,63 @@ export class ShiftSupervisor {
       return preShift.base;
     }
     if (!(await hasRemote(wt.path))) return undefined;
+    const clone = await cloneRootOf(wt.path);
+    if (!clone) return undefined;
     const auth = s.msg.postAs ? this.shiftAuth(s.msg) : undefined;
     const a = auth ? await originAuth(wt.path, auth) : undefined;
-    let tip: string | null = null;
-    try {
-      const refs = await originRefs(wt.path, [wt.baseBranch], a ?? undefined);
-      s.originHead = refs.head?.branch ?? null;
-      tip = refs.tips.get(wt.baseBranch) ?? null;
-    } catch (err) {
-      this.originHeadWhy = err instanceof Error ? err.message : String(err);
+    const branches = [
+      ...new Set(
+        [
+          wt.baseBranch,
+          s.msg.brief.project.workingBranch,
+          s.msg.prepare.syncMain?.mainBranch ?? s.msg.worktree?.mainBranch,
+        ].filter((b): b is string => !!b && isSafeGitRef(b)),
+      ),
+    ];
+    const repo = basename(clone);
+    const read = await withMergeRepo(clone, async (mr) => {
+      try {
+        const refs = await originRefsIn(mr, branches, a ?? undefined);
+        const tip = refs.tips.get(wt.baseBranch) ?? null;
+        let present = false;
+        let why: string | undefined;
+        if (tip) {
+          present = await hasCommitIn(mr, tip);
+          if (!present) {
+            const got = await ingest(mr, tip, { what: `origin's ${wt.baseBranch}` });
+            present = got.ok;
+            if (!got.ok) why = got.reason;
+          }
+        }
+        return { refs, tip, present, why };
+      } catch (err) {
+        return { error: err };
+      }
+    }).catch((err: unknown) => ({ error: err }));
+    if ('error' in read) {
+      const err = read.error;
+      const reason =
+        err instanceof OriginReadError
+          ? err.reason
+          : redactOriginReason(err instanceof Error ? err.message : String(err));
+      s.originReadError = { repo, branch: wt.baseBranch, reason };
+      s.originHeadWhy = err instanceof Error ? err.message : String(err);
+      return undefined;
     }
-    if (tip && (await hasCommit(wt.path, tip))) {
+    s.originHead = read.refs.head?.branch ?? null;
+    s.originStartTips = Object.fromEntries(read.refs.tips);
+    if (read.tip && read.present) {
       s.baseFromOrigin = true;
-      return tip;
+      return read.tip;
     }
-    // Only the agent's "Base commit" note and the diff hints use this clone sha. `baseFromOrigin` stays unset, so
-    // nothing trusted reads it: proposeChecks proposes nothing without it, and internalRefViolations (with a remote)
-    // takes `baseSha` only when `baseFromOrigin` is set.
-    return (await revParse(wt.path, `refs/remotes/origin/${wt.baseBranch}`)) ?? undefined;
+    if (read.tip)
+      s.originReadError = {
+        repo,
+        branch: wt.baseBranch,
+        reason: `origin's tip ${read.tip.slice(0, 10)} is not in this clone${read.why ? `: ${redactOriginReason(read.why)}` : ''}`,
+      };
+    return undefined;
   }
-
-  /** Why origin's default branch could not be read at the last shift start (for the note below). */
-  private originHeadWhy: string | null = null;
 
   /**
    * GWP-80 fail closed: without a configured main branch and without origin's default branch (unreadable, or a shift
@@ -3749,23 +3981,29 @@ export class ShiftSupervisor {
     const guarded = [...new Set([s.msg.brief.project.workingBranch, wt.baseBranch].filter(Boolean))].join(
       ', ',
     );
-    const why = this.originHeadWhy ?? 'not read at the shift start';
-    this.originHeadWhy = null;
+    const why = s.originHeadWhy ?? 'not read at the shift start';
     const repoName = s.msg.worktree?.remoteUrlNormalized?.split('/').pop() ?? basename(wt.path);
     const note = `origin's default branch of ${repoName} could not be read (${why}): the guard protects ${guarded}; set the main branch in the project settings`;
     this.log.warn(`${s.msg.brief.card.ref}: ${note}`);
     this.addProgress(s, 'status', `note: ${note}`);
   }
 
-  /** Records the tips of the card's base and working branch (local and origin/): merges of them are base content. */
+  /**
+   * Records the tips of the card's base and working branch: merges of them are base content. GWP-108: origin's tips only
+   * as the runner itself learned them (the start-of-shift read, its later ls-remote answers and pushes), never the
+   * clone's `refs/remotes/origin/*` or their reflogs, which sessions can write. Without a remote: the local branches
+   * at the start.
+   */
   private async recordBaseTips(s: ActiveShift, onlyFetched = false): Promise<void> {
     const wt = s.worktree?.path;
     if (!wt) return;
-    const branches = new Set(
-      [s.worktree?.baseBranch, s.msg.brief.project.workingBranch].filter(
-        (b): b is string => !!b && isSafeGitRef(b),
+    const branches = [
+      ...new Set(
+        [s.worktree?.baseBranch, s.msg.brief.project.workingBranch].filter(
+          (b): b is string => !!b && isSafeGitRef(b),
+        ),
       ),
-    );
+    ];
     let added = false;
     const add = (sha: string | null | undefined): void => {
       if (sha && !s.baseTips.includes(sha)) {
@@ -3773,29 +4011,43 @@ export class ShiftSupervisor {
         added = true;
       }
     };
-    // gate-fixes-4 F2: with a remote the local branches are not base content (they can hold commits not on origin)
-    const remote = !onlyFetched && (await hasRemote(wt));
-    if (remote) add(s.baseSha);
-    for (const b of branches) {
-      if (onlyFetched) {
-        // after the start only a runner fetch counts (other shifts of this clone fetch while this one runs): refs the
-        // agent can write (refs/heads/<b>, a hand-moved origin/<b>) are not trusted mid-shift
-        add(await fetchedRemoteTip(wt, b));
-        continue;
-      }
-      for (const ref of remote
-        ? [`refs/remotes/origin/${b}`]
-        : [`refs/remotes/origin/${b}`, `refs/heads/${b}`]) {
-        const r = await git(wt, ['rev-parse', '--verify', '--quiet', ref]);
+    if (onlyFetched) {
+      // after the start: tips origin had since the shift began, as the runner learned them (other shifts of this clone
+      // read and push while this one runs)
+      const since = (s.startedAtMs ?? s.startedAt.getTime()) - 1000;
+      for (const sha of await originTipsSeen(wt, { branches, sinceMs: since })) add(sha);
+    } else if (await hasRemote(wt)) {
+      // gate-fixes-4 F2: with a remote the local branches are not base content (they can hold commits not on origin)
+      if (s.baseFromOrigin) add(s.baseSha);
+      for (const b of branches) add(s.originStartTips?.[b]);
+    } else {
+      for (const b of branches) {
+        const r = await git(wt, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]);
         if (r.exitCode === 0) add(r.stdout.trim());
       }
     }
     if (added) this.persist(s);
   }
 
+  /** GWP-108: the shas origin had, as the runner itself learned them (the guard's sync and provenance anchor). */
+  private async originTipsFor(s: ActiveShift): Promise<string[]> {
+    const wt = s.worktree?.path;
+    const seen = wt ? await originTipsSeen(wt) : [];
+    return [
+      ...new Set([
+        ...Object.values(s.originStartTips ?? {}).filter((x): x is string => !!x),
+        ...seen,
+        ...s.baseTips,
+        ...s.mainShas,
+        ...(s.baseFromOrigin && s.baseSha ? [s.baseSha] : []),
+      ]),
+    ];
+  }
+
   /** The guard's view of this shift: the role's scope plus what the project and the main-branch merges add. */
-  private guardInput(s: ActiveShift, worktree: string, startSha: string): GuardInput {
+  private async guardInput(s: ActiveShift, worktree: string, startSha: string): Promise<GuardInput> {
     const { msg } = s;
+    const originTips = await this.originTipsFor(s);
     const inv = msg.brief.investigation;
     // The architect also writes the project's investigation folder and the card's report path (repository location).
     const extra =
@@ -3823,6 +4075,8 @@ export class ShiftSupervisor {
       ...(s.dirtyAtStart && Object.keys(s.dirtyAtStart).length ? { dirtyAtStart: s.dirtyAtStart } : {}),
       ...(s.baseSha ? { baseSha: s.baseSha } : {}),
       ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(originTips.length ? { originTips } : {}),
+      ...(s.originReadError ? { originReadError: s.originReadError } : {}),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
         // review 9-1: the owner sees it on the card's activity too, not only in the runner log
@@ -4729,7 +4983,8 @@ export class ShiftSupervisor {
           return;
         }
         found = inMr.suites;
-      } else found = await detect(await baseRef(wt.path, wt.baseBranch));
+        // GWP-108: without a remote the base is the local branch itself (no `origin/<base>` can exist but a forged one)
+      } else found = await detect(`refs/heads/${wt.baseBranch}`);
       const suites = found.slice(0, 10);
       if (suites.length === 0) return;
       const r = await this.deps.rpc(s.msg.shiftId, 'env.suites.propose', { suites });
@@ -4755,15 +5010,14 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (wt && (cb.detect || cb.detectUnits)) void this.proposeChecks(s, cb);
     const units = msg.agent.roleKey === 'builder' ? (cb.units ?? []) : [];
-    if (cb.suites.length === 0 && units.length === 0) return { attach, summary: '' };
+    // the built-in assistant pack check can apply with no confirmed suites (docs/RUNNER.md "Handoff checks")
+    const packPossible = !!wt && !!s.startSha && existsSync(join(wt.path, ASSISTANT_PACK_GENERATOR_PATH));
+    if (cb.suites.length === 0 && units.length === 0 && !packPossible) return { attach, summary: '' };
     if (!wt || !s.startSha)
       return {
         refused:
           'the project has confirmed handoff checks, but this shift has no card worktree or start commit on this workstation, so they cannot run and nothing was handed on. Ask with `aom question --topic environment`, quoting this.',
       };
-    // The whole handoff (dependency refresh, checks, unit runs) has one deadline, so that with the server's verdict wait
-    // it ends inside the agent's command wait (docs/RUNNER.md "Handoff checks", time bound).
-    const startedAt = Date.now();
     if (data === 'buildHandoff') {
       // do not run minutes of checks for a refusal the server would give anyway
       const problem = buildEvidenceProblem(
@@ -4771,110 +5025,287 @@ export class ShiftSupervisor {
       );
       if (problem) return { refused: problem };
     }
-    if (s.checksRunning)
-      return {
-        refused: 'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
-      };
-    // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
-    if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
-      const ac = await this.leftoversCommit(s, 'report');
-      if (ac.refused) return { refused: refusedReport(ac.refused) };
-    }
-    const headSha =
-      typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
-    const changedPaths = Array.isArray(attach.changedPaths)
-      ? (attach.changedPaths as string[])
-      : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-    s.checksRunning = true;
-    s.checkAbort ??= new AbortController();
-    s.checkCache ??= new Map();
-    const tmps: string[] = [];
-    let r: Awaited<ReturnType<typeof runHandoffChecks>>;
-    try {
-      // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
-      await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, HANDOFF_WORK_BUDGET_MS));
-      const runs = this.deps.runs;
-      const gi = this.guardInput(s, wt.path, s.startSha);
-      const role = msg.agent.roleKey;
-      // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
-      const checkSvc = units.length
-        ? decideCheckServices({
-            services: msg.testServices,
-            kind: msg.kind,
-            roleKey: role,
-            isDevops: !!msg.agent.isDevops,
-            platform: process.platform,
-            runnerPorts: this.runnerPorts(),
-          })
-        : [];
-      const svcAllowed = allowedServices(checkSvc);
-      let svcProbed = false;
-      r = await runHandoffChecks({
-        suites: cb.suites,
-        units,
-        worktree: wt.path,
-        changedPaths,
-        headSha,
-        logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
-        signal: s.checkAbort.signal,
-        cache: s.checkCache,
-        ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
-        totalBudgetMs: Math.max(0, HANDOFF_WORK_BUDGET_MS - (Date.now() - startedAt)),
-        scope: {
-          mayEdit: (p) => mayEdit(gi, p),
-          ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
-          defer: role === 'builder',
-          ...(role === 'tester'
-            ? {
-                reportHint:
-                  'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
-              }
-            : role === 'writer'
-              ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
-              : {}),
-        },
-        ...(runs
-          ? {
-              launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
-                if (opts.unit && svcAllowed.length && !svcProbed) {
-                  // informational only: the verdict comes from the run itself
-                  svcProbed = true;
-                  for (const d of await withReachability(checkSvc))
-                    if (d.state === 'allowed' && d.answering === false)
-                      this.addProgress(s, 'status', notAnsweringLine(d));
-                }
+    const callStarted = Date.now();
+    const callWaitMs = this.deps.handoffCallWaitMs ?? HANDOFF_CALL_WAIT_MS;
+    let flight = s.checksInFlight;
+    if (flight) {
+      // A repeat `aom handoff` at the same commit joins the running checks; another commit waits for them.
+      const now = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      if (flight.waiting)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      if (now !== flight.headSha)
+        return {
+          refused: `the checks of an earlier \`aom handoff\` (commit ${flight.headSha.slice(0, 8)}) are still running, at most ${Math.max(1, Math.ceil((flight.startedAt + flight.totalMs - Date.now()) / 60_000))} more minutes: wait, then run \`aom handoff\` again`,
+        };
+    } else {
+      if (s.checksRunning)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
+      if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
+        const ac = await this.leftoversCommit(s, 'report');
+        if (ac.refused) return { refused: refusedReport(ac.refused) };
+      }
+      let headSha =
+        typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      let changedPaths = Array.isArray(attach.changedPaths)
+        ? (attach.changedPaths as string[])
+        : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+      if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+        return { attach, summary: '' };
+      // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
+      // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
+      const budget = handoffBudget(
+        { checks: cb.suites, units },
+        cb.handoffBudgetCapMin ?? HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+      );
+      const totalMs = budget.totalMin * 60_000;
+      const line = handoffBudgetLine(budget);
+      this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+      this.addProgress(s, 'status', line);
+      const startedAt = Date.now();
+      s.checksRunning = true;
+      s.checkAbort ??= new AbortController();
+      s.checkCache ??= new Map();
+      const startSha = s.startSha;
+      const abort = s.checkAbort;
+      const tmps: string[] = [];
+      const startStatus = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
+      const state = { att: attach, packNote: '' };
+      const task = (async () => {
+        try {
+          // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
+          await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, totalMs));
+          const runs = this.deps.runs;
+          if (
+            runs &&
+            msg.agent.roleKey === 'writer' &&
+            data !== 'buildHandoff' &&
+            data !== 'diffStats' &&
+            msg.agent.permissions.mayCommit
+          ) {
+            // The docs stage: the pack follows the help articles (the writer normally ran the generator itself)
+            const gen = await regenerateAssistantPack({
+              worktree: wt.path,
+              changedPaths,
+              launch: async (argv) => {
                 const l = await runs.checkLaunch({
-                  key: `${msg.shiftId.slice(0, 8)}-${key}`,
+                  key: `${msg.shiftId.slice(0, 8)}-pack`,
                   worktree: wt.path,
                   argv,
                   network: 'none',
                   minimalHostEnv: true,
-                  ...(opts.unit ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha) } : {}),
                 });
                 tmps.push(l.tmp);
-                return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
+                return l;
               },
+              run: (l) =>
+                capture(
+                  l,
+                  wt.path,
+                  Math.min(2 * 60_000, Math.max(1000, totalMs - (Date.now() - startedAt))),
+                  abort.signal,
+                  nodeSpawn,
+                ),
+              commit: async (files) => {
+                const base = ticketOf(msg);
+                let message = base
+                  ? `${base}: Regenerate the assistant knowledge pack`
+                  : 'Regenerate the assistant knowledge pack';
+                if (this.signOffOn(s)) {
+                  const id = identityOfEnv(s.env);
+                  if (id) message = addSignOff(message, id);
+                }
+                await git(wt.path, ['add', '-A', '--', ...files], { env: s.env });
+                const c = await git(wt.path, ['commit', '--no-verify', '-m', message, '--', ...files], {
+                  env: s.env,
+                });
+                if (c.exitCode !== 0)
+                  throw new Error(`could not commit the regenerated pack: ${c.stderr.trim()}`);
+              },
+            });
+            if ('refused' in gen) throw new HandoffRefused(gen.refused);
+            if (gen.ran && !gen.ok)
+              this.addProgress(
+                s,
+                'status',
+                `the assistant pack could not be regenerated: ${gen.reason}`.slice(0, 300),
+              );
+            if (gen.ran && gen.ok && gen.files.length) {
+              this.addProgress(
+                s,
+                'status',
+                `regenerated the assistant knowledge pack (${gen.files.length} files)`,
+              );
+              state.packNote = ` assistant pack regenerated (${gen.files.length} files).`;
+              headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+              changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+              state.att = {
+                ...attach,
+                headSha,
+                ...(Array.isArray(attach.changedPaths) ? { changedPaths } : {}),
+              };
+              if (s.checksInFlight) s.checksInFlight.headSha = headSha;
+              // the pack commit is ours: the worktree must not count as changed by it
+              if (s.checksInFlight)
+                s.checksInFlight.status = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
             }
-          : {}),
-      });
-    } finally {
-      s.checksRunning = false;
-      for (const t of tmps) rmSync(t, { recursive: true, force: true });
+          }
+          const gi = await this.guardInput(s, wt.path, startSha);
+          const role = msg.agent.roleKey;
+          // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
+          const checkSvc = units.length
+            ? decideCheckServices({
+                services: msg.testServices,
+                kind: msg.kind,
+                roleKey: role,
+                isDevops: !!msg.agent.isDevops,
+                platform: process.platform,
+                runnerPorts: this.runnerPorts(),
+              })
+            : [];
+          const svcAllowed = allowedServices(checkSvc);
+          let svcProbed = false;
+          // Unit runs of independent packages run at once where this workstation allows (docs/RUNNER.md, parallel unit runs)
+          const busy = [...this.active.values()].filter((x) => x.checksRunning).length;
+          const isolated = runs && units.length > 1 ? await runs.checksIsolated().catch(() => false) : false;
+          const concurrency = handoffConcurrency({
+            cpus: availableParallelism(),
+            isolated,
+            override: this.deps.checksConcurrency?.(),
+            busy,
+            jobs: units.length,
+          });
+          if (concurrency > 1)
+            this.addProgress(s, 'status', `handoff unit runs: up to ${concurrency} at a time`);
+          return await runHandoffChecks({
+            suites: cb.suites,
+            units,
+            worktree: wt.path,
+            changedPaths,
+            headSha,
+            logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
+            signal: abort.signal,
+            cache: s.checkCache,
+            ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
+            concurrency,
+            totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
+            handoffBudgetMs: totalMs,
+            scope: {
+              mayEdit: (p) => mayEdit(gi, p),
+              ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
+              defer: role === 'builder',
+              ...(role === 'tester'
+                ? {
+                    reportHint:
+                      'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
+                  }
+                : role === 'writer'
+                  ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
+                  : {}),
+            },
+            ...(runs
+              ? {
+                  launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
+                    if (opts.unit && svcAllowed.length && !svcProbed) {
+                      // informational only: the verdict comes from the run itself
+                      svcProbed = true;
+                      for (const d of await withReachability(checkSvc))
+                        if (d.state === 'allowed' && d.answering === false)
+                          this.addProgress(s, 'status', notAnsweringLine(d));
+                    }
+                    const l = await runs.checkLaunch({
+                      key: `${msg.shiftId.slice(0, 8)}-${key}`,
+                      worktree: wt.path,
+                      argv,
+                      network: 'none',
+                      minimalHostEnv: true,
+                      ...(opts.unit
+                        ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                        : {}),
+                    });
+                    tmps.push(l.tmp);
+                    return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
+                  },
+                }
+              : {}),
+          });
+        } finally {
+          s.checksRunning = false;
+          s.checksInFlight = undefined;
+          for (const t of tmps) rmSync(t, { recursive: true, force: true });
+        }
+      })();
+      // a run nobody waits for any more must not become an unhandled rejection
+      task.catch(() => undefined);
+      flight = s.checksInFlight = {
+        headSha,
+        startedAt: Date.now(),
+        totalMs,
+        status: startStatus,
+        get att() {
+          return state.att;
+        },
+        get packNote() {
+          return state.packNote;
+        },
+        promise: task,
+      };
     }
+    const running = flight;
+    running.waiting = true;
+    let timer: NodeJS.Timeout | undefined;
+    let waited: RunChecksResult | 'wait';
+    try {
+      waited = await Promise.race([
+        running.promise,
+        new Promise<'wait'>((res) => {
+          timer = setTimeout(() => res('wait'), Math.max(0, callWaitMs - (Date.now() - callStarted)));
+        }),
+      ]);
+    } catch (err) {
+      if (err instanceof HandoffRefused) return { refused: err.message };
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      running.waiting = false;
+    }
+    if (waited === 'wait') {
+      const left = Math.max(1, Math.ceil((running.startedAt + running.totalMs - Date.now()) / 60_000));
+      return {
+        refused: `the handoff checks are still running (started ${Math.max(0, Math.round((Date.now() - running.startedAt) / 60_000))} min ago; the handoff budget is ${Math.round(running.totalMs / 60_000)} min, so at most ${left} more minutes). Nothing was handed on yet. Run the same command again to keep waiting: the running checks are not started again.`,
+      };
+    }
+    const r = waited;
+    const headSha = running.headSha;
+    const att = running.att;
+    const packNote = running.packNote;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
-    if (r.blocking.length) {
+    if ((await statusLinesWithoutStubs(wt.path)).lines.join('\n') !== running.status)
+      return {
+        refused:
+          'files in the worktree changed while the checks ran, so the result may not match the committed work: commit or undo those changes, then run `aom handoff` again',
+      };
+    // Unit runs that only ran out of time with no failing test: the server decides (first time on the card it refuses
+    // and records it, later it accepts with a note), so the runner neither refuses nor keeps a count.
+    if (r.blocking.length && !unfinishedOnly(r.evidence, CHECKS_POLICY)) {
       this.postRefusal(s, r.refusal, r.evidence, headSha);
       return { refused: r.refusal };
     }
     return {
       attach: {
-        ...attach,
-        headSha: attach.headSha ?? headSha,
+        ...att,
+        headSha: att.headSha ?? headSha,
         checks: r.evidence,
         checksPolicy: CHECKS_POLICY,
       },
-      summary: r.summary,
+      summary: `${r.summary}${packNote}`.trim(),
     };
   }
 
@@ -4891,7 +5322,7 @@ export class ShiftSupervisor {
     const wt = s.worktree;
     if (!wt || !s.startSha) return null;
     const r = await routeRefusedE2eEdit({
-      guard: this.guardInput(s, wt.path, s.startSha),
+      guard: await this.guardInput(s, wt.path, s.startSha),
       brief: s.msg.brief,
       violations,
       env: s.env,
@@ -4955,7 +5386,17 @@ export class ShiftSupervisor {
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
         if (!runs) throw new Error('this runner cannot run unit suites');
-        const l = await runs.checkLaunch({ key: `${key}-${k}`, worktree: wt.path, argv, network: 'host' });
+        // An ordinary card's whole suites (its handoff did not finish them) get their own per-run test database, so two
+        // testers never share `aom_test`; a suite card keeps the shared one.
+        const runId = s.msg.brief.handoffUnfinished ? checkRunId(s.msg.shiftId, s.startSha ?? '') : undefined;
+        const l = await runs.checkLaunch({
+          key: `${key}-${k}`,
+          worktree: wt.path,
+          argv,
+          network: 'host',
+          ...(runId ? { runId } : {}),
+          testRoot: true,
+        });
         tmps.push(l.tmp);
         return l;
       },
@@ -5052,6 +5493,26 @@ export class ShiftSupervisor {
     return null;
   }
 
+  /** applyConflictFf that never throws: once the move started, the report always carries the runner's conflictMove. */
+  private async applyConflictFfSafe(s: ActiveShift, report: ShiftReport): Promise<void> {
+    try {
+      await this.applyConflictFf(s, report);
+    } catch (err) {
+      const c = s.conflictFf;
+      if (c?.done && !s.conflictMove)
+        s.conflictMove = {
+          target: c.target.kind,
+          branch: c.target.branch.slice(0, 300),
+          repoPath: c.target.repoPath.slice(0, 1000),
+          status: 'not_applied',
+          reason: `the runner could not check the resolution: ${String(err)}`.slice(0, 2000),
+          refusedBy: 'other',
+          checksNotRun: [],
+        };
+      this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: conflict move failed: ${String(err)}`);
+    }
+  }
+
   /** T7: after a terminal "Resolved:" report the runner moves the branch itself, within the bound of conflict-ff.ts. */
   private async applyConflictFf(s: ActiveShift, report: ShiftReport): Promise<void> {
     const c = s.conflictFf;
@@ -5059,26 +5520,55 @@ export class ShiftSupervisor {
     const summary = String((report.data as { summary?: unknown } | undefined)?.summary ?? report.note ?? '');
     if (!/^\s*resolved:/i.test(summary)) return;
     c.done = true;
+    const shiftTag = s.msg.shiftId.slice(0, 8);
+    const move = (
+      m: Omit<ConflictMove, 'target' | 'branch' | 'repoPath' | 'checksNotRun'> & {
+        checksNotRun?: CheckNotRun[];
+      },
+    ) => {
+      s.conflictMove = {
+        target: c.target.kind,
+        branch: c.target.branch.slice(0, 300),
+        repoPath: c.target.repoPath.slice(0, 1000),
+        ...m,
+        ...(m.reason ? { reason: m.reason.slice(0, 2000) } : {}),
+        checksNotRun: (m.checksNotRun ?? []).slice(0, 20),
+      };
+    };
     let checkedSha: string | undefined;
+    let notRun: CheckNotRun[] = [];
+    let quarantineRef: string | undefined;
     // S7: the runner checks the resolution in the scratch clone (guards, then the project's configured checks in the
     // check sandbox) and only then fetches it into the main clone (hardened git, never forced) for T7's move
     if (s.scratchClone) {
       const notMoved = (why: string) => {
+        move({ status: 'not_applied', reason: why, refusedBy: 'other' });
         this.addProgress(s, 'status', `${c.target.branch} was not moved: ${why}`);
-        this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: ${c.target.branch} was not moved: ${why}`);
+        this.log.warn(`shift ${shiftTag}: ${c.target.branch} was not moved: ${why}`);
+      };
+      const setAside = (why: string, by: 'guard' | 'check' | 'other', ref: string) => {
+        move({ status: 'set_aside', reason: why, refusedBy: by, quarantineRef: ref });
+        const text = `${c.target.branch} was set aside: ${why}; the resolution is kept on ${ref} in ${c.target.repoPath}`;
+        this.addProgress(s, 'status', text);
+        this.log.warn(`shift ${shiftTag}: ${text}`);
       };
       // Rework 1 (REVIEW B3): read the result only through upload-pack into the main clone's quarantine, never running
       // git with the box-controlled scratch as the repository
-      const q = await quarantineResolution(c.target.repoPath, s.scratchClone, s.msg.shiftId);
+      const read = quarantineResolution(c.target.repoPath, s.scratchClone, s.msg.shiftId);
+      // GWP-158: the only read of the scratch clone; the shift end removes the clone only after it finished
+      s.conflictRead = read.catch(() => undefined);
+      const q = await read;
       if (!q.ok) return notMoved(q.reason);
-      const refused = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
-      if (refused) return notMoved(refused);
+      const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      if (pre.refused !== null) return setAside(pre.refused, pre.by, q.ref);
+      notRun = pre.notRun;
       try {
         await promoteHandover(c.target.repoPath, q.name, q.sha);
       } catch (err) {
-        return notMoved(String(err));
+        return setAside(String(err), 'other', q.ref);
       }
       checkedSha = q.sha;
+      quarantineRef = q.ref;
     }
     const r = await applyConflictResolution({
       target: c.target,
@@ -5094,40 +5584,127 @@ export class ShiftSupervisor {
       }),
     );
     this.addProgress(s, 'status', r.note);
-    (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${s.msg.shiftId.slice(0, 8)}: ${r.note}`);
+    (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${shiftTag}: ${r.note}`);
+    if (r.moved) {
+      const sha =
+        checkedSha ??
+        (
+          await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined)
+        )?.stdout.trim();
+      move({ status: 'applied', ...(sha ? { sha: sha.slice(0, 64) } : {}), checksNotRun: notRun });
+      if (notRun.length)
+        this.addProgress(
+          s,
+          'status',
+          `checks that did not run before the move (review and test run them again): ${notRun.map((n) => `${n.name} (${n.reason})`).join('; ')}`,
+        );
+    } else if (quarantineRef) {
+      move({ status: 'set_aside', reason: r.note, refusedBy: 'other', quarantineRef });
+    } else {
+      move({ status: 'not_applied', reason: r.note, refusedBy: 'other' });
+    }
     // the runner's own move is the new starting point of the card worktree check
     if (r.moved && s.cardFence) s.cardFence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
   }
 
   /**
-   * quiet-approvals S7: the checks before the runner moves a branch onto a box-made resolution. Returns why not, or null.
-   * The guards (tree_revert, mass deletion) always run; the project's confirmed checks of the repository (sent with a
-   * conflict request) run in the check sandbox (no network) on the resolution. A configured check that fails, or cannot
-   * run on this computer, refuses the move.
+   * quiet-approvals S7 / GWP-164: the checks before the runner moves a branch onto a box-made resolution.
+   * 1. The guards (tree_revert, mass deletion) always run first and always refuse when they trip.
+   * 2. The project's confirmed checks of the repository (sent with a conflict request) run in the check sandbox (no
+   *    network) on a detached worktree of the resolution, after its submodules were filled from registered local clones
+   *    (offline) and its dependencies installed offline from the shared package store.
+   * A check that ran and failed refuses the move. A check that could not run (missing tool, no check sandbox, the offline
+   * install could not finish) does not: it is returned in `notRun`, and review and test run it again.
    */
   private async conflictPreMoveChecks(
     s: ActiveShift,
     mainRepo: string,
     branch: string,
     candidate: string,
-  ): Promise<string | null> {
+  ): Promise<PreMoveResult> {
     const head = (await git(mainRepo, ['rev-parse', `refs/heads/${branch}`])).stdout.trim();
-    if (!head) return `the main clone has no ${branch}`;
+    if (!head) return { refused: `the main clone has no ${branch}`, by: 'other' };
     const g = await resolutionGuards(mainRepo, head, candidate);
-    if (!g.ok) return g.reason;
+    if (!g.ok) return { refused: g.reason, by: 'guard' };
     const suites = s.msg.brief.checks?.suites ?? [];
-    if (suites.length === 0) return null;
+    if (suites.length === 0) return { refused: null, notRun: [] };
     const runs = this.deps.runs;
-    if (!runs) return 'the configured checks cannot run on this computer';
-    // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox
-    const wt = mkdtempSync(join(tmpdir(), 'aom-conflict-check-'));
+    if (!runs)
+      return {
+        refused: null,
+        notRun: suites.map((x) => ({
+          name: x.name.slice(0, 200),
+          command: x.cmd.join(' ').slice(0, 1000),
+          reason: 'the checks cannot run on this computer (no check sandbox)',
+        })),
+      };
+    const shiftKey = s.msg.shiftId.slice(0, 8);
+    // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox; under
+    // the runner's data folder, so the offline install links from the shared store on the same file system
+    const parent = join(this.deps.paths.root, 'conflict-checks');
+    mkdirSync(parent, { recursive: true });
+    const wt = mkdtempSync(join(parent, `${shiftKey}-`));
     rmSync(wt, { recursive: true, force: true });
     const add = await git(mainRepo, ['worktree', 'add', '--detach', '-q', wt, candidate], {
       env: { ...SAFE_GIT_ENV },
     });
-    if (add.exitCode !== 0) return 'the resolution could not be checked out for its checks';
+    if (add.exitCode !== 0)
+      return { refused: 'the resolution could not be checked out for its checks', by: 'other' };
     const tmps: string[] = [];
     try {
+      // offline submodule fill: only registered local clones that already hold the pinned commit (no fetch, no url)
+      let submodules: PrepStep | undefined;
+      let filled: string[] = [];
+      if (existsSync(join(wt, '.gitmodules'))) {
+        const t = Date.now();
+        let fills: SubmoduleFill[];
+        try {
+          fills = await (this.deps.fillSubmodules ?? fillSubmodules)(
+            wt,
+            { findRepo: this.deps.findRepo, offline: true },
+            { onlyUninitialised: true, skipLfsSmudge: true, timeoutMs: CONFLICT_SUBMODULE_TIMEOUT_MS },
+          );
+        } catch (err) {
+          fills = [{ name: '', path: '', status: 'failed', detail: redactGitError(String(err)) }];
+        }
+        submodules = fills.length ? submodulesStepOf(fills, Date.now() - t) : undefined;
+        filled = fills.filter((f) => f.status === 'filled' || f.status === 'present').map((f) => f.path);
+      }
+      this.addProgress(s, 'status', 'installing the dependencies for the checks before the move (offline)');
+      this.flushProgress(s);
+      let prep: PrepResult;
+      try {
+        prep = await (this.deps.prepareWorktree ?? prepareWorktree)({
+          worktree: wt,
+          launch: (argv: string[], key: string) =>
+            runs.checkLaunch({ key: `${shiftKey}-cp-${key}`, worktree: wt, argv, network: 'none' }),
+          platform: process.platform as Platform,
+          trustLockfile: this.deps.config.prepTrustLockfile !== false,
+          budgetMs: CONFLICT_PREP_BUDGET_MS,
+          ...(submodules ? { submodules } : {}),
+          extraDirs: submoduleInstallDirs(wt, filled),
+        });
+      } catch (err) {
+        prep = {
+          ok: false,
+          steps: [{ name: 'prepare', status: 'failed', detail: String(err).slice(0, 400), ms: 0 }],
+        };
+      }
+      const incomplete = prep.steps.filter((x) => x.status !== 'done');
+      const secs = Math.round(prep.steps.reduce((a, x) => a + x.ms, 0) / 1000);
+      const prepProblem = incomplete.length
+        ? incomplete
+            .map((x) => `${x.name}: ${x.detail ?? x.status}`)
+            .join('; ')
+            .slice(0, 300)
+        : '';
+      this.addProgress(
+        s,
+        'status',
+        prepProblem
+          ? `dependencies for the checks not fully installed: ${prepProblem}`
+          : `dependencies for the checks: ${prep.steps.map((x) => x.name).join(', ') || 'nothing to install'} in ${secs}s`,
+      );
       const r = await runHandoffChecks({
         suites,
         worktree: wt,
@@ -5136,7 +5713,7 @@ export class ShiftSupervisor {
         logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'conflict-checks'),
         launch: async (argv: string[], key: string) => {
           const l = await runs.checkLaunch({
-            key: `${s.msg.shiftId.slice(0, 8)}-c-${key}`,
+            key: `${shiftKey}-c-${key}`,
             worktree: wt,
             argv,
             network: 'none',
@@ -5146,13 +5723,15 @@ export class ShiftSupervisor {
           return l;
         },
       });
-      if (r.blocking.length) return `the checks refused the resolution: ${r.refusal}`.slice(0, 1500);
+      const c = classifyPreMove(r, prepProblem);
+      if (c.failed.length) return { refused: c.refusal, by: 'check' };
       this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
-      return null;
+      return { refused: null, notRun: c.notRun };
     } finally {
       for (const t of tmps) rmSync(t, { recursive: true, force: true });
-      await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+      const rm = await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
       rmSync(wt, { recursive: true, force: true });
+      if (!rm || rm.exitCode !== 0) await git(mainRepo, ['worktree', 'prune']).catch(() => undefined);
     }
   }
 
@@ -5446,8 +6025,27 @@ export class ShiftSupervisor {
     await this.checkCardFence(s);
   }
 
+  /**
+   * GWP-164: a conflict shift's terminal reports run one after the other. The first one moves the branch (guards, offline
+   * install, checks: minutes); an `aom devops-done` retried meanwhile (its client timed out) waits for it and then gets
+   * its answer (already reported, or a fresh attempt after a rejection), never a report without the runner's conflictMove.
+   */
+  private submit(
+    s: ActiveShift,
+    report: ShiftReport,
+  ): Promise<IpcReportResponse | { status: number; error: string }> {
+    if (!s.conflictFf || !isTerminalReport(report)) return this.submitOnce(s, report);
+    const prior = s.conflictSubmit;
+    const run = (async () => {
+      if (prior) await prior.catch(() => undefined);
+      return this.submitOnce(s, report);
+    })();
+    s.conflictSubmit = run;
+    return run;
+  }
+
   /** Validates, guards, attaches runner data, sends `shift.report` and waits for the server's verdict. */
-  private async submit(
+  private async submitOnce(
     s: ActiveShift,
     report: ShiftReport,
   ): Promise<IpcReportResponse | { status: number; error: string }> {
@@ -5493,7 +6091,7 @@ export class ShiftSupervisor {
       if (fenced) return rejected(fenced);
     }
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
-    if (terminal) await this.applyConflictFf(s, report);
+    if (terminal) await this.applyConflictFfSafe(s, report);
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';
@@ -5517,6 +6115,14 @@ export class ShiftSupervisor {
       if (outcome.data === 'testEvidence' && toSend.data && 'e2eChanges' in toSend.data) {
         const { e2eChanges: _forged, ...clean } = toSend.data;
         toSend = { ...toSend, data: clean };
+      }
+      // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
+      if (report.outcomeId === 'devops_done' && toSend.data) {
+        const { conflictMove: _forgedMove, ...clean } = toSend.data;
+        toSend = {
+          ...toSend,
+          data: s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean,
+        };
       }
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
@@ -5610,7 +6216,7 @@ export class ShiftSupervisor {
         }
         let accepted: { from: string; to: string; links: RunnerMove[] } | undefined;
         let violations = await runGuard({
-          ...this.guardInput(s, s.worktree.path, s.startSha),
+          ...(await this.guardInput(s, s.worktree.path, s.startSha)),
           onRunnerMoveAccepted: (m) => {
             accepted = m;
           },
@@ -5760,6 +6366,33 @@ export class ShiftSupervisor {
         );
     }
 
+    // The requirement checklist (GWP-114): a reviewer's approval at the review stage and the BA's finalize list every
+    // requirement and acceptance criterion with a verdict. The server stays tolerant of reports without one.
+    if (report.kind === 'outcome') {
+      const sent = (toSend as { data?: { checklist?: unknown } }).data;
+      const outcomeData = msg.brief.shift.outcomes.find((o) => o.id === report.outcomeId);
+      if (
+        msg.agent.roleKey === 'reviewer' &&
+        msg.brief.shift.stage === 'review' &&
+        outcomeData?.id === 'approve' &&
+        !sent?.checklist
+      )
+        return rejected(
+          'An approval needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
+        );
+      if (msg.agent.roleKey === 'ba' && report.outcomeId === 'finalized' && !sent?.checklist) {
+        const card = msg.brief.card;
+        const f = (card?.fields ?? {}) as { requirements?: unknown; acceptanceCriteria?: unknown };
+        const hasItems =
+          (typeof f.requirements === 'string' && f.requirements.trim() !== '') ||
+          (Array.isArray(f.acceptanceCriteria) && f.acceptanceCriteria.length > 0);
+        if (hasItems && !card?.investigationOnly)
+          return rejected(
+            'Finalize needs the requirement checklist: list every requirement and acceptance criterion of the card with its class (required or optional), its verdict (met, not_met or deferred) and a one-line reason, write it as JSON in your scratch directory and add `--checklist-file <checklist.json>`. Run the command again.',
+          );
+      }
+    }
+
     const reportId = uuidv7();
     if (terminal) s.reportState = 'pending';
     let settleTerminal: () => void = () => undefined;
@@ -5872,6 +6505,48 @@ const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => 
   ...(matches ? { matches } : {}),
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The longest the checks before a conflict move can take (offline submodule fill, offline install, the checks, one after
+ * the other): the end of a conflict shift waits at most this long for the report that carries the move.
+ */
+export const CONFLICT_SUBMIT_WAIT_MS =
+  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+
+export type SettleOutcome =
+  | { kind: 'settled' }
+  | { kind: 'rejected'; error: unknown }
+  | { kind: 'timeout' }
+  | { kind: 'aborted' };
+
+/** Waits for `p` to settle, at most `ms`, and no longer than until `signal` aborts. Never throws. */
+export async function settleWithin(
+  p: Promise<unknown>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<SettleOutcome> {
+  if (signal?.aborted) return { kind: 'aborted' };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race<SettleOutcome>([
+      p.then(
+        (): SettleOutcome => ({ kind: 'settled' }),
+        (error: unknown): SettleOutcome => ({ kind: 'rejected', error }),
+      ),
+      new Promise<SettleOutcome>((r) => {
+        timer = setTimeout(() => r({ kind: 'timeout' }), ms);
+      }),
+      new Promise<SettleOutcome>((r) => {
+        onAbort = () => r({ kind: 'aborted' });
+        signal?.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+  }
+}
 
 /** Finds a valid terminal ```aom-report {json}``` block in the last assistant text. */
 export function extractFallbackReport(text: string): ShiftReport | null {

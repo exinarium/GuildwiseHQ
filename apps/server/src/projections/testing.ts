@@ -1,4 +1,4 @@
-import type { EventOf, EventType } from '@aom/shared';
+import { type EventOf, type EventType, normaliseItemText } from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector, StoredEvent } from '../eventstore/types.ts';
@@ -243,6 +243,48 @@ export const testingProjectors: Record<string, Projector> = {
                 finalize_desk_item_id=$3, finalize_error=NULL, updated_at=$4 WHERE id=$1`,
         [p.cardId, p.action, p.deskItemId, e.createdAt],
       ),
+    );
+  },
+
+  RequirementChecklistRecorded: async (tx, e) => {
+    const p = ev<'RequirementChecklistRecorded'>(e).payload;
+    await exec(tx, `UPDATE cards SET requirement_checklist=$2::jsonb WHERE id=$1`, [
+      p.cardId,
+      JSON.stringify({
+        stage: p.stage,
+        agentId: p.agentId,
+        role: p.role,
+        at: e.createdAt,
+        items: p.items,
+      }),
+    ]);
+  },
+
+  // The finalize gate holds the card for the owner: the same card state as a merge approval.
+  RequirementGapRaised: async (tx, e) => {
+    const p = ev<'RequirementGapRaised'>(e).payload;
+    await mutateCard(tx, e, p.cardId, () =>
+      exec(
+        tx,
+        `UPDATE cards SET status='waiting', finalize_action=$2, finalize_state='awaiting_approval',
+                finalize_desk_item_id=$3, finalize_error=NULL, updated_at=$4 WHERE id=$1`,
+        [p.cardId, p.action, p.deskItemId, e.createdAt],
+      ),
+    );
+  },
+
+  RequirementGapAccepted: async (tx, e) => {
+    const p = ev<'RequirementGapAccepted'>(e).payload;
+    const agreed = p.items.map((i) => ({
+      text: normaliseItemText(i.text),
+      deskItemId: p.deskItemId,
+      at: e.createdAt,
+    }));
+    await exec(
+      tx,
+      `UPDATE cards SET requirement_agreements = requirement_agreements || $2::jsonb,
+              finalize_state=NULL, finalize_desk_item_id=NULL WHERE id=$1`,
+      [p.cardId, JSON.stringify(agreed)],
     );
   },
 

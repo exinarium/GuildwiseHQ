@@ -22,6 +22,8 @@ export interface RunProcessOptions {
   stdout?: 'ignore' | 'pipe';
   stderr?: 'ignore' | 'pipe' | 'inherit';
   tailBytes?: number;
+  /** Kills the process (SIGKILL) after this many ms; it then rejects like any failed exit. */
+  timeoutMs?: number;
 }
 
 const DEFAULT_TAIL = 64 * 1024;
@@ -59,13 +61,18 @@ export function runProcess(
     const err = tail(max);
     child.stdout?.on('data', (c: Buffer) => out.push(c));
     child.stderr?.on('data', (c: Buffer) => err.push(c));
-    child.on('error', reject);
+    const timer = o.timeoutMs ? setTimeout(() => child.kill('SIGKILL'), o.timeoutMs) : null;
+    child.on('error', (e) => {
+      if (timer) clearTimeout(timer);
+      reject(e);
+    });
     if (o.input !== undefined && child.stdin) {
       // EPIPE when the child exits before it read everything: the exit code reports the failure
       child.stdin.on('error', () => {});
       child.stdin.end(o.input);
     }
     child.on('close', (code, signal) => {
+      if (timer) clearTimeout(timer);
       if (code === 0) resolve({ stdout: out.text(), stderr: err.text() });
       else reject(new ProcessError(bin, code, signal, err.text()));
     });

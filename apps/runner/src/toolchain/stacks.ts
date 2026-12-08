@@ -781,13 +781,13 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         id: 'playwright-chromium',
         name: 'Playwright Chromium',
         // a file check in the recipe box: Playwright writes INSTALLATION_COMPLETE when its browser is whole
-        checks: (p, platform) => {
+        checks: (p, platform, root) => {
           const v = playwrightVersionFor(p);
           const b = v ? chromiumBuildFor(v, platform, process.arch) : null;
           // no build for this request (unknown version, no pin, platform): the check simply finds nothing
           const folder = b?.ok ? b.folder : 'chromium_headless_shell-none';
           return [
-            one('/usr/bin/test', ['-f', join(playwrightBrowsersPath(), folder, 'INSTALLATION_COMPLETE')]),
+            one('/usr/bin/test', ['-f', join(playwrightBrowsersPath(root), folder, 'INSTALLATION_COMPLETE')]),
           ];
         },
         recipes: () => ({}),

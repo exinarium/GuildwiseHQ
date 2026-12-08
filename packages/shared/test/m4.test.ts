@@ -172,7 +172,7 @@ describe('M4 card fields and roles', () => {
     const tester = BUILTIN_ROLES.find((r) => r.key === 'tester');
     const writer = BUILTIN_ROLES.find((r) => r.key === 'writer');
     expect(tester?.version).toBe(16);
-    expect(writer?.version).toBe(6);
+    expect(writer?.version).toBe(7);
     expect(tester?.instructions).not.toContain('TODO');
     expect(writer?.instructions).not.toContain('TODO');
     expect(tester?.instructions).toContain('aom test fail');

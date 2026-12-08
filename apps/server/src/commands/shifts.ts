@@ -34,6 +34,7 @@ import {
   ownerApprovalSwitchesOf,
   parseTargetLine,
   pathListText,
+  RequirementChecklistSchema,
   type RunnerToServerOf,
   requiredMissing,
   resolveOutcome,
@@ -47,6 +48,9 @@ import {
   streamId,
   type TestEvidence,
   UNLIMITED_SHIFTS,
+  unfinishedAcceptedNote,
+  unfinishedOnly,
+  unfinishedRefusalText,
   WorkflowResolveError,
   workflowHasDesignGate,
 } from '@aom/shared';
@@ -55,7 +59,7 @@ import { applyCeoReport } from '../ceo/report.ts';
 import { endCeoShift, rejectionText } from '../ceo/shift.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
-import type { Tx } from '../db/tx.ts';
+import { afterCommit, type Tx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { applyReleasePrepReport, endReleasePrepShift } from '../release/docs-prep-tasks.ts';
@@ -85,7 +89,12 @@ import { classifyDevopsRejection, parkOnRejection, resumeOnAccepted, resumePark 
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
-import { handoffRefusalEvents, runnerHasChecksPolicy } from './handoff-checks.ts';
+import {
+  handoffRefusalEvents,
+  runnerHasChecksPolicy,
+  unfinishedRefusalEvent,
+  unfinishedRefusals,
+} from './handoff-checks.ts';
 import { workingBranchQuestionEvents } from './hygiene.ts';
 import { loopBreakerPlan, rejectionBackoffEvents } from './loop-breaker.ts';
 import { approvalCarry } from './owner-approval-carry.ts';
@@ -98,7 +107,9 @@ import { buildPublicationEvents } from './research.ts';
 import { mergeRisk, riskFields, type StoredRisk, withoutRisk } from './review-risk.ts';
 import { cardUsage, limitReached, stopLossBudget, stopLossEvents } from './stop-loss.ts';
 import {
+  endTestEnvironmentForShiftIn,
   endTestEnvironmentIn,
+  openHandoffUnfinishedOf,
   openSuitesOf,
   openUnitSuitesOf,
   reviewApprovedPlan,
@@ -392,15 +403,31 @@ export async function applyShiftReport(
       // computes the high-risk flag from the paths of the diff (an agent cannot lower it) and keeps the diff for the owner.
       let lean: Extract<ReturnType<typeof leanHandoff>, { ok: true }> | undefined;
       if (stage.requireBuildEvidence) {
-        const built = leanHandoff(ctx, agent.id, payloadData, msg);
+        // Unit runs that only ran out of time with no failing test (GWP-118): the first time on a card the handoff is refused
+        // and recorded; a later time it goes on with a note and the suites run in full in Test. A failure never gets here.
+        const unfinished = unfinishedOnly(msg.checks, msg.checksPolicy);
+        const built = leanHandoff(ctx, agent.id, payloadData, msg, { allowUnfinished: !!unfinished });
         if (!built.ok) return { accepted: false, error: built.error };
+        if (unfinished) {
+          if ((await unfinishedRefusals(tx, cardId)) === 0) {
+            const text = unfinishedRefusalText(unfinished);
+            await ctx.store.append(
+              [unfinishedRefusalEvent(card, agent.id, text, msg.checks ?? [], msg.headSha)],
+              {
+                tx,
+              },
+            );
+            return { accepted: false, error: text };
+          }
+          followUps.push(cardMessage(card, { kind: 'system' }, 'system', unfinishedAcceptedNote(unfinished)));
+        }
         lean = built;
         handoffData = { diffStats, riskTier, buildEvidence: built.evidence, highRisk: built.highRisk };
         await storeCardDiff(ctx, tx, cardId, built.evidence.sha, msg);
         // An older runner's check that could not be judged never passes silently: the handoff goes on, and the card says
         // so (policy 2 runners refuse it before they report, and the server refuses it in `leanHandoff`).
         const unjudged = (built.evidence.checks ?? []).filter(
-          (c) => c.status === 'error' || c.status === 'timeout',
+          (c) => (c.status === 'error' || c.status === 'timeout') && !c.unfinished,
         );
         if (unjudged.length)
           followUps.push(
@@ -446,6 +473,7 @@ export async function applyShiftReport(
       break;
     }
     case 'ReviewApproved': {
+      followUps.push(...reviewerChecklistEvents(card, agent, payloadData.checklist));
       const tier = (card.risk_tier ?? 'small') as 'small' | 'large';
       // lean team: a high-risk change (paths computed by the server) needs a second Opus approval.
       const required = Math.max(stage.approvals?.[tier] ?? 1, card.high_risk === true ? 2 : 1);
@@ -514,6 +542,7 @@ export async function applyShiftReport(
       break;
     }
     case 'ChangesRequested': {
+      followUps.push(...reviewerChecklistEvents(card, agent, payloadData.checklist));
       if (resolved.toStage !== 'build')
         return { accepted: false, error: `unsupported transition to '${resolved.toStage}'` };
       main = mk({
@@ -616,6 +645,26 @@ export async function applyShiftReport(
       if (outcome.event === 'TestFailed') {
         mains = await testFailedEvents(ctx, tx, card, agent.id, report.note, ev, shift.start_sha ?? null);
         break;
+      }
+      // The unit suites the builder's handoff did not finish (no failures) run in full here: no pass while one has no
+      // passing result measured by the runner in this shift. A runner without `checks:2` cannot run them: a card note.
+      if (outcome.event === 'TestPassed') {
+        const unfinished = await openHandoffUnfinishedOf(tx, card, shift);
+        if (unfinished.length > 0) {
+          if (await runnerHasChecksPolicy(tx, ws.id))
+            return {
+              accepted: false,
+              error: `the unit ${unfinished.length === 1 ? 'suite' : 'suites'} ${unfinished.join(', ')} did not finish at the builder's handoff and ${unfinished.length === 1 ? 'has' : 'have'} no passing result measured by the runner in this shift: the runner runs ${unfinished.length === 1 ? 'it' : 'them'} in full and reports ${unfinished.length === 1 ? 'it' : 'them'} itself; a failing unit suite is reported with \`aom test fail\` (the runner adds a bug section per failing test file); a running one is waited for.`,
+            };
+          followUps.push(
+            cardMessage(
+              card,
+              { kind: 'system' },
+              'system',
+              `The unit ${unfinished.length === 1 ? 'suite' : 'suites'} ${unfinished.join(', ')} did not finish at the builder's handoff and did not run in full on ${card.ref}: the workstation's runner is older than the release that runs them. Update the runner.`,
+            ),
+          );
+        }
       }
       // Integration tests: the pass is refused while a confirmed suite of the project has no passing result in this shift.
       const open = await openSuitesOf(tx, card, shift);
@@ -947,6 +996,7 @@ export async function applyShiftReport(
         agent,
         action: payloadData.action,
         note: report.note,
+        checklist: RequirementChecklistSchema.safeParse(payloadData.checklist).data,
       });
       if (!fin.ok) return { accepted: false, error: fin.error };
       mains = fin.events;
@@ -1035,6 +1085,7 @@ function leanHandoff(
   agentId: string,
   data: Record<string, any>,
   msg: RunnerToServerOf<'shift.report'>,
+  opts?: { allowUnfinished?: boolean },
 ):
   | { ok: true; evidence: StoredBuildEvidence; highRisk: boolean; highRiskPaths: string[] }
   | { ok: false; error: string } {
@@ -1044,7 +1095,7 @@ function leanHandoff(
   if (!parsed.success) return { ok: false, error: 'the build evidence is not valid' };
   // The runner already refuses a failed check before it sends the report; this is the server's defence in depth. A report
   // without `checks` (an older runner) is never refused for it.
-  const checkProblem = checkEvidenceProblem(msg.checks, msg.checksPolicy);
+  const checkProblem = checkEvidenceProblem(msg.checks, msg.checksPolicy, opts);
   if (checkProblem) return { ok: false, error: checkProblem };
   if (!msg.headSha)
     return {
@@ -1980,7 +2031,12 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
         null,
         plan.events,
       )),
-    );
+    ); // No verdict: the test environment this shift used is over (not when the same agent picks the card up again at once).
+    if (!handoff && !keep && (await stageEnvironmentOf(tx, card)) === 'project') {
+      const nudge = await endTestEnvironmentForShiftIn(ctx, tx, card);
+      // after the commit, or the runner may fetch its queue before the run.stop is visible
+      if (nudge) afterCommit(tx, () => deliver(ctx, [nudge]));
+    }
   }
   // A shift that reported (the report was accepted) and was then stopped did its work: it ended as reported, not stopped.
   const reportOutcome = handoff?.outcome ?? (asked ? 'question' : undefined);
@@ -1995,4 +2051,28 @@ export async function applyShiftEnded(ctx: Ctx, tx: Tx, ws: WsRef, msg: RunnerTo
     }),
   );
   await ctx.store.append(events, { tx });
+}
+
+/** The reviewer's requirement checklist as an event (nothing when absent or invalid; a pre-review checks no requirements). */
+function reviewerChecklistEvents(card: Row, agent: Row, raw: unknown): AppendInput[] {
+  if (card.stage === 'pre_review') return [];
+  const parsed = RequirementChecklistSchema.safeParse(raw);
+  if (!parsed.success) return [];
+  return [
+    {
+      streamId: streamId.card(card.id),
+      event: {
+        type: 'RequirementChecklistRecorded',
+        payload: {
+          cardId: card.id,
+          stage: card.stage,
+          agentId: agent.id,
+          role: 'reviewer',
+          items: parsed.data.items,
+        },
+      },
+      actor: agentActor(agent.id),
+      scope: projectScope(card.org_id, card.project_id),
+    },
+  ];
 }

@@ -22,6 +22,26 @@ export async function closeAdminPool(): Promise<void> {
   admin = null;
 }
 
+/**
+ * Runs `fn` on one dedicated connection inside BEGIN ... ROLLBACK: nothing it does (DDL included) is ever committed,
+ * also when `fn` throws. Run every statement of the case on `db`: a `q()` call on a table `db` has altered waits for
+ * the lock until the rollback, so it would hang the test.
+ */
+export async function inRolledBackTransaction<T>(fn: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  const db = await adminPool().connect();
+  let broken: Error | undefined;
+  try {
+    await db.query('BEGIN');
+    return await fn(db);
+  } finally {
+    // a failed ROLLBACK means the connection is gone (and the server rolled back): drop it from the pool
+    await db.query('ROLLBACK').catch((err: Error) => {
+      broken = err;
+    });
+    db.release(broken);
+  }
+}
+
 export async function q<T extends Record<string, any> = Record<string, any>>(
   sql: string,
   params: unknown[] = [],

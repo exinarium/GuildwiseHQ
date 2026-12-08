@@ -20,6 +20,7 @@ import {
   workerOutdated,
   workerOutdatedMessage,
 } from '@aom/shared';
+import type { ReelsCopyResult } from '@aom/video';
 import { appVersion } from '../app-version.ts';
 import { decryptSecret } from '../auth/secrets.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
@@ -47,14 +48,25 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { videoAlertMail, videoLockedMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
+import { notifyPlatformDesk } from '../platform-team/desk.ts';
+import { type ComposeFn, composeNext } from './compose.ts';
 import { DestinationError, type DestinationPayload, type ShortDestination } from './destinations.ts';
 import {
   type FileRejection,
+  type IgFallback,
   isoOrNull,
   readFileRejection,
+  readIgFallback,
   rejectionReasons,
   sameArtifact,
 } from './file-rejection.ts';
+import {
+  coverRefusedMessage,
+  type IgCover,
+  instagramCoverJpegUrl,
+  instagramCoverKey,
+  readIgCover,
+} from './instagram-cover.ts';
 import { libraryCatalog } from './library.ts';
 import { signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';
@@ -69,6 +81,13 @@ import {
   releaseOutdatedWaits,
 } from './render-jobs.ts';
 import { renderWorkerWatch, reportServerRender } from './render-workers.ts';
+import {
+  closeThumbnailNotice,
+  raiseThumbnailNotice,
+  thumbnailBackgroundFor,
+  uploadRenderOf,
+  writeThumbnailBackground,
+} from './thumbnail.ts';
 import { watchUrl, YouTubeError } from './youtube.ts';
 
 /**
@@ -105,7 +124,14 @@ export interface RenderOutcome {
 }
 export type RenderFn = (
   script: VideoScript,
-  opts: { outDir: string; log: (l: string) => void; encodeThreads?: number; renderLabel?: string },
+  opts: {
+    outDir: string;
+    log: (l: string) => void;
+    encodeThreads?: number;
+    renderLabel?: string;
+    /** A local picture for the generated thumbnail (absent: the plain template). */
+    thumbnailBackground?: string | null;
+  },
 ) => Promise<RenderOutcome>;
 
 export interface SweepDeps {
@@ -117,6 +143,10 @@ export interface SweepDeps {
   version?: string | null;
   /** Checks a rendered MP4 against the Reels rules. Defaults to `checkReelsFile` of @aom/video (loaded on first use). */
   reelsCheck?: (file: string) => Promise<ReelsCheck>;
+  /** Makes the strict Reels copy Instagram gets after it refused the original. Defaults to `makeReelsCopy` of @aom/video. */
+  reelsCopy?: (src: string, dest: string) => Promise<ReelsCopyResult>;
+  /** Makes the branded images of a blog post. Defaults to `renderComposition` of @aom/video (loaded on first use). */
+  compose?: ComposeFn;
 }
 
 const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
@@ -124,8 +154,15 @@ const defaultReelsCheck = async (file: string): Promise<ReelsCheck> => {
   return checkReelsFile(file);
 };
 
-/** A second try, after Instagram refused a file that meets every Reels rule (the one bounded extra attempt). */
-const FILE_RETRY_MS = 5 * 60_000;
+const defaultReelsCopy = async (src: string, dest: string): Promise<ReelsCopyResult> => {
+  const { makeReelsCopy } = await import('@aom/video');
+  return makeReelsCopy(src, dest);
+};
+
+/** The name of the Reels copy next to the render's MP4. */
+export const REELS_COPY_NAME = 'instagram-reels.mp4';
+/** A Reels copy nobody posted is removed after this long. */
+const REELS_COPY_KEEP_MS = 14 * 86_400_000;
 
 const defaultRender: RenderFn = async (script, opts) => {
   const { renderScript } = await import('./renders.ts');
@@ -134,6 +171,7 @@ const defaultRender: RenderFn = async (script, opts) => {
     log: opts.log,
     encodeThreads: opts.encodeThreads,
     renderLabel: opts.renderLabel,
+    thumbnailBackground: opts.thumbnailBackground ?? null,
   });
 };
 
@@ -299,13 +337,17 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
     );
     void extendLease(ctx, held, IN_PROCESS_LEASE_MS).catch(() => {});
   }, 30_000);
+  let bgFile: string | null = null;
   try {
     const script = post?.script as VideoScript | null;
     if (!script) throw new Error('the post has no script');
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
+    // the generated thumbnail's background (never an artifact; removed after the render)
+    bgFile = await thumbnailBackgroundFile(ctx, post, join(outDir, THUMB_BACKGROUND_FILE));
     const out = await (deps.render ?? defaultRender)(script, {
       outDir,
+      ...(bgFile ? { thumbnailBackground: bgFile } : {}),
       encodeThreads: ctx.config.videoEncodeThreads,
       renderLabel: `post ${r.post_id} render ${r.id}`,
       // also to the worker log: render.log is only written at the end, so a killed render would leave nothing
@@ -341,8 +383,27 @@ export async function renderNext(ctx: Ctx, deps: SweepDeps = {}, previewsOnly = 
     ctx.log.warn({ err, postId: r.post_id }, 'video render failed');
   } finally {
     clearInterval(beat);
+    if (bgFile) await rm(bgFile, { force: true }).catch(() => {});
   }
   return true;
+}
+
+/** The scratch file of a generated thumbnail's background inside the render directory (never recorded or uploaded). */
+export const THUMB_BACKGROUND_FILE = '.thumb-background';
+
+/** Writes the post's thumbnail background next to the render; null (the plain template) when there is none or it fails. */
+async function thumbnailBackgroundFile(
+  ctx: Ctx,
+  post: Row | undefined,
+  file: string,
+): Promise<string | null> {
+  try {
+    const ref = await thumbnailBackgroundFor(ctx, post);
+    return ref ? await writeThumbnailBackground(ctx, ref, file) : null;
+  } catch (err) {
+    ctx.log.warn({ err, postId: post?.id }, 'thumbnail background: the plain thumbnail is used');
+    return null;
+  }
 }
 
 // ---- uploads
@@ -504,15 +565,7 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
   const now = ctx.clock.now();
   let post = await one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [share.post_id]);
   // the render the owner approved (older posts pin it), else the render of the revision that was scheduled
-  const render = post
-    ? await one(
-        ctx.pool,
-        post.approved_render_id
-          ? 'SELECT * FROM video_renders WHERE id=$1'
-          : 'SELECT * FROM video_renders WHERE post_id=$1 AND revision=$2',
-        post.approved_render_id ? [post.approved_render_id] : [post.id, post.revision],
-      )
-    : undefined;
+  const render = post ? await uploadRenderOf(ctx, post) : undefined;
   const skip = async (why: string) =>
     exec(
       ctx.pool,
@@ -668,14 +721,23 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
       }
     };
     const thumb = artifactPath(ctx, artifacts, 'thumb');
+    // the render's own thumbnail: the generated thumb.jpg or the template thumb.png (for article videos too)
     if (post.format === 'long' && thumb && existsSync(thumb))
       await step('thumbnail', async () => {
-        const info = await call((t) => ctx.youtube.channelMine(t));
-        if (info.verified === false) {
-          warn('thumbnail: skipped, the channel is not phone-verified (YouTube refuses custom thumbnails)');
-          return;
+        try {
+          await call((t) => ctx.youtube.setThumbnail(t, videoId, thumb));
+        } catch (err) {
+          // a 403: custom thumbnails need a verified channel. One Desk notice per channel; step() records the step as
+          // skipped with YouTube's own text, and the upload goes on without a custom thumbnail
+          if (err instanceof YouTubeError && err.kind === 'forbidden')
+            await raiseThumbnailNotice(ctx, ch, alertVideoOnce).catch((e) =>
+              ctx.log.error({ err: e }, 'the thumbnail notice could not be raised'),
+            );
+          throw err;
         }
-        await call((t) => ctx.youtube.setThumbnail(t, videoId, thumb));
+        await closeThumbnailNotice(ctx, ch).catch((e) =>
+          ctx.log.error({ err: e }, 'the thumbnail notice could not be closed'),
+        );
       });
     const vtt = artifactPath(ctx, artifacts, 'captionsVtt');
     if (vtt && existsSync(vtt))
@@ -853,9 +915,10 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     if (alert) await alertOnce(ctx, network, `A video failed for good: ${message}`, true);
   };
   const reelsCheck = deps.reelsCheck ?? defaultReelsCheck;
+  const reelsCopy = deps.reelsCopy ?? defaultReelsCopy;
   const checked = (
     renderId: string,
-    outcome: 'needs_rerender' | 'one_more_attempt' | 'check_failed' | 'preflight_ok',
+    outcome: 'needs_rerender' | 'one_more_attempt' | 'check_failed' | 'preflight_ok' | 'reels_copy',
     check: ReelsCheck | null,
     note?: string,
   ) =>
@@ -882,7 +945,17 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       },
     ]);
   // what the Instagram branch of the catch needs to know about the file that was sent
-  let ig: { file: string; fp: FileRejection['artifact']; rej: FileRejection | undefined } | undefined;
+  let ig:
+    | {
+        file: string;
+        fp: FileRejection['artifact'];
+        rej: FileRejection | undefined;
+        fb: IgFallback | undefined;
+      }
+    | undefined;
+  // the Instagram file actually sent: the strict Reels copy, or the original (undefined)
+  let sentCopy: IgFallback | undefined;
+  let sendFile: string | undefined;
   try {
     if (Object.keys(state).length === 0 && now.getTime() > deadline)
       return void (await fail(
@@ -910,10 +983,19 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         bytes: statSync(file).size,
       };
       const rej = readFileRejection(detail);
-      ig = { file, fp, rej };
-      if (rej && sameArtifact(rej.artifact, fp)) {
-        // the same file Instagram refused: it is never sent again, however the share got back to pending
-        if (rej.kind !== 'rejected_compliant' || rej.rejections >= 2)
+      const fbAll = readIgFallback(detail);
+      const fb = fbAll && sameArtifact(fbAll.artifact, fp) ? fbAll : undefined;
+      ig = { file, fp, rej, fb };
+      if (fb?.status === 'made') {
+        // Instagram refused the original: it gets the strict Reels copy, and only Instagram
+        const copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+        if (!copy || !existsSync(copy))
+          return void (await fail('the Instagram Reels copy is gone; retry the share', false));
+        sentCopy = fb;
+        sendFile = copy;
+      } else if (rej && sameArtifact(rej.artifact, fp)) {
+        // the same file Instagram refused: it is never sent again, unless it meets every rule and no copy was tried yet
+        if (rej.kind !== 'rejected_compliant' || fb)
           return void (await fail(
             `Instagram refused this video file and it is not sent again; it needs a new render: ${rejectionReasons(rej)}`.slice(
               0,
@@ -966,18 +1048,35 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       credentials = await freshTiktokToken(ctx, ch);
       tiktok = { options: parsed.data, videoUrl: await signedMediaUrl(ctx, render.id) };
     }
+    // Instagram: the article's composed square as the Reel cover, decided only when a new container is made (an existing
+    // container already has whatever was sent). A cover Instagram refused is not sent again for the same image.
+    let instagramCoverUrl: string | undefined;
+    if (network === 'instagram' && !state.igContainer) {
+      const key = await instagramCoverKey(ctx, post);
+      const prev = readIgCover(detail);
+      if (key && !(prev?.status === 'refused' && prev.assetKey === key)) {
+        detail.igCover = {
+          assetKey: key,
+          status: 'sent',
+          at: now.toISOString(),
+          error: null,
+        } satisfies IgCover;
+        instagramCoverUrl = instagramCoverJpegUrl(ctx.config.publicOrigin, key);
+      }
+    }
     await beatHeartbeat(ctx, 'publish', { busy: 'post' });
     const payload: DestinationPayload = {
       network,
       accountId: ch.account_id,
       credentials,
-      filePath: file,
-      bytes: statSync(file).size,
+      filePath: sendFile ?? file,
+      bytes: statSync(sendFile ?? file).size,
       durationSeconds: Number(render.duration_s ?? 0),
       text: cap.text,
       facets: cap.facets,
       title: meta.title,
       ...(tiktok ? { tiktok } : {}),
+      ...(instagramCoverUrl ? { instagramCoverUrl } : {}),
     };
     const out = await ctx.videoDestinations.publish(payload, {
       state,
@@ -985,6 +1084,18 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       now: () => ctx.clock.now().getTime(),
     });
+    delete detail.metaDiagnosis;
+    if (sentCopy && out.done) {
+      // Instagram took the copy: the share records which file it got, and the copy is not needed any more
+      if (sentCopy.file) await rm(join(ctx.config.videoDir, sentCopy.file), { force: true });
+      detail.igFallback = {
+        ...sentCopy,
+        status: 'accepted',
+        file: null,
+        removedAt: now.toISOString(),
+      } satisfies IgFallback;
+      ctx.log.info({ postId: post.id, bytes: sentCopy.bytes }, 'Instagram accepted the Reels copy');
+    }
     if (!out.done) {
       await setShare(`status='pending', error=$4, next_attempt_at=$5, detail=$6::jsonb`, [
         out.note,
@@ -1011,6 +1122,14 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
   } catch (err) {
     const kind = err instanceof DestinationError ? err.kind : 'retry';
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 480);
+    const diag = err instanceof DestinationError ? err.diagnosis : undefined;
+    if (diag) {
+      detail.metaDiagnosis = diag;
+      ctx.log.warn(
+        { postId: post.id, network, kind, code: (err as DestinationError).code, diagnosis: diag },
+        'Meta refused the video',
+      );
+    } else delete detail.metaDiagnosis;
     if (kind === 'auth') {
       // not the video's fault: pause the channel, keep the share waiting for the reconnect
       await exec(ctx.pool, `UPDATE social_channels SET status='needs_reconnect' WHERE network=$1`, [network]);
@@ -1023,18 +1142,44 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     }
     if (kind === 'file' && ig) {
       // the network refused this very file: the same bytes are never sent again for the same reason
-      const { fp, rej } = ig;
+      const { fp, rej, fb } = ig;
       const base = { artifact: fp, at: now.toISOString(), error: message };
-      if (rej && sameArtifact(rej.artifact, fp)) {
-        // refused a second time although it meets every rule: the end of the bounded extra attempt
-        const second: FileRejection = { ...rej, ...base, rejections: rej.rejections + 1 };
+      const diagnosis = diag ?? null;
+      if (sentCopy) {
+        // refused a second time, now with the copy: both errors are kept and the owner posts it by hand
+        const refused: IgFallback = {
+          ...sentCopy,
+          status: 'refused',
+          copy: { error: message, diagnosis },
+        };
+        const text =
+          `Instagram refused the original and the Reels copy: original: ${refused.original.error}; copy: ${message}`.slice(
+            0,
+            480,
+          );
+        refused.deskItemId = await raiseManualPostItem(ctx, post, render, refused, text);
+        detail.igFallback = refused;
+        return void (await fail(text, true, {
+          kind: 'rejected_compliant',
+          ...base,
+          rejections: 2,
+          error: text,
+          check: rej?.check ?? null,
+        }));
+      }
+      if (fb) {
+        // a copy was tried for this file before (it could not be made): no second transcode
         return void (await fail(
           `Instagram refused this file again although it meets the Reels rules; it is not sent again: ${message}`.slice(
             0,
             480,
           ),
           true,
-          second,
+          {
+            ...(rej ?? { kind: 'rejected_compliant' as const, check: null }),
+            ...base,
+            rejections: (rej?.rejections ?? 0) + 1,
+          },
         ));
       }
       let check: ReelsCheck | null = null;
@@ -1075,18 +1220,63 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         }));
       }
       const rec: FileRejection = { kind: 'rejected_compliant', ...base, rejections: 1, check };
-      await checked(fp.renderId, 'one_more_attempt', check);
+      await checked(fp.renderId, 'reels_copy', check);
       ctx.log.warn(
         { postId: post.id, check },
-        'Instagram rejected a file that meets the Reels rules; one more attempt',
+        'Instagram rejected a file that meets the Reels rules; making the Reels copy',
       );
-      if (now.getTime() + FILE_RETRY_MS > deadline)
+      const original = { error: message, diagnosis: diag ?? null };
+      const copyFile = join(dirname(ig.file), REELS_COPY_NAME);
+      await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
+      let made: ReelsCopyResult | null = null;
+      let why = '';
+      // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
+      const beat = setInterval(() => {
+        void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
+      }, 30_000);
+      try {
+        made = await reelsCopy(ig.file, copyFile);
+        if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
+      } catch (e) {
+        why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+      } finally {
+        clearInterval(beat);
+      }
+      await beatHeartbeat(ctx, 'publish', { busy: 'post' });
+      const record = (status: IgFallback['status']): IgFallback => ({
+        artifact: fp,
+        file: made && status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
+        status,
+        at: now.toISOString(),
+        bytes: made?.bytes ?? null,
+        videoKbps: made?.videoKbps ?? null,
+        passes: made?.passes ?? 0,
+        sizeOk: made?.sizeOk ?? false,
+        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
+        warnings: made?.warnings ?? [],
+        check: made?.check ?? null,
+        original,
+      });
+      if (!made || why) {
+        if (made) await rm(copyFile, { force: true });
+        detail.igFallback = record('transcode_failed');
+        const text =
+          `Instagram refused the file and the Reels copy could not be made: ${why} (original: ${message})`.slice(
+            0,
+            480,
+          );
+        return void (await fail(text, true, { ...rec, error: text }));
+      }
+      if (now.getTime() + 60_000 > deadline) {
+        detail.igFallback = record('made');
         return void (await fail(`gave up 6 hours after the slot: ${message}`, true, rec));
+      }
+      detail.igFallback = record('made');
       const { dest: _dropped, ...rest } = detail;
       await setShare(`status='pending', attempts=$4, error=$5, next_attempt_at=$6, detail=$7::jsonb`, [
         (share.attempts as number) + 1,
         message,
-        new Date(now.getTime() + FILE_RETRY_MS),
+        now,
         JSON.stringify({ ...rest, fileRejection: rec }),
       ]);
       return;
@@ -1096,6 +1286,19 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     // a retry the destination bounds itself (Instagram's processing failures) stops after its number of attempts
     const limit = err instanceof DestinationError ? err.maxAttempts : undefined;
     const exhausted = kind === 'retry' && limit !== undefined && attempts >= limit;
+    const cover = network === 'instagram' ? readIgCover(detail) : undefined;
+    if (
+      cover?.status === 'sent' &&
+      (kind === 'final' || exhausted) &&
+      (diag?.stage === 'container' || diag?.stage === 'processing')
+    ) {
+      // Instagram refused the Reel while it carried the cover: the share fails, and the owner's Retry posts it without
+      // the cover (the same image is not sent again)
+      const text = coverRefusedMessage(message);
+      detail.igCover = { ...cover, status: 'refused', error: text } satisfies IgCover;
+      await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+      return void (await fail(text, true));
+    }
     if (kind === 'final' || exhausted || now.getTime() + wait > deadline) {
       await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
       return void (await fail(
@@ -1114,6 +1317,111 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       JSON.stringify({ ...detail, dest: state }),
     ]);
   }
+}
+
+/**
+ * Instagram refused the original and the Reels copy: the owner posts it by hand. A Desk item on the platform desk with the
+ * download of the copy; with no platform team designated, a mail instead. Returns the Desk item id.
+ */
+async function raiseManualPostItem(
+  ctx: Ctx,
+  post: Row,
+  render: Row,
+  fb: IgFallback,
+  text: string,
+): Promise<string | undefined> {
+  const meta = post.meta as VideoPostMeta;
+  const downloadPath = `/api/platform/video/posts/${post.id}/shares/instagram/reels-copy.mp4`;
+  const postPath = '/platform/blog?tab=videos';
+  const size = fb.bytes
+    ? `${(fb.bytes / 1e6).toFixed(1)} MB, ${fb.videoKbps ?? '?'} kbit/s video`
+    : 'size unknown';
+  const body = [
+    `Instagram refused the video "${meta.title}" and the strict Reels copy made from it.`,
+    `Original: ${fb.original.error}`,
+    `Copy (${size}): ${fb.copy?.error ?? ''}`,
+    'Download the copy, post it in the Instagram app, then resolve this item.',
+  ].join('\n\n');
+  const raised = await notifyPlatformDesk(ctx, {
+    subjectKey: `video-ig-manual:${post.id}`,
+    kind: 'alert',
+    subkind: 'video_manual_post',
+    title: `Instagram refused "${meta.title}": post it by hand`,
+    body,
+    data: {
+      postId: post.id,
+      network: 'instagram',
+      title: meta.title,
+      downloadPath,
+      postPath,
+      originalError: fb.original.error,
+      copyError: fb.copy?.error ?? null,
+      bytes: fb.bytes,
+    },
+  }).catch((err: unknown) => {
+    ctx.log.error({ err, postId: post.id }, 'the manual-post Desk item could not be raised');
+    return null;
+  });
+  if (raised) return raised.deskItemId;
+  await alertVideoOnce(
+    ctx,
+    `ig-manual:${post.id}:${render.id}`,
+    'Instagram refused a video: post it by hand',
+    `${text}\n\nDownload the Reels copy (signed in as a super admin): ${ctx.config.publicOrigin}${downloadPath}`,
+  ).catch(() => false);
+  return undefined;
+}
+
+/**
+ * Removes the Reels copies nobody needs any more (the app's volume is read-only, so only the worker deletes): the share was
+ * sent, the Desk item is no longer open, the render is not the post's current one (or is purged), the post is not approved,
+ * or the copy is 14 days old. A copy that is about to be sent (`made`, share pending or posting) stays.
+ */
+export async function cleanupReelsCopies(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now();
+  const list = await rows(
+    ctx.pool,
+    `SELECT s.post_id, s.status, s.detail, p.status AS post_status, p.approved_render_id, p.revision AS post_revision,
+            r.id AS render_id, r.revision AS render_revision, r.purged_at,
+            (SELECT d.status FROM desk_items d WHERE d.id::text = s.detail->'igFallback'->>'deskItemId') AS desk_status
+       FROM social_shares s
+       JOIN video_posts p ON p.id = s.post_id
+       LEFT JOIN video_renders r ON r.id = (s.detail->'igFallback'->'artifact'->>'renderId')::uuid
+      WHERE s.source='video' AND s.network='instagram' AND s.detail->'igFallback'->>'file' IS NOT NULL`,
+    [],
+  );
+  let removed = 0;
+  for (const s of list) {
+    const fb = readIgFallback(s.detail);
+    if (!fb?.file) continue;
+    const live = s.status === 'pending' || s.status === 'posting';
+    if (fb.status === 'made' && live) {
+      const current = s.approved_render_id
+        ? s.approved_render_id === s.render_id
+        : s.render_revision === s.post_revision;
+      if (current && s.post_status === 'approved' && !s.purged_at) continue;
+    }
+    const gone =
+      s.status === 'sent' ||
+      (fb.deskItemId !== undefined && s.desk_status !== 'open') ||
+      !s.render_id ||
+      !!s.purged_at ||
+      s.post_status !== 'approved' ||
+      (s.approved_render_id ? s.approved_render_id !== s.render_id : s.render_revision !== s.post_revision) ||
+      now.getTime() - Date.parse(fb.at) > REELS_COPY_KEEP_MS ||
+      fb.status === 'accepted';
+    if (!gone) continue;
+    const full = artifactPath(ctx, { copy: fb.file }, 'copy');
+    if (full) await rm(full, { force: true });
+    await exec(
+      ctx.pool,
+      `UPDATE social_shares SET detail = jsonb_set(jsonb_set(detail, '{igFallback,file}', 'null'::jsonb), '{igFallback,removedAt}', to_jsonb($2::text))
+        WHERE post_id=$1 AND network='instagram' AND source='video'`,
+      [s.post_id, now.toISOString()],
+    );
+    removed++;
+  }
+  return removed;
 }
 
 /** Claims and posts one due destination share (a slot that has come, a retry that is due). Returns true when it did something. */
@@ -1507,6 +1815,11 @@ export async function videoTick(
   const beat = deps.version !== undefined ? { version: deps.version } : {};
   if (doRender) await beatHeartbeat(ctx, 'render', beat);
   if (doPublish) await beatHeartbeat(ctx, 'publish', beat);
+  // the blog's branded images: the render role has the browser; they do not depend on a YouTube channel
+  if (doRender)
+    await composeNext(ctx, { compose: deps.compose }).catch((err) =>
+      ctx.log.error({ err }, 'composition step failed'),
+    );
   if (!(await videoActive(ctx))) {
     // no channel yet: a preview the owner asked for still renders (it uploads nothing), so the script can be checked
     // before YouTube is connected; scheduled renders wait for the channel
@@ -1534,6 +1847,7 @@ export async function videoTick(
     uploaded = await uploadNext(ctx);
     // the slots that have come: up to a handful of destinations per pass (each can take minutes)
     for (let i = 0; i < 5 && (await postNextDestination(ctx, deps)); i++) uploaded = true;
+    await cleanupReelsCopies(ctx).catch((err) => ctx.log.warn({ err }, 'Reels copy cleanup failed'));
     await recheckPublished(ctx).catch((err) => ctx.log.error({ err }, 'video re-check failed'));
     cleaned = await cleanupVideos(ctx).catch((err) => {
       ctx.log.error({ err }, 'video cleanup failed');

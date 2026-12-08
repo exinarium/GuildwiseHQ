@@ -740,6 +740,43 @@ describe('what the page may change [S1]', () => {
     expect(lines.every((l) => l.device === b.keyHash.slice(0, 12))).toBe(true);
   });
 
+  it('pin-commit per target: a mixed-case id is stored lowercase and a target seen in uppercase shows pinned', async () => {
+    const T1 = '0190a000-0000-7000-8000-0000000000d1';
+    const mixed = `${T1.slice(0, 18).toUpperCase()}${T1.slice(18)}`;
+    const { e, token } = await signedIn();
+    new DeployTargetsSeen(e.dir).record({
+      env: 'production',
+      projectKey: 'GWP',
+      target: { id: T1.toUpperCase(), name: 'Production', kind: 'docker', host: null, appUrl: null },
+    });
+    const state = async () =>
+      ((await authed(e.port, token, '/api/state')).json() as { allows: { deploy: Record<string, unknown> } })
+        .allows.deploy as { targets: Array<{ id: string; pinCommit: boolean; seen: boolean }> };
+    expect((await state()).targets.map((t) => [t.id, t.pinCommit])).toEqual([[T1, false]]);
+    expect(
+      (await change(e.port, token, { action: 'deploy.pinCommit', target: mixed, on: true })).status,
+    ).toBe(200);
+    expect(e.policy.get().deployPinCommitTargets).toEqual([T1]);
+    expect((await state()).targets.map((t) => [t.id, t.pinCommit, t.seen])).toEqual([[T1, true, true]]);
+    // again in another case: no duplicate
+    expect(
+      (await change(e.port, token, { action: 'deploy.pinCommit', target: T1.toUpperCase(), on: true }))
+        .status,
+    ).toBe(200);
+    expect(e.policy.get().deployPinCommitTargets).toEqual([T1]);
+    expect(
+      (await change(e.port, token, { action: 'deploy.pinCommit', target: T1.toUpperCase(), on: false }))
+        .status,
+    ).toBe(200);
+    expect(e.policy.get().deployPinCommitTargets).toEqual([]);
+    const lines = readAudit(e.dir).filter((l) => l.action === 'deploy.pinCommit');
+    expect(lines.map((l) => [l.target, l.before, l.after])).toEqual([
+      [`deployPinCommitTargets:${T1}`, false, true],
+      [`deployPinCommitTargets:${T1}`, true, true],
+      [`deployPinCommitTargets:${T1}`, true, false],
+    ]);
+  });
+
   it('removing a remembered vault online location only narrows; an unknown one is 404', async () => {
     const { e, b, token } = await signedIn();
     e.policy.write({

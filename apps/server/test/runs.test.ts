@@ -18,7 +18,7 @@ let w: World;
 let r: FakeRunner;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  r = await w.connectRunner({ capabilities: ['runs:1'] });
+  r = await w.connectRunner({ capabilities: ['runs:1'], maxRunEnvironments: 2 });
 });
 afterAll(async () => {
   r.close();
@@ -432,7 +432,9 @@ describe('stop, extend and expiry', () => {
       new Date(w.t.clock.now().getTime() - 60_000),
     ]);
     const out = await expireRuns(w.t.app.ctx);
-    expect(out.stopped).toEqual(expect.arrayContaining([a.environment.id, b.environment.id]));
+    // the first one is already stopped by the sweep before the second start (it was past its purpose by then)
+    expect(out.stopped).toEqual(expect.arrayContaining([b.environment.id]));
+    expect((await envRow(a.environment.id)).stop_requested_at).not.toBeNull();
     expect((await envRow(a.environment.id)).last_error).toMatch(/did not pick the environment up/);
     expect((await envRow(b.environment.id)).last_error).toMatch(/without making the environment ready/);
     for (const id of [a.environment.id, b.environment.id]) {

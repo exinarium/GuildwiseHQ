@@ -159,6 +159,26 @@ describe('aom CLI', () => {
     expect(t.out.join('')).toContain('found it');
   });
 
+  it('review approve and finalize carry a validated requirement checklist', async () => {
+    const t = await setup();
+    const list = {
+      items: [
+        { kind: 'requirement', text: 'Pin', class: 'required', verdict: 'not_met', reason: 'no values' },
+      ],
+    };
+    t.ctx.readFile = (p) => (p === '/c.json' ? JSON.stringify(list) : '{bad');
+    expect(await t.run('finalize', '--note', 'ok', '--checklist-file', '/c.json')).toBe(0);
+    expect((t.reports[0] as any).data).toEqual({ checklist: list });
+    expect(await t.run('finalize', '--note', 'ok', '--checklist', JSON.stringify(list))).toBe(0);
+    expect((t.reports[1] as any).data).toEqual({ checklist: list });
+    // invalid JSON and a wrong shape are refused with a message that names the field
+    expect(await t.run('finalize', '--note', 'ok', '--checklist-file', '/bad.json')).not.toBe(0);
+    expect(t.err.join('')).toContain('--checklist-file is not valid JSON');
+    expect(await t.run('finalize', '--note', 'ok', '--checklist', '{"items":[{"text":"x"}]}')).not.toBe(0);
+    expect(t.err.join('')).toContain('not a requirement checklist');
+    expect(t.reports).toHaveLength(2);
+  });
+
   it('review approve|changes carry --risk, --risk-file and --qa-focus (backlog #70)', async () => {
     const t = await setup();
     t.ctx.readFile = (p) => (p === '/risk.md' ? '## Blast radius\nthe importer\n' : '');

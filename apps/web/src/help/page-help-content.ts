@@ -2096,6 +2096,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'On a small screen switch between the two; on a wide screen the preview is next to the text and shows the article as readers will see it.',
       },
       {
+        name: 'Suggest a picture',
+        text: "On the hosted service, the blog writer reads your saved article and describes a cover picture: what it shows, the idea, the mood and the layout. Save to the article keeps it and asks for new cover pictures made from it; Discard drops it. Save the draft first. Each suggestion counts toward the writer's monthly budget, shown under the button.",
+      },
+      {
         name: 'Save draft',
         text: 'Keeps your work without making it public. You can save as often as you like.',
       },
@@ -2121,6 +2125,14 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       {
         name: 'Edit and Preview',
         text: 'Change the text, tags, cover, sources, search texts and the social captions, with the result next to it.',
+      },
+      {
+        name: 'Cover',
+        text: 'When pictures were made for the post, each one is shown and the one in use says "In use". Use this one makes a picture the cover of the card, the article, link previews and the next social post. Make new covers asks for more pictures (you can change the description first); the status shows while they are made, and Try again asks once more after a failure. Use a stock cover instead switches to a stock picture and keeps the made pictures to choose again later. The cover description is required. Save your changes before you change the cover.',
+      },
+      {
+        name: 'Suggest a picture',
+        text: "On the hosted service, the blog writer reads your saved article and describes a cover picture: what it shows, the idea, the mood and the layout. Save to the article keeps it and asks for new cover pictures made from it; Discard drops it. Each suggestion counts toward the writer's monthly budget, shown under the button.",
       },
       {
         name: 'Social shares',

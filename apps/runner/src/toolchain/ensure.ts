@@ -37,6 +37,7 @@ import {
   chromiumBuildFor,
   chromiumPackages,
   chromiumRequestFor,
+  completeChromiumMarkers,
   missingChromiumLibraries,
   PLAYWRIGHT_TOOL_ID,
   playwrightBrowsersPath,
@@ -1019,7 +1020,7 @@ async function probe(
       : { ok: true, ...(top ? { version: top } : {}), output: '' };
   }
   let output = '';
-  for (const c of spec.checks(params, deps.platform)) {
+  for (const c of spec.checks(params, deps.platform, rootOf(deps))) {
     const r = await deps.exec.run(c.cmd, c.args, { timeoutMs: 60_000, ...dotnetRunEnv(c.cmd, deps) });
     output = `${r.stdout}\n${r.stderr}`;
     if (r.exitCode !== 0) continue;
@@ -1073,12 +1074,24 @@ async function ensureTool(
     };
 
   // Playwright's Chromium on a platform with no pinned download: nothing to check or install (never a failure)
+  let chromiumRevision: string | undefined;
   if (spec.id === PLAYWRIGHT_TOOL_ID) {
     const r = chromiumRequestFor(params, deps.platform, process.arch);
     if (r.kind === 'skip') return { ...base, status: 'skipped', detail: r.message };
     if (r.kind === 'fail') return { ...base, status: 'failed', detail: r.message };
+    chromiumRevision = r.build.revision;
   }
   const before = await probe(spec, params, deps);
+  if (before.ok && chromiumRevision) {
+    // An install made before DEPENDENCIES_VALIDATED was an install marker: fill it in here, under the ensure lock,
+    // so the tool folder pin taken when this run ends holds it before any Playwright launch can create it.
+    try {
+      const wrote = completeChromiumMarkers(playwrightBrowsersPath(rootOf(deps)), chromiumRevision);
+      if (wrote.length) log(`${spec.name}: completed the browser folder (${wrote.join(', ')})`);
+    } catch (err) {
+      log(`${spec.name}: could not complete the browser folder: ${(err as Error).message}`);
+    }
+  }
   if (before.ok) {
     log(
       `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,

@@ -259,7 +259,7 @@ export async function setWorkstationServing(
       [workstationId, orgId],
     );
     for (const r of live.filter((x) => isLiveRunState(x.state))) {
-      await requestStopIn(ctx, tx, r, user.id, 'stopped');
+      await requestStopIn(ctx, tx, r, user.id, 'stopped_by_owner');
       stopped.push(r.id);
     }
     const events: AppendInput[] = [

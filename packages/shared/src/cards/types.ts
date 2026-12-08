@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { E2E_CHANGES_PER_CARD_MAX, E2eChangeClaimSchema, E2eChangeResultSchema } from './e2e-changes.ts';
+import { RequirementChecklistSchema } from './requirement-checklist.ts';
 
 export const CardType = z.enum([
   'feature',
@@ -213,6 +214,8 @@ export const ReviewData = z.object({
   risk: ReviewRisk.optional(),
   riskAnalysis: z.string().max(RISK_ANALYSIS_MAX).optional(),
   qaFocus: z.string().max(QA_FOCUS_MAX).optional(),
+  /** The requirement checklist (GWP-114); absent from an older runner. */
+  checklist: RequirementChecklistSchema.optional(),
 });
 export type ReviewData = z.infer<typeof ReviewData>;
 

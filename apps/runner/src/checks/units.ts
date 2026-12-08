@@ -13,6 +13,8 @@ export interface UnitRun {
   files: string[];
   /** The whole suite runs (more than `UNIT_FILES_MAX` files). */
   whole: boolean;
+  /** Set when the related selection was too wide and only the directly covering tests run (GWP-117). */
+  narrowed?: { wouldSelect: number; suiteFiles: number; ran: number };
 }
 
 const norm = (p: string): string => posix.normalize(p.replace(/\\/g, '/')).replace(/^\.\/|\/+$/g, '');
@@ -72,14 +74,19 @@ export function handoffUnitRuns(
       out.push({ suite: u, argv: [...u.cmd], files: [], whole: true });
       continue;
     }
-    const argv: string[] = [];
-    for (const a of handoff) {
-      if (a === FILES_TOKEN) argv.push(...files.map((f) => (f.startsWith('-') ? `./${f}` : f)));
-      else argv.push(a);
-    }
-    out.push({ suite: u, argv, files, whole: false });
+    out.push({ suite: u, argv: withFiles(handoff, files), files, whole: false });
   }
   return out;
+}
+
+/** The handoff command with `{files}` replaced by the files; a name that starts with `-` is given as `./-name`. */
+export function withFiles(handoff: readonly string[], files: readonly string[]): string[] {
+  const argv: string[] = [];
+  for (const a of handoff) {
+    if (a === FILES_TOKEN) argv.push(...files.map((f) => (f.startsWith('-') ? `./${f}` : f)));
+    else argv.push(a);
+  }
+  return argv;
 }
 
 /** The failing test files a unit run's output names (`FAIL <file>` lines of vitest and jest), in order, once each. */
@@ -90,6 +97,27 @@ export function failingTestFiles(output: string): string[] {
     if (!out.includes(f)) out.push(f);
   }
   return out;
+}
+
+/**
+ * Whether a unit run's output (possibly cut off by a timeout) shows a failing test, and which test files. Conservative:
+ * when unsure it is a failure (that only refuses, as before). Vitest in a non-TTY run prints its `FAIL` lines only in the
+ * final summary, which a killed run never reaches, so a cut-off output is also read for `file (N tests | M failed)`
+ * lines, a `×` / `✕` test mark and a summary count of failures.
+ */
+export function failureSeen(output: string): { seen: boolean; files: string[] } {
+  const files = failingTestFiles(output);
+  let seen = files.length > 0;
+  for (const m of output.matchAll(
+    /^\s*[❯›>]?\s*(\S+\.[cm]?[jt]sx?)\s+\(\d+ tests?(?:\s*\|\s*\d+ skipped)?\s*\|\s*[1-9]\d* failed/gm,
+  )) {
+    seen = true;
+    const f = m[1] as string;
+    if (!files.includes(f)) files.push(f);
+  }
+  if (/^\s*[×✗✕]\s+\S/m.test(output)) seen = true;
+  if (/\b[1-9]\d* failed\b/i.test(output)) seen = true;
+  return { seen, files };
 }
 
 export interface UnitCounts {

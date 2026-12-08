@@ -1,8 +1,9 @@
+import { stripTitlePrefix } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { conflict } from '../errors.ts';
+import { badRequest, conflict } from '../errors.ts';
 import { loadManageable } from './cards.ts';
 import { userActor } from './common.ts';
 import {
@@ -102,10 +103,13 @@ export async function baIntakeIn(
   ref: string | undefined;
   next: { queued: boolean; text: string } | undefined;
 }> {
+  // The title is often the first line of the manager's text: a leading "TITLE:" is a label, not part of it.
+  const title = stripTitlePrefix(req.title);
+  if (!title) throw badRequest('invalid_title', 'the title is empty');
   const { createCardIn } = await import('./cards.ts');
   const r = await createCardIn(ctx, tx, owner, {
     projectId: req.projectId,
-    title: req.title,
+    title,
     cardType: req.cardType ?? 'feature',
     fields: { context: req.text, ...(req.ticket ? { externalRef: req.ticket } : {}) },
     specify: true,

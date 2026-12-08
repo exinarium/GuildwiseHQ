@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { BACKLOG_SEND_MAX } from '../backlog/index.ts';
+import { PriorityInput } from '../cards/priority.ts';
+import { RequirementChecklistSchema } from '../cards/requirement-checklist.ts';
+import { IntakeTitleSchema } from '../cards/title.ts';
 import { CardType, RiskTier, StoredCompletionAction, StoredFinalizeAction } from '../cards/types.ts';
 import { ExternalSystem } from '../events/intake.ts';
 
@@ -14,11 +18,15 @@ export const UNMAPPED_TICKET_SUBKIND = 'unmapped_ticket';
 export const BA_ROLE_KEY = 'ba';
 
 /**
- * Data of the `finalized` outcome (`aom finalize`): empty. The action that runs is the card's own completion action; an agent never chooses
+ * Data of the `finalized` outcome (`aom finalize`): the requirement checklist only. The action that runs is the card's own completion action; an agent never chooses
  * it (the server refuses `pr` and `merge` here). `none` (no git step) is only accepted for investigation-only cards
  * whose report lives in the vault, and the server derives it.
  */
-export const FinalizeReportDataSchema = z.object({ action: StoredFinalizeAction.optional() });
+export const FinalizeReportDataSchema = z.object({
+  action: StoredFinalizeAction.optional(),
+  /** The BA's requirement checklist (GWP-114); absent from an older runner: no gate. */
+  checklist: RequirementChecklistSchema.optional(),
+});
 export type FinalizeReportData = z.infer<typeof FinalizeReportDataSchema>;
 
 // ------------------------------------------------------------------- card drafting (chat-scoped RPCs)
@@ -40,7 +48,8 @@ export const CardDraftFieldsSchema = z
 export const CardDraftSchema = z.object({
   /** Project key. Defaults to the project the intake is mapped to. */
   project: z.string().optional(),
-  title: z.string().min(1).max(300),
+  /** A leading "TITLE:" is removed; a title that is empty after that is refused. */
+  title: IntakeTitleSchema,
   cardType: CardType.default('feature'),
   /** One of the project's enabled workflows; absent: the project's default for the card type. */
   workflowKey: z.string().min(1).optional(),
@@ -53,7 +62,8 @@ export const CardDraftSchema = z.object({
   investigationOnly: z.boolean().optional(),
   /** Merge the latest main branch first: only set to false for a reason (e.g. a hotfix on the working branch). */
   mergeMainFirst: z.boolean().nullable().optional(),
-  priority: z.number().int().min(1).max(9).optional(),
+  /** A number 1-9 or a label of the board's priority scale ("Medium"); the server resolves it. Absent: the board default. */
+  priority: PriorityInput.optional(),
   riskTier: RiskTier.optional(),
   /** Repository name or id; optional when the project has exactly one. */
   repo: z.string().optional(),
@@ -63,14 +73,24 @@ export const CardDraftSchema = z.object({
   phase: z.string().max(200).optional(),
   /** The ticket key; copied into `fields.externalRef`. */
   externalRef: z.string().optional(),
+  /** Ids of open backlog items of the card's project that this card closes: they drop when it finishes. */
+  backlogItemIds: z.array(z.uuid()).max(BACKLOG_SEND_MAX).optional(),
   fields: CardDraftFieldsSchema.default({}),
 });
 export type CardDraft = z.infer<typeof CardDraftSchema>;
 
 /** `aom card update <ref> --file patch.json`: any subset of a draft. */
-export const CardDraftPatchSchema = CardDraftSchema.omit({ workflowKey: true }).partial().extend({
-  fields: CardDraftFieldsSchema.optional(),
-});
+export const CardDraftPatchSchema = CardDraftSchema.omit({ workflowKey: true })
+  .partial()
+  .extend({
+    fields: CardDraftFieldsSchema.optional(),
+    /** Backlog item ids to unlink (`backlogItemIds` adds links; linking a linked item does nothing). */
+    removeBacklogItemIds: z.array(z.uuid()).max(BACKLOG_SEND_MAX).optional(),
+  })
+  .refine((p) => !(p.backlogItemIds ?? []).some((id) => (p.removeBacklogItemIds ?? []).includes(id)), {
+    message: 'a backlog item id cannot be both in backlogItemIds and removeBacklogItemIds',
+    path: ['removeBacklogItemIds'],
+  });
 export type CardDraftPatch = z.infer<typeof CardDraftPatchSchema>;
 
 export const IntakeMapParamsSchema = z.object({ project: z.string().min(1) });

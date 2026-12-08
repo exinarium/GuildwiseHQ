@@ -1,5 +1,6 @@
 import { PasskeyAlgSchema } from '@aom/shared';
 import { z } from 'zod';
+import { listsTarget, normalizeTargetId } from './target-id.ts';
 
 /**
  * `~/.config/aom-runner/policy.json` (R18-S, R20, R21, R22, R30): the runner's local authority. Written only by the CLI
@@ -145,7 +146,8 @@ const PolicyObjectSchema = z
      * Deploy targets whose pins also bind the commit [rv4-5]: a new commit of a pinned command is held as
      * `deploy.commit_redeploy` (a passkey may approve it). A pinned command for an unlisted target redeploys any commit.
      * Entries are deploy target ids (the server's deploy target UUID) or `"*"` (every target, also ones added later and
-     * ones without an id). A stale id (a removed target) matches nothing and is ignored.
+     * ones without an id). A stale id (a removed target) matches nothing and is ignored. Ids are compared
+     * case-insensitively and written lowercase.
      */
     deployPinCommitTargets: z.array(PinCommitTarget).max(DEPLOY_PIN_COMMIT_TARGETS_MAX).default([]),
     /** DevOps tasks not started on this machine wait for a local yes (`ask`) or run (`auto`) [rv4-2]. */
@@ -321,10 +323,18 @@ const PolicyObjectSchema = z
 export const PolicySchema = z.preprocess(migrateLegacyPolicy, PolicyObjectSchema);
 export type Policy = z.infer<typeof PolicySchema>;
 
-/** Does a pinned deploy to this target also bind the commit? `"*"` covers every target, a null id included. */
+/**
+ * Does a pinned deploy to this target also bind the commit? `"*"` covers every target, a null id included. Ids are
+ * compared case-insensitively. A target without an id is bound only by `"*"`; an id that is present but unusable (not
+ * a string, empty) fails closed: it binds the commit, so the passkey or a local yes is needed.
+ */
 export function pinsCommitFor(p: Policy, targetId: string | null | undefined): boolean {
   const list = p.deployPinCommitTargets;
-  return list.includes(PIN_COMMIT_ALL) || (!!targetId && list.includes(targetId));
+  if (list.includes(PIN_COMMIT_ALL)) return true;
+  if (targetId === null || targetId === undefined) return false;
+  const id = normalizeTargetId(targetId);
+  if (id === null) return true;
+  return listsTarget(list, id);
 }
 
 /** A12.4: the most repositories `dependencyInstallRepos` may hold. */

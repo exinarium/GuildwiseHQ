@@ -408,7 +408,7 @@ export async function testRunPlan(
       workstationId: req.workstationId,
       note: 'Test of the run steps from Project settings.',
     },
-    { testPlan: plan },
+    { testPlan: plan, ...(req.keep ? { keep: true } : {}) },
   );
   return { environment, ran };
 }

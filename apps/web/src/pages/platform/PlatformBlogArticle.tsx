@@ -1,4 +1,5 @@
 import {
+  BLOG_COVER_KEYS,
   BLOG_IMAGE,
   BLOG_TAGS,
   type BlogPost,
@@ -10,7 +11,7 @@ import {
 import { ImagePlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ApiError } from '../../api/client.ts';
+import { ApiError, errorMessage } from '../../api/client.ts';
 import { useMe } from '../../api/queries/auth.ts';
 import {
   useCreateManualPost,
@@ -19,7 +20,11 @@ import {
   useUpdateManualPost,
   useUploadBlogImage,
 } from '../../api/queries/blog.ts';
+import { useChooseCover, useCoverState, useRegenerateCover, useStockCover } from '../../api/queries/cover.ts';
 import { BlogArticleView } from '../../components/blog/BlogArticleView.tsx';
+import { CoverBriefPanel } from '../../components/blog/CoverBriefPanel.tsx';
+import { CoverCandidates, hasCoverPicker } from '../../components/blog/CoverCandidates.tsx';
+import { NetworkImages } from '../../components/blog/NetworkImages.tsx';
 import {
   Badge,
   Button,
@@ -37,7 +42,14 @@ import { formatDate, formatDateTime } from '../../lib/time.ts';
 const IMAGE_TYPES = Object.values(BLOG_IMAGE.types) as string[];
 const SUMMARY_MAX = 300;
 
-type FieldErrors = Partial<Record<'title' | 'slug' | 'summary' | 'body' | 'author' | 'image', string>>;
+type FieldErrors = Partial<
+  Record<'title' | 'slug' | 'summary' | 'body' | 'author' | 'image' | 'alt', string>
+>;
+
+const COVER_ALT_MIN = 5;
+const COVER_ALT_ID = 'article-cover-alt';
+const COVER_ALT_MESSAGE =
+  'Describe the cover in at least 5 characters (it is read aloud to people who cannot see it).';
 
 /** Field errors the server sent as `details: [{ field, message }]` (a taken slug is shown under the slug field). */
 function serverFieldErrors(e: unknown): FieldErrors {
@@ -127,6 +139,18 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
     setTitle(v);
     if (!slugTouched) setSlug(v.trim() ? slugifyTitle(v) : '');
   };
+  // the cover picker: only for a saved article that has generated pictures or requests for them
+  const coverState = useCoverState('blog', post?.id);
+  const choose = useChooseCover('blog', post?.id ?? '');
+  const regenerate = useRegenerateCover('blog', post?.id ?? '');
+  const stock = useStockCover('blog', post?.id ?? '');
+  const picker = post && hasCoverPicker(coverState.data) ? coverState.data : null;
+  const [alt, setAlt] = useState(post?.coverImage.alt ?? '');
+  useEffect(() => {
+    setAlt(post?.coverImage.alt ?? '');
+  }, [post?.coverImage.alt]);
+  const coverError = choose.error ?? regenerate.error ?? stock.error;
+
   const dirty =
     !post ||
     title !== post.title ||
@@ -134,7 +158,8 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
     summary !== post.summary ||
     body !== post.bodyMarkdown ||
     tags.join() !== post.tags.join() ||
-    (author !== '' && author !== (post.authorName ?? ''));
+    (author !== '' && author !== (post.authorName ?? '')) ||
+    (!!picker && alt !== post.coverImage.alt);
 
   const request = (): ManualPostRequest => ({
     title: title.trim(),
@@ -143,12 +168,23 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
     bodyMarkdown: body,
     tags,
     authorName: authorShown.trim(),
+    // with the picker, the cover description is edited here; the stock key is the server's (a save never undoes a switch)
+    ...(picker
+      ? {
+          coverImage: {
+            defaultKey: picker.stockKey as (typeof BLOG_COVER_KEYS)[number],
+            alt: alt.trim(),
+          },
+        }
+      : {}),
   });
 
   /** Validates and saves; resolves to the stored article, or `null` when something is wrong. */
   const save = async (): Promise<BlogPost | null> => {
     const found = validateArticle({ title, slug, summary, body, author: authorShown });
+    if (picker && alt.trim().length < COVER_ALT_MIN) found.alt = COVER_ALT_MESSAGE;
     setErrors(found);
+    if (found.alt) document.getElementById(COVER_ALT_ID)?.focus();
     if (Object.keys(found).length) return null;
     try {
       const saved = post ? await update.mutateAsync(request()) : await create.mutateAsync(request());
@@ -165,6 +201,11 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
     if (await save()) toast.success('Draft saved');
   };
   const onPublish = async () => {
+    if (picker && !dirty && alt.trim().length < COVER_ALT_MIN) {
+      setErrors({ alt: COVER_ALT_MESSAGE });
+      document.getElementById(COVER_ALT_ID)?.focus();
+      return;
+    }
     const saved = dirty ? await save() : post;
     if (!saved) return;
     publish.mutate(undefined, { onSuccess: () => toast.success('Published') });
@@ -274,6 +315,34 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
           hint="The name shown on the article."
           data-testid="article-author"
         />
+        {picker && (
+          <fieldset className="flex flex-col gap-2" data-testid="article-cover-picker">
+            <legend className="mb-1 text-sm font-medium text-fg">Cover</legend>
+            <CoverCandidates
+              noun="cover"
+              state={picker}
+              stock={{
+                label: 'Stock cover',
+                options: BLOG_COVER_KEYS.map((k) => ({ value: k, label: k })),
+              }}
+              onChoose={(k) => choose.mutateAsync(k)}
+              onRegenerate={(b) => regenerate.mutateAsync(b)}
+              onStock={(k) => stock.mutateAsync(k)}
+              busy={
+                choose.isPending
+                  ? 'choose'
+                  : regenerate.isPending
+                    ? 'regenerate'
+                    : stock.isPending
+                      ? 'stock'
+                      : null
+              }
+              lockedReason={dirty ? 'Save your changes first to change the cover.' : undefined}
+              error={coverError ? errorMessage(coverError) : null}
+              alt={{ value: alt, onChange: setAlt, error: errors.alt, inputId: COVER_ALT_ID }}
+            />
+          </fieldset>
+        )}
         <div>
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium text-fg">Text (Markdown)</span>
@@ -328,6 +397,14 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
         </div>
       </div>
     </Panel>
+  );
+  const briefPanel = (
+    <CoverBriefPanel
+      post={post}
+      savedBrief={coverState.data?.brief ?? post?.coverImage.generated?.brief ?? null}
+      pending={!!coverState.data?.pending}
+      prepare={async () => (dirty ? save() : (post ?? null))}
+    />
   );
   const preview = (
     <Panel title="Preview">
@@ -415,6 +492,11 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
         }
       />
       <ErrorBox error={anyError} />
+      {post?.coverImages?.length ? (
+        <div className="mb-5">
+          <NetworkImages post={post} />
+        </div>
+      ) : null}
       <Tabs
         label="Article sections"
         prefix="article"
@@ -427,7 +509,12 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
         ]}
       />
       <div className="grid gap-5 lg:grid-cols-2">
-        <div className={tab === 'write' ? '' : 'hidden lg:block'}>{write}</div>
+        <div className={tab === 'write' ? '' : 'hidden lg:block'}>
+          <div className="flex flex-col gap-5">
+            {write}
+            {briefPanel}
+          </div>
+        </div>
         <div className={tab === 'preview' ? '' : 'hidden lg:block'}>{preview}</div>
       </div>
       <ConfirmDialog

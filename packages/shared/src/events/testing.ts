@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChecklistItemSchema } from '../cards/requirement-checklist.ts';
 import { StoredCompletionAction, TestEvidence } from '../cards/types.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -235,5 +236,52 @@ export const testingEvents = [
       /** The merge approval the owner refused on the Desk (its resolution follows in the same batch). */
       deskItemId: Id.optional(),
     }),
+  ),
+  /** A reviewer or the BA recorded the requirement checklist of the card (the latest one is the one the finalize gate reads). */
+  defineEvent(
+    'RequirementChecklistRecorded',
+    z.object({
+      cardId: Id,
+      stage: z.string(),
+      agentId: Id,
+      role: z.enum(['reviewer', 'ba']),
+      items: z.array(ChecklistItemSchema).min(1).max(60),
+    }),
+  ),
+  /** Finalize found required items it would skip: the card waits for the owner's decision on one Desk item. */
+  defineEvent(
+    'RequirementGapRaised',
+    z.object({
+      cardId: Id,
+      deskItemId: Id,
+      action: StoredCompletionAction,
+      missing: z.array(ChecklistItemSchema).min(1).max(60),
+      requestedBy: Id,
+      via: z.enum(['ba', 'manager']),
+    }),
+  ),
+  /** The owner chose "Finish anyway": the agreement is recorded; one backlog follow-up per missing item. */
+  defineEvent(
+    'RequirementGapAccepted',
+    z.object({
+      cardId: Id,
+      deskItemId: Id,
+      acceptedBy: Id,
+      items: z
+        .array(
+          z.object({
+            text: z.string(),
+            kind: z.enum(['requirement', 'acceptance']),
+            reason: z.string(),
+            backlogItemId: Id,
+          }),
+        )
+        .max(60),
+    }),
+  ),
+  /** The owner chose "Keep it open": the card goes back to Build. */
+  defineEvent(
+    'RequirementGapKeptOpen',
+    z.object({ cardId: Id, deskItemId: Id, keptBy: Id, note: z.string().max(2000).optional() }),
   ),
 ] as const;

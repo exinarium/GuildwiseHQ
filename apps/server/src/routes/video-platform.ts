@@ -1,16 +1,19 @@
 import { existsSync } from 'node:fs';
 import {
+  ChooseCoverRequestSchema,
   CreateVideoTopicRequestSchema,
   EditVideoPostRequestSchema,
   IdParamsSchema,
   ImportVideoLibraryRequestSchema,
   MoveVideoPostRequestSchema,
   PatchVideoSettingsRequestSchema,
+  RegenerateCoverRequestSchema,
   RejectVideoPostRequestSchema,
   RejectVideoTopicRequestSchema,
   ScheduleVideoPostRequestSchema,
   SubmitVideoPostRequestSchema,
   SwapVideoPostRequestSchema,
+  TemplateThumbnailRequestSchema,
   UnscheduleVideoPostRequestSchema,
   VIDEO_DESTINATIONS,
   VIDEO_POST_STATUSES,
@@ -19,6 +22,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireSuperAdmin } from '../auth/guards.ts';
+import { chooseThumbnail, requestCoverRegeneration, videoThumbnailState } from '../commands/cover-picker.ts';
 import {
   approveVideoPost,
   articlesNeedingVideo,
@@ -64,6 +68,7 @@ const TYPES: Record<string, string> = {
   vtt: 'text/vtt; charset=utf-8',
   srt: 'text/plain; charset=utf-8',
   png: 'image/png',
+  jpg: 'image/jpeg',
   json: 'application/json',
   log: 'text/plain; charset=utf-8',
   txt: 'text/plain; charset=utf-8',
@@ -124,6 +129,42 @@ export function videoPlatformRoutes(ctx: Ctx) {
       await requireSuperAdmin(ctx, req);
       return getVideoPost(ctx, req.params.id);
     });
+
+    // The thumbnail picker: the article's pictures, the one in use, the requests for new pictures.
+    app.get(
+      '/api/platform/video/posts/:id/thumbnail',
+      { schema: { params: IdParamsSchema } },
+      async (req) => {
+        await requireSuperAdmin(ctx, req);
+        return videoThumbnailState(ctx, req.params.id);
+      },
+    );
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/choose',
+      { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseThumbnail(ctx, s.user.id, req.params.id, { assetKey: req.body.assetKey });
+      },
+    );
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/stock',
+      { schema: { params: IdParamsSchema, body: TemplateThumbnailRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseThumbnail(ctx, s.user.id, req.params.id, { template: true });
+      },
+    );
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/regenerate',
+      { schema: { params: IdParamsSchema, body: RegenerateCoverRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        await requestCoverRegeneration(ctx, s.user.id, { kind: 'video', id: req.params.id }, req.body.brief);
+        reply.code(202);
+        return videoThumbnailState(ctx, req.params.id);
+      },
+    );
     app.patch(
       '/api/platform/video/posts/:id',
       { schema: { params: IdParamsSchema, body: EditVideoPostRequestSchema } },
@@ -271,6 +312,29 @@ export function videoPlatformRoutes(ctx: Ctx) {
         if (!file || !existsSync(file)) throw notFound('the file is not there (yet)');
         const ext = file.split('.').pop() ?? '';
         return sendRangedFile(req, reply, file, TYPES[ext] ?? 'application/octet-stream');
+      },
+    );
+
+    /** The strict Reels copy made for Instagram, for a manual post (the Desk item links here). Only the worker deletes it. */
+    app.get(
+      '/api/platform/video/posts/:id/shares/instagram/reels-copy.mp4',
+      { schema: { params: IdParamsSchema } },
+      async (req, reply) => {
+        await requireSuperAdmin(ctx, req);
+        const share = await one(
+          ctx.pool,
+          `SELECT s.detail, p.ref FROM social_shares s JOIN video_posts p ON p.id = s.post_id
+            WHERE s.post_id=$1 AND s.network='instagram' AND s.source='video'`,
+          [req.params.id],
+        );
+        const rel = (share?.detail as { igFallback?: { file?: unknown } } | null)?.igFallback?.file;
+        const file = typeof rel === 'string' ? artifactPath(ctx, { copy: rel }, 'copy') : null;
+        if (!share || !file || !existsSync(file)) throw notFound('the Reels copy is not there (any more)');
+        reply.header(
+          'content-disposition',
+          `attachment; filename="${String(share.ref ?? 'video').replace(/[^\w.-]/g, '_')}-instagram.mp4"`,
+        );
+        return sendRangedFile(req, reply, file, 'video/mp4');
       },
     );
 

@@ -74,6 +74,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
   const [instructions, setInstructions] = useState('');
   const [repoText, setRepoText] = useState<Record<string, string>>({});
   const [ttl, setTtl] = useState(8);
+  const [idle, setIdle] = useState(30);
   const [docker, setDocker] = useState(false);
   const [guides, setGuides] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
@@ -85,6 +86,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
     setInstructions(data.runInstructions);
     setRepoText(Object.fromEntries(data.repos.map((r) => [r.repoId, r.runInstructions])));
     setTtl(data.settings.ttlHours);
+    setIdle(data.settings.idleMinutes ?? 30);
     setDocker(data.settings.allowDocker);
     setGuides((data.settings.buildGuides ?? []).join('\n'));
     setRows(data.settings.services.map((s, i) => toRow(s, i)));
@@ -109,6 +111,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
       repoInstructions: repos.map((r) => ({ repoId: r.repoId, runInstructions: repoText[r.repoId] ?? '' })),
       settings: {
         ttlHours: ttl,
+        idleMinutes: idle,
         allowDocker: docker,
         services,
         buildGuides: guides
@@ -174,7 +177,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
         <div className="flex flex-wrap items-end gap-4">
           <div className="w-40">
             <TextInput
-              label="Stops after (hours)"
+              label="Longest run (hours)"
               type="number"
               min={1}
               max={72}
@@ -182,6 +185,18 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
               disabled={!canEdit}
               data-testid="run-ttl"
               onChange={(e) => setTtl(Number(e.target.value) || 1)}
+            />
+          </div>
+          <div className="w-40">
+            <TextInput
+              label="Idle timeout (minutes)"
+              type="number"
+              min={5}
+              max={480}
+              value={idle}
+              disabled={!canEdit}
+              data-testid="run-idle"
+              onChange={(e) => setIdle(Math.max(5, Number(e.target.value) || 30))}
             />
           </div>
           <label className="flex min-h-9 items-center gap-2 text-sm">

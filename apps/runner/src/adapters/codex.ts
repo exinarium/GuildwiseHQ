@@ -17,7 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { type AgentPermissions, CODEX_RUNTIME, codexRoleProblem } from '@aom/shared';
 import { execa } from 'execa';
-import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
+import { leaseSkills, SKILLS_MANIFEST, type SkillLease } from '../capabilities/live-skills.ts';
 import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence } from '../git/harden.ts';
@@ -1279,7 +1279,13 @@ export class CodexAdapter implements RuntimeAdapter {
     readOnlyCwd: boolean,
     mayCommit: boolean,
     codexHome: string,
-    /** GWP-77: the session's own instructions and rules: read-only binds inside the writable home. */
+    /**
+     * The session's own folder (its CODEX_HOME). It is its own writable bind: the access is the same as through `codexHome`, but
+     * a mount point cannot be renamed away and recreated with a forged manifest, and the folder of all sessions around it is
+     * read-only, so the other live sessions' manifests cannot be changed either.
+     */
+    ownDir: string,
+    /** GWP-77: the session's own instructions, rules and skills manifest: read-only binds inside the writable own folder. */
     ownPaths: string[] = [],
   ): HarnessLaunch['sandbox'] {
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
@@ -1292,7 +1298,7 @@ export class CodexAdapter implements RuntimeAdapter {
       scratch: input.sandbox.scratch,
       tmp: input.sandbox.tmp,
       ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
-      writable: [codexHome],
+      writable: [codexHome, ownDir],
       readonly: [
         ...toolchainReadPaths(
           [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
@@ -1303,6 +1309,7 @@ export class CodexAdapter implements RuntimeAdapter {
         ...(script ? [dirname(script)] : []),
         ...this.installPaths(),
         ...(input.addDirs ?? []),
+        join(codexHome, AOM_SESSIONS_DIR),
         ...ownPaths,
       ],
       readDirs: input.readDirs ?? [],
@@ -1403,9 +1410,11 @@ export class CodexAdapter implements RuntimeAdapter {
             ],
           }
         : {}),
-      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, [
+      sandbox: this.harnessSpec(input, o.readOnlyCwd, o.mayCommit, codexHome, own.dir, [
         ...(files.instructionsFile ? [files.instructionsFile] : []),
         files.rulesDir,
+        // written by the runner before the launch: the next start trusts it to know which skills this session holds
+        join(own.dir, SKILLS_MANIFEST),
       ]),
       hiddenFromShell: sel.via === 'login' ? [authFile, join(own.dir, 'auth.json')] : [],
       unsetForShell: ['CODEX_API_KEY', 'CODEX_HOME'],

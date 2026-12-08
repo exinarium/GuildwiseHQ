@@ -3,10 +3,10 @@ import {
   ApiPostsQuerySchema,
   ApiShareRequestSchema,
   ApiSlugParamsSchema,
+  ApiSubmitPostSchema,
   BLOG_AUTHOR,
   BLOG_LIMITS,
   BLOG_TAGS,
-  BlogContentSchema,
   type BlogPost,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -100,15 +100,22 @@ export function blogApiRoutes(ctx: Ctx) {
       return full(await getPost(ctx, 'slug', req.params.slug));
     });
 
-    app.post('/api/v1/blog/posts', { schema: { body: BlogContentSchema } }, async (req, reply) => {
+    app.post('/api/v1/blog/posts', { schema: { body: ApiSubmitPostSchema } }, async (req, reply) => {
       const key = await authenticateKey(ctx, req, reply, 'blog:write', { write: true });
       assertBlogEnabled((await blogSettings(ctx)).enabled);
       // A repeat of an existing slug is answered from the existing post and does not count to the cap.
       if (!(await getPostRow(ctx, 'slug', req.body.slug))) await assertPostCap(ctx, key.id, reply);
-      const { post, created } = await submitPost(ctx, req.body, { apiKeyId: key.id }, 'in_review');
+      const { artDirection, ...content } = req.body;
+      const { post, created, artDirectionDropped } = await submitPost(
+        ctx,
+        content,
+        { apiKeyId: key.id },
+        'in_review',
+        { artDirection },
+      );
       if (created) await markPostCreated(ctx, req);
       reply.code(created ? 201 : 200);
-      return full(post);
+      return artDirectionDropped ? { ...full(post), artDirectionDropped } : full(post);
     });
 
     app.patch(

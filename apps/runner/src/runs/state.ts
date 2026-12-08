@@ -9,6 +9,8 @@ import type {
   RunPurpose,
   RunService,
   RunServiceState,
+  RunStopProblem,
+  RunWaitingFor,
 } from '@aom/shared';
 
 /** What the runner keeps of a run environment, in `<data dir>/runs/<envId>/state.json` (survives a runner restart). */
@@ -111,11 +113,21 @@ export interface EnvState {
   rebaseConflictFiles?: string[];
   /** A test environment whose card branch could not be rebased for a reason other than a conflict (git's error). */
   rebaseError?: RebaseErrorInfo;
+  /** The services were stopped but these ports are still held: reported as failed, never as stopped, until they free. */
+  stopProblem?: RunStopProblem;
+  /** The card this environment is for (its ref), for the waiting text of other environments. */
+  cardRef?: string;
+  /** Ports reserved before the setup steps ran (`<service>/<port name>` lower case): what bringUp uses. */
+  reserved?: Record<string, number>;
+  /** While `queued`: the environment (or process) whose fixed port this one waits for. */
+  waitingFor?: RunWaitingFor;
+  queuedAt?: number;
 }
 
 export const LIVE_ENV_STATES: readonly RunEnvState[] = [
   'requested',
   'preparing',
+  'queued',
   'starting',
   'healthy',
   'degraded',

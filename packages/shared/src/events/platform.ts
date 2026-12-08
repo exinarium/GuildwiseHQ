@@ -80,4 +80,46 @@ export const platformEvents = [
       meta: EventMetaSchema,
     }),
   ),
+  /**
+   * A super admin changed a Google Analytics platform setting: one event per changed field. Audit only (the setting
+   * lives in `platform_settings`); platform audit `always`.
+   */
+  defineEvent(
+    'PlatformAnalyticsSettingChanged',
+    z.object({
+      key: z.enum(['analyticsEnabled', 'analyticsMeasurementId']),
+      before: z.union([z.boolean(), z.string().max(64)]).nullable(),
+      after: z.union([z.boolean(), z.string().max(64)]).nullable(),
+      by: Id,
+      meta: EventMetaSchema,
+    }),
+  ),
+  /**
+   * The cloud's Google Analytics reporting settings changed. Field names only, never a client ID, secret or token
+   * value; a null `by` is a system change (for example reconnectNeeded).
+   */
+  defineEvent(
+    'AnalyticsReportingChanged',
+    z.object({
+      change: z
+        .array(
+          z.enum([
+            'propertyId',
+            'clientId',
+            'clientSecretReplaced',
+            'connected',
+            'disconnected',
+            'reconnectNeeded',
+          ]),
+        )
+        .min(1),
+      propertyId: z
+        .string()
+        .regex(/^\d{1,20}$/)
+        .nullable()
+        .optional(),
+      by: Id.nullable(),
+      meta: EventMetaSchema.optional(),
+    }),
+  ),
 ] as const;

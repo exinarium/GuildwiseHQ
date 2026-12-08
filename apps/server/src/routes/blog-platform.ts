@@ -1,8 +1,9 @@
 import {
   BLOG_IMAGE,
-  BlogContentSchema,
+  ChooseCoverRequestSchema,
   ConnectSocialChannelRequestSchema,
   CreateApiKeyRequestSchema,
+  CreateBlogPostRequestSchema,
   CreateBlogTopicRequestSchema,
   CreateSocialPostRequestSchema,
   EditBlogPostRequestSchema,
@@ -12,11 +13,14 @@ import {
   PatchBlogSettingsRequestSchema,
   PatchBlogWriterRequestSchema,
   PlatformBlogQuerySchema,
+  RegenerateCoverRequestSchema,
   RejectBlogPostRequestSchema,
   RejectBlogTopicRequestSchema,
   RejectSocialPostRequestSchema,
+  SaveCoverBriefRequestSchema,
   SOCIAL_NETWORKS,
   SocialNetworkParamsSchema,
+  StockCoverRequestSchema,
   scrubTopic,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
@@ -38,7 +42,18 @@ import {
 } from '../commands/blog.ts';
 import { digestTestMail } from '../commands/blog-digest.ts';
 import { apiKeyAudit, createApiKey, listApiKeys, revokeApiKey } from '../commands/blog-keys.ts';
-import { createManualPost, updateManualPost, uploadBlogImage } from '../commands/blog-manual.ts';
+import {
+  createManualPost,
+  saveManualCoverBrief,
+  updateManualPost,
+  uploadBlogImage,
+} from '../commands/blog-manual.ts';
+import {
+  blogCoverState,
+  chooseCover,
+  chooseStockCover,
+  requestCoverRegeneration,
+} from '../commands/cover-picker.ts';
 import {
   connectChannel,
   disconnectChannel,
@@ -106,12 +121,48 @@ export function blogPlatformRoutes(ctx: Ctx) {
       return getPost(ctx, 'id', req.params.id);
     });
 
-    app.post('/api/platform/blog/posts', { schema: { body: BlogContentSchema } }, async (req, reply) => {
-      const s = await requireSuperAdmin(ctx, req);
-      const { post } = await submitPost(ctx, req.body, { userId: s.user.id }, 'draft');
-      reply.code(201);
-      return post;
+    // The cover picker: the post's generated pictures, the one in use, the requests for new pictures.
+    app.get('/api/platform/blog/posts/:id/cover', { schema: { params: IdParamsSchema } }, async (req) => {
+      await requireSuperAdmin(ctx, req);
+      return blogCoverState(ctx, req.params.id);
     });
+    app.post(
+      '/api/platform/blog/posts/:id/cover/choose',
+      { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseCover(ctx, s.user.id, req.params.id, req.body.assetKey);
+      },
+    );
+    app.post(
+      '/api/platform/blog/posts/:id/cover/stock',
+      { schema: { params: IdParamsSchema, body: StockCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseStockCover(ctx, s.user.id, req.params.id, req.body.key);
+      },
+    );
+    app.post(
+      '/api/platform/blog/posts/:id/cover/regenerate',
+      { schema: { params: IdParamsSchema, body: RegenerateCoverRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        await requestCoverRegeneration(ctx, s.user.id, { kind: 'blog', id: req.params.id }, req.body.brief);
+        reply.code(202);
+        return blogCoverState(ctx, req.params.id);
+      },
+    );
+
+    app.post(
+      '/api/platform/blog/posts',
+      { schema: { body: CreateBlogPostRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        const { post } = await submitPost(ctx, req.body, { userId: s.user.id }, 'draft');
+        reply.code(201);
+        return post;
+      },
+    );
 
     // A hand-written article (the authoring view): looser limits than the writer's, origin kind 'manual'.
     app.post(
@@ -130,6 +181,15 @@ export function blogPlatformRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireSuperAdmin(ctx, req);
         return updateManualPost(ctx, s.user, req.params.id, req.body);
+      },
+    );
+    // "Suggest a picture": keeps a checked picture brief on a hand-written article and asks for pictures made from it.
+    app.put(
+      '/api/platform/blog/manual/:id/cover-brief',
+      { schema: { params: IdParamsSchema, body: SaveCoverBriefRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return saveManualCoverBrief(ctx, s.user, req.params.id, req.body.brief);
       },
     );
     // Images travel as the raw request body, like the document upload: the routes of this plugin only.

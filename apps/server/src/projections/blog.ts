@@ -10,6 +10,48 @@ const stats = (body: string) => {
 };
 
 export const blogProjectors: Record<string, Projector> = {
+  /** A generated cover chosen or cleared: only `content.coverImage.generated` changes; `updated_at` is the page cache version. */
+  BlogPostCoverChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'BlogPostCoverChosen'>).payload;
+    await exec(
+      tx,
+      `UPDATE blog_posts SET
+         content = CASE WHEN $2::jsonb IS NULL THEN content #- '{coverImage,generated}'
+                        ELSE jsonb_set(content, '{coverImage,generated}', $2::jsonb, true) END,
+         updated_at = $3
+       WHERE id = $1`,
+      [p.postId, p.generated ? JSON.stringify(p.generated) : null, e.createdAt],
+    );
+  },
+  /**
+   * A stock cover instead of the generated picture: the generated cover (when it has a picture) is set aside in
+   * `cover_parked`, the content keeps only the brief (`keep`, computed by the command) and uses the stock key.
+   */
+  BlogPostStockCoverChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'BlogPostStockCoverChosen'>).payload;
+    await exec(
+      tx,
+      `UPDATE blog_posts SET
+         cover_parked = CASE WHEN content->'coverImage'->'generated' ? 'assetKey'
+                             THEN content->'coverImage'->'generated' ELSE cover_parked END,
+         content = jsonb_set(
+                     CASE WHEN $3::jsonb IS NULL THEN content #- '{coverImage,generated}'
+                          ELSE jsonb_set(content, '{coverImage,generated}', $3::jsonb, true) END,
+                     '{coverImage,defaultKey}', to_jsonb($2::text)),
+         updated_at = $4
+       WHERE id = $1`,
+      [p.postId, p.key, p.keep ? JSON.stringify(p.keep) : null, e.createdAt],
+    );
+  },
+  /** The branded image recorded or removed: only `cover_composed` changes; `updated_at` is the page cache version. */
+  BlogPostCoverComposed: async (tx, e) => {
+    const p = (e.event as EventOf<'BlogPostCoverComposed'>).payload;
+    await exec(tx, 'UPDATE blog_posts SET cover_composed = $2::jsonb, updated_at = $3 WHERE id = $1', [
+      p.postId,
+      p.composed ? JSON.stringify(p.composed) : null,
+      e.createdAt,
+    ]);
+  },
   BlogPostSubmitted: async (tx, e) => {
     const p = (e.event as EventOf<'BlogPostSubmitted'>).payload;
     const s = stats(p.content.bodyMarkdown);

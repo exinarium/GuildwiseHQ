@@ -4,6 +4,7 @@ import {
   type BlogContent,
   type BlogImageUploaded,
   type BlogPost,
+  type CoverState,
   type ManualPostRequest,
   slugifyTitle,
 } from '@aom/shared';
@@ -12,8 +13,18 @@ import type { Ctx } from '../context.ts';
 
 import { exec, one, type Row } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
-import { blogStream, contentErrors, contentHash, getPost, getPostRow } from './blog.ts';
+import { editorImageBrief, enqueueCoverJob, enqueueCoverRegeneration } from '../video/image-jobs.ts';
+import {
+  blogStream,
+  composedClearedByTitle,
+  contentErrors,
+  contentHash,
+  getPost,
+  getPostRow,
+} from './blog.ts';
+import { coverBriefEntry, keepGeneratedCover, sameGeneratedCover } from './blog-cover.ts';
 import { userActor } from './common.ts';
+import { blogCoverState, checkEditedBrief } from './cover-picker.ts';
 
 /**
  * Hand-written articles: a super admin writes a post in the platform UI. It is stored in the same `blog_posts`
@@ -29,10 +40,16 @@ const slugTaken = () =>
   new HttpError(409, 'slug_taken', SLUG_TAKEN, [{ field: 'slug', message: SLUG_TAKEN }]);
 
 /** The full stored content of a manual article: the writer's shape with empty sources, seo, social and disclosure. */
-function manualContent(req: ManualPostRequest, slug: string): BlogContent {
+function manualContent(
+  req: ManualPostRequest,
+  slug: string,
+  /** The post's cover, when it used the cover picker: a save without `coverImage` keeps its stock key and alt. */
+  picked?: BlogContent['coverImage'],
+): BlogContent {
   const title = req.title.trim();
-  const key = (req.tags[0] ?? 'ai-agents') as BlogContent['coverImage']['defaultKey'];
-  const alt = req.coverImage?.alt ?? (title.length >= 5 ? title : `${title} cover`.padEnd(5, '.'));
+  const key = (picked?.defaultKey ?? req.tags[0] ?? 'ai-agents') as BlogContent['coverImage']['defaultKey'];
+  const alt =
+    req.coverImage?.alt ?? picked?.alt ?? (title.length >= 5 ? title : `${title} cover`.padEnd(5, '.'));
   return {
     slug,
     title,
@@ -82,6 +99,8 @@ export async function createManualPost(
       scope: adminScope,
     },
   ]);
+  // a new post asks a render worker for cover pictures (never fails the post)
+  await enqueueCoverJob(ctx, postId);
   return getPost(ctx, 'id', postId);
 }
 
@@ -105,7 +124,9 @@ export async function updateManualPost(
       throw slugTaken();
     slug = wantsSlug;
   }
-  const content = manualContent(req, slug);
+  // the editor sends only the stock cover: a generated one stays
+  const usedPicker = !req.coverImage && (!!old.coverImage?.generated || !!r.cover_parked);
+  const content = keepGeneratedCover(manualContent(req, slug, usedPicker ? old.coverImage : undefined), old);
   checkContent(content);
   const authorName = (req.authorName ?? r.author_name ?? user.displayName).slice(0, 80);
   const hash = contentHash(content);
@@ -136,6 +157,7 @@ export async function updateManualPost(
       actor: userActor(user.id),
       scope: adminScope,
     },
+    ...composedClearedByTitle(r, content.title, { userId: user.id }),
   ]);
   return getPost(ctx, 'id', postId);
 }
@@ -213,4 +235,53 @@ export async function readBlogImage(
     [id, ext],
   );
   return row ? { row, postStatus: row.post_status ?? null } : null;
+}
+
+/**
+ * Stores a picture brief on a hand-written article and asks for new cover pictures made from it. When pictures are
+ * already being made, the brief is still stored and no second request is queued. Super admin is checked by the route.
+ */
+export async function saveManualCoverBrief(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  postId: string,
+  raw: Record<string, unknown>,
+): Promise<CoverState> {
+  const r = await getPostRow(ctx, 'id', postId);
+  if (!r || r.origin_kind !== 'manual') throw notFound('post not found', 'post_not_found');
+  const brief = checkEditedBrief(raw);
+  const content = r.content as BlogContent;
+  const current = content.coverImage?.generated;
+  const entry = coverBriefEntry(postId, brief, { userId: user.id }, current);
+  const changed = !sameGeneratedCover(current, entry.event.payload.generated);
+  let queued = false;
+  try {
+    await enqueueCoverRegeneration(ctx, postId, editorImageBrief(content, null, null, brief));
+    queued = true;
+  } catch (e) {
+    if (!(e instanceof HttpError && e.code === 'already_generating')) throw e;
+  }
+  const entries = [
+    ...(queued
+      ? [
+          {
+            streamId: blogStream(postId),
+            event: {
+              type: 'CoverRegenerationRequested' as const,
+              payload: {
+                subject: { kind: 'blog' as const, id: postId },
+                blogPostId: postId,
+                brief,
+                by: user.id,
+              },
+            },
+            actor: userActor(user.id),
+            scope: adminScope,
+          },
+        ]
+      : []),
+    ...(changed ? [entry] : []),
+  ];
+  if (entries.length) await ctx.store.append(entries);
+  return blogCoverState(ctx, postId);
 }

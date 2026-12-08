@@ -74,7 +74,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
   const parked = await rows(
     ctx.pool,
     `SELECT c.id, c.org_id, c.project_id, c.ref, c.parked_request_id, c.park_problem, r.status AS request_status,
-            r.result_summary, c.stage, c.head_sha,
+            r.result_summary, c.stage, c.head_sha, r.context->'conflictMove' AS conflict_move,
             EXISTS (SELECT 1 FROM workflow_stages ms WHERE ms.workflow_version_id = c.workflow_version_id
                       AND ms.stage_id = 'merge_review') AS has_merge_review FROM cards c
        JOIN devops_requests r ON r.id = c.parked_request_id
@@ -87,6 +87,15 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
         [c.id, c.parked_request_id],
       );
       if (cur.rowCount === 0) return;
+      // GWP-164: the runner's measurement of what it did with the resolution (absent for older requests)
+      const move = (c.conflict_move ?? null) as {
+        status?: string;
+        checksNotRun?: Array<{ name: string; command: string; reason: string }>;
+      } | null;
+      const checksNotRun = (move?.checksNotRun ?? []).slice(0, 20);
+      const notRunText = checksNotRun.length
+        ? ` Checks that did not run before the move (review and test run them again): ${checksNotRun.map((n) => `${n.name} (${n.reason})`).join('; ')}.`
+        : '';
       // lean team: a reviewed card held in Finalize for a merge conflict. A resolved conflict goes to a merge review (the
       // earlier approvals stand unless the reviewer finds the resolution touched more than the merge); an unresolved one
       // goes back to Build as the older flow does.
@@ -115,6 +124,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                         requestId: c.parked_request_id,
                         touched: [] as string[],
                         ...(c.head_sha ? { oldHead: c.head_sha as string } : {}),
+                        ...(checksNotRun.length ? { checksNotRun } : {}),
                       },
                     },
                     actor: SYSTEM_ACTOR,
@@ -138,7 +148,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                     c,
                     { kind: 'system' },
                     'system',
-                    `DevOps resolved the merge conflict of ${c.ref} in a scratch worktree (${c.result_summary ?? 'no summary'}). A merge review reads the resolution; the earlier approvals stand unless it touched more than the merge.`,
+                    `DevOps resolved the merge conflict of ${c.ref} in a scratch worktree (${c.result_summary ?? 'no summary'}). A merge review reads the resolution; the earlier approvals stand unless it touched more than the merge.${notRunText}`,
                   ),
                 ]
               : [
@@ -178,7 +188,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                   { kind: 'system' },
                   'system',
                   c.request_status === 'done'
-                    ? `DevOps finished its conflict attempt: ${c.result_summary ?? 'no summary'}. The card goes on to Rework, then review and test run again.`
+                    ? `${move?.status === 'applied' ? "The runner applied DevOps's resolution" : 'DevOps finished its conflict attempt'}: ${c.result_summary ?? 'no summary'}. The card goes on to Rework, then review and test run again.${notRunText}`
                     : `DevOps could not finish its conflict attempt (${c.result_summary ?? 'it failed'}). The card goes on to Rework.`,
                 ),
               ]

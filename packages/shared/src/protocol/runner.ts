@@ -35,6 +35,7 @@ import {
   DiffUploadSchema,
   E2eAreaMapSchema,
 } from '../cards/lean-v6.ts';
+import { PriorityScaleSchema } from '../cards/priority.ts';
 import { DiffStats, StoredCompletionAction } from '../cards/types.ts';
 import { RunnerDiagnosticsRequestSchema } from '../ceo/diagnostics.ts';
 import { CeoShiftSchema } from '../ceo/ipc.ts';
@@ -148,6 +149,7 @@ import {
   CHECKS_MAX,
   EnvSecretClearPayloadSchema,
   EnvSecretSetPayloadSchema,
+  HANDOFF_BUDGET_CAP_MAX_MIN,
   IntegrationSuiteSchema,
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
@@ -657,6 +659,8 @@ export const ShiftBriefSchema = z.object({
       detect: z.boolean().default(false),
       units: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
       detectUnits: z.boolean().optional(),
+      /** The project's handoff budget cap in minutes (absent: an older server; the runner uses the default of 20). */
+      handoffBudgetCapMin: z.number().int().min(1).max(HANDOFF_BUDGET_CAP_MAX_MIN).optional(),
     })
     .optional(),
   /**
@@ -664,6 +668,16 @@ export const ShiftBriefSchema = z.object({
    * each whole, in the background, and reports the results itself (`test.suite` with `measured`). Absent: none.
    */
   regressionUnits: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
+  /**
+   * A card whose builder handoff ended with unit suites that did not finish (no failures), in its Test stage: the note for
+   * the tester and the suites (also in `regressionUnits`, which the runner runs whole with each suite's own timeout).
+   */
+  handoffUnfinished: z
+    .object({
+      note: z.string().max(1000),
+      suites: z.array(z.string().max(60)).max(UNIT_SUITES_MAX),
+    })
+    .optional(),
   /** lean team: the build and unit test evidence of the card's handoff, bound to a commit (reviewers read it instead of building). */
   buildEvidence: z
     .object({
@@ -691,6 +705,13 @@ export const ShiftBriefSchema = z.object({
       newHead: z.string().optional(),
       touched: z.array(z.string()).default([]),
     })
+    .optional(),
+  /**
+   * Checks that could not run before the runner applied a DevOps conflict resolution to this branch (review and test
+   * stages): the agent runs each one again in its worktree.
+   */
+  conflictChecksNotRun: z
+    .array(z.object({ name: z.string(), command: z.string(), reason: z.string() }))
     .optional(),
   /**
    * lean team, a tester shift: the paths of the card diff and the project's E2E area mapping (absent: the default derived from
@@ -777,6 +798,8 @@ export const ChatContextSchema = z.object({
   localReadRepos: z.array(LocalReadRepoSchema).optional(),
   /** M7: set for the BA's intake chat (project list, mapping state, cards created so far). */
   intake: IntakeContextSchema.optional(),
+  /** The board's priority scale, for a BA chat that drafts cards (absent from an older server: no scale is shown). */
+  priorityScale: PriorityScaleSchema.optional(),
   /** Plugin MCP servers the project's Owner granted (names only; the runner holds the configuration). */
   mcpServers: z.array(z.string()).optional(),
   /** The knowledge vault this chat may read (read-only; absent: none for this workstation). */
@@ -2367,6 +2390,8 @@ export const ChatActivitySchema = msg('chat.activity', {
 export const CHAT_ACTIVITY_FEATURE = 'chat-activity:1';
 /** Announced in `welcome.features` by servers that accept `run.usage` (live usage of a running shift or chat turn, for the provider caps). */
 export const RUN_USAGE_FEATURE = 'run-usage:1';
+/** Announced by servers that ack a final `run.status` (stopped/failed); the runner then sends final statuses through its outbox. */
+export const RUN_STATUS_ACK_FEATURE = 'run-status-ack:1';
 /** Announced by servers that understand explicit delegation (R3b): grants on the start messages, `run.usage` of a delegate, the target-based `delegate.begin`. */
 export const DELEGATE_GRANTS_FEATURE = 'delegate-grants:1';
 /**

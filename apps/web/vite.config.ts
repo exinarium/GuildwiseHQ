@@ -66,9 +66,10 @@ const extensionSources = (): Plugin => ({
 
 export default defineConfig(({ mode }) => {
   // API_PROXY_TARGET (default http://127.0.0.1:4600) points the dev/preview proxy at another server. AOM_API_TARGET is the
-  // screenshot harness's older alias. Read here only (no VITE_ prefix, no define): it never reaches the client bundle.
+  // screenshot harness's older alias. API_PROXY_REWRITE_ORIGIN=true also sends Origin: <target> (test environments on moved
+  // ports). Read here only (no VITE_ prefix, no define): none of them reaches the client bundle.
   const { target, headers } = resolveProxyTarget({
-    ...loadEnv(mode, webRoot, ['API_PROXY_TARGET']),
+    ...loadEnv(mode, webRoot, ['API_PROXY_TARGET', 'API_PROXY_REWRITE_ORIGIN']),
     AOM_API_TARGET: process.env.AOM_API_TARGET,
   });
   return {

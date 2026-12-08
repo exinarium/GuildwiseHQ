@@ -23,8 +23,12 @@ export const FLAKY_WINDOW_DAYS = 7;
 /** Desk `subkind` values M4 introduces. */
 export const DESK_SUBKIND = {
   largeMerge: 'large_merge',
+  /** Finalize would skip a required requirement: the owner decides to finish anyway or keep the card open. */
+  requirementGap: 'requirement_gap',
   testerBottleneck: 'tester_bottleneck',
   testEnvironment: 'test_environment',
+  /** The runner never confirmed a stop (even after a re-send): the server ended the environment. One item per environment. */
+  runStopTimeout: 'run_stop_timeout',
   /** A suite that failed and passed again (flaky) three times in seven days: a notice per project and suite. */
   flakySuite: 'flaky_suite',
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
@@ -84,6 +88,8 @@ export const DESK_SUBKIND = {
   devopsParked: 'devops_parked',
   /** G-Q2: DevOps is trying to resolve a rebase/merge conflict (a notice). */
   conflictAttempt: 'conflict_attempt',
+  /** The runner set a DevOps conflict resolution aside (a check failed or a guard tripped); it names the quarantine branch. */
+  conflictSetAside: 'conflict_set_aside',
   /** G-Q2: two DevOps attempts failed; the conflict needs a person. */
   conflictUnresolved: 'conflict_unresolved',
   /** The latest main branch could not be merged into the working branch before a build (a notice). */

@@ -29,7 +29,7 @@ Rejected alternatives:
 - **Audience:** anonymous visitors on `/` (the prerendered landing page) and the legal pages.
 - **Tools:** one, `read_help_article(slug, section?)`. It returns text from the bundled article set and reads no DB or user data. The model never gets a URL fetcher or web search.
 - **Knowledge pack** (built at build time and committed):
-  - **Generator:** a new script, `apps/server/scripts/build-assistant-pack.ts` (`pnpm --filter @aom/server assistant:pack`).
+  - **Generator:** a new script, `apps/server/scripts/build-assistant-pack.ts` (`pnpm --filter @aom/server assistant:pack`; with `--check` it writes nothing and exits 1 naming the stale files). The pack is kept fresh per card by the docs stage and a handoff check, not only at release.
   - **Inputs:**
     - `apps/web/src/help/articles/*.md`: front matter and a summary per section.
     - A curated `docs/assistant/product-facts.md`: what the product is, who it is for, how agents run (on your workstation through Claude Code, your own Claude plan or key), security posture, trial, and pricing once decided (until then: "pricing is being finalised, use Contact us").

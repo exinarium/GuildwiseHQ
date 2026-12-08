@@ -20,6 +20,8 @@ const EXEMPT_PREFIXES = [
   '/api/worker/video/',
   // The render job API (R16): a remote render worker with its own token (Bearer), no cookie and no Origin.
   '/api/render/jobs/',
+  // Its image job part (generated cover backgrounds): the same worker token, no cookie and no Origin.
+  '/api/render/image-jobs/',
 ];
 
 const PUBLIC_FORMS_PREFIX = '/api/public/forms/';
@@ -28,10 +30,27 @@ const PUBLIC_FORMS_PREFIX = '/api/public/forms/';
  * CSRF defence (docs/ARCHITECTURE.md section 18): strict Origin check on every non-GET request, and mutating
  * endpoints accept only application/json (blocks HTML form posts).
  */
-/** The origins the web app may call from: the public origin and the optional `AOM_EXTRA_ORIGINS`, compared exactly. */
+/**
+ * Development only: the server's own address. The web dev/preview proxy sends it as Origin when
+ * API_PROXY_REWRITE_ORIGIN=true (a test environment on moved ports, whose AOM_PUBLIC_ORIGIN still names the default web
+ * port). Never in production, and off when the port is ephemeral (0).
+ */
+const devOwnOrigins = (config: Config): string[] =>
+  config.production || !config.port
+    ? []
+    : [`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`];
+
+/**
+ * The origins the web app may call from: the public origin, the optional `AOM_EXTRA_ORIGINS`, and in development the
+ * server's own address; compared exactly.
+ */
 export function originAllowed(config: Config, origin: string | undefined): boolean {
   if (origin === undefined || origin === '*' || origin === 'null') return false;
-  return origin === config.publicOrigin || (config.extraOrigins ?? []).includes(origin);
+  return (
+    origin === config.publicOrigin ||
+    (config.extraOrigins ?? []).includes(origin) ||
+    devOwnOrigins(config).includes(origin)
+  );
 }
 
 export function checkOrigin(config: Config, req: FastifyRequest, extraExempt: readonly string[] = []): void {
@@ -76,7 +95,8 @@ export function checkContentType(req: FastifyRequest, formPostPaths: ReadonlySet
     path === '/api/forms/logos' ||
     /^\/api\/public\/forms\/[^/]+\/submissions\/[^/]+\/parts\/\d+$/.test(path) ||
     path.startsWith('/api/runner/uploads/') ||
-    path.startsWith('/api/worker/video/')
+    path.startsWith('/api/worker/video/') ||
+    /^\/api\/render\/image-jobs\/[^/]+\/files\/[^/]+$/.test(path)
   )
     return;
   const ct = req.headers['content-type'];

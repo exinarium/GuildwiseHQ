@@ -103,6 +103,7 @@ import {
   type RepoOpenPrPayload,
   type RepoOpenPrResult,
   type RepoReport,
+  RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
@@ -217,6 +218,12 @@ import {
   sweepInstallCaches,
   type ToolGate,
 } from './devops/dependency-install.ts';
+import {
+  DEVOPS_SWEEP_INTERVAL_MS,
+  type DevopsSweepResult,
+  describeRemovals,
+  sweepDevopsFolders,
+} from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
 import { ProviderStore } from './direct/store.ts';
@@ -349,7 +356,10 @@ import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
 import {
+  agentTmpDir,
+  agentTmpHeld,
   removeOrphanAgentTmps,
+  removeStaleCheckTmps,
   sandboxFor,
   sharedCacheRoot,
   sweepAgentTmps,
@@ -398,7 +408,12 @@ import { type Executor, realExecutor } from './toolchain/exec.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
 import { loadPinnedKeys, type PinnedLoad, refuseTrustWrites } from './toolchain/pinned-keys.ts';
-import { PLAYWRIGHT_TOOL_ID, playwrightBrowsersPath } from './toolchain/playwright.ts';
+import {
+  chromiumMarkersIncomplete,
+  PLAYWRIGHT_TOOL_ID,
+  playwrightBrowsersPath,
+  runnerChromiumStatus,
+} from './toolchain/playwright.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -466,12 +481,20 @@ export interface RunnerOptions {
   prepareWorktree?: SupervisorDeps['prepareWorktree'];
   /** Test hook: the time budget of a handoff's checks (default `CHECKS_BUDGET_MS`). */
   checksBudgetMs?: number;
+  /** Test hook: how long the shift end waits for a conflict report still in its checks (default 13 min). */
+  conflictSubmitWaitMs?: number;
+  /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
+  handoffCallWaitMs?: number;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: SupervisorDeps['initWorktreeSubmodules'];
   /** Sweep stale worktrees this long after the first connection of the process (default 15 s); a negative value turns it off. */
   startupSweepMs?: number;
   /** Test hook: milliseconds between the periodic scratch and worktree sweeps (default: `scratch.sweepIntervalHours`). */
   scratchSweepMs?: number;
+  /** Test hook: milliseconds between the sweeps of the DevOps request folders (default 1 hour). */
+  devopsSweepMs?: number;
+  /** Test hook: the clock of the DevOps request folder sweep. */
+  devopsSweepNow?: () => number;
   /** How long a sweep waits for the server's answer about live worktrees (default 15 s). */
   sweepAnswerMs?: number;
   /**
@@ -684,6 +707,11 @@ export class Runner {
   }
   private readonly lastAuthProbe = new Map<string, number>();
   private readonly lastUsageProbe = new Map<string, number>();
+
+  /** Drops a queued, unacknowledged final run.status of this environment (superseded or revived). */
+  private dropRunStatus(envId: string): void {
+    this.outbox.discard((e) => e.type === 'run.status' && e.frame.envId === envId);
+  }
   private limit: ShiftCap;
   /** The shift limit the owner chose on the Workstations page, saved so it holds after a restart (backlog #76). */
   private readonly serverLimitFile: string;
@@ -691,6 +719,7 @@ export class Runner {
   private readonly sweepQueries = new Map<string, (live: string[]) => void>();
   private startupSweepDone = false;
   private sweeping: Promise<WorktreeSweepResult> | null = null;
+  private devopsSweeping: Promise<DevopsSweepResult> | null = null;
   private timers: NodeJS.Timeout[] = [];
   /** The machine seam of the git-host adapters (GitHub via gh, GitLab/Azure/Bitbucket over REST). */
   readonly forgeEnv: ForgeEnv;
@@ -1170,6 +1199,17 @@ export class Runner {
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
+      sendFinal: (payload) => {
+        if (!this.client.isReady) return false;
+        if (this.serverFeatures.has(RUN_STATUS_ACK_FEATURE)) {
+          this.dropRunStatus(String(payload.envId));
+          this.client.send('run.status', payload as never, { acked: true });
+        } else {
+          this.client.send('run.status', payload as never);
+        }
+        return true;
+      },
+      dropFinal: (envId) => this.dropRunStatus(envId),
       log: this.log,
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
@@ -1282,6 +1322,9 @@ export class Runner {
       ...(opts.probeTarget ? { probeTarget: opts.probeTarget } : {}),
       ...(opts.prepareWorktree ? { prepareWorktree: opts.prepareWorktree } : {}),
       ...(opts.checksBudgetMs ? { checksBudgetMs: opts.checksBudgetMs } : {}),
+      ...(opts.conflictSubmitWaitMs ? { conflictSubmitWaitMs: opts.conflictSubmitWaitMs } : {}),
+      checksConcurrency: () => opts.config.handoffChecksConcurrency,
+      ...(opts.handoffCallWaitMs ? { handoffCallWaitMs: opts.handoffCallWaitMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
       // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation
       devopsInstall: (r) =>
@@ -1963,6 +2006,12 @@ export class Runner {
         if (n) this.log.info(`temp sweep: removed ${n} temp dir(s) of agents that no longer exist`);
       })
       .catch((err) => this.log.warn(`temp sweep failed: ${String(err)}`));
+    // check tmp dirs (and unit runs' test roots) a crashed runner left behind
+    await removeStaleCheckTmps()
+      .then((n) => {
+        if (n) this.log.info(`temp sweep: removed ${n} check temp dir(s) left by an earlier runner`);
+      })
+      .catch((err) => this.log.warn(`check temp sweep failed: ${String(err)}`));
     // install caches of worktrees that are gone (`aom devops install`)
     await sweepInstallCaches(installCacheRoot(this.paths))
       .then((n) => {
@@ -2119,7 +2168,19 @@ export class Runner {
     const abort = new AbortController();
     const done = (async () => {
       const st = await this.pdf.status();
-      if (st.ready || abort.signal.aborted) return;
+      if (abort.signal.aborted) return;
+      if (st.ready) {
+        // installed by an older runner without DEPENDENCIES_VALIDATED: fill it in through env.ensure (no download,
+        // the ensure lock, the tool folder pin at the end) before any Playwright launch can create it
+        const c = runnerChromiumStatus({ root: this.opts.toolchainsRoot ?? toolchainsRoot() });
+        if (!c.supported || !chromiumMarkersIncomplete(c.browsersPath, c.revision)) return;
+        this.log.info('pdf renderer: completing the shared browser folder under the tool folder pin');
+        const t = await (this.opts.pdfBrowserEnsure ?? (() => this.ensurePinnedTool(PLAYWRIGHT_TOOL_ID)))();
+        if (abort.signal.aborted) return;
+        if (!t || (t.status !== 'ok' && t.status !== 'installed'))
+          this.log.warn(`pdf renderer: could not complete the browser folder: ${t?.detail ?? 'no report'}`);
+        return;
+      }
       if (st.reason === 'unpinned') {
         this.log.info(`pdf renderer: ${st.detail}; PDF copies of form answers stay off`);
         return;
@@ -2834,6 +2895,14 @@ export class Runner {
         })
         .catch((err) => this.log.warn(`scratch sweep failed: ${String(err)}`));
     void sweepScratch(this.supervisor.persistedAgentIds());
+    // GWP-158: the DevOps request folders and scratch clones, now (before the resume) and every hour
+    void this.sweepDevops();
+    const d = setInterval(
+      () => void this.sweepDevops(),
+      Math.max(1000, this.opts.devopsSweepMs ?? DEVOPS_SWEEP_INTERVAL_MS),
+    );
+    d.unref();
+    this.timers.push(d);
     const hours = this.freshConfig().scratch.sweepIntervalHours;
     const t = setInterval(
       () => {
@@ -2849,6 +2918,46 @@ export class Runner {
     );
     t.unref();
     this.timers.push(t);
+  }
+
+  /**
+   * GWP-158: removes old DevOps request folders (72 h untouched), leftover scratch clones (24 h) and interrupted clone
+   * removals. Skips every agent with a shift in progress, about to resume, or a DevOps request held for a yes or
+   * handed over to outside work. One sweep at a time; never throws.
+   */
+  sweepDevops(): Promise<DevopsSweepResult> {
+    if (this.devopsSweeping) return this.devopsSweeping;
+    const run = (async (): Promise<DevopsSweepResult> => {
+      try {
+        const persisted = new Set(this.supervisor.persistedAgentIds());
+        const r = await sweepDevopsFolders(this.paths, {
+          inUse: (id) => this.devopsAgentInUse(id, persisted),
+          ...(this.opts.devopsSweepNow ? { now: this.opts.devopsSweepNow() } : {}),
+        });
+        if (r.removed.length) this.log.info(describeRemovals('devops sweep', r.removed, r.bytes));
+        for (const w of r.warnings) this.log.warn(`devops sweep: could not remove ${w}`);
+        return r;
+      } catch (err) {
+        this.log.warn(`devops sweep failed: ${String(err)}`);
+        return { removed: [], bytes: 0, warnings: [String(err)] };
+      } finally {
+        this.devopsSweeping = null;
+      }
+    })();
+    this.devopsSweeping = run;
+    return run;
+  }
+
+  /** GWP-158: an agent whose DevOps folders the sweep leaves alone. */
+  private devopsAgentInUse(agentId: string, persisted: Set<string>): boolean {
+    if (persisted.has(agentId) || this.supervisor.activeAgentIds().has(agentId)) return true;
+    if (agentTmpHeld(agentTmpDir(this.paths, agentId))) return true;
+    for (const r of this.approvals.list()) {
+      if (r.kind !== 'devops.task' || r.replay.type !== 'shift.start') continue;
+      const body = r.replay.body as { agent?: { agentId?: string } } | undefined;
+      if (body?.agent?.agentId === agentId) return true;
+    }
+    return false;
   }
 
   /** Once per process, shortly after the first connection: the stale-worktree sweep (owner decision 4). */

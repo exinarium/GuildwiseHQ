@@ -1,5 +1,5 @@
 import { internalRefPattern } from '@aom/shared';
-import { git } from './git.ts';
+import { type GitResult, git } from './git.ts';
 
 export interface InternalRefCommit {
   sha: string;
@@ -17,13 +17,11 @@ export async function commitsWithInternalRef(
   cwd: string,
   range: string | string[],
   ref: string,
+  /** git somewhere else (the runner's private repository, where the commits were re-hashed); default: in `cwd`. */
+  run?: (args: string[]) => Promise<GitResult>,
 ): Promise<InternalRefCommit[]> {
-  const r = await git(cwd, [
-    'log',
-    '--format=%H%x1f%s%x1f%B%x1e',
-    ...(Array.isArray(range) ? range : [range]),
-    '--',
-  ]);
+  const args = ['log', '--format=%H%x1f%s%x1f%B%x1e', ...(Array.isArray(range) ? range : [range]), '--'];
+  const r = await (run ? run(args) : git(cwd, args));
   if (r.exitCode !== 0) return [];
   const re = internalRefPattern(ref);
   const out: InternalRefCommit[] = [];

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ArtDirectionSchema } from '../blog/art-direction.ts';
 import { HashtagPoolsSchema } from '../blog/hashtags.ts';
 import { RenderWorkerHealthSchema } from './render-jobs.ts';
 import {
@@ -216,6 +217,37 @@ export type ReelsCheck = z.infer<typeof ReelsCheckSchema>;
 export const VIDEO_FILE_REJECTIONS = ['needs_rerender', 'rejected_compliant', 'check_failed'] as const;
 export type VideoFileRejection = (typeof VIDEO_FILE_REJECTIONS)[number];
 
+/** What Meta answered when it refused a video (Instagram); never holds a token. */
+export const MetaDiagnosisSchema = z.object({
+  at: z.string().nullish(),
+  stage: z.enum(['container', 'upload', 'processing', 'publish']),
+  httpStatus: z.number().nullish(),
+  errorType: z.string().nullish(),
+  errorCode: z.number().nullish(),
+  message: z.string().nullish(),
+  debugInfo: z.record(z.string(), z.unknown()).nullish(),
+  fbtraceId: z.string().nullish(),
+  body: z.string().nullish(),
+  container: z
+    .object({ id: z.string(), statusCode: z.string().nullish(), status: z.string().nullish() })
+    .nullish(),
+});
+export type MetaDiagnosis = z.infer<typeof MetaDiagnosisSchema>;
+
+/** The strict Reels copy made for Instagram after it refused the original; which file Instagram got. */
+export const VideoReelsCopySchema = z.object({
+  status: z.enum(['made', 'accepted', 'refused', 'transcode_failed']),
+  bytes: z.number().int().nullable(),
+  videoKbps: z.number().int().nullable(),
+  sizeOk: z.boolean(),
+  passes: z.number().int(),
+  downloadable: z.boolean(),
+  originalError: z.string().nullable(),
+  copyError: z.string().nullable(),
+  warnings: z.array(z.string()),
+});
+export type VideoReelsCopy = z.infer<typeof VideoReelsCopySchema>;
+
 export const VideoShareSchema = z.object({
   network: z.enum(VIDEO_DESTINATIONS),
   status: z.enum(VIDEO_UPLOAD_STATUSES),
@@ -225,6 +257,13 @@ export const VideoShareSchema = z.object({
   /** Optional and nullable so that older payloads (and clients) without them stay valid; the server always sends them. */
   fileRejection: z.enum(VIDEO_FILE_REJECTIONS).nullish(),
   reelsCheck: ReelsCheckSchema.nullish(),
+  metaDiagnosis: MetaDiagnosisSchema.nullish(),
+  reelsCopy: VideoReelsCopySchema.nullish(),
+  /**
+   * Instagram only: the Reel cover (the article's branded square). `sent` went with the Reel; `refused` means Instagram
+   * refused the Reel while it carried the cover, and a retry posts it without the cover. Absent when no cover was sent.
+   */
+  cover: z.object({ status: z.enum(['sent', 'refused']), error: z.string().nullable() }).nullish(),
 });
 export type VideoShare = z.infer<typeof VideoShareSchema>;
 
@@ -251,6 +290,10 @@ export const VideoCrossPostSchema = z.object({
   ),
 });
 export type VideoCrossPost = z.infer<typeof VideoCrossPostSchema>;
+
+/** The thumbnail brief of a video draft: the stored prompt and the brief it was made from. */
+export const VideoThumbnailSchema = z.object({ prompt: z.string().max(1000), brief: ArtDirectionSchema });
+export type VideoThumbnail = z.infer<typeof VideoThumbnailSchema>;
 
 export const VideoPostSchema = z.object({
   id: z.uuid(),
@@ -293,6 +336,13 @@ export const VideoPostSchema = z.object({
   shortId: z.uuid().nullable(),
   upload: VideoUploadSchema.nullable(),
   crossPost: VideoCrossPostSchema.nullable(),
+  /** Present only when the draft came with a thumbnail brief (no picture yet). */
+  thumbnailImage: z.object({ generated: VideoThumbnailSchema }).optional(),
+  /**
+   * An article Short whose blog post has a branded image: that image's 1080x1080 address, which Instagram gets as the
+   * Reel cover. Absent for every other video (Instagram picks its own cover).
+   */
+  instagramCoverUrl: z.string().nullable().optional(),
 });
 export type VideoPost = z.infer<typeof VideoPostSchema>;
 
@@ -377,6 +427,8 @@ export const SubmitVideoPostRequestSchema = z.object({
   parentId: z.uuid().optional(),
   /** Default captions per destination (the Schedule step starts from them; the owner edits them there). */
   captions: VideoCaptionsSchema.optional(),
+  /** Optional art-direction brief for the thumbnail; checked leniently (a bad one is dropped, the draft is kept). */
+  thumbnailBrief: z.record(z.string(), z.unknown()).optional(),
 });
 export type SubmitVideoPostRequest = z.infer<typeof SubmitVideoPostRequestSchema>;
 

@@ -54,6 +54,8 @@ import {
   touchWorker,
   workerByToken,
 } from '../video/render-workers.ts';
+import { thumbnailBackgroundFor } from '../video/thumbnail.ts';
+import { imageJobRoutes } from './image-jobs.ts';
 import { typed } from './util.ts';
 
 /**
@@ -123,7 +125,7 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
     async function held(req: FastifyRequest, w: Row, renderId: string, attempt: number, action: string) {
       const r = await one(
         ctx.pool,
-        `SELECT x.*, p.format, p.script FROM video_renders x JOIN video_posts p ON p.id = x.post_id WHERE x.id=$1`,
+        `SELECT x.*, p.format, p.kind, p.ref, p.script, p.thumbnail_choice FROM video_renders x JOIN video_posts p ON p.id = x.post_id WHERE x.id=$1`,
         [renderId],
       );
       if (r?.status !== 'rendering' || r.attempts !== attempt || r.worker_id !== w.id) {
@@ -223,11 +225,16 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
         }
         const r = await held(req, w, req.params.id, attempt, 'input');
         if (!r.script) throw notFound('the post has no script');
+        // the generated thumbnail's background: a public cover asset by path, size and hash (never a URL of our choice)
+        const bg = await thumbnailBackgroundFor(ctx, r).catch(() => null);
         return {
           renderId: r.id,
           attempt,
           script: r.script,
-          options: { label: `post ${r.post_id} render ${r.id}` },
+          options: {
+            label: `post ${r.post_id} render ${r.id}`,
+            ...(bg ? { thumbnailBackground: { path: bg.path, sha256: bg.sha256, bytes: bg.bytes } } : {}),
+          },
         };
       },
     );
@@ -406,5 +413,8 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
         return { worker: await revokeRenderWorker(ctx, s.user.id, req.params.id) };
       },
     );
+
+    // the image job queue (generated cover backgrounds): same worker tokens and limits, a queue of its own
+    await fastify.register(imageJobRoutes(ctx, { worker }));
   };
 }

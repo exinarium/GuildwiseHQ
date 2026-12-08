@@ -441,6 +441,31 @@ export function Backlog() {
                   Became {i.cardRef}
                 </Link>
               )}
+              {i.status === 'open' && (i.linkedCards ?? []).length > 0 && (
+                <span className="text-sm text-muted" data-testid="backlog-closes-with">
+                  Closes with{' '}
+                  {(i.linkedCards ?? []).map((c, n) => (
+                    <span key={c.cardId}>
+                      {n > 0 && ', '}
+                      <Link
+                        to={`/cards/${c.ref}`}
+                        className="tnum font-medium text-brand-text hover:underline"
+                      >
+                        {c.ref}
+                      </Link>
+                    </span>
+                  ))}
+                </span>
+              )}
+              {i.status === 'dropped' && i.droppedByCardRef && (
+                <Link
+                  to={`/cards/${i.droppedByCardRef}`}
+                  className="tnum text-sm font-medium text-brand-text hover:underline"
+                  data-testid="backlog-dropped-by"
+                >
+                  Dropped when {i.droppedByCardRef} finished
+                </Link>
+              )}
               {canManage && i.status === 'open' && (
                 <Menu
                   label={`Actions for ${i.title}`}

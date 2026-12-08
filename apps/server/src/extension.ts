@@ -82,6 +82,17 @@ export interface ServerExtension {
     file: string /** List the route in sitemap.xml. */;
     sitemap?: boolean;
   }>;
+  /**
+   * The analytics tag of the public pages (the blog, the release pages and `publicAnalyticsPages`). Called on every
+   * request to such a page (never cached), so a settings change applies at once. Null, a throw, a timeout or an invalid
+   * ID: no tag and the normal CSP. The core ships none. Only one extension may provide it.
+   */
+  publicAnalytics?(ctx: Ctx): Promise<PublicAnalyticsSettings | null>;
+  /**
+   * Static pages that may carry the analytics tag, as the core registers them: `/` (the landing page only, never the app),
+   * the legal pages (`/privacy`, ...) and `publicPages` routes. Default none. Never list a page whose path carries an id.
+   */
+  publicAnalyticsPages?: string[];
   /** Replaces the default (unlimited) plan-limits provider. */
   planLimits?: PlanLimitsProvider;
   /** Background jobs. */
@@ -125,6 +136,11 @@ export interface ServerExtension {
   lockedSecuritySettings?: LockedSecuritySettings;
 }
 
+/** What `publicAnalytics` returns: a GA4 Measurement ID (public, not a secret). */
+export interface PublicAnalyticsSettings {
+  measurementId: string;
+}
+
 /** What `screenAddress` is asked about. `email` is lower-cased and trimmed; `ip` is the request's client address. */
 export interface ScreenAddressInput {
   email: string;
@@ -140,6 +156,8 @@ export interface ExtensionHost {
   planLimits: PlanLimitsProvider;
   /** The union of the extensions' locks: a key is locked on when any extension locks it. */
   lockedSecuritySettings: LockedSecuritySettings;
+  /** The static pages that may carry the analytics tag (the union of the extensions' `publicAnalyticsPages`). */
+  analyticsPages: ReadonlySet<string>;
 }
 
 /** Merges the extensions' `lockedSecuritySettings`; a value other than `true` (or an unknown key) is a programming error. */
@@ -182,11 +200,23 @@ export function createExtensionHost(extensions: readonly ServerExtension[] = [])
   }
   const providers = extensions.filter((e) => e.planLimits);
   if (providers.length > 1) throw new Error('only one server extension may provide plan limits');
+  if (extensions.filter((e) => e.publicAnalytics).length > 1)
+    throw new Error('only one server extension may provide public analytics');
+  const analyticsPages = new Set<string>();
+  for (const e of extensions)
+    for (const p of e.publicAnalyticsPages ?? []) {
+      if (typeof p !== 'string' || !p.startsWith('/'))
+        throw new Error(
+          `server extension "${e.name}" lists an analytics page that is not a path: ${String(p)}`,
+        );
+      analyticsPages.add(p);
+    }
   return {
     list: extensions,
     state: {},
     planLimits: providers[0]?.planLimits ?? UNLIMITED_PROVIDER,
     lockedSecuritySettings: mergeSecurityLocks(extensions),
+    analyticsPages,
   };
 }
 

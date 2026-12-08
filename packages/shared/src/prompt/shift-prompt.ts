@@ -22,8 +22,13 @@ const list = (v: unknown): string[] =>
  */
 function checkEvidenceLines(c: CheckEvidence): string[] {
   const head = `- ${c.kind === 'unit' ? 'unit tests' : 'check'} ${c.name}: \`${c.command}\``;
-  if (c.status === 'passed') return [`${head} passed (measured by the runner)`];
+  if (c.status === 'passed')
+    return [`${head} passed (measured by the runner)${c.narrowed && c.summary ? `: ${c.summary}` : ''}`];
   if (c.status === 'regression_only') return [`${head} not run at handoff: runs at regression`];
+  if (c.status === 'timeout' && c.unfinished)
+    return [
+      `${head} ${c.unfinished === 'not_run' ? 'not run: deadline reached' : `not finished, no failures: ${c.summary}`}; runs in full in Test`,
+    ];
   if (c.status === 'error' || c.status === 'timeout')
     return [
       `${head} could not run: ${c.summary || c.status}; treat it as unverified (run it yourself if it matters for this change)`,
@@ -485,7 +490,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       section(
         'Checks on handoff',
         [
-          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. What the runner measured is the evidence; your own results are only your note.',
+          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. When it answers that the checks are still running, run the same command again; it waits for the same run. What the runner measured is the evidence; your own results are only your note.',
           ...(brief.checks?.suites ?? []).map(
             (c) =>
               `- ${c.name}: \`${c.cmd.join(' ')}\` in ${c.cwd}${c.fix ? ` (fix: \`${c.fix.join(' ')}\`)` : ''}`,
@@ -498,8 +503,22 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
                     ? `- ${u.name}: \`${u.handoffCmd.join(' ')}\` in ${u.cwd}`
                     : `- ${u.name}: not run at handoff (runs at regression)`,
                 ),
+                "A unit run that runs out of time with no failing test is 'not finished, no failures': the first time on a card it refuses the handoff so you can try again; the second time the handoff goes on and the suite runs in full in Test. A failing test always refuses.",
               ]
             : []),
+        ].join('\n'),
+      ),
+    );
+  if (brief.handoffUnfinished && brief.regressionUnits?.length)
+    parts.push(
+      section(
+        'Unit suites the runner runs in full',
+        [
+          brief.handoffUnfinished.note,
+          ...brief.regressionUnits.map(
+            (u) => `- ${u.name}: \`${u.cmd.join(' ')}\` in ${u.cwd}, up to ${u.timeoutMin} minutes`,
+          ),
+          'The runner runs and reports them itself; do not run or report them with `aom test suite`. `aom test pass` waits until they pass; a failure is reported with `aom test fail` (the runner adds the failing files).',
         ].join('\n'),
       ),
     );
@@ -559,6 +578,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       section(
         'Merge review',
         `A merge conflict was resolved after the earlier approvals. Review the resolution only: \`git diff ${brief.mergeReview.oldHead ?? '<reviewed commit>'} ${brief.mergeReview.newHead ?? 'HEAD'}\`. The earlier approvals stand.${brief.mergeReview.touched.length ? `\nFiles the resolution touched beyond the merge:\n${brief.mergeReview.touched.map((p) => `- ${p}`).join('\n')}` : ''}`,
+      ),
+    );
+  if (brief.conflictChecksNotRun?.length)
+    parts.push(
+      section(
+        'Checks that did not run after the conflict resolution',
+        `The runner applied a merge-conflict resolution to this branch, but these checks could not run before the move. Run each one now in your worktree and treat a failure like any other finding:\n${brief.conflictChecksNotRun.map((c) => `- \`${c.command}\` (${c.name}): ${c.reason}`).join('\n')}`,
       ),
     );
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));

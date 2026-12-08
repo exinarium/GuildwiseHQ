@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { decryptSecret, encryptSecret } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { coverUrl, imageForNetwork, socialCoverSize } from '../blog/cover.ts';
 import { getRelease } from '../blog/releases.ts';
 import { SocialError } from '../blog/social-client.ts';
 import type { Ctx } from '../context.ts';
@@ -20,8 +21,9 @@ import { badRequest } from '../errors.ts';
 import { socialAlertMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { DestinationError } from '../video/destinations.ts';
+import { crossPostThumbnail } from '../video/thumbnail.ts';
 import { YouTubeError } from '../video/youtube.ts';
-import { blogEnabled } from './blog.ts';
+import { blogEnabled, coverRefOf } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 import { revokeTiktok } from './tiktok.ts';
 
@@ -377,6 +379,8 @@ interface Shareable {
   title: string;
   description: string;
   imageUrl: string;
+  /** A local picture for the networks that upload one (a video cross-post's generated thumbnail). */
+  imageFile?: string;
   text: string;
   tags: string[];
 }
@@ -398,6 +402,11 @@ async function loadShareable(
         `SELECT url, status FROM social_shares WHERE post_id=$1 AND network='youtube' AND source='video'`,
         [c.videoPostId],
       );
+      // the same picture as the video's YouTube thumbnail, when it is a generated one (networks that upload a picture)
+      const imageFile =
+        network === 'bluesky' || network === 'linkedin'
+          ? await crossPostThumbnail(ctx, c.videoPostId).catch(() => undefined)
+          : undefined;
       return {
         live: sp.status === 'approved' && yt?.status === 'sent' && !!yt.url,
         at: sp.approved_at ? new Date(sp.approved_at) : null,
@@ -406,7 +415,8 @@ async function loadShareable(
         link: yt?.url ?? '',
         title: sp.title,
         description: c.summary,
-        imageUrl: `${origin}/blog/cover/${c.coverKey}.png`,
+        imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
+        ...(imageFile ? { imageFile } : {}),
         ...captionFor(network, c.captions, c.summary),
       };
     }
@@ -422,7 +432,7 @@ async function loadShareable(
       link,
       title: sp.title,
       description: c.summary,
-      imageUrl: `${origin}/blog/cover/${c.coverKey}.png`,
+      imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
       ...captionFor(network, c.captions, c.summary),
     };
   }
@@ -437,7 +447,8 @@ async function loadShareable(
     link: `${origin}/blog/${post.slug}?utm_source=${network}&utm_medium=social`,
     title: post.title,
     description: post.summary,
-    imageUrl: `${origin}/blog/cover/${content.coverImage.defaultKey}.png`,
+    // the per-network choice (blog/cover.ts): link-card networks always get a URL
+    imageUrl: imageForNetwork(origin, coverRefOf(post), network).url as string,
     ...captionFor(network, content.social, content.summary),
   };
 }
@@ -471,6 +482,7 @@ async function runShare(ctx: Ctx, share: Record<string, any>): Promise<void> {
       title: item.title,
       description: item.description,
       imageUrl: item.imageUrl,
+      ...(item.imageFile ? { imageFile: item.imageFile } : {}),
     });
     await exec(
       ctx.pool,

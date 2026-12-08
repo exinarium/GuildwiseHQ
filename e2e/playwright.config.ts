@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { BASE_URL, RESULTS_DIR } from './support/env.ts';
+import { BASE_URL, DB_NAME, RESULTS_DIR } from './support/env.ts';
 
 /**
  * Projects that need a Docker daemon. Tester shifts have none: with AOM_E2E_NO_DOCKER=1 (script `full:shift`) they are left
@@ -16,12 +16,15 @@ export const DOCKER_PROJECTS = [
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
 const NO_DOCKER_REASON = 'Docker is not available in tester shifts: run by DevOps';
 
-// The specs share one stack (server on 4601 + aom_e2e database + a mock-adapter runner), so they run
+// The specs share one stack (a server on the run's own port + the run's own database, see support/env.ts, + a mock-adapter runner), so they run
 // in order in a single worker: auth -> pairing -> core-loop -> desk -> chat. Build first: `pnpm e2e` does it.
 const config = defineConfig({
-  metadata: NO_DOCKER
-    ? { excludedProjects: DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })) }
-    : {},
+  metadata: {
+    stack: { database: DB_NAME, baseUrl: BASE_URL },
+    ...(NO_DOCKER
+      ? { excludedProjects: DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })) }
+      : {}),
+  },
   outputDir: `${RESULTS_DIR}/test-results`,
   testDir: './tests',
   testMatch: '**/*.spec.ts',
@@ -43,6 +46,11 @@ const config = defineConfig({
     { name: 'core-loop', testMatch: 'core-loop.spec.ts', dependencies: ['pairing'] },
     { name: 'desk', testMatch: 'desk.spec.ts', dependencies: ['core-loop'] },
     { name: 'desk-mark-read', testMatch: 'desk-mark-read.spec.ts', dependencies: ['desk'] },
+    {
+      name: 'desk-video-manual-post',
+      testMatch: 'desk-video-manual-post.spec.ts',
+      dependencies: ['desk-mark-read'],
+    },
     { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk-mark-read'] },
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
@@ -59,6 +67,8 @@ const config = defineConfig({
     { name: 'second-reviewer', testMatch: 'second-reviewer.spec.ts', dependencies: ['auth'] },
     { name: 'pr-review-daily-cap', testMatch: 'pr-review-daily-cap.spec.ts', dependencies: ['auth'] },
     { name: 'review-settings', testMatch: 'review-settings.spec.ts', dependencies: ['auth'] },
+    // The requirement checklist gate at finalize: its own user, mock runner and project RQG on the toy repo.
+    { name: 'requirement-gap', testMatch: 'requirement-gap.spec.ts', dependencies: ['auth'] },
     { name: 'discovery', testMatch: 'discovery.spec.ts', dependencies: ['auth'] },
     { name: 'discovery-long-name', testMatch: 'discovery-long-name.spec.ts', dependencies: ['auth'] },
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
@@ -69,6 +79,7 @@ const config = defineConfig({
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.
     { name: 'sandbox-leftovers', testMatch: 'sandbox-leftovers.spec.ts', dependencies: ['auth'] },
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
+    { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },
@@ -125,6 +136,20 @@ const config = defineConfig({
     { name: 'ranking', testMatch: 'ranking.spec.ts', dependencies: ['interests-migration'] },
     { name: 'polish', testMatch: 'polish.spec.ts', dependencies: ['ranking'] },
     { name: 'platform', testMatch: 'platform.spec.ts', dependencies: ['polish'] },
+    // Platform settings for Google Analytics (switch + Measurement ID): its own platform administrator.
+    {
+      name: 'platform-analytics-settings',
+      testMatch: 'platform-analytics-settings.spec.ts',
+      dependencies: ['auth'],
+    },
+    { name: 'blog-cover-assets', testMatch: 'blog-cover-assets.spec.ts', dependencies: ['auth'] },
+    // The optional art-direction brief (writer API, platform editor, video drafts): its own platform administrator.
+    { name: 'blog-art-direction', testMatch: 'blog-art-direction.spec.ts', dependencies: ['auth'] },
+    { name: 'blog-composed-cover', testMatch: 'blog-composed-cover.spec.ts', dependencies: ['auth'] },
+    // The cover picker of the platform blog editor: its own platform administrator.
+    { name: 'blog-cover-picker', testMatch: 'blog-cover-picker.spec.ts', dependencies: ['auth'] },
+    // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
+    { name: 'blog-suggest-picture', testMatch: 'blog-suggest-picture.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },
     { name: 'schedules', testMatch: 'schedules.spec.ts', dependencies: ['agent-projects'] },

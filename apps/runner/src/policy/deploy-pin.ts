@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DeployExecPayload } from '@aom/shared';
+import { type DeployExecPayload, isGlibcLoaderEnv } from '@aom/shared';
 
 /** JSON with object keys sorted at every level, so the same command always hashes the same. */
 export function canonicalJson(v: unknown): string {
@@ -56,7 +56,7 @@ export function deployPinHashes(p: DeployExecPayload): { base: string; bound: st
 
 /**
  * Loader and interpreter variables removed from every deploy env, pinned or not (R18-S): they make an unchanged script run
- * other code. `PATH` is replaced by the runner's own.
+ * other code, plus glibc's GLIBC_TUNABLES, GCONV_PATH, LOCPATH and MALLOC_* (see `isGlibcLoaderEnv`). `PATH` is replaced by the runner's own.
  */
 export const STRIPPED_DEPLOY_ENV = [
   'NODE_OPTIONS',
@@ -87,7 +87,8 @@ export function isStrippedDeployVar(name: string): boolean {
   return (
     (STRIPPED_DEPLOY_ENV as readonly string[]).includes(n) ||
     STRIPPED_PREFIXES.some((p) => n.startsWith(p)) ||
-    n === 'GIT_CONFIG'
+    n === 'GIT_CONFIG' ||
+    isGlibcLoaderEnv(n)
   );
 }
 

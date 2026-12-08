@@ -7,7 +7,9 @@ import {
   type VideoStatus,
 } from '@aom/shared';
 import { useEffect, useMemo, useState } from 'react';
+import { errorMessage } from '../../api/client.ts';
 import { useSocialPostAction } from '../../api/queries/blog.ts';
+import { useChooseCover, useCoverState, useRegenerateCover, useStockCover } from '../../api/queries/cover.ts';
 import {
   useEditVideo,
   useRenderAgainShare,
@@ -17,6 +19,7 @@ import {
 } from '../../api/queries/video.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { PHASE_LABEL, PHASE_TONE, safeHref } from '../../lib/video-schedule.ts';
+import { CoverCandidates, hasCoverPicker } from '../blog/CoverCandidates.tsx';
 import {
   Badge,
   Button,
@@ -28,7 +31,8 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
-import { needsRerender, RerenderNotice } from './RerenderNotice.tsx';
+import { MetaDiagnosis } from './MetaDiagnosis.tsx';
+import { needsRerender, ReelsCopyLine, RerenderNotice } from './RerenderNotice.tsx';
 import { ScheduleStep } from './ScheduleStep.tsx';
 
 const STATUS_LABEL = {
@@ -59,6 +63,9 @@ const UPLOAD_LABEL = {
   skipped: 'Skipped',
   locked_private: 'Kept private by YouTube',
 } as const;
+/** The only address the Reel cover preview may have: a composed square served by this site. */
+const SQUARE_PREVIEW_RE = /^\/blog\/cover\/g\/[0-9a-f]{64}-1080x1080\.png$/;
+
 const AUDIT_FORM = 'https://support.google.com/youtube/contact/yt_api_form';
 
 /** About 2.6 spoken words a second, plus a short pause per cue. */
@@ -311,6 +318,33 @@ export function VideoReview({
             </p>
           </>
         )}
+        {post.format === 'long' && post.kind === 'article' && !post.library && (
+          <ThumbnailPicker
+            post={post}
+            lockedReason={
+              post.status === 'approved'
+                ? 'A scheduled video cannot change its thumbnail.'
+                : changed
+                  ? 'Save your changes first to change the thumbnail.'
+                  : undefined
+            }
+          />
+        )}
+        {post.instagramCoverUrl && SQUARE_PREVIEW_RE.test(post.instagramCoverUrl) && (
+          <figure className="mt-2 flex items-center gap-3" data-testid="video-instagram-cover">
+            <img
+              src={post.instagramCoverUrl}
+              alt="The article's branded picture, the Instagram Reel cover"
+              width={108}
+              height={108}
+              className="rounded-card border border-border"
+            />
+            <figcaption className="text-sm text-muted">
+              Instagram Reel cover: the article's branded picture. The feed shows the whole square; the Reels
+              tab shows its centre strip.
+            </figcaption>
+          </figure>
+        )}
         {!post.library && (
           <p className="mt-1 text-xs text-subtle">
             Renders used: {post.rendersUsed} of 3. A preview render or the render before the slot uses one.
@@ -431,6 +465,7 @@ export function VideoReview({
                 <div className="mt-1">
                   <RerenderNotice
                     share={s}
+                    postId={post.id}
                     loading={renderAgain.isPending}
                     onRerender={() =>
                       renderAgain.mutate(
@@ -441,6 +476,17 @@ export function VideoReview({
                   />
                 </div>
               )}
+              <ReelsCopyLine share={s} />
+              {s.network === 'instagram' && s.cover && (
+                <span data-testid="video-share-cover">
+                  {s.cover.status !== 'refused'
+                    ? " · cover image: the article's branded picture"
+                    : s.status === 'sent'
+                      ? ' · posted without the cover image'
+                      : ' · Instagram refused the Reel with its cover image; Retry posts it without the cover image'}
+                </span>
+              )}
+              {s.metaDiagnosis && <MetaDiagnosis diagnosis={s.metaDiagnosis} network={s.network} />}
               {safeHref(s.url) && (
                 <>
                   {' '}
@@ -577,6 +623,40 @@ export function VideoReview({
         <ShortOfPost id={post.shortId} workerRunning={workerRunning} status={status} />
       )}
     </div>
+  );
+}
+
+/** The thumbnail of a long article video, chosen from its article's pictures (hidden when there are none). */
+export function ThumbnailPicker({
+  post,
+  lockedReason,
+}: {
+  post: VideoPost;
+  lockedReason?: string | undefined;
+}) {
+  const state = useCoverState('video', post.id);
+  const choose = useChooseCover('video', post.id);
+  const regenerate = useRegenerateCover('video', post.id);
+  const stock = useStockCover('video', post.id);
+  if (!hasCoverPicker(state.data)) return null;
+  const err = choose.error ?? regenerate.error ?? stock.error;
+  return (
+    <section className="mt-4" data-testid="video-thumbnail-picker">
+      <h3 className="mb-2 text-sm font-semibold text-fg">Thumbnail</h3>
+      <CoverCandidates
+        noun="thumbnail"
+        state={state.data}
+        stock={{ label: 'Thumbnail', options: [] }}
+        onChoose={(k) => choose.mutateAsync(k)}
+        onRegenerate={(b) => regenerate.mutateAsync(b)}
+        onStock={() => stock.mutateAsync(undefined)}
+        busy={
+          choose.isPending ? 'choose' : regenerate.isPending ? 'regenerate' : stock.isPending ? 'stock' : null
+        }
+        lockedReason={lockedReason}
+        error={err ? errorMessage(err) : null}
+      />
+    </section>
   );
 }
 

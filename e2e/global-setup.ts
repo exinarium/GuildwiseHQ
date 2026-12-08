@@ -1,11 +1,19 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import pg from 'pg';
+import {
+  createRunDatabase,
+  dropRunDatabase,
+  quoteIdent,
+  sweepStaleRunDatabases,
+  withAdmin,
+} from '../apps/server/test/helpers/run-database.ts';
 import {
   BASE_URL,
   DATABASE_URL,
   DB_NAME,
+  DB_PINNED,
+  DB_SOURCE,
   E2E_DIR,
   NEWORG,
   ORGMEM,
@@ -25,16 +33,23 @@ function sh(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.Proc
   return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts });
 }
 
-async function recreateDb(): Promise<void> {
-  const c = new pg.Client({ connectionString: PG_ADMIN_URL });
-  await c.connect();
-  try {
-    await c.query(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
-    await c.query(`CREATE DATABASE ${DB_NAME}`);
-  } finally {
-    await c.end();
+async function prepareDb(): Promise<void> {
+  if (DB_PINNED) {
+    await withAdmin(PG_ADMIN_URL, async (c) => {
+      await c.query(`DROP DATABASE IF EXISTS ${quoteIdent(DB_NAME)} WITH (FORCE)`);
+      await c.query(`CREATE DATABASE ${quoteIdent(DB_NAME)}`);
+    });
+    return;
   }
+  await withAdmin(PG_ADMIN_URL, async (c) => {
+    await sweepStaleRunDatabases(c, { pattern: /^aom_e2e_[a-z0-9]+$/, keep: DB_NAME });
+    await createRunDatabase(c, DB_NAME, { replaceMarked: true });
+  });
 }
+
+const dropOwn = async (): Promise<void> => {
+  if (!DB_PINNED) await dropRunDatabase(PG_ADMIN_URL, DB_NAME);
+};
 
 function makeToyRepo(): void {
   mkdirSync(join(E2E_DIR, 'origin'), { recursive: true });
@@ -109,99 +124,109 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.TMP = tmp;
   process.env.TEMP = tmp;
 
-  await recreateDb();
-  makeToyRepo();
-  await Promise.all(
-    [
-      'member@e2e.test',
-      'other@e2e.test',
-      'devops@e2e.test',
-      'sharer@e2e.test',
-      'guest@e2e.test',
-      'tester@e2e.test',
-      'migrant@e2e.test',
-      'scholar@e2e.test',
-      'intaker@e2e.test',
-      'outboxer@e2e.test',
-      'phaser@e2e.test',
-      'reporter@e2e.test',
-      'hygiener@e2e.test',
-      'interester@e2e.test',
-      'scheduler@e2e.test',
-      'installer@e2e.test',
-      'supporter@e2e.test',
-      'tourist@e2e.test',
-      'visitor@e2e.test',
-      SUPER.email,
-      NEWORG.email,
-      ORGMEM.email,
-    ].map(deleteMailFor),
-  );
+  await prepareDb();
+  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}`);
+  let server: ChildProcess | undefined;
+  try {
+    makeToyRepo();
+    await Promise.all(
+      [
+        'member@e2e.test',
+        'other@e2e.test',
+        'devops@e2e.test',
+        'sharer@e2e.test',
+        'guest@e2e.test',
+        'tester@e2e.test',
+        'migrant@e2e.test',
+        'scholar@e2e.test',
+        'intaker@e2e.test',
+        'outboxer@e2e.test',
+        'phaser@e2e.test',
+        'reporter@e2e.test',
+        'hygiener@e2e.test',
+        'interester@e2e.test',
+        'scheduler@e2e.test',
+        'installer@e2e.test',
+        'supporter@e2e.test',
+        'tourist@e2e.test',
+        'visitor@e2e.test',
+        SUPER.email,
+        NEWORG.email,
+        ORGMEM.email,
+      ].map(deleteMailFor),
+    );
 
-  const releaseDir = join(E2E_DIR, 'release');
-  mkdirSync(releaseDir, { recursive: true });
-  writeFileSync(
-    join(releaseDir, 'aom-runner-0.1.0.tgz'),
-    'not a real tarball: the e2e suite never installs it\n',
-  );
+    const releaseDir = join(E2E_DIR, 'release');
+    mkdirSync(releaseDir, { recursive: true });
+    writeFileSync(
+      join(releaseDir, 'aom-runner-0.1.0.tgz'),
+      'not a real tarball: the e2e suite never installs it\n',
+    );
 
-  const env = {
-    ...process.env,
-    DATABASE_URL,
-    // the move spec names fixed DNS answers here (an informational check; the Owner may confirm without it)
-    AOM_DNS_OVERRIDE_FILE: join(E2E_DIR, 'dns.json'),
-    AOM_PORT: String(PORT),
-    AOM_HOST: '127.0.0.1',
-    AOM_PUBLIC_ORIGIN: BASE_URL,
-    AOM_SMTP_URL: SMTP_URL,
-    AOM_SERVE_WEB: 'true',
-    AOM_WEB_DIST: paths.webDist,
-    AOM_RATE_LIMIT: 'false',
-    AOM_TEST_CLOCK: 'true',
-    // "Confirm it's you" and the super-admin idle limit (R4, R5): a day, so stored sessions (storageState) and the clock
-    // jumps of /api/test/clock stay fresh; production refuses values above 600 and 1800 at boot
-    AOM_STEP_UP_WINDOW_SEC: '86400',
-    AOM_SUPER_ADMIN_IDLE_SEC: '86400',
-    AOM_ALLOW_LOCAL_REMOTES: 'true',
-    AOM_MOCK_UI: 'true',
-    // The existing e2e flows were written for the code workflow; new projects default to lean team in production.
-    AOM_DEFAULT_WORKFLOW: 'code',
-    // ...and the lean team flow (code v6: cards wait in Planning for a planner or architect) is not registered, as in the server
-    // suites (createTestApp without `lean`): the flows below are the classic ones, where the builder starts at once.
-    // The help videos record the flow production runs, so their defaults set AOM_E2E_LEAN=1 (e2e/video/defaults.ts).
-    AOM_NO_LEAN_TEAM: process.env.AOM_E2E_LEAN === '1' ? 'false' : 'true',
-    // the first-login tour is off for every user (the tour spec switches it on for its own); it would cover the page under test
-    AOM_TOUR_AUTOSTART: 'false',
-    // phases: re-check a finalized pull request / pushed branch against the working branch every few seconds
-    AOM_MERGE_CHECK_SECONDS: '4',
-    // BA reporter: sweep for signals, expired holds and the daily report every few seconds
-    AOM_REPORTER_SECONDS: '3',
-    // repository hygiene runs only when a spec asks ("Run hygiene now"): the specs move the clock by days
-    AOM_HYGIENE_SCHEDULE: 'false',
-    // schedules: the webhook receivers of the specs listen on this machine
-    AOM_WEBHOOK_ALLOW_PRIVATE: 'true',
-    // public forms: every submission of the suite comes from 127.0.0.1, more than the default 5 at once
-    AOM_FORMS_IP_SUBMIT_BURST: '50',
-    AOM_FORMS_IP_SUBMITS_PER_HOUR: '500',
-    // the "Add a workstation" wizard serves a runner release: a stand-in file is enough, no spec downloads it
-    AOM_RUNNER_RELEASE_DIR: releaseDir,
-    LOG_LEVEL: 'info',
-  };
-  // idempotent: the server's own CLIs create only the accounts that are missing
-  // (AOM_E2E_ADMIN_NAME / AOM_E2E_ADMIN_ORG rename the demo admin and organization for the getting-started video)
-  // through the built CLIs (apps/server/dist): pnpm refuses to run in a worktree whose node_modules is a link
-  await seedE2eAccounts(defaultAccounts(), { env, appDir: join(ROOT, 'apps') });
+    const env = {
+      ...process.env,
+      DATABASE_URL,
+      // the move spec names fixed DNS answers here (an informational check; the Owner may confirm without it)
+      AOM_DNS_OVERRIDE_FILE: join(E2E_DIR, 'dns.json'),
+      AOM_PORT: String(PORT),
+      AOM_HOST: '127.0.0.1',
+      AOM_PUBLIC_ORIGIN: BASE_URL,
+      AOM_SMTP_URL: SMTP_URL,
+      AOM_SERVE_WEB: 'true',
+      AOM_WEB_DIST: paths.webDist,
+      AOM_RATE_LIMIT: 'false',
+      AOM_TEST_CLOCK: 'true',
+      // "Confirm it's you" and the super-admin idle limit (R4, R5): a day, so stored sessions (storageState) and the clock
+      // jumps of /api/test/clock stay fresh; production refuses values above 600 and 1800 at boot
+      AOM_STEP_UP_WINDOW_SEC: '86400',
+      AOM_SUPER_ADMIN_IDLE_SEC: '86400',
+      AOM_ALLOW_LOCAL_REMOTES: 'true',
+      AOM_MOCK_UI: 'true',
+      // The existing e2e flows were written for the code workflow; new projects default to lean team in production.
+      AOM_DEFAULT_WORKFLOW: 'code',
+      // ...and the lean team flow (code v6: cards wait in Planning for a planner or architect) is not registered, as in the server
+      // suites (createTestApp without `lean`): the flows below are the classic ones, where the builder starts at once.
+      // The help videos record the flow production runs, so their defaults set AOM_E2E_LEAN=1 (e2e/video/defaults.ts).
+      AOM_NO_LEAN_TEAM: process.env.AOM_E2E_LEAN === '1' ? 'false' : 'true',
+      // the first-login tour is off for every user (the tour spec switches it on for its own); it would cover the page under test
+      AOM_TOUR_AUTOSTART: 'false',
+      // phases: re-check a finalized pull request / pushed branch against the working branch every few seconds
+      AOM_MERGE_CHECK_SECONDS: '4',
+      // BA reporter: sweep for signals, expired holds and the daily report every few seconds
+      AOM_REPORTER_SECONDS: '3',
+      // repository hygiene runs only when a spec asks ("Run hygiene now"): the specs move the clock by days
+      AOM_HYGIENE_SCHEDULE: 'false',
+      // schedules: the webhook receivers of the specs listen on this machine
+      AOM_WEBHOOK_ALLOW_PRIVATE: 'true',
+      // public forms: every submission of the suite comes from 127.0.0.1, more than the default 5 at once
+      AOM_FORMS_IP_SUBMIT_BURST: '50',
+      AOM_FORMS_IP_SUBMITS_PER_HOUR: '500',
+      // the "Add a workstation" wizard serves a runner release: a stand-in file is enough, no spec downloads it
+      AOM_RUNNER_RELEASE_DIR: releaseDir,
+      LOG_LEVEL: 'info',
+    };
+    // idempotent: the server's own CLIs create only the accounts that are missing
+    // (AOM_E2E_ADMIN_NAME / AOM_E2E_ADMIN_ORG rename the demo admin and organization for the getting-started video)
+    // through the built CLIs (apps/server/dist): pnpm refuses to run in a worktree whose node_modules is a link
+    await seedE2eAccounts(defaultAccounts(), { env, appDir: join(ROOT, 'apps') });
 
-  const log = openSync(paths.serverLog, 'a');
-  const server: ChildProcess = spawn('node', [paths.server], { env, stdio: ['ignore', log, log] });
-  closeSync(log);
-  await waitHealthy();
-  await pinTestClock();
-  writeFileSync(paths.pids, JSON.stringify({ server: server.pid }));
+    const log = openSync(paths.serverLog, 'a');
+    const srv = spawn('node', [paths.server], { env, stdio: ['ignore', log, log] });
+    server = srv;
+    closeSync(log);
+    await waitHealthy();
+    await pinTestClock();
+    writeFileSync(paths.pids, JSON.stringify({ server: srv.pid }));
 
-  return async () => {
-    killAllRunners('SIGTERM');
-    server.kill('SIGTERM');
-    if (process.env.AOM_JOURNEY_KEEP !== '1') killFakeServers(E2E_DIR);
-  };
+    return async () => {
+      killAllRunners('SIGTERM');
+      srv.kill('SIGTERM');
+      if (process.env.AOM_JOURNEY_KEEP !== '1') killFakeServers(E2E_DIR);
+      await dropOwn();
+    };
+  } catch (e) {
+    server?.kill('SIGTERM');
+    await dropOwn();
+    throw e;
+  }
 }

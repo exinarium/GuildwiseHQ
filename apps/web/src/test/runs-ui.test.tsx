@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunLogs } from '../components/runs/RunLogs.tsx';
-import { RunPanel, untilText } from '../components/runs/RunPanel.tsx';
+import { RunPanel, stoppingText, untilText } from '../components/runs/RunPanel.tsx';
 import { RunSettingsTechnical } from '../components/runs/RunSettingsTechnical.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
@@ -733,5 +733,152 @@ describe('run and test settings', () => {
     expect(await screen.findByTestId('run-instructions')).toBeDisabled();
     expect(screen.queryByTestId('run-settings-save')).toBeNull();
     expect(screen.getByText(/Only the project owner changes these/)).toBeInTheDocument();
+  });
+});
+
+describe('environment lifecycle on the panel', () => {
+  it('shows the purpose, the idle line of a manual environment, and keeps it alive while the panel is open', async () => {
+    wrap(<RunPanel env={env({ origin: 'branch', idleMinutes: 30, canTouch: true }) as never} />);
+    expect(screen.getByTestId('run-kind')).toHaveTextContent('Test copy · manual');
+    expect(screen.getByTestId('run-expiry')).toHaveTextContent(/Stops after 30 min without use, at .* \(in /);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(50)}/touch`)).toBe(true),
+    );
+  });
+
+  it('a card test copy names its card and says it is kept while the tester works on it', () => {
+    wrap(<RunPanel env={env({ purpose: 'test', cardRef: 'GWP-77', inUse: true }) as never} />);
+    expect(screen.getByTestId('run-kind')).toHaveTextContent('Test copy for GWP-77');
+    expect(screen.getByTestId('run-expiry')).toHaveTextContent('Kept while the tester works on it.');
+    // a test copy is never kept alive by a panel
+    expect(calls.some((c) => c.url.endsWith('/touch'))).toBe(false);
+  });
+
+  it('could not stop: names the port and its holder, and Stop again stops it once more', async () => {
+    const user = userEvent.setup();
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'stopped',
+            stopCause: 'stopped_by_owner',
+            canStop: true,
+            stopProblem: { ports: [{ port: 5173, pid: 1234, command: 'node' }], checkedAt: 1 },
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stop-problem')).toHaveTextContent(
+      'Could not stop: port 5173 is still held by node (pid 1234).',
+    );
+    expect(screen.queryByTestId('run-stopped')).toBeNull();
+    await user.click(screen.getByTestId('run-stop-again'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url === `/api/runs/${ID(50)}/stop`)).toBe(true),
+    );
+  });
+
+  it('a queued environment says what it waits for, and a running one shows its own URLs', () => {
+    const { unmount } = wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'queued',
+            activity: 'waiting for the environment of GWP-77 to stop',
+            queue: { label: 'GWP-77', envId: ID(51), ports: [5173], since: new Date().toISOString() },
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-state')).toHaveTextContent('Queued');
+    expect(screen.getByTestId('run-queue')).toHaveTextContent(
+      'Queued: waiting for the environment of GWP-77 to stop',
+    );
+    expect(screen.getByTestId('run-queue')).toHaveTextContent('5173');
+    unmount();
+    wrap(
+      <RunPanel
+        env={env({ urls: { baseUrl: 'http://localhost:24002', apiUrl: 'http://localhost:24001' } }) as never}
+      />,
+    );
+    expect(screen.getByTestId('run-urls')).toHaveTextContent('App: http://localhost:24002');
+    expect(screen.getByTestId('run-urls')).toHaveTextContent('API: http://localhost:24001');
+  });
+
+  it('a stopped environment says why in plain words', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'stopped',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'verdict',
+            stopCause: 'card_left_test',
+            canStop: false,
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(the card left Test)');
+  });
+});
+
+describe('a stop the runner does not confirm', () => {
+  const at = Date.parse('2026-12-08T10:00:00Z');
+  const ago = (min: number) => new Date(at - min * 60_000).toISOString();
+
+  it('stoppingText says how long and whether the stop was sent again', () => {
+    expect(stoppingText(ago(7), null, at)).toBe('Stopping for 7 min.');
+    expect(stoppingText(ago(0.5), null, at)).toBe('Stopping for less than a minute.');
+    expect(stoppingText(ago(75), null, at)).toBe('Stopping for 1 h 15 min.');
+    expect(stoppingText(ago(12), ago(2), at)).toBe('Stopping for 12 min. The stop was sent again 2 min ago.');
+  });
+
+  it('the panel shows the stopping line and the re-send note', () => {
+    const { unmount } = wrap(
+      <RunPanel
+        env={
+          env({ state: 'stopping', stoppingSince: new Date(Date.now() - 7 * 60_000).toISOString() }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopping')).toHaveTextContent('Stopping for 7 min.');
+    expect(screen.queryByTestId('run-stop-resent')).toBeNull();
+    unmount();
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'stopping',
+            stoppingSince: new Date(Date.now() - 12 * 60_000).toISOString(),
+            stopResentAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stop-resent')).toHaveTextContent('The stop was sent again 2 min ago.');
+  });
+
+  it('an environment ended by the timeout shows the reason', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            stoppedAt: new Date().toISOString(),
+            stopReason: 'failed',
+            stopCause: 'card_left_test',
+            stopTimedOut: true,
+            failureReason: 'no stop confirmation from the runner',
+            lastError: 'no stop confirmation from the runner',
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the runner)');
+    expect(screen.getByTestId('run-stopped')).not.toHaveTextContent('the card left Test');
+    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the runner');
   });
 });

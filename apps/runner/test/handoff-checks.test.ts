@@ -148,6 +148,85 @@ describe('checks at aom handoff', () => {
     expect(comments()[0]?.checks?.[0]).toMatchObject({ name: 'lint', status: 'timeout' });
   }, 120_000);
 
+  it('a call that waits too long answers "still running" (nothing sent, nothing posted); the repeat call joins the same run and hands off once', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const posts: Post[] = [];
+    await run(
+      { suites: [slow], detect: false },
+      async (wt, post) => {
+        commit(wt, 'a.txt', 'ok\n', 'change');
+        posts.push(await post());
+        expect(outcomes()).toHaveLength(0);
+        posts.push(await post());
+      },
+      {},
+      { handoffCallWaitMs: 2000 },
+    );
+    expect(posts[0]?.json.accepted).toBe(false);
+    expect(posts[0]?.json.error).toContain('the handoff checks are still running');
+    expect(posts[0]?.json.error).toContain('Run the same command again');
+    expect(posts[1]?.json.accepted).toBe(true);
+    expect(outcomes()).toHaveLength(1);
+    expect(comments()).toHaveLength(0);
+  }, 60_000);
+
+  it('a tester: files changed in the worktree while the checks ran refuse the joining call', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const checks = { suites: [slow], detect: false };
+    const posts: Post[] = [];
+    const adapter = new ScriptedAdapter(async (i, ctl) => {
+      const post = () =>
+        ctl.post('/v1/report', { report: { kind: 'outcome', outcomeId: 'handoff', note: 'done' } });
+      // a tester may only change E2E files: the post-shift guard passes, so the calls reach the checks
+      execFileSync('mkdir', ['-p', join(i.cwd, 'e2e')]);
+      writeFileSync(join(i.cwd, 'e2e', 'a.spec.ts'), 'ok\n');
+      sh(i.cwd, 'git', ['add', '-A']);
+      execFileSync('git', ['commit', '-q', '-m', 'spec'], { cwd: i.cwd });
+      posts.push(await post());
+      writeFileSync(join(i.cwd, 'e2e', 'half.spec.ts'), 'x\n');
+      posts.push(await post());
+    });
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]), handoffCallWaitMs: 2000 });
+    const tester = BUILTIN_ROLES.find((r) => r.key === 'tester')!;
+    const base = makeShiftStart({ stage: 'build', remoteNormalized: h.repo.remoteNormalized }) as {
+      agent: Record<string, unknown>;
+    };
+    h.server.send(
+      'shift.start',
+      makeShiftStart({
+        stage: 'build',
+        remoteNormalized: h.repo.remoteNormalized,
+        outcomes: [{ id: 'handoff', label: 'Hand off', kind: 'success', data: 'none' }],
+        briefExtra: { checks },
+        startExtra: { agent: { ...base.agent, roleKey: 'tester', permissions: tester.permissions } },
+      }),
+    );
+    await h.server.waitFor('shift.ended', undefined, 60_000);
+    expect(posts[0]?.json.error).toContain('the handoff checks are still running');
+    expect(posts[1]?.json.accepted).toBe(false);
+    expect(posts[1]?.json.error).toContain('changed while the checks ran');
+    expect(outcomes()).toHaveLength(0);
+  }, 60_000);
+
+  it('a call at another commit while the checks run is refused naming the running commit', async () => {
+    const slow = fmtCheck({ name: 'slow', cmd: ['sh', '-c', 'sleep 3'] });
+    const posts: Post[] = [];
+    await run(
+      { suites: [slow], detect: false },
+      async (wt, post) => {
+        commit(wt, 'a.txt', 'ok\n', 'change');
+        posts.push(await post());
+        commit(wt, 'b.txt', 'ok\n', 'more');
+        posts.push(await post());
+      },
+      {},
+      { handoffCallWaitMs: 500 },
+    );
+    expect(posts[1]?.json.accepted).toBe(false);
+    expect(posts[1]?.json.error).toMatch(/earlier `aom handoff` \(commit [0-9a-f]{8}\) are still running/);
+    expect(outcomes()).toHaveLength(0);
+  }, 60_000);
+
   it('a failing E2E test file on the card branch is deferred (owed by the tester) for a builder; it refuses the tester of a tests-only build', async () => {
     // the check fails on BAD-FORMAT in src or in the E2E specs, naming the file
     const fmt = fmtCheck({

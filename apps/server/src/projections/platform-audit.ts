@@ -395,6 +395,48 @@ export const platformAuditProjectors: Record<string, Projector> = {
       details: { postId: p.postId, slug: p.content.slug, by: p.by },
     };
   }),
+  BlogPostCoverChosen: always(async (tx, e) => {
+    const p = ev<'BlogPostCoverChosen'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
+    return {
+      action: e.event.type,
+      summary: `Blog post cover ${p.generated ? (p.generated.assetKey ? 'chosen' : 'brief stored') : 'cleared'}: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, assetKey: p.generated?.assetKey ?? null, by: p.by },
+    };
+  }),
+  BlogPostStockCoverChosen: always(async (tx, e) => {
+    const p = ev<'BlogPostStockCoverChosen'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
+    return {
+      action: e.event.type,
+      summary: `Blog post switched to a stock cover: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, key: p.key, by: p.by },
+    };
+  }),
+  CoverRegenerationRequested: always(async (tx, e) => {
+    const p = ev<'CoverRegenerationRequested'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.blogPostId]);
+    return {
+      action: e.event.type,
+      summary: `New cover pictures requested: ${post?.title ?? p.blogPostId}`,
+      details: { subject: p.subject, blogPostId: p.blogPostId, briefEdited: !!p.brief },
+    };
+  }),
+  BlogPostCoverComposed: always(async (tx, e) => {
+    const p = ev<'BlogPostCoverComposed'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
+    const why =
+      p.reason === 'title_changed'
+        ? ' (title changed)'
+        : p.reason === 'background_changed'
+          ? ' (picture changed)'
+          : '';
+    return {
+      action: e.event.type,
+      summary: `Blog post image ${p.composed ? 'made' : `removed${why}`}: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, assetKey: p.composed?.assetKey ?? null, reason: p.reason ?? null },
+    };
+  }),
   BlogPostPublished: always(async (tx, e) => {
     const p = ev<'BlogPostPublished'>(e).payload;
     const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
@@ -629,6 +671,16 @@ export const platformAuditProjectors: Record<string, Projector> = {
       details: { postId: p.postId, revision: p.revision },
     };
   }),
+  VideoThumbnailChosen: always(async (tx, e) => {
+    const p = ev<'VideoThumbnailChosen'>(e).payload;
+    const post = await one<{ title: string }>(tx, 'SELECT title FROM video_posts WHERE id=$1', [p.postId]);
+    const what = 'assetKey' in p.choice ? 'a generated picture' : 'the plain template';
+    return {
+      action: e.event.type,
+      summary: `Video thumbnail set to ${what}: ${post?.title ?? p.postId}`,
+      details: { postId: p.postId, assetKey: 'assetKey' in p.choice ? p.choice.assetKey : null },
+    };
+  }),
   VideoPostRejected: always(async (tx, e) => {
     const p = ev<'VideoPostRejected'>(e).payload;
     const post = await one<{ title: string }>(tx, 'SELECT title FROM video_posts WHERE id=$1', [p.postId]);
@@ -735,6 +787,41 @@ export const platformAuditProjectors: Record<string, Projector> = {
       action: e.event.type,
       summary: `${name} turned ${p.value ? 'on' : 'off'}${p.unlinked ? ` (${p.unlinked} unsigned workstation(s) unlinked)` : ''}`,
       details: { key: p.key, value: p.value, ...(p.unlinked !== undefined ? { unlinked: p.unlinked } : {}) },
+      meta: p.meta,
+    };
+  }),
+  PlatformAnalyticsSettingChanged: always(async (_tx, e) => {
+    const p = ev<'PlatformAnalyticsSettingChanged'>(e).payload;
+    const summary =
+      p.key === 'analyticsEnabled'
+        ? `Google Analytics turned ${p.after ? 'on' : 'off'}`
+        : p.after === null
+          ? `Google Analytics Measurement ID cleared (was ${p.before})`
+          : p.before === null
+            ? `Google Analytics Measurement ID set to ${p.after}`
+            : `Google Analytics Measurement ID changed from ${p.before} to ${p.after}`;
+    return {
+      action: e.event.type,
+      summary,
+      details: { key: p.key, before: p.before, after: p.after },
+      meta: p.meta,
+    };
+  }),
+  AnalyticsReportingChanged: always(async (_tx, e) => {
+    const p = ev<'AnalyticsReportingChanged'>(e).payload;
+    const text: Record<(typeof p.change)[number], string> = {
+      propertyId: p.propertyId ? `property ID changed to ${p.propertyId}` : 'property ID changed',
+      clientId: 'client ID changed',
+      clientSecretReplaced: 'client secret replaced',
+      connected: 'connected',
+      disconnected: 'disconnected',
+      reconnectNeeded: 'reconnect needed',
+    };
+    const words = p.change.map((c) => text[c]);
+    return {
+      action: e.event.type,
+      summary: `Google Analytics reporting: ${words.join(', ')}${p.by === null ? ' (system change)' : ''}`,
+      details: { change: p.change, ...(p.propertyId !== undefined ? { propertyId: p.propertyId } : {}) },
       meta: p.meta,
     };
   }),

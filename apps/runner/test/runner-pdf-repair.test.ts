@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A pinned linux-x64 build whose digest is that of a tiny stored zip built here, so the real verified installer runs
@@ -58,6 +58,7 @@ import { ensurePolicyKey } from '../src/policy/integrity.ts';
 import type { PdfRenderer, PdfStatus } from '../src/storage/pdf.ts';
 import { resetEnsureLockForTests, withEnsureLock } from '../src/toolchain/ensure-lock.ts';
 import { type ExecResult, type Executor, realExecutor } from '../src/toolchain/exec.ts';
+import { runnerChromiumStatus } from '../src/toolchain/playwright.ts';
 import { toolchainsRoot } from '../src/toolchain/user-install.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, makeRepo, tmp } from './helpers.ts';
@@ -111,6 +112,37 @@ describe('PDF renderer repair at runner start (seams)', () => {
     expect(calls.status).toBe(1);
     expect(ensure).not.toHaveBeenCalled();
   });
+
+  it.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
+    'a ready browser without DEPENDENCIES_VALIDATED is completed through the same ensure, once',
+    async () => {
+      const tc = tmp('aom-pdfrep-tc-');
+      const c = runnerChromiumStatus({ root: tc });
+      if (!c.supported) throw new Error(c.reason);
+      const dir = join(c.browsersPath, `chromium_headless_shell-${c.revision}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '');
+      const { pdf } = fake({ ready: true, executablePath: '/x', browsersPath: c.browsersPath });
+      const ensure = vi.fn(async () => {
+        writeFileSync(join(dir, 'DEPENDENCIES_VALIDATED'), '');
+        return { status: 'ok' };
+      });
+      h = await startHarness(
+        {},
+        { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure, toolchainsRoot: tc },
+      );
+      await settle();
+      expect(ensure).toHaveBeenCalledTimes(1);
+      // complete now: a later start leaves it alone
+      const runner = h.runner as unknown as {
+        repairPdfRenderer(): void;
+        pdfRepairRun?: { done: Promise<void> };
+      };
+      runner.repairPdfRenderer();
+      await runner.pdfRepairRun?.done;
+      expect(ensure).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('does nothing on an unpinned platform or while the tool folder is untrusted: no download', async () => {
     for (const reason of ['unpinned', 'untrusted'] as const) {
@@ -176,11 +208,12 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
     });
     afterEach(() => vi.unstubAllEnvs());
 
-    async function world() {
+    async function world(o: { failDownload?: boolean } = {}) {
       const policyDir = tmp('aom-pdfrep-policy-');
       ensurePolicyKey(policyDir);
       const home = tmp('aom-pdfrep-home-');
       const tc = toolchainsRoot(home);
+      vi.stubEnv('HOME', home);
       mkdirSync(join(tc, 'bin'), { recursive: true });
       writeFileSync(join(tc, 'bin', 'tool'), '#!/bin/sh\n', { mode: 0o755 });
       const downloads: string[] = [];
@@ -196,6 +229,7 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
             home: () => home,
             accountHome: () => home,
             download: async (url: string, dest: string) => {
+              if (o.failDownload) throw new Error('connection reset');
               downloads.push(url);
               writeFileSync(dest, pinned.zip);
             },
@@ -214,7 +248,14 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
         return runner.pdfRepairRun?.done as Promise<void>;
       };
       const marker = join(tc, 'playwright-browsers', 'chromium_headless_shell-1254', 'INSTALLATION_COMPLETE');
-      return { policyDir, tc, downloads, m, repair, marker };
+      const deps = join(dirname(marker), 'DEPENDENCIES_VALIDATED');
+      /** The tool folder's verdict, as the runner's check computes it (TreePins with the runner's tool folder). */
+      const status = () => {
+        const p = new TreePins(policyDir, () => {}, { toolchainsRoot: tc, racyMs: 0, memoryCache: true });
+        const now = p.fullHash(tc);
+        return now.kind === 'ok' && now.hash === p.read().roots[tc] ? 'ok' : 'changed';
+      };
+      return { policyDir, tc, downloads, m, repair, marker, deps, status };
     }
 
     it('waits for the ensure lock, then downloads once into the shared cache and pins the folder', async () => {
@@ -232,6 +273,56 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')(
       expect(w.downloads[0]).toContain('cdn.playwright.dev');
       expect(existsSync(w.marker)).toBe(true);
       expect(new TreePins(w.policyDir).read().roots[w.tc]).toBeDefined();
+    });
+
+    it('after the repair the tool folder check is clean: both markers are pinned with the browser', async () => {
+      const w = await world();
+      const pinBefore = new TreePins(w.policyDir).read().roots[w.tc];
+      await w.repair();
+      expect(w.downloads).toHaveLength(1);
+      expect(existsSync(w.marker)).toBe(true);
+      expect(existsSync(w.deps)).toBe(true);
+      expect(new TreePins(w.policyDir).read().roots[w.tc]).not.toBe(pinBefore);
+      expect(w.status()).toBe('ok');
+      // Playwright's launch-time host check rewrites its marker (empty), and again 30 days later: still clean
+      writeFileSync(w.deps, '');
+      const old = new Date(Date.now() - 31 * 24 * 3600_000);
+      utimesSync(w.deps, old, old);
+      expect(w.status()).toBe('ok');
+    });
+
+    it('a browser installed without DEPENDENCIES_VALIDATED is completed and pinned, with no download', async () => {
+      const w = await world();
+      const dir = dirname(w.marker);
+      mkdirSync(join(dir, 'chrome-headless-shell-linux64'), { recursive: true });
+      writeFileSync(join(dir, 'chrome-headless-shell-linux64', 'chrome-headless-shell'), '#!shell', {
+        mode: 0o755,
+      });
+      writeFileSync(w.marker, '');
+      new TreePins(w.policyDir, () => {}, { toolchainsRoot: w.tc }).pin([w.tc]);
+      const pinBefore = new TreePins(w.policyDir).read().roots[w.tc];
+      await w.repair();
+      expect(w.downloads).toEqual([]);
+      expect(existsSync(w.deps)).toBe(true);
+      expect(new TreePins(w.policyDir).read().roots[w.tc]).not.toBe(pinBefore);
+      expect(w.status()).toBe('ok');
+    });
+
+    it('a hand-made change in the browser folder is still flagged after the repair', async () => {
+      const w = await world();
+      await w.repair();
+      expect(w.status()).toBe('ok');
+      writeFileSync(join(dirname(w.marker), 'chrome-headless-shell-linux64', 'extra'), 'x');
+      expect(w.status()).toBe('changed');
+    });
+
+    it('a failed download leaves the pin and the folder as they were', async () => {
+      const w = await world({ failDownload: true });
+      const pinBefore = new TreePins(w.policyDir).read().roots[w.tc];
+      await w.repair();
+      expect(existsSync(dirname(w.marker))).toBe(false);
+      expect(new TreePins(w.policyDir).read().roots[w.tc]).toBe(pinBefore);
+      expect(w.status()).toBe('ok');
     });
 
     it('two repairs at once download once', async () => {

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type Actor,
   BACKLOG_CARD_PRIORITY,
   BACKLOG_SEND_MAX,
   BACKLOG_SUGGEST_PER_SHIFT,
   type BacklogFilter,
   type BacklogItemDto,
+  type BacklogLinkedCard,
   type BacklogSendResult,
   BacklogSuggestParams,
   backlogContextBlock,
@@ -20,15 +22,15 @@ import { loadVisibleProject, visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { conflict, forbidden, HttpError, notFound } from '../errors.ts';
+import { conflict, forbidden, HttpError, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { baIntakeIn } from './ba-intake.ts';
-import { projectScope, userActor } from './common.ts';
+import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { hasActiveBa } from './spec-card.ts';
 
 const ITEM_SELECT = `SELECT b.*, p.key AS project_key FROM backlog_items b JOIN projects p ON p.id = b.project_id`;
 
-export function backlogItemDto(r: Row): BacklogItemDto {
+export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): BacklogItemDto {
   return {
     id: r.id,
     projectId: r.project_id,
@@ -47,9 +49,11 @@ export function backlogItemDto(r: Row): BacklogItemDto {
             agentName: r.source_agent_name ?? 'An agent',
             cardRef: r.source_card_ref ?? null,
           }
-        : { kind: 'owner' },
+        : { kind: 'owner', ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}) },
     cardRef: r.card_ref ?? null,
     cardId: r.card_id ?? null,
+    linkedCards: links,
+    droppedByCardRef: r.dropped_by_card_ref ?? null,
     createdAt: iso(r.created_at) as string,
     updatedAt: iso(r.updated_at) as string,
   };
@@ -103,7 +107,11 @@ export async function listBacklog(
       visible,
     ]);
   }
-  const dtos = all.map(backlogItemDto);
+  const links = await linkedCardsOf(
+    ctx.pool,
+    all.map((r) => r.id as string),
+  );
+  const dtos = all.map((r) => backlogItemDto(r, links.get(r.id) ?? []));
   const tags = [...new Set(dtos.flatMap((i) => i.tags))].sort();
   return { items: filterBacklog(dtos, filter), tags };
 }
@@ -113,11 +121,37 @@ export async function getBacklogItem(
   user: AuthSession['user'],
   itemId: string,
 ): Promise<BacklogItemDto> {
-  return backlogItemDto(await loadItem(ctx.pool, user, itemId));
+  return itemDto(ctx.pool, await loadItem(ctx.pool, user, itemId));
+}
+
+/** The cards linked to each item (cards that will close it), in card number order. */
+export async function linkedCardsOf(
+  db: Queryable,
+  itemIds: string[],
+): Promise<Map<string, BacklogLinkedCard[]>> {
+  const out = new Map<string, BacklogLinkedCard[]>();
+  if (!itemIds.length) return out;
+  const found = await rows(
+    db,
+    `SELECT l.item_id, c.id, c.ref, c.title, c.status FROM backlog_item_cards l JOIN cards c ON c.id = l.card_id
+      WHERE l.item_id = ANY($1::uuid[]) ORDER BY c.number`,
+    [itemIds],
+  );
+  for (const r of found) {
+    const list = out.get(r.item_id) ?? [];
+    list.push({ cardId: r.id, ref: r.ref, title: r.title, status: r.status });
+    out.set(r.item_id, list);
+  }
+  return out;
+}
+
+/** One item with its linked cards. */
+async function itemDto(db: Queryable, r: Row): Promise<BacklogItemDto> {
+  return backlogItemDto(r, (await linkedCardsOf(db, [r.id])).get(r.id) ?? []);
 }
 
 export type BacklogActor =
-  | { kind: 'owner'; user: AuthSession['user'] }
+  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string }
   | {
       kind: 'agent';
       agentId: string;
@@ -141,7 +175,12 @@ export async function addBacklogItemIn(
   const itemId = randomUUID();
   const source =
     by.kind === 'owner'
-      ? ({ kind: 'owner', userId: by.user.id } as const)
+      ? ({
+          kind: 'owner',
+          userId: by.user.id,
+          ...(by.cardId ? { cardId: by.cardId } : {}),
+          ...(by.cardRef ? { cardRef: by.cardRef } : {}),
+        } as const)
       : ({
           kind: 'agent',
           agentId: by.agentId,
@@ -221,8 +260,38 @@ export async function editBacklogItem(
         scope,
       });
     if (events.length) await ctx.store.append(events, { tx });
-    return backlogItemDto((await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
+    return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
   });
+}
+
+/** Who drops an item: a manager (after `assertManager`), or a linked card that finished. */
+export type DropBy =
+  | { kind: 'user'; user: AuthSession['user'] }
+  | { kind: 'card'; cardId: string; cardRef: string };
+
+/**
+ * The one drop: an Open item gets `BacklogItemDropped`. A person passed `assertManager` first; a card drop is authorised
+ * by the card finishing (system actor), and the event names the card.
+ */
+export async function dropBacklogItemIn(ctx: Ctx, tx: Tx, item: Row, by: DropBy): Promise<void> {
+  assertOpen(item);
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.backlog(item.id),
+        event: {
+          type: 'BacklogItemDropped',
+          payload: {
+            itemId: item.id,
+            ...(by.kind === 'card' ? { cardId: by.cardId, cardRef: by.cardRef } : {}),
+          },
+        },
+        actor: by.kind === 'user' ? userActor(by.user.id) : SYSTEM_ACTOR,
+        scope: projectScope(item.org_id, item.project_id),
+      },
+    ],
+    { tx },
+  );
 }
 
 export async function dropBacklogItem(
@@ -233,20 +302,125 @@ export async function dropBacklogItem(
   return withAppendTx(ctx.pool, async (tx) => {
     const item = await loadItem(tx, user, itemId, true);
     await assertManager(tx, user, item.org_id);
-    assertOpen(item);
+    await dropBacklogItemIn(ctx, tx, item, { kind: 'user', user });
+    return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
+  });
+}
+
+export type UnlinkReason = 'removed' | 'card_cancelled' | 'card_split';
+/** A card row (`id`, `ref`, `org_id`, `project_id` are used). */
+type LinkCard = Row;
+
+/**
+ * Links open backlog items of the card's project to the card. Every id is checked first; on any problem (unknown, other
+ * project, not open) nothing is written and one error names them all. Linking an already linked item does nothing.
+ */
+export async function linkBacklogItemsIn(
+  ctx: Ctx,
+  tx: Tx,
+  card: LinkCard,
+  itemIds: readonly string[] | undefined,
+  actor: Actor,
+): Promise<string[]> {
+  const ids = [...new Set(itemIds ?? [])];
+  if (!ids.length) return [];
+  const found = await rows(
+    tx,
+    'SELECT id, project_id, status, title FROM backlog_items WHERE id = ANY($1::uuid[]) FOR UPDATE',
+    [ids],
+  );
+  const byId = new Map(found.map((r) => [r.id as string, r]));
+  const problems: string[] = [];
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (!r || r.project_id !== card.project_id) problems.push(`${id} (not a backlog item of this project)`);
+    else if (r.status !== 'open')
+      problems.push(`${id} "${r.title}" (${r.status === 'done' ? 'already became a card' : 'dropped'})`);
+  }
+  if (problems.length)
+    throw unprocessable('backlog_link_invalid', `cannot link backlog items: ${problems.join('; ')}`);
+  const linked = new Set(
+    (
+      await rows(
+        tx,
+        'SELECT item_id FROM backlog_item_cards WHERE card_id=$1 AND item_id = ANY($2::uuid[])',
+        [card.id, ids],
+      )
+    ).map((r) => r.item_id as string),
+  );
+  const fresh = ids.filter((id) => !linked.has(id));
+  if (fresh.length)
     await ctx.store.append(
-      [
-        {
-          streamId: streamId.backlog(itemId),
-          event: { type: 'BacklogItemDropped', payload: { itemId } },
-          actor: userActor(user.id),
-          scope: projectScope(item.org_id, item.project_id),
+      fresh.map((itemId) => ({
+        streamId: streamId.backlog(itemId),
+        event: {
+          type: 'BacklogItemLinked' as const,
+          payload: { itemId, cardId: card.id, cardRef: card.ref },
         },
-      ],
+        actor,
+        scope: projectScope(card.org_id, card.project_id),
+      })),
       { tx },
     );
-    return backlogItemDto((await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
-  });
+  return ids;
+}
+
+/** Removes links between the card and these items; an item that is not linked to the card is a no-op. */
+export async function unlinkBacklogItemsIn(
+  ctx: Ctx,
+  tx: Tx,
+  card: LinkCard,
+  itemIds: readonly string[] | undefined,
+  reason: UnlinkReason,
+  actor: Actor,
+): Promise<string[]> {
+  const ids = [...new Set(itemIds ?? [])];
+  if (!ids.length) return [];
+  const linked = (
+    await rows(
+      tx,
+      'SELECT item_id FROM backlog_item_cards WHERE card_id=$1 AND item_id = ANY($2::uuid[]) ORDER BY item_id',
+      [card.id, ids],
+    )
+  ).map((r) => r.item_id as string);
+  if (linked.length)
+    await ctx.store.append(
+      linked.map((itemId) => ({
+        streamId: streamId.backlog(itemId),
+        event: {
+          type: 'BacklogItemUnlinked' as const,
+          payload: { itemId, cardId: card.id, cardRef: card.ref, reason },
+        },
+        actor,
+        scope: projectScope(card.org_id, card.project_id),
+      })),
+      { tx },
+    );
+  return linked;
+}
+
+/** Split: the parent's links on a child. Open items only; a non-open item is skipped (never fails the split). */
+export async function copyBacklogLinksIn(
+  ctx: Ctx,
+  tx: Tx,
+  parent: LinkCard,
+  child: LinkCard,
+  actor: Actor,
+): Promise<void> {
+  const open = await rows(
+    tx,
+    `SELECT l.item_id FROM backlog_item_cards l JOIN backlog_items b ON b.id = l.item_id
+      WHERE l.card_id=$1 AND b.status='open' AND b.project_id=$2 ORDER BY l.linked_at, l.item_id`,
+    [parent.id, child.project_id],
+  );
+  if (open.length)
+    await linkBacklogItemsIn(
+      ctx,
+      tx,
+      child,
+      open.map((r) => r.item_id as string),
+      actor,
+    );
 }
 
 /**

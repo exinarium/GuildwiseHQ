@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CardAttachmentDtoSchema } from '../attachments/index.ts';
+import { CardBacklogItem } from '../backlog/index.ts';
 import { E2eChangeEntrySchema } from '../cards/e2e-changes.ts';
 import { NeedsSplitProposalSchema, NeedsSplitRecordSchema } from '../cards/needs-split.ts';
 import {
@@ -152,6 +153,8 @@ export const CardDtoSchema = z.object({
       landed: z.boolean().optional(),
     }),
   ),
+  /** Backlog items this card will close (they drop when it finishes). Only on the card detail, never on board lists. */
+  backlogItems: z.array(CardBacklogItem).optional(),
   /** A design made before dependencies landed: the assumptions to review, and the review once done (backlog #80). */
   designReview: z
     .object({
@@ -291,6 +294,10 @@ export const CardDetailResponseSchema = z.object({
   transitions: z.array(TransitionDtoSchema),
   /** Edits and risk tier overrides, shown in the timeline between the transitions (ordered by time). */
   activity: z.array(CardActivityDtoSchema).default([]),
+  /** Backlog items filed when the owner finished the card without a required item (GWP-114). */
+  followUps: z
+    .array(z.object({ backlogItemId: z.uuid(), title: z.string(), status: z.string(), cardRef: z.string() }))
+    .optional(),
   threadId: z.uuid().nullable(),
   thread: z.array(ThreadMessageDtoSchema),
   /** Files attached to the card (metadata; the bytes come from `/api/cards/:id/attachments/:attachmentId`). */

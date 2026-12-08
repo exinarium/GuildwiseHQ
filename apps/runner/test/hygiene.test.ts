@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hygieneRepo, runHygiene } from '../src/devops/hygiene.ts';
+import { noteOriginTips } from '../src/git/origin-seen.ts';
 import { cleanupTmp, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -350,7 +351,12 @@ function pushedCommit(repo: TestRepo, file: string, text: string) {
 }
 
 /** Somebody force-pushes main: the last `drop` commits are removed and one new commit is added. */
-function forceRewrite(repo: TestRepo, drop: number, file = 'fixed.txt') {
+/**
+ * Origin's main is force-pushed. The runner had read origin's earlier tip before (an earlier hygiene run's ls-remote):
+ * that record, not the clone's remote-tracking reflog, is how a rewrite is told.
+ */
+async function forceRewrite(repo: TestRepo, drop: number, file = 'fixed.txt') {
+  await noteOriginTips(repo.clone, [['main', sh(repo.origin, 'git', ['rev-parse', 'main'])]], 'ls-remote');
   const other = join(tmp(), 'rewriter');
   sh(repo.root, 'git', ['clone', repo.origin, other]);
   sh(other, 'git', ['checkout', 'main']);
@@ -366,7 +372,7 @@ describe('repository hygiene: a rewritten (force-pushed) working branch is follo
     const repo = makeRepo();
     pushedCommit(repo, 'stale1.txt', 'a');
     pushedCommit(repo, 'stale2.txt', 'b');
-    forceRewrite(repo, 2);
+    await forceRewrite(repo, 2);
     const rewritten = originHead(repo);
     write(repo, 'README.md', '# my edit\n');
 
@@ -388,7 +394,7 @@ describe('repository hygiene: a rewritten (force-pushed) working branch is follo
   it('not checked out: the branch is moved to the new remote, nothing pushed', async () => {
     const repo = makeRepo();
     pushedCommit(repo, 'stale1.txt', 'a');
-    forceRewrite(repo, 1);
+    await forceRewrite(repo, 1);
     const rewritten = originHead(repo);
     sh(repo.clone, 'git', ['checkout', '-b', 'feature/x']);
 
@@ -408,7 +414,7 @@ describe('repository hygiene: a rewritten (force-pushed) working branch is follo
     sh(repo.clone, 'git', ['add', '-A']);
     sh(repo.clone, 'git', ['commit', '-m', 'my unpushed work']);
     const localTip = sh(repo.clone, 'git', ['rev-parse', 'HEAD']);
-    forceRewrite(repo, 1);
+    await forceRewrite(repo, 1);
     const rewritten = originHead(repo);
     const branchesBefore = sh(repo.origin, 'git', ['branch', '--list']);
 
@@ -565,7 +571,7 @@ describe('gate-fixes-2 F6a: while a card shift runs, hygiene still fetches, chec
   it('busy, working branch rewritten on origin: not realigned, nothing pushed', async () => {
     const repo = makeRepo();
     pushedCommit(repo, 'stale1.txt', 'a');
-    forceRewrite(repo, 1);
+    await forceRewrite(repo, 1);
     const rewritten = originHead(repo);
     const wt = busyCard(repo);
     const head = sh(repo.clone, 'git', ['rev-parse', 'main']);

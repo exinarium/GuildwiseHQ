@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
+  artDirectionPrompt,
   type BlogContent,
   buildDescription,
   buildHashtags,
+  checkArtDirection,
   cleanWorkerVersion,
   DEFAULT_VIDEO_SETTINGS,
   type EditVideoPostRequest,
@@ -12,6 +15,8 @@ import {
   type HashtagPools,
   isLibraryRef,
   isScheduleSlot,
+  type MetaDiagnosis,
+  MetaDiagnosisSchema,
   nextFreeSlot,
   type PatchVideoSettingsRequest,
   type Release,
@@ -42,6 +47,7 @@ import {
   type VideoPostList,
   type VideoPostMeta,
   type VideoPostStatus,
+  type VideoReelsCopy,
   type VideoRender,
   type VideoSchedule,
   VideoScheduleSchema,
@@ -51,6 +57,7 @@ import {
   type VideoShare,
   type VideoSlotList,
   type VideoStatus,
+  type VideoThumbnail,
   type VideoTopic,
   type VideoTopicList,
   type VideoUpload,
@@ -66,12 +73,43 @@ import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { YOUTUBE_AUDIT_FORM_URL } from '../mail/blog-mail.ts';
-import { isoOrNull, readFileRejection, rejectionReasons, sameArtifact } from '../video/file-rejection.ts';
+import {
+  isoOrNull,
+  readFileRejection,
+  readIgFallback,
+  rejectionReasons,
+  sameArtifact,
+} from '../video/file-rejection.ts';
+import { instagramCoverKeys, instagramCoverPreviewPath, readIgCover } from '../video/instagram-cover.ts';
 import { LIBRARY_MARKER, type LibraryEntry, libraryCatalog, libraryFile } from '../video/library.ts';
 import { renderWorkerHealth } from '../video/render-workers.ts';
 import { watchUrl } from '../video/youtube.ts';
 import type { Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
+
+function reelsCopyOf(s: Row, ctx: Ctx): VideoReelsCopy | null {
+  if (s.network !== 'instagram') return null;
+  const fb = readIgFallback(s.detail);
+  if (!fb) return null;
+  const full = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+  return {
+    status: fb.status,
+    bytes: fb.bytes === null ? null : Math.round(fb.bytes),
+    videoKbps: fb.videoKbps === null ? null : Math.round(fb.videoKbps),
+    sizeOk: fb.sizeOk,
+    passes: fb.passes,
+    downloadable: !!full && existsSync(full),
+    originalError: fb.original.error || null,
+    copyError: fb.copy?.error ?? null,
+    warnings: fb.warnings,
+  };
+}
+
+function readMetaDiagnosis(detail: unknown): MetaDiagnosis | null {
+  const raw = (detail as Record<string, unknown> | null | undefined)?.metaDiagnosis;
+  const parsed = MetaDiagnosisSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
 
 /**
  * The review side of the YouTube push (docs/BLOG-API.md "YouTube"): video posts, their renders, the platform setting,
@@ -333,6 +371,7 @@ const ARTIFACT_NAMES: Record<string, string> = {
   'captions.vtt': 'captionsVtt',
   'captions.srt': 'captionsSrt',
   'thumb.png': 'thumb',
+  'thumb.jpg': 'thumb',
   'script.json': 'script',
   'render.log': 'log',
   'description.txt': 'description',
@@ -439,6 +478,7 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
     rows(ctx.pool, `SELECT id, parent_id FROM video_posts WHERE parent_id = ANY($1::uuid[])`, [ids]),
     rows(ctx.pool, `SELECT * FROM social_posts WHERE kind='video' AND ref = ANY($1::text[])`, [ids]),
   ]);
+  const covers = await instagramCoverKeys(ctx, ps);
   const cpShares = crossPosts.length
     ? await rows(
         ctx.pool,
@@ -459,9 +499,16 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
         error: s.error ?? null,
         rerender: rerenderOf((s.detail ?? {}) as Record<string, any>),
         // an Instagram file the network refused: only while the share is failed, so a retry after a re-render clears it
+        reelsCopy: reelsCopyOf(s, ctx),
+        metaDiagnosis:
+          s.status === 'failed' || (s.status === 'pending' && s.error) ? readMetaDiagnosis(s.detail) : null,
         ...(() => {
           const rej = s.status === 'failed' ? readFileRejection(s.detail) : undefined;
           return { fileRejection: rej?.kind ?? null, reelsCheck: rej?.check ?? null };
+        })(),
+        ...(() => {
+          const cover = s.network === 'instagram' ? readIgCover(s.detail) : undefined;
+          return cover ? { cover: { status: cover.status, error: cover.error } } : {};
         })(),
       }));
     const cp = crossPosts.find((c) => c.ref === p.id);
@@ -523,6 +570,11 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
       shortId: kids.find((k) => k.parent_id === p.id)?.id ?? null,
       upload: share ? uploadDto(share) : null,
       crossPost,
+      // only when the draft came with a thumbnail brief: every other post keeps the JSON it had
+      ...(p.thumbnail_brief ? { thumbnailImage: { generated: p.thumbnail_brief as VideoThumbnail } } : {}),
+      ...(covers.has(p.id)
+        ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) }
+        : {}),
     };
   });
 }
@@ -712,11 +764,16 @@ export async function submitVideoPost(
   input: SubmitVideoPostRequest,
   origin: Origin,
   status: 'draft' | 'in_review',
-): Promise<{ post: VideoPost; created: boolean }> {
+): Promise<{ post: VideoPost; created: boolean; thumbnailBriefDropped?: string[] }> {
   const settings = await videoSettings(ctx);
   assertVideoEnabled(settings);
   const script = VideoScriptSchema.parse(input.script);
   checkScript(script, { kind: input.kind, format: input.format });
+  // the thumbnail brief is optional and never fails the draft: a brief that breaks the rule is dropped and reported
+  const checked = input.thumbnailBrief === undefined ? null : checkArtDirection(input.thumbnailBrief);
+  const thumbnail: VideoThumbnail | null = checked?.brief
+    ? { prompt: artDirectionPrompt(checked.brief), brief: checked.brief }
+    : null;
   // writer submissions share one lock for the backlog guard: concurrent submits cannot both pass the count
   const guarded = <T>(fn: () => Promise<T>): Promise<T> =>
     origin.system ? withLock(ctx, 'video-writer-cap', fn) : fn();
@@ -771,13 +828,21 @@ export async function submitVideoPost(
               origin,
               status,
               ...(input.captions ? { captions: input.captions } : {}),
+              ...(thumbnail ? { thumbnail } : {}),
             },
           },
           actor: origin.userId ? userActor(origin.userId) : SYSTEM_ACTOR,
           scope: adminScope,
         },
       ]);
-      return { post: await getVideoPost(ctx, postId), created: true };
+      const dropped = checked && checked.issues.length ? checked.issues : null;
+      // the reasons only, never the brief's own text
+      if (dropped) ctx.log.warn({ postId, issues: dropped }, 'thumbnail art direction dropped');
+      return {
+        post: await getVideoPost(ctx, postId),
+        created: true,
+        ...(dropped ? { thumbnailBriefDropped: dropped } : {}),
+      };
     }),
   );
 }
@@ -859,7 +924,7 @@ async function reviseLocked(
 }
 
 /** Renders a post used (a render that was only deferred to scheduling does not count). */
-async function rendersUsed(ctx: Ctx, postId: string): Promise<number> {
+export async function rendersUsed(ctx: Ctx, postId: string): Promise<number> {
   const r = await one(
     ctx.pool,
     `SELECT count(*)::int AS n FROM video_renders WHERE post_id=$1 AND NOT library AND error IS DISTINCT FROM $2`,
@@ -1470,15 +1535,23 @@ export async function retryShare(
   const uploaded = !!(share.detail as { videoId?: string } | null)?.videoId;
   const art = (share.artifacts ?? {}) as Record<string, unknown>;
   const rej = network === 'instagram' ? readFileRejection(share.detail) : undefined;
-  if (
-    rej &&
-    art.video &&
-    sameArtifact(rej.artifact, {
+  const fbRaw = network === 'instagram' ? readIgFallback(share.detail) : undefined;
+  const sameFile = (a: { renderId: string; finishedAt: string | null; bytes: number }) =>
+    sameArtifact(a, {
       renderId: share.render_id,
       finishedAt: isoOrNull(share.finished_at),
       bytes: Number(share.bytes ?? -1),
-    })
-  )
+    });
+  const fb = fbRaw && sameFile(fbRaw.artifact) ? fbRaw : undefined;
+  // a file that meets every rule may be tried again as it is while no Reels copy was tried; after a failed transcode the
+  // retry makes the copy again (one transcode per attempt)
+  const sameFileRetry = rej?.kind === 'rejected_compliant' && (!fb || fb.status === 'transcode_failed');
+  if (fb?.status === 'refused' && rej && art.video && sameFile(rej.artifact))
+    throw conflict(
+      'needs_rerender',
+      'Instagram refused this video and its Reels copy: post it by hand from the Desk item, or use Render again and retry.',
+    );
+  if (rej && art.video && sameFile(rej.artifact) && !sameFileRetry)
     throw conflict(
       'needs_rerender',
       `Instagram refused this video file${rej.rejections >= 2 ? ' twice' : ''}: it needs a new render (${rejectionReasons(rej)}). Use Render again and retry.`.slice(
@@ -1506,9 +1579,9 @@ export async function retryShare(
                             -- one only when TikTok reports it failed
                             (COALESCE(detail,'{}'::jsonb) - 'dest')
                               || jsonb_build_object('retryAt', $4::text, 'dest', COALESCE(detail->'dest','{}'::jsonb) - 'finalAttemptAt')
-                          ELSE (COALESCE(detail,'{}'::jsonb) - 'dest') || jsonb_build_object('retryAt', $4::text) END
+                          ELSE (COALESCE(detail,'{}'::jsonb) - 'dest' - CASE WHEN $5::boolean THEN 'igFallback' ELSE '' END) || jsonb_build_object('retryAt', $4::text) END
       WHERE post_id=$1 AND network=$2 AND source='video' AND status IN ('failed','skipped')`,
-    [postId, network, now, now.toISOString()],
+    [postId, network, now, now.toISOString(), fb?.status === 'transcode_failed'],
   );
   await auditRetry(ctx, postId, 'upload', by);
   return getVideoPost(ctx, postId);

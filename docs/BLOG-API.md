@@ -63,7 +63,8 @@ count to the post cap.
 | `title` | 10 to 110 characters, plain text |
 | `summary` | 80 to 300 characters, plain text (listing, RSS, digest, search description) |
 | `bodyMarkdown` | 4,000 to 40,000 characters of restricted Markdown (below) |
-| `coverImage` | `{ "defaultKey": "<tag key>", "alt": "5 to 200 characters" }`. One branded cover per tag: `ai-agents`, `automation`, `llm-ops`, `case-study`, `how-to`, `industry-news` |
+| `coverImage` | `{ "defaultKey": "<tag key>", "alt": "5 to 200 characters" }`. One branded cover per tag: `ai-agents`, `automation`, `llm-ops`, `case-study`, `how-to`, `industry-news`. Optional `generated` (below) |
+| `coverImage.generated` | optional `{ "assetKey", "prompt", "style", "candidates"? }`: `assetKey` is the 64 lowercase hex key of a cover image already stored on this server (an unknown key is refused with 400), `prompt` 1 to 2,000 characters, `style` 1 to 100 characters, `candidates` up to 8 different stored keys |
 | `tags` | 1 to 5 of the same six keys. `industry-news` needs at least 2 sources. |
 | `sources` | up to 15 of `{ "title", "url" }` (http or https) |
 | `seo` | optional `metaTitle` (60), `metaDescription` (160), `canonicalUrl` (same origin), `noindex` |
@@ -76,6 +77,116 @@ The author is always **The Guildwise HQ team**; there is no author field.
 tables, `**bold**`, `*italic*`, `` `code` `` and `[links](https://...)`. No raw HTML is accepted (it is shown as text). The one exception is `<cite ...>` tags left by web search citations: they are removed and the cited text is kept.
 A link must be `http(s)` or a path on this site; anything else becomes plain text. External links get
 `rel="nofollow noopener noreferrer"`.
+
+### Generated covers
+
+Without `coverImage.generated` a post shows the stock picture of `defaultKey` everywhere, exactly as before. With it,
+the generated picture replaces the stock one on the blog list, the article, the link previews (`og:image`,
+`twitter:image`), the RSS feed (and so in mail readers) and the social posts. The stock `defaultKey` and `alt` stay
+required: they are the fallback, and `alt` describes either picture.
+
+A generated cover is stored once in three sizes and served at stable addresses:
+
+```
+/blog/cover/g/<assetKey>-1200x630.png    list, article, previews, RSS, Facebook, LinkedIn, X, Bluesky
+/blog/cover/g/<assetKey>-1080x1080.png   Instagram (square)
+/blog/cover/g/<assetKey>-1280x720.png    wide (16:9)
+/blog/cover/g/<assetKey>-1080x1080.jpg   the square as JPEG (Instagram Reel cover; branded pictures only)
+```
+
+The key is a hash of the images' content, so the address of a picture never changes and the responses carry
+`Cache-Control: public, max-age=31536000, immutable`. Any other address under `/blog/cover/g/` answers 404.
+
+The images themselves are made and stored by the server; the API only names a key the server already has. A revision
+(`PATCH`, or a save in the editor) that does not mention `generated` keeps the post's current one; the API offers no
+way to clear it. Carried-over articles (below) arrive with their stock cover: the images are not part of a bundle.
+
+`assetKey` stays required when you send `generated`: a cover without its picture is refused with `400`. You cannot send
+a `brief` either; the server writes it (see "Picture brief"). The key is for a picture the server already stores.
+
+New posts get candidate pictures automatically when a render worker can make them: the server queues one picture job
+per new post and, when it is done, picks the first of 3 or 4 candidates as the generated cover.
+`coverImage.generated.candidates` lists all of them. Until then, and when no picture can be made, the post keeps its
+stock cover. A post submitted with its own `generated` cover gets no job. A post that came with a picture brief (see
+"Picture brief") gets a job made from that brief. See "Image jobs" in docs/VIDEO-RENDERER.md.
+
+**Cover picker (platform editor only, not part of this API).** A platform super admin can pick another candidate,
+ask for new pictures (optionally with an edited picture brief) or switch the post to a stock cover in the blog editor.
+Pictures asked for there are only offered: they never replace the cover until someone chooses one. Switching to a
+stock cover removes `coverImage.generated` from the API content (its `defaultKey` becomes the chosen stock key, and a
+picture brief, if any, stays as a picture-less `generated`); the made pictures are kept on the server so the editor can
+choose one again. A later `PATCH` sees the post as it is now; nothing in the API calls changes.
+
+**Branded cover.** For a post with a generated picture, the server also makes a branded picture (the generated
+background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
+cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its
+1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
+for the post keeps its own thumbnail (made in the render from the same generated background with a short title, see
+the YouTube section). When the post's Short goes to Instagram, the 1080x1080 size is
+the Reel's cover (`cover_url`): Instagram takes JPEG covers only and fetches them itself, so the server also serves the
+square as `<assetKey>-1080x1080.jpg` (encoded once from the stored PNG, same headers). The JPEG answers only for a key that is some post's current
+branded picture (any other key is 404), and new encodes are limited per address and per minute (429 with
+`retry-after`); copies already encoded answer without a limit. Articles are still not shared to
+Instagram as photos. If Instagram refuses a Reel that carried the cover (at the container or while processing), the
+share fails with a plain message, and Retry posts the Reel without the cover. Reels of releases, tutorials and
+recorded help videos, and Shorts of articles without a branded picture, go out exactly as before.
+Changing the title or the generated background removes the branded picture and a new one is made. Posts without a
+generated picture (including a post that has only a picture brief so far), and posts without a branded picture yet,
+show exactly what they showed before. In the app, the social post review shows which picture goes to which network,
+and the video review shows the YouTube thumbnail or the Instagram Reel cover.
+
+### Picture brief
+
+A post can come with a short description of the picture that would suit it (an art-direction brief), sent next to the post
+as `artDirection`. It is optional; a post without one is stored and shown exactly as before.
+
+```json
+"artDirection": {
+  "subject": "A lighthouse above a calm sea",
+  "visualMetaphor": "A steady beam guiding small boats",
+  "mood": "calm, hopeful",
+  "compositionNotes": "Wide shot, horizon on the lower third"
+}
+```
+
+| Field | Required | Limit |
+| --- | --- | --- |
+| `subject` | yes | 3 to 160 characters |
+| `visualMetaphor` | no | up to 160 |
+| `mood` | no | up to 80 |
+| `compositionNotes` | no | up to 240 |
+
+Each field is one line of plain text (no markup, no link, no control character). There is no palette field: the colours
+come from the brand, and any other key (such as `palette`) is ignored. A brief must not ask for text, words, letters or
+captions, for logos or brand marks, or for real or identifiable people or faces. The check ignores case and matches whole
+words, plural forms and common synonyms. A mention that excludes them ("no text", "logo-free") is fine, also as a list
+("no text, logos or people", "no human figures or faces", "no text overlays or logos"). The exclusion does not reach into
+a new phrase: "no text and a woman at a desk", "no text, a woman at a desk" and "without logos with a man at a laptop" ask
+for a person and are refused. A sentence end or "but" also ends an exclusion ("no text but a logo" asks for the logo). A brief that breaks a rule is **dropped**: the post is still created (`201`), nothing of the brief is
+stored, and the answer lists the reasons in `artDirectionDropped`. It never adds a content warning, so it never keeps a post
+from auto-publishing.
+
+A good brief is stored on the post as `coverImage.generated`: `prompt` (the fields joined in a fixed order), `style`
+(`brand`) and `brief`. While no picture exists yet `generated` has **no `assetKey`**, and every page, link preview, feed and
+social post keeps showing the stock cover. The public JSON never shows a picture-less `generated` or a `brief`. The same
+rule and type are exported from `@aom/shared` (`ArtDirectionSchema`, `checkArtDirection`, `artDirectionIssues`,
+`artDirectionPrompt`). A bundle never carries a brief. The picture job of the post uses the stored `prompt`; when it picks
+a picture, the post's `generated` gets its `assetKey` and keeps the `brief`.
+
+#### Suggest a picture (hand-written articles)
+
+On the hosted service the article editor has **Suggest a picture**: the blog writer reads the saved article and answers
+with a brief (the hosted writer's brief call; it counts toward the writer's monthly cap and has its own daily limits).
+The person can keep the suggestion with **Save to the article**, which calls:
+
+`PUT /api/platform/blog/manual/:id/cover-brief` with `{ "brief": { "subject": "...", ... } }`
+
+- Access: super admin; hand-written posts only (`404 post_not_found` for any other post).
+- Errors: `400 brief_not_allowed` (the brief breaks the rules above, with a plain message); `404 post_not_found`.
+- It stores the brief on `coverImage.generated` and queues new cover pictures made from it, unless pictures are already
+  being made: then the brief is still stored and no second request is queued. While pictures are being made, saving the same brief again changes nothing.
+- The answer is the cover picker state (`GET /api/platform/blog/posts/:id/cover`).
+- Public pages, the feed and social posts change only when a picture exists; a stored brief is never shown publicly.
 
 ## Calls
 
@@ -166,6 +277,10 @@ network is never shared to it twice.
 `/blog`, `/blog/<slug>`, `/blog/tag/<tag>`, `/blog/rss.xml`, `/sitemap.xml` (server-rendered, cached, with canonical
 and Open Graph tags and JSON-LD) and Help > Blog (`/help/blog`). An unpublished post answers `410 Gone`.
 
+The server-rendered blog and release pages (`/blog`, a topic, an article, `/releases`, a release) may carry an analytics
+tag when a hosting extension turns it on (`publicAnalytics`, see docs/SELF-HOSTING.md, "Analytics on public pages"). The
+core sends none. The RSS feed, the sitemap, error pages, the unsubscribe pages and Help > Blog never carry it.
+
 The RSS feed (`/blog/rss.xml`, newest 30 posts) is built for syndication (Dev.to, Hashnode) and auto-posters (Buffer,
 dlvr.it). Each item carries `<content:encoded>` (the full rendered HTML body in CDATA, same renderer as the post page,
 cover image first, all relative URLs made absolute), the cover as `<enclosure>` and `<media:content>`, `<dc:creator>`
@@ -176,7 +291,8 @@ cover image first, all relative URLs made absolute), the cover as `<enclosure>` 
 The blog is written by the **blog writer**, a job that runs on the Guildwise server (owner decision of 2026-10-10, which
 replaced the earlier design of a writer agent on a workstation). It needs **no workstation, no organization, no agent and no
 `gwk_` key**: it uses the platform `ANTHROPIC_API_KEY` (the same key as the landing assistant) and submits through the same
-blog code as the API (`submitPost`), as a platform system actor. The blog API above stays for outside tools.
+blog code as the API (`submitPost`), as a platform system actor. It can pass the optional picture brief to `submitPost`
+(`opts.artDirection`, see "Picture brief"); a bad brief never fails the article. The blog API above stays for outside tools.
 
 Switch it on in **Platform > Blog > Writer** (off by default). Code: `apps/server/src/blog/writer/*`; routes
 `GET|PATCH /api/platform/blog/writer` and `POST /api/platform/blog/writer/run` (super admin only).
@@ -371,6 +487,11 @@ Faceless videos of articles, releases and tutorials, narrated by an offline voic
 after the super admin approved the **script** and gave it a slot. Everything is super admin only (404 for everyone else), in Platform > Blog >
 Videos. There is no agent-key endpoint: on a hosted installation the hosting business's writer calls the functions below inside
 the server. The renderer is described in `docs/VIDEO-RENDERER.md`; the worker in `docs/SELF-HOSTING.md` (profile `video`).
+
+**Thumbnail brief.** A video draft may carry an optional `thumbnailBrief` (the same fields and rules as the post's
+"Picture brief"). A clean one is stored on the draft and returned as `thumbnailImage.generated` (`prompt` and `brief`); a bad
+one is dropped, the draft is created, and `submitVideoPost` returns the reasons as `thumbnailBriefDropped`. A draft without it
+has no `thumbnailImage` field at all.
 
 **Off unless asked for.** All of it is a no-op unless a YouTube channel is connected with status `ok` **and** the core platform
 setting `videoPosts.enabled` is on (default off): the writer is offered nothing, the worker renders and uploads nothing, and the
@@ -594,8 +715,9 @@ waits for the owner (there is no limit of one a day: the schedule decides when a
 at once. `unlisted` and `private` are set at once. Fields: `categoryId` `28`, `defaultLanguage` and
 `defaultAudioLanguage` `en`, `selfDeclaredMadeForKids` false, `containsSyntheticMedia` false (the description says "Narrated
 with a synthetic voice."). Steps: resumable `videos.insert` (resumed after a 5xx or a dropped connection; the session is kept
-in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos; skipped with a warning when the channel is not
-phone-verified), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
+in `detail`, so a crash never uploads twice), `thumbnails.set` (long videos: the generated `thumb.jpg` when the render made one, else the
+template `thumb.png`; a 403 is skipped with a warning and one Desk notice per channel, closed by the next thumbnail that is
+set), `captions.insert` (the WebVTT), `playlistItems.insert` (the playlist of the kind, if set), then `videos.list`
 to read back what YouTube did: a video that stayed private although another privacy was asked for and carries no `publishAt`
 is `locked_private` (YouTube locks videos of unaudited API projects): the owner is mailed the audit form
 (https://support.google.com/youtube/contact/yt_api_form), uploads pause until `resolve-locked`. Failures retry after 1, 5, 30
@@ -686,3 +808,10 @@ Routes (all `/api/platform/video`, session cookie, platform accounts only):
 > data about YouTube viewers. The owner can revoke access at any time in the
 > [Google security settings](https://security.google.com/settings/security/permissions) and by disconnecting the channel in
 > Guildwise HQ, which deletes the stored token.
+
+### Video script: the thumbnail title
+
+A video script may carry `thumbnailTitle` (optional, at most 5 words and 40 characters): the short title on the generated
+thumbnail of a long video. Without it the thumbnail shows the title when it has at most 5 words, else its first whole words
+(a trailing filler word such as "the" or "for" is dropped; a word is never cut). The generated thumbnail is made only for an
+article video whose blog post has a generated picture; every other video keeps the plain thumbnail.

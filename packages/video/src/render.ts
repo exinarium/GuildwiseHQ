@@ -23,8 +23,9 @@ import {
   x264ThreadArgs,
 } from './ffmpeg.ts';
 import { EncoderSession, nvencSegmentVideoArgs, nvencVideoArgs, type RenderEncoderUsed } from './gpu.ts';
-import { browserJobsFor, type SceneJob, thumbnailJob } from './jobs.ts';
+import { browserJobsFor, type SceneJob } from './jobs.ts';
 import { clipBox, type Orientation, type SceneImages, SIZES } from './scenes.ts';
+import { renderThumbnail } from './thumbnail.ts';
 import {
   buildTimeline,
   fitClip,
@@ -81,6 +82,11 @@ export interface RenderOptions {
   onGpuFailure?: (reason: string) => void;
   /** Called at the start of each step. */
   onStep?: (step: RenderStep) => void;
+  /**
+   * A local picture (PNG, JPEG or WebP) for the generated thumbnail of a long video. Absent or unusable: the plain
+   * template thumbnail, exactly as before.
+   */
+  thumbnailBackground?: string | null;
 }
 
 export interface RenderArtifacts {
@@ -293,10 +299,10 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
   const jobs: SceneJob[] = await browserJobsFor(tl, orient, work, opts.images, opts.clips);
   log(`rendering ${jobs.length} scene pictures`);
   await renderPngs(jobs.map((j) => j.png));
-  const thumbPath = join(out, 'thumb.png');
+  let thumbPath: string | null = null;
   if (!short) {
     opts.onStep?.('thumbnail');
-    await renderPngs([thumbnailJob(script, thumbPath)]);
+    thumbPath = (await renderThumbnail(script, out, { background: opts.thumbnailBackground, log })).file;
     log('thumbnail written');
   }
 
@@ -409,7 +415,7 @@ export async function renderVideo(input: VideoScript, opts: RenderOptions): Prom
       video: final,
       captionsVtt: vttFile,
       captionsSrt: srtFile,
-      thumb: short ? null : thumbPath,
+      thumb: thumbPath,
       script: scriptFile,
       description: descFile,
       log: logFile,

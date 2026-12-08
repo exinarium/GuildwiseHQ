@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,6 +7,7 @@ import {
   buildIndexPack,
   buildTopicFiles,
   INDEX_FILE,
+  packDrift,
   parseArticle,
   TOPICS_DIR,
 } from '../src/assistant/pack-builder.ts';
@@ -223,5 +225,56 @@ describe('the assistant says Guildwise HQ is free and nothing else about money',
 
   it('has no billing-and-plans topic any more', () => {
     expect(loadTopics().map((t) => t.slug)).not.toContain('billing-and-plans');
+  });
+});
+
+describe('packDrift (the generator in check mode)', () => {
+  const tree = () => {
+    const root = mkdtempSync(join(process.env.AOM_TEST_TMP ?? tmpdir(), 'pack-drift-'));
+    const art = join(root, 'apps/web/src/help/articles');
+    mkdirSync(art, { recursive: true });
+    mkdirSync(join(root, 'docs/assistant/topics'), { recursive: true });
+    writeFileSync(join(root, 'docs/assistant/product-facts.md'), 'notes\n\n## Facts\n- one\n');
+    writeFileSync(
+      join(art, 'desk.md'),
+      '---\ntitle: Desk\nsummary: The desk\norder: 1\n---\n## Items\nSome text.\n',
+    );
+    writeFileSync(
+      join(art, 'cards.md'),
+      '---\ntitle: Cards\nsummary: The cards\norder: 2\n---\n## Board\nMore text.\n',
+    );
+    const pack = join(root, 'apps/server/src/assistant/pack');
+    mkdirSync(join(pack, 'topics'), { recursive: true });
+    writeFileSync(join(pack, 'index.md'), buildIndexPack(root));
+    for (const [f, t] of Object.entries(buildTopicFiles(root))) writeFileSync(join(pack, 'topics', f), t);
+    return { root, pack, art };
+  };
+
+  it('the committed pack of this repository has no drift', () => {
+    expect(packDrift()).toEqual([]);
+  });
+
+  it('a fresh pack has none; an article edit, a hand edit, a stray and a missing topic are named', () => {
+    const { root, pack, art } = tree();
+    expect(packDrift(root, pack)).toEqual([]);
+    const rel = (f: string) => `apps/server/src/assistant/pack/${f}`;
+    writeFileSync(
+      join(art, 'desk.md'),
+      '---\ntitle: Desk\nsummary: The desk\norder: 1\n---\n## Items\nChanged text.\n',
+    );
+    expect(packDrift(root, pack)).toEqual([{ kind: 'stale', file: rel('topics/desk.md') }]);
+    writeFileSync(join(pack, 'topics/cards.md'), 'by hand\n');
+    writeFileSync(join(pack, 'topics/gone.md'), 'x\n');
+    rmSync(join(pack, 'index.md'));
+    expect(packDrift(root, pack)).toEqual(
+      [
+        { kind: 'stale', file: rel('topics/cards.md') },
+        { kind: 'stale', file: rel('topics/desk.md') },
+        { kind: 'extra', file: rel('topics/gone.md') },
+        { kind: 'missing', file: rel('index.md') },
+      ].sort((a, b) => a.file.localeCompare(b.file)),
+    );
+    rmSync(join(pack, 'topics'), { recursive: true });
+    expect(packDrift(root, pack).every((d) => d.kind === 'missing')).toBe(true);
   });
 });

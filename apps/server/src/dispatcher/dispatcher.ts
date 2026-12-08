@@ -66,6 +66,7 @@ const TRIGGER_TYPES = new Set([
   'OrgMemberAdded',
   'RebaseConflict',
   'InternalRefInHistory',
+  'RequirementGapKeptOpen',
   'CardMovedByManager',
   'CardReopened',
   'CardFinalized',
@@ -175,11 +176,20 @@ export class Dispatcher {
   }
 
   private async ensureLock(): Promise<boolean> {
-    if (this.hasLock) return true;
-    this.lockClient ??= new pg.Client({ connectionString: this.ctx.config.databaseUrl });
-    if (!(this.lockClient as unknown as { _connected?: boolean })._connected) {
-      await this.lockClient.connect();
-      (this.lockClient as unknown as { _connected?: boolean })._connected = true;
+    if (this.hasLock && this.lockClient) return true;
+    if (!this.lockClient) {
+      const c = new pg.Client({ connectionString: this.ctx.config.databaseUrl });
+      // Postgres releases a session lock when its session ends: reconnect and try for the lock again on the next pass.
+      c.on('error', (err) => {
+        this.ctx.log.warn({ err }, 'dispatcher lock connection lost: it reconnects on the next pass');
+        if (this.lockClient === c) {
+          this.lockClient = null;
+          this.hasLock = false;
+        }
+        c.end().catch(() => {});
+      });
+      await c.connect();
+      this.lockClient = c;
     }
     const r = await this.lockClient.query<{ ok: boolean }>('SELECT pg_try_advisory_lock($1) AS ok', [
       DISPATCH_LOCK_ID,

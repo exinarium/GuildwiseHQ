@@ -1,13 +1,18 @@
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import pg from 'pg';
 import { migrate } from '../src/db/migrate.ts';
+import {
+  createRunDatabase,
+  dropRunDatabase,
+  quoteIdent,
+  STALE_MS,
+  sweepStaleRunDatabases,
+  withAdmin,
+} from './helpers/run-database.ts';
 
 const ROOT_PREFIX = 'aom-vt-server-';
 const VARS = ['TMPDIR', 'TMP', 'TEMP', 'AOM_AGENT_TMP_ROOT'] as const;
-/** A root this old belongs to a run that was killed before its teardown: the next run removes it. */
-const STALE_MS = 12 * 3600_000;
 
 const removeTree = (dir: string): void => {
   try {
@@ -39,28 +44,6 @@ function sweepStaleRoots(base: string): void {
   }
 }
 
-/** The comment that marks a database a run created for itself (AOM_TEST_RUN_ID): only these are ever dropped. */
-const RUN_MARK = 'aom-test-run ';
-
-/** The same server's maintenance database, for CREATE and DROP DATABASE. */
-function adminUrl(url: string): string {
-  const u = new URL(url);
-  u.pathname = '/postgres';
-  return u.toString();
-}
-
-const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
-
-async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
-  const c = new pg.Client({ connectionString: adminUrl(url) });
-  await c.connect();
-  try {
-    return await fn(c);
-  } finally {
-    await c.end().catch(() => undefined);
-  }
-}
-
 /**
  * Creates the test database when it does not exist yet (42P04: it does). A run with AOM_TEST_RUN_ID that created its own
  * database marks it with a comment and first drops marked databases older than STALE_MS (left by killed runs). A database
@@ -70,38 +53,16 @@ async function withAdmin<T>(url: string, fn: (c: pg.Client) => Promise<T>): Prom
 async function ensureDatabase(url: string, name: string, perRun: boolean): Promise<boolean> {
   return withAdmin(url, async (c) => {
     if (perRun) {
-      const stale = await c.query<{ datname: string; description: string }>(
-        `SELECT d.datname, s.description FROM pg_database d JOIN pg_shdescription s ON s.objoid = d.oid
-           WHERE s.classoid = 'pg_database'::regclass AND s.description LIKE $1`,
-        [`${RUN_MARK}%`],
-      );
-      for (const row of stale.rows) {
-        const at = Date.parse(row.description.slice(RUN_MARK.length));
-        if (!/^aom_test_[a-z0-9]+$/.test(row.datname) || row.datname === name) continue;
-        if (Number.isNaN(at) || Date.now() - at < STALE_MS) continue;
-        await c
-          .query(`DROP DATABASE IF EXISTS ${quoteIdent(row.datname)} WITH (FORCE)`)
-          .catch(() => undefined);
-      }
+      await sweepStaleRunDatabases(c, { pattern: /^aom_test_[a-z0-9]+$/, keep: name });
+      return createRunDatabase(c, name, { replaceMarked: false });
     }
     try {
       await c.query(`CREATE DATABASE ${quoteIdent(name)}`);
     } catch (err) {
-      if ((err as { code?: string }).code === '42P04') return false;
-      throw err;
+      if ((err as { code?: string }).code !== '42P04') throw err;
     }
-    if (!perRun) return false;
-    await c.query(`COMMENT ON DATABASE ${quoteIdent(name)} IS '${RUN_MARK}${new Date().toISOString()}'`);
-    return true;
+    return false;
   });
-}
-
-async function dropRunDatabase(url: string, name: string): Promise<void> {
-  try {
-    await withAdmin(url, (c) => c.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)} WITH (FORCE)`));
-  } catch {
-    /* a later run's stale sweep removes it */
-  }
 }
 
 export default async function setup() {

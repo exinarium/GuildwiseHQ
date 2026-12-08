@@ -79,6 +79,10 @@ const emit = (ev: Record<string, unknown>) => process.stdout.write(`${JSON.strin
 const stepMs = Number(process.env.AOM_MOCK_STEP_MS) || 100;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const MOCK_CHECKLIST = JSON.stringify({
+  items: [{ kind: 'acceptance', text: 'mock criterion', class: 'required', verdict: 'met', reason: 'mock' }],
+});
+
 function aom(args: string[]): { code: number; out: string; err: string } {
   const r = spawnSync('aom', args, { encoding: 'utf8', shell: process.platform === 'win32' });
   return {
@@ -200,6 +204,8 @@ async function report(brief: Brief, action: Action): Promise<{ code: number; out
           'approve',
           '--score',
           '4',
+          '--checklist',
+          MOCK_CHECKLIST,
           '--risk',
           'low',
           '--risk-analysis',
@@ -231,7 +237,13 @@ async function report(brief: Brief, action: Action): Promise<{ code: number; out
         kind: 'progress',
         text: `mock BA: investigation record: ${(rec.code === 0 ? rec.out : rec.err).trim()}`.slice(0, 300),
       });
-      return aom(['finalize', '--note', `mock BA: ${brief.card.ref} investigated`]);
+      return aom([
+        'finalize',
+        '--note',
+        `mock BA: ${brief.card.ref} investigated`,
+        '--checklist',
+        MOCK_CHECKLIST,
+      ]);
     }
     // M8: a card that came from a ticket gets its outside update drafted first (`fields.mockOutbound` overrides the text;
     // a blocked draft is rewritten once, as the real BA would).
@@ -242,7 +254,7 @@ async function report(brief: Brief, action: Action): Promise<{ code: number; out
         if (aom(['outbound', 'draft', '--kind', mock.kind ?? 'resolution', '--body', body]).code === 0) break;
       }
     }
-    return aom(['finalize', '--note', `mock BA: ${brief.card.ref} is ready`]);
+    return aom(['finalize', '--note', `mock BA: ${brief.card.ref} is ready`, '--checklist', MOCK_CHECKLIST]);
   }
   const wanted = outcomes.find((o) => o.kind === (failing ? 'failure' : 'success')) ?? outcomes[0];
   if (!wanted) return { code: 1, out: '', err: `no outcomes for stage ${stage}` };

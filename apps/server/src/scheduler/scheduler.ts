@@ -21,7 +21,7 @@ import { dispatchPrReviews, sweepStalePrReviewRuns } from '../commands/pr-review
 import { deliverSplitNotices } from '../commands/pr-size-check.ts';
 import { deliverSizeStatuses } from '../commands/pr-size-status.ts';
 import { pruneFormSubmissions } from '../commands/public-forms.ts';
-import { expireRuns } from '../commands/runs.ts';
+import { expireRuns, sweepStuckStops } from '../commands/runs.ts';
 import { deliverDue } from '../commands/schedule-delivery.ts';
 import { sweepEventTriggers } from '../commands/schedule-triggers.ts';
 import { fireDueSchedules } from '../commands/schedules.ts';
@@ -40,6 +40,7 @@ import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
+import { imageJobWatch } from '../video/image-jobs.ts';
 import { videoWatch } from '../video/sweep.ts';
 
 const TICK_MS = 15_000;
@@ -184,6 +185,8 @@ export class Scheduler {
         this.ctx.log.error({ err }, 'reachability checks failed'),
       );
       await expireRuns(this.ctx).catch((err) => this.ctx.log.error({ err }, 'run environment expiry failed'));
+      // Stops the runner never confirmed: sent once more after N minutes, ended N minutes after that.
+      await sweepStuckStops(this.ctx).catch((err) => this.ctx.log.error({ err }, 'stuck stop sweep failed'));
       // PR-only repositories: ask a workstation with the clone for the open pull requests (throttled per repository).
       await pollPrOnlyRepos(this.ctx).catch((err) => this.ctx.log.error({ err }, 'PR-only polling failed'));
       // The hard size check: the commit status of every open pull request is posted by a workstation with the status token.
@@ -242,6 +245,8 @@ export class Scheduler {
     await blogDigestTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'blog digest failed'));
     // the video schedule: a post that will not be rendered in time slips, and the owner hears about it (DB only)
     await videoWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'video watch failed'));
+    // image jobs: lease timeouts, unclaimed jobs expire, staged files are pruned (DB only)
+    await imageJobWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'image job watch failed'));
   }
 
   /** The interests' run schedules, then their delivery schedules (digests to the desk within the quiet cap). */

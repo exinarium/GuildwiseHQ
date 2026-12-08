@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isSafeGitRef, normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@aom/shared';
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
@@ -16,6 +16,7 @@ import {
   type GitOptions,
   type GitResult,
   git,
+  OriginReadError,
   type OriginRefs,
   originRefs,
   originTip,
@@ -24,6 +25,7 @@ import {
 } from './git.ts';
 import { AppIdentityError, mintFailureText, repoNameOf } from './identity.ts';
 import { sweepIntegrationLeftovers } from './integration.ts';
+import { noteOriginTips } from './origin-seen.ts';
 import { cloneKey } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { SAFE_GIT_ENV } from './scratch-clone.ts';
@@ -215,6 +217,7 @@ export async function originTipInOrWhy(
   const line = r.stdout.split('\n').find((l) => l.trim().endsWith(`\trefs/heads/${branch}`));
   const sha = line?.split('\t')[0]?.trim() ?? '';
   if (!SHA.test(sha)) return { error: `origin gave no tip for ${branch}` };
+  await noteOriginTips(mr.clone, [[branch, sha]], 'ls-remote');
   if (await hasCommitIn(mr, sha)) return { sha };
   const why = fetched && fetched.exitCode !== 0 ? `: ${firstLine(fetched.stderr) || 'fetch failed'}` : '';
   return {
@@ -250,6 +253,11 @@ export async function originBaseAndHeadIn(
   if (tip !== null && !SHA.test(tip)) throw new GitError(args, { ...r, stderr: 'ls-remote gave no sha' });
   const name = /^ref:\s+refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout)?.[1];
   const headSha = lines.find((l) => /^[0-9a-f]{40,64}\tHEAD$/.test(l))?.split('\t')[0];
+  await noteOriginTips(
+    mr.clone,
+    [[branch, tip], ...(name && headSha ? ([[name, headSha]] as const) : [])],
+    'ls-remote',
+  );
   return {
     tip,
     head: name && headSha && isSafeGitRef(name) ? { branch: name, sha: headSha } : null,
@@ -260,15 +268,41 @@ export async function originBaseAndHeadIn(
  * Rule B in the private repository for callers whose messages depend on `originTip`: the same `ls-remote` and the same
  * `GitError` (it throws when origin cannot be asked, null when the branch does not exist). The caller checks the commit.
  */
-export const originTipStrictIn = (mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> =>
-  originTip(mr.path, branch, { args: auth?.args ?? [], env: { ...(auth?.env ?? {}), GIT_DIR: mr.path } });
+export async function originTipStrictIn(mr: MergeRepo, branch: string, auth?: Auth): Promise<string | null> {
+  const sha = await originTip(mr.path, branch, {
+    args: auth?.args ?? [],
+    env: { ...(auth?.env ?? {}), GIT_DIR: mr.path },
+  });
+  await noteOriginTips(mr.clone, [[branch, sha]], 'ls-remote');
+  return sha;
+}
 
 /**
  * `originRefs` from the private repository: one `ls-remote --symref origin HEAD refs/heads/<b>...`. Throws
  * `OriginReadError` when origin cannot be asked. Never reads a ref of the shared clone.
  */
-export const originRefsIn = (mr: MergeRepo, branches: string[] | 'all', auth?: Auth): Promise<OriginRefs> =>
-  originRefs(mr.path, branches, { args: auth?.args ?? [], env: auth?.env ?? {} }, { GIT_DIR: mr.path });
+export async function originRefsIn(
+  mr: MergeRepo,
+  branches: string[] | 'all',
+  auth?: Auth,
+): Promise<OriginRefs> {
+  const refs = await originRefs(
+    mr.path,
+    branches,
+    { args: auth?.args ?? [], env: auth?.env ?? {} },
+    { GIT_DIR: mr.path },
+  ).catch((err: unknown) => {
+    // the message names the clone, not the private repository's folder
+    if (err instanceof OriginReadError) throw new OriginReadError(basename(mr.clone), err.refs, err.reason);
+    throw err;
+  });
+  await noteOriginTips(
+    mr.clone,
+    [...refs.tips, ...(refs.head ? ([[refs.head.branch, refs.head.sha]] as const) : [])],
+    'ls-remote',
+  );
+  return refs;
+}
 
 /**
  * Runs `fn` in a throwaway worktree of the private repository, detached at `sha` (which must be in it). Leftovers of a
@@ -612,6 +646,8 @@ export async function pushFrom(
       env: a.env,
     });
     const token = a.env[APP_TOKEN_ENV];
+    if (r.exitCode === 0 && dst.startsWith('refs/heads/'))
+      await noteOriginTips(mr.clone, [[dst.slice('refs/heads/'.length), sha]], 'push');
     if (r.exitCode === 0 || !a.env[APP_GIT_MARKER] || !isCredentialRejection(r.stderr)) return r;
     if (attempt === 2) {
       const first = redact(r.stderr.split('\n').find((l) => l.trim()) ?? '').trim();

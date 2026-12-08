@@ -1,10 +1,18 @@
-import { MAILPIT_API } from './env.ts';
+import { BASE_URL, MAILPIT_API, PORT } from './env.ts';
 
 interface MailSummary {
   ID: string;
   To: { Address: string }[];
   Subject: string;
   Created: string;
+}
+
+/** True when the text links to another concurrent run's server (a local port that is not ours) and not to ours. */
+export function isOtherRunsMail(text: string): boolean {
+  if (text.includes(BASE_URL)) return false;
+  for (const m of text.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/g))
+    if (Number(m[1]) !== PORT) return true;
+  return false;
 }
 
 /** Waits for a message to `to` in the (shared) Mailpit and returns its text body. */
@@ -16,12 +24,11 @@ export async function waitForMail(
   while (Date.now() < deadline) {
     const res = await fetch(`${MAILPIT_API}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}&limit=5`);
     const body = (await res.json()) as { messages?: MailSummary[] };
-    const msg = body.messages?.[0];
-    if (msg) {
+    for (const msg of body.messages ?? []) {
       const full = (await (await fetch(`${MAILPIT_API}/api/v1/message/${msg.ID}`)).json()) as {
         Text: string;
       };
-      return { subject: msg.Subject, text: full.Text };
+      if (!isOtherRunsMail(full.Text)) return { subject: msg.Subject, text: full.Text };
     }
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -42,12 +49,11 @@ export async function waitForMailMatching(
   while (Date.now() < deadline) {
     const res = await fetch(`${MAILPIT_API}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}&limit=50`);
     const body = (await res.json()) as { messages?: MailSummary[] };
-    const msg = body.messages?.find((m) => subject.test(m.Subject));
-    if (msg) {
+    for (const msg of (body.messages ?? []).filter((m) => subject.test(m.Subject))) {
       const full = (await (await fetch(`${MAILPIT_API}/api/v1/message/${msg.ID}`)).json()) as {
         Text: string;
       };
-      return { subject: msg.Subject, text: full.Text };
+      if (!isOtherRunsMail(full.Text)) return { subject: msg.Subject, text: full.Text };
     }
     await new Promise((r) => setTimeout(r, 500));
   }

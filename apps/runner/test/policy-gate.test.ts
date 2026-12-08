@@ -162,6 +162,34 @@ describe('the deploy gate', () => {
       }
     });
 
+    it('a listed target sent in upper or mixed case at a new commit is held as deploy.commit_redeploy, never run', () => {
+      const mixed = `${LISTED.slice(0, 18).toUpperCase()}${LISTED.slice(18)}`;
+      for (const id of [LISTED.toUpperCase(), mixed]) {
+        const target = { ...deploy().target, id };
+        const h = deployPinHashes(deploy({ target }));
+        // pins made with the id as received (base + bound), and a base-only pin (made before the fix)
+        for (const pins of [[h.base, h.bound as string], [h.base]]) {
+          const d = gateDeploy(
+            set({ deployPinCommitTargets: [LISTED], deployPins: pins }),
+            deploy({ target, commit: newCommit }),
+          );
+          expect(d, `${id} ${pins.length}`).toMatchObject({ action: 'hold', kind: 'deploy.commit_redeploy' });
+          if (d.action === 'hold') expect(passkeyMayApprove(d.kind)).toBe(true);
+        }
+      }
+    });
+
+    it('an unlisted target in upper case runs a pinned redeploy at a new commit as before', () => {
+      const target = { ...unlistedTarget, id: OTHER.toUpperCase() };
+      const h = deployPinHashes(deploy({ target }));
+      expect(
+        gateDeploy(
+          set({ deployPinCommitTargets: [LISTED], deployPins: [h.base] }),
+          deploy({ target, commit: newCommit }),
+        ),
+      ).toEqual({ action: 'run' });
+    });
+
     it('a stale id in the list is ignored; a target without an id is bound only by "*"', () => {
       const noId = { ...deploy().target, id: null };
       const h = deployPinHashes(deploy({ target: noId }));
@@ -379,6 +407,20 @@ describe('deploy env stripping', () => {
     );
     expect(env).toEqual({ DATABASE_URL: 'keep', PATH: '/usr/bin:/bin' });
     expect(isStrippedDeployVar('_JAVA_OPTIONS')).toBe(true);
+    const glibc = [
+      'GLIBC_TUNABLES',
+      'GCONV_PATH',
+      'LOCPATH',
+      'MALLOC_CHECK_',
+      'MALLOC_ARENA_MAX',
+      'MALLOC_PERTURB_',
+    ];
+    const stripped = stripDeployEnv(
+      { ...Object.fromEntries(glibc.map((k) => [k, 'x'])), APP_NAME: 'keep', TZDIR: 'keep' },
+      '/bin',
+    );
+    expect(stripped).toEqual({ APP_NAME: 'keep', TZDIR: 'keep', PATH: '/bin' });
+    for (const k of glibc) expect(isStrippedDeployVar(k)).toBe(true);
     expect(isStrippedDeployVar('APP_NAME')).toBe(false);
   });
 });

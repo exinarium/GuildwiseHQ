@@ -5,6 +5,7 @@ import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
 import { SetupAreaSchema } from '../setup/proposal.ts';
+import { ConflictMoveSchema } from './conflict-move.ts';
 
 /**
  * DevOps shifts (docs/ARCHITECTURE.md section 16.2). A DevOps shift has no card: it works one request and ends with
@@ -27,11 +28,20 @@ export const DevopsNotNeededDataSchema = z.object({
 });
 export type DevopsNotNeededData = z.infer<typeof DevopsNotNeededDataSchema>;
 
+export {
+  type CheckNotRun,
+  CheckNotRunSchema,
+  type ConflictMove,
+  ConflictMoveSchema,
+} from './conflict-move.ts';
+
 export const DevopsDoneDataSchema = z.object({
   summary: z.string().min(1).max(20000),
   commands: z.array(z.string()).default([]),
   /** Repository hygiene (`aom hygiene run`): what was done and found per repository. */
   hygiene: HygieneReportSchema.optional(),
+  /** Set by the runner only: what it did with a conflict resolution. */
+  conflictMove: ConflictMoveSchema.optional(),
 });
 export type DevopsDoneData = z.infer<typeof DevopsDoneDataSchema>;
 

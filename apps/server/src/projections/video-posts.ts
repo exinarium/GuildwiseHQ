@@ -8,8 +8,8 @@ export const videoPostProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'VideoPostSubmitted'>).payload;
     await exec(
       tx,
-      `INSERT INTO video_posts (id, kind, format, ref, parent_id, script, meta, title, revision, status, origin_user_id, origin_system, review_since, created_at, updated_at, submit_captions)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$13,$14::jsonb)
+      `INSERT INTO video_posts (id, kind, format, ref, parent_id, script, meta, title, revision, status, origin_user_id, origin_system, review_since, created_at, updated_at, submit_captions, thumbnail_brief)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$13,$14::jsonb,$15::jsonb)
        ON CONFLICT DO NOTHING`,
       [
         p.postId,
@@ -26,6 +26,7 @@ export const videoPostProjectors: Record<string, Projector> = {
         p.status === 'in_review' ? e.createdAt : null,
         e.createdAt,
         p.captions ? JSON.stringify(p.captions) : null,
+        p.thumbnail ? JSON.stringify(p.thumbnail) : null,
       ],
     );
     // a tutorial written for a topic: the topic is done (its ref is the topic id)
@@ -143,6 +144,14 @@ export const videoPostProjectors: Record<string, Projector> = {
       `UPDATE video_posts SET status='rejected', rejection_reason=$2, updated_at=$3
         WHERE id=$1 AND status <> 'approved'`,
       [p.postId, p.reason, e.createdAt],
+    );
+  },
+  VideoThumbnailChosen: async (tx, e) => {
+    const p = (e.event as EventOf<'VideoThumbnailChosen'>).payload;
+    await exec(
+      tx,
+      `UPDATE video_posts SET thumbnail_choice=$2::jsonb, updated_at=$3 WHERE id=$1 AND status <> 'approved'`,
+      [p.postId, JSON.stringify(p.choice), e.createdAt],
     );
   },
   VideoTopicQueued: async (tx, e) => {

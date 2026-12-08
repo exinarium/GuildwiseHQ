@@ -1,5 +1,8 @@
 #!/bin/bash
 echo "docker $*" >> "$FAKE_ROOT/calls.log"
+# which engine the client was pointed at, and whether the copied runner release was in the checkout at this call
+echo "DOCKER_HOST=${DOCKER_HOST:-}" >> "$FAKE_ROOT/docker-host.log"
+if [ -n "${FAKE_CHECKOUT:-}" ] && [ -d "$FAKE_CHECKOUT/runner-release" ]; then echo "docker $*" >> "$FAKE_ROOT/with-release.log"; fi
 side="${FAKE_SIDE:-local}"
 S="$FAKE_ROOT/state-$side"; mkdir -p "$S"
 forbid() { echo "docker $*" >> "$FAKE_ROOT/forbidden.log"; }

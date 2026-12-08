@@ -423,6 +423,7 @@ agents/
     claude/                     CLAUDE_CONFIG_DIR (credentials, memory, cache)
     claude-acct-<key>/          the same agent's CLAUDE_CONFIG_DIR on an additional Claude account (see "Claude accounts")
     scratch/                    working directory for the agent's own files
+    devops/<requestId>/         a DevOps request's working folder; clone/ is the scratch clone of a conflict request
 cache/                          package caches shared by all agents of this runner (nuget, npm, pnpm, pip, gradle, maven, ...)
 worktrees/
   <PROJECT>-<number>/
@@ -564,7 +565,7 @@ GitHub uses your machine's `gh` CLI login (run `gh auth login` once).
 - **What takes a slot.** Card, question, DevOps and BA task shifts. Chat turns (owner chat, CEO owner/order turns, @mention work) and the CEO shift do not (`SHIFT_KINDS_OUTSIDE_LIMIT`). The runner, the dispatcher and the Workstations page count with this one rule; the page shows chat/CEO turns apart as "not counted". Unlimited removes Guildwise's own cap only: memory, CPU and the model usage limit remain, and `AOM_MAX_SHIFTS_PER_WORKSTATION` stays a platform ceiling the super admin controls (`0` = no ceiling).
 - **vaultSyncIntervalSec** (default `300`): how often to pull/commit/push vaults
 - **prepareWorktrees** (default `true`): prepare a card worktree the runner creates (the project's dependencies in the run-step sandbox; the submodules are filled separately, see "A new card worktree is prepared") before the agent starts; see "A new card worktree is prepared".
-- **maxRunEnvironments** (default `2`): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
+- **maxRunEnvironments** (default `3`, enough for two test cards and a manual try): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
 - **runPortRange** (default `{ "from": 20000, "to": 29999 }`): where ports are allocated from when a service's default port is taken.
 
 ### Setting credentials
@@ -1252,7 +1253,7 @@ Agents must run `aom ledger search` before raising a question: every answer (fro
 - `aom answer --item <id> --text "<a>" --keep-blocked-until "<condition>"` answers a question but keeps the asker's card parked (no re-queue). The card page shows the condition; moving the card to the queue ends the park. The owner can do the same on the desk (`keepBlockedUntil`).
 - Repeat guard: the second similar question on the same card and stage with no handoff in between does not reach anybody. The card is parked with a back-off and exactly one desk item says so. Five question shifts about one card within two hours put it in loop back-off, whatever the wording. A question shift the runner refused (no agent ran) does not count, and neither does a routing hop (peer, BA, CEO, desk): one question counts once. Only questions an agent asked count; the stop-loss arbitration the system asks the architect does not (the stop-loss is its own guard).
 - `aom card facts` answers what the agent would otherwise ask: the environment status, whether each dependency has merged, the branch, the stage and the blockers. `aom card facts <REF>` does the same for another card of the project.
-- `aom block --on dependency <REF>` records that this card waits for another card (add only, any open card, no cycles, same project). Until the dependency has merged only the design stage may run; build, review and test wait.
+- `aom block --on dependency <REF>` records that this card waits for another card (add only, any open card, no cycles, same project). Until the dependency has merged only the design stage may run; build, review and test wait. It also works in a question shift: it then records the wait on the card the question is about (the answer to "park me until X merges").
 - Stop-loss: a card is parked and goes to its architect for arbitration (the owner gets one item if the architect cannot resolve it) when it reaches its budget of build passes, review rounds or shifts: small 2 / 2 / 10, medium 3 / 2 / 15, large 4 / 3 / 25. Size follows the risk tier (large is large; a card that needs a design is medium; the rest is small). The budget is a project setting (`PUT /api/projects/:id/stop-loss`); each arbitration the architect answers with "go on" adds one pass, one round and five shifts, and an agent extends one card at most three times (the next stop-loss goes to the owner's desk, and the item shows how often the budget was extended).
 
 **DevOps engineer of a "Run request" (run a branch), only for the environment of its own request:**
@@ -1288,9 +1289,17 @@ aom question ...                                       ask a blocking question
 
 **Reviewer shifts (Review stage):**
 ```sh
-aom review approve --score <1-5> --risk low|medium|high --risk-file <md> [--qa-focus "<text>"] --note "<text>"
-aom review changes --reason <r>[,<r>] --score <1-5> --risk low|medium|high --risk-file <md> [--criteria-missed "<c>"]... --note "<text>"
+aom review approve --score <1-5> --checklist-file <json> --risk low|medium|high --risk-file <md> [--qa-focus "<text>"] --note "<text>"
+aom review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json> --risk low|medium|high --risk-file <md> [--criteria-missed "<c>"]... --note "<text>"
 ```
+
+The requirement checklist (`--checklist-file <json>`, or `--checklist '<one-line json>'`; not both) lists every
+requirement and acceptance criterion of the card:
+`{"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"...","agreement":"<desk item or ledger id, deferred only>"}]}`
+(1 to 60 items, text and reason up to 500 characters). The CLI checks the JSON before it reports. The runner refuses a
+reviewer's `approve` at the review stage without a checklist, and the BA's `aom finalize` without one when the card has
+requirements or acceptance criteria and is not investigation-only; the agent runs the command again with the file. The
+server reads the latest checklist at finalize (see *Requirement gate* in SPEC.md).
 
 **Tester shifts (Test stage):**
 ```sh
@@ -1303,7 +1312,7 @@ aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"] [--command "
 aom card create --json '<draft json>'      # or --file <draft.json>, or --file - to read stdin
 aom card update <REF> --json '<patch json>' # or --file <patch.json> / --file -
 aom card specify <REF>
-aom finalize --note "<note>"                  # BA: runs the card's own completion action (never chosen by the agent; pr requires `gh`, without it the branch is pushed under the PR name and a desk notice asks for the pull request by hand)
+aom finalize --note "<note>" --checklist-file <json>   # BA: the requirement checklist (as for `aom review`); runs the card's own completion action (never chosen by the agent; pr requires `gh`, without it the branch is pushed under the PR name and a desk notice asks for the pull request by hand)
 aom answer --item <id> --text "<answer>" [--option <id>] [--keep-blocked-until "<condition>"]
 aom escalate --item <id> --note "<what must be decided>"
 aom intake map --project <KEY> | aom intake unmapped --note "<why>"
@@ -1577,7 +1586,10 @@ with claude 2.1.302: the init message lists 0 skills). The BA's role text leaves
 sections in background shifts, and the sections its kind of shift does not use.
 
 **Before a shift starts.** The runner refuses with `disk_full: ...` (reason `worktree_failed`, which the server backs off on)
-when the OS temp folder has under 512 MB or the data folder under 1 GB free; DevOps shifts are exempt. It checks the Claude login
+when the OS temp folder has under 512 MB or the data folder under 1 GB free; DevOps shifts are exempt, except a conflict
+request that needs a scratch clone: it is refused before the clone is made when the request folder's disk has less free space
+than the repository's size plus 1 GB (see "DevOps request folders and scratch clones"); the clone itself is made after the
+shift is accepted. It checks the Claude login
 (`auth_expired`, no penalty, instead of a crashed first shift): the expiry in `~/.claude/.credentials.json` is read and only when
 the token expires within 10 minutes does one minimal probe run (which also refreshes it). A card worktree left on its own
 `conflict/<ref>-aN` branch is switched back to the card branch when it is clean and the conflict branch has nothing the card
@@ -1978,6 +1990,65 @@ The stale-worktree sweep (above) now also runs every `scratch.sweepIntervalHours
 longer lists it), that the server does not report as live, that no shift uses and that has been idle for an hour. A
 worktree of a live card, a busy one, or one with uncommitted changes is still never removed.
 
+### DevOps request folders and scratch clones
+
+A DevOps request works in `agents/<id>/devops/<requestId>/`. A conflict request in the inner box also gets a scratch clone,
+a full copy of the repository (often several GB), in `devops/<requestId>/clone/`.
+
+- **Checks before a conflict move (GWP-164).** After a terminal `Resolved:` report the runner reads the resolution into
+  `refs/guildwise/quarantine/<shift>/conflict/<name>-aN` of the main clone and checks it in this order: (1) the guards
+  (`tree_revert`, mass deletion), which always refuse; (2) a detached worktree of the resolution under
+  `<data dir>/conflict-checks/`; (3) its submodules, filled offline only from a registered local clone that already holds
+  the pinned commit (no fetch, never the submodule's url); (4) the offline dependency install (`prepareWorktree` through
+  `checkLaunch` with no network and the shared package store; a submodule gets its own install only when the root
+  workspace does not cover it), at most 5 minutes; (5) the configured checks; (6) the classification: a check that ran and
+  failed refuses (the resolution is **set aside**); a check that could not run (missing tool, launch problem, timeout, or
+  any blocking check when the offline install did not finish) does not, and is listed as not run. The outcome goes to
+  the server as `conflictMove` on the `devops_done` data (`applied` with `checksNotRun`, `set_aside` with
+  `quarantineRef`, or `not_applied`); any copy the agent sends is dropped. The server marks a set-aside request failed,
+  starts its summary with `Set aside:` naming the quarantine branch, and raises a `conflict_set_aside` desk alert.
+  Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
+  ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
+  `checks that did not run before the move (review and test run them again): ...`.
+  The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
+  and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
+  repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.
+
+- **Order at the start of a DevOps shift.** The server releases a shift it has not seen accepted within 30 seconds, and
+  a scratch clone of a large repository takes longer, so nothing slow runs before the accept: (1) the checks that can
+  refuse the shift (cancelled request, another shift of the same request, grant and box route, free shift slot, account
+  and login, commit identity, the app identity of the request, the box, the request id, disk room for a clone, and the
+  conflict branch's ref snapshot), (2) `shift.accepted`, (3) the scratch clone (its fetch is cut off after 20 minutes),
+  (4) the card worktree snapshot of the card fence, (5) the agent's first command. A refused shift is never accepted. A
+  clone that fails after the accept still ends the shift as rejected with the same reason and message as before
+  (`internal`, `the scratch clone for the conflict could not be made: ...`), and the shift end removes the partial
+  clone, frees the slot and empties the agent's temp folder. A resumed shift sends no second accept but still makes a
+  fresh clone and snapshot before its agent starts.
+- **At the end of every shift** (success, failure, cancel, stop, timeout, idle stop, a crash of the runtime, a handover to
+  work outside the box, a pause for an approval) the runner removes `clone/`, after it has read the resolution from it. It
+  first renames it to `clone.removing-<shift>` (so a next shift of the same request can make its own clone at once) and
+  then removes it in the background. The request folder itself stays: it marks the request as seen on this workstation
+  and is reused on a handover and on a resume; a later shift that needs a clone makes a fresh one.
+- **A sweep at runner start and every hour** removes, in every agent's `devops/`: a `clone/` whose newest file is older
+  than 24 hours, any leftover `clone.removing-*` folder, and a request folder nothing inside has touched for 72 hours.
+  It skips every agent with a shift in progress, a shift about to resume after a restart, or a DevOps request held for a
+  yes or handed over to work outside the box. It uses `lstat` only: a link is unlinked and never followed, a `devops`
+  that is a link is left alone, and nothing outside `devops/` is removed.
+- **Disk.** A conflict shift is refused (`disk_full: a scratch clone for this conflict needs about ... but only ... is
+  free. Free disk space ...`, reason `worktree_failed`) before the clone is made when free space is below the
+  repository's size (its objects plus the checkout) plus 1 GB. Every other DevOps shift stays exempt, so DevOps can
+  still free a full disk.
+- **Logs.** `logs/runner.log` gets `devops clean-up: shift <id> agent <a> request <r>: removed the scratch clone (<size>)`
+  at a shift end and `devops sweep: removed <n> (agent <a> request <r> clone|request folder|leftover clone <size>; ...),
+  freed <size> in total` for a sweep. A removal that fails is a warning (`could not remove <path>: <error>`); it never
+  fails the shift or stops the sweep, and the next sweep tries again.
+  Every DevOps shift that sends an accept logs `devops accept: shift <id> card <REF|-> conflict yes|no: accepted <ms> ms
+  after it was received` (from the start message's arrival to the accept), and after its preparation `devops prepare:
+  shift <id> card <REF|-> conflict yes|no: scratch clone <ms> ms|none, card worktree snapshot <ms> ms` (a failed clone:
+  `scratch clone failed after <ms> ms`, a warning). The accept time should stay well under 30 000 ms; tens of seconds for
+  the clone are normal on a large repository. A large accept time with a small clone time points at the checks before
+  the accept.
+
 In-use cases (0.1.57): every turn that gets a sandbox through `ensureSandbox` also holds its TMPDIR (`holdAgentTmp`), and the
 scratch prune checks that hold before and during each removal: shifts of every runtime (Claude Code, Codex, Gemini, opencode,
 direct-model), plain and persona chats, session turns (discovery and boardroom) and delegation child runs. A delegate child has
@@ -2260,6 +2331,7 @@ One step of Release prep (docs and videos) in one repository (`apps/runner/src/g
 - **analyse** fetches the release branch, the main branch and the tags and reads (writes nothing): commits, merges with card keys, and files by area since the newest release tag merged into the branch (`lastReleaseTagAt`), else since the merge base with main. A branch missing on origin answers `state: skipped`. It deletes kept refs of other runs.
 - **content steps** (handlers in `release-docs-prep-steps.ts`) run in a throwaway worktree and commit locally to `refs/guildwise/docs-prep/<run>/work`. A step must produce byte-identical files when its content is already on the branch.
 - **Project commands run in the sandbox.** Every command a step runs (the PDF guide build, the assistant pack, the videos voice probe, build, Playwright install, recorder and database cleanup) goes through `ctx.exec`, which `release-docs-prep-exec.ts` runs inside the runner's bubblewrap profile (`runs/sandbox.ts`): the step's worktree and scratch folder are writable, plus the shared caches in `<data dir>/cache` (the pnpm store, `ms-playwright` for the browsers and `corepack` for pnpm itself) and a private `/tmp`; the runner's data dir, the machine data dir (other pairings), the credential folders of the home and the session sockets are hidden; the environment is scrubbed of the runner's own and secret variables (videos also gets `AOM_VIDEO_HOME`, bound read-write, and `AOM_FFMPEG`, `AOM_KOKORO_PYTHON`, `AOM_PIPER`, `AOM_E2E_PG_HOSTPORT`); the network is the host's, as for run steps (a cold cache fetches pnpm and packages from `registry.npmjs.org` and Chromium from Playwright's CDN; the recorder uses loopback). It fails closed: without Linux and a working bubblewrap, or on a bubblewrap setup error, the step fails with `release prep step '<step>' ...` and the command is never run unsandboxed. The runner's sandbox mode setting does not apply here. No step may start a process itself (`test/release-docs-prep-sealed.test.ts`); the runner's own git work (worktree, lock, commit, push) is not a project command and runs as before.
+- **The assistant pack step is a safety net.** Cards keep the pack fresh (the writer's regeneration and the "assistant pack" handoff check, see "Handoff checks"), so this step normally changes nothing and reports `regenerated: 0`. It uses the same generator command.
 - **commit / prepare** squashes `work` into one commit on the branch tip (carried over by cherry-pick when the branch moved), as the project identity; no change, no commit. **commit / push** pushes it to `refs/heads/<release branch>` with `pushFastForward` (no force, never main, never a tag) and answers `alreadyPushed` when it is on origin already.
 
 - **videos** (Generate videos, `release-docs-prep-videos.ts`) has phases. **plan** (under the lock) checks the voice and ffmpeg, maps the full `base..head` diff to videos with `e2e/video/screens.json` and compares each selected video's inputs hash with `e2e/video/renders.json` (`up_to_date` videos are not rendered again); a repository without `screens.json` answers `skipped: no videos`. **render** runs **outside the repo lock**: the lock is held only to add its own detached worktree from the work ref and, at the end, to commit the files locally to it. It runs `pnpm install` and `pnpm build`, then `AOM_VIDEO_SLUG=<slug> pnpm --filter @aom/e2e video` per video into a staging `AOM_VIDEO_OUT` with its own `AOM_VIDEO_PORT` and `AOM_VIDEO_DB` (dropped at the end), checks the sidecar voice, copies the four files to `media/videos/` and updates `renders.json`. Rendered files are kept in a render cache in the data dir (`release-prep/videos/<repo>/<slug>/<inputs>/`), so a retry or a redelivered command copies them instead of rendering again. Every failure is named per video.
@@ -2334,15 +2406,35 @@ Every **success handoff of a builder, a tester and a writer** on a card with a w
 `aom outcome done`), and any role's build handoff at a stage that keeps build evidence (a custom role), runs the project's confirmed checks (kind `check`: lint, format, typecheck), and at a builder's
 handoff the unit tests of the files the card changed. The server sends them in `brief.checks` (`suites`, and `units` for a
 builder only); the runner runs them, never the agent, on the committed head (a tester's or writer's leftovers are committed
-first, as a builder's are), one after the other in the order format, lint, typecheck under a 6-minute budget, then the
-unit runs under their own 10-minute budget.
+first, as a builder's are), one after the other in the order format, lint, typecheck, then the unit runs, which run in parallel where the workstation allows ("Parallel unit runs" below). Each check and
+each unit run has its own limit (a check's `timeoutMin`, a unit suite's `handoffTimeoutMin`, default 5 minutes); together
+they share one total (below).
 
-- **Time bound.** The runner's whole work for one handoff has one deadline, `HANDOFF_WORK_BUDGET_MS` (8 minutes): the
-  dependency refresh (at most `HANDOFF_PREP_BUDGET_MS`, 1 minute, retried at the next handoff when it did not finish),
-  then the checks (at most 6 minutes) and the unit runs (what is left, at most 10 minutes), each check and unit run also
-  within its own limit; a run cut by the deadline is a `timeout`, which refuses. The server's verdict wait adds at most
-  2 minutes, so `aom handoff` returns within 10 minutes, inside a card shift's default command wait (11 minutes; the agent
-  is told to allow 15). A shift with confirmed checks but no card worktree or start commit is refused, never let through.
+- **Time bound.** The runner's whole work for one handoff has one deadline, the total handoff budget
+  (`handoffBudget` in `packages/shared/src/cards/lean-v6.ts`, the same function the Environments page uses): the smaller of
+  the sum of the own limits of the suites that run at that handoff (every confirmed check's `timeoutMin`, and at a builder's
+  handoff every confirmed unit suite with a handoff command: `handoffTimeoutMin`) and the project's **handoff budget cap**
+  (`handoffBudgetCapMin` in the project's test settings: whole minutes, 8 to 60, default 20 for every project, edited on
+  the Environments page; delivered in `brief.checks.handoffBudgetCapMin`, an older server sends none and the runner uses
+  20). Three suites of 10 minutes get 20 minutes with the default cap, a 3-minute and a 4-minute suite get 7, and with the
+  cap at 40 the three get 30. With no suite that has a limit to add up, the fixed fallback `HANDOFF_WORK_BUDGET_MS` (8
+  minutes) is the total. The dependency refresh (at most `HANDOFF_PREP_BUDGET_MS`, 1 minute, retried at the next handoff
+  when it did not finish) counts against the total, so with a small total less is left for the runs. The group limits
+  follow the total; a suite still ends at its own limit while the total has time left. A check (lint, format, typecheck) cut by the total is a
+  `timeout`, which refuses; a unit run cut by it follows "Not finished, no failures" below, and its summary names the real total ("the 20-minute handoff budget ran out"); a run that hit
+  its own limit says so. The runner logs the total and its reason at each handoff, and the Environments page shows it
+  ("Total handoff budget: 20 min (sum 30 min, capped at 20)"). A cap above 20 minutes is for large suites: the checks
+  come out of the card's shift.
+- **One run, many short waits.** An agent's shell command is capped (15 minutes for Claude Code) and a command that is
+  silent for 20 minutes trips the idle watchdog, so a total of 20 minutes or more cannot be one blocking `aom handoff`.
+  The checks therefore run once in the background of the shift (`ActiveShift.checksInFlight`), and one `aom handoff` call
+  waits for them at most `HANDOFF_CALL_WAIT_MS` (8 minutes, plus the server's verdict wait of at most 2 minutes). When they
+  are still running it answers that they are still running and to run the same command again. That answer is not posted on
+  the card and is not a check status. A repeat call at the same commit joins the same run (the checks are not started
+  again); only the call that sees the result sends the report. A call at another commit is refused until the run ends,
+  and a second call that arrives while another one waits is refused as before. A failing check still refuses the handoff.
+  A run that ends while no call waits is not lost: the next `aom handoff` at the same commit finds every finished result in
+  the cache. A shift with confirmed checks but no card worktree or start commit is refused, never let through.
 
 - **Where they run.** `RunManager.checkLaunch`: the run-step sandbox profile (credential folders, the runner's data dir and
   the buses masked, no .NET user secrets), with `network: 'none'` (bubblewrap `--unshare-net`, only loopback; where the host
@@ -2356,6 +2448,16 @@ unit runs under their own 10-minute budget.
   policies (registry metadata) and then fetches tarballs with retries; with no resolver in the sandbox (the `/run/systemd`
   mask hid `/etc/resolv.conf`'s target on systemd-resolved hosts; run steps now get that one file back, see the Service sandbox) every check timed out after 5 minutes. Now such a check
   fails at once ("biome: not found", `ERR_PNPM_NO_OFFLINE_META`) and is reported as a missing tool.
+- **Test temp root in unit runs (GWP-102).** The account home is read-only in the check sandbox, so a suite cannot make
+  its folders under `~/.aom-test` there. Each sandboxed unit run (a builder's handoff unit runs and a suite card's
+  regression unit suites) gets one private folder: `<check tmp>/test-root` on the host (mode 0700, emptied first), bound
+  read-write at `<runner data dir>/check-test-root` inside the box (a mount point in the tmpfs that already masks the
+  data dir, so nothing is created under the home and the path lies outside every tmp root) and passed as `AOM_TEST_TMP`.
+  It is the only writable path a unit run adds; lint, format and typecheck get neither the folder nor the variable, and
+  neither does an unsandboxed run (it uses `~/.aom-test`). The folder goes with the check tmp when the run ends, pass or
+  fail; at start the runner removes `aom-check-*` dirs a crashed runner left under the agent temp root after 24 h
+  (`removeStaleCheckTmps`). With a symlinked data dir there is no tmpfs to mount it in: the runner logs a warning once
+  and the run gets no test root.
 - **Test services in unit runs (GWP-248).** A builder's handoff unit runs reach the local test services the project
   declared in Project settings > Local test services (see "Local test services (GWP-41)"), and nothing else. The route
   does not use any proxy: for each declared service that `decideCheckServices` (`sandbox/test-services.ts`) allows (a
@@ -2372,7 +2474,7 @@ unit runs under their own 10-minute budget.
     `apps/server` suite then uses the database `aom_test_<id>`: `test/global-setup.ts` creates it, marks it with the
     comment `aom-test-run <time>`, migrates it and drops it (`WITH (FORCE)`) at teardown; a killed run's database is
     dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test` or one made by
-    hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, or a handoff during a regression run, never
+    hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, the parallel unit runs of one handoff, or a handoff during a regression run, never
     share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, `aom_test`.
   - **Environment problem.** When the runner's forwarder cannot connect to a declared service, the bridge cannot start
     (exit 125, `aom-check: environment: ...`, for example socat missing), or the output has a refused connection to a
@@ -2404,7 +2506,23 @@ unit runs under their own 10-minute budget.
   could not start; budget used up; output incomplete with no findings; a non-zero exit naming no file). The refusal names
   the check, its command, the last 20 output lines for an error or timeout, the fix command, the log path, and what to do:
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
-  no confirmed check of a kind is unaffected. Error and timeout results are never cached; other results are cached per head.
+  no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
+- **Assistant pack (GWP-120).** The assistant knowledge pack (`apps/server/src/assistant/pack`: `index.md` and `topics/*.md`) is
+  generated from the in-app help articles (`apps/web/src/help/articles/`), `docs/assistant/topics/`,
+  `docs/assistant/product-facts.md` and the generator itself (`pack-builder.ts`, `scripts/build-assistant-pack.ts`). A built-in
+  check named "assistant pack" runs first, only when the repository has the generator and the card diff touches one of those
+  inputs or the pack; with no confirmed suites it still runs, and on any other diff it does not exist (no evidence, no cost).
+  It runs `pnpm --filter @aom/server assistant:pack --check` through the same sandbox launch as the other checks: the
+  generator compares and writes nothing, prints one `assistant-pack: stale|missing|extra <file>` line per pack file that
+  differs and exits 1. Those marker lines decide the verdict: `failed` names the stale files and the fix (`pnpm --filter
+  @aom/server assistant:pack`, never edit the pack by hand, commit the result); a hand edit of a topic file fails the same
+  way. A non-zero exit with no marker line (a missing tool, a crash) is an `error` worded as an environment problem, never
+  "stale". A tester's stale-pack finding is owed by the builder and still blocks. It never runs the server unit suite.
+  At a writer's handoff (the docs stage) the runner first runs the generator when the same trigger applies, and commits only
+  the changed pack files (`Regenerate the assistant knowledge pack`, with the shift's identity and sign-off); no diff, no commit;
+  no trigger, no run; a change outside the pack refuses the handoff; a generator that cannot run is only a progress line (the
+  check then reports it). The writer brief asks the writer to run the generator before committing, so the pack normally lands
+  in the docs commit.
 - **Files the role may not edit.** Each finding's paths are classified with the guard's own scope (`guard.ts` `mayEdit`).
   A builder's findings only in E2E test content are `deferred`, owed by the tester: stored, shown to the reviewers, not
   blocking. Only when every finding was seen and matched to a file: an incomplete output (cut by the tool, a recursive run
@@ -2416,6 +2534,61 @@ unit runs under their own 10-minute budget.
   argument of its own; one argument per file, a name starting with `-` given as `./-name`) gets the card's changed paths that exist at the head and lie in the suite's folder (the deepest folder wins), relative to it; more
   than 200 runs the whole suite. A failing test file, a timeout or an error refuses. A suite without `handoffCmd` is
   `regression_only` ("not run at handoff: runs at regression") and does not block. Testers never get unit suites.
+- **Parallel unit runs (GWP-119).** The checks (format, lint, typecheck) always run first and one at a time. The unit
+  runs of one handoff (for example `apps/server`, `apps/web` and `packages/shared`) then run at the same time, so a slow
+  suite no longer leaves the others unreached when the total deadline passes.
+  - **The limit** is half the CPUs of the workstation (`os.availableParallelism()`), and 1 (one after another, the
+    earlier behaviour) on 2 CPUs or fewer. It is divided by the number of handoffs running their checks in this runner at
+    that moment (two builders on 8 CPUs get 2 runs each), never above the number of unit runs or 16. The runner config key
+    `handoffChecksConcurrency` (1 to 16) replaces "half the CPUs"; 1 turns the parallel run off. Three test processes use
+    more memory than one: lower the key on a small workstation.
+  - **Only with isolation.** The limit is 1 when the checks have no sandbox of their own, or bubblewrap cannot give them a
+    network namespace (the host network and its fixed ports would be shared). Each parallel run has its own sandbox,
+    network namespace, tmp dir (its launch key is `u<index>-<head>`, so HOME, `/tmp` and the service forwarders' sockets
+    are not shared) and `AOM_TEST_RUN_ID`, so its own database.
+  - **`exclusive`.** A unit suite may name resources it must not share with another unit run of the same handoff (field
+    `exclusive`, "Never at the same time as" on the Environments page; up to 5 names such as a test service name or
+    `port-5173`, compared without regard to case). Runs that name the same resource run one after another; the others
+    run next to them. Set it for a suite that uses a declared test service without a database of its own per run, or
+    anything else shared. Absent: independent.
+  - **Time.** Each run still stops at its own `handoffTimeoutMin` and all stop at the total deadline; a run that had to
+    wait for a slot or a resource gets what is left when it starts, and is "not run: the handoff deadline was reached" when
+    nothing is left, as in a sequential run.
+  - **Same report.** The rows, the summary and the refusal are in the same order and format as a sequential run (the
+    order of the suites, with each run's own duration); a failing suite refuses with the same text and the other suites'
+    rows are still reported. The runner adds only a status line ("handoff unit runs: up to N at a time"), never to the
+    evidence.
+- **Not finished, no failures.** A unit run that runs out of time (its own timeout, the group budget or the handoff
+  deadline) is read for failures first: any failing test in its output (a `FAIL <file>` line, a vitest `file (N tests | M
+  failed)` line or `×` mark, which a non-TTY vitest prints before its final summary, a jest `✕`, or an `N failed` count)
+  makes it `failed`, which refuses every time. With none it is `timeout` with `unfinished: 'timed_out'` ("not finished, no
+  failures: ..."); a unit job the deadline never reached is `timeout` with `unfinished: 'not_run'` ("not run: deadline
+  reached"). No new status exists, so an older server or runner sees a plain `timeout` and refuses as before. Checks (lint,
+  format, typecheck) get no such allowance: a timeout or an unreached check refuses every time, because the Test stage has
+  no way to rerun a check in full. When every blocking result is such an unfinished unit run, the runner does not refuse:
+  it sends the handoff and the **server decides**. The first time on a card it refuses with "Handoff checks not finished
+  (no failures)" and records it as a card thread message with `data.handoffChecks.unfinished` (the builder runs `aom
+  handoff` again; the runs that passed at this commit are cached for the shift, so the unfinished ones get the whole time).
+  The count is those messages (no extra column): per card, never reset by a rework round, new shift, runner restart or a
+  failure, and only the server writes it. The second time the handoff is accepted, the card follows its normal path
+  (review, then Test), and a system note names the suites ("Handoff checks not finished (no failures): unit apps/server
+  timed out, apps/web and packages/shared not run; the full suites run in Test."). In Test, the tester's brief carries
+  those suites as `regressionUnits` and `handoffUnfinished {note, suites}`; the runner runs them whole, each with its own
+  `timeoutMin` and its own `AOM_TEST_RUN_ID`, and `aom test pass` is refused until each has a passing measured result (a
+  tester runner without `checks:2` gets a card note instead). A failing test never gets the allowance. If the server is
+  unreachable when the first such report is sent, the agent is told "Queued" and the refusal arrives later, as for any
+  server refusal.
+- **Narrowed related runs.** Before a unit suite's handoff run (not a whole-suite run), the runner scans the suite
+  folder's JS/TS files for relative imports (no test runs, no tool launch; it gives up after 20,000 files or 5 seconds
+  and the run stays as is) and estimates how many test files `related` would select: the test files that reach a changed
+  file through imports, plus changed test files (all of them for `package.json` / `vitest.config.*` /
+  `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
+  test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
+  `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
+  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
+  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
+  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a
@@ -3462,8 +3635,23 @@ and the DevOps engineer split the work:
 - **Services.** Each runs in its own process group (Node `detached`, i.e. `setsid`), stdout and stderr go to
   `runs/<env>/<service>.log` (copy-truncate rotation at 20 MB, one older file `.log.1`), state to `runs/<env>/state.json`
   (pid and process start time). Ports: the default is used when it is free (a real bind test) and not held by another
-  environment, otherwise one is allocated from `runPortRange` and written to the port's environment variable; a port with no
-  variable that is taken makes the call fail with that explanation. `after` is honoured (the dependency must be healthy).
+  environment, otherwise one is allocated from `runPortRange` and written to the port's environment variable. The free check binds
+  `127.0.0.1`, `0.0.0.0`, `::1` and `::` (IPv4 and IPv6). When a saved plan is replayed, every port of the plan is
+  **reserved before the setup steps run**, so two environments that start together cannot take the same port. Each
+  service (and each setup step) gets the standard variables: `PORT` (the service's own first port), `WEB_PORT`,
+  `API_PORT`, `<SERVICE>_PORT` and `<SERVICE>_<PORTNAME>_PORT`; services also get `BASE_URL` and `API_URL`, and a tester's
+  shell gets `BASE_URL` (the web app) and `API_URL` (the server) of its own environment. A key the plan's `env` sets itself
+  wins over a standard variable; a port's own `envVar` always wins. `${WEB_PORT}`, `${API_URL}` and the like also work in
+  commands, `env` values and health URLs. Loopback URLs in `env` values and http health checks that name a port which moved
+  (`http://127.0.0.1:4600`) are rewritten to the allocated port; commands are never rewritten. A service that fails with
+  "address already in use" on a port that can move is started again on another port (twice at most).
+  **The queue.** A port that cannot move (no variable, or the start command hard-codes it) and is held by another
+  environment, by an environment that could not stop, or by a process outside every environment puts the new environment in
+  the state `queued`: "waiting for the environment of GWP-77 to stop" (or "manual (branch)"). It starts by itself when the
+  holder's teardown and port check finished (`finish` and `portsFreed` wake the queue), oldest first. A queued environment never
+  stops or signals the holder; it only reads port state. A holder outside every environment (or one that could not stop)
+  that does not free within `queueExternalMs` (10 minutes) fails the replay like any other replay failure. The DevOps path
+  (`aom run service`, no plan yet) does not queue: it fails with a message naming the holder. `after` is honoured (the dependency must be healthy).
   Health: `http` (2xx, or 2xx and 3xx), `tcp`, `log` (regex), `none` (alive after a grace period), re-checked every 10 s once
   healthy (three failures: unhealthy). A service that was healthy and exits after `aom run ready` is restarted three times
   (1, 5 and 15 s); the fourth exit fails the environment. Stop: `--stop-cmd`, then SIGTERM to the group, SIGKILL after 10 s.
@@ -3603,7 +3791,7 @@ Since quiet approvals, no DevOps request runs unboxed. The runner decides where 
 - **A missing grant or a broken DevOps box parks the work.** The runner refuses such a shift with `shift.rejected` reason `devops_blocked` and a `devopsBlocked` field (cause `grant` or `box`, what is missing, the exact local command), when the server announced `devops-park:1`; an older server gets `internal` with the same text. It also pushes `devops.state` (the granted organization and agent pairs, the box state) at welcome and when it changes. The server parks the requests of that workstation, organization and agent (they stay queued and keep their place), raises one `devops_parked` Desk item, probes with a backoff (4 to 30 minutes with `devops.state`, 3 to 15 for a runner that does not push it) and resumes within about a minute of the fix; the item then closes itself. The runner's `devops.grant` local step is not shown as a second item while the park lasts.
 - **The Docker gatekeeper** (`box/docker-proxy.ts`): canonical re-serialised JSON per endpoint, the `guildwise.runner` label on everything, proxy-made networks only, binds only at exact runner roots, no privileges, host modes, devices or off-loopback ports, ambiguous framing and API versions below 1.40 refused. Fronts the policy's daemon (own rootless, shared, Desktop or installed).
 - **Test services** (`aom test-services up <recipe.json>`, approved requests): the runner creates an internal network, the digest-pinned services and a digest-pinned port bridge on 127.0.0.1 (`config.json` `testServicesBridgeImage`). Internet only when the ceiling allows it and a passkey on the Desk approved exactly that recipe (`test.recipe_egress`).
-- **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch.
+- **Conflicts** run in the inner box in a scratch clone the runner makes in the request folder; at `Resolved:` the runner fetches the `conflict/*` handover ref (never forced) and T7 moves the branch. The clone is removed at the end of the shift (see "DevOps request folders and scratch clones").
 - **Hygiene** is a fixed routine with no AI session (`hygiene: run` tick, else one local yes); clones must realpath inside `repoRoots`.
 - **The Docker gatekeeper, after Rework 1:** an attach or exec upgrade is spliced only after the daemon's `101`; networks only from the gate's own record of successful creates; a container without a network mode goes on the gate's own internal network; network connect and disconnect check the target container; only the gate's labelled volumes; exec create without `Privileged` or `User`; image pulls by name only; card worktrees bound read-only. BuildKit (`/session`, `/grpc`, `/build`) is not available through it, so `docker build` does not work in the outer box.
 - **The Docker gatekeeper and the real CLI (gate-fixes-2):** the docker CLI and compose send many keys at their zero value (`Domainname: ""`, `Privileged: false`, `CapAdd: null`, `LogConfig {Type:"",Config:{}}` and so on). A key off an allowlist passes only when its value is a zero value (`""`, false, 0, null, or an array or object whose leaves are all zero, looked at to depth 32) or one of four daemon defaults (`MemorySwappiness: -1`, network `Driver: "bridge"`, network `IPAM` with driver `default` and nothing else, volume `Driver: "local"`); such keys are dropped, never forwarded, and every level of the body is rebuilt from filtered objects (nested allowlists for health checks, restart policy, endpoints, port bindings and mount options). Any other value off a list is refused (`Privileged: true`, `CapAdd: ["SYS_ADMIN"]`, `MaskedPaths: ["0"]`); `__proto__` is refused anywhere; a check that fails in any way answers 400. The CLI's `default` endpoint is re-keyed to the gate's internal network. Compose v5 names its volumes in `Binds`: a named-volume bind gets the same labelled check as a volume mount (options rw, ro, nocopy); a host-path bind takes only `rw` or `ro`. The answer headers of a streamed request (`wait`) are flushed at once, and a container `resize` (`docker run -t`) is a scoped route. Supported: `docker run`, `docker create`, `docker exec`, network and volume create, and `docker compose up -d --wait` (attached `compose up` needs `/events` and `/info`, which stay refused). Fixtures captured from the real CLI: `apps/runner/test/fixtures/docker-cli/` (`capture.mjs`).
@@ -4168,6 +4356,20 @@ Run the test suite (uses the in-process fake server):
 ```sh
 pnpm --filter @aom/runner test
 ```
+
+Where the runner suite puts its temp folders (`apps/runner/test/tmp-root.ts`):
+
+- `tmpdir()` folders go under a per-run `aom-vt*` root in the system temp dir, one folder per test file, removed when the
+  file and the run end.
+- Folders that must lie outside every tmp root (binary homes, ceiling roots, box homes: the bare-binary rule refuses a
+  binary under `/tmp`, the system tmp, the agent tmp root and the runner data dir) go under the test root:
+  `$AOM_TEST_TMP` when it is set to an absolute path, else `~/.aom-test`. The runner's check sandbox sets
+  `AOM_TEST_TMP` for handoff and regression unit runs (see "Handoff checks", "Test temp root in unit runs"); a developer
+  machine, CI and a tester shift leave it unset and use `~/.aom-test`. A developer can point it at any absolute folder
+  outside the tmp roots.
+- Each such folder has an owner pid file and is removed after its file and the run; a killed run's folders are swept
+  after 6 h. The old `~/.cache/aom-runner-tests` folder is swept only when `AOM_TEST_TMP` is unset, so a sandboxed run
+  never touches the account home.
 
 ### Smoke test (real Claude)
 

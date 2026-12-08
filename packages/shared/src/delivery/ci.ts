@@ -31,15 +31,40 @@ export const CI_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
  * Variables a job or step cannot set: the sandbox's own (PATH, HOME, …), and every name that changes how a process starts
  * (the loader's LD_*, the shell's BASH_ENV/ENV/IFS, interpreter start-up hooks) or the runner's and git's own settings.
  * CI variables reach only the sandbox (bwrap `--setenv` over fd 3); this list is a second line of defence. It also
- * refuses the glibc variables that change how a process loads (GLIBC_TUNABLES, GCONV_PATH, LOCPATH, MALLOC_*).
+ * refuses glibc's loader and UNSECURE_ENVVARS names too (see `isGlibcUnsafeEnv`).
  * The same names a toolchain may not set.
  */
 const CI_RESERVED_ENV_RE =
-  /^(PATH|HOME|PWD|USERPROFILE|TMP|TMPDIR|TEMP|SHELL|USER|LOGNAME|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PERL5LIB|RUBYLIB|LD_.*|DYLD_.*|GLIBC_TUNABLES|GCONV_PATH|LOCPATH|MALLOC_.*|AOM_.*|CLAUDE.*|ANTHROPIC.*|GIT_.*|NPM_CONFIG_.*|npm_config_.*|NUGET_.*|DOTNET_CLI_HOME)$/;
+  /^(PATH|HOME|PWD|USERPROFILE|TMP|TMPDIR|TEMP|SHELL|USER|LOGNAME|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PERL5LIB|RUBYLIB|LD_.*|DYLD_.*|AOM_.*|CLAUDE.*|ANTHROPIC.*|GIT_.*|NPM_CONFIG_.*|npm_config_.*|NUGET_.*|DOTNET_CLI_HOME)$/;
 
-/** True when a job or step may not set this variable (see `CI_RESERVED_ENV_RE`). */
+/** glibc variables that change how any process loads or allocates (ld.so, iconv, locales, malloc). `MALLOC_` is a prefix. */
+export const GLIBC_LOADER_ENV = ['GLIBC_TUNABLES', 'GCONV_PATH', 'LOCPATH'] as const;
+export const GLIBC_LOADER_ENV_PREFIXES = ['MALLOC_'] as const;
+/** The rest of glibc's UNSECURE_ENVVARS: message catalogs, resolver, time zone, getconf. */
+export const GLIBC_UNSECURE_ENV = [
+  'NLSPATH',
+  'HOSTALIASES',
+  'RES_OPTIONS',
+  'LOCALDOMAIN',
+  'TZDIR',
+  'GETCONF_DIR',
+] as const;
+
+export function isGlibcLoaderEnv(name: string): boolean {
+  return (
+    (GLIBC_LOADER_ENV as readonly string[]).includes(name) ||
+    GLIBC_LOADER_ENV_PREFIXES.some((p) => name.startsWith(p))
+  );
+}
+
+/** Every glibc variable a CI job or a toolchain may not set. */
+export function isGlibcUnsafeEnv(name: string): boolean {
+  return isGlibcLoaderEnv(name) || (GLIBC_UNSECURE_ENV as readonly string[]).includes(name);
+}
+
+/** True when a job or step may not set this variable (see `CI_RESERVED_ENV_RE` and `isGlibcUnsafeEnv`). */
 export function isCiReservedEnv(name: string): boolean {
-  return CI_RESERVED_ENV_RE.test(name);
+  return CI_RESERVED_ENV_RE.test(name) || isGlibcUnsafeEnv(name);
 }
 
 /**

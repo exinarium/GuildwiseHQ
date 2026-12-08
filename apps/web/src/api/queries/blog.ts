@@ -14,6 +14,7 @@ import {
   type BlogWriter,
   BlogWriterRunResultSchema,
   BlogWriterSchema,
+  CoverBriefSuggestionSchema,
   type CreateApiKeyRequestSchema,
   type CreateBlogTopicRequest,
   CreatedApiKeySchema,
@@ -250,6 +251,24 @@ export function useBlogWriter() {
     queryKey: ['platform', 'blog', 'writer'],
     queryFn: () => get('/platform/blog/writer', BlogWriterSchema),
     refetchInterval: 20_000,
+  });
+}
+/** The hosted writer's state, read once by the article editor for its budget line (no polling). */
+export function useWriterBudget(enabled: boolean) {
+  return useQuery({
+    queryKey: ['platform', 'blog', 'writer'],
+    enabled,
+    queryFn: () => get('/platform/blog/writer', BlogWriterSchema),
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+/** "Suggest a picture": the hosted writer reads the saved article and answers with a brief (a few seconds). */
+export function useSuggestCoverBrief(postId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => post('/platform/blog/writer/brief', { postId }, CoverBriefSuggestionSchema),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['platform', 'blog', 'writer'] }),
   });
 }
 export const usePatchBlogWriter = () =>

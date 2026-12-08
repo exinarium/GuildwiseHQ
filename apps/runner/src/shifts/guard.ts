@@ -23,8 +23,8 @@ import {
 import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
 import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
-import { baseTarget } from '../git/rebase.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
+import { type TrustedHistory, withTrustedHistory } from '../git/trusted-history.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
@@ -59,16 +59,34 @@ export async function siblingWorktreeBranches(worktree: string): Promise<Set<str
 }
 
 /**
- * A branch whose new tip adds no commit beyond what the remote already has (a pull or fast-forward of the owner's
- * checkout or of hygiene) or what the branch had at the start (a reset backwards) is a sync, not agent work. Only
- * commits that are on no remote-tracking ref and were not on the branch before count.
+ * A branch whose new tip adds no commit beyond what origin had (as the runner itself learned it: `originTips`) or what
+ * the branch had at the start (a reset backwards) is a sync, not agent work. Read in the runner's private repository;
+ * the clone's `refs/remotes/*` and object store are never trusted (sessions can write them). A tip that cannot be read
+ * there is not a sync.
  */
-async function isSyncOnly(cwd: string, tip: string, before: string | undefined): Promise<boolean> {
-  const args = ['rev-list', '--max-count=1', tip, '--not', '--remotes'];
-  if (before) args.push(before);
-  const r = await git(cwd, args);
-  return r.exitCode === 0 && r.stdout.trim() === '';
+async function isSyncOnly(
+  h: TrustedHistory,
+  tip: string,
+  before: string | undefined,
+  originTips: readonly string[],
+): Promise<boolean> {
+  try {
+    return (await h.only(tip, [...originTips, ...(before ? [before] : [])], 1)).length === 0;
+  } catch {
+    return false;
+  }
 }
+
+/** An origin read that failed: the repository, the branch asked and git's first line. */
+export interface OriginReadFailure {
+  repo: string;
+  branch: string;
+  reason: string;
+}
+
+/** `origin of <repo> could not be read for <branch>: <reason>` (one wording for every fail-closed message). */
+export const originReadFailed = (f: OriginReadFailure): string =>
+  `origin of ${f.repo} could not be read for ${f.branch}: ${f.reason}`;
 
 export interface GuardInput {
   worktree: string;
@@ -132,6 +150,13 @@ export interface GuardInput {
   baseSha?: string;
   /** GWP-80: `baseSha` was read from origin (ls-remote), not from the clone's `origin/<base>`. */
   baseFromOrigin?: boolean;
+  /**
+   * GWP-108: shas origin had, as the runner itself learned them (the start-of-shift ls-remote, later ls-remote answers
+   * and pushes of the runner, the recorded base tips and main shas). Never read from the clone's refs or reflogs.
+   */
+  originTips?: string[];
+  /** GWP-108: the start-of-shift origin read failed; a refusal names it so the owner sees why a sync was not confirmed. */
+  originReadError?: OriginReadFailure;
   /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
   onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
@@ -218,24 +243,45 @@ export async function untouchedSinceStart(
 }
 
 /**
- * Of the changed paths, those whose content in the worktree still differs from the merge-base with the base branch.
- * A path restored to its base content (or absent in both) is not a net change. Falls back to all paths when the
- * merge-base cannot be resolved.
+ * Of the changed paths, those whose content in the worktree still differs from the merge-base with the card's trusted
+ * base (origin's tip read at the shift start). A path restored to its base content (or absent in both) is not a net
+ * change. The merge-base and the base blobs are read in the runner's private repository. Falls back to all paths
+ * (fail closed) when there is no trusted base or it cannot be read there; `onWarn` then says why.
  */
 export async function netChangedFromBase(
   worktree: string,
-  baseBranch: string | undefined,
+  base: { sha?: string | undefined; branch?: string | undefined },
   paths: string[],
+  onWarn?: (message: string) => void,
 ): Promise<string[]> {
-  if (!baseBranch || paths.length === 0) return paths;
-  const target = await baseTarget(worktree, baseBranch);
-  const mb = await git(worktree, ['merge-base', target, 'HEAD']);
-  const base = mb.stdout.trim();
-  if (mb.exitCode !== 0 || !base) return paths;
+  if (paths.length === 0 || !base.branch) return paths;
+  if (!base.sha) {
+    onWarn?.(
+      `every changed end-to-end path counts: origin's tip of ${base.branch} was not read at the shift start`,
+    );
+    return paths;
+  }
+  const trustedBase = base.sha;
+  let read: { mb: string; blobs: Map<string, string | null> } | null;
+  try {
+    read = await withTrustedHistory(worktree, async (h) => {
+      const head = (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+      const mb = await h.mergeBase(trustedBase, head);
+      if (!mb) return null;
+      const blobs = new Map<string, string | null>();
+      for (const p of paths) blobs.set(p, await h.blobAt(mb, p));
+      return { mb, blobs };
+    });
+  } catch (err) {
+    onWarn?.(
+      `every changed end-to-end path counts: the base ${base.branch} could not be compared (${err instanceof Error ? err.message : String(err)})`,
+    );
+    return paths;
+  }
+  if (!read) return paths;
   const net: string[] = [];
   for (const p of paths) {
-    const b = await git(worktree, ['rev-parse', '--verify', '--quiet', `${base}:${p}`]);
-    const baseBlob = b.exitCode === 0 ? b.stdout.trim() : null;
+    const baseBlob = read.blobs.get(p) ?? null;
     const exists =
       (
         await git(worktree, ['ls-files', '--others', '--cached', '--exclude-standard', '--', p])
@@ -399,20 +445,6 @@ export async function mergeExemptions(
   }
   for (const p of res.handEdits) res.exempt.delete(p);
   return res;
-}
-
-/**
- * The sha of `origin/<branch>` when the latest update of that remote-tracking ref was the runner's own: a fetch (other
- * shifts of the same clone fetch it while this shift runs) or a push (the runner lands other cards on the base by pushing
- * from this clone, which writes "update by push"; agents cannot push). A ref an agent moved by hand (`update-ref`, no
- * fetch or push entry in its reflog) is not trusted. Null when the ref is missing or was last moved some other way.
- */
-export async function fetchedRemoteTip(worktree: string, branch: string): Promise<string | null> {
-  const ref = `refs/remotes/origin/${branch}`;
-  const rl = await git(worktree, ['reflog', 'show', '--format=%H%x09%gs', '-n', '1', ref]);
-  if (rl.exitCode !== 0) return null;
-  const [sha, subject = ''] = rl.stdout.trim().split('\t');
-  return sha && /^(fetch|pull)\b|^update by push$/.test(subject) ? sha : null;
 }
 
 /** Uncommitted paths (tracked and untracked), minus the sandbox stubs and test output dirs. */
@@ -739,8 +771,9 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
     const isE2e = builderE2eMatcher(input.e2eGlobs);
     const touched = await netChangedFromBase(
       input.worktree,
-      input.baseBranch,
+      { sha: input.baseFromOrigin ? input.baseSha : undefined, branch: input.baseBranch },
       changed.filter((p) => isE2e(p)),
+      input.onWarn,
     );
     if (touched.length > 0) {
       violations.push({
@@ -778,16 +811,13 @@ export async function internalRefViolations(input: GuardInput): Promise<GuardVio
   const out: GuardViolation[] = [];
   // GWP-80: with a remote the boundary is trusted shas only (the start, origin's base read at the start, the recorded
   // base tips), never the clone's `origin/<base>`, which a session can point at HEAD to hide its commits
+  // GWP-108: without a remote the boundary is the recorded tips too (the clone's `origin/<base>` can only be forged)
   const remote = await hasRemote(input.worktree);
   const trustedBase = input.baseFromOrigin && input.baseSha ? input.baseSha : null;
-  const base = remote
-    ? trustedBase
-    : input.baseBranch
-      ? await baseTarget(input.worktree, input.baseBranch)
-      : null;
-  const boundary = remote
-    ? [...new Set([input.startSha, ...(trustedBase ? [trustedBase] : []), ...(input.baseTipShas ?? [])])]
-    : [input.startSha, ...(base ? [base] : [])];
+  const base = trustedBase;
+  const boundary = [
+    ...new Set([input.startSha, ...(trustedBase ? [trustedBase] : []), ...(input.baseTipShas ?? [])]),
+  ];
   const commits = await commitsWithInternalRef(input.worktree, ['HEAD', '--not', ...boundary], cardRef);
   if (commits.length > 0) {
     // the hint only (the boundary above decides): origin's base sha when known, else the base by name
@@ -802,12 +832,20 @@ export async function internalRefViolations(input: GuardInput): Promise<GuardVio
   const current = await currentBranch(input.worktree);
   if (current && current !== input.branchName) names.add(current);
   const now = await snapshotBranches(input.worktree);
-  for (const b of Object.keys(now)) {
+  const movedNow = Object.keys(now).filter((b) => {
     const tip = now[b] as string;
-    const before = input.branchesAtStart[b];
-    if (b === input.branchName || before === tip || isRunnerOwnedBranch(b)) continue;
-    if (await isSyncOnly(input.worktree, tip, before)) continue;
-    names.add(b);
+    return !(b === input.branchName || input.branchesAtStart[b] === tip || isRunnerOwnedBranch(b));
+  });
+  if (movedNow.length > 0) {
+    const check = async (h: TrustedHistory | null): Promise<void> => {
+      for (const b of movedNow) {
+        const tip = now[b] as string;
+        if (h && (await isSyncOnly(h, tip, input.branchesAtStart[b], input.originTips ?? []))) continue;
+        names.add(b);
+      }
+    };
+    // the private repository cannot be opened: no move is confirmed as a sync (fail closed)
+    await withTrustedHistory(input.worktree, (h) => check(h)).catch(() => check(null));
   }
   names.delete(input.branchName);
   const bad = [...names].filter((b) => mentionsInternalRef(b, cardRef)).sort();
@@ -874,18 +912,32 @@ async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
   return new Set(entries.filter((e) => !/^(checkout|reset):/.test(e.subject)).map((e) => e.sha));
 }
 
-/** The moved branch's tip, or one of its new commits that is not on the card branch, was created by this shift. */
+/**
+ * The moved branch's tip, or one of its new commits that is not on the card branch nor on origin (as the runner learned
+ * it), was created by this shift. Read in the private repository; when that fails the move counts as this shift's
+ * (fail closed) and `why` says so.
+ */
 async function madeByThisShift(
+  h: TrustedHistory | null,
   input: GuardInput,
+  now: BranchSnapshot,
   tip: string,
   before: string | undefined,
   shas: Set<string>,
-): Promise<boolean> {
-  if (shas.has(tip)) return true;
-  const args = ['rev-list', tip, '--not', '--remotes', `refs/heads/${input.branchName}`];
-  if (before) args.push(before);
-  const r = await git(input.worktree, args);
-  return lines(r.stdout).some((c) => shas.has(c.trim()));
+): Promise<{ made: boolean; why?: string }> {
+  if (shas.has(tip)) return { made: true };
+  if (!h) return { made: true, why: "the runner's private repository could not be opened" };
+  const card = now[input.branchName];
+  try {
+    const own = await h.only(tip, [
+      ...(input.originTips ?? []),
+      ...(card ? [card] : []),
+      ...(before ? [before] : []),
+    ]);
+    return { made: own.some((c) => shas.has(c)) };
+  } catch (err) {
+    return { made: true, why: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /**
@@ -899,12 +951,20 @@ const readOnlyRole = (input: GuardInput): boolean =>
   !!input.permissions.allowedTools &&
   !input.permissions.allowedTools.includes('edit');
 
-async function cardHasOwnWork(input: GuardInput, now: BranchSnapshot, tip: string): Promise<boolean> {
+async function cardHasOwnWork(
+  h: TrustedHistory | null,
+  input: GuardInput,
+  now: BranchSnapshot,
+  tip: string,
+): Promise<boolean> {
   const card = now[input.branchName];
   const from = input.baseSha ?? input.startSha;
-  if (!card || !from) return false;
-  const r = await git(input.worktree, ['rev-list', '--max-count=1', card, '--not', from, tip]);
-  return r.exitCode === 0 && r.stdout.trim() !== '';
+  if (!card || !from || !h) return false;
+  try {
+    return (await h.only(card, [from, tip], 1)).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -926,19 +986,46 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
     input.cardRef && input.ownTicketBranchPart
       ? { cardRef: input.cardRef, ticketPart: input.ownTicketBranchPart }
       : undefined;
+  const candidates = Object.keys(now).filter(
+    (b) => b !== input.branchName && input.branchesAtStart[b] !== now[b] && !isRunnerOwnedBranch(b),
+  );
+  // the common case (no other branch moved) opens nothing
+  if (candidates.length === 0) return null;
+  // GWP-108: ancestry is read in the runner's private repository; when it cannot be opened nothing is a sync
+  const moved = await withTrustedHistory(input.worktree, (h) =>
+    judgeMoves(h, input, now, candidates, siblings, protectedSet, ownRef, ownTicket),
+  ).catch(() => judgeMoves(null, input, now, candidates, siblings, protectedSet, ownRef, ownTicket));
+  if (moved.length === 0) return null;
+  const unread = input.originReadError
+    ? `; ${originReadFailed(input.originReadError)} at the shift start, so a move to origin's tip could not be confirmed`
+    : '';
+  return {
+    rule: 'commits_on_other_branch',
+    detail: `Branches other than ${input.branchName} changed: ${moved.join(', ')}${unread}`,
+  };
+}
+
+async function judgeMoves(
+  h: TrustedHistory | null,
+  input: GuardInput,
+  now: BranchSnapshot,
+  candidates: readonly string[],
+  siblings: Set<string>,
+  protectedSet: Set<string>,
+  ownRef: string | undefined,
+  ownTicket: { cardRef: string; ticketPart: string } | undefined,
+): Promise<string[]> {
   let shas: Set<string> | null | undefined;
   const moved: string[] = [];
-  for (const b of Object.keys(now)) {
+  for (const b of candidates) {
     const tip = now[b] as string;
     const before = input.branchesAtStart[b];
-    if (b === input.branchName || before === tip) continue;
-    if (isRunnerOwnedBranch(b)) continue;
-    if (await isSyncOnly(input.worktree, tip, before)) continue;
+    if (h && (await isSyncOnly(h, tip, before, input.originTips ?? []))) continue;
     let provenance: boolean;
     if (
       protectedSet.has(b) &&
       !siblings.has(b) &&
-      (readOnlyRole(input) || (await cardHasOwnWork(input, now, tip)))
+      (readOnlyRole(input) || (await cardHasOwnWork(h, input, now, tip)))
     ) {
       // gate-fixes-4 Rework 2: main (or the working or base branch) gained commits in the owner's checkout while the
       // card branch holds work of its own: a person's hand commit, not the shift's. It never reaches the card (the
@@ -970,15 +1057,15 @@ export async function otherBranchViolation(input: GuardInput): Promise<GuardViol
       continue;
     }
     if (shas === undefined) shas = await shiftHeadShas(input);
-    if (shas === null) moved.push(`${b} (provenance unknown: this worktree keeps no HEAD reflog)`);
-    else if (await madeByThisShift(input, tip, before, shas))
-      moved.push(`${b} (commits made in this worktree)`);
+    if (shas === null) {
+      moved.push(`${b} (provenance unknown: this worktree keeps no HEAD reflog)`);
+      continue;
+    }
+    const made = await madeByThisShift(h, input, now, tip, before, shas);
+    if (made.why) moved.push(`${b} (could not be checked in the runner's private repository: ${made.why})`);
+    else if (made.made) moved.push(`${b} (commits made in this worktree)`);
     else if (nonCard)
       input.onWarn?.(`${b} gained commits during the shift outside this worktree; not counted`);
   }
-  if (moved.length === 0) return null;
-  return {
-    rule: 'commits_on_other_branch',
-    detail: `Branches other than ${input.branchName} changed: ${moved.join(', ')}`,
-  };
+  return moved;
 }

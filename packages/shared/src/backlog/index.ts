@@ -56,7 +56,7 @@ const Title = z.string().trim().min(1, 'A title is required').max(BACKLOG_TITLE_
 const Description = z.string().max(BACKLOG_DESCRIPTION_MAX);
 
 export const BacklogSourceDto = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('owner') }),
+  z.object({ kind: z.literal('owner'), cardRef: z.string().nullable().optional() }),
   z.object({
     kind: z.literal('agent'),
     agentId: z.uuid(),
@@ -65,6 +65,14 @@ export const BacklogSourceDto = z.discriminatedUnion('kind', [
   }),
 ]);
 export type BacklogSourceDto = z.infer<typeof BacklogSourceDto>;
+
+export const BacklogLinkedCard = z.object({
+  cardId: z.uuid(),
+  ref: z.string(),
+  title: z.string(),
+  status: z.string(),
+});
+export type BacklogLinkedCard = z.infer<typeof BacklogLinkedCard>;
 
 export const BacklogItemDto = z.object({
   id: z.uuid(),
@@ -80,10 +88,18 @@ export const BacklogItemDto = z.object({
   /** Set by Send to BA only. */
   cardRef: z.string().nullable(),
   cardId: z.uuid().nullable(),
+  /** Cards that will close this item: it drops when every non-cancelled one is done. */
+  linkedCards: z.array(BacklogLinkedCard).optional(),
+  /** The card whose finish dropped the item (null for a manual drop). */
+  droppedByCardRef: z.string().nullable().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 export type BacklogItemDto = z.infer<typeof BacklogItemDto>;
+
+/** A backlog item as shown on the card that will close it. */
+export const CardBacklogItem = z.object({ id: z.uuid(), title: z.string(), status: BacklogStatus });
+export type CardBacklogItem = z.infer<typeof CardBacklogItem>;
 
 export const CreateBacklogItemRequest = z.object({
   title: Title,

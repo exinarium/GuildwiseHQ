@@ -1,9 +1,12 @@
 import {
   isLiveRunState,
+  RUN_STOP_TIMEOUT_REASON,
   type RunEnvironmentDto,
   type RunEnvState,
   type RunServiceState,
   runDockerLine,
+  stopCauseText,
+  stopProblemText,
 } from '@aom/shared';
 import { ArrowUpFromLine, ExternalLink, RefreshCw, RotateCw, Square, Timer, X } from 'lucide-react';
 import { useState } from 'react';
@@ -17,12 +20,21 @@ import {
 } from '../../api/queries/runs.ts';
 import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
 import { RunLogs } from './RunLogs.tsx';
+import { useRunKeepAlive } from './useRunKeepAlive.ts';
+
+/** What the environment is for: a card's test copy, a try of the run steps, or a manual run. */
+export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' | 'origin'>): string {
+  if (env.purpose === 'test') return env.cardRef ? `Test copy for ${env.cardRef}` : 'Test copy';
+  if (env.origin === 'try' || env.origin === 'try_keep') return 'Test copy · try of the run steps';
+  return 'Test copy · manual';
+}
 
 type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 
 export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
   requested: 'Waiting for the workstation',
   preparing: 'Preparing',
+  queued: 'Queued',
   starting: 'Starting',
   healthy: 'Running',
   degraded: 'Degraded',
@@ -33,6 +45,7 @@ export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
 const ENV_TONE: Record<RunEnvState, Tone> = {
   requested: 'neutral',
   preparing: 'info',
+  queued: 'neutral',
   starting: 'info',
   healthy: 'success',
   degraded: 'warning',
@@ -59,6 +72,24 @@ export function untilText(iso: string, now = Date.now()): string {
   return diff >= 0 ? `in ${body}` : `${body} ago`;
 }
 
+const minutesText = (ms: number) => {
+  const mins = Math.floor(Math.max(0, ms) / 60_000);
+  if (mins < 1) return 'less than a minute';
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `${h} h ${mins % 60} min` : `${mins} min`;
+};
+
+/** "Stopping for 7 min." and, once the server sent the stop again, "The stop was sent again 2 min ago." */
+export function stoppingText(since: string, resentAt: string | null, now = Date.now()): string {
+  const base = `Stopping for ${minutesText(now - Date.parse(since))}.`;
+  return resentAt ? `${base} ${resentText(resentAt, now)}` : base;
+}
+
+/** The re-send sentence of `stoppingText`. */
+export function resentText(resentAt: string, now = Date.now()): string {
+  return `The stop was sent again ${minutesText(now - Date.parse(resentAt))} ago.`;
+}
+
 /** Only web links are made clickable (a URL comes from the runner, so `javascript:` and the like are never links). */
 const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
 
@@ -82,6 +113,8 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const ports = env.servicesStatus.flatMap((s) => s.ports.map((p) => p.port));
+  useRunKeepAlive(env);
+  const problem = env.stopProblem && env.stopProblem.ports.length > 0 ? env.stopProblem : null;
 
   return (
     <Panel
@@ -89,7 +122,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
       title={
         <span className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold tracking-wide text-muted uppercase" data-testid="run-kind">
-            Test copy
+            {purposeLabel(env)}
           </span>
           <span>
             {showProject ? `${env.projectKey} · ` : ''}
@@ -212,6 +245,34 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             How it starts
           </Link>
         </p>
+        {env.queue && (
+          <div role="status" className="rounded-control bg-sunken p-3" data-testid="run-queue">
+            <p className="font-medium">Queued: waiting for the environment of {env.queue.label} to stop</p>
+            <p className="mt-1 text-muted">
+              The app has a fixed port{env.queue.ports.length ? ` (${env.queue.ports.join(', ')})` : ''}, so
+              it cannot run next to another copy. It starts by itself afterwards; the other environment is not
+              touched.
+            </p>
+          </div>
+        )}
+        {(env.urls?.baseUrl || env.urls?.apiUrl) && live && !env.queue && (
+          <p className="text-muted" data-testid="run-urls">
+            {env.urls?.baseUrl && (
+              <>
+                App:{' '}
+                {isWebUrl(env.urls?.baseUrl ?? '') ? (
+                  <a href={env.urls.baseUrl} className="text-brand-text underline-offset-2 hover:underline">
+                    {env.urls.baseUrl}
+                  </a>
+                ) : (
+                  env.urls.baseUrl
+                )}
+              </>
+            )}
+            {env.urls?.baseUrl && env.urls.apiUrl && env.urls.apiUrl !== env.urls.baseUrl && ' · '}
+            {env.urls?.apiUrl && env.urls.apiUrl !== env.urls.baseUrl && <>API: {env.urls.apiUrl}</>}
+          </p>
+        )}
         {env.waiting && (
           <div
             role="status"
@@ -351,15 +412,56 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
           </p>
         )}
 
-        {live && env.expiresAt && (
+        {live && env.inUse ? (
           <p className="text-xs text-muted" data-testid="run-expiry">
-            Stops by itself at {clock(env.expiresAt)} ({untilText(env.expiresAt)}).
+            Kept while the tester works on it.
+          </p>
+        ) : (
+          live &&
+          env.expiresAt && (
+            <p className="text-xs text-muted" data-testid="run-expiry">
+              {env.purpose === 'manual' && env.idleMinutes && env.healthyAt
+                ? `Stops after ${env.idleMinutes} min without use, at ${clock(env.expiresAt)} (${untilText(env.expiresAt)}).`
+                : `Stops by itself at ${clock(env.expiresAt)} (${untilText(env.expiresAt)}).`}
+            </p>
+          )
+        )}
+        {problem && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 p-2 text-sm text-danger"
+            data-testid="run-stop-problem"
+          >
+            <span className="flex-1">Could not stop: {stopProblemText(problem)}.</span>
+            {env.canStop && (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={stop.isPending}
+                onClick={() => stop.mutate(env.id)}
+                data-testid="run-stop-again"
+              >
+                <Square aria-hidden="true" className="size-4" />
+                Stop again
+              </Button>
+            )}
+          </div>
+        )}
+        {env.state === 'stopping' && env.stoppingSince && (
+          <p className="text-xs text-muted" data-testid="run-stopping">
+            {stoppingText(env.stoppingSince, null)}
+            {env.stopResentAt && <span data-testid="run-stop-resent"> {resentText(env.stopResentAt)}</span>}
           </p>
         )}
-        {!live && env.stoppedAt && (
-          <p className="text-xs text-muted">
+        {!live && !problem && env.stoppedAt && (
+          <p className="text-xs text-muted" data-testid="run-stopped">
             {env.state === 'failed' ? 'Failed' : 'Stopped'} {untilText(env.stoppedAt)}
-            {env.stopReason && env.stopReason !== 'stopped' ? ` (${env.stopReason})` : ''}.
+            {env.stopTimedOut
+              ? ` (${RUN_STOP_TIMEOUT_REASON})`
+              : env.stopCause || (env.stopReason && env.stopReason !== 'stopped')
+                ? ` (${stopCauseText(env.stopCause, env.stopReason, { idleMinutes: env.idleMinutes })})`
+                : ''}
+            .
           </p>
         )}
         {live && remote && ports.length > 0 && (
