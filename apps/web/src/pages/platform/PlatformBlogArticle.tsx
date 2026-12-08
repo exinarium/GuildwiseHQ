@@ -22,6 +22,7 @@ import {
 } from '../../api/queries/blog.ts';
 import { useChooseCover, useCoverState, useRegenerateCover, useStockCover } from '../../api/queries/cover.ts';
 import { BlogArticleView } from '../../components/blog/BlogArticleView.tsx';
+import { CoverBriefPanel } from '../../components/blog/CoverBriefPanel.tsx';
 import { CoverCandidates, hasCoverPicker } from '../../components/blog/CoverCandidates.tsx';
 import { NetworkImages } from '../../components/blog/NetworkImages.tsx';
 import {
@@ -397,6 +398,14 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
       </div>
     </Panel>
   );
+  const briefPanel = (
+    <CoverBriefPanel
+      post={post}
+      savedBrief={coverState.data?.brief ?? post?.coverImage.generated?.brief ?? null}
+      pending={!!coverState.data?.pending}
+      prepare={async () => (dirty ? save() : (post ?? null))}
+    />
+  );
   const preview = (
     <Panel title="Preview">
       <div className="flex flex-col gap-4" data-testid="article-preview">
@@ -500,7 +509,12 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
         ]}
       />
       <div className="grid gap-5 lg:grid-cols-2">
-        <div className={tab === 'write' ? '' : 'hidden lg:block'}>{write}</div>
+        <div className={tab === 'write' ? '' : 'hidden lg:block'}>
+          <div className="flex flex-col gap-5">
+            {write}
+            {briefPanel}
+          </div>
+        </div>
         <div className={tab === 'preview' ? '' : 'hidden lg:block'}>{preview}</div>
       </div>
       <ConfirmDialog

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { BLOG_IMAGE } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { blogStream } from '../src/commands/blog.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { bearer, blogContent, makeKey } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -353,5 +354,110 @@ describe('manual posts: migration', () => {
       (await q(`SELECT count(*)::int AS c FROM blog_posts WHERE origin_kind NOT IN ('writer','manual')`))[0]
         ?.c,
     ).toBe(0);
+  });
+});
+
+describe('manual posts: picture brief', () => {
+  const BRIEF = {
+    subject: 'A lighthouse at dawn over calm water',
+    visualMetaphor: 'A steady light guiding small boats',
+    mood: 'calm and hopeful',
+    compositionNotes: 'wide frame, horizon in the lower third',
+  };
+  const briefUrl = (id: string) => `/api/platform/blog/manual/${id}/cover-brief`;
+  const save = (id: string, brief: unknown, cookie = sa.cookie) =>
+    t.req('PUT', briefUrl(id), { cookie, body: { brief } });
+  const events = (id: string) =>
+    q(`SELECT type, payload FROM events WHERE stream_id=$1 ORDER BY seq`, [blogStream(id)]);
+  const jobs = (id: string) =>
+    q(`SELECT brief FROM image_jobs WHERE subject_id=$1 ORDER BY created_at`, [id]);
+  const fresh = async () => {
+    const p = await ok(create(manual({ slug: slug() })), 201);
+    await q('DELETE FROM image_jobs WHERE subject_id=$1', [p.id]); // the automatic job of a new post
+    return p;
+  };
+
+  it('stores the brief as the post cover prompt and queues one editor job', async () => {
+    const p = await fresh();
+    const s = await ok(save(p.id, BRIEF));
+    expect(s.brief).toEqual(BRIEF);
+    expect(s.pending).toBe(true);
+    const g = (await q('SELECT content FROM blog_posts WHERE id=$1', [p.id]))[0]?.content.coverImage
+      .generated;
+    expect(g.brief).toEqual(BRIEF);
+    expect(g.prompt).toContain('lighthouse');
+    const j = await jobs(p.id);
+    expect(j).toHaveLength(1);
+    expect(j[0]?.brief.source).toBe('editor');
+    expect(j[0]?.brief.art).toEqual(BRIEF);
+    const ev = await events(p.id);
+    expect(ev.filter((e) => e.type === 'CoverRegenerationRequested')).toHaveLength(1);
+    expect(ev.filter((e) => e.type === 'BlogPostCoverChosen')).toHaveLength(1);
+  });
+
+  it('still stores the brief while pictures are being made, with no second job', async () => {
+    const p = await ok(create(manual({ slug: slug() })), 201); // the automatic job is open
+    const before = (await events(p.id)).length;
+    await ok(save(p.id, BRIEF));
+    expect(await jobs(p.id)).toHaveLength(1);
+    const ev = await events(p.id);
+    expect(ev).toHaveLength(before + 1);
+    expect(ev.filter((e) => e.type === 'CoverRegenerationRequested')).toHaveLength(0);
+    // the same brief again changes nothing
+    await ok(save(p.id, BRIEF));
+    expect(await events(p.id)).toHaveLength(before + 1);
+  });
+
+  it('keeps the brief on Save draft', async () => {
+    const p = await fresh();
+    await ok(save(p.id, BRIEF));
+    const n0 = (await events(p.id)).length;
+    const again = await ok(
+      t.req('PUT', `/api/platform/blog/manual/${p.id}`, {
+        cookie: sa.cookie,
+        body: manual({ slug: p.slug, title: p.title }),
+      }),
+    );
+    expect(again.coverImage.generated.brief).toEqual(BRIEF);
+    const edited = await ok(
+      t.req('PUT', `/api/platform/blog/manual/${p.id}`, {
+        cookie: sa.cookie,
+        body: manual({ slug: p.slug, title: 'A new title here' }),
+      }),
+    );
+    expect(edited.coverImage.generated.brief).toEqual(BRIEF);
+    expect((await events(p.id)).length).toBeGreaterThanOrEqual(n0);
+  });
+
+  it('refuses other users, writer posts, unknown posts and unsafe briefs, storing nothing', async () => {
+    const p = await fresh();
+    const member = await t.userSession(uniqueEmail('brief-member'));
+    expect((await save(p.id, BRIEF, member.cookie)).status).toBe(404);
+    const unknown = '00000000-0000-4000-8000-000000000000';
+    expect((await save(unknown, BRIEF)).status).toBe(404);
+    const k = await makeKey(t, sa.cookie, ['blog:write']);
+    const w = await t.req('POST', '/api/v1/blog/posts', {
+      headers: bearer(k.secret),
+      body: blogContent(slug('w')),
+    });
+    const w404 = await save(w.body.id, BRIEF);
+    expect(w404.status).toBe(404);
+    const before = (await events(p.id)).length;
+    const bad = [
+      { subject: 'A smiling woman at a desk' },
+      { subject: 'A logo of a company on a wall' },
+      { subject: '<b>A lighthouse</b> at dawn' },
+      { subject: 'x'.repeat(2000) },
+      { mood: 'calm' },
+    ];
+    for (const b of bad) {
+      const r = await save(p.id, b);
+      expect(r.status, JSON.stringify(b)).toBe(400);
+    }
+    expect((await save(p.id, { subject: 'A smiling woman at a desk' })).body.error?.code).toBe(
+      'brief_not_allowed',
+    );
+    expect(await events(p.id)).toHaveLength(before);
+    expect(await jobs(p.id)).toHaveLength(0);
   });
 });

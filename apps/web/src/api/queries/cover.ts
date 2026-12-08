@@ -1,6 +1,6 @@
-import { type CoverState, CoverStateSchema } from '@aom/shared';
+import { type ArtDirection, type CoverState, CoverStateSchema } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post } from '../client.ts';
+import { get, post, put } from '../client.ts';
 
 /** The cover picker of a blog post (`blog`) or the thumbnail picker of a video post (`video`). */
 export type CoverTarget = 'blog' | 'video';
@@ -47,4 +47,10 @@ export const useRegenerateCover = (target: CoverTarget, id: string) =>
 export const useStockCover = (target: CoverTarget, id: string) =>
   useCoverMutation(target, id, (key: string | undefined) =>
     post(`${base(target, id)}/stock`, target === 'blog' ? { key } : {}, CoverStateSchema),
+  );
+
+/** Keeps a suggested picture brief on a hand-written article; new cover pictures are queued from it. */
+export const useSaveCoverBrief = (id: string) =>
+  useCoverMutation('blog', id, (brief: ArtDirection) =>
+    put(`/platform/blog/manual/${id}/cover-brief`, { brief }, CoverStateSchema),
   );

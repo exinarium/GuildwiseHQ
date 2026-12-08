@@ -6,6 +6,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ### Added
 
+- Hand-written articles: **Suggest a picture** asks the blog writer for a cover picture description that you can keep with the article; new cover pictures are made from it (hosted service). New route `PUT /api/platform/blog/manual/:id/cover-brief`.
 - An extension point for an analytics tag on the public pages only (blog, releases and the landing pages an extension names). The core sends no analytics and nothing changes without an extension. A tagged page loads a self-hosted script with no inline code, gets a wider Content-Security-Policy for that response only, and honours Global Privacy Control and Do Not Track. The app, the API, the platform, forms and files never get it. See docs/SELF-HOSTING.md, "Analytics on public pages".
 
 ### Fixed

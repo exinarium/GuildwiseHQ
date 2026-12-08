@@ -17,6 +17,7 @@ import {
   RejectBlogPostRequestSchema,
   RejectBlogTopicRequestSchema,
   RejectSocialPostRequestSchema,
+  SaveCoverBriefRequestSchema,
   SOCIAL_NETWORKS,
   SocialNetworkParamsSchema,
   StockCoverRequestSchema,
@@ -41,7 +42,12 @@ import {
 } from '../commands/blog.ts';
 import { digestTestMail } from '../commands/blog-digest.ts';
 import { apiKeyAudit, createApiKey, listApiKeys, revokeApiKey } from '../commands/blog-keys.ts';
-import { createManualPost, updateManualPost, uploadBlogImage } from '../commands/blog-manual.ts';
+import {
+  createManualPost,
+  saveManualCoverBrief,
+  updateManualPost,
+  uploadBlogImage,
+} from '../commands/blog-manual.ts';
 import {
   blogCoverState,
   chooseCover,
@@ -175,6 +181,15 @@ export function blogPlatformRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireSuperAdmin(ctx, req);
         return updateManualPost(ctx, s.user, req.params.id, req.body);
+      },
+    );
+    // "Suggest a picture": keeps a checked picture brief on a hand-written article and asks for pictures made from it.
+    app.put(
+      '/api/platform/blog/manual/:id/cover-brief',
+      { schema: { params: IdParamsSchema, body: SaveCoverBriefRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return saveManualCoverBrief(ctx, s.user, req.params.id, req.body.brief);
       },
     );
     // Images travel as the raw request body, like the document upload: the routes of this plugin only.
