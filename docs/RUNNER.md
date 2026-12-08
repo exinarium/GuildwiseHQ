@@ -2010,6 +2010,9 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
   ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
   `checks that did not run before the move (review and test run them again): ...`.
+  The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
+  and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
+  repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.
 
 - **Order at the start of a DevOps shift.** The server releases a shift it has not seen accepted within 30 seconds, and
   a scratch clone of a large repository takes longer, so nothing slow runs before the accept: (1) the checks that can
