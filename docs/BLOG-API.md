@@ -100,6 +100,15 @@ The images themselves are made and stored by the server; the API only names a ke
 (`PATCH`, or a save in the editor) that does not mention `generated` keeps the post's current one; the API offers no
 way to clear it. Carried-over articles (below) arrive with their stock cover: the images are not part of a bundle.
 
+**Branded cover.** For a post with a generated cover, the server also makes a branded picture (the generated
+background with the headline, kicker and Guildwise mark) in the three sizes. It is not part of the API content and
+cannot be set or cleared through the API. When a post has one, the hero, `og:image` and `twitter:image` use its
+1200x630 size; the same goes for the blog list, RSS and the Facebook, LinkedIn, X and Bluesky posts. A YouTube video
+for the post gets the 1280x720 size as its thumbnail. The 1080x1080 size is stored but is not sent to Instagram.
+Changing the title or the generated background removes the branded picture and a new one is made. Posts without a
+generated cover, and posts without a branded picture yet, show exactly what they showed before. In the app, the
+social post review shows which picture goes to which network, and the video review shows the YouTube thumbnail.
+
 ## Calls
 
 ### Meta
