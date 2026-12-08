@@ -10,7 +10,8 @@ import {
 /** What a cover URL needs: the stock key and, optionally, a generated cover and a branded (composed) image. */
 export interface CoverRef {
   defaultKey: string;
-  generated?: { assetKey: string } | undefined;
+  /** A cover made from a brief has no picture yet (no `assetKey`): the stock cover is used. */
+  generated?: { assetKey?: string | undefined } | undefined;
   composed?: { assetKey: string } | undefined;
 }
 

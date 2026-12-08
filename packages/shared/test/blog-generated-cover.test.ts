@@ -32,7 +32,6 @@ describe('coverImage.generated', () => {
   });
 
   it.each([
-    ['missing assetKey', { prompt: 'p', style: 's' }],
     ['63 characters', { ...gen, assetKey: 'a'.repeat(63) }],
     ['uppercase hex', { ...gen, assetKey: 'AB'.repeat(32) }],
     ['not hex', { ...gen, assetKey: 'g'.repeat(64) }],
@@ -49,6 +48,12 @@ describe('coverImage.generated', () => {
     const r = BlogContentSchema.safeParse(content({ ...stock, generated: g }));
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.path.slice(0, 2)).toEqual(['coverImage', 'generated']);
+  });
+
+  it('rejects a missing assetKey on input, but the stored shape allows a cover that has no picture yet', () => {
+    const g = { prompt: 'p', style: 's' };
+    expect(BlogGeneratedCoverSchema.safeParse(g).success).toBe(false);
+    expect(BlogContentSchema.safeParse(content({ ...stock, generated: g })).success).toBe(true);
   });
 
   it('still requires defaultKey and alt', () => {

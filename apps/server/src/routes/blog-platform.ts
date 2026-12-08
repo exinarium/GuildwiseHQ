@@ -1,8 +1,8 @@
 import {
   BLOG_IMAGE,
-  BlogContentSchema,
   ConnectSocialChannelRequestSchema,
   CreateApiKeyRequestSchema,
+  CreateBlogPostRequestSchema,
   CreateBlogTopicRequestSchema,
   CreateSocialPostRequestSchema,
   EditBlogPostRequestSchema,
@@ -106,12 +106,16 @@ export function blogPlatformRoutes(ctx: Ctx) {
       return getPost(ctx, 'id', req.params.id);
     });
 
-    app.post('/api/platform/blog/posts', { schema: { body: BlogContentSchema } }, async (req, reply) => {
-      const s = await requireSuperAdmin(ctx, req);
-      const { post } = await submitPost(ctx, req.body, { userId: s.user.id }, 'draft');
-      reply.code(201);
-      return post;
-    });
+    app.post(
+      '/api/platform/blog/posts',
+      { schema: { body: CreateBlogPostRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        const { post } = await submitPost(ctx, req.body, { userId: s.user.id }, 'draft');
+        reply.code(201);
+        return post;
+      },
+    );
 
     // A hand-written article (the authoring view): looser limits than the writer's, origin kind 'manual'.
     app.post(

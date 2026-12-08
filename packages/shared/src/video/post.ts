@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ArtDirectionSchema } from '../blog/art-direction.ts';
 import { HashtagPoolsSchema } from '../blog/hashtags.ts';
 import { RenderWorkerHealthSchema } from './render-jobs.ts';
 import {
@@ -290,6 +291,10 @@ export const VideoCrossPostSchema = z.object({
 });
 export type VideoCrossPost = z.infer<typeof VideoCrossPostSchema>;
 
+/** The thumbnail brief of a video draft: the stored prompt and the brief it was made from. */
+export const VideoThumbnailSchema = z.object({ prompt: z.string().max(1000), brief: ArtDirectionSchema });
+export type VideoThumbnail = z.infer<typeof VideoThumbnailSchema>;
+
 export const VideoPostSchema = z.object({
   id: z.uuid(),
   kind: z.enum(VIDEO_KINDS),
@@ -331,6 +336,8 @@ export const VideoPostSchema = z.object({
   shortId: z.uuid().nullable(),
   upload: VideoUploadSchema.nullable(),
   crossPost: VideoCrossPostSchema.nullable(),
+  /** Present only when the draft came with a thumbnail brief (no picture yet). */
+  thumbnailImage: z.object({ generated: VideoThumbnailSchema }).optional(),
   /**
    * A long article video whose blog post has a branded image: that image's 1280x720 address, which YouTube gets as the
    * thumbnail. Absent for every other video (the render's own thumbnail is used).
@@ -425,6 +432,8 @@ export const SubmitVideoPostRequestSchema = z.object({
   parentId: z.uuid().optional(),
   /** Default captions per destination (the Schedule step starts from them; the owner edits them there). */
   captions: VideoCaptionsSchema.optional(),
+  /** Optional art-direction brief for the thumbnail; checked leniently (a bad one is dropped, the draft is kept). */
+  thumbnailBrief: z.record(z.string(), z.unknown()).optional(),
 });
 export type SubmitVideoPostRequest = z.infer<typeof SubmitVideoPostRequestSchema>;
 

@@ -10,6 +10,7 @@ import {
   type BlogShare,
   type BlogStatus,
   COVER_TARGETS,
+  checkArtDirection,
   markdownLinks,
   type PublicBlogPost,
   type PublicBlogPostFull,
@@ -21,7 +22,13 @@ import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { enqueueCoverJob } from '../video/image-jobs.ts';
-import { assertCoverAssetsStored, keepGeneratedCover, sameGeneratedCover } from './blog-cover.ts';
+import {
+  assertCoverAssetsStored,
+  coverBriefEntry,
+  coverFromInput,
+  keepGeneratedCover,
+  sameGeneratedCover,
+} from './blog-cover.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -229,11 +236,12 @@ export function coverRefOf(r: Row): BlogContent['coverImage'] & { composed?: { a
 
 /**
  * A post that should get a (new) branded image: it has a generated background and no composed image of its current
- * title and background. Posts without a generated cover (every stock-only post) are never composed.
+ * title and background. Posts without a generated picture (every stock-only post, and a cover that is only a brief so
+ * far) are never composed.
  */
 export function needsComposition(r: Row): boolean {
   const g = (r.content as BlogContent).coverImage?.generated;
-  if (!g || r.status === 'rejected') return false;
+  if (!g?.assetKey || r.status === 'rejected') return false;
   const c = r.cover_composed as BlogComposedCover | null | undefined;
   return !c || c.title !== r.title || c.backgroundKey !== g.assetKey;
 }
@@ -355,12 +363,29 @@ export async function pendingCount(ctx: Ctx): Promise<number> {
 
 const postUrl = (ctx: Ctx, slug: string) => `${ctx.config.publicOrigin}/blog/${slug}`;
 
+/** The cover as the public sees it: a cover without a picture is the stock cover, and the brief is never shown. */
+export function publicCover(cover: BlogContent['coverImage']): PublicBlogPost['coverImage'] {
+  const g = cover.generated;
+  if (!g || (g.assetKey && !g.brief)) return cover;
+  const { generated: _g, ...stock } = cover;
+  if (!g.assetKey) return stock;
+  const { brief: _brief, ...shown } = g;
+  return { ...stock, generated: shown };
+}
+
+/** The public cover of a row: `publicCover`, plus the branded image's key when the post has one. */
+function publicCoverOf(r: Row): PublicBlogPost['coverImage'] {
+  const { composed, ...cover } = coverRefOf(r);
+  const shown = publicCover(cover);
+  return composed ? { ...shown, composed } : shown;
+}
+
 function publicDto(ctx: Ctx, r: Row): PublicBlogPost {
   return {
     slug: r.slug,
     title: r.title,
     summary: r.summary,
-    coverImage: coverRefOf(r),
+    coverImage: publicCoverOf(r),
     tags: r.tags,
     publishedAt: iso(r.published_at) as string,
     updatedAt: iso(r.updated_at) as string,
@@ -457,9 +482,11 @@ export async function submitPost(
   origin: Origin,
   status: 'draft' | 'in_review',
   /** The queued research topic this article answers (the blog writer only). */
-  opts: { topicId?: string } = {},
-): Promise<{ post: BlogPost; created: boolean }> {
+  opts: { topicId?: string; artDirection?: unknown } = {},
+): Promise<{ post: BlogPost; created: boolean; artDirectionDropped?: string[] }> {
   assertBlogEnabled(await blogEnabled(ctx));
+  // a client never writes the brief, and a cover it names needs its picture
+  content = coverFromInput(content);
   const errs = contentErrors(content);
   if (errs.length) throw badRequest('validation_error', 'the post breaks a content rule', errs);
   if (content.coverImage.generated) await assertCoverAssetsStored(ctx.pool, content.coverImage.generated);
@@ -477,6 +504,10 @@ export async function submitPost(
     );
   }
   const postId = randomUUID();
+  // the optional brief never fails the post: a brief that breaks the rule is dropped and reported (not a warning, which
+  // would keep the post from auto-publishing)
+  const checked = opts.artDirection === undefined ? null : checkArtDirection(opts.artDirection);
+  const brief = checked?.brief ?? null;
   await ctx.store.append([
     {
       streamId: blogStream(postId),
@@ -495,10 +526,19 @@ export async function submitPost(
       actor: origin.userId ? userActor(origin.userId) : SYSTEM_ACTOR,
       scope: adminScope,
     },
+    // same batch: a crash cannot leave half a cover state behind
+    ...(brief ? [coverBriefEntry(postId, brief, origin, content.coverImage.generated)] : []),
   ]);
-  // a new post asks a render worker for cover pictures (never fails the post)
+  const dropped = checked && checked.issues.length ? checked.issues : null;
+  // the reasons only, never the brief's own text
+  if (dropped) ctx.log.warn({ postId, issues: dropped }, 'art direction dropped');
+  // a new post asks a render worker for cover pictures (never fails the post); a stored brief is its prompt
   await enqueueCoverJob(ctx, postId);
-  return { post: await getPost(ctx, 'id', postId), created: true };
+  return {
+    post: await getPost(ctx, 'id', postId),
+    created: true,
+    ...(dropped ? { artDirectionDropped: dropped } : {}),
+  };
 }
 
 export async function revisePost(
@@ -520,7 +560,9 @@ export async function revisePost(
     assertBlogEnabled(await blogEnabled(ctx));
   }
   // a patch that does not mention a generated cover keeps the current one (a shallow merge would drop it)
-  const content: BlogContent = keepGeneratedCover({ ...(r.content as BlogContent), ...patch }, r.content);
+  let content: BlogContent = keepGeneratedCover({ ...(r.content as BlogContent), ...patch }, r.content);
+  // a cover the patch names needs its picture and carries no brief of the caller's; the stored brief stays
+  if (patch.coverImage?.generated) content = coverFromInput(content, r.content);
   const errs = contentErrors(content);
   if (errs.length) throw badRequest('validation_error', 'the post breaks a content rule', errs);
   const generated = content.coverImage.generated;
