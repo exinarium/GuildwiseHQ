@@ -290,6 +290,54 @@ describe('manual environments', () => {
   });
 });
 
+describe('a repeated final run status', () => {
+  const endedEvents = async (envId: string) =>
+    (await q(`SELECT 1 FROM events WHERE type='RunEnvironmentEnded' AND payload->>'envId'=$1`, [envId]))
+      .length;
+  const acksSince = (from: number): string[] =>
+    r.received
+      .slice(from)
+      .filter((f) => f.type === 'ack')
+      .map((f: any) => f.ackOf);
+
+  it.each(['stopped', 'failed'])(
+    'moves a stopping environment to %s once, and a repeat changes nothing; both are acked',
+    async (final) => {
+      const card = await w.card({ title: `Final ${final} twice` });
+      const id = await testEnvFor(card.id, { state: 'stopping', stop_requested_at: new Date(now()) });
+      const from = r.received.length;
+      const first = r.send('run.status', { envId: id, state: final, services: [], endReason: 'stopped' });
+      await r.barrier();
+      const row1 = await envRow(id);
+      expect(row1.state).toBe(final);
+      expect(row1.stopped_at).not.toBeNull();
+      expect(await endedEvents(id)).toBe(1);
+      const second = r.send('run.status', { envId: id, state: final, services: [], endReason: 'stopped' });
+      await r.barrier();
+      const row2 = await envRow(id);
+      expect(row2.state).toBe(final);
+      expect(new Date(row2.updated_at).getTime()).toBe(new Date(row1.updated_at).getTime());
+      expect(new Date(row2.stopped_at).getTime()).toBe(new Date(row1.stopped_at).getTime());
+      expect(await endedEvents(id)).toBe(1);
+      expect(acksSince(from)).toEqual(expect.arrayContaining([first, second]));
+    },
+  );
+
+  it('acks a final status for an unknown environment and does not ack a live status', async () => {
+    const from = r.received.length;
+    const unknown = r.send('run.status', { envId: randomUUID(), state: 'stopped', services: [] });
+    const live = r.send('run.status', { envId: randomUUID(), state: 'healthy', services: [] });
+    await r.barrier();
+    expect(acksSince(from)).toContain(unknown);
+    expect(acksSince(from)).not.toContain(live);
+  });
+
+  it('the welcome announces run-status-ack:1', () => {
+    const welcome = r.received.find((f) => f.type === 'welcome') as any;
+    expect(welcome?.features).toContain('run-status-ack:1');
+  });
+});
+
 describe('card test environments', () => {
   it('card left Test (cancelled): the cause is card_left_test, not verdict', async () => {
     const card = await w.card({ title: 'Cancelled while in test' });

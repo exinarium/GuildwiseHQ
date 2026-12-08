@@ -218,9 +218,9 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
    * Sends a message. Acked types are persisted to the outbox first and delivered now when connected, otherwise on the
    * next connect. Best-effort types are dropped while offline. Returns the envelope id.
    */
-  send(type: RunnerToServerType, payload: Record<string, unknown>): string {
+  send(type: RunnerToServerType, payload: Record<string, unknown>, opts?: { acked?: boolean }): string {
     const frame = makeEnvelope(type, payload);
-    if (isAckedFromRunner(type)) {
+    if (opts?.acked ?? isAckedFromRunner(type)) {
       if (!this.opts.outbox.add(frame))
         this.log.warn(`could not persist ${type} to the outbox; sending it best-effort`);
       if (this.ready) this.raw(frame);

@@ -15,6 +15,7 @@ import {
   PACKS_CAPABILITY,
   RELAY_FEATURE,
   ReleaseRefCleanupResultSchema,
+  RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
   type RunnerToServer,
   type RunnerToServerOf,
@@ -338,6 +339,8 @@ export class RunnerHandlers {
         return;
       case 'run.status':
         await applyRunStatus(this.ctx, conn.workstationId, msg);
+        // A final state is acked (the runner keeps it queued until then); a repeat is harmless.
+        if (msg.state === 'stopped' || msg.state === 'failed') this.ack(conn, msg);
         return;
       case 'run.log':
         this.ctx.services.browser.runLog(msg.envId, msg.service, msg.lines, msg.history);
@@ -1339,6 +1342,7 @@ export class RunnerHandlers {
         CHAT_ACTIVITY_FEATURE,
         DEVOPS_PARK_FEATURE,
         RUN_USAGE_FEATURE,
+        RUN_STATUS_ACK_FEATURE,
         DELEGATE_GRANTS_FEATURE,
         CAPABILITY_REGISTRY_FEATURE,
         PACKS_CAPABILITY,
