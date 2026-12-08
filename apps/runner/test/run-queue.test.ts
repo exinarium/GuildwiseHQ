@@ -59,10 +59,7 @@ function setup(timing: Record<string, number> = {}) {
   });
   mgrs.push(mgr);
   const repoId = randomUUID();
-  const start = (
-    plan: unknown,
-    over: { cardRef?: string; purpose?: 'manual' | 'test' } = {},
-  ): string => {
+  const start = (plan: unknown, over: { cardRef?: string; purpose?: 'manual' | 'test' } = {}): string => {
     const envId = randomUUID();
     void mgr.startEnv({
       envId,

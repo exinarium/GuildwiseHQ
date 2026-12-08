@@ -25,8 +25,8 @@ import {
   type RunSetupStep,
   type RunStartPayload,
   type RunStatus,
-  type RunWaitingFor,
   type RunStopPayload,
+  type RunWaitingFor,
   runDockerAccess,
   runDockerLine,
   runDockerOffText,
@@ -1876,13 +1876,13 @@ export class RunManager {
    * the queue: it waits (it never touches the holder) and starts by itself once the port is free. Movable ports get a free
    * port of their own.
    */
-  private async admit(
-    env: EnvState,
-    plan: RunPlan,
-  ): Promise<'ok' | 'aborted' | { reason: string }> {
+  private async admit(env: EnvState, plan: RunPlan): Promise<'ok' | 'aborted' | { reason: string }> {
     const gone = () => !isLiveEnv(env) || env.state === 'stopping';
-    const wanted = env.wanted.length ? withDependencies(plan.services, env.wanted) : (runOrder(plan.services) ?? plan.services);
-    if (env.wanted.some((w) => !plan.services.some((s) => s.name.toLowerCase() === w.toLowerCase()))) return 'ok';
+    const wanted = env.wanted.length
+      ? withDependencies(plan.services, env.wanted)
+      : (runOrder(plan.services) ?? plan.services);
+    if (env.wanted.some((w) => !plan.services.some((s) => s.name.toLowerCase() === w.toLowerCase())))
+      return 'ok';
     env.reserved = undefined;
     let externalSince: number | undefined;
     for (;;) {
@@ -1979,7 +1979,11 @@ export class RunManager {
         await sleep(300);
         if (!(await this.isFree(port))) {
           const who = await portHolder(port).catch(() => null);
-          const name = who?.command ? `${who.command}${who.pid ? `, pid ${who.pid}` : ''}` : who?.pid ? `pid ${who.pid}` : '';
+          const name = who?.command
+            ? `${who.command}${who.pid ? `, pid ${who.pid}` : ''}`
+            : who?.pid
+              ? `pid ${who.pid}`
+              : '';
           return {
             kind: 'blocked',
             couldNotStop: false,
@@ -1995,7 +1999,11 @@ export class RunManager {
     const alloc = this.portAllocator(env);
     const held = this.heldPorts();
     const reserved: Record<string, number> = {};
-    for (const x of entries) if (!x.movable) { reserved[x.key] = x.port.default; held.add(x.port.default); }
+    for (const x of entries)
+      if (!x.movable) {
+        reserved[x.key] = x.port.default;
+        held.add(x.port.default);
+      }
     for (const x of entries) {
       if (!x.movable) continue;
       const got = await alloc.pick(x.port.default, held, true);
@@ -2155,7 +2163,11 @@ export class RunManager {
     for (let attempt = 0; attempt < 2 && svc.state === 'failed' && isLiveEnv(env); attempt++) {
       const movable = def.ports.filter((p) => p.envVar && !fixed.has(p.name));
       const tail = `${svc.lastError ?? ''}\n${tailLines(this.logPath(env, def.name), 30).join('\n')}`;
-      if (movable.length === 0 || !/EADDRINUSE|address already in use|port \d+ is (already )?in use/i.test(tail)) break;
+      if (
+        movable.length === 0 ||
+        !/EADDRINUSE|address already in use|port \d+ is (already )?in use/i.test(tail)
+      )
+        break;
       await this.stopService(env, svc, true);
       const exclude = new Set(svc.ports.map((p) => p.port));
       const taken = this.heldPorts();

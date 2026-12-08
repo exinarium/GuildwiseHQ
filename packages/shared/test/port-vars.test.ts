@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  RunServiceSchema,
+  apiServiceOf,
   describePortVariables,
   detectHardcodedPorts,
   envPortVariables,
   envUrls,
   fixedPorts,
-  serviceVarPrefix,
+  RunServiceSchema,
   servicePortVariables,
+  serviceVarPrefix,
   webServiceOf,
-  apiServiceOf,
 } from '../src/runs/index.ts';
 
 const svc = (o: Record<string, unknown>) =>
@@ -59,7 +59,9 @@ describe('port variables', () => {
       svc({ name: 'server', ports: [{ name: 'http', default: 4600, envVar: 'AOM_PORT' }] }),
       svc({ name: 'web', ports: [{ name: 'web', default: 5173 }] }),
     ]).map((d) => d.name);
-    expect(names).toEqual(expect.arrayContaining(['PORT', 'WEB_PORT', 'API_PORT', 'BASE_URL', 'API_URL', 'AOM_PORT']));
+    expect(names).toEqual(
+      expect.arrayContaining(['PORT', 'WEB_PORT', 'API_PORT', 'BASE_URL', 'API_URL', 'AOM_PORT']),
+    );
   });
 });
 
@@ -101,14 +103,16 @@ describe('hard-coded ports', () => {
       ['env:4600', 'env:5173', 'health:5173'].sort(),
     );
     expect(detectHardcodedPorts([web(['vite'], { health: { kind: 'tcp', port: 5173 } })])).toHaveLength(1);
-    expect(detectHardcodedPorts([web(['vite'], { health: { kind: 'http', url: 'http://localhost:${port}/' } })])).toEqual([]);
+    expect(
+      detectHardcodedPorts([web(['vite'], { health: { kind: 'http', url: 'http://localhost:${port}/' } })]),
+    ).toEqual([]);
   });
 
   it('knows which ports cannot move', () => {
     expect(fixedPorts(web(['vite']))).toEqual([]);
     expect(fixedPorts(web(['vite', '--port', '5173']))).toHaveLength(1);
-    expect(
-      fixedPorts(svc({ name: 'db', cmd: ['pg'], ports: [{ name: 'pg', default: 5432 }] })),
-    ).toHaveLength(1);
+    expect(fixedPorts(svc({ name: 'db', cmd: ['pg'], ports: [{ name: 'pg', default: 5432 }] }))).toHaveLength(
+      1,
+    );
   });
 });

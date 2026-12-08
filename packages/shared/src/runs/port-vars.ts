@@ -95,8 +95,7 @@ export interface HardcodedPort {
   hint: string;
 }
 
-type DetectService = Pick<RunService, 'name' | 'cmd' | 'ports'> &
-  Partial<Pick<RunService, 'env' | 'health'>>;
+type DetectService = Pick<RunService, 'name' | 'cmd' | 'ports'> & Partial<Pick<RunService, 'env' | 'health'>>;
 
 const LOOPBACK_PORT = /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})(?![0-9])/g;
 const PORT_ASSIGN = /(?:^|[^A-Za-z0-9])[A-Za-z0-9_]*PORT=(\d{2,5})(?![0-9$])/g;
@@ -113,8 +112,8 @@ function commandHits(svc: DetectService): Array<{ port: number; text: string }> 
   for (let i = 0; i < cmd.length; i++) {
     const a = cmd[i] as string;
     const next = cmd[i + 1];
-    let m: RegExpExecArray | null;
-    if ((m = /^--port=(\d{2,5})$/.exec(a))) add(Number(m[1]), a);
+    const eq = /^--port=(\d{2,5})$/.exec(a);
+    if (eq) add(Number(eq[1]), a);
     else if (a === '--port' && next && /^\d{2,5}$/.test(next)) add(Number(next), `${a} ${next}`);
     else if (a === '-p' && next && /^\d{2,5}$/.test(next) && defaults.has(Number(next)))
       add(Number(next), `${a} ${next}`);
@@ -148,7 +147,8 @@ export function detectHardcodedPorts(services: DetectService[]): HardcodedPort[]
     const ownVars = new Set(svc.ports.map((p) => p.envVar).filter((v): v is string => !!v));
     for (const [k, v] of Object.entries(svc.env ?? {})) {
       if (ownVars.has(k)) continue;
-      const hint = 'Use ${svc.port} or ${API_URL} / ${BASE_URL} so the value follows the environment\'s own ports.';
+      const hint =
+        "Use ${svc.port} or ${API_URL} / ${BASE_URL} so the value follows the environment's own ports.";
       if (/^\d{2,5}$/.test(v) && defaults.has(Number(v)))
         push({ service: svc.name, where: 'env', port: Number(v), text: `${k}=${v}`, hint });
       for (const mm of v.matchAll(LOOPBACK_PORT))
@@ -180,9 +180,12 @@ export function describePortVariables(
   const add = (name: string, meaning: string) => {
     if (!out.some((o) => o.name === name)) out.push({ name, meaning });
   };
-  const svcs = services.map((s) => ({ name: s.name, ports: s.ports.map((p) => ({ name: p.name, port: p.default })) }));
+  const svcs = services.map((s) => ({
+    name: s.name,
+    ports: s.ports.map((p) => ({ name: p.name, port: p.default })),
+  }));
   const withPorts = svcs.filter((s) => s.ports.length > 0);
-  if (withPorts.length > 0) add('PORT', "the port of the service itself (each service gets its own)");
+  if (withPorts.length > 0) add('PORT', 'the port of the service itself (each service gets its own)');
   const web = webServiceOf(svcs);
   const api = apiServiceOf(svcs);
   if (web) add('WEB_PORT', `the web app's port (service ${web.name})`);
@@ -196,7 +199,6 @@ export function describePortVariables(
   if (urls.baseUrl) add('BASE_URL', "the web app's URL in this environment (for tests)");
   if (urls.apiUrl) add('API_URL', "the server's URL in this environment (for tests)");
   for (const s of services)
-    for (const p of s.ports)
-      if (p.envVar) add(p.envVar, `the ${p.name} port of ${s.name} (set by the plan)`);
+    for (const p of s.ports) if (p.envVar) add(p.envVar, `the ${p.name} port of ${s.name} (set by the plan)`);
   return out;
 }

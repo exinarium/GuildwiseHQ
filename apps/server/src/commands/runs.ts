@@ -178,9 +178,9 @@ async function toDto(
     idleMinutes: manual ? RunSettingsSchema.parse(r.project_run_settings ?? {}).idleMinutes : null,
     canTouch: manual && live && r.state !== 'stopping' && manage,
     urls: envUrls(
-      ((r.services_status ?? []) as Array<{ name: string; ports?: Array<{ name: string; port: number }> }>).map(
-        (s) => ({ name: s.name, ports: s.ports ?? [] }),
-      ),
+      (
+        (r.services_status ?? []) as Array<{ name: string; ports?: Array<{ name: string; port: number }> }>
+      ).map((s) => ({ name: s.name, ports: s.ports ?? [] })),
     ),
     queue:
       r.state === 'queued' && r.waiting_for

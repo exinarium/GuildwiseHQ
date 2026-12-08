@@ -227,15 +227,11 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
           </Link>
         </p>
         {env.queue && (
-          <div
-            role="status"
-            className="rounded-control bg-sunken p-3"
-            data-testid="run-queue"
-          >
+          <div role="status" className="rounded-control bg-sunken p-3" data-testid="run-queue">
             <p className="font-medium">Queued: waiting for the environment of {env.queue.label} to stop</p>
             <p className="mt-1 text-muted">
-              The app has a fixed port{env.queue.ports.length ? ` (${env.queue.ports.join(', ')})` : ''}, so it
-              cannot run next to another copy. It starts by itself afterwards; the other environment is not
+              The app has a fixed port{env.queue.ports.length ? ` (${env.queue.ports.join(', ')})` : ''}, so
+              it cannot run next to another copy. It starts by itself afterwards; the other environment is not
               touched.
             </p>
           </div>

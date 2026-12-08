@@ -41,14 +41,17 @@ export function PortVariablesNote({ services }: { services: RunService[] }) {
           title={`${h.service}: a fixed port (${h.port})`}
           data-testid="port-warning"
         >
-          The {h.where === 'command' ? 'start command' : h.where === 'env' ? 'environment value' : 'health check'}{' '}
-          uses <code>{h.text}</code>. Two copies cannot run at once, so the second one waits in a queue. {h.hint}
+          The{' '}
+          {h.where === 'command' ? 'start command' : h.where === 'env' ? 'environment value' : 'health check'}{' '}
+          uses <code>{h.text}</code>. Two copies cannot run at once, so the second one waits in a queue.{' '}
+          {h.hint}
         </Callout>
       ))}
       {noVar.length > 0 && (
         <Callout tone="info" title="Ports without a variable" data-testid="port-no-variable">
-          {noVar.join('; ')}. The app cannot be told another port, so one copy runs at a time and the next waits
-          until it stops. Give the port a variable (for example <code>WEB_PORT</code>) if the app can read it.
+          {noVar.join('; ')}. The app cannot be told another port, so one copy runs at a time and the next
+          waits until it stops. Give the port a variable (for example <code>WEB_PORT</code>) if the app can
+          read it.
         </Callout>
       )}
     </div>
