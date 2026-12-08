@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -180,6 +181,7 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
+import { detachScratchClone, formatBytes, removeEntry } from '../devops/request-folders.ts';
 import {
   boxRefusal,
   cardPayload,
@@ -250,6 +252,7 @@ import {
 import { withRepoLock } from '../git/repo-lock.ts';
 import { type ReviewRefs, reviewRefs } from '../git/review-refs.ts';
 import {
+  estimateScratchCloneBytes,
   makeScratchClone,
   promoteHandover,
   quarantineResolution,
@@ -283,7 +286,7 @@ import {
 } from '../git/worktrees.ts';
 import { ContextCounter } from '../graph/measure.ts';
 import type { GraphService } from '../graph/service.ts';
-import { diskProblem } from '../health/disk.ts';
+import { diskProblem, scratchCloneSpaceProblem } from '../health/disk.ts';
 import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
@@ -709,6 +712,10 @@ interface ActiveShift {
   outsideHandover?: boolean;
   /** quiet-approvals S7: the scratch clone of a conflict request in the box (the runner fetches its handover refs). */
   scratchClone?: ScratchClone;
+  /** GWP-158: the clone/ folder this shift may have made (set just before it is made); removed at the shift end. */
+  scratchCloneDir?: string;
+  /** GWP-158: the read of the resolution from the scratch clone while it runs (the shift end waits for it). */
+  conflictRead?: Promise<unknown>;
   /** What a delegate that works shares with this shift (its working directory and read folders). */
   delegateWork?: DelegateWork;
   startedAt: Date;
@@ -1206,6 +1213,9 @@ export class ShiftSupervisor {
       shift.checkAbort?.abort();
       shift.releaseWorktree?.();
       shift.releaseCardBarrier?.();
+      // GWP-158: the scratch clone is moved aside while the shift still holds its request (no next shift of the same
+      // request can start and make its own clone meanwhile); it is removed below, off the critical path
+      const detached = await this.detachClone(shift);
       this.active.delete(msg.shiftId);
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
@@ -1220,6 +1230,7 @@ export class ShiftSupervisor {
         );
         if (r.pruned.length) this.log.info(describePrune(shift.msg.agent.agentId, r));
       }
+      if (detached) await this.removeDetachedClone(shift, detached);
       this.forget(msg.shiftId);
       if (this.settling.get(msg.shiftId) === settled) this.settling.delete(msg.shiftId);
       settle();
@@ -1275,6 +1286,42 @@ export class ShiftSupervisor {
         this.log.warn(`ignoring unreadable persisted shift ${f}: ${String(err)}`);
         rmSync(join(this.deps.paths.activeShifts, f), { force: true });
       }
+    }
+  }
+
+  /** GWP-158: agent ids of every shift in progress (preparing included): the devops/ sweep leaves them alone. */
+  activeAgentIds(): Set<string> {
+    return new Set([...this.active.values()].map((s) => s.msg.agent.agentId));
+  }
+
+  /** GWP-158: after the resolution was read, moves the shift's scratch clone aside (the request folder stays). */
+  private async detachClone(shift: ActiveShift): Promise<string | null> {
+    if (!shift.scratchCloneDir) return null;
+    try {
+      await shift.conflictRead?.catch(() => undefined);
+      return detachScratchClone(dirname(shift.scratchCloneDir), shift.msg.shiftId.slice(0, 8));
+    } catch (err) {
+      this.log.warn(
+        `devops clean-up: shift ${shift.msg.shiftId.slice(0, 8)} request ${shift.msg.devops?.requestId ?? '?'}: could not remove ${shift.scratchCloneDir}: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /** GWP-158: removes a detached scratch clone and logs it; a failure is a warning (the sweep removes it later). */
+  private async removeDetachedClone(shift: ActiveShift, path: string): Promise<void> {
+    const id8 = shift.msg.shiftId.slice(0, 8);
+    const req = shift.msg.devops?.requestId ?? '?';
+    try {
+      const r = await removeEntry(path);
+      if (r.error)
+        this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${r.error}`);
+      else
+        this.log.info(
+          `devops clean-up: shift ${id8} agent ${shift.msg.agent.agentId} request ${req}: removed the scratch clone (${formatBytes(r.bytes)})`,
+        );
+    } catch (err) {
+      this.log.warn(`devops clean-up: shift ${id8} request ${req}: could not remove ${path}: ${String(err)}`);
     }
   }
 
@@ -1795,7 +1842,26 @@ export class ShiftSupervisor {
       mkdirSync(cwd, { recursive: true, mode: 0o700 });
       // S7: conflict work happens in a scratch clone the runner makes in the request's folder (hardened git)
       if (s.devopsMode === 'box' && s.conflictFf && !s.scratchClone) {
-        rmSync(join(cwd, SCRATCH_CLONE_DIR), { recursive: true, force: true });
+        const cloneDir = join(cwd, SCRATCH_CLONE_DIR);
+        // GWP-158: an earlier clone goes first (off the main loop), so its space counts as free
+        await rm(cloneDir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined);
+        // a clone is a full copy of the repository: refuse before making it when the disk has no room for it. Every
+        // other DevOps shift stays exempt from the free-space check (it is the one who frees the disk)
+        const repoBytes = await estimateScratchCloneBytes(
+          s.conflictFf.target.repoPath,
+          s.conflictFf.target.branch,
+        );
+        const room = scratchCloneSpaceProblem(cwd, repoBytes, {
+          ...(this.deps.diskFree ? { free: this.deps.diskFree } : {}),
+          ...(this.deps.diskLimits?.minData !== undefined ? { margin: this.deps.diskLimits.minData } : {}),
+        });
+        if (room) {
+          this.log.warn(`shift ${msg.shiftId} not started: ${room}`);
+          this.reject(msg.shiftId, 'worktree_failed', room);
+          return;
+        }
+        // from here on the shift end removes it, whatever happens (a partial clone included)
+        s.scratchCloneDir = cloneDir;
         try {
           s.scratchClone = await makeScratchClone({
             mainRepo: s.conflictFf.target.repoPath,
@@ -5373,7 +5439,10 @@ export class ShiftSupervisor {
       };
       // Rework 1 (REVIEW B3): read the result only through upload-pack into the main clone's quarantine, never running
       // git with the box-controlled scratch as the repository
-      const q = await quarantineResolution(c.target.repoPath, s.scratchClone, s.msg.shiftId);
+      const read = quarantineResolution(c.target.repoPath, s.scratchClone, s.msg.shiftId);
+      // GWP-158: the only read of the scratch clone; the shift end removes the clone only after it finished
+      s.conflictRead = read.catch(() => undefined);
+      const q = await read;
       if (!q.ok) return notMoved(q.reason);
       const refused = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
       if (refused) return notMoved(refused);

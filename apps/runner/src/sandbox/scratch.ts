@@ -42,7 +42,7 @@ interface Measured {
 }
 
 /** Size on disk and newest mtime of an entry. Uses lstat only: a symlink counts as itself and is never entered. */
-async function measure(path: string, st: Stats): Promise<{ bytes: number; newest: number }> {
+export async function measure(path: string, st: Stats): Promise<{ bytes: number; newest: number }> {
   let bytes = typeof st.blocks === 'number' ? st.blocks * 512 : st.size;
   let newest = st.mtimeMs;
   if (!st.isDirectory()) return { bytes, newest };
