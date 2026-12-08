@@ -1,4 +1,4 @@
-import { escapeHtml } from '@aom/shared';
+import { escapeHtml, MEASUREMENT_ID_RE } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 
 /**
@@ -7,7 +7,7 @@ import type { Ctx } from '../context.ts';
  */
 
 /** A GA4 Measurement ID. No trimming: a value with spaces or a trailing newline counts as off. */
-export const MEASUREMENT_ID = /^G-[A-Z0-9]{4,16}$/;
+export const MEASUREMENT_ID = MEASUREMENT_ID_RE;
 /**
  * Internal flag a route sets on a page that carries the tag; the onSend hook of app.ts always removes it and widens the
  * CSP with the fixed sources below. A flag, never a value: no header value ever becomes a CSP source.

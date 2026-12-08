@@ -90,6 +90,7 @@ export interface YouTubeClient {
   channelMine(accessToken: string): Promise<YouTubeChannelInfo>;
   /** videos.insert, resumable. Resumes after a 5xx or a dropped connection. */
   upload(accessToken: string, spec: UploadSpec): Promise<{ videoId: string }>;
+  /** The render's thumbnail file: the generated thumb.jpg or the template thumb.png (type by extension). */
   setThumbnail(accessToken: string, videoId: string, filePath: string): Promise<void>;
   insertCaption(accessToken: string, videoId: string, vttPath: string, language: string): Promise<void>;
   addToPlaylist(accessToken: string, playlistId: string, videoId: string): Promise<void>;

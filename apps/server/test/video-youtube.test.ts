@@ -6,7 +6,7 @@ import type { VideoScript } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
 import { publishPost, submitPost } from '../src/commands/blog.ts';
-import { setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
+import { recordComposedCover, setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
 import { socialTick } from '../src/commands/social.ts';
 import {
   articlesNeedingVideo,
@@ -475,6 +475,31 @@ describe('review and upload', () => {
     await videoTick(t.app.ctx, { render: thumbRender });
     expect(backgrounds[1]).toBeNull();
     expect(yt.thumbFiles[1]).toMatch(/thumb\.png$/);
+  });
+
+  it("an article whose blog post also has a branded image still sends the render's own thumbnail to YouTube", async () => {
+    backgrounds.length = 0;
+    const gen = await article('thumb-branded', true);
+    const bp = (await q(`SELECT id, title, content FROM blog_posts WHERE slug=$1`, [gen.slug]))[0];
+    await recordComposedCover(
+      t.app.ctx,
+      bp?.id,
+      coverImages([200, 10, 10]),
+      { backgroundKey: bp?.content.coverImage.generated.assetKey, title: bp?.title },
+      {},
+    );
+    const p = await approved('article', 'long', gen.slug);
+    expect('youtubeThumbnailUrl' in p).toBe(false);
+    await videoTick(t.app.ctx, {
+      render: thumbRender,
+      compose: async () => {
+        throw new Error('nothing is composed in this test');
+      },
+    });
+    expect(backgrounds).toEqual([gen.bg]);
+    expect(yt.thumbFiles).toHaveLength(1);
+    expect(yt.thumbFiles[0]).toMatch(/thumb\.jpg$/);
+    expect((await post(p.id)).upload.status).toBe('sent');
   });
 
   describe('a channel that may not set custom thumbnails', () => {

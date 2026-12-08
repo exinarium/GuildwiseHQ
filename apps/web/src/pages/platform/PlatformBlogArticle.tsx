@@ -20,6 +20,7 @@ import {
   useUploadBlogImage,
 } from '../../api/queries/blog.ts';
 import { BlogArticleView } from '../../components/blog/BlogArticleView.tsx';
+import { NetworkImages } from '../../components/blog/NetworkImages.tsx';
 import {
   Badge,
   Button,
@@ -415,6 +416,11 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
         }
       />
       <ErrorBox error={anyError} />
+      {post?.coverImages?.length ? (
+        <div className="mb-5">
+          <NetworkImages post={post} />
+        </div>
+      ) : null}
       <Tabs
         label="Article sections"
         prefix="article"

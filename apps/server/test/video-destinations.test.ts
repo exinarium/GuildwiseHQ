@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { HASHTAG_POOLS, type ReelsCheck, type VideoScript } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { encryptSecret, signingKey } from '../src/auth/secrets.ts';
+import { storeCoverAsset } from '../src/commands/blog-cover.ts';
 import { slipVideoPost } from '../src/commands/video-posts.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import {
@@ -27,12 +28,13 @@ import {
 } from '../src/video/sweep.ts';
 import type { YouTubeClient } from '../src/video/youtube.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
-import { CaptureMailer } from './helpers/blog.ts';
+import { blogContent, CaptureMailer } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
+import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
-type Step = 'ok' | 'auth' | 'retry' | 'final' | 'processing' | 'igtransient' | 'igfile';
+type Step = 'ok' | 'auth' | 'retry' | 'final' | 'processing' | 'igtransient' | 'igfile' | 'igcontainer';
 
 /** Every destination at once, scripted per network. Nothing here reaches a real network. */
 class FakeDestinations implements VideoDestinationClient {
@@ -76,6 +78,22 @@ class FakeDestinations implements VideoDestinationClient {
         fbtraceId: `trace-${this.payloads.filter((x) => x.network === p.network).length}`,
         body: null,
         container: { id: 'c-1', statusCode: null, status: null },
+      };
+      throw e;
+    }
+    if (step === 'igcontainer') {
+      const e = new DestinationError('final', 'Instagram container: HTTP 400: Invalid parameter');
+      e.diagnosis = {
+        at: '2026-12-08T08:40:00.000Z',
+        stage: 'container',
+        httpStatus: 400,
+        errorType: 'OAuthException',
+        errorCode: 100,
+        message: 'Invalid parameter',
+        debugInfo: null,
+        fbtraceId: 'trace-container',
+        body: null,
+        container: null,
       };
       throw e;
     }
@@ -1090,6 +1108,126 @@ describe('errors', () => {
     t.clock.advance(61_000);
     await tick();
     expect((await share(p.id, 'facebook'))?.status).toBe('sent');
+  });
+});
+
+describe("the Instagram Reel cover (the article's composed square)", () => {
+  const setup = async (ref: string, destinations: string[]) => {
+    const p = await submit(ref);
+    await ok(sched(p.id, { destinations, mode: 'now' }));
+    await tick();
+    return p;
+  };
+  /** A published article whose composed image is stored; returns the asset key. */
+  const composedArticle = async (slug: string, colour = 11): Promise<string> => {
+    const key = await storeCoverAsset(t.app.ctx, coverImages([colour, 20, 30]));
+    await q(
+      `INSERT INTO blog_posts (id, slug, content, title, summary, status, content_hash, created_at, updated_at, cover_composed)
+       VALUES ($1, $2, $3, 'An article', 'A summary', 'published', 'h', now(), now(), $4)`,
+      [
+        randomUUID(),
+        slug,
+        JSON.stringify(blogContent(slug)),
+        JSON.stringify({ assetKey: key, backgroundKey: null, title: 'An article' }),
+      ],
+    );
+    return key;
+  };
+  const igPayloads = () => dest.payloads.filter((x) => x.network === 'instagram');
+  beforeEach(async () => {
+    await q(`DELETE FROM blog_posts WHERE slug LIKE 'igc-%'`);
+  });
+
+  it('an article Short whose article has a composed square sends its JPEG as the cover; the approval screen shows it', async () => {
+    const key = await composedArticle('igc-sent');
+    const p = await setup('igc-sent', ['instagram', 'facebook']);
+    const ig = igPayloads();
+    expect(ig).toHaveLength(1);
+    expect(ig[0]?.instagramCoverUrl).toBe(
+      `${t.app.ctx.config.publicOrigin}/blog/cover/g/${key}-1080x1080.jpg`,
+    );
+    // only Instagram gets a cover
+    expect(dest.payloads.find((x) => x.network === 'facebook')).not.toHaveProperty('instagramCoverUrl');
+    const s = await share(p.id, 'instagram');
+    expect(s?.status).toBe('sent');
+    expect(s?.detail.igCover).toMatchObject({ assetKey: key, status: 'sent', error: null });
+    const dto = await post(p.id);
+    expect(dto.instagramCoverUrl).toBe(`/blog/cover/g/${key}-1080x1080.png`);
+    expect(dto.shares.find((x: { network: string }) => x.network === 'instagram')?.cover).toEqual({
+      status: 'sent',
+      error: null,
+    });
+    expect(dto.shares.find((x: { network: string }) => x.network === 'facebook')).not.toHaveProperty('cover');
+    // the JPEG Meta fetches is served
+    const jpg = await t.app.inject({ method: 'GET', url: `/blog/cover/g/${key}-1080x1080.jpg` });
+    expect([jpg.statusCode, jpg.headers['content-type']]).toEqual([200, 'image/jpeg']);
+  });
+
+  it('a Short without a composed image (or of another kind) is posted to Instagram exactly as before', async () => {
+    // no article row at all, and an article whose composed image is gone (title change)
+    const a = await setup('igc-none', ['instagram']);
+    await composedArticle('igc-cleared');
+    await q(`UPDATE blog_posts SET cover_composed = NULL WHERE slug='igc-cleared'`);
+    const b = await setup('igc-cleared', ['instagram']);
+    const rel = await ok(
+      api('POST', '/api/platform/video/posts', {
+        kind: 'release',
+        format: 'short',
+        ref: 'igc-release',
+        script: { ...shortScript('igc-release'), kind: 'release' },
+      }),
+      201,
+    );
+    await composedArticle('igc-release');
+    await ok(sched(rel.id, { destinations: ['instagram'], mode: 'now' }));
+    await tick();
+    expect(igPayloads()).toHaveLength(3);
+    for (const x of igPayloads()) expect(x).not.toHaveProperty('instagramCoverUrl');
+    for (const id of [a.id, b.id, rel.id]) {
+      const s = await share(id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(s?.detail).not.toHaveProperty('igCover');
+      const dto = await post(id);
+      expect(dto).not.toHaveProperty('instagramCoverUrl');
+      expect(dto.shares[0]).not.toHaveProperty('cover');
+    }
+  });
+
+  it('a Reel refused with its cover fails in plain words, never sent; Retry posts it without the cover', async () => {
+    await composedArticle('igc-refused');
+    dest.script.instagram = ['igcontainer'];
+    const p = await setup('igc-refused', ['instagram']);
+    const f = await share(p.id, 'instagram');
+    expect(f?.status).toBe('failed');
+    expect(f?.external_id ?? null).toBeNull();
+    expect(f?.error).toBe(
+      'Instagram did not post the Reel with its cover image: Instagram container: HTTP 400: Invalid parameter. Use Retry to post it without the cover image.',
+    );
+    expect(f?.detail.igCover).toMatchObject({ status: 'refused', error: f?.error });
+    expect(f?.detail.metaDiagnosis).toMatchObject({ stage: 'container', fbtraceId: 'trace-container' });
+    const failed = await q(
+      `SELECT payload FROM events WHERE type='SocialShareFailed' AND payload->>'postId'=$1`,
+      [p.id],
+    );
+    expect(failed).toHaveLength(1);
+    expect((await post(p.id)).shares[0]?.cover).toMatchObject({ status: 'refused' });
+
+    await ok(api('POST', `/api/platform/video/posts/${p.id}/shares/instagram/retry`));
+    await tick();
+    expect(igPayloads()).toHaveLength(2);
+    expect(igPayloads()[1]).not.toHaveProperty('instagramCoverUrl');
+    const s = await share(p.id, 'instagram');
+    expect(s?.status).toBe('sent');
+    expect(s?.detail.igCover?.status).toBe('refused');
+  });
+
+  it('an error that is not about the container (a final error without a diagnosis) keeps the usual message', async () => {
+    await composedArticle('igc-plain');
+    dest.script.instagram = ['final'];
+    const p = await setup('igc-plain', ['instagram']);
+    const f = await share(p.id, 'instagram');
+    expect([f?.status, f?.error]).toEqual(['failed', 'HTTP 400: the video is not acceptable']);
+    expect(f?.detail.igCover?.status).toBe('sent');
   });
 });
 

@@ -77,6 +77,7 @@ import {
   rejectionReasons,
   sameArtifact,
 } from '../video/file-rejection.ts';
+import { instagramCoverKeys, instagramCoverPreviewPath, readIgCover } from '../video/instagram-cover.ts';
 import { LIBRARY_MARKER, type LibraryEntry, libraryCatalog, libraryFile } from '../video/library.ts';
 import { renderWorkerHealth } from '../video/render-workers.ts';
 import { watchUrl } from '../video/youtube.ts';
@@ -474,6 +475,7 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
     rows(ctx.pool, `SELECT id, parent_id FROM video_posts WHERE parent_id = ANY($1::uuid[])`, [ids]),
     rows(ctx.pool, `SELECT * FROM social_posts WHERE kind='video' AND ref = ANY($1::text[])`, [ids]),
   ]);
+  const covers = await instagramCoverKeys(ctx, ps);
   const cpShares = crossPosts.length
     ? await rows(
         ctx.pool,
@@ -500,6 +502,10 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
         ...(() => {
           const rej = s.status === 'failed' ? readFileRejection(s.detail) : undefined;
           return { fileRejection: rej?.kind ?? null, reelsCheck: rej?.check ?? null };
+        })(),
+        ...(() => {
+          const cover = s.network === 'instagram' ? readIgCover(s.detail) : undefined;
+          return cover ? { cover: { status: cover.status, error: cover.error } } : {};
         })(),
       }));
     const cp = crossPosts.find((c) => c.ref === p.id);
@@ -561,6 +567,9 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
       shortId: kids.find((k) => k.parent_id === p.id)?.id ?? null,
       upload: share ? uploadDto(share) : null,
       crossPost,
+      ...(covers.has(p.id)
+        ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) }
+        : {}),
     };
   });
 }

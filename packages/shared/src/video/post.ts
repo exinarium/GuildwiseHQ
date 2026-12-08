@@ -258,6 +258,11 @@ export const VideoShareSchema = z.object({
   reelsCheck: ReelsCheckSchema.nullish(),
   metaDiagnosis: MetaDiagnosisSchema.nullish(),
   reelsCopy: VideoReelsCopySchema.nullish(),
+  /**
+   * Instagram only: the Reel cover (the article's branded square). `sent` went with the Reel; `refused` means Instagram
+   * refused the Reel while it carried the cover, and a retry posts it without the cover. Absent when no cover was sent.
+   */
+  cover: z.object({ status: z.enum(['sent', 'refused']), error: z.string().nullable() }).nullish(),
 });
 export type VideoShare = z.infer<typeof VideoShareSchema>;
 
@@ -326,6 +331,11 @@ export const VideoPostSchema = z.object({
   shortId: z.uuid().nullable(),
   upload: VideoUploadSchema.nullable(),
   crossPost: VideoCrossPostSchema.nullable(),
+  /**
+   * An article Short whose blog post has a branded image: that image's 1080x1080 address, which Instagram gets as the
+   * Reel cover. Absent for every other video (Instagram picks its own cover).
+   */
+  instagramCoverUrl: z.string().nullable().optional(),
 });
 export type VideoPost = z.infer<typeof VideoPostSchema>;
 

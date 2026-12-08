@@ -2,6 +2,7 @@
 export * from './admin.ts';
 export * from './agent-ux.ts';
 export * from './agents.ts';
+export * from './analytics.ts';
 export * from './approval.ts';
 export * from './assistant.ts';
 export * from './auth.ts';

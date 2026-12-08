@@ -217,6 +217,95 @@ afterEach(() => {
 });
 
 describe('Videos tab', () => {
+  it("shows the article's branded square as the Instagram Reel cover only when the video has one", async () => {
+    const url = `/blog/cover/g/${'cd'.repeat(32)}-1080x1080.png`;
+    posts = [
+      video({
+        instagramCoverUrl: url,
+        shares: [
+          {
+            network: 'instagram',
+            status: 'sent',
+            url: null,
+            error: null,
+            cover: { status: 'sent', error: null },
+          },
+        ],
+      }),
+    ];
+    const first = wrap(<PlatformVideo />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    const fig = await screen.findByTestId('video-instagram-cover');
+    expect(fig.querySelector('img')?.getAttribute('src')).toBe(url);
+    expect(fig.textContent).toContain("Instagram Reel cover: the article's branded picture");
+    expect(fig.textContent).not.toContain('cd'.repeat(32));
+    expect(screen.getByTestId('video-share-cover').textContent).toContain(
+      "cover image: the article's branded picture",
+    );
+    first.unmount();
+
+    // a refused cover: the share line says Retry posts the Reel without it
+    posts = [
+      video({
+        instagramCoverUrl: url,
+        shares: [
+          {
+            network: 'instagram',
+            status: 'failed',
+            url: null,
+            error: 'Instagram did not post the Reel with its cover image',
+            cover: { status: 'refused', error: 'Instagram did not post the Reel with its cover image' },
+          },
+        ],
+      }),
+    ];
+    const second = wrap(<PlatformVideo />);
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    expect((await screen.findByTestId('video-share-cover')).textContent).toContain(
+      'Retry posts it without the cover image',
+    );
+    second.unmount();
+
+    // after Retry posted the Reel without the refused cover: no Retry advice next to a share that went out
+    posts = [
+      video({
+        instagramCoverUrl: url,
+        shares: [
+          {
+            network: 'instagram',
+            status: 'sent',
+            url: null,
+            error: null,
+            cover: { status: 'refused', error: 'Instagram did not post the Reel with its cover image' },
+          },
+        ],
+      }),
+    ];
+    const retried = wrap(<PlatformVideo />);
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    const line = (await screen.findByTestId('video-share-cover')).textContent ?? '';
+    expect(line).toContain('posted without the cover image');
+    expect(line).not.toContain('Retry');
+    expect(line).not.toContain('refused');
+    retried.unmount();
+
+    // an address that is not a composed square of this site is not rendered
+    posts = [video({ instagramCoverUrl: 'https://evil.example/x.png' })];
+    const third = wrap(<PlatformVideo />);
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    await screen.findByTestId('video-player');
+    expect(screen.queryByTestId('video-instagram-cover')).toBeNull();
+    third.unmount();
+
+    posts = [video()];
+    wrap(<PlatformVideo />);
+    await user.click(await screen.findByTestId('video-open-my-article-long'));
+    await screen.findByTestId('video-player');
+    expect(screen.queryByTestId('video-instagram-cover')).toBeNull();
+    expect(screen.queryByTestId('video-share-cover')).toBeNull();
+  });
+
   it('shows the player with a caption track, the script and the metadata, and schedules a video (Schedule needs no render)', async () => {
     wrap(<PlatformVideo />);
     const user = userEvent.setup();

@@ -12,7 +12,7 @@ import {
 } from '@aom/shared';
 import { decryptSecret, encryptSecret } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
-import { coverUrl, socialCoverSize } from '../blog/cover.ts';
+import { coverUrl, imageForNetwork, socialCoverSize } from '../blog/cover.ts';
 import { getRelease } from '../blog/releases.ts';
 import { SocialError } from '../blog/social-client.ts';
 import type { Ctx } from '../context.ts';
@@ -23,7 +23,7 @@ import { mailErrorLogged } from '../mail/mailer.ts';
 import { DestinationError } from '../video/destinations.ts';
 import { crossPostThumbnail } from '../video/thumbnail.ts';
 import { YouTubeError } from '../video/youtube.ts';
-import { blogEnabled } from './blog.ts';
+import { blogEnabled, coverRefOf } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 import { revokeTiktok } from './tiktok.ts';
 
@@ -447,7 +447,8 @@ async function loadShareable(
     link: `${origin}/blog/${post.slug}?utm_source=${network}&utm_medium=social`,
     title: post.title,
     description: post.summary,
-    imageUrl: coverUrl(origin, content.coverImage, socialCoverSize(network)),
+    // the per-network choice (blog/cover.ts): link-card networks always get a URL
+    imageUrl: imageForNetwork(origin, coverRefOf(post), network).url as string,
     ...captionFor(network, content.social, content.summary),
   };
 }

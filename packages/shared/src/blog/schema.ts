@@ -115,6 +115,17 @@ export const BlogGeneratedCoverSchema = z.object({
 });
 export type BlogGeneratedCover = z.infer<typeof BlogGeneratedCoverSchema>;
 
+/** The branded image of a post: the composition of a background with its title and the brand mark. */
+export const BlogComposedCoverSchema = z.object({
+  /** Cover asset (three PNGs in blog_cover_assets). */
+  assetKey: CoverAssetKey,
+  /** The background under the overlay (the generated cover's key); null: the plain brand background. */
+  backgroundKey: CoverAssetKey.nullable(),
+  /** The post title the headline was made from: a later title change removes the image. */
+  title: z.string().min(1).max(BLOG_LIMITS.titleMax),
+});
+export type BlogComposedCover = z.infer<typeof BlogComposedCoverSchema>;
+
 export const BlogContentSchema = z.object({
   slug: BlogSlugSchema,
   title: z.string().min(BLOG_LIMITS.titleMin).max(BLOG_LIMITS.titleMax),
