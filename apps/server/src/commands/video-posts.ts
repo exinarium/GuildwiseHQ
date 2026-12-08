@@ -924,7 +924,7 @@ async function reviseLocked(
 }
 
 /** Renders a post used (a render that was only deferred to scheduling does not count). */
-async function rendersUsed(ctx: Ctx, postId: string): Promise<number> {
+export async function rendersUsed(ctx: Ctx, postId: string): Promise<number> {
   const r = await one(
     ctx.pool,
     `SELECT count(*)::int AS n FROM video_renders WHERE post_id=$1 AND NOT library AND error IS DISTINCT FROM $2`,

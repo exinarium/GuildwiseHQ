@@ -38,10 +38,16 @@ const slugTaken = () =>
   new HttpError(409, 'slug_taken', SLUG_TAKEN, [{ field: 'slug', message: SLUG_TAKEN }]);
 
 /** The full stored content of a manual article: the writer's shape with empty sources, seo, social and disclosure. */
-function manualContent(req: ManualPostRequest, slug: string): BlogContent {
+function manualContent(
+  req: ManualPostRequest,
+  slug: string,
+  /** The post's cover, when it used the cover picker: a save without `coverImage` keeps its stock key and alt. */
+  picked?: BlogContent['coverImage'],
+): BlogContent {
   const title = req.title.trim();
-  const key = (req.tags[0] ?? 'ai-agents') as BlogContent['coverImage']['defaultKey'];
-  const alt = req.coverImage?.alt ?? (title.length >= 5 ? title : `${title} cover`.padEnd(5, '.'));
+  const key = (picked?.defaultKey ?? req.tags[0] ?? 'ai-agents') as BlogContent['coverImage']['defaultKey'];
+  const alt =
+    req.coverImage?.alt ?? picked?.alt ?? (title.length >= 5 ? title : `${title} cover`.padEnd(5, '.'));
   return {
     slug,
     title,
@@ -117,7 +123,11 @@ export async function updateManualPost(
     slug = wantsSlug;
   }
   // the editor sends only the stock cover: a generated one stays
-  const content = keepGeneratedCover(manualContent(req, slug), old);
+  const usedPicker = !req.coverImage && (!!old.coverImage?.generated || !!r.cover_parked);
+  const content = keepGeneratedCover(
+    manualContent(req, slug, usedPicker ? old.coverImage : undefined),
+    old,
+  );
   checkContent(content);
   const authorName = (req.authorName ?? r.author_name ?? user.displayName).slice(0, 80);
   const hash = contentHash(content);

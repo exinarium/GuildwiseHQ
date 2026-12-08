@@ -1,6 +1,9 @@
 import { existsSync } from 'node:fs';
 import {
+  ChooseCoverRequestSchema,
   CreateVideoTopicRequestSchema,
+  RegenerateCoverRequestSchema,
+  TemplateThumbnailRequestSchema,
   EditVideoPostRequestSchema,
   IdParamsSchema,
   ImportVideoLibraryRequestSchema,
@@ -19,6 +22,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireSuperAdmin } from '../auth/guards.ts';
+import { chooseThumbnail, requestCoverRegeneration, videoThumbnailState } from '../commands/cover-picker.ts';
 import {
   approveVideoPost,
   articlesNeedingVideo,
@@ -125,6 +129,38 @@ export function videoPlatformRoutes(ctx: Ctx) {
       await requireSuperAdmin(ctx, req);
       return getVideoPost(ctx, req.params.id);
     });
+
+    // The thumbnail picker: the article's pictures, the one in use, the requests for new pictures.
+    app.get('/api/platform/video/posts/:id/thumbnail', { schema: { params: IdParamsSchema } }, async (req) => {
+      await requireSuperAdmin(ctx, req);
+      return videoThumbnailState(ctx, req.params.id);
+    });
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/choose',
+      { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseThumbnail(ctx, s.user.id, req.params.id, { assetKey: req.body.assetKey });
+      },
+    );
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/stock',
+      { schema: { params: IdParamsSchema, body: TemplateThumbnailRequestSchema } },
+      async (req) => {
+        const s = await requireSuperAdmin(ctx, req);
+        return chooseThumbnail(ctx, s.user.id, req.params.id, { template: true });
+      },
+    );
+    app.post(
+      '/api/platform/video/posts/:id/thumbnail/regenerate',
+      { schema: { params: IdParamsSchema, body: RegenerateCoverRequestSchema } },
+      async (req, reply) => {
+        const s = await requireSuperAdmin(ctx, req);
+        await requestCoverRegeneration(ctx, s.user.id, { kind: 'video', id: req.params.id }, req.body.brief);
+        reply.code(202);
+        return videoThumbnailState(ctx, req.params.id);
+      },
+    );
     app.patch(
       '/api/platform/video/posts/:id',
       { schema: { params: IdParamsSchema, body: EditVideoPostRequestSchema } },

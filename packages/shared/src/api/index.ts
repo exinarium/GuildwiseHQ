@@ -11,6 +11,7 @@ export * from './board.ts';
 export * from './briefing.ts';
 export * from './capabilities.ts';
 export * from './cards.ts';
+export * from './cover.ts';
 export * from './catalogue.ts';
 export * from './ceo.ts';
 export * from './ceo-front-door.ts';

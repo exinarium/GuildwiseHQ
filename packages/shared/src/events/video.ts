@@ -94,6 +94,21 @@ export const videoEvents = [
   /** The owner asked for a preview render of the current revision (audit only; the render row is operational). */
   defineEvent('VideoPreviewRequested', z.object({ postId: Id, revision: z.number().int().min(1), by: Id })),
   defineEvent('VideoPostRejected', z.object({ postId: Id, reason: z.string().min(1).max(2000), by: Id })),
+  /**
+   * The owner chose the thumbnail background of a video: one of its article's generated pictures (`assetKey`) or the
+   * plain template. Used from the next render. Absent on every older post (the article's cover, as before).
+   */
+  defineEvent(
+    'VideoThumbnailChosen',
+    z.object({
+      postId: Id,
+      choice: z.union([
+        z.strictObject({ assetKey: z.string().regex(/^[0-9a-f]{64}$/) }),
+        z.strictObject({ template: z.literal(true) }),
+      ]),
+      by: Id,
+    }),
+  ),
   /** YouTube kept the uploaded video private although another privacy was requested (the audit is missing). */
   defineEvent('VideoUploadLockedPrivate', z.object({ postId: Id, videoId: z.string().max(40) })),
   /** An Instagram rejection (ProcessingFailedError) or a check before posting a re-rendered file: the file was checked against the Reels rules. */

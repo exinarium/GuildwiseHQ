@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  type ArtDirection,
+  artDirectionPrompt,
   type BlogContent,
+  type BlogStoredCover,
   IMAGE_DESK_SUBKIND,
   IMAGE_JOB_ATTEMPT_MAX_MS,
   IMAGE_JOB_CANDIDATES,
@@ -16,7 +19,7 @@ import { type CoverImages, setGeneratedCover, storeCoverAsset } from '../command
 import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { closeDeskNotice } from '../delivery/notices.ts';
-import { badRequest } from '../errors.ts';
+import { badRequest, conflict } from '../errors.ts';
 import { notifyPlatformDesk } from '../platform-team/desk.ts';
 import { alertVideoOnce } from './sweep.ts';
 
@@ -46,7 +49,10 @@ export interface ImageBrief {
   style: string;
   stylePrompt: string;
   negativePrompt: string;
-  source: 'post_prompt' | 'derived';
+  /** 'editor': asked for from the cover picker (its pictures are offered, never picked automatically). */
+  source: 'post_prompt' | 'derived' | 'editor';
+  /** The art-direction brief of an editor request, when one was given. */
+  art?: ArtDirection | null;
 }
 
 export type Held = { id: string; attempts: number };
@@ -111,6 +117,41 @@ export async function enqueueCoverJob(ctx: Ctx, postId: string): Promise<string 
     ctx.log.warn({ err, postId }, 'image job could not be queued; the post keeps its stock cover');
     return null;
   }
+}
+
+/**
+ * The brief of a request from the cover picker, first present wins: the edited brief, the stored brief (in use or
+ * parked), the newest job's prompt, else one built from the post.
+ */
+export function editorImageBrief(
+  content: BlogContent,
+  parked: BlogStoredCover | null,
+  lastJobPrompt: string | null,
+  edited: ArtDirection | null,
+): ImageBrief {
+  const stored = content.coverImage?.generated?.brief ?? parked?.brief ?? null;
+  const art = edited ?? stored;
+  const prompt = art ? artDirectionPrompt(art) : oneLine(lastJobPrompt) || imageBriefFor(content).prompt;
+  return { ...IMAGE_BRAND_STYLE, prompt: oneLine(prompt).slice(0, PROMPT_MAX), source: 'editor', art: edited };
+}
+
+/**
+ * Queues new pictures for a post from the cover picker, also when it already has a picture. At most one open job per
+ * post: 409 `already_generating` while one is queued or running.
+ */
+export async function enqueueCoverRegeneration(ctx: Ctx, postId: string, brief: ImageBrief): Promise<string> {
+  const id = randomUUID();
+  const added = await exec(
+    ctx.pool,
+    `INSERT INTO image_jobs (id, subject_kind, subject_id, status, brief, candidates, created_at)
+     VALUES ($1,'blog_post',$2,'queued',$3::jsonb,$4,$5)
+     ON CONFLICT (subject_kind, subject_id) WHERE status IN ('queued','running') DO NOTHING`,
+    [id, postId, JSON.stringify(brief), IMAGE_JOB_CANDIDATES.default, ctx.clock.now()],
+  );
+  if (!added)
+    throw conflict('already_generating', 'New pictures are already being made. Wait for them to finish.');
+  ctx.log.info({ imageJobId: id, postId, source: brief.source }, 'image job queued');
+  return id;
 }
 
 /** Running jobs whose lease ran out: back to the queue after a wait, or failed after the last attempt. DB only. */
@@ -274,7 +315,10 @@ export async function completeImageJob(
   try {
     const post = await one(ctx.pool, 'SELECT content FROM blog_posts WHERE id=$1', [job.subject_id]);
     const generated = (post?.content as BlogContent | undefined)?.coverImage?.generated;
-    if (post && !generated?.assetKey) {
+    // pictures asked for from the cover picker are offered, never picked: the owner chooses
+    if (brief.source === 'editor') {
+      ctx.log.info({ imageJobId: held.id }, 'image job done; new pictures offered in the cover picker');
+    } else if (post && !generated?.assetKey) {
       await setGeneratedCover(
         ctx,
         job.subject_id,
