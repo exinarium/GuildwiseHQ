@@ -46,8 +46,8 @@ const SAFE = [
   'protocol.file.allow=always',
 ];
 
-const ok = async (cwd: string, args: string[]): Promise<void> => {
-  const r = await git(cwd, args);
+const ok = async (cwd: string, args: string[], timeoutMs?: number): Promise<void> => {
+  const r = await git(cwd, args, timeoutMs ? { timeoutMs } : {});
   if (r.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(0, 300)}`);
 };
 
@@ -64,20 +64,26 @@ export async function makeScratchClone(o: {
   requestDir: string;
   branch: string;
   identity?: { name: string; email: string } | null;
+  /** Upper bound for the fetch (ms): the shift is accepted before the clone, so nothing else cuts off a hung one. */
+  timeoutMs?: number;
 }): Promise<ScratchClone> {
   if (!/^[A-Za-z0-9._/-]{1,200}$/.test(o.branch) || o.branch.includes('..'))
     throw new Error(`branch ${o.branch}`);
   const dir = join(o.requestDir, SCRATCH_CLONE_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   await ok(dir, ['init', '-q']);
-  await ok(dir, [
-    'fetch',
-    '--quiet',
-    '--no-tags',
-    o.mainRepo,
-    '+refs/heads/*:refs/remotes/local/*',
-    '+refs/remotes/origin/*:refs/remotes/origin/*',
-  ]);
+  await ok(
+    dir,
+    [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      o.mainRepo,
+      '+refs/heads/*:refs/remotes/local/*',
+      '+refs/remotes/origin/*:refs/remotes/origin/*',
+    ],
+    o.timeoutMs,
+  );
   await ok(dir, ['checkout', '-q', '-b', o.branch, `refs/remotes/local/${o.branch}`]);
   if (o.identity) {
     await ok(dir, ['config', 'user.name', o.identity.name]);

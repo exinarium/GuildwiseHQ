@@ -131,6 +131,7 @@ import {
   delegateNote,
   delegateUsageReporter,
 } from '../delegate/delegate.ts';
+import { devopsAcceptLine, devopsPrepareLine } from '../devops/accept-log.ts';
 import { inBoxAuditParams, recordDevopsAudit } from '../devops/audit.ts';
 import {
   classifyOriginHost,
@@ -390,6 +391,8 @@ import {
 } from './guard.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
+/** GWP-159: the upper bound of a scratch clone's fetch (after the accept nothing else cuts off a hung clone). */
+export const SCRATCH_CLONE_TIMEOUT_MS = 20 * 60_000;
 type ReportResultMsg = ServerToRunnerOf<'shift.report.result'>;
 type StopReason = ServerToRunnerOf<'shift.stop'>['reason'];
 
@@ -616,6 +619,10 @@ export interface SupervisorDeps {
   checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
+  /** Test hook: how a DevOps conflict's scratch clone is made (default: `makeScratchClone`). */
+  makeScratchClone?: typeof makeScratchClone;
+  /** The upper bound of a scratch clone's fetch in ms (default `SCRATCH_CLONE_TIMEOUT_MS`). */
+  scratchCloneTimeoutMs?: number;
   /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
   submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
   /** Called after the local test services seen at a shift start changed (the runner writes them to its status file). */
@@ -1790,8 +1797,7 @@ export class ShiftSupervisor {
     // A DevOps request about a card whose repository posts as an app (a conflict resolution): every commit of the
     // engineer is the app's, or the request does not run. Other DevOps requests keep today's identity.
     if (msg.kind === 'devops' && msg.agent.isDevops) {
-      // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
-      s.cardFence = { before: await snapshotCardWorktrees(paths.worktrees), startedAtMs: Date.now() };
+      // the card worktree snapshot (the fence) is taken after the accept, before the agent: prepareDevopsShift
       const target = await this.conflictTargetOf(msg);
       if (target) s.conflictFf = { target, before: await conflictRefSnapshot(target.repoPath) };
       const appIdentity = await devopsRequestIdentity(
@@ -1832,6 +1838,8 @@ export class ShiftSupervisor {
       this.reject(msg.shiftId, 'internal', `the DevOps safety box cannot start: ${boxGap}`);
       return;
     }
+    // the conflict's scratch clone, checked for room before the accept and made after it
+    let plannedClone: { dir: string; requestDir: string } | null = null;
     // quiet-approvals [B2]: a DevOps shift in a box (inner, or outer after a yes) works in its own request folder
     if ((s.devopsMode === 'box' || s.devopsMode === 'outside') && msg.devops) {
       if (!/^[0-9a-f-]{36}$/i.test(msg.devops.requestId)) {
@@ -1860,23 +1868,9 @@ export class ShiftSupervisor {
           this.reject(msg.shiftId, 'worktree_failed', room);
           return;
         }
-        // from here on the shift end removes it, whatever happens (a partial clone included)
-        s.scratchCloneDir = cloneDir;
-        try {
-          s.scratchClone = await makeScratchClone({
-            mainRepo: s.conflictFf.target.repoPath,
-            requestDir: cwd,
-            branch: s.conflictFf.target.branch,
-            identity: s.identity ?? null,
-          });
-        } catch (err) {
-          this.reject(
-            msg.shiftId,
-            'internal',
-            `the scratch clone for the conflict could not be made: ${String(err)}`,
-          );
-          return;
-        }
+        // the clone itself is made after the accept (prepareDevopsShift): it can take a minute on a large repository,
+        // and the server releases a shift that is not accepted within 30 s
+        plannedClone = { dir: cloneDir, requestDir: cwd };
       }
     }
 
@@ -2156,8 +2150,16 @@ export class ShiftSupervisor {
       }
     }
 
-    if (!s.resumed && !s.recheckOnly) this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
+    if (!s.resumed && !s.recheckOnly) {
+      this.deps.transport.send('shift.accepted', { shiftId: msg.shiftId });
+      if (msg.kind === 'devops') this.log.info(devopsAcceptLine(msg, Date.now() - s.startedAt.getTime()));
+    }
     this.persist(s);
+
+    // A DevOps shift's slow preparation (the conflict's scratch clone, the card worktree snapshot) runs after the
+    // accept, before the agent. A resumed or re-check shift sends no accept but needs both all the same.
+    if (msg.kind === 'devops' && msg.agent.isDevops && !(await this.prepareDevopsShift(s, plannedClone)))
+      return;
 
     // The card worktree's submodules are filled before the agent starts (after the accept: the server releases a shift
     // that is not accepted within 30 s, and a submodule clone can take minutes). Fresh or reopened, never for a resumed
@@ -3063,6 +3065,47 @@ export class ShiftSupervisor {
     if (!u || u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens <= 0) return;
     s.usageSentAt = now;
     this.deps.transport.send('run.usage', { kind: 'shift', id: s.msg.shiftId, usage: u });
+  }
+
+  /**
+   * GWP-159: a DevOps shift's preparation after the accept, before the agent: the conflict's scratch clone (when one is
+   * planned) and the card worktree snapshot of the fence. A clone that cannot be made ends the shift as rejected with
+   * today's reason and message; the shift end removes whatever part of the clone was made. False: the shift ended.
+   */
+  private async prepareDevopsShift(
+    s: ActiveShift,
+    planned: { dir: string; requestDir: string } | null,
+  ): Promise<boolean> {
+    const t0 = Date.now();
+    let clone: number | 'none' | { failedAfterMs: number } = 'none';
+    if (planned && s.conflictFf && !s.scratchClone) {
+      // from here on the shift end removes it, whatever happens (a partial clone included)
+      s.scratchCloneDir = planned.dir;
+      const make = this.deps.makeScratchClone ?? makeScratchClone;
+      try {
+        s.scratchClone = await make({
+          mainRepo: s.conflictFf.target.repoPath,
+          requestDir: planned.requestDir,
+          branch: s.conflictFf.target.branch,
+          identity: s.identity ?? null,
+          timeoutMs: this.deps.scratchCloneTimeoutMs ?? SCRATCH_CLONE_TIMEOUT_MS,
+        });
+        clone = Date.now() - t0;
+      } catch (err) {
+        this.log.warn(devopsPrepareLine(s.msg, { failedAfterMs: Date.now() - t0 }, null));
+        this.reject(
+          s.msg.shiftId,
+          'internal',
+          `the scratch clone for the conflict could not be made: ${String(err)}`,
+        );
+        return false;
+      }
+    }
+    // the card worktrees as they are now: what this shift changes there is refused and reverted (finding 2)
+    const t1 = Date.now();
+    s.cardFence = { before: await snapshotCardWorktrees(this.deps.paths.worktrees), startedAtMs: Date.now() };
+    this.log.info(devopsPrepareLine(s.msg, clone, Date.now() - t1));
+    return true;
   }
 
   /**
