@@ -568,23 +568,34 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     extraData?: Record<string, unknown>;
     /** Extra files the card change adds (`f<n>.txt`). */
     cardFiles?: number;
+    /** Send `devops_done` a second time once this file exists (a retry while the runner still checks). */
+    retryAfter?: string;
   }) {
     const repo = makeRepo();
     // what the install writes is ignored by git (else the preparation restores it away)
     appendFileSync(join(repo.clone, '.git', 'info', 'exclude'), 'node_modules/\n');
     const launches: Array<{ argv: string[]; network: unknown }> = [];
     let cwd = '';
+    const answers: Array<{ status: number; json: Record<string, any> }> = [];
     const adapter = new BoxScripted(async (input, ctl) => {
       cwd = input.cwd;
       o.resolve(join(input.cwd, 'clone'));
-      await ctl.post('/v1/report', {
-        report: {
-          kind: 'outcome',
-          outcomeId: 'devops_done',
-          note: o.summary,
-          data: { summary: o.summary, commands: [], ...(o.extraData ?? {}) },
-        },
-      });
+      const done = () =>
+        ctl.post('/v1/report', {
+          report: {
+            kind: 'outcome',
+            outcomeId: 'devops_done',
+            note: o.summary,
+            data: { summary: o.summary, commands: [], ...(o.extraData ?? {}) },
+          },
+        });
+      const first = done();
+      if (o.retryAfter) {
+        const marker = o.retryAfter;
+        for (let i = 0; i < 600 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 50));
+        answers.push(await done());
+      }
+      answers.unshift(await first);
     });
     h = await startHarness(
       {},
@@ -667,6 +678,10 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       move: sent?.report?.data?.conflictMove as Record<string, any> | undefined,
       progress,
       shiftId: msg.shiftId as string,
+      answers,
+      reports: h.server.of('shift.report').filter((m) => m.shiftId === msg.shiftId) as Array<{
+        report?: { data?: Record<string, any> };
+      }>,
     };
   }
 
@@ -847,6 +862,35 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     });
     expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
     expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'guard' });
+  }, 120_000);
+
+  it('GWP-164: a devops-done retried while the runner still checks waits; only the report with conflictMove is sent', async () => {
+    const marker = join(mkdtempSync(join(tmp(), 'slow-')), 'started');
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      retryAfter: marker,
+      stacks: [
+        {
+          id: 'node',
+          steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', `touch '${marker}'; sleep 2`] }],
+        },
+      ],
+      checks: lint(['sh', '-c', 'exit 3']),
+    });
+    expect(existsSync(marker)).toBe(true);
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    // one report reached the server, and it carries the runner's set-aside measurement
+    expect(r.reports).toHaveLength(1);
+    expect(r.reports[0]?.report?.data?.conflictMove).toMatchObject({
+      status: 'set_aside',
+      refusedBy: 'check',
+    });
+    expect(r.answers).toHaveLength(2);
+    expect(r.answers[0]?.json.accepted).toBe(true);
+    expect(r.answers[1]?.json.accepted).toBe(false);
+    expect(JSON.stringify(r.answers[1]?.json)).toMatch(/already recorded/);
   }, 120_000);
 
   it("GWP-164: a conflictMove the agent sends is replaced by the runner's own measurement", async () => {

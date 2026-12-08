@@ -775,6 +775,11 @@ interface ActiveShift {
   conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
   /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
   conflictMove?: ConflictMove;
+  /**
+   * GWP-164: the terminal report of a conflict shift being submitted (the runner's checks can take minutes). A second
+   * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
+   */
+  conflictSubmit?: Promise<unknown>;
   finalText?: string;
   progress: Array<{ at: string; kind: 'text' | 'tool' | 'status'; text: string }>;
   env: Record<string, string>;
@@ -5457,6 +5462,26 @@ export class ShiftSupervisor {
     return null;
   }
 
+  /** applyConflictFf that never throws: once the move started, the report always carries the runner's conflictMove. */
+  private async applyConflictFfSafe(s: ActiveShift, report: ShiftReport): Promise<void> {
+    try {
+      await this.applyConflictFf(s, report);
+    } catch (err) {
+      const c = s.conflictFf;
+      if (c?.done && !s.conflictMove)
+        s.conflictMove = {
+          target: c.target.kind,
+          branch: c.target.branch.slice(0, 300),
+          repoPath: c.target.repoPath.slice(0, 1000),
+          status: 'not_applied',
+          reason: `the runner could not check the resolution: ${String(err)}`.slice(0, 2000),
+          refusedBy: 'other',
+          checksNotRun: [],
+        };
+      this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: conflict move failed: ${String(err)}`);
+    }
+  }
+
   /** T7: after a terminal "Resolved:" report the runner moves the branch itself, within the bound of conflict-ff.ts. */
   private async applyConflictFf(s: ActiveShift, report: ShiftReport): Promise<void> {
     const c = s.conflictFf;
@@ -5969,8 +5994,27 @@ export class ShiftSupervisor {
     await this.checkCardFence(s);
   }
 
+  /**
+   * GWP-164: a conflict shift's terminal reports run one after the other. The first one moves the branch (guards, offline
+   * install, checks: minutes); an `aom devops-done` retried meanwhile (its client timed out) waits for it and then gets
+   * its answer (already reported, or a fresh attempt after a rejection), never a report without the runner's conflictMove.
+   */
+  private submit(
+    s: ActiveShift,
+    report: ShiftReport,
+  ): Promise<IpcReportResponse | { status: number; error: string }> {
+    if (!s.conflictFf || !isTerminalReport(report)) return this.submitOnce(s, report);
+    const prior = s.conflictSubmit;
+    const run = (async () => {
+      if (prior) await prior.catch(() => undefined);
+      return this.submitOnce(s, report);
+    })();
+    s.conflictSubmit = run;
+    return run;
+  }
+
   /** Validates, guards, attaches runner data, sends `shift.report` and waits for the server's verdict. */
-  private async submit(
+  private async submitOnce(
     s: ActiveShift,
     report: ShiftReport,
   ): Promise<IpcReportResponse | { status: number; error: string }> {
@@ -6016,7 +6060,7 @@ export class ShiftSupervisor {
       if (fenced) return rejected(fenced);
     }
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
-    if (terminal) await this.applyConflictFf(s, report);
+    if (terminal) await this.applyConflictFfSafe(s, report);
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';

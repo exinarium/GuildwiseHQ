@@ -178,7 +178,11 @@ a card worktree. Its \`origin/<branch>\` refs are this computer's view of the gi
 takes your \`conflict/*\` branch from the scratch clone and moves the real branch itself.
 
 Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`), not \`cd ${dir} && git ...\`: a compound
-\`cd\` plus \`git\` is refused on some runners.`;
+\`cd\` plus \`git\` is refused on some runners.
+
+Before the runner moves the branch it checks the resolution (guards, an offline install, the project's checks), which can
+take several minutes: give \`aom devops-done\` a Bash timeout of 15 minutes, as for \`aom handoff\`. If it was cut off
+anyway, run the same command again: it waits until the first one has finished.`;
 }
 
 /**
