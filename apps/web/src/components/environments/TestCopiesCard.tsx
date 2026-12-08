@@ -1,3 +1,4 @@
+import { isLiveRunState } from '@aom/shared';
 import { Settings2 } from 'lucide-react';
 import { useState } from 'react';
 import { useRunPlanOverview } from '../../api/queries/run-plan.ts';
@@ -15,8 +16,10 @@ export function TestCopiesCard({ projectId, canEdit }: { projectId: string; canE
   const plan = useRunPlanOverview(projectId).data;
   const tests = useIntegrationTests(projectId).data?.settings;
   const [editing, setEditing] = useState(false);
-  const live = runs.data ?? [];
-  const failed = live.filter((r) => r.state === 'failed');
+  const all = runs.data ?? [];
+  // The list also holds failed environments (for example one ended because its stop was never confirmed).
+  const live = all.filter((r) => isLiveRunState(r.state));
+  const failed = all.filter((r) => r.state === 'failed');
   const hasPlan = !!plan?.projectPlan;
   const computers = (plan?.workstations ?? []).map((w) => w.name);
   const keep = tests?.keepOnFailureMin;
@@ -66,9 +69,16 @@ export function TestCopiesCard({ projectId, canEdit }: { projectId: string; canE
               : `${live.length} running (${live.map((r) => r.cardRef ?? 'manual').join(', ')})`}
           </dd>
         </dl>
-        {live.length > 0 && (
-          <Disclosure summary={`Show the ${live.length} running`} data-testid="test-copies-list">
-            <RunList envs={live} />
+        {all.length > 0 && (
+          <Disclosure
+            summary={
+              all.length === live.length
+                ? `Show the ${live.length} running`
+                : `Show the ${all.length} environments`
+            }
+            data-testid="test-copies-list"
+          >
+            <RunList envs={all} />
           </Disclosure>
         )}
         {canEdit && (

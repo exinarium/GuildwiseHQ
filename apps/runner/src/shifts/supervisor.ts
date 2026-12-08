@@ -33,8 +33,11 @@ import {
   type E2eChangeEntry,
   E2eChangeInputSchema,
   type GuardViolation,
+  HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+  HANDOFF_CALL_WAIT_MS,
   HANDOFF_PREP_BUDGET_MS,
-  HANDOFF_WORK_BUDGET_MS,
+  handoffBudget,
+  handoffBudgetLine,
   hasTranscript,
   type InvestigationData,
   type IpcReportRequest,
@@ -90,6 +93,7 @@ import {
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
+  statusLinesWithoutStubs,
   usedSince,
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
@@ -114,7 +118,7 @@ import {
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { RegressionUnits } from '../checks/regression-units.ts';
-import { capture, runHandoffChecks } from '../checks/run.ts';
+import { capture, type RunChecksResult, runHandoffChecks } from '../checks/run.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
 import type { Outbox } from '../connection/outbox.ts';
@@ -542,6 +546,8 @@ export interface SupervisorDeps {
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
   reportWaitMs?: number;
+  /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
+  handoffCallWaitMs?: number;
   /** How long the session may linger after an accepted report. Default 2 min. */
   exitGraceMs?: number;
   progressFlushMs?: number;
@@ -782,6 +788,22 @@ interface ActiveShift {
   startedAtMs?: number;
   /** A handoff's checks are running (a second `aom handoff` meanwhile is refused). */
   checksRunning?: boolean;
+  /**
+   * The running handoff checks (one run, at one commit): an `aom handoff` call waits for it at most `HANDOFF_CALL_WAIT_MS`
+   * and a repeat call at the same commit joins it.
+   */
+  checksInFlight?: {
+    headSha: string;
+    startedAt: number;
+    totalMs: number;
+    /** `git status --porcelain` when the run started: a change to it while the checks ran voids the result. */
+    status: string;
+    /** The attachment and note of the run: the regenerated assistant pack moves the head and the changed paths. */
+    att: Record<string, unknown>;
+    packNote: string;
+    promise: Promise<RunChecksResult>;
+    waiting?: boolean;
+  };
   /** A suite card's unit suites, run by the runner in the background (tester shifts with `brief.regressionUnits`). */
   regressionUnits?: RegressionUnits;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
@@ -931,6 +953,9 @@ export function cardScopedVaults(
     c.kind === 'org' && c.folder ? [{ dir: c.addDir, keep: join(c.addDir, ...c.folder.split('/')) }] : [],
   );
 }
+
+/** A refusal raised inside the background checks run (the assistant pack could not be regenerated). */
+class HandoffRefused extends Error {}
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
@@ -4853,9 +4878,6 @@ export class ShiftSupervisor {
         refused:
           'the project has confirmed handoff checks, but this shift has no card worktree or start commit on this workstation, so they cannot run and nothing was handed on. Ask with `aom question --topic environment`, quoting this.',
       };
-    // The whole handoff (dependency refresh, checks, unit runs) has one deadline, so that with the server's verdict wait
-    // it ends inside the agent's command wait (docs/RUNNER.md "Handoff checks", time bound).
-    const startedAt = Date.now();
     if (data === 'buildHandoff') {
       // do not run minutes of checks for a refusal the server would give anyway
       const problem = buildEvidenceProblem(
@@ -4863,174 +4885,260 @@ export class ShiftSupervisor {
       );
       if (problem) return { refused: problem };
     }
-    if (s.checksRunning)
-      return {
-        refused: 'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
-      };
-    // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
-    if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
-      const ac = await this.leftoversCommit(s, 'report');
-      if (ac.refused) return { refused: refusedReport(ac.refused) };
-    }
-    let headSha =
-      typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
-    let changedPaths = Array.isArray(attach.changedPaths)
-      ? (attach.changedPaths as string[])
-      : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-    let att = attach;
-    let packNote = '';
-    if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
-      return { attach, summary: '' };
-    s.checksRunning = true;
-    s.checkAbort ??= new AbortController();
-    s.checkCache ??= new Map();
-    const tmps: string[] = [];
-    let r: Awaited<ReturnType<typeof runHandoffChecks>>;
-    try {
-      // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
-      await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, HANDOFF_WORK_BUDGET_MS));
-      const runs = this.deps.runs;
-      if (
-        runs &&
-        msg.agent.roleKey === 'writer' &&
-        data !== 'buildHandoff' &&
-        data !== 'diffStats' &&
-        msg.agent.permissions.mayCommit
-      ) {
-        // The docs stage: the pack follows the help articles (the writer normally ran the generator itself)
-        const gen = await regenerateAssistantPack({
-          worktree: wt.path,
-          changedPaths,
-          launch: async (argv) => {
-            const l = await runs.checkLaunch({
-              key: `${msg.shiftId.slice(0, 8)}-pack`,
-              worktree: wt.path,
-              argv,
-              network: 'none',
-              minimalHostEnv: true,
-            });
-            tmps.push(l.tmp);
-            return l;
-          },
-          run: (l) =>
-            capture(
-              l,
-              wt.path,
-              Math.min(2 * 60_000, Math.max(1000, HANDOFF_WORK_BUDGET_MS - (Date.now() - startedAt))),
-              s.checkAbort?.signal,
-              nodeSpawn,
-            ),
-          commit: async (files) => {
-            const base = ticketOf(msg);
-            let message = base
-              ? `${base}: Regenerate the assistant knowledge pack`
-              : 'Regenerate the assistant knowledge pack';
-            if (this.signOffOn(s)) {
-              const id = identityOfEnv(s.env);
-              if (id) message = addSignOff(message, id);
-            }
-            await git(wt.path, ['add', '-A', '--', ...files], { env: s.env });
-            const c = await git(wt.path, ['commit', '--no-verify', '-m', message, '--', ...files], {
-              env: s.env,
-            });
-            if (c.exitCode !== 0)
-              throw new Error(`could not commit the regenerated pack: ${c.stderr.trim()}`);
-          },
-        });
-        if ('refused' in gen) return { refused: gen.refused };
-        if (gen.ran && !gen.ok)
-          this.addProgress(
-            s,
-            'status',
-            `the assistant pack could not be regenerated: ${gen.reason}`.slice(0, 300),
-          );
-        if (gen.ran && gen.ok && gen.files.length) {
-          this.addProgress(
-            s,
-            'status',
-            `regenerated the assistant knowledge pack (${gen.files.length} files)`,
-          );
-          packNote = ` assistant pack regenerated (${gen.files.length} files).`;
-          headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
-          changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
-          att = {
-            ...att,
-            headSha,
-            ...(Array.isArray(att.changedPaths) ? { changedPaths } : {}),
-          };
-        }
+    const callStarted = Date.now();
+    const callWaitMs = this.deps.handoffCallWaitMs ?? HANDOFF_CALL_WAIT_MS;
+    let flight = s.checksInFlight;
+    if (flight) {
+      // A repeat `aom handoff` at the same commit joins the running checks; another commit waits for them.
+      const now = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      if (flight.waiting)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      if (now !== flight.headSha)
+        return {
+          refused: `the checks of an earlier \`aom handoff\` (commit ${flight.headSha.slice(0, 8)}) are still running, at most ${Math.max(1, Math.ceil((flight.startedAt + flight.totalMs - Date.now()) / 60_000))} more minutes: wait, then run \`aom handoff\` again`,
+        };
+    } else {
+      if (s.checksRunning)
+        return {
+          refused:
+            'the checks of an earlier `aom handoff` are still running: wait for that command to finish',
+        };
+      // The checks judge the committed tree: a tester's or writer's leftovers are committed first, as a builder's are.
+      if (data !== 'buildHandoff' && data !== 'diffStats' && msg.agent.permissions.mayCommit) {
+        const ac = await this.leftoversCommit(s, 'report');
+        if (ac.refused) return { refused: refusedReport(ac.refused) };
       }
-      const gi = await this.guardInput(s, wt.path, s.startSha);
-      const role = msg.agent.roleKey;
-      // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
-      const checkSvc = units.length
-        ? decideCheckServices({
-            services: msg.testServices,
-            kind: msg.kind,
-            roleKey: role,
-            isDevops: !!msg.agent.isDevops,
-            platform: process.platform,
-            runnerPorts: this.runnerPorts(),
-          })
-        : [];
-      const svcAllowed = allowedServices(checkSvc);
-      let svcProbed = false;
-      r = await runHandoffChecks({
-        suites: cb.suites,
-        units,
-        worktree: wt.path,
-        changedPaths,
-        headSha,
-        logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
-        signal: s.checkAbort.signal,
-        cache: s.checkCache,
-        ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
-        totalBudgetMs: Math.max(0, HANDOFF_WORK_BUDGET_MS - (Date.now() - startedAt)),
-        scope: {
-          mayEdit: (p) => mayEdit(gi, p),
-          ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
-          defer: role === 'builder',
-          ...(role === 'tester'
-            ? {
-                reportHint:
-                  'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
-              }
-            : role === 'writer'
-              ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
-              : {}),
-        },
-        ...(runs
-          ? {
-              launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
-                if (opts.unit && svcAllowed.length && !svcProbed) {
-                  // informational only: the verdict comes from the run itself
-                  svcProbed = true;
-                  for (const d of await withReachability(checkSvc))
-                    if (d.state === 'allowed' && d.answering === false)
-                      this.addProgress(s, 'status', notAnsweringLine(d));
-                }
+      let headSha =
+        typeof attach.headSha === 'string' ? attach.headSha : await gitOk(wt.path, ['rev-parse', 'HEAD']);
+      let changedPaths = Array.isArray(attach.changedPaths)
+        ? (attach.changedPaths as string[])
+        : (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+      if (cb.suites.length === 0 && units.length === 0 && !assistantPackApplies(wt.path, changedPaths))
+        return { attach, summary: '' };
+      // The whole handoff (dependency refresh, checks, unit runs) has one deadline: the sum of the suites' own limits, at
+      // most the project's cap (docs/RUNNER.md "Handoff checks", time bound).
+      const budget = handoffBudget(
+        { checks: cb.suites, units },
+        cb.handoffBudgetCapMin ?? HANDOFF_BUDGET_CAP_DEFAULT_MIN,
+      );
+      const totalMs = budget.totalMin * 60_000;
+      const line = handoffBudgetLine(budget);
+      this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+      this.addProgress(s, 'status', line);
+      const startedAt = Date.now();
+      s.checksRunning = true;
+      s.checkAbort ??= new AbortController();
+      s.checkCache ??= new Map();
+      const startSha = s.startSha;
+      const abort = s.checkAbort;
+      const tmps: string[] = [];
+      const startStatus = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
+      const state = { att: attach, packNote: '' };
+      const task = (async () => {
+        try {
+          // A worktree whose dependencies were never prepared (an in-flight card, a reused worktree): prepared once, offline.
+          await this.refreshDependencies(s, Math.min(HANDOFF_PREP_BUDGET_MS, totalMs));
+          const runs = this.deps.runs;
+          if (
+            runs &&
+            msg.agent.roleKey === 'writer' &&
+            data !== 'buildHandoff' &&
+            data !== 'diffStats' &&
+            msg.agent.permissions.mayCommit
+          ) {
+            // The docs stage: the pack follows the help articles (the writer normally ran the generator itself)
+            const gen = await regenerateAssistantPack({
+              worktree: wt.path,
+              changedPaths,
+              launch: async (argv) => {
                 const l = await runs.checkLaunch({
-                  key: `${msg.shiftId.slice(0, 8)}-${key}`,
+                  key: `${msg.shiftId.slice(0, 8)}-pack`,
                   worktree: wt.path,
                   argv,
                   network: 'none',
                   minimalHostEnv: true,
-                  ...(opts.unit
-                    ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
-                    : {}),
                 });
                 tmps.push(l.tmp);
-                return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
+                return l;
               },
+              run: (l) =>
+                capture(
+                  l,
+                  wt.path,
+                  Math.min(2 * 60_000, Math.max(1000, totalMs - (Date.now() - startedAt))),
+                  abort.signal,
+                  nodeSpawn,
+                ),
+              commit: async (files) => {
+                const base = ticketOf(msg);
+                let message = base
+                  ? `${base}: Regenerate the assistant knowledge pack`
+                  : 'Regenerate the assistant knowledge pack';
+                if (this.signOffOn(s)) {
+                  const id = identityOfEnv(s.env);
+                  if (id) message = addSignOff(message, id);
+                }
+                await git(wt.path, ['add', '-A', '--', ...files], { env: s.env });
+                const c = await git(wt.path, ['commit', '--no-verify', '-m', message, '--', ...files], {
+                  env: s.env,
+                });
+                if (c.exitCode !== 0)
+                  throw new Error(`could not commit the regenerated pack: ${c.stderr.trim()}`);
+              },
+            });
+            if ('refused' in gen) throw new HandoffRefused(gen.refused);
+            if (gen.ran && !gen.ok)
+              this.addProgress(
+                s,
+                'status',
+                `the assistant pack could not be regenerated: ${gen.reason}`.slice(0, 300),
+              );
+            if (gen.ran && gen.ok && gen.files.length) {
+              this.addProgress(
+                s,
+                'status',
+                `regenerated the assistant knowledge pack (${gen.files.length} files)`,
+              );
+              state.packNote = ` assistant pack regenerated (${gen.files.length} files).`;
+              headSha = await gitOk(wt.path, ['rev-parse', 'HEAD']);
+              changedPaths = (await computeCardDiff(wt.path, wt.baseBranch)).changedPaths;
+              state.att = {
+                ...attach,
+                headSha,
+                ...(Array.isArray(attach.changedPaths) ? { changedPaths } : {}),
+              };
+              if (s.checksInFlight) s.checksInFlight.headSha = headSha;
+              // the pack commit is ours: the worktree must not count as changed by it
+              if (s.checksInFlight)
+                s.checksInFlight.status = (await statusLinesWithoutStubs(wt.path)).lines.join('\n');
             }
-          : {}),
-      });
-    } finally {
-      s.checksRunning = false;
-      for (const t of tmps) rmSync(t, { recursive: true, force: true });
+          }
+          const gi = await this.guardInput(s, wt.path, startSha);
+          const role = msg.agent.roleKey;
+          // A builder's unit runs reach the declared local test services through the runner's forwarders (GWP-248)
+          const checkSvc = units.length
+            ? decideCheckServices({
+                services: msg.testServices,
+                kind: msg.kind,
+                roleKey: role,
+                isDevops: !!msg.agent.isDevops,
+                platform: process.platform,
+                runnerPorts: this.runnerPorts(),
+              })
+            : [];
+          const svcAllowed = allowedServices(checkSvc);
+          let svcProbed = false;
+          return await runHandoffChecks({
+            suites: cb.suites,
+            units,
+            worktree: wt.path,
+            changedPaths,
+            headSha,
+            logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
+            signal: abort.signal,
+            cache: s.checkCache,
+            ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
+            totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
+            handoffBudgetMs: totalMs,
+            scope: {
+              mayEdit: (p) => mayEdit(gi, p),
+              ownerOf: (p) => ownerOf(msg.brief.project.e2eGlobs, p),
+              defer: role === 'builder',
+              ...(role === 'tester'
+                ? {
+                    reportHint:
+                      'Report a product code finding with `aom test fail` (it files a bug card for a builder); at the Build stage ask with `aom question --topic code`.',
+                  }
+                : role === 'writer'
+                  ? { reportHint: 'Ask with `aom question --topic code`, quoting the findings.' }
+                  : {}),
+            },
+            ...(runs
+              ? {
+                  launch: async (argv: string[], key: string, opts: { unit: boolean }) => {
+                    if (opts.unit && svcAllowed.length && !svcProbed) {
+                      // informational only: the verdict comes from the run itself
+                      svcProbed = true;
+                      for (const d of await withReachability(checkSvc))
+                        if (d.state === 'allowed' && d.answering === false)
+                          this.addProgress(s, 'status', notAnsweringLine(d));
+                    }
+                    const l = await runs.checkLaunch({
+                      key: `${msg.shiftId.slice(0, 8)}-${key}`,
+                      worktree: wt.path,
+                      argv,
+                      network: 'none',
+                      minimalHostEnv: true,
+                      ...(opts.unit
+                        ? { services: svcAllowed, runId: checkRunId(msg.shiftId, headSha), testRoot: true }
+                        : {}),
+                    });
+                    tmps.push(l.tmp);
+                    return opts.unit && checkSvc.length ? { ...l, services: checkSvc } : l;
+                  },
+                }
+              : {}),
+          });
+        } finally {
+          s.checksRunning = false;
+          s.checksInFlight = undefined;
+          for (const t of tmps) rmSync(t, { recursive: true, force: true });
+        }
+      })();
+      // a run nobody waits for any more must not become an unhandled rejection
+      task.catch(() => undefined);
+      flight = s.checksInFlight = {
+        headSha,
+        startedAt: Date.now(),
+        totalMs,
+        status: startStatus,
+        get att() {
+          return state.att;
+        },
+        get packNote() {
+          return state.packNote;
+        },
+        promise: task,
+      };
     }
+    const running = flight;
+    running.waiting = true;
+    let timer: NodeJS.Timeout | undefined;
+    let waited: RunChecksResult | 'wait';
+    try {
+      waited = await Promise.race([
+        running.promise,
+        new Promise<'wait'>((res) => {
+          timer = setTimeout(() => res('wait'), Math.max(0, callWaitMs - (Date.now() - callStarted)));
+        }),
+      ]);
+    } catch (err) {
+      if (err instanceof HandoffRefused) return { refused: err.message };
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      running.waiting = false;
+    }
+    if (waited === 'wait') {
+      const left = Math.max(1, Math.ceil((running.startedAt + running.totalMs - Date.now()) / 60_000));
+      return {
+        refused: `the handoff checks are still running (started ${Math.max(0, Math.round((Date.now() - running.startedAt) / 60_000))} min ago; the handoff budget is ${Math.round(running.totalMs / 60_000)} min, so at most ${left} more minutes). Nothing was handed on yet. Run the same command again to keep waiting: the running checks are not started again.`,
+      };
+    }
+    const r = waited;
+    const headSha = running.headSha;
+    const att = running.att;
+    const packNote = running.packNote;
     if ((await gitOk(wt.path, ['rev-parse', 'HEAD'])) !== headSha)
       return { refused: 'the branch moved while the checks ran: commit, then run `aom handoff` again' };
+    if ((await statusLinesWithoutStubs(wt.path)).lines.join('\n') !== running.status)
+      return {
+        refused:
+          'files in the worktree changed while the checks ran, so the result may not match the committed work: commit or undo those changes, then run `aom handoff` again',
+      };
     // Unit runs that only ran out of time with no failing test: the server decides (first time on the card it refuses
     // and records it, later it accepts with a note), so the runner neither refuses nor keeps a count.
     if (r.blocking.length && !unfinishedOnly(r.evidence, CHECKS_POLICY)) {

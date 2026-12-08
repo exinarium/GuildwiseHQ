@@ -149,6 +149,7 @@ import {
   CHECKS_MAX,
   EnvSecretClearPayloadSchema,
   EnvSecretSetPayloadSchema,
+  HANDOFF_BUDGET_CAP_MAX_MIN,
   IntegrationSuiteSchema,
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
@@ -658,6 +659,8 @@ export const ShiftBriefSchema = z.object({
       detect: z.boolean().default(false),
       units: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX).optional(),
       detectUnits: z.boolean().optional(),
+      /** The project's handoff budget cap in minutes (absent: an older server; the runner uses the default of 20). */
+      handoffBudgetCapMin: z.number().int().min(1).max(HANDOFF_BUDGET_CAP_MAX_MIN).optional(),
     })
     .optional(),
   /**

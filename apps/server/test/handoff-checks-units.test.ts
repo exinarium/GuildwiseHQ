@@ -281,6 +281,21 @@ describe('who gets the checks brief', () => {
     expect(at('builder', { worktree: 'create' }).checks?.units?.map((x) => x.name)).toEqual(['unit shared']);
   });
 
+  it("carries the handoff budget cap: 20 for a project that never set it, the owner's value otherwise", () => {
+    const brief = (cap?: number) =>
+      checksBrief(
+        card() as never,
+        {
+          integration_tests: { ...project().integration_tests, ...(cap ? { handoffBudgetCapMin: cap } : {}) },
+        } as never,
+        { worktree: 'create' },
+        { role_key: 'builder' } as never,
+        true,
+      );
+    expect(brief().checks?.handoffBudgetCapMin).toBe(20);
+    expect(brief(35).checks?.handoffBudgetCapMin).toBe(35);
+  });
+
   it('the Test stage brief names the unit suites the builder handoff did not finish (GWP-118), only for a tester with checks:2', () => {
     const unfinishedCheck = (name: string, unfinished: string) => ({
       name,

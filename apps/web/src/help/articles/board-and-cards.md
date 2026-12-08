@@ -118,6 +118,8 @@ In the same **Tests and settings** dialog, **Checks** lists the repository's lin
 
 The same dialog lists your **unit tests**. At a builder's handoff the runner runs the unit tests of the files the card changed, and a failing test refuses the handoff. A unit suite that cannot run at handoff (for example one that needs a database) is shown as not run at handoff: it runs at regression.
 
+Each check and unit suite has its own time limit. Together they get the sum of those limits, up to the **Handoff budget cap (minutes)** in the same dialog (default 20, 8 to 60). The dialog shows the result, for example "Total handoff budget: 20 min (sum 30 min, capped at 20)", and updates it when you change a suite's limit or the cap. A suite still stops at its own limit. When the checks take longer than one `aom handoff` call waits, the agent is told they are still running and runs the same command again; it waits for the same run. Raise the cap above 20 minutes only for large suites: the time comes out of the card's shift.
+
 ## Backing off {#backing-off}
 
 When three shifts on the same card end with no report within ten minutes (the agent crashed or timed out), the card shows an amber badge such as "backing off until 14:32 (3 failures)", and a "keeps failing" item lands on your desk. Guildwise HQ waits 1 minute before offering it again; every further failure doubles the wait, up to 1 hour.

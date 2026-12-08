@@ -2343,15 +2343,35 @@ Every **success handoff of a builder, a tester and a writer** on a card with a w
 `aom outcome done`), and any role's build handoff at a stage that keeps build evidence (a custom role), runs the project's confirmed checks (kind `check`: lint, format, typecheck), and at a builder's
 handoff the unit tests of the files the card changed. The server sends them in `brief.checks` (`suites`, and `units` for a
 builder only); the runner runs them, never the agent, on the committed head (a tester's or writer's leftovers are committed
-first, as a builder's are), one after the other in the order format, lint, typecheck under a 6-minute budget, then the
-unit runs under their own 10-minute budget.
+first, as a builder's are), one after the other in the order format, lint, typecheck, then the unit runs. Each check and
+each unit run has its own limit (a check's `timeoutMin`, a unit suite's `handoffTimeoutMin`, default 5 minutes); together
+they share one total (below).
 
-- **Time bound.** The runner's whole work for one handoff has one deadline, `HANDOFF_WORK_BUDGET_MS` (8 minutes): the
-  dependency refresh (at most `HANDOFF_PREP_BUDGET_MS`, 1 minute, retried at the next handoff when it did not finish),
-  then the checks (at most 6 minutes) and the unit runs (what is left, at most 10 minutes), each check and unit run also
-  within its own limit; a check (lint, format, typecheck) cut by the deadline is a `timeout`, which refuses; a unit run cut by it follows "Not finished, no failures" below. The server's verdict wait adds at most
-  2 minutes, so `aom handoff` returns within 10 minutes, inside a card shift's default command wait (11 minutes; the agent
-  is told to allow 15). A shift with confirmed checks but no card worktree or start commit is refused, never let through.
+- **Time bound.** The runner's whole work for one handoff has one deadline, the total handoff budget
+  (`handoffBudget` in `packages/shared/src/cards/lean-v6.ts`, the same function the Environments page uses): the smaller of
+  the sum of the own limits of the suites that run at that handoff (every confirmed check's `timeoutMin`, and at a builder's
+  handoff every confirmed unit suite with a handoff command: `handoffTimeoutMin`) and the project's **handoff budget cap**
+  (`handoffBudgetCapMin` in the project's test settings: whole minutes, 8 to 60, default 20 for every project, edited on
+  the Environments page; delivered in `brief.checks.handoffBudgetCapMin`, an older server sends none and the runner uses
+  20). Three suites of 10 minutes get 20 minutes with the default cap, a 3-minute and a 4-minute suite get 7, and with the
+  cap at 40 the three get 30. With no suite that has a limit to add up, the fixed fallback `HANDOFF_WORK_BUDGET_MS` (8
+  minutes) is the total. The dependency refresh (at most `HANDOFF_PREP_BUDGET_MS`, 1 minute, retried at the next handoff
+  when it did not finish) counts against the total, so with a small total less is left for the runs. The group limits
+  follow the total; a suite still ends at its own limit while the total has time left. A check (lint, format, typecheck) cut by the total is a
+  `timeout`, which refuses; a unit run cut by it follows "Not finished, no failures" below, and its summary names the real total ("the 20-minute handoff budget ran out"); a run that hit
+  its own limit says so. The runner logs the total and its reason at each handoff, and the Environments page shows it
+  ("Total handoff budget: 20 min (sum 30 min, capped at 20)"). A cap above 20 minutes is for large suites: the checks
+  come out of the card's shift.
+- **One run, many short waits.** An agent's shell command is capped (15 minutes for Claude Code) and a command that is
+  silent for 20 minutes trips the idle watchdog, so a total of 20 minutes or more cannot be one blocking `aom handoff`.
+  The checks therefore run once in the background of the shift (`ActiveShift.checksInFlight`), and one `aom handoff` call
+  waits for them at most `HANDOFF_CALL_WAIT_MS` (8 minutes, plus the server's verdict wait of at most 2 minutes). When they
+  are still running it answers that they are still running and to run the same command again. That answer is not posted on
+  the card and is not a check status. A repeat call at the same commit joins the same run (the checks are not started
+  again); only the call that sees the result sends the report. A call at another commit is refused until the run ends,
+  and a second call that arrives while another one waits is refused as before. A failing check still refuses the handoff.
+  A run that ends while no call waits is not lost: the next `aom handoff` at the same commit finds every finished result in
+  the cache. A shift with confirmed checks but no card worktree or start commit is refused, never let through.
 
 - **Where they run.** `RunManager.checkLaunch`: the run-step sandbox profile (credential folders, the runner's data dir and
   the buses masked, no .NET user secrets), with `network: 'none'` (bubblewrap `--unshare-net`, only loopback; where the host

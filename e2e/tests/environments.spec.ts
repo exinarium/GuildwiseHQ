@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { apiAs } from '../support/api.ts';
-import { ADMIN, BASE_URL } from '../support/env.ts';
+import { ADMIN, BASE_URL, MEMBER } from '../support/env.ts';
 
 /**
  * Acceptance tests of the Environments redesign (docs/design/environments-ux.md section 12), as user journeys with visible text
@@ -561,6 +561,100 @@ test.describe('Environments: the page against the real server', () => {
     await expect(page).toHaveURL(/\/delivery\/releases/);
     await page.goto('/delivery/releases?tab=live');
     await expect(page.getByRole('main')).toBeVisible();
+  });
+
+  test('handoff budget: the cap defaults to 20 and is bounded, the page shows the total and updates it on a suite limit or cap edit', async ({
+    browser,
+  }) => {
+    // TOY's owner is the member who created it (pairing spec)
+    const api = await apiAs(MEMBER.email, MEMBER.password);
+    const toy = (
+      (await (await api.get('/api/projects')).json()).projects as Array<{ id: string; key: string }>
+    ).find((p) => p.key === 'TOY');
+    expect(toy).toBeTruthy();
+    const url = `/api/projects/${toy?.id}/integration-tests`;
+    const before = await (await api.get(url)).json();
+    const original = before.settings as Record<string, unknown>;
+    const repoId = (before.repos as Array<{ repoId: string }>)[0]?.repoId;
+    expect(repoId).toBeTruthy();
+    const { handoffBudgetCapMin: _cap, ...withoutCap } = original;
+    const unit = (name: string) => ({
+      name,
+      repoId,
+      cwd: '.',
+      cmd: ['pnpm', 'test'],
+      kind: 'unit',
+      timeoutMin: 30,
+      handoffCmd: ['npx', 'vitest', 'related', '--run', '{files}'],
+      handoffTimeoutMin: 10,
+      confirmed: true,
+    });
+    try {
+      // a setting saved without the cap gets the default 20
+      const put = await api.put(url, {
+        data: { settings: { ...withoutCap, suites: [unit('unit a'), unit('unit b'), unit('unit c')] } },
+      });
+      expect(put.status(), await put.text()).toBe(200);
+      expect((await put.json()).settings.handoffBudgetCapMin).toBe(20);
+      expect((await (await api.get(url)).json()).settings.handoffBudgetCapMin).toBe(20);
+      // the cap is whole minutes from 8 to 60
+      const saved = (await (await api.get(url)).json()).settings;
+      for (const bad of [7, 61, 12.5]) {
+        const res = await api.put(url, { data: { settings: { ...saved, handoffBudgetCapMin: bad } } });
+        expect(res.status(), `cap ${bad}`).toBe(400);
+      }
+      expect((await (await api.get(url)).json()).settings.handoffBudgetCapMin).toBe(20);
+
+      const ctx = await browser.newContext({
+        baseURL: BASE,
+        viewport: { width: 1280, height: 900 },
+        storageState: await api.storageState(),
+      });
+      const page = await ctx.newPage();
+      await goEnv(page);
+      await tid(page, 'test-copies-change').click();
+      const total = tid(page, 'handoff-budget-total');
+      const cap = tid(page, 'handoff-budget-cap');
+      // three 10-minute suites with the default cap: 20 minutes
+      await expect(total).toHaveText('Total handoff budget: 20 min (sum 30 min, capped at 20)');
+      await expect(cap).toHaveValue('20');
+      // a higher cap: the sum is used as is
+      await cap.fill('40');
+      await expect(total).toHaveText("Total handoff budget: 30 min (sum of the suites' limits; cap 40)");
+      // a lower suite limit lowers the total at once
+      const limits = page.getByLabel('Longest handoff run (minutes)');
+      await expect(limits).toHaveCount(3);
+      await limits.first().fill('4');
+      await expect(total).toHaveText("Total handoff budget: 24 min (sum of the suites' limits; cap 40)");
+      // out of range is clamped when the field is left: 7 -> 8, 61 -> 60
+      await cap.fill('7');
+      await cap.blur();
+      await expect(cap).toHaveValue('8');
+      await expect(total).toHaveText('Total handoff budget: 8 min (sum 24 min, capped at 8)');
+      await cap.fill('61');
+      await cap.blur();
+      await expect(cap).toHaveValue('60');
+      await expect(total).toHaveText("Total handoff budget: 24 min (sum of the suites' limits; cap 60)");
+      // saved, and still there after a reload
+      await cap.fill('25');
+      await cap.blur();
+      await tid(page, 'integration-save').click();
+      await expect
+        .poll(async () => (await (await api.get(url)).json()).settings.handoffBudgetCapMin)
+        .toBe(25);
+      await page.reload();
+      await expect(page.getByTestId('environments-page')).toBeVisible();
+      await tid(page, 'test-copies-change').click();
+      await expect(tid(page, 'handoff-budget-cap')).toHaveValue('25');
+      await expect(tid(page, 'handoff-budget-total')).toHaveText(
+        "Total handoff budget: 24 min (sum of the suites' limits; cap 25)",
+      );
+      await ctx.close();
+    } finally {
+      // the later specs run cards on TOY with its original setting
+      const res = await api.put(url, { data: { settings: original } });
+      expect(res.status(), await res.text()).toBe(200);
+    }
   });
 
   test('at 360 px the page has no sideways scroll and Add an environment opens a usable dialog', async ({
