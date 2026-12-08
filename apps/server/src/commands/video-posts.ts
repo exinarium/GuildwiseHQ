@@ -367,6 +367,7 @@ const ARTIFACT_NAMES: Record<string, string> = {
   'captions.vtt': 'captionsVtt',
   'captions.srt': 'captionsSrt',
   'thumb.png': 'thumb',
+  'thumb.jpg': 'thumb',
   'script.json': 'script',
   'render.log': 'log',
   'description.txt': 'description',

@@ -64,6 +64,7 @@ const TYPES: Record<string, string> = {
   vtt: 'text/vtt; charset=utf-8',
   srt: 'text/plain; charset=utf-8',
   png: 'image/png',
+  jpg: 'image/jpeg',
   json: 'application/json',
   log: 'text/plain; charset=utf-8',
   txt: 'text/plain; charset=utf-8',

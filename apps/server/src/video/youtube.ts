@@ -323,7 +323,7 @@ export function createYouTubeClient(opts: YouTubeClientOptions = {}): YouTubeCli
         `${UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`,
         {
           method: 'POST',
-          headers: { ...auth(token), 'content-type': 'image/png' },
+          headers: { ...auth(token), 'content-type': thumbnailContentType(filePath) },
           body: new Uint8Array(await readFile(filePath)),
         },
       );
@@ -409,6 +409,11 @@ export function createYouTubeClient(opts: YouTubeClientOptions = {}): YouTubeCli
       });
     },
   };
+}
+
+/** The type thumbnails.set gets: the generated thumbnail is a JPEG, the template a PNG. */
+export function thumbnailContentType(file: string): 'image/jpeg' | 'image/png' {
+  return /\.jpe?g$/i.test(file) ? 'image/jpeg' : 'image/png';
 }
 
 export const watchUrl = (videoId: string): string => `https://www.youtube.com/watch?v=${videoId}`;

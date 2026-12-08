@@ -6,12 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { PngJob, PngResult } from '../src/browser.ts';
 import { thumbnailJob } from '../src/jobs.ts';
 import { compositionHtml, readBackground } from '../src/scenes.ts';
-import {
-  jpegSize,
-  renderThumbnail,
-  THUMB_MAX_BYTES,
-  thumbnailTitle,
-} from '../src/thumbnail.ts';
+import { jpegSize, renderThumbnail, THUMB_MAX_BYTES, thumbnailTitle } from '../src/thumbnail.ts';
 
 const LONG = JSON.parse(readFileSync(new URL('./fixtures/agents-long.json', import.meta.url), 'utf8'));
 
@@ -73,12 +68,18 @@ function fakeRender(jpeg: (job: PngJob) => Buffer | Error | { blocked: string[];
 
 describe('thumbnailTitle', () => {
   it.each([
-    [{ title: 'A very long title about running agents overnight', thumbnailTitle: 'Agents at night' }, 'Agents at night'],
+    [
+      { title: 'A very long title about running agents overnight', thumbnailTitle: 'Agents at night' },
+      'Agents at night',
+    ],
     [{ title: 'Hire your first agent' }, 'Hire your first agent'],
     [{ title: 'Five words are just right' }, 'Five words are just right'],
     [{ title: 'How small teams use agents for the boring work' }, 'How small teams use agents'],
     [{ title: 'Run your agents with the night shift today' }, 'Run your agents'],
-    [{ title: 'Agents, reviews, budgets, approvals, and more besides' }, 'Agents, reviews, budgets, approvals'],
+    [
+      { title: 'Agents, reviews, budgets, approvals, and more besides' },
+      'Agents, reviews, budgets, approvals',
+    ],
     [{ title: '  Spaces   between   words  ' }, 'Spaces between words'],
   ])('%j -> %s', (s, want) => {
     const got = thumbnailTitle(s);
@@ -90,7 +91,9 @@ describe('thumbnailTitle', () => {
   });
 
   it('a title over 5 words never cuts a word', () => {
-    const t = thumbnailTitle({ title: 'Extraordinarily comprehensive documentation regarding infrastructure automation pipelines' });
+    const t = thumbnailTitle({
+      title: 'Extraordinarily comprehensive documentation regarding infrastructure automation pipelines',
+    });
     expect(t).toBe('Extraordinarily comprehensive documentation regarding infrastructure');
   });
 
@@ -98,9 +101,9 @@ describe('thumbnailTitle', () => {
     const base = LONG as unknown as VideoScript;
     expect(VideoScriptSchema.safeParse(base).success).toBe(true);
     expect(VideoScriptSchema.safeParse({ ...base, thumbnailTitle: 'Agents at night' }).success).toBe(true);
-    expect(VideoScriptSchema.safeParse({ ...base, thumbnailTitle: 'one two three four five six' }).success).toBe(
-      false,
-    );
+    expect(
+      VideoScriptSchema.safeParse({ ...base, thumbnailTitle: 'one two three four five six' }).success,
+    ).toBe(false);
     expect(VideoScriptSchema.safeParse({ ...base, thumbnailTitle: 'x'.repeat(41) }).success).toBe(false);
   });
 });
@@ -146,10 +149,18 @@ describe('renderThumbnail', () => {
   });
 
   it.each([
-    ['an SVG background', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), () => fakeJpeg(1280, 720)],
+    [
+      'an SVG background',
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      () => fakeJpeg(1280, 720),
+    ],
     ['an empty background', Buffer.alloc(0), () => fakeJpeg(1280, 720)],
     ['a failing composition', undefined, () => new Error('browser crashed')],
-    ['a refused request', undefined, () => ({ blocked: ['https://x.test/a.png'], bytes: fakeJpeg(1280, 720) })],
+    [
+      'a refused request',
+      undefined,
+      () => ({ blocked: ['https://x.test/a.png'], bytes: fakeJpeg(1280, 720) }),
+    ],
     ['the wrong size', undefined, () => fakeJpeg(1280, 721)],
     ['an empty picture', undefined, () => Buffer.alloc(0)],
     ['a PNG instead of a JPEG', undefined, () => PNG_SIG],

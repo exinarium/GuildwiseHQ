@@ -21,6 +21,7 @@ import { badRequest } from '../errors.ts';
 import { socialAlertMail } from '../mail/blog-mail.ts';
 import { mailErrorLogged } from '../mail/mailer.ts';
 import { DestinationError } from '../video/destinations.ts';
+import { crossPostThumbnail } from '../video/thumbnail.ts';
 import { YouTubeError } from '../video/youtube.ts';
 import { blogEnabled } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
@@ -378,6 +379,8 @@ interface Shareable {
   title: string;
   description: string;
   imageUrl: string;
+  /** A local picture for the networks that upload one (a video cross-post's generated thumbnail). */
+  imageFile?: string;
   text: string;
   tags: string[];
 }
@@ -408,6 +411,12 @@ async function loadShareable(
         title: sp.title,
         description: c.summary,
         imageUrl: coverUrl(origin, { defaultKey: c.coverKey }, socialCoverSize(network)),
+        // the same picture as the video's YouTube thumbnail, when it is a generated one
+        ...(await (async () => {
+          if (network !== 'bluesky' && network !== 'linkedin') return {};
+          const imageFile = await crossPostThumbnail(ctx, c.videoPostId).catch(() => undefined);
+          return imageFile ? { imageFile } : {};
+        })()),
         ...captionFor(network, c.captions, c.summary),
       };
     }
@@ -472,6 +481,7 @@ async function runShare(ctx: Ctx, share: Record<string, any>): Promise<void> {
       title: item.title,
       description: item.description,
       imageUrl: item.imageUrl,
+      ...(item.imageFile ? { imageFile: item.imageFile } : {}),
     });
     await exec(
       ctx.pool,
