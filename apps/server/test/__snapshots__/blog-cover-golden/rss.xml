@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+<title>Guildwise HQ blog</title><link>https://aom.test/blog</link>
+<description>Practical articles on AI agents and AI automation from the Guildwise HQ team.</description>
+<language>en</language><lastBuildDate>Fri, 02 Oct 2026 10:00:00 GMT</lastBuildDate>
+<atom:link href="https://aom.test/blog/rss.xml" rel="self" type="application/rss+xml"/>
+<item><title>Title of alpha-post</title><link>https://aom.test/blog/alpha-post</link><guid isPermaLink="true">https://aom.test/blog/alpha-post</guid>
+<pubDate>Thu, 01 Oct 2026 10:00:00 GMT</pubDate><dc:creator>Guildwise Research Desk</dc:creator><description>A summary of alpha-post that is long enough to read like one.</description><category>AI agents</category><enclosure url="https://aom.test/blog/cover/ai-agents.png" type="image/png" length="0"/><media:content url="https://aom.test/blog/cover/ai-agents.png" medium="image"/>
+<content:encoded><![CDATA[<img src="https://aom.test/blog/cover/ai-agents.png" alt="Cover of alpha-post" width="1200" height="630">
+<p>Hello <strong>alpha-post</strong></p>
+<p><a href="https://aom.test/blog/other">internal</a></p>
+<h2 id="a-heading">A heading</h2>
+<p>Text.</p>]]></content:encoded></item>
+<item><title>Title of beta-post</title><link>https://aom.test/blog/beta-post</link><guid isPermaLink="true">https://aom.test/blog/beta-post</guid>
+<pubDate>Thu, 01 Oct 2026 10:00:00 GMT</pubDate><dc:creator>Jane Writer</dc:creator><description>A summary of beta-post that is long enough to read like one.</description><category>How-to</category><enclosure url="https://aom.test/blog/cover/how-to.png" type="image/png" length="0"/><media:content url="https://aom.test/blog/cover/how-to.png" medium="image"/>
+<content:encoded><![CDATA[<img src="https://aom.test/blog/cover/how-to.png" alt="Cover of beta-post" width="1200" height="630">
+<p>Hello <strong>beta-post</strong></p>
+<p><a href="https://aom.test/blog/other">internal</a></p>
+<h2 id="a-heading">A heading</h2>
+<p>Text.</p>]]></content:encoded></item>
+</channel></rss>
