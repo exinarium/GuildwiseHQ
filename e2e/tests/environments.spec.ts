@@ -508,6 +508,32 @@ test.describe('Environments: user journeys (mocked world)', () => {
     expect(saved).toContain('"secret":"UAT_RUNNER_PUBKEY"');
   });
 
+  test('18b. build settings: a build argument the deploy script relies on is refused by name, and the signed-runner copy is unavailable with a reason', async ({
+    browser,
+  }) => {
+    const page = await openAs(browser, { scenario: 'empty' });
+    await goEnv(page);
+    await tid(page, 'setup-add').click();
+    await tid(page, 'place-choice-Office PC').click();
+    await tid(page, 'stack-choice').click();
+    await tid(page, 'env-next').click();
+    const settings = tid(page, 'build-settings');
+    await settings.getByText('Build settings').click();
+    // a place that does not take only signed runners: the step is disabled and says why
+    await expect(tid(page, 'runner-release-copy')).toBeDisabled();
+    await expect(tid(page, 'runner-release-unavailable')).toContainText('Runner signing');
+    // each reserved name is refused with a message that names it
+    for (const [i, name] of ['TAG', 'CHECKOUT', 'PATH', 'DOCKER_HOST'].entries()) {
+      await tid(page, 'build-app-arg-add').click();
+      await tid(page, 'build-app-arg-name').nth(i).fill(name);
+      await expect(settings).toContainText(`${name} cannot be used`);
+    }
+    // a normal name is not refused
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(4).fill('RUNNER_RELEASE');
+    await expect(settings).not.toContainText('RUNNER_RELEASE cannot be used');
+  });
+
   test('10. card test copies: the Test copies card says where they run and what is running; without start steps it says so', async ({
     browser,
   }) => {
