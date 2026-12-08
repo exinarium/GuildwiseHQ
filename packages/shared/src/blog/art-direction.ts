@@ -187,7 +187,8 @@ export function normalizeForFilter(s: string): string {
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[;:!?]/g, '.')
-    .replace(/[^a-z0-9.]+/g, ' ')
+    .replace(/,/g, ' , ')
+    .replace(/[^a-z0-9.,]+/g, ' ')
     .replace(/\./g, ' . ')
     .replace(/ +/g, ' ')
     .trim();
@@ -199,14 +200,31 @@ const PHRASES: Array<{ category: ArtDirectionCategory; words: string[]; term: st
   [...new Set(ART_DIRECTION_TERMS[category])].map((term) => ({ category, term, words: term.split(' ') })),
 );
 
+const CONNECTORS = new Set(['or', 'and', 'nor', 'any', 'either', 'neither']);
+const FILLER = new Set(['a', 'an', 'the', 'of', 'in', 'to']);
+const FILTER_WORDS = new Set(PHRASES.flatMap((p) => p.words).filter((w) => !FILLER.has(w)));
+
+/**
+ * A negation reaches a term within a few words. It crosses a comma only when the words between the comma and the term
+ * are themselves filter terms or connectors ("no text, logos or people"), never into a new phrase ("no text, a woman").
+ */
 function negated(tokens: string[], start: number, end: number): boolean {
   const next = tokens[end];
   if (next === 'free' || next === 'less') return true;
-  for (let i = start - 1; i >= 0 && i >= start - NEGATION_WINDOW; i--) {
+  let steps = 0;
+  let plainSinceComma = false;
+  for (let i = start - 1; i >= 0 && steps < NEGATION_WINDOW; i--) {
     const t = tokens[i] as string;
     if (BARRIERS.has(t)) return false;
     if (NEGATORS.has(t)) return true;
     if (t === 'of' && tokens[i - 1] === 'free') return true;
+    if (t === ',') {
+      if (plainSinceComma) return false;
+      continue;
+    }
+    if (CONNECTORS.has(t) || FILTER_WORDS.has(t)) continue;
+    plainSinceComma = true;
+    steps++;
   }
   return false;
 }
