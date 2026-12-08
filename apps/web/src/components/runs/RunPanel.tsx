@@ -33,6 +33,7 @@ type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
   requested: 'Waiting for the workstation',
   preparing: 'Preparing',
+  queued: 'Queued',
   starting: 'Starting',
   healthy: 'Running',
   degraded: 'Degraded',
@@ -43,6 +44,7 @@ export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
 const ENV_TONE: Record<RunEnvState, Tone> = {
   requested: 'neutral',
   preparing: 'info',
+  queued: 'neutral',
   starting: 'info',
   healthy: 'success',
   degraded: 'warning',
@@ -224,6 +226,38 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             How it starts
           </Link>
         </p>
+        {env.queue && (
+          <div
+            role="status"
+            className="rounded-control bg-sunken p-3"
+            data-testid="run-queue"
+          >
+            <p className="font-medium">Queued: waiting for the environment of {env.queue.label} to stop</p>
+            <p className="mt-1 text-muted">
+              The app has a fixed port{env.queue.ports.length ? ` (${env.queue.ports.join(', ')})` : ''}, so it
+              cannot run next to another copy. It starts by itself afterwards; the other environment is not
+              touched.
+            </p>
+          </div>
+        )}
+        {(env.urls?.baseUrl || env.urls?.apiUrl) && live && !env.queue && (
+          <p className="text-muted" data-testid="run-urls">
+            {env.urls?.baseUrl && (
+              <>
+                App:{' '}
+                {isWebUrl(env.urls?.baseUrl ?? '') ? (
+                  <a href={env.urls.baseUrl} className="text-brand-text underline-offset-2 hover:underline">
+                    {env.urls.baseUrl}
+                  </a>
+                ) : (
+                  env.urls.baseUrl
+                )}
+              </>
+            )}
+            {env.urls?.baseUrl && env.urls.apiUrl && env.urls.apiUrl !== env.urls.baseUrl && ' · '}
+            {env.urls?.apiUrl && env.urls.apiUrl !== env.urls.baseUrl && <>API: {env.urls.apiUrl}</>}
+          </p>
+        )}
         {env.waiting && (
           <div
             role="status"

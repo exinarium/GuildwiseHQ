@@ -130,7 +130,7 @@ export function detectHardcodedPorts(services: DetectService[]): HardcodedPort[]
   const out: HardcodedPort[] = [];
   const seen = new Set<string>();
   const push = (h: HardcodedPort) => {
-    const k = `${h.service}|${h.where}|${h.port}|${h.text}`;
+    const k = `${h.service}|${h.where}|${h.port}`;
     if (seen.has(k)) return;
     seen.add(k);
     out.push(h);
