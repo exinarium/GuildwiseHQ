@@ -12,6 +12,7 @@ import type { Ctx } from '../context.ts';
 
 import { exec, one, type Row } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { enqueueCoverJob } from '../video/image-jobs.ts';
 import {
   blogStream,
   composedClearedByTitle,
@@ -90,6 +91,8 @@ export async function createManualPost(
       scope: adminScope,
     },
   ]);
+  // a new post asks a render worker for cover pictures (never fails the post)
+  await enqueueCoverJob(ctx, postId);
   return getPost(ctx, 'id', postId);
 }
 
