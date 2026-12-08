@@ -205,14 +205,23 @@ const FILLER = new Set(['a', 'an', 'the', 'of', 'in', 'to']);
 const FILTER_WORDS = new Set(PHRASES.flatMap((p) => p.words).filter((w) => !FILLER.has(w)));
 
 /**
- * A negation reaches a term within a few words. It crosses a comma only when the words between the comma and the term
- * are themselves filter terms or connectors ("no text, logos or people"), never into a new phrase ("no text, a woman").
+ * A negation reaches a term within a few words, also through a list of terms ("no text, logos or people", "no human
+ * figures or faces"). It never reaches into a new phrase:
+ * - across a comma only when the words between the comma and the term are filter terms or connectors ("no text, a
+ *   woman" asks for the woman);
+ * - past an earlier term only when no plain word sits between the term and the nearest connector or comma before it
+ *   ("no text and a woman", "no text with a child" ask for the person; the "overlays" in "no text overlays or logos"
+ *   belongs to the earlier item and does not stop the list).
  */
 function negated(tokens: string[], start: number, end: number): boolean {
   const next = tokens[end];
   if (next === 'free' || next === 'less') return true;
   let steps = 0;
   let plainSinceComma = false;
+  /** Still inside the term's own phrase: no connector or comma passed yet. */
+  let ownPhrase = true;
+  /** A plain word in the term's own phrase ("a" in "and a woman", "with a" in "with a child"). */
+  let plainInOwnPhrase = false;
   for (let i = start - 1; i >= 0 && steps < NEGATION_WINDOW; i--) {
     const t = tokens[i] as string;
     if (BARRIERS.has(t)) return false;
@@ -220,15 +229,20 @@ function negated(tokens: string[], start: number, end: number): boolean {
     if (t === 'of' && tokens[i - 1] === 'free') return true;
     if (t === ',') {
       if (plainSinceComma) return false;
+      ownPhrase = false;
       continue;
     }
-    if (CONNECTORS.has(t)) continue;
+    if (CONNECTORS.has(t)) {
+      ownPhrase = false;
+      continue;
+    }
     if (FILTER_WORDS.has(t)) {
-      // A plain word between that earlier term and this one: the negator belongs to the earlier term.
-      if (plainSinceComma) return false;
+      // The term's own phrase starts with a plain word after an earlier term: the negator belongs to that earlier term.
+      if (plainInOwnPhrase) return false;
       continue;
     }
     plainSinceComma = true;
+    if (ownPhrase) plainInOwnPhrase = true;
     steps++;
   }
   return false;
