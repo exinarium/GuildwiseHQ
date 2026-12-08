@@ -34,7 +34,7 @@ anyone: when a check fails, step 10 says whom to ask for what.
    | Postgres | 127.0.0.1:5433 | yes |
    | Mailpit web / SMTP | 127.0.0.1:8025 / 1025 | yes |
    | Hosted build | 127.0.0.1:4710 | yes |
-   | E2E server | 4601 | **no** (the suite starts it) |
+   | E2E server | a free port per run (or `AOM_E2E_PORT`) | **no** (the suite starts it) |
    | TLS proxy | 4711 | **no** (the suite starts it) |
    | Docker journey containers | 4720-4723 | no (Docker runs outside tester shifts) |
 
@@ -87,6 +87,26 @@ anyone: when a check fails, step 10 says whom to ask for what.
    on the card branch, run the affected spec(s), and report every entry on `aom test pass|fail` with
    `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"`. The report is refused
    while an entry is not accounted for.
+
+## Database and port of a run
+
+Every run gets a database and a port of its own, so two runs on one workstation (two tester shifts) do not break each other.
+
+- **Database.** `AOM_E2E_DB` if set: it is dropped and created at setup and kept afterwards, as before. Otherwise
+  `aom_e2e_<AOM_TEST_RUN_ID>` when the runner gives a run id, else `aom_e2e_w<12 hex>` derived from the worktree path (stable
+  per worktree). The harness creates it, marks it with the database comment `aom-test-run <time>`, and drops it at the end of
+  the run, pass or fail.
+- **Leftovers.** A run that was killed leaves its marked database. The next run from the same worktree replaces it. Every
+  per-run setup also drops marked `aom_e2e_*` databases older than 12 hours (the stale limit). A database without the
+  marker (the legacy `aom_e2e`, anything made by hand) is never dropped. If an unmarked database has the run's name, the
+  setup stops and says so.
+- **Port.** `AOM_E2E_PORT` if set. Otherwise a free loopback port, picked once per run. The test environment's `BASE_URL` /
+  `API_URL` are the card's deployed app, not the E2E stack: the suite starts its own server and never binds those ports.
+- **Pinning.** `AOM_E2E_DB=<name> AOM_E2E_PORT=<port>` use exactly those values. Pin both for `AOM_GUIDE_KEEP` /
+  `AOM_GUIDE_REUSE`, and set `AOM_E2E_DB` for `pnpm -C e2e seed` against a run's database (a per-run database is gone
+  after the run).
+- **Log.** The setup prints `e2e stack: database <name> (<source>), server <url>` and the summary prints `stack: <database> on <url>`.
+- Two runs from one worktree at once, without a run id, share the name: pin `AOM_E2E_DB` for the second.
 
 ## Unit tests of the harness
 
