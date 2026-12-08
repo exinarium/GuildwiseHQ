@@ -274,6 +274,29 @@ export function videoPlatformRoutes(ctx: Ctx) {
       },
     );
 
+    /** The strict Reels copy made for Instagram, for a manual post (the Desk item links here). Only the worker deletes it. */
+    app.get(
+      '/api/platform/video/posts/:id/shares/instagram/reels-copy.mp4',
+      { schema: { params: IdParamsSchema } },
+      async (req, reply) => {
+        await requireSuperAdmin(ctx, req);
+        const share = await one(
+          ctx.pool,
+          `SELECT s.detail, p.ref FROM social_shares s JOIN video_posts p ON p.id = s.post_id
+            WHERE s.post_id=$1 AND s.network='instagram' AND s.source='video'`,
+          [req.params.id],
+        );
+        const rel = (share?.detail as { igFallback?: { file?: unknown } } | null)?.igFallback?.file;
+        const file = typeof rel === 'string' ? artifactPath(ctx, { copy: rel }, 'copy') : null;
+        if (!share || !file || !existsSync(file)) throw notFound('the Reels copy is not there (any more)');
+        reply.header(
+          'content-disposition',
+          `attachment; filename="${String(share.ref ?? 'video').replace(/[^\w.-]/g, '_')}-instagram.mp4"`,
+        );
+        return sendRangedFile(req, reply, file, 'video/mp4');
+      },
+    );
+
     // ---- library (existing help videos)
     app.get('/api/platform/video/library', async (req) => {
       await requireSuperAdmin(ctx, req);
