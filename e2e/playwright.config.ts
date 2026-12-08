@@ -140,6 +140,8 @@ const config = defineConfig({
       dependencies: ['auth'],
     },
     { name: 'blog-cover-assets', testMatch: 'blog-cover-assets.spec.ts', dependencies: ['auth'] },
+    // The optional art-direction brief (writer API, platform editor, video drafts): its own platform administrator.
+    { name: 'blog-art-direction', testMatch: 'blog-art-direction.spec.ts', dependencies: ['auth'] },
     { name: 'blog-composed-cover', testMatch: 'blog-composed-cover.spec.ts', dependencies: ['auth'] },
     { name: 'org-members', testMatch: 'org-members.spec.ts', dependencies: ['platform'] },
     { name: 'agent-projects', testMatch: 'agent-projects.spec.ts', dependencies: ['platform'] },

@@ -13,7 +13,12 @@ import {
   SOCIAL_NETWORKS,
 } from '../blog/constants.ts';
 import { HashtagPoolInputSchema, HashtagPoolsSchema } from '../blog/hashtags.ts';
-import { BlogComposedCoverSchema, BlogContentSchema, BlogSlugSchema } from '../blog/schema.ts';
+import {
+  BlogComposedCoverSchema,
+  BlogContentSchema,
+  BlogGeneratedCoverSchema,
+  BlogSlugSchema,
+} from '../blog/schema.ts';
 import {
   ReleaseSchema,
   ReleaseVersionSchema,
@@ -140,7 +145,16 @@ export const ApiPostsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export const ApiSlugParamsSchema = z.object({ slug: BlogSlugSchema });
-export const ApiPatchPostSchema = BlogContentSchema.omit({ slug: true }).partial();
+/** What a client may send as the cover: a generated cover needs its picture (`assetKey`) and carries no `brief`. */
+export const ApiCoverImageSchema = BlogContentSchema.shape.coverImage.extend({
+  generated: BlogGeneratedCoverSchema.optional(),
+});
+const StrictBlogContentSchema = BlogContentSchema.extend({ coverImage: ApiCoverImageSchema });
+/** The writer's POST body: the post, plus an optional art-direction brief (checked leniently: a bad one is dropped). */
+export const ApiSubmitPostSchema = StrictBlogContentSchema.extend({
+  artDirection: z.record(z.string(), z.unknown()).optional(),
+});
+export const ApiPatchPostSchema = StrictBlogContentSchema.omit({ slug: true }).partial();
 export const ApiShareRequestSchema = z.object({
   channels: z.array(SocialNetworkSchema).min(1).default(['facebook', 'linkedin', 'x', 'bluesky']),
 });
@@ -208,8 +222,8 @@ export const PlatformBlogListSchema = z.object({
   settings: BlogSettingsSchema,
 });
 export const RejectBlogPostRequestSchema = z.object({ reason: z.string().trim().min(1).max(2000) });
-export const EditBlogPostRequestSchema = BlogContentSchema.omit({ slug: true }).partial();
-export const CreateBlogPostRequestSchema = BlogContentSchema;
+export const EditBlogPostRequestSchema = StrictBlogContentSchema.omit({ slug: true }).partial();
+export const CreateBlogPostRequestSchema = StrictBlogContentSchema;
 
 /** Create or update an article a person wrote (the platform authoring view). */
 export const ManualPostRequestSchema = z.object({

@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
+  artDirectionPrompt,
   type BlogContent,
   buildDescription,
   buildHashtags,
+  checkArtDirection,
   cleanWorkerVersion,
   DEFAULT_VIDEO_SETTINGS,
   type EditVideoPostRequest,
@@ -55,6 +57,7 @@ import {
   type VideoShare,
   type VideoSlotList,
   type VideoStatus,
+  type VideoThumbnail,
   type VideoTopic,
   type VideoTopicList,
   type VideoUpload,
@@ -567,6 +570,8 @@ async function toDtos(ctx: Ctx, ps: Row[]): Promise<VideoPost[]> {
       shortId: kids.find((k) => k.parent_id === p.id)?.id ?? null,
       upload: share ? uploadDto(share) : null,
       crossPost,
+      // only when the draft came with a thumbnail brief: every other post keeps the JSON it had
+      ...(p.thumbnail_brief ? { thumbnailImage: { generated: p.thumbnail_brief as VideoThumbnail } } : {}),
       ...(covers.has(p.id)
         ? { instagramCoverUrl: instagramCoverPreviewPath(covers.get(p.id) as string) }
         : {}),
@@ -759,11 +764,16 @@ export async function submitVideoPost(
   input: SubmitVideoPostRequest,
   origin: Origin,
   status: 'draft' | 'in_review',
-): Promise<{ post: VideoPost; created: boolean }> {
+): Promise<{ post: VideoPost; created: boolean; thumbnailBriefDropped?: string[] }> {
   const settings = await videoSettings(ctx);
   assertVideoEnabled(settings);
   const script = VideoScriptSchema.parse(input.script);
   checkScript(script, { kind: input.kind, format: input.format });
+  // the thumbnail brief is optional and never fails the draft: a brief that breaks the rule is dropped and reported
+  const checked = input.thumbnailBrief === undefined ? null : checkArtDirection(input.thumbnailBrief);
+  const thumbnail: VideoThumbnail | null = checked?.brief
+    ? { prompt: artDirectionPrompt(checked.brief), brief: checked.brief }
+    : null;
   // writer submissions share one lock for the backlog guard: concurrent submits cannot both pass the count
   const guarded = <T>(fn: () => Promise<T>): Promise<T> =>
     origin.system ? withLock(ctx, 'video-writer-cap', fn) : fn();
@@ -818,13 +828,21 @@ export async function submitVideoPost(
               origin,
               status,
               ...(input.captions ? { captions: input.captions } : {}),
+              ...(thumbnail ? { thumbnail } : {}),
             },
           },
           actor: origin.userId ? userActor(origin.userId) : SYSTEM_ACTOR,
           scope: adminScope,
         },
       ]);
-      return { post: await getVideoPost(ctx, postId), created: true };
+      const dropped = checked && checked.issues.length ? checked.issues : null;
+      // the reasons only, never the brief's own text
+      if (dropped) ctx.log.warn({ postId, issues: dropped }, 'thumbnail art direction dropped');
+      return {
+        post: await getVideoPost(ctx, postId),
+        created: true,
+        ...(dropped ? { thumbnailBriefDropped: dropped } : {}),
+      };
     }),
   );
 }

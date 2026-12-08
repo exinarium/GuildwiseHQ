@@ -400,7 +400,7 @@ export const platformAuditProjectors: Record<string, Projector> = {
     const post = await one<{ title: string }>(tx, 'SELECT title FROM blog_posts WHERE id=$1', [p.postId]);
     return {
       action: e.event.type,
-      summary: `Blog post cover ${p.generated ? 'chosen' : 'cleared'}: ${post?.title ?? p.postId}`,
+      summary: `Blog post cover ${p.generated ? (p.generated.assetKey ? 'chosen' : 'brief stored') : 'cleared'}: ${post?.title ?? p.postId}`,
       details: { postId: p.postId, assetKey: p.generated?.assetKey ?? null, by: p.by },
     };
   }),

@@ -30,7 +30,7 @@ export const COMPOSED_KICKER = 'New article';
  * that both agree), oldest change first.
  */
 export const COMPOSE_CANDIDATES_SQL = `SELECT * FROM blog_posts
-  WHERE content->'coverImage'->'generated' IS NOT NULL
+  WHERE content->'coverImage'->'generated'->>'assetKey' IS NOT NULL
     AND status <> 'rejected'
     AND (cover_composed IS NULL
       OR cover_composed->>'title' IS DISTINCT FROM title
@@ -67,13 +67,14 @@ export async function composeNext(ctx: Ctx, deps: { compose?: ComposeFn } = {}):
     return !f || f.nextAt <= now;
   });
   if (!r) return false;
-  const g = (r.content as BlogContent).coverImage.generated as NonNullable<
-    BlogContent['coverImage']['generated']
-  >;
-  const key = failureKey(r.id, r.title, g.assetKey);
+  const g = (r.content as BlogContent).coverImage.generated;
+  // needsComposition guarantees a picture; a cover that is only a brief is never a background
+  if (!g?.assetKey) return false;
+  const assetKey = g.assetKey;
+  const key = failureKey(r.id, r.title, assetKey);
   const dir = await mkdtemp(join(tmpdir(), 'compose-'));
   try {
-    const bg = await readCoverAsset(ctx, g.assetKey, '1280x720');
+    const bg = await readCoverAsset(ctx, assetKey, '1280x720');
     if (!bg) {
       // no picture to brand: do not make a plain one, try again later
       rememberFailure(key, now);
@@ -93,7 +94,7 @@ export async function composeNext(ctx: Ctx, deps: { compose?: ComposeFn } = {}):
       '1080x1080': await readFile(out.files.square),
       '1280x720': await readFile(out.files.video),
     };
-    await recordComposedCover(ctx, r.id, images, { backgroundKey: g.assetKey, title: r.title }, {});
+    await recordComposedCover(ctx, r.id, images, { backgroundKey: assetKey, title: r.title }, {});
     failures.delete(key);
   } catch (err) {
     // changed meanwhile: picked up again on the next pass with the new title or picture

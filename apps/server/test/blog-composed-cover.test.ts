@@ -290,6 +290,28 @@ describe('composing (the video worker step)', () => {
     expect((await getPost(t.app.ctx, 'id', post.id)).composedPending).toBe(false);
   });
 
+  it('a post that has only a picture brief (no picture yet) is never composed', async () => {
+    for (;;) if (!(await composeNext(t.app.ctx, { compose: fakeCompose([]) }))) break;
+    const { post } = await submitPost(t.app.ctx, blogContent(slug('brief')), { userId: sa.id }, 'draft', {
+      artDirection: { subject: 'A lighthouse above a calm sea', mood: 'calm' },
+    });
+    const r = await getPostRow(t.app.ctx, 'id', post.id);
+    const content = r?.content as
+      | { coverImage: { generated?: { assetKey?: string; brief?: unknown } } }
+      | undefined;
+    const g = content?.coverImage.generated;
+    expect(g?.brief).toBeTruthy();
+    expect(g?.assetKey).toBeUndefined();
+    expect(needsComposition(r as Record<string, unknown>)).toBe(false);
+    const sqlIds = new Set((await q(COMPOSE_CANDIDATES_SQL)).map((x) => x.id));
+    expect(sqlIds.has(post.id)).toBe(false);
+    const seen: Parameters<typeof fakeCompose>[0] = [];
+    expect(await composeNext(t.app.ctx, { compose: fakeCompose(seen) })).toBe(false);
+    expect(seen).toHaveLength(0);
+    expect(await composedEvents(post.id)).toHaveLength(0);
+    expect((await getPost(t.app.ctx, 'id', post.id)).composedPending).toBe(false);
+  });
+
   it('composes a post with a background, with its full title, and composes again after a title change', async () => {
     const { post, bg } = await publishWithBackground();
     expect(post.composedPending).toBe(true);
