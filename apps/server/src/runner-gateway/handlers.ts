@@ -1995,10 +1995,12 @@ export class RunnerHandlers {
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));
       if (msg.method === 'outbound.draft') return reply(...(await outboundDraftRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.risk') return reply(...(await riskTierRpc(ctx, shift, msg.params)));
-      // Lean Team v3: facts the server knows, recording a dependency, and the status of a waiting question.
+      // Lean Team v3: facts the server knows, recording a dependency (also from a question shift, on the question's
+      // card), and the status of a waiting question.
       if (msg.method === 'card.facts')
         return reply(...(await cardFactsRpc(ctx, await cardOfShift(ctx, shift), msg.params)));
-      if (msg.method === 'card.depend') return reply(...(await cardDependRpc(ctx, shift, msg.params)));
+      if (msg.method === 'card.depend')
+        return reply(...(await cardDependRpc(ctx, await cardOfShift(ctx, shift), msg.params)));
       if (msg.method === 'card.group') return reply(...(await cardGroupRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.brief') return reply(...(await cardBriefRpc(ctx, shift, msg.params)));
       if (msg.method === 'card.e2e_change') return reply(...(await cardE2eChangeRpc(ctx, shift, msg.params)));
