@@ -100,6 +100,11 @@ The images themselves are made and stored by the server; the API only names a ke
 (`PATCH`, or a save in the editor) that does not mention `generated` keeps the post's current one; the API offers no
 way to clear it. Carried-over articles (below) arrive with their stock cover: the images are not part of a bundle.
 
+New posts get candidate pictures automatically when a render worker can make them: the server queues one picture job
+per new post and, when it is done, picks the first of 3 or 4 candidates as the generated cover.
+`coverImage.generated.candidates` lists all of them. Until then, and when no picture can be made, the post keeps its
+stock cover. A post submitted with its own `generated` cover gets no job. See "Image jobs" in docs/VIDEO-RENDERER.md.
+
 ## Calls
 
 ### Meta

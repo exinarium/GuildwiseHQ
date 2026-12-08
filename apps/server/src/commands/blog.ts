@@ -17,6 +17,7 @@ import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { enqueueCoverJob } from '../video/image-jobs.ts';
 import { assertCoverAssetsStored, keepGeneratedCover, sameGeneratedCover } from './blog-cover.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
@@ -451,6 +452,8 @@ export async function submitPost(
       scope: adminScope,
     },
   ]);
+  // a new post asks a render worker for cover pictures (never fails the post)
+  await enqueueCoverJob(ctx, postId);
   return { post: await getPost(ctx, 'id', postId), created: true };
 }
 
