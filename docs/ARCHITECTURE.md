@@ -712,6 +712,10 @@ Heartbeats are not events.
 | `CardMovedByManager` | `{cardId, fromStage, toStage, status, reason}` | manual override (manager) |
 | `CardReopened` | `{cardId, fromStage, fromStatus, toStage, status, reason, by}` | a done or cancelled card goes back to an agent or manual stage (`POST /api/cards/:id/reopen`); branch, worktree and the finalize result stay |
 | `FinalizeRequested` | `{cardId, action, requestedBy, withoutApproval?}` (`withoutApproval`: a large merge that skipped the desk because the project setting allows it; adds a `merge_policy` row to the card timeline) | (M4) status `waiting`; runner command `finalize.execute` queued to the card's home workstation; its `command.result` produces `CardFinalized` (or a desk escalation on failure) |
+| `RequirementChecklistRecorded` | `{cardId, stage, agentId, role:'reviewer'\|'ba', items[]}` (item: `{kind:'requirement'\|'acceptance', text, class:'required'\|'optional', verdict:'met'\|'not_met'\|'deferred', reason, agreement?}`) | `cards.requirement_checklist` (the latest one wins; migration `3037_requirement_checklist.sql`); appended for the checklist of a reviewer's `aom review` or the BA's `aom finalize` |
+| `RequirementGapRaised` | `{cardId, deskItemId, action, missing[], requestedBy, via:'ba'\|'manager'}` | the requirement gate in `commands/finalize.ts` held a finalize: status `waiting`, `finalize_state='awaiting_approval'`, `finalize_desk_item_id` = the one `requirement_gap` Desk approval of the card |
+| `RequirementGapAccepted` | `{cardId, deskItemId, acceptedBy, items[{text, kind, reason, backlogItemId}]}` | the owner's "Finish anyway": appends the agreed texts to `cards.requirement_agreements`, clears the finalize hold; one backlog item per missing item (owner source with the card); the usual finalize tail follows |
+| `RequirementGapKeptOpen` | `{cardId, deskItemId, keptBy, note?}` | the owner's "Keep it open": stage build, status queued, rework_round+1, finalize state cleared |
 | **`CardFinalized`** | `{cardId, action, resultRef: {mergeCommit?, prUrl?, pushedBranch?}, toStage:'done'}` | stage done, status done, finalized_at; queues `worktree.remove` runner command; dependents become claimable |
 | `CardCancelled` | `{cardId, reason, cause?, childCardIds?}` | status cancelled; claim released first. `cause`: `project_archived`, `project_converted`, or `split` (repository scoping: the draft was replaced by the cards in `childCardIds`; the projector ignores both) |
 | `ThreadMessagePosted` | `{threadId, messageId, cardId?, authorKind, authorUserId?, authorAgentId?, kind, body, data}` | thread_messages |
@@ -1836,8 +1840,8 @@ aom question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing
 aom handoff --note "<text>"|--note-file <path>     # builder/writer/researcher/scout: stage's success outcome
 aom design --report <path> --summary "<t>" [--tests-only]   # architect: hand the designed card to build; --tests-only (1.7.0): the Build stage is a tester stage
 aom risk <small|large> --reason "<why>"            # BA (either tier); planner and architect (large only, 1.7.0)
-aom review approve --score <1-5> --note ...        # reviewer
-aom review changes --reason <r>[,<r>] --score <1-5> [--criteria-missed "<c>"]... --note ...
+aom review approve --score <1-5> --checklist-file <json> --note ...   # reviewer (the requirement checklist)
+aom review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json> [--criteria-missed "<c>"]... --note ...
 aom test pass --evidence-file <path>|--evidence "<text>" [--command "<cmd>"]...
 aom test fail --title "<bug title>" --note ... --evidence-file <path>
 aom outcome <outcomeId> --note ... [--data-file <json>]   # generic form for custom workflows
@@ -1846,7 +1850,7 @@ aom devops-approval --action ... --reason ... --command ...   # M3 DevOps only: 
 aom devops-done --summary ... [--command ...]...  # M3 DevOps only: terminal, EnvironmentChanged
 aom publish --file <md> --path <vault-relative> --citations-file <json>   # M6 checker
 aom digest --file <items.json>                     # M5 curator
-aom finalize                                      # M7 BA: runs the card's own completion action (agents never choose it)
+aom finalize --checklist-file <json>              # M7 BA: runs the card's own completion action (agents never choose it); the requirement checklist
 aom answer --item <deskItemId> --text ...          # M7 BA/senior in a question shift
 aom escalate --item <deskItemId> --note ...        # M7
 aom phase list|propose|assign|submit ...           # BA intake chat: propose a phase and its cards (the manager confirms on the desk)

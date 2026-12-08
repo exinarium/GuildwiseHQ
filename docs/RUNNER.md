@@ -1288,9 +1288,17 @@ aom question ...                                       ask a blocking question
 
 **Reviewer shifts (Review stage):**
 ```sh
-aom review approve --score <1-5> --risk low|medium|high --risk-file <md> [--qa-focus "<text>"] --note "<text>"
-aom review changes --reason <r>[,<r>] --score <1-5> --risk low|medium|high --risk-file <md> [--criteria-missed "<c>"]... --note "<text>"
+aom review approve --score <1-5> --checklist-file <json> --risk low|medium|high --risk-file <md> [--qa-focus "<text>"] --note "<text>"
+aom review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json> --risk low|medium|high --risk-file <md> [--criteria-missed "<c>"]... --note "<text>"
 ```
+
+The requirement checklist (`--checklist-file <json>`, or `--checklist '<one-line json>'`; not both) lists every
+requirement and acceptance criterion of the card:
+`{"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"...","agreement":"<desk item or ledger id, deferred only>"}]}`
+(1 to 60 items, text and reason up to 500 characters). The CLI checks the JSON before it reports. The runner refuses a
+reviewer's `approve` at the review stage without a checklist, and the BA's `aom finalize` without one when the card has
+requirements or acceptance criteria and is not investigation-only; the agent runs the command again with the file. The
+server reads the latest checklist at finalize (see *Requirement gate* in SPEC.md).
 
 **Tester shifts (Test stage):**
 ```sh
@@ -1303,7 +1311,7 @@ aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"] [--command "
 aom card create --json '<draft json>'      # or --file <draft.json>, or --file - to read stdin
 aom card update <REF> --json '<patch json>' # or --file <patch.json> / --file -
 aom card specify <REF>
-aom finalize --note "<note>"                  # BA: runs the card's own completion action (never chosen by the agent; pr requires `gh`, without it the branch is pushed under the PR name and a desk notice asks for the pull request by hand)
+aom finalize --note "<note>" --checklist-file <json>   # BA: the requirement checklist (as for `aom review`); runs the card's own completion action (never chosen by the agent; pr requires `gh`, without it the branch is pushed under the PR name and a desk notice asks for the pull request by hand)
 aom answer --item <id> --text "<answer>" [--option <id>] [--keep-blocked-until "<condition>"]
 aom escalate --item <id> --note "<what must be decided>"
 aom intake map --project <KEY> | aom intake unmapped --note "<why>"
