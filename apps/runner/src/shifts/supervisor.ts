@@ -2770,13 +2770,18 @@ export class ShiftSupervisor {
       const bound = this.deps.conflictSubmitWaitMs ?? CONFLICT_SUBMIT_WAIT_MS;
       const w = await settleWithin(s.conflictSubmit, bound, s.stopAbort.signal);
       const tag = msg.shiftId.slice(0, 8);
-      if (w.kind === 'rejected') this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
+      if (w.kind === 'rejected')
+        this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
       else if (w.kind === 'timeout') {
         conflictWaitGaveUp = true;
-        this.log.warn(`shift ${tag}: stopped waiting for the conflict report after ${Math.round(bound / 1000)} s`);
+        this.log.warn(
+          `shift ${tag}: stopped waiting for the conflict report after ${Math.round(bound / 1000)} s`,
+        );
       } else if (w.kind === 'aborted') {
         conflictWaitGaveUp = true;
-        this.log.info(`shift ${tag}: the shift was stopped while the conflict report was still in its checks`);
+        this.log.info(
+          `shift ${tag}: the shift was stopped while the conflict report was still in its checks`,
+        );
       }
     }
 
@@ -6505,7 +6510,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * The longest the checks before a conflict move can take (offline submodule fill, offline install, the checks, one after
  * the other): the end of a conflict shift waits at most this long for the report that carries the move.
  */
-export const CONFLICT_SUBMIT_WAIT_MS = CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+export const CONFLICT_SUBMIT_WAIT_MS =
+  CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
 
 export type SettleOutcome =
   | { kind: 'settled' }
@@ -6514,7 +6520,11 @@ export type SettleOutcome =
   | { kind: 'aborted' };
 
 /** Waits for `p` to settle, at most `ms`, and no longer than until `signal` aborts. Never throws. */
-export async function settleWithin(p: Promise<unknown>, ms: number, signal?: AbortSignal): Promise<SettleOutcome> {
+export async function settleWithin(
+  p: Promise<unknown>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<SettleOutcome> {
   if (signal?.aborted) return { kind: 'aborted' };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;

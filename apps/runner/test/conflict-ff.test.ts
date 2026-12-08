@@ -1137,7 +1137,9 @@ describe('a shift with no conflict report in flight ends as before', () => {
 
   it('the report, then shift.ended, with no wait for a conflict submit', async () => {
     const adapter = new ScriptedAdapter(async (_i, ctl) => {
-      await ctl.post('/v1/report', { report: { kind: 'outcome', outcomeId: 'handoff', note: 'n', data: {} } });
+      await ctl.post('/v1/report', {
+        report: { kind: 'outcome', outcomeId: 'handoff', note: 'n', data: {} },
+      });
     });
     // a bound that would show: the end never waits for it without a conflict submit
     h = await startHarness({}, { adapters: new Map([['mock', adapter]]), conflictSubmitWaitMs: 60_000 });
