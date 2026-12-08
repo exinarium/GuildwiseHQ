@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } f
 import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { CheckLaunch } from '../src/checks/run.ts';
 import {
   applyConflictResolution,
   type ConflictTarget,
@@ -16,7 +17,6 @@ import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
 import { recordTip } from '../src/git/pushable-tips.ts';
 import { RebaseConflictError, rebaseOntoBase } from '../src/git/rebase.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
-import type { CheckLaunch } from '../src/checks/run.ts';
 import { prepareWorktree } from '../src/toolchain/prepare-worktree.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { addAlternates, cleanupTmp, forgeBlob, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
@@ -739,7 +739,13 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       stacks: [
         {
           id: 'node',
-          steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', 'mkdir -p node_modules && touch node_modules/.installed'] }],
+          steps: [
+            {
+              name: 'pnpm install',
+              cmd: 'sh',
+              args: ['-c', 'mkdir -p node_modules && touch node_modules/.installed'],
+            },
+          ],
         },
       ],
       checks: lint(['sh', '-c', 'test -f node_modules/.installed']),
@@ -782,7 +788,9 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     expect(r.move?.checksNotRun).toHaveLength(1);
     expect(r.move?.checksNotRun[0]).toMatchObject({ name: 'lint', command: 'definitely-not-a-tool-xyz' });
     expect(r.move?.checksNotRun[0].reason).toMatch(/missing tool/);
-    expect(r.progress).toMatch(/checks that did not run before the move \(review and test run them again\): lint/);
+    expect(r.progress).toMatch(
+      /checks that did not run before the move \(review and test run them again\): lint/,
+    );
   }, 120_000);
 
   it('GWP-164: an offline install that cannot finish makes a failing check "could not run": applied with the reason', async () => {
@@ -841,7 +849,7 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'guard' });
   }, 120_000);
 
-  it('GWP-164: a conflictMove the agent sends is replaced by the runner\'s own measurement', async () => {
+  it("GWP-164: a conflictMove the agent sends is replaced by the runner's own measurement", async () => {
     const r = await boxedConflict({
       summary: 'Resolved: kept both headings',
       resolve: (clone) => resolveIn(clone),

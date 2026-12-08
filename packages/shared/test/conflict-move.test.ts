@@ -30,7 +30,8 @@ describe('ConflictMoveSchema', () => {
 
   it('rejects an unknown status', () => {
     expect(
-      ConflictMoveSchema.safeParse({ status: 'resolved', target: 'card', branch: 'b', repoPath: '/r' }).success,
+      ConflictMoveSchema.safeParse({ status: 'resolved', target: 'card', branch: 'b', repoPath: '/r' })
+        .success,
     ).toBe(false);
   });
 
@@ -64,6 +65,8 @@ describe('prompt: checks that did not run after the conflict resolution', () => 
   });
 
   it('is absent without such checks', () => {
-    expect(renderShiftPrompt(buildBrief())).not.toContain('Checks that did not run after the conflict resolution');
+    expect(renderShiftPrompt(buildBrief())).not.toContain(
+      'Checks that did not run after the conflict resolution',
+    );
   });
 });

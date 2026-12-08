@@ -45,7 +45,10 @@ describe('GWP-164: offline submodule fill', () => {
     const wt = await worktreeOf(d);
     const fills = await fillSubmodules(
       wt,
-      { findRepo: async (n) => (n === x.remoteNormalized ? { localPath: x.clone } : undefined), offline: true },
+      {
+        findRepo: async (n) => (n === x.remoteNormalized ? { localPath: x.clone } : undefined),
+        offline: true,
+      },
       opts,
     );
     expect(fills).toMatchObject([{ path: 'core', status: 'filled' }]);
@@ -66,7 +69,11 @@ describe('GWP-164: offline submodule fill', () => {
     sh(d.clone, 'git', ['push', 'origin', 'main']);
     const wt = await worktreeOf(d);
     const refsBefore = sh(stale, 'git', ['for-each-ref']);
-    const fills = await fillSubmodules(wt, { findRepo: async () => ({ localPath: stale }), offline: true }, opts);
+    const fills = await fillSubmodules(
+      wt,
+      { findRepo: async () => ({ localPath: stale }), offline: true },
+      opts,
+    );
     expect(fills).toHaveLength(1);
     expect(fills[0]?.status).toBe('skipped');
     expect(fills[0]?.detail).toMatch(/^offline: the pinned commit [0-9a-f]{10} is not in the local clone/);
@@ -91,7 +98,11 @@ describe('GWP-164: offline submodule fill', () => {
       opts,
     );
     expect(fills).toMatchObject([
-      { path: 'core', status: 'skipped', detail: 'offline: no local clone of this repository is registered on this workstation' },
+      {
+        path: 'core',
+        status: 'skipped',
+        detail: 'offline: no local clone of this repository is registered on this workstation',
+      },
     ]);
     expect(retried).toBe(false);
     expect(readdirSync(join(wt, 'core'))).toEqual([]);
@@ -103,7 +114,7 @@ describe('GWP-164: submoduleInstallDirs', () => {
     const root = tmp('ws-');
     writeFileSync(
       join(root, 'pnpm-workspace.yaml'),
-      "packages:\n  - 'apps/*'\n  - core/packages/*\n  - \"core/apps/*\" # the core\n",
+      'packages:\n  - \'apps/*\'\n  - core/packages/*\n  - "core/apps/*" # the core\n',
     );
     mkdirSync(join(root, 'core'), { recursive: true });
     writeFileSync(join(root, 'core', 'package.json'), '{}');
@@ -139,7 +150,11 @@ describe('GWP-164: prepareWorktree extraDirs', () => {
     const r = await prepareWorktree({
       worktree: repo.clone,
       platform: 'linux',
-      launch: async (argv) => ({ cmd: argv[0] as string, args: argv.slice(1), env: { PATH: process.env.PATH ?? '' } }),
+      launch: async (argv) => ({
+        cmd: argv[0] as string,
+        args: argv.slice(1),
+        env: { PATH: process.env.PATH ?? '' },
+      }),
       stacks: (dir) => {
         dirs.push(dir);
         return [{ id: 'node', steps: [{ name: 'pnpm install', cmd: 'true', args: [] }] }];
@@ -158,13 +173,18 @@ describe('GWP-164: classifyPreMove', () => {
   it('a check that ran and failed refuses; one that could not run does not', () => {
     const c = classifyPreMove(
       {
-        blocking: [row('lint', 'failed (exit 3) without naming a file'), row('typecheck', 'missing tool: spawn tsc ENOENT')],
+        blocking: [
+          row('lint', 'failed (exit 3) without naming a file'),
+          row('typecheck', 'missing tool: spawn tsc ENOENT'),
+        ],
         couldNotRun: [{ name: 'typecheck', command: 'typecheck', reason: 'missing tool: spawn tsc ENOENT' }],
       },
       '',
     );
     expect(c.failed.map((f) => f.name)).toEqual(['lint']);
-    expect(c.notRun).toEqual([{ name: 'typecheck', command: 'typecheck', reason: 'missing tool: spawn tsc ENOENT' }]);
+    expect(c.notRun).toEqual([
+      { name: 'typecheck', command: 'typecheck', reason: 'missing tool: spawn tsc ENOENT' },
+    ]);
     expect(c.refusal).toBe('the checks refused the resolution: lint: failed (exit 3) without naming a file');
   });
 
@@ -181,7 +201,11 @@ describe('GWP-164: classifyPreMove', () => {
   });
 
   it('nothing blocking: nothing refused, nothing not run', () => {
-    expect(classifyPreMove({ blocking: [], couldNotRun: [] }, '')).toEqual({ failed: [], notRun: [], refusal: '' });
+    expect(classifyPreMove({ blocking: [], couldNotRun: [] }, '')).toEqual({
+      failed: [],
+      notRun: [],
+      refusal: '',
+    });
   });
 });
 

@@ -110,7 +110,13 @@ export async function resolveSubmoduleSource(
         `offline: the pinned commit ${pinned.slice(0, 10)} is not in the local clone`,
       );
     return {
-      args: ['-c', 'protocol.file.allow=always', ...active, '-c', `submodule.${sub.name}.url=${local.localPath}`],
+      args: [
+        '-c',
+        'protocol.file.allow=always',
+        ...active,
+        '-c',
+        `submodule.${sub.name}.url=${local.localPath}`,
+      ],
       env: {},
       via: 'mirror',
     };

@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { BriefAttachmentSchema } from '../attachments/index.ts';
-import { ConflictMoveSchema } from './conflict-move.ts';
 import { DevOpsAccessSchema, DevOpsRequester } from '../events/devops.ts';
 import { HygieneReportSchema, HygieneSpecSchema } from '../hygiene/index.ts';
 import { RunDeclaredServiceSchema, RunPlanSchema } from '../runs/plan.ts';
 import { RunPurposeSchema } from '../runs/types.ts';
 import { SetupAreaSchema } from '../setup/proposal.ts';
+import { ConflictMoveSchema } from './conflict-move.ts';
 
 /**
  * DevOps shifts (docs/ARCHITECTURE.md section 16.2). A DevOps shift has no card: it works one request and ends with

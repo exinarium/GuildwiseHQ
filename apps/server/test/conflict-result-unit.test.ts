@@ -10,7 +10,10 @@ const REF = 'refs/guildwise/quarantine/0190a000-0000-7000-8000-000000000009/conf
 
 describe('conflictResult', () => {
   it('without a measurement the agent summary stands and the request is done', () => {
-    expect(conflictResult('Resolved: kept both', undefined)).toEqual({ status: 'done', summary: 'Resolved: kept both' });
+    expect(conflictResult('Resolved: kept both', undefined)).toEqual({
+      status: 'done',
+      summary: 'Resolved: kept both',
+    });
   });
 
   it('applied: done, names the move and every check that did not run', () => {

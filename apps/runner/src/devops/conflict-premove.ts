@@ -34,7 +34,10 @@ export function classifyPreMove(
     else if (prepProblem)
       notRun.push({
         ...entry,
-        reason: `${b.summary}; the dependencies could not be installed offline (${prepProblem})`.slice(0, 600),
+        reason: `${b.summary}; the dependencies could not be installed offline (${prepProblem})`.slice(
+          0,
+          600,
+        ),
       });
     else failed.push({ name: b.name, summary: b.summary });
   }
@@ -52,9 +55,19 @@ export function submodulesStepOf(fills: SubmoduleFill[], ms: number): PrepStep {
   const describe = (f: SubmoduleFill) => `${f.path || f.name || 'submodules'}: ${f.detail ?? f.status}`;
   const failed = fills.filter((f) => f.status === 'failed');
   if (failed.length)
-    return { name: 'submodules', status: 'failed', detail: failed.map(describe).join('; ').slice(0, 400), ms };
+    return {
+      name: 'submodules',
+      status: 'failed',
+      detail: failed.map(describe).join('; ').slice(0, 400),
+      ms,
+    };
   if (fills.every((f) => f.status === 'skipped'))
-    return { name: 'submodules', status: 'skipped', detail: fills.map(describe).join('; ').slice(0, 400), ms };
+    return {
+      name: 'submodules',
+      status: 'skipped',
+      detail: fills.map(describe).join('; ').slice(0, 400),
+      ms,
+    };
   const skipped = fills.filter((f) => f.status === 'skipped');
   return {
     name: 'submodules',

@@ -46,6 +46,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import {
@@ -55,7 +56,6 @@ import {
   projectWaivesMergeApproval,
   requestProject,
 } from './devops-routing.ts';
-import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { hygieneReportEvents } from './hygiene.ts';
 import type { ReportResult, WsRef } from './shifts.ts';
 import { afterAccessChangedIn, deliver } from './workstation-setup.ts';

@@ -916,7 +916,13 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   // the report holds at most CHECK_EVIDENCE_MAX entries (a project at both caps plus the pack check): blocking ones first
   if (evidence.length > CHECK_EVIDENCE_MAX) {
     const order = evidence
-      .map((e, ix) => ({ e, l: logs[ix] ?? '', n: notRuns[ix], rank: checkStatusPasses(e.status) ? 1 : 0, ix }))
+      .map((e, ix) => ({
+        e,
+        l: logs[ix] ?? '',
+        n: notRuns[ix],
+        rank: checkStatusPasses(e.status) ? 1 : 0,
+        ix,
+      }))
       .sort((a, b) => a.rank - b.rank || a.ix - b.ix)
       .slice(0, CHECK_EVIDENCE_MAX)
       .sort((a, b) => a.ix - b.ix);

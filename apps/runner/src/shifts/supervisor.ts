@@ -160,6 +160,13 @@ import {
   conflictRefSnapshot,
 } from '../devops/conflict-ff.ts';
 import {
+  CONFLICT_PREP_BUDGET_MS,
+  CONFLICT_SUBMODULE_TIMEOUT_MS,
+  classifyPreMove,
+  type PreMoveResult,
+  submodulesStepOf,
+} from '../devops/conflict-premove.ts';
+import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
   parseDependencyChange,
@@ -347,13 +354,6 @@ import {
   prepNote,
   submoduleInstallDirs,
 } from '../toolchain/prepare-worktree.ts';
-import {
-  CONFLICT_PREP_BUDGET_MS,
-  CONFLICT_SUBMODULE_TIMEOUT_MS,
-  classifyPreMove,
-  type PreMoveResult,
-  submodulesStepOf,
-} from '../devops/conflict-premove.ts';
 import {
   agentPath,
   describeToolchains,
@@ -5465,9 +5465,11 @@ export class ShiftSupervisor {
     if (!/^\s*resolved:/i.test(summary)) return;
     c.done = true;
     const shiftTag = s.msg.shiftId.slice(0, 8);
-    const move = (m: Omit<ConflictMove, 'target' | 'branch' | 'repoPath' | 'checksNotRun'> & {
-      checksNotRun?: CheckNotRun[];
-    }) => {
+    const move = (
+      m: Omit<ConflictMove, 'target' | 'branch' | 'repoPath' | 'checksNotRun'> & {
+        checksNotRun?: CheckNotRun[];
+      },
+    ) => {
       s.conflictMove = {
         target: c.target.kind,
         branch: c.target.branch.slice(0, 300),
@@ -5530,8 +5532,9 @@ export class ShiftSupervisor {
     if (r.moved) {
       const sha =
         checkedSha ??
-        (await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined))
-          ?.stdout.trim();
+        (
+          await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined)
+        )?.stdout.trim();
       move({ status: 'applied', ...(sha ? { sha: sha.slice(0, 64) } : {}), checksNotRun: notRun });
       if (notRun.length)
         this.addProgress(
