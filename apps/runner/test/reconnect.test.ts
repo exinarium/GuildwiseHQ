@@ -127,6 +127,38 @@ describe('connection', () => {
     await server.close();
   });
 
+  it('an explicitly acked run.status is persisted, resent after a reconnect and gone once acked; a plain one is not persisted', async () => {
+    const server = await FakeServer.start({ autoAck: false });
+    const dir = join(tmp(), 'o');
+    const c = newClient(server, new Outbox(dir));
+    c.start();
+    await waitUntil(() => c.isReady, 5000, 'ready');
+    const plain = c.send('run.status', {
+      envId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b0',
+      state: 'healthy',
+      services: [],
+    });
+    const id = c.send(
+      'run.status',
+      { envId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b1', state: 'stopped', services: [] },
+      { acked: true },
+    );
+    await waitUntil(() => server.of('run.status').length === 2, 5000, 'both delivered');
+    expect(new Outbox(dir).list().map((e) => e.id)).toEqual([id]);
+    expect(new Outbox(dir).has(plain)).toBe(false);
+    server.drop();
+    await waitUntil(() => server.of('run.status').filter((m) => m.id === id).length === 2, 5000, 'resend');
+    server.send('ack', { ackOf: id });
+    await waitUntil(() => new Outbox(dir).count() === 0, 5000, 'acked');
+    const hellos = server.helloCount;
+    server.drop();
+    await waitUntil(() => server.helloCount > hellos, 5000, 'reconnected');
+    await waitUntil(() => c.isReady, 5000, 'ready again');
+    expect(server.of('run.status').filter((m) => m.id === id)).toHaveLength(2);
+    await c.stop();
+    await server.close();
+  });
+
   it('retries when the opening handshake stalls (server accepts TCP, never upgrades)', async () => {
     const server = await FakeServer.start({ stallUpgrade: true });
     const client = newClient(server, new Outbox(join(tmp(), 'o')), server.token, { handshakeTimeoutMs: 150 });

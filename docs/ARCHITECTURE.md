@@ -1616,6 +1616,8 @@ type Envelope<T extends string, P> = { v: 1; id: string /* uuid v7 */; type: T; 
 
 Messages marked **acked** are retried until the peer replies `{type:'ack', ackOf:<id>}`. Runner-side acked messages are persisted in `outbox/` before sending and deleted on ack; the server dedupes via `runner_inbox(message_id)` inserted in the same transaction as the resulting events (so a duplicate is acked without effect).
 
+A final `run.status` (`stopped`/`failed`) is acked when the server announces `run-status-ack:1` in `welcome.features`: the runner then keeps it in the outbox (at most one per environment) until the ack. Otherwise it is sent only on a ready connection, never recorded as delivered while offline, and re-sent after the next `welcome` (and on `run.stop`). Live statuses are never acked.
+
 Runner → server:
 
 | type | Payload | Acked |

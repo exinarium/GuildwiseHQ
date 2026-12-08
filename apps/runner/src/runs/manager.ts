@@ -140,6 +140,10 @@ export interface RunManagerDeps {
     type: 'run.status' | 'run.log' | 'run.plan.saved' | 'run.replay.failed',
     payload: Record<string, unknown>,
   ): void;
+  /** Hands a final run.status (stopped/failed) to the connection. False: not sent (offline); it stays pending and goes out with reportAll after the next welcome. Absent: `send`. */
+  sendFinal?: (payload: Record<string, unknown>) => boolean;
+  /** Drops a queued, unacknowledged final status of this environment (it is being revived). */
+  dropFinal?: (envId: string) => void;
   log: Logger;
   maxEnvironments(): number;
   portRange(): PortRange;
@@ -591,7 +595,7 @@ export class RunManager {
     const env = this.envs.get(p.envId);
     if (!env) {
       // Unknown here (it never arrived, or was cleaned): the server still wants a final answer.
-      this.deps.send('run.status', { envId: p.envId, state: 'stopped', services: [], endReason: p.reason });
+      this.sendFinal({ envId: p.envId, state: 'stopped', services: [], endReason: p.reason });
       return;
     }
     const running = this.stopping.get(env.envId);
@@ -603,7 +607,10 @@ export class RunManager {
         this.stopping.set(env.envId, again);
         return again;
       }
-      if (!env.reportedFinal) this.report(env, true);
+      // Already ended: the server gets its final status again, whatever was sent before.
+      env.reportedFinal = false;
+      this.save(env);
+      this.report(env, true);
       return;
     }
     const run = this.doStop(env, p.reason).finally(() => this.stopping.delete(env.envId));
@@ -1027,6 +1034,7 @@ export class RunManager {
       env.keptUntil = undefined;
       env.stopProblem = undefined;
       env.reportedFinal = false;
+      this.deps.dropFinal?.(env.envId);
     }
     env.state = 'starting';
     env.ttlAt = p.ttlAt;
@@ -1099,12 +1107,23 @@ export class RunManager {
     };
   }
 
+  private sendFinal(payload: Record<string, unknown>): boolean {
+    if (this.deps.sendFinal) return this.deps.sendFinal(payload);
+    this.deps.send('run.status', payload);
+    return true;
+  }
+
   /** Sends `run.status`; changes within a short moment are sent as one. `now`: immediately (final states). */
   private report(env: EnvState, now = false): void {
     if (now || !isLiveEnv(env)) {
       this.dirty.delete(env.envId);
-      this.deps.send('run.status', this.statusOf(env) as unknown as Record<string, unknown>);
-      if (!isLiveEnv(env)) {
+      const status = this.statusOf(env) as unknown as Record<string, unknown>;
+      if (isLiveEnv(env)) {
+        this.deps.send('run.status', status);
+        return;
+      }
+      // Recorded as reported only once handed to the connection; offline it stays pending (resent by reportAll).
+      if (this.sendFinal(status) && !env.reportedFinal) {
         env.reportedFinal = true;
         this.save(env);
       }
