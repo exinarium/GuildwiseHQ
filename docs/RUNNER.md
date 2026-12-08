@@ -1995,6 +1995,25 @@ worktree of a live card, a busy one, or one with uncommitted changes is still ne
 A DevOps request works in `agents/<id>/devops/<requestId>/`. A conflict request in the inner box also gets a scratch clone,
 a full copy of the repository (often several GB), in `devops/<requestId>/clone/`.
 
+- **Checks before a conflict move (GWP-164).** After a terminal `Resolved:` report the runner reads the resolution into
+  `refs/guildwise/quarantine/<shift>/conflict/<name>-aN` of the main clone and checks it in this order: (1) the guards
+  (`tree_revert`, mass deletion), which always refuse; (2) a detached worktree of the resolution under
+  `<data dir>/conflict-checks/`; (3) its submodules, filled offline only from a registered local clone that already holds
+  the pinned commit (no fetch, never the submodule's url); (4) the offline dependency install (`prepareWorktree` through
+  `checkLaunch` with no network and the shared package store; a submodule gets its own install only when the root
+  workspace does not cover it), at most 5 minutes; (5) the configured checks; (6) the classification: a check that ran and
+  failed refuses (the resolution is **set aside**); a check that could not run (missing tool, launch problem, timeout, or
+  any blocking check when the offline install did not finish) does not, and is listed as not run. The outcome goes to
+  the server as `conflictMove` on the `devops_done` data (`applied` with `checksNotRun`, `set_aside` with
+  `quarantineRef`, or `not_applied`); any copy the agent sends is dropped. The server marks a set-aside request failed,
+  starts its summary with `Set aside:` naming the quarantine branch, and raises a `conflict_set_aside` desk alert.
+  Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
+  ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
+  `checks that did not run before the move (review and test run them again): ...`.
+  The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
+  and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
+  repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.
+
 - **Order at the start of a DevOps shift.** The server releases a shift it has not seen accepted within 30 seconds, and
   a scratch clone of a large repository takes longer, so nothing slow runs before the accept: (1) the checks that can
   refuse the shift (cancelled request, another shift of the same request, grant and box route, free shift slot, account

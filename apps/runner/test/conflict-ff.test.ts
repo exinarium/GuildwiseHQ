@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { CheckLaunch } from '../src/checks/run.ts';
 import {
   applyConflictResolution,
   type ConflictTarget,
@@ -16,6 +17,7 @@ import { setMergeRepoRoot } from '../src/git/merge-repo.ts';
 import { recordTip } from '../src/git/pushable-tips.ts';
 import { RebaseConflictError, rebaseOntoBase } from '../src/git/rebase.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
+import { prepareWorktree } from '../src/toolchain/prepare-worktree.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { addAlternates, cleanupTmp, forgeBlob, makeRepo, sh, type TestRepo, tmp } from './helpers.ts';
 import { ScriptedAdapter } from './scripted-adapter.ts';
@@ -558,22 +560,70 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     summary: string;
     resolve: (clone: string) => void;
     checks?: Array<Record<string, unknown>>;
+    /** Launch the checks and installs without the check sandbox (this test machine may have none). */
+    plainLaunch?: boolean;
+    /** The dependency steps of the check folder's offline install. */
+    stacks?: Array<{ id: string; steps: Array<{ name: string; cmd: string; args: string[] }> }>;
+    /** Extra data the agent sends with its report. */
+    extraData?: Record<string, unknown>;
+    /** Extra files the card change adds (`f<n>.txt`). */
+    cardFiles?: number;
+    /** Send `devops_done` a second time once this file exists (a retry while the runner still checks). */
+    retryAfter?: string;
   }) {
     const repo = makeRepo();
+    // what the install writes is ignored by git (else the preparation restores it away)
+    appendFileSync(join(repo.clone, '.git', 'info', 'exclude'), 'node_modules/\n');
+    const launches: Array<{ argv: string[]; network: unknown }> = [];
     let cwd = '';
+    const answers: Array<{ status: number; json: Record<string, any> }> = [];
     const adapter = new BoxScripted(async (input, ctl) => {
       cwd = input.cwd;
       o.resolve(join(input.cwd, 'clone'));
-      await ctl.post('/v1/report', {
-        report: {
-          kind: 'outcome',
-          outcomeId: 'devops_done',
-          note: o.summary,
-          data: { summary: o.summary, commands: [] },
-        },
-      });
+      const done = () =>
+        ctl.post('/v1/report', {
+          report: {
+            kind: 'outcome',
+            outcomeId: 'devops_done',
+            note: o.summary,
+            data: { summary: o.summary, commands: [], ...(o.extraData ?? {}) },
+          },
+        });
+      const first = done();
+      if (o.retryAfter) {
+        const marker = o.retryAfter;
+        for (let i = 0; i < 600 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 50));
+        answers.push(await done());
+      }
+      answers.unshift(await first);
     });
-    h = await startHarness({}, { adapters: new Map([['mock', adapter]]) }, repo);
+    h = await startHarness(
+      {},
+      {
+        adapters: new Map([['mock', adapter]]),
+        ...(o.stacks
+          ? {
+              prepareWorktree: (i: Parameters<typeof prepareWorktree>[0]) =>
+                prepareWorktree({ ...i, stacks: () => o.stacks ?? [] }),
+            }
+          : {}),
+      },
+      repo,
+    );
+    if (o.plainLaunch) {
+      const runs = h.runner.runs as unknown as {
+        checkLaunch: (x: { argv: string[]; network?: unknown }) => Promise<CheckLaunch>;
+      };
+      runs.checkLaunch = async (x) => {
+        launches.push({ argv: x.argv, network: x.network });
+        return {
+          cmd: x.argv[0] as string,
+          args: x.argv.slice(1),
+          env: { ...(process.env as Record<string, string>) },
+          tmp: mkdtempSync(join(tmp(), 'launch-')),
+        };
+      };
+    }
     const wt = join(tmp(), 'card-wt');
     await ensureWorktree({
       repoPath: repo.clone,
@@ -588,7 +638,9 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       defaultPath: wt,
     });
     writeFileSync(join(wt, 'README.md'), '# toy (card)\n');
-    sh(wt, 'git', ['commit', '-am', 'card change']);
+    for (let n = 0; n < (o.cardFiles ?? 0); n++) writeFileSync(join(wt, `f${n}.txt`), `${n}\n`);
+    sh(wt, 'git', ['add', '-A']);
+    sh(wt, 'git', ['commit', '-m', 'card change']);
     // gate-fixes-2 Rule D: the builder shift's end records the card branch (here by hand)
     await recordTip(wt, `refs/heads/${CARD}`, rev(wt), 'shift-end');
     theirs(repo, 'README.md', '# toy (main)\n');
@@ -610,8 +662,30 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     h.server.send('shift.start', msg);
     await h.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 90_000);
     await h.runner.supervisor.whenSettled(msg.shiftId);
-    return { repo, head, cwd, input: adapter.inputs[0], h };
+    const sent = h.server.of('shift.report').find((m) => m.shiftId === msg.shiftId) as
+      | { report?: { data?: Record<string, any> } }
+      | undefined;
+    const progress = JSON.stringify(
+      h.server.of('shift.progress').flatMap((m) => (m as { items?: Array<{ text: string }> }).items ?? []),
+    );
+    return {
+      repo,
+      head,
+      cwd,
+      input: adapter.inputs[0],
+      h,
+      launches,
+      move: sent?.report?.data?.conflictMove as Record<string, any> | undefined,
+      progress,
+      shiftId: msg.shiftId as string,
+      answers,
+      reports: h.server.of('shift.report').filter((m) => m.shiftId === msg.shiftId) as Array<{
+        report?: { data?: Record<string, any> };
+      }>,
+    };
   }
+
+  const lint = (cmd: string[]) => [{ name: 'lint', repoId: U, cwd: '.', cmd, kind: 'check' }];
 
   /** DevOps resolves the REAL conflict in the scratch clone: merge origin/main into conflict/TOY-1-a1. */
   const resolveIn = (clone: string, text = '# toy (card and main)\n') => {
@@ -659,12 +733,178 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
           kind: 'check',
         },
       ],
+      plainLaunch: true,
     });
     expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
     const notes = r.h.server
       .of('shift.progress')
       .flatMap((m) => (m as { items?: Array<{ text: string }> }).items ?? []);
-    expect(JSON.stringify(notes)).toMatch(/was not moved: the checks refused the resolution/);
+    expect(JSON.stringify(notes)).toMatch(/was set aside: the checks refused the resolution/);
+  }, 120_000);
+
+  it('GWP-164: dependencies are installed offline in the check folder before the checks run, then the move goes ahead', async () => {
+    let tip = '';
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => {
+        resolveIn(clone);
+        tip = rev(clone);
+      },
+      plainLaunch: true,
+      stacks: [
+        {
+          id: 'node',
+          steps: [
+            {
+              name: 'pnpm install',
+              cmd: 'sh',
+              args: ['-c', 'mkdir -p node_modules && touch node_modules/.installed'],
+            },
+          ],
+        },
+      ],
+      checks: lint(['sh', '-c', 'test -f node_modules/.installed']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    expect(r.launches.length).toBeGreaterThanOrEqual(2);
+    expect(r.launches.every((l) => l.network === 'none')).toBe(true);
+    expect(r.progress).toMatch(/installing the dependencies for the checks before the move \(offline\)/);
+    expect(r.move).toMatchObject({ status: 'applied', sha: tip, checksNotRun: [] });
+  }, 120_000);
+
+  it('GWP-164: a check that ran and failed sets the resolution aside on its quarantine branch; the card branch stays', async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: lint(['sh', '-c', 'exit 3']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'check', branch: CARD });
+    expect(r.move?.quarantineRef).toBe(`refs/guildwise/quarantine/${r.shiftId}/conflict/TOY-1-a1`);
+    expect(() => rev(r.repo.clone, r.move?.quarantineRef)).not.toThrow();
+    expect(r.move?.reason).toMatch(/lint: failed \(exit 3\)/);
+    expect(r.progress).toContain(`the resolution is kept on ${r.move?.quarantineRef}`);
+  }, 120_000);
+
+  it('GWP-164: a check that cannot run (missing tool) does not refuse: applied, and the check is named', async () => {
+    let tip = '';
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => {
+        resolveIn(clone);
+        tip = rev(clone);
+      },
+      plainLaunch: true,
+      checks: lint(['definitely-not-a-tool-xyz']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    expect(r.move?.status).toBe('applied');
+    expect(r.move?.checksNotRun).toHaveLength(1);
+    expect(r.move?.checksNotRun[0]).toMatchObject({ name: 'lint', command: 'definitely-not-a-tool-xyz' });
+    expect(r.move?.checksNotRun[0].reason).toMatch(/missing tool/);
+    expect(r.progress).toMatch(
+      /checks that did not run before the move \(review and test run them again\): lint/,
+    );
+  }, 120_000);
+
+  it('GWP-164: an offline install that cannot finish makes a failing check "could not run": applied with the reason', async () => {
+    let tip = '';
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => {
+        resolveIn(clone);
+        tip = rev(clone);
+      },
+      plainLaunch: true,
+      stacks: [
+        {
+          id: 'node',
+          steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', 'echo ERR_PNPM_NO_OFFLINE; exit 1'] }],
+        },
+      ],
+      checks: lint(['sh', '-c', 'exit 3']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(tip);
+    expect(r.move?.status).toBe('applied');
+    expect(r.move?.checksNotRun[0].reason).toMatch(/could not be installed offline/);
+  }, 120_000);
+
+  it('GWP-164: the guard refuses a tree_revert even when the checks could not run', async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: took main',
+      resolve: (clone) => {
+        sh(clone, 'git', ['checkout', '-q', '-b', 'conflict/TOY-1-a1']);
+        sh(clone, 'git', ['checkout', 'HEAD~1', '--', '.']);
+        sh(clone, 'git', ['commit', '-q', '-m', 'revert to before']);
+      },
+      plainLaunch: true,
+      checks: lint(['definitely-not-a-tool-xyz']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'guard' });
+    // the guard returns before anything is installed or checked
+    expect(r.launches).toHaveLength(0);
+  }, 120_000);
+
+  it('GWP-164: the guard refuses a mass deletion even when the checks pass', async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      cardFiles: 40,
+      resolve: (clone) => {
+        // the card change added many files; the "resolution" deletes them all
+        resolveIn(clone);
+        for (let n = 0; n < 40; n++) sh(clone, 'git', ['rm', '-q', `f${n}.txt`]);
+        sh(clone, 'git', ['commit', '-q', '-m', 'drop them']);
+      },
+      plainLaunch: true,
+      checks: lint(['true']),
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.move).toMatchObject({ status: 'set_aside', refusedBy: 'guard' });
+  }, 120_000);
+
+  it('GWP-164: a devops-done retried while the runner still checks waits; only the report with conflictMove is sent', async () => {
+    const marker = join(mkdtempSync(join(tmp(), 'slow-')), 'started');
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      retryAfter: marker,
+      stacks: [
+        {
+          id: 'node',
+          steps: [{ name: 'pnpm install', cmd: 'sh', args: ['-c', `touch '${marker}'; sleep 2`] }],
+        },
+      ],
+      checks: lint(['sh', '-c', 'exit 3']),
+    });
+    expect(existsSync(marker)).toBe(true);
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    // one report reached the server, and it carries the runner's set-aside measurement
+    expect(r.reports).toHaveLength(1);
+    expect(r.reports[0]?.report?.data?.conflictMove).toMatchObject({
+      status: 'set_aside',
+      refusedBy: 'check',
+    });
+    expect(r.answers).toHaveLength(2);
+    expect(r.answers[0]?.json.accepted).toBe(true);
+    expect(r.answers[1]?.json.accepted).toBe(false);
+    expect(JSON.stringify(r.answers[1]?.json)).toMatch(/already recorded/);
+  }, 120_000);
+
+  it("GWP-164: a conflictMove the agent sends is replaced by the runner's own measurement", async () => {
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      checks: lint(['sh', '-c', 'exit 3']),
+      extraData: {
+        conflictMove: { status: 'applied', target: 'card', branch: CARD, repoPath: '/x', checksNotRun: [] },
+      },
+    });
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.move?.status).toBe('set_aside');
   }, 120_000);
 
   it('a passing configured check lets the move go ahead', async () => {

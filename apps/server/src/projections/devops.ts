@@ -213,8 +213,11 @@ export const devopsProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'DevOpsRequestCompleted'>).payload;
     await exec(
       tx,
-      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4 WHERE id=$1`,
-      [p.requestId, p.status, p.summary, e.createdAt],
+      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4,
+         context = CASE WHEN $5::jsonb IS NULL THEN context
+                        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('conflictMove', $5::jsonb) END
+       WHERE id=$1`,
+      [p.requestId, p.status, p.summary, e.createdAt, p.conflictMove ? JSON.stringify(p.conflictMove) : null],
     );
   },
   DevOpsRequestCancelled: async (tx, e) => {

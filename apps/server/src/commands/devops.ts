@@ -46,6 +46,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { DESK_VISIBLE } from '../queries/desk.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { agentActor, orgScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
+import { conflictResult, conflictSetAsideAlert } from './conflict-result.ts';
 import { openItemForSubject } from './desk-coalesce.ts';
 import { cancelDevopsRequestIn } from './devops-cancel.ts';
 import {
@@ -1345,6 +1346,45 @@ export async function applyDevopsReport(
   if (report.outcomeId === DEVOPS_OUTCOME_DONE) {
     const data = DevopsDoneDataSchema.safeParse(report.data);
     if (!data.success) return { accepted: false, error: `invalid devops-done data: ${data.error.message}` };
+    // GWP-164: the runner's measurement of what happened to a conflict resolution decides the status and wording
+    const move = data.data.conflictMove;
+    const result = conflictResult(data.data.summary, move);
+    const alert: AppendInput[] = [];
+    if (move && move.status !== 'applied') {
+      const card = req.card_id
+        ? await one<{ project_id: string; ref: string | null }>(
+            tx,
+            'SELECT project_id, ref FROM cards WHERE id=$1',
+            [req.card_id],
+          )
+        : undefined;
+      const projectId =
+        card?.project_id ?? ((req.context ?? {}) as { projectId?: string }).projectId ?? undefined;
+      const text = conflictSetAsideAlert(move, card?.ref ?? move.branch);
+      const deskItemId = randomUUID();
+      alert.push({
+        streamId: streamId.desk(deskItemId),
+        event: {
+          type: 'DeskItemCreated',
+          payload: {
+            deskItemId,
+            kind: 'alert',
+            subkind: DESK_SUBKIND.conflictSetAside,
+            title: text.title,
+            body: text.body,
+            options: [],
+            blocking: false,
+            pinned: true,
+            ...(projectId ? { projectId } : {}),
+            ...(req.card_id ? { cardId: req.card_id } : {}),
+            affectedCardIds: req.card_id ? [req.card_id] : [],
+            askedBy: { kind: 'system' },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      });
+    }
     await ctx.store.append(
       [
         {
@@ -1355,7 +1395,7 @@ export async function applyDevopsReport(
               changeId: randomUUID(),
               requestId: req.id,
               workstationId: ws.id,
-              summary: data.data.summary,
+              summary: result.summary,
               commands: data.data.commands,
             },
           },
@@ -1370,18 +1410,24 @@ export async function applyDevopsReport(
           req.org_id,
           agent,
           'handoff',
-          `${data.data.summary}${data.data.commands.length ? `\n\nCommands:\n${data.data.commands.map((c) => `- ${c}`).join('\n')}` : ''}`,
+          `${result.summary}${data.data.commands.length ? `\n\nCommands:\n${data.data.commands.map((c) => `- ${c}`).join('\n')}` : ''}`,
           { commands: data.data.commands },
         ),
         {
           streamId: streamId.thread(req.id),
           event: {
             type: 'DevOpsRequestCompleted',
-            payload: { requestId: req.id, status: 'done', summary: data.data.summary },
+            payload: {
+              requestId: req.id,
+              status: result.status,
+              summary: result.summary,
+              ...(move ? { conflictMove: move } : {}),
+            },
           },
           actor: agentActor(shift.agent_id),
           scope,
         },
+        ...alert,
       ],
       { tx },
     );

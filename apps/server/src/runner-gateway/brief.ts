@@ -576,6 +576,30 @@ async function checksForRunner(ctx: Ctx, agent: Row, checks: CheckEvidence[]): P
 
 const REVIEW_SIDE = new Set(['pre_review', 'review', 'merge_review']);
 
+/**
+ * GWP-164: the checks that could not run before the runner applied a conflict resolution (stored on the card's merge
+ * review), for the review and test stages, which run them again. Empty for any other stage.
+ */
+export function conflictChecksNotRunOf(
+  mergeReview: unknown,
+  stageId: string,
+): Array<{ name: string; command: string; reason: string }> {
+  if (!REVIEW_SIDE.has(stageId) && stageId !== 'test' && stageId !== 'qa_steps') return [];
+  const list = (mergeReview as { checksNotRun?: unknown } | null | undefined)?.checksNotRun;
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (x): x is { name: string; command: string; reason: string } =>
+        !!x &&
+        typeof x === 'object' &&
+        typeof (x as { name?: unknown }).name === 'string' &&
+        typeof (x as { command?: unknown }).command === 'string' &&
+        typeof (x as { reason?: unknown }).reason === 'string',
+    )
+    .slice(0, 20)
+    .map((x) => ({ name: x.name, command: x.command, reason: x.reason }));
+}
+
 /** The stages whose brief lists the card's "E2E change required" entries (the tester's tasks; the others' context). */
 const E2E_CHANGE_STAGES = new Set(['build', 'pre_review', 'review', 'merge_review', 'test', 'qa_steps']);
 
@@ -638,6 +662,8 @@ async function leanBrief(
       touched: m.touched ?? [],
     };
   }
+  const notRun = conflictChecksNotRunOf(card.merge_review, stageId);
+  if (notRun.length) out.conflictChecksNotRun = notRun;
   if (stageId === 'test' && agent.role_key === 'tester') {
     const d = await one(ctx.pool, 'SELECT paths FROM card_diffs WHERE card_id=$1', [card.id]);
     if (d?.paths) {

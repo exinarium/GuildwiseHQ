@@ -50,6 +50,14 @@ Conflict work now happens inside the safety box, in a copy of the repository the
 
 If a card's branch conflicts with the working branch (before testing or when finishing), or hygiene cannot combine your working branch with its remote, the DevOps engineer **tries to fix it first**, on a temporary branch, and runs the build and tests before it moves anything. You can see it happen: a note on the card, a notice on your desk and the request in the workstation's list. The card then goes to Rework so review and testing run again. If two attempts do not work, the conflict goes to your desk as an item for you to decide.
 
+**The checks before the move.** Before the runner moves a branch onto DevOps's resolution, it checks it:
+
+- **The safety guards first.** A resolution that puts back an earlier state of the branch (undoing work), or that deletes a large number of files, is always set aside, whatever the checks say.
+- **Dependencies, offline.** The runner checks the resolution out in a separate folder, fills its submodules from the copies of those repositories already on the computer, and installs the project's dependencies from the computer's shared package store. Nothing is downloaded: the check folder has no network.
+- **Then the project's checks** (lint, format, typecheck). A check that runs and **fails** sets the resolution aside. A check that **cannot run** (its tool is missing, the offline install could not finish, or the computer has no check sandbox) does not stop the move: the runner applies the resolution, names each check that did not run and why in the DevOps result and on the card, and review and testing run those checks again.
+
+**When a resolution is set aside**, the branch does not move. The DevOps result and a notice on your desk say **set aside** (never "Resolved"), give the reason (which check failed or which guard tripped) and name the **quarantine branch** that keeps the resolution, `refs/guildwise/quarantine/...` in the repository's copy on that computer; `git -C <repository> log -1 <that branch>` shows it. The card goes back to Rework (or Build) and DevOps tries again; after two attempts the conflict comes to your desk.
+
 Builders can also run `git rebase` in their own checkout of a card to tidy up their branch.
 
 ## Repository hygiene {#hygiene}

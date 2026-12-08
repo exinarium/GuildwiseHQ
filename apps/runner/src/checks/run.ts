@@ -120,6 +120,12 @@ export interface RunChecksResult {
   refusal: string;
   /** One line for the accepted handoff: what ran. */
   summary: string;
+  /**
+   * The blocking checks that could not run at all (missing tool, could not start, no launcher, timed out, stopped, budget
+   * used up, a runner problem), as opposed to a check that ran and failed. Normal handoffs still refuse on these; only the
+   * conflict pre-move step reads this list.
+   */
+  couldNotRun: Array<{ name: string; command: string; reason: string }>;
 }
 
 const slug = (s: string) =>
@@ -263,17 +269,22 @@ const missingLine = (output: string): string | undefined =>
     ?.trim()
     .slice(0, 200);
 
-type Verdict = Pick<CheckEvidence, 'status' | 'summary' | 'unfinished'>;
+type Verdict = Pick<CheckEvidence, 'status' | 'summary' | 'unfinished'> & {
+  /** Set when the check could not run (no verdict on the code), as opposed to running and failing. */
+  noRun?: true;
+};
 
 /** What did not produce a verdict, or null when the run ended normally. */
 function noVerdict(timeoutMin: number, c: Captured): Verdict | null {
-  if (c.aborted) return { status: 'error', summary: 'stopped: the shift ended while the check was running' };
+  if (c.aborted)
+    return { status: 'error', summary: 'stopped: the shift ended while the check was running', noRun: true };
   if (c.spawnError !== undefined) {
     return /ENOENT/.test(c.spawnError)
-      ? { status: 'error', summary: `missing tool: ${c.spawnError}`.slice(0, 500) }
-      : { status: 'error', summary: `could not start: ${c.spawnError}`.slice(0, 500) };
+      ? { status: 'error', summary: `missing tool: ${c.spawnError}`.slice(0, 500), noRun: true }
+      : { status: 'error', summary: `could not start: ${c.spawnError}`.slice(0, 500), noRun: true };
   }
-  if (c.timedOut) return { status: 'timeout', summary: `timed out after ${plural(timeoutMin, 'minute')}` };
+  if (c.timedOut)
+    return { status: 'timeout', summary: `timed out after ${plural(timeoutMin, 'minute')}`, noRun: true };
   return null;
 }
 
@@ -282,6 +293,7 @@ const missingTool = (c: Captured): Verdict => {
   return {
     status: 'error',
     summary: `missing tool or script: the command could not run here${line ? ` ("${line}")` : ` (exit ${c.exitCode ?? '?'})`}`,
+    noRun: true,
   };
 };
 
@@ -323,6 +335,7 @@ export function judgePack(timeoutMin: number, c: Captured, a: Attribution): Verd
   return {
     status: 'error',
     summary: `the pack generator could not run here (an environment problem, not a stale pack): ${line ? `"${line}"` : `exit ${c.exitCode ?? '?'}`}`,
+    noRun: true,
   };
 }
 
@@ -537,6 +550,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const changed = new Set(i.changedPaths);
   const evidence: CheckEvidence[] = [];
   const logs: string[] = [];
+  /** Parallel to `evidence`: why the job could not run, when it could not. */
+  const notRuns: Array<string | undefined> = [];
   const sha8 = i.headSha.slice(0, 8);
   const exists = (rel: string) => existsSync(join(i.worktree, rel));
   try {
@@ -589,6 +604,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         elsewhereCount: 0,
       });
       logs.push('');
+      notRuns.push(undefined);
     }
   }
   for (const r0 of handoffUnitRuns(i.units ?? [], i.changedPaths, exists)) {
@@ -606,7 +622,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
 
   const handoffMin = i.handoffBudgetMs ? Math.round(i.handoffBudgetMs / 60_000) : 0;
   /** What one job came to: its evidence row, its log file, and the cache key when the row may be cached. */
-  type JobRow = { ev: CheckEvidence; log: string; cacheKey?: string };
+  type JobRow = { ev: CheckEvidence; log: string; cacheKey?: string; notRun?: string };
   type Group = { started: number; budget: number; deadlineCut: boolean };
   const runJob = async (job: Job, ix: number, group: Group): Promise<JobRow> => {
     const { budget, deadlineCut } = group;
@@ -631,6 +647,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           elsewhereCount: 0,
         },
         log: '',
+        notRun: summary.slice(0, 300),
       });
       if (!isSafeRelativeDir(suite.cwd)) return fail('error', 'the folder must stay inside the repository');
       const nar = job.narrowed;
@@ -719,6 +736,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         // not fatal
       }
       let ev: CheckEvidence;
+      let notRun: string | undefined;
       const budgetCut = cap.timedOut && remaining < job.timeoutMin * 60_000;
       const budgetText = handoffMin
         ? `timed out: the ${handoffMin}-minute handoff budget ran out`
@@ -766,6 +784,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
             : {}),
           ...(env && !budgetCut ? { environment: (env.environment ?? 'test services').slice(0, 200) } : {}),
         };
+        if (env || (verdict.noRun && verdict.status !== 'failed')) notRun = ev.summary.slice(0, 300);
       } else {
         const attributed = job.pack
           ? packAttribution(output, changed)
@@ -792,6 +811,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
             ? { tail: lastLines(cap.output) }
             : {}),
         };
+        if (verdict.noRun) notRun = ev.summary.slice(0, 300);
         if (verdict.status === 'failed') {
           const { own, owed, owedBy } = splitFindings(attributed, i.scope);
           const blockingFindings = i.scope?.defer ? own : attributed.findings;
@@ -836,7 +856,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           }
         }
       }
-      return { ev, log, ...(ev.status !== 'error' && ev.status !== 'timeout' ? { cacheKey: key } : {}) };
+      return {
+        ev,
+        log,
+        ...(ev.status !== 'error' && ev.status !== 'timeout' ? { cacheKey: key } : {}),
+        ...(notRun ? { notRun } : {}),
+      };
     }
   };
   /** Runs the jobs with at most `limit` at once; the rows are pushed in job order, so the report is the same at any limit. */
@@ -862,11 +887,13 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           elsewhereCount: 0,
         },
         log: '',
+        notRun: (err instanceof Error ? err.message : String(err)).slice(0, 300),
       }),
     );
     for (const r of rows) {
       evidence.push(r.ev);
       logs.push(r.log);
+      notRuns.push(r.notRun);
       if (r.cacheKey) i.cache?.set(r.cacheKey, { evidence: r.ev, log: r.log });
     }
   };
@@ -889,16 +916,28 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   // the report holds at most CHECK_EVIDENCE_MAX entries (a project at both caps plus the pack check): blocking ones first
   if (evidence.length > CHECK_EVIDENCE_MAX) {
     const order = evidence
-      .map((e, ix) => ({ e, l: logs[ix] ?? '', rank: checkStatusPasses(e.status) ? 1 : 0, ix }))
+      .map((e, ix) => ({
+        e,
+        l: logs[ix] ?? '',
+        n: notRuns[ix],
+        rank: checkStatusPasses(e.status) ? 1 : 0,
+        ix,
+      }))
       .sort((a, b) => a.rank - b.rank || a.ix - b.ix)
       .slice(0, CHECK_EVIDENCE_MAX)
       .sort((a, b) => a.ix - b.ix);
     evidence.splice(0, evidence.length, ...order.map((o) => o.e));
     logs.splice(0, logs.length, ...order.map((o) => o.l));
+    notRuns.splice(0, notRuns.length, ...order.map((o) => o.n));
   }
 
   const blockingIdx = evidence.flatMap((e, ix) => (checkStatusPasses(e.status) ? [] : [ix]));
   const blocking = blockingIdx.map((ix) => evidence[ix] as CheckEvidence);
+  const couldNotRun = blockingIdx.flatMap((ix) => {
+    const reason = notRuns[ix];
+    const e = evidence[ix] as CheckEvidence;
+    return reason ? [{ name: e.name, command: e.command, reason }] : [];
+  });
   const refusal = blocking.length
     ? refusalText(
         blockingIdx.map((ix) => ({ ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '' })),
@@ -920,5 +959,5 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               : `${n} ${e.status}`;
   });
   const summary = bits.length ? `Checks: ${bits.join('; ')}.` : '';
-  return { evidence, blocking, refusal, summary };
+  return { evidence, blocking, refusal, summary, couldNotRun };
 }

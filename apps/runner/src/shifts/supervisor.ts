@@ -26,6 +26,8 @@ import {
   buildEvidenceProblem,
   CHECKS_POLICY,
   type CheckEvidence,
+  type CheckNotRun,
+  type ConflictMove,
   checkStatusPasses,
   DELEGATE_RPC,
   type DevopsAuditEntry,
@@ -158,6 +160,13 @@ import {
   conflictRefSnapshot,
 } from '../devops/conflict-ff.ts';
 import {
+  CONFLICT_PREP_BUDGET_MS,
+  CONFLICT_SUBMODULE_TIMEOUT_MS,
+  classifyPreMove,
+  type PreMoveResult,
+  submodulesStepOf,
+} from '../devops/conflict-premove.ts';
+import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
   parseDependencyChange,
@@ -264,7 +273,7 @@ import {
 } from '../git/scratch-clone.ts';
 import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
-import { redactGitError } from '../git/submodule-fill.ts';
+import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import {
   abortMerge,
   mergeInProgress,
@@ -338,7 +347,13 @@ import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
-import { type PrepResult, type PrepStep, prepareWorktree, prepNote } from '../toolchain/prepare-worktree.ts';
+import {
+  type PrepResult,
+  type PrepStep,
+  prepareWorktree,
+  prepNote,
+  submoduleInstallDirs,
+} from '../toolchain/prepare-worktree.ts';
 import {
   agentPath,
   describeToolchains,
@@ -619,6 +634,8 @@ export interface SupervisorDeps {
   checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
+  /** Test hook: the offline submodule fill of the conflict pre-move check folder. */
+  fillSubmodules?: typeof fillSubmodules;
   /** Test hook: how a DevOps conflict's scratch clone is made (default: `makeScratchClone`). */
   makeScratchClone?: typeof makeScratchClone;
   /** The upper bound of a scratch clone's fetch in ms (default `SCRATCH_CLONE_TIMEOUT_MS`). */
@@ -756,6 +773,13 @@ interface ActiveShift {
   cardFence?: { before: CardWorktreeSnapshot; startedAtMs: number; ended?: boolean };
   /** T7: a server conflict request: the branch the runner may move after "Resolved:", and the conflict refs at start. */
   conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
+  /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
+  conflictMove?: ConflictMove;
+  /**
+   * GWP-164: the terminal report of a conflict shift being submitted (the runner's checks can take minutes). A second
+   * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
+   */
+  conflictSubmit?: Promise<unknown>;
   finalText?: string;
   progress: Array<{ at: string; kind: 'text' | 'tool' | 'status'; text: string }>;
   env: Record<string, string>;
@@ -3134,41 +3158,14 @@ export class ShiftSupervisor {
     }
     const ms = Date.now() - started;
     if (fills.length === 0) return;
-    const failed = fills.filter((f) => f.status === 'failed');
-    for (const f of failed) {
+    for (const f of fills.filter((x) => x.status === 'failed')) {
       const what = f.path || f.name || 'submodules';
       this.log.warn(
         `could not fill the submodule ${f.name || what} of ${s.msg.shiftId}: ${f.detail ?? 'failed'}`,
       );
       this.addProgress(s, 'status', `the submodule ${what} could not be filled: ${f.detail ?? 'failed'}`);
     }
-    const describe = (f: (typeof fills)[number]) =>
-      `${f.path || f.name || 'submodules'}: ${f.detail ?? f.status}`;
-    if (failed.length) {
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'failed',
-        detail: failed.map(describe).join('; ').slice(0, 400),
-        ms,
-      };
-    } else if (fills.every((f) => f.status === 'skipped')) {
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'skipped',
-        detail: fills.map(describe).join('; ').slice(0, 400),
-        ms,
-      };
-    } else {
-      const skipped = fills.filter((f) => f.status === 'skipped');
-      s.submodulesStep = {
-        name: 'submodules',
-        status: 'done',
-        ...(skipped.length
-          ? { detail: `not filled: ${skipped.map(describe).join('; ')}`.slice(0, 400) }
-          : {}),
-        ms,
-      };
-    }
+    s.submodulesStep = submodulesStepOf(fills, ms);
     this.flushProgress(s);
   }
 
@@ -5465,6 +5462,26 @@ export class ShiftSupervisor {
     return null;
   }
 
+  /** applyConflictFf that never throws: once the move started, the report always carries the runner's conflictMove. */
+  private async applyConflictFfSafe(s: ActiveShift, report: ShiftReport): Promise<void> {
+    try {
+      await this.applyConflictFf(s, report);
+    } catch (err) {
+      const c = s.conflictFf;
+      if (c?.done && !s.conflictMove)
+        s.conflictMove = {
+          target: c.target.kind,
+          branch: c.target.branch.slice(0, 300),
+          repoPath: c.target.repoPath.slice(0, 1000),
+          status: 'not_applied',
+          reason: `the runner could not check the resolution: ${String(err)}`.slice(0, 2000),
+          refusedBy: 'other',
+          checksNotRun: [],
+        };
+      this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: conflict move failed: ${String(err)}`);
+    }
+  }
+
   /** T7: after a terminal "Resolved:" report the runner moves the branch itself, within the bound of conflict-ff.ts. */
   private async applyConflictFf(s: ActiveShift, report: ShiftReport): Promise<void> {
     const c = s.conflictFf;
@@ -5472,13 +5489,37 @@ export class ShiftSupervisor {
     const summary = String((report.data as { summary?: unknown } | undefined)?.summary ?? report.note ?? '');
     if (!/^\s*resolved:/i.test(summary)) return;
     c.done = true;
+    const shiftTag = s.msg.shiftId.slice(0, 8);
+    const move = (
+      m: Omit<ConflictMove, 'target' | 'branch' | 'repoPath' | 'checksNotRun'> & {
+        checksNotRun?: CheckNotRun[];
+      },
+    ) => {
+      s.conflictMove = {
+        target: c.target.kind,
+        branch: c.target.branch.slice(0, 300),
+        repoPath: c.target.repoPath.slice(0, 1000),
+        ...m,
+        ...(m.reason ? { reason: m.reason.slice(0, 2000) } : {}),
+        checksNotRun: (m.checksNotRun ?? []).slice(0, 20),
+      };
+    };
     let checkedSha: string | undefined;
+    let notRun: CheckNotRun[] = [];
+    let quarantineRef: string | undefined;
     // S7: the runner checks the resolution in the scratch clone (guards, then the project's configured checks in the
     // check sandbox) and only then fetches it into the main clone (hardened git, never forced) for T7's move
     if (s.scratchClone) {
       const notMoved = (why: string) => {
+        move({ status: 'not_applied', reason: why, refusedBy: 'other' });
         this.addProgress(s, 'status', `${c.target.branch} was not moved: ${why}`);
-        this.log.warn(`shift ${s.msg.shiftId.slice(0, 8)}: ${c.target.branch} was not moved: ${why}`);
+        this.log.warn(`shift ${shiftTag}: ${c.target.branch} was not moved: ${why}`);
+      };
+      const setAside = (why: string, by: 'guard' | 'check' | 'other', ref: string) => {
+        move({ status: 'set_aside', reason: why, refusedBy: by, quarantineRef: ref });
+        const text = `${c.target.branch} was set aside: ${why}; the resolution is kept on ${ref} in ${c.target.repoPath}`;
+        this.addProgress(s, 'status', text);
+        this.log.warn(`shift ${shiftTag}: ${text}`);
       };
       // Rework 1 (REVIEW B3): read the result only through upload-pack into the main clone's quarantine, never running
       // git with the box-controlled scratch as the repository
@@ -5487,14 +5528,16 @@ export class ShiftSupervisor {
       s.conflictRead = read.catch(() => undefined);
       const q = await read;
       if (!q.ok) return notMoved(q.reason);
-      const refused = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
-      if (refused) return notMoved(refused);
+      const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      if (pre.refused !== null) return setAside(pre.refused, pre.by, q.ref);
+      notRun = pre.notRun;
       try {
         await promoteHandover(c.target.repoPath, q.name, q.sha);
       } catch (err) {
-        return notMoved(String(err));
+        return setAside(String(err), 'other', q.ref);
       }
       checkedSha = q.sha;
+      quarantineRef = q.ref;
     }
     const r = await applyConflictResolution({
       target: c.target,
@@ -5510,40 +5553,127 @@ export class ShiftSupervisor {
       }),
     );
     this.addProgress(s, 'status', r.note);
-    (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${s.msg.shiftId.slice(0, 8)}: ${r.note}`);
+    (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${shiftTag}: ${r.note}`);
+    if (r.moved) {
+      const sha =
+        checkedSha ??
+        (
+          await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined)
+        )?.stdout.trim();
+      move({ status: 'applied', ...(sha ? { sha: sha.slice(0, 64) } : {}), checksNotRun: notRun });
+      if (notRun.length)
+        this.addProgress(
+          s,
+          'status',
+          `checks that did not run before the move (review and test run them again): ${notRun.map((n) => `${n.name} (${n.reason})`).join('; ')}`,
+        );
+    } else if (quarantineRef) {
+      move({ status: 'set_aside', reason: r.note, refusedBy: 'other', quarantineRef });
+    } else {
+      move({ status: 'not_applied', reason: r.note, refusedBy: 'other' });
+    }
     // the runner's own move is the new starting point of the card worktree check
     if (r.moved && s.cardFence) s.cardFence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
   }
 
   /**
-   * quiet-approvals S7: the checks before the runner moves a branch onto a box-made resolution. Returns why not, or null.
-   * The guards (tree_revert, mass deletion) always run; the project's confirmed checks of the repository (sent with a
-   * conflict request) run in the check sandbox (no network) on the resolution. A configured check that fails, or cannot
-   * run on this computer, refuses the move.
+   * quiet-approvals S7 / GWP-164: the checks before the runner moves a branch onto a box-made resolution.
+   * 1. The guards (tree_revert, mass deletion) always run first and always refuse when they trip.
+   * 2. The project's confirmed checks of the repository (sent with a conflict request) run in the check sandbox (no
+   *    network) on a detached worktree of the resolution, after its submodules were filled from registered local clones
+   *    (offline) and its dependencies installed offline from the shared package store.
+   * A check that ran and failed refuses the move. A check that could not run (missing tool, no check sandbox, the offline
+   * install could not finish) does not: it is returned in `notRun`, and review and test run it again.
    */
   private async conflictPreMoveChecks(
     s: ActiveShift,
     mainRepo: string,
     branch: string,
     candidate: string,
-  ): Promise<string | null> {
+  ): Promise<PreMoveResult> {
     const head = (await git(mainRepo, ['rev-parse', `refs/heads/${branch}`])).stdout.trim();
-    if (!head) return `the main clone has no ${branch}`;
+    if (!head) return { refused: `the main clone has no ${branch}`, by: 'other' };
     const g = await resolutionGuards(mainRepo, head, candidate);
-    if (!g.ok) return g.reason;
+    if (!g.ok) return { refused: g.reason, by: 'guard' };
     const suites = s.msg.brief.checks?.suites ?? [];
-    if (suites.length === 0) return null;
+    if (suites.length === 0) return { refused: null, notRun: [] };
     const runs = this.deps.runs;
-    if (!runs) return 'the configured checks cannot run on this computer';
-    // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox
-    const wt = mkdtempSync(join(tmpdir(), 'aom-conflict-check-'));
+    if (!runs)
+      return {
+        refused: null,
+        notRun: suites.map((x) => ({
+          name: x.name.slice(0, 200),
+          command: x.cmd.join(' ').slice(0, 1000),
+          reason: 'the checks cannot run on this computer (no check sandbox)',
+        })),
+      };
+    const shiftKey = s.msg.shiftId.slice(0, 8);
+    // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox; under
+    // the runner's data folder, so the offline install links from the shared store on the same file system
+    const parent = join(this.deps.paths.root, 'conflict-checks');
+    mkdirSync(parent, { recursive: true });
+    const wt = mkdtempSync(join(parent, `${shiftKey}-`));
     rmSync(wt, { recursive: true, force: true });
     const add = await git(mainRepo, ['worktree', 'add', '--detach', '-q', wt, candidate], {
       env: { ...SAFE_GIT_ENV },
     });
-    if (add.exitCode !== 0) return 'the resolution could not be checked out for its checks';
+    if (add.exitCode !== 0)
+      return { refused: 'the resolution could not be checked out for its checks', by: 'other' };
     const tmps: string[] = [];
     try {
+      // offline submodule fill: only registered local clones that already hold the pinned commit (no fetch, no url)
+      let submodules: PrepStep | undefined;
+      let filled: string[] = [];
+      if (existsSync(join(wt, '.gitmodules'))) {
+        const t = Date.now();
+        let fills: SubmoduleFill[];
+        try {
+          fills = await (this.deps.fillSubmodules ?? fillSubmodules)(
+            wt,
+            { findRepo: this.deps.findRepo, offline: true },
+            { onlyUninitialised: true, skipLfsSmudge: true, timeoutMs: CONFLICT_SUBMODULE_TIMEOUT_MS },
+          );
+        } catch (err) {
+          fills = [{ name: '', path: '', status: 'failed', detail: redactGitError(String(err)) }];
+        }
+        submodules = fills.length ? submodulesStepOf(fills, Date.now() - t) : undefined;
+        filled = fills.filter((f) => f.status === 'filled' || f.status === 'present').map((f) => f.path);
+      }
+      this.addProgress(s, 'status', 'installing the dependencies for the checks before the move (offline)');
+      this.flushProgress(s);
+      let prep: PrepResult;
+      try {
+        prep = await (this.deps.prepareWorktree ?? prepareWorktree)({
+          worktree: wt,
+          launch: (argv: string[], key: string) =>
+            runs.checkLaunch({ key: `${shiftKey}-cp-${key}`, worktree: wt, argv, network: 'none' }),
+          platform: process.platform as Platform,
+          trustLockfile: this.deps.config.prepTrustLockfile !== false,
+          budgetMs: CONFLICT_PREP_BUDGET_MS,
+          ...(submodules ? { submodules } : {}),
+          extraDirs: submoduleInstallDirs(wt, filled),
+        });
+      } catch (err) {
+        prep = {
+          ok: false,
+          steps: [{ name: 'prepare', status: 'failed', detail: String(err).slice(0, 400), ms: 0 }],
+        };
+      }
+      const incomplete = prep.steps.filter((x) => x.status !== 'done');
+      const secs = Math.round(prep.steps.reduce((a, x) => a + x.ms, 0) / 1000);
+      const prepProblem = incomplete.length
+        ? incomplete
+            .map((x) => `${x.name}: ${x.detail ?? x.status}`)
+            .join('; ')
+            .slice(0, 300)
+        : '';
+      this.addProgress(
+        s,
+        'status',
+        prepProblem
+          ? `dependencies for the checks not fully installed: ${prepProblem}`
+          : `dependencies for the checks: ${prep.steps.map((x) => x.name).join(', ') || 'nothing to install'} in ${secs}s`,
+      );
       const r = await runHandoffChecks({
         suites,
         worktree: wt,
@@ -5552,7 +5682,7 @@ export class ShiftSupervisor {
         logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'conflict-checks'),
         launch: async (argv: string[], key: string) => {
           const l = await runs.checkLaunch({
-            key: `${s.msg.shiftId.slice(0, 8)}-c-${key}`,
+            key: `${shiftKey}-c-${key}`,
             worktree: wt,
             argv,
             network: 'none',
@@ -5562,13 +5692,15 @@ export class ShiftSupervisor {
           return l;
         },
       });
-      if (r.blocking.length) return `the checks refused the resolution: ${r.refusal}`.slice(0, 1500);
+      const c = classifyPreMove(r, prepProblem);
+      if (c.failed.length) return { refused: c.refusal, by: 'check' };
       this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
-      return null;
+      return { refused: null, notRun: c.notRun };
     } finally {
       for (const t of tmps) rmSync(t, { recursive: true, force: true });
-      await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+      const rm = await git(mainRepo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
       rmSync(wt, { recursive: true, force: true });
+      if (!rm || rm.exitCode !== 0) await git(mainRepo, ['worktree', 'prune']).catch(() => undefined);
     }
   }
 
@@ -5862,8 +5994,27 @@ export class ShiftSupervisor {
     await this.checkCardFence(s);
   }
 
+  /**
+   * GWP-164: a conflict shift's terminal reports run one after the other. The first one moves the branch (guards, offline
+   * install, checks: minutes); an `aom devops-done` retried meanwhile (its client timed out) waits for it and then gets
+   * its answer (already reported, or a fresh attempt after a rejection), never a report without the runner's conflictMove.
+   */
+  private submit(
+    s: ActiveShift,
+    report: ShiftReport,
+  ): Promise<IpcReportResponse | { status: number; error: string }> {
+    if (!s.conflictFf || !isTerminalReport(report)) return this.submitOnce(s, report);
+    const prior = s.conflictSubmit;
+    const run = (async () => {
+      if (prior) await prior.catch(() => undefined);
+      return this.submitOnce(s, report);
+    })();
+    s.conflictSubmit = run;
+    return run;
+  }
+
   /** Validates, guards, attaches runner data, sends `shift.report` and waits for the server's verdict. */
-  private async submit(
+  private async submitOnce(
     s: ActiveShift,
     report: ShiftReport,
   ): Promise<IpcReportResponse | { status: number; error: string }> {
@@ -5909,7 +6060,7 @@ export class ShiftSupervisor {
       if (fenced) return rejected(fenced);
     }
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
-    if (terminal) await this.applyConflictFf(s, report);
+    if (terminal) await this.applyConflictFfSafe(s, report);
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';
@@ -5933,6 +6084,14 @@ export class ShiftSupervisor {
       if (outcome.data === 'testEvidence' && toSend.data && 'e2eChanges' in toSend.data) {
         const { e2eChanges: _forged, ...clean } = toSend.data;
         toSend = { ...toSend, data: clean };
+      }
+      // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
+      if (report.outcomeId === 'devops_done' && toSend.data) {
+        const { conflictMove: _forgedMove, ...clean } = toSend.data;
+        toSend = {
+          ...toSend,
+          data: s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean,
+        };
       }
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a

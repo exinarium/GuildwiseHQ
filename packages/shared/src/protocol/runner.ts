@@ -707,6 +707,13 @@ export const ShiftBriefSchema = z.object({
     })
     .optional(),
   /**
+   * Checks that could not run before the runner applied a DevOps conflict resolution to this branch (review and test
+   * stages): the agent runs each one again in its worktree.
+   */
+  conflictChecksNotRun: z
+    .array(z.object({ name: z.string(), command: z.string(), reason: z.string() }))
+    .optional(),
+  /**
    * lean team, a tester shift: the paths of the card diff and the project's E2E area mapping (absent: the default derived from
    * the E2E folders); the runner picks the specs that belong to the card.
    */

@@ -126,6 +126,12 @@ describe('F1: the scratch clone note', () => {
     expect(n).toContain('git -C /r/agents/a/devops/q/clone status');
     expect(n).toContain('not `cd /r/agents/a/devops/q/clone && git ...`');
   });
+
+  it('GWP-164: DevOps is told to give `aom devops-done` a 15-minute Bash timeout (the runner checks before the move)', () => {
+    const n = scratchCloneNote('/r/agents/a/devops/q/clone', 'main');
+    expect(n).toContain('give `aom devops-done` a Bash timeout of 15 minutes');
+    expect(n).toContain('run the same command again');
+  });
 });
 
 describe('F4: a working @mention commits in the card worktree', () => {
