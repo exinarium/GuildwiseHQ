@@ -103,6 +103,7 @@ import {
   type RepoOpenPrPayload,
   type RepoOpenPrResult,
   type RepoReport,
+  RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
@@ -692,6 +693,11 @@ export class Runner {
   }
   private readonly lastAuthProbe = new Map<string, number>();
   private readonly lastUsageProbe = new Map<string, number>();
+
+  /** Drops a queued, unacknowledged final run.status of this environment (superseded or revived). */
+  private dropRunStatus(envId: string): void {
+    this.outbox.discard((e) => e.type === 'run.status' && e.frame.envId === envId);
+  }
   private limit: ShiftCap;
   /** The shift limit the owner chose on the Workstations page, saved so it holds after a restart (backlog #76). */
   private readonly serverLimitFile: string;
@@ -1178,6 +1184,17 @@ export class Runner {
       appProbe: this.appProbe,
       findRepo: (n) => this.findRepo(n),
       send: (type, payload) => void this.client.send(type as never, payload as never),
+      sendFinal: (payload) => {
+        if (!this.client.isReady) return false;
+        if (this.serverFeatures.has(RUN_STATUS_ACK_FEATURE)) {
+          this.dropRunStatus(String(payload.envId));
+          this.client.send('run.status', payload as never, { acked: true });
+        } else {
+          this.client.send('run.status', payload as never);
+        }
+        return true;
+      },
+      dropFinal: (envId) => this.dropRunStatus(envId),
       log: this.log,
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,

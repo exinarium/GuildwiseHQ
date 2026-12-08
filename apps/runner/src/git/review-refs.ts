@@ -1,5 +1,6 @@
+import { basename } from 'node:path';
 import { isSafeGitRef } from '@aom/shared';
-import { hasRemote } from './git.ts';
+import { hasRemote, redactOriginReason } from './git.ts';
 import { baseMissingOnOrigin, trustedLocalBase } from './local-only.ts';
 import {
   cloneRootOf,
@@ -58,7 +59,9 @@ export async function resolveReviewRefsIn(
   try {
     o = await originBaseAndHeadIn(mr, baseBranch, auth);
   } catch (err) {
-    throw new DiffBaseError(`origin could not be asked for ${baseBranch}: ${String(err).slice(0, 300)}`);
+    throw new DiffBaseError(
+      `origin of ${basename(mr.clone)} could not be asked for ${baseBranch}: ${redactOriginReason(err instanceof Error ? err.message : String(err))}`,
+    );
   }
   const branches = [...new Set([...(o.tip ? [baseBranch] : []), ...(o.head ? [o.head.branch] : [])])];
   // one fetch: what is in the private repository came from origin, hashed on arrival

@@ -478,6 +478,8 @@ export async function previewSetup(
   }
   const reports = await reportsFor(ctx.pool, projectId, c.setup);
   lint.push(...buildSettingsLint(c.setup, reports));
+  if (c.setup.environments.some(hasReleaseCopy))
+    lint.push(...signedReleaseLint(c.setup, await targetsOf(ctx.pool, projectId)));
   const neededSecrets = c.setup.environments.flatMap((e) =>
     e.mode === 'guided' ? buildSecretNames(e).map((s) => ({ env: e, secret: s })) : [],
   );
@@ -582,6 +584,32 @@ export function buildSettingsLint(
           env: e.name,
           message: `${e.name}: the compose file has no service called ${n}`,
         });
+  }
+  return out;
+}
+
+const hasReleaseCopy = (e: DeliverySetup['environments'][number]): boolean =>
+  e.mode === 'guided' && e.steps.some((s) => s.kind === 'copy_runner_release');
+
+/**
+ * Copying the signed runner release belongs to a place that takes only signed runners: elsewhere no release is prepared and
+ * checked for the deploy, so the step would always stop it. Target names are compared case-insensitively, as the runner does.
+ */
+export function signedReleaseLint(
+  setup: DeliverySetup,
+  targets: Array<{ name?: unknown; signing?: unknown }>,
+): Array<{ level: 'error'; code: 'signed_release_unavailable'; env: string; message: string }> {
+  const out: Array<{ level: 'error'; code: 'signed_release_unavailable'; env: string; message: string }> = [];
+  for (const e of setup.environments) {
+    if (!hasReleaseCopy(e)) continue;
+    const t = targets.find((x) => String(x.name ?? '').toLowerCase() === e.target.toLowerCase());
+    if (targetSigning(t as Record<string, any> | undefined)?.required === true) continue;
+    out.push({
+      level: 'error',
+      code: 'signed_release_unavailable',
+      env: e.name,
+      message: `${e.name}: copying the signed runner release belongs to a place that takes only signed runners; ${e.target} does not. Turn on Runner signing for it under Places, or remove the step.`,
+    });
   }
   return out;
 }

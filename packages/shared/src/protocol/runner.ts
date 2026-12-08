@@ -2383,6 +2383,8 @@ export const ChatActivitySchema = msg('chat.activity', {
 export const CHAT_ACTIVITY_FEATURE = 'chat-activity:1';
 /** Announced in `welcome.features` by servers that accept `run.usage` (live usage of a running shift or chat turn, for the provider caps). */
 export const RUN_USAGE_FEATURE = 'run-usage:1';
+/** Announced by servers that ack a final `run.status` (stopped/failed); the runner then sends final statuses through its outbox. */
+export const RUN_STATUS_ACK_FEATURE = 'run-status-ack:1';
 /** Announced by servers that understand explicit delegation (R3b): grants on the start messages, `run.usage` of a delegate, the target-based `delegate.begin`. */
 export const DELEGATE_GRANTS_FEATURE = 'delegate-grants:1';
 /**

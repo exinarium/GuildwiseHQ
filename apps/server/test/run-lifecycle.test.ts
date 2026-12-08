@@ -211,6 +211,42 @@ describe('manual environments', () => {
     expect((await envRow(branch.id)).stop_requested_at).toBeNull();
   });
 
+  it('queued: the queue shows in the DTO, is never idle-stopped, and leaving it restarts the timers', async () => {
+    const { environment: env } = await start({ sources: [{ repoId: w.repoId, branch: 'queued' }] });
+    const waitingFor = { envId: randomUUID(), label: 'GWP-77', ports: [5173] };
+    await status(env.id, 'queued', { activity: 'waiting for the environment of GWP-77 to stop', waitingFor });
+    let dto = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(dto.state).toBe('queued');
+    expect(dto.queue).toMatchObject({ label: 'GWP-77', envId: waitingFor.envId, ports: [5173] });
+    expect(dto.queue.since).toBeTruthy();
+    expect(dto.canStop).toBe(true);
+
+    // a long wait is not idle time
+    w.t.clock.advance(2 * 3600_000);
+    expect((await pastPurpose(w.t.app.ctx, w.t.app.ctx.pool, {})).map((d) => d.id)).not.toContain(env.id);
+
+    await status(env.id, 'starting');
+    dto = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(dto.queue).toBeNull();
+    const row = await envRow(env.id);
+    expect(row.waiting_for).toBeNull();
+    expect(row.queued_at).toBeNull();
+    expect(Math.abs(new Date(row.started_at).getTime() - now())).toBeLessThan(5000);
+    expect(new Date(row.expires_at).getTime()).toBeGreaterThan(now());
+  });
+
+  it('the environment URLs come from its allocated ports', async () => {
+    const { environment: env } = await start({ sources: [{ repoId: w.repoId, branch: 'urls' }] });
+    await status(env.id, 'healthy', {
+      services: [
+        { name: 'server', state: 'healthy', ports: [{ name: 'http', port: 24001 }] },
+        { name: 'web', state: 'healthy', ports: [{ name: 'web', port: 24002 }] },
+      ],
+    });
+    const dto = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(dto.urls).toEqual({ baseUrl: 'http://localhost:24002', apiUrl: 'http://localhost:24001' });
+  });
+
   it('could not stop: a failed report with a stop problem shows Stop again, and a later stopped report clears it', async () => {
     const { environment: env } = await start({ sources: [{ repoId: w.repoId, branch: 'held' }] });
     await call('POST', `/api/runs/${env.id}/stop`, undefined, 202);
@@ -251,6 +287,54 @@ describe('manual environments', () => {
     expect(row.stop_cause).toBe('swept');
     expect(row.state).toBe('stopping');
     expect((await envRow(b.environment.id)).stop_requested_at).toBeNull();
+  });
+});
+
+describe('a repeated final run status', () => {
+  const endedEvents = async (envId: string) =>
+    (await q(`SELECT 1 FROM events WHERE type='RunEnvironmentEnded' AND payload->>'envId'=$1`, [envId]))
+      .length;
+  const acksSince = (from: number): string[] =>
+    r.received
+      .slice(from)
+      .filter((f) => f.type === 'ack')
+      .map((f: any) => f.ackOf);
+
+  it.each(['stopped', 'failed'])(
+    'moves a stopping environment to %s once, and a repeat changes nothing; both are acked',
+    async (final) => {
+      const card = await w.card({ title: `Final ${final} twice` });
+      const id = await testEnvFor(card.id, { state: 'stopping', stop_requested_at: new Date(now()) });
+      const from = r.received.length;
+      const first = r.send('run.status', { envId: id, state: final, services: [], endReason: 'stopped' });
+      await r.barrier();
+      const row1 = await envRow(id);
+      expect(row1.state).toBe(final);
+      expect(row1.stopped_at).not.toBeNull();
+      expect(await endedEvents(id)).toBe(1);
+      const second = r.send('run.status', { envId: id, state: final, services: [], endReason: 'stopped' });
+      await r.barrier();
+      const row2 = await envRow(id);
+      expect(row2.state).toBe(final);
+      expect(new Date(row2.updated_at).getTime()).toBe(new Date(row1.updated_at).getTime());
+      expect(new Date(row2.stopped_at).getTime()).toBe(new Date(row1.stopped_at).getTime());
+      expect(await endedEvents(id)).toBe(1);
+      expect(acksSince(from)).toEqual(expect.arrayContaining([first, second]));
+    },
+  );
+
+  it('acks a final status for an unknown environment and does not ack a live status', async () => {
+    const from = r.received.length;
+    const unknown = r.send('run.status', { envId: randomUUID(), state: 'stopped', services: [] });
+    const live = r.send('run.status', { envId: randomUUID(), state: 'healthy', services: [] });
+    await r.barrier();
+    expect(acksSince(from)).toContain(unknown);
+    expect(acksSince(from)).not.toContain(live);
+  });
+
+  it('the welcome announces run-status-ack:1', () => {
+    const welcome = r.received.find((f) => f.type === 'welcome') as any;
+    expect(welcome?.features).toContain('run-status-ack:1');
   });
 });
 

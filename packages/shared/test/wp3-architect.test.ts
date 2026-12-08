@@ -110,7 +110,7 @@ describe('the architect role', () => {
 
   it('the BA v10 instructions cover the intake flags and the investigation-only finalize; the builder reads the design', () => {
     const ba = getBuiltinRole('ba');
-    expect(ba?.version).toBe(18);
+    expect(ba?.version).toBe(19);
     for (const s of [
       'designNeeded',
       'investigationOnly',
@@ -122,7 +122,7 @@ describe('the architect role', () => {
     // agents never choose the completion action (#52): not even `none` for an investigation-only card
     expect(ba?.instructions).not.toMatch(/--action (pr|merge|push_branch|none)/);
     const builder = getBuiltinRole('builder');
-    expect(builder?.version).toBe(10);
+    expect(builder?.version).toBe(11);
     expect(builder?.instructions).toMatch(/design report/i);
   });
 });

@@ -268,6 +268,31 @@ export type SetupApp = z.infer<typeof SetupAppSchema>;
 
 const Keep = z.number().int().min(0).max(500).default(20);
 
+/** A folder inside the checkout: relative, no '.' or '..' segment, not inside .git. */
+export const CheckoutSubdirSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(
+    /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/,
+    'a folder inside the approved version, like runner-release/ (no leading /)',
+  )
+  .refine(
+    (p) =>
+      !p
+        .replace(/\/$/, '')
+        .split('/')
+        .some((s) => s === '.' || s === '..'),
+    "the folder must stay inside the approved version (no '.' or '..')",
+  )
+  .refine((p) => p.split('/')[0] !== '.git', 'the folder cannot be inside .git');
+
+/** The default folder of the signed runner release inside the checkout. */
+export const DEFAULT_RELEASE_DEST = 'runner-release/';
+
+/** The folder of a copy_runner_release step without its trailing slash. */
+export const releaseDestOf = (s: { dest: string }): string => s.dest.replace(/\/$/, '');
+
 export const DeployStepSchema = z.discriminatedUnion('kind', [
   /** No Docker: back up pg/mysql/sqlite before anything changes; a failed backup stops the deploy. */
   z
@@ -351,6 +376,12 @@ export const DeployStepSchema = z.discriminatedUnion('kind', [
     /** `server`: through ssh on the server (ssh setups only). */
     where: z.enum(['here', 'server']).default('here'),
   }),
+  /** Copy the signed runner release that was checked for this place into the checkout, before the build. */
+  z.object({
+    kind: z.literal('copy_runner_release'),
+    /** Relative to the checkout. */
+    dest: CheckoutSubdirSchema.default(DEFAULT_RELEASE_DEST),
+  }),
 ]);
 export type DeployStep = z.infer<typeof DeployStepSchema>;
 export type DeployStepKind = DeployStep['kind'];
@@ -429,8 +460,9 @@ export type DeliverySetup = z.infer<typeof DeliverySetupSchema>;
 
 /** The steps each kind of hosting may contain. */
 const ALLOWED: Record<SetupEnv['hosting'], DeployStepKind[]> = {
-  this_computer: ['db_backup', 'compose_run', 'compose_up_local', 'custom_command'],
+  this_computer: ['copy_runner_release', 'db_backup', 'compose_run', 'compose_up_local', 'custom_command'],
   ssh: [
+    'copy_runner_release',
     'db_backup',
     'env_backup',
     'build_image_local',
@@ -641,10 +673,36 @@ export function validateEnvShape(
     if (e.hosting === 'ssh' && arrive && runs < kinds.indexOf(arrive as DeployStepKind))
       out.push('The new app must be on the server before the database updates run.');
   }
+  out.push(...validateReleaseCopyShape(e.hosting, e.steps));
   if (e.rollback && e.health.kind !== 'http')
     out.push(
       'Automatic rollback needs a web address (http) health check, so the script can see the site is healthy.',
     );
+  return out;
+}
+
+/** The copy of the signed runner release comes before every build, which happens on this computer. */
+function validateReleaseCopyShape(hosting: SetupEnv['hosting'], steps: DeployStep[]): string[] {
+  const kinds = steps.map((s) => s.kind);
+  const at = kinds.indexOf('copy_runner_release');
+  if (at < 0) return [];
+  const out: string[] = [];
+  const before = 'The signed runner release must be copied before the app is built.';
+  if (hosting === 'this_computer') {
+    if (kinds.some((k, i) => (k === 'compose_up_local' || k === 'compose_run') && i < at)) out.push(before);
+    return out;
+  }
+  if (updateMethodOf({ steps }) === 'build_on_server') {
+    out.push(
+      'The signed runner release is copied into the build on this computer. A server that builds the app itself never gets it: choose Build here and copy it.',
+    );
+    return out;
+  }
+  if (!kinds.includes('build_image_local')) {
+    out.push('Copying the signed runner release needs the step that builds the image on this computer.');
+    return out;
+  }
+  if (kinds.indexOf('build_image_local') < at) out.push(before);
   return out;
 }
 
@@ -768,6 +826,8 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
       return `${s.label}: run ${s.argv.join(' ')} with the new version of the app, before it is restarted. The database is not rolled back if a later step fails.`;
     case 'custom_command':
       return `${s.label} (your own command: ${s.argv.join(' ')}).`;
+    case 'copy_runner_release':
+      return `Copy the signed runner release that was checked for this place into ${s.dest} of the approved version, before it is built. If no signed release was prepared for this deploy, the update stops before anything is built.`;
   }
 }
 

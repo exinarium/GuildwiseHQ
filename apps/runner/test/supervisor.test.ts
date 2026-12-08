@@ -73,7 +73,14 @@ describe('supervisor', () => {
       seen.r = await ctl.post('/v1/report', outcome('approve', 'ok', {}));
       await ctl.post(
         '/v1/report',
-        outcome('approve', 'ok', { score: 5, risk: 'low', riskAnalysis: 'contained' }),
+        outcome('approve', 'ok', {
+          score: 5,
+          risk: 'low',
+          riskAnalysis: 'contained',
+          checklist: {
+            items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+          },
+        }),
       );
     });
     await h!.runShift({ stage: 'build' }); // create the worktree first
@@ -208,6 +215,32 @@ describe('supervisor', () => {
     ).toHaveLength(0);
   });
 
+  it('refuses a reviewer approval without the requirement checklist', async () => {
+    const seen: any = {};
+    await start(async (_i, ctl) => {
+      seen.none = await ctl.post(
+        '/v1/report',
+        outcome('approve', 'ok', { score: 4, risk: 'low', riskAnalysis: 'contained' }),
+      );
+      seen.ok = await ctl.post(
+        '/v1/report',
+        outcome('approve', 'ok', {
+          score: 4,
+          risk: 'low',
+          riskAnalysis: 'contained',
+          checklist: {
+            items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+          },
+        }),
+      );
+    });
+    await h!.runShift({ stage: 'build' });
+    await h!.runShift({ stage: 'review' });
+    expect(seen.none.status).toBe(422);
+    expect(seen.none.json.error).toContain('--checklist-file');
+    expect(seen.ok.status).toBe(200);
+  });
+
   it('refuses a reviewer report without the risk call, accepts it with one (backlog #70)', async () => {
     const seen: any = {};
     await start(async (_i, ctl) => {
@@ -220,6 +253,9 @@ describe('supervisor', () => {
           risk: 'high',
           riskAnalysis: 'Blast radius: the importer',
           qaFocus: 'Import twice',
+          checklist: {
+            items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+          },
         }),
       );
     });
@@ -270,7 +306,14 @@ describe('supervisor', () => {
       if (i.agent.roleKey === 'builder') return;
       seen.r = await ctl.post(
         '/v1/report',
-        outcome('approve', 'ok', { score: 4, risk: 'low', riskAnalysis: 'contained' }),
+        outcome('approve', 'ok', {
+          score: 4,
+          risk: 'low',
+          riskAnalysis: 'contained',
+          checklist: {
+            items: [{ kind: 'acceptance', text: 'c', class: 'required', verdict: 'met', reason: 'ok' }],
+          },
+        }),
       );
     });
     await h!.runShift({ stage: 'build' });

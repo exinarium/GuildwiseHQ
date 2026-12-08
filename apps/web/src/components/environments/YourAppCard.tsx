@@ -1,4 +1,5 @@
 import { useRunPlanOverview } from '../../api/queries/run-plan.ts';
+import { PortVariablesNote } from '../runs/PortVariablesNote.tsx';
 import { RunSettingsTechnical } from '../runs/RunSettingsTechnical.tsx';
 import { RunStepsCard } from '../runs/RunStepsCard.tsx';
 import { Badge, Disclosure, Spinner } from '../ui.tsx';
@@ -41,6 +42,32 @@ export function YourAppCard({ projectId, canEdit }: { projectId: string; canEdit
       collapsible={!!plan && !o.proposal && !o.scan}
     >
       <RunStepsCard projectId={projectId} canEdit={canEdit} />
+      {plan && <PortVariablesNote services={plan.services} />}
+      <Disclosure
+        summary="Running two copies side by side"
+        className="border-t border-line pt-3"
+        data-testid="your-app-side-by-side"
+      >
+        <div className="space-y-2 text-sm text-muted">
+          <p>
+            To run a test copy next to the one already on ports 4600 and 5173, give the server part the port
+            variable <code>AOM_PORT</code> and the website part the port variable <code>AOM_WEB_PORT</code>.
+            On the website part, set <code>{'API_PROXY_TARGET=http://127.0.0.1:${server.port}'}</code> and{' '}
+            <code>API_PROXY_REWRITE_ORIGIN=true</code>.
+          </p>
+          <p>
+            Why: names starting with <code>AOM_</code> are kept for the workstation and cannot be set in a
+            step&apos;s settings, and an env file cannot hold the port of each copy. The website then sends
+            the app&apos;s requests to that copy&apos;s server as if they came from the server&apos;s own
+            address, which the server accepts only while it runs in development mode (the usual &quot;start
+            the server&quot; step), never on a production server.
+          </p>
+          <p>
+            Open the second copy in a private window or another browser profile: the copies share sign-in
+            cookies on <code>localhost</code>.
+          </p>
+        </div>
+      </Disclosure>
       <Disclosure
         summary="Notes for DevOps (technical details)"
         className="border-t border-line pt-3"

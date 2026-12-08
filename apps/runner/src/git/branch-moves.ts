@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { writeFileAtomic } from '../policy/store.ts';
 import { ledgerRepoKey } from './branch-ledger.ts';
 import { type BranchMove, git } from './git.ts';
-import { baseTarget } from './rebase.ts';
+import { withTrustedHistory } from './trusted-history.ts';
 
 /**
  * The runner's own moves of a card branch (a sign-off rewrite, a DevOps conflict-resolution fast-forward):
@@ -115,6 +115,9 @@ export interface RunnerChainInput {
   cardRef?: string;
   baseBranch?: string;
   startSha: string;
+  /** origin's tip of the base read at the shift start (trusted only with `baseFromOrigin`). */
+  baseSha?: string;
+  baseFromOrigin?: boolean;
 }
 
 async function out(cwd: string, args: string[]): Promise<string | null> {
@@ -136,12 +139,16 @@ async function validLink(o: RunnerChainInput, m: RunnerMove): Promise<boolean> {
       await out(o.worktree, ['rev-parse', `${m.to}^{tree}`]),
     ];
     if (!a || !b || a !== b) return false;
-    const base = await baseTarget(o.worktree, o.baseBranch).catch(() => null);
-    if (!base) return false;
-    if (!(await out(o.worktree, ['rev-parse', '--verify', '-q', `${base}^{commit}`]))) return false;
-    const ca = await out(o.worktree, ['rev-list', '--count', m.from, '--not', base]);
-    const cb = await out(o.worktree, ['rev-list', '--count', m.to, '--not', base]);
-    return ca !== null && cb !== null && /^\d+$/.test(ca) && ca === cb;
+    // GWP-108: counted in the runner's private repository from origin's base tip read at the start (else from where
+    // the two histories meet); never from the clone's `origin/<base>` or its object store
+    const trusted = o.baseFromOrigin && o.baseSha ? o.baseSha : null;
+    return withTrustedHistory(o.worktree, async (h) => {
+      const base = trusted ?? (await h.mergeBase(m.from, m.to));
+      if (!base) return false;
+      const ca = await h.only(m.from, [base]);
+      const cb = await h.only(m.to, [base]);
+      return ca.length === cb.length;
+    }).catch(() => false);
   }
   if (m.kind === 'conflict-merge') {
     // a merge commit that builds on the old tip

@@ -35,3 +35,47 @@ describe('resolveProxyTarget', () => {
     });
   });
 });
+
+describe('resolveProxyTarget with API_PROXY_REWRITE_ORIGIN', () => {
+  it.each(['true', 'TRUE', ' True '])('rewrites Origin to API_PROXY_TARGET when the flag is %j', (flag) => {
+    expect(
+      resolveProxyTarget({ API_PROXY_TARGET: 'http://127.0.0.1:21150', API_PROXY_REWRITE_ORIGIN: flag }),
+    ).toEqual({ target: 'http://127.0.0.1:21150', headers: { Origin: 'http://127.0.0.1:21150' } });
+  });
+  it.each([undefined, '', 'false', '1', 'yes', 'on'])('leaves Origin alone when the flag is %j', (flag) => {
+    const result = resolveProxyTarget({
+      API_PROXY_TARGET: 'http://127.0.0.1:21150',
+      API_PROXY_REWRITE_ORIGIN: flag,
+    });
+    expect(result).toEqual({ target: 'http://127.0.0.1:21150' });
+    expect(result).not.toHaveProperty('headers');
+  });
+  it('uses the default target origin when API_PROXY_TARGET is unset', () => {
+    expect(resolveProxyTarget({ API_PROXY_REWRITE_ORIGIN: 'true' })).toEqual({
+      target: DEFAULT_API_PROXY_TARGET,
+      headers: { Origin: DEFAULT_API_PROXY_TARGET },
+    });
+  });
+  it('sends the normalised origin, without a trailing slash', () => {
+    expect(
+      resolveProxyTarget({ API_PROXY_TARGET: 'http://127.0.0.1:21150/', API_PROXY_REWRITE_ORIGIN: 'true' }),
+    ).toEqual({ target: 'http://127.0.0.1:21150', headers: { Origin: 'http://127.0.0.1:21150' } });
+  });
+  it('takes target and Origin from API_PROXY_TARGET when AOM_API_TARGET is also set', () => {
+    expect(
+      resolveProxyTarget({
+        API_PROXY_TARGET: 'http://a:1',
+        AOM_API_TARGET: 'http://b:2',
+        API_PROXY_REWRITE_ORIGIN: 'true',
+      }),
+    ).toEqual({ target: 'http://a:1', headers: { Origin: 'http://a:1' } });
+  });
+  it('keeps the legacy AOM_API_TARGET rewrite when the flag is off', () => {
+    expect(
+      resolveProxyTarget({ AOM_API_TARGET: 'http://127.0.0.1:9999', API_PROXY_REWRITE_ORIGIN: 'false' }),
+    ).toEqual({
+      target: 'http://127.0.0.1:9999',
+      headers: { Origin: 'http://127.0.0.1:9999' },
+    });
+  });
+});

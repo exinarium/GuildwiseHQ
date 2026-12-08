@@ -32,6 +32,7 @@ import {
   QUESTION_WAIT,
   type QuestionShift,
   type QuestionTopic,
+  RequirementChecklistSchema,
   ReviewRisk,
   RISK_ANALYSIS_MAX,
   type RpcMethod,
@@ -520,6 +521,45 @@ export function e2eChangeClaims(p: Parsed): { e2eChangeClaims?: E2eChangeClaim[]
     claims.push({ n: parsed.n, made: false, why: parsed.why.slice(0, 1000) });
   }
   return claims.length > 0 ? { e2eChangeClaims: claims } : {};
+}
+
+/**
+ * `--checklist-file <json>` or `--checklist '<one-line json>'` of `aom review` and `aom finalize`: the requirement
+ * checklist (every requirement and acceptance criterion with class, verdict and reason). Nothing when absent.
+ */
+function checklistData(ctx: AomContext, p: Parsed): Record<string, unknown> {
+  const inline = one(p, 'checklist');
+  const file = one(p, 'checklist-file');
+  if (inline === undefined && file === undefined) return {};
+  if (inline !== undefined && file !== undefined)
+    throw new UsageError('use either --checklist-file or --checklist');
+  let text = inline ?? '';
+  if (file !== undefined) {
+    try {
+      text = ctx.readFile(file);
+    } catch (e) {
+      throw new UsageError(
+        `cannot read --checklist-file ${file} (${(e as NodeJS.ErrnoException).code ?? 'error'}). Write the JSON file in your scratch directory with the Write tool and pass its full path`,
+      );
+    }
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new UsageError(
+      '--checklist-file is not valid JSON: {"items":[{"kind":"requirement|acceptance","text":"...","class":"required|optional","verdict":"met|not_met|deferred","reason":"..."}]}',
+    );
+  }
+  const parsed = RequirementChecklistSchema.safeParse(json);
+  if (!parsed.success)
+    throw new UsageError(
+      `--checklist-file is not a requirement checklist: ${parsed.error.issues
+        .slice(0, 3)
+        .map((i) => `${i.path.join('.') || 'checklist'}: ${i.message}`)
+        .join('; ')}`,
+    );
+  return { checklist: parsed.data };
 }
 
 /** `--risk low|medium|high --risk-file <md> [--qa-focus "<text>"]` of `aom review`: nothing when `--risk` is absent. */
@@ -2018,7 +2058,7 @@ const VERBS: Record<string, Verb> = {
     const note = textFlag(ctx, p, 'note', true) as string;
     // The risk call (backlog #70). Optional here so an older reviewer prompt still works; the runner refuses a reviewer
     // shift's report without it (see the supervisor).
-    const riskData = reviewRiskData(ctx, p);
+    const riskData = { ...reviewRiskData(ctx, p), ...checklistData(ctx, p) };
     if (sub === 'approve') return report(ctx, outcome('approve', note, { score: score(p), ...riskData }));
     if (sub === 'changes') {
       const reasons = many(p, 'reason')
@@ -2498,7 +2538,7 @@ const VERBS: Record<string, Verb> = {
         'agents may not choose the completion action: finalize runs the card\'s own completion action (set by a person on the card, else the project\'s default). Run `aom finalize --note "<note>"` without --action. If the card should land differently, say so in the conversation and ask the manager to change it on the card page.',
       );
     const note = textFlag(ctx, p, 'note', false)?.trim() || 'Finalize';
-    return report(ctx, outcome('finalized', note, {}));
+    return report(ctx, outcome('finalized', note, checklistData(ctx, p)));
   },
   /** BA (batch intake): the terminal command of a ticket of a batch: `aom batch done|ask|skip|fail`. */
   batch: async (ctx, p) => {
@@ -3137,8 +3177,8 @@ export const USAGE = `usage: aom <verb> [options]
   brief --text "<text>"                      planner/architect/BA: write the Card Brief of this card for the builder (about 2000 characters at most)
   publish --file <note.md> [--title "<t>"] [--citations-file <json>] [--path <p>]   checker: publish the verified note
   digest --file <json> [--note "<text>"] | --none   curator: post the digest (empty when nothing qualifies)
-  review approve --score <1-5> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--qa-focus "<what a person should test>"] --note "<text>"
-  review changes --reason <r>[,<r>] --score <1-5> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
+  review approve --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--qa-focus "<what a person should test>"] --note "<text>"
+  review changes --reason <r>[,<r>] --score <1-5> --checklist-file <json in your scratch dir> --risk low|medium|high (--risk-file <md in your scratch dir> | --risk-analysis "<one line>") [--criteria-missed "<c>"]... --note "<text>"
   test suite --name <suite> --status passed|failed|timeout|skipped [--junit <glob>] [--log <file>]   tester: report one suite run (a pass after a failure counts as flaky)
   env info | logs <service> | restart | suites [propose ...]   tester: the running environment (use \`aom-env --timeout <min> -- <cmd>\` to reach it) and the project's suites
   e2e-change --path <spec> [--path <spec>]... --change "<what to change>"   planner/architect/reviewers: record a change to an existing E2E spec; the tester makes it in the Test stage

@@ -780,6 +780,33 @@ describe('environment lifecycle on the panel', () => {
     );
   });
 
+  it('a queued environment says what it waits for, and a running one shows its own URLs', () => {
+    const { unmount } = wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'queued',
+            activity: 'waiting for the environment of GWP-77 to stop',
+            queue: { label: 'GWP-77', envId: ID(51), ports: [5173], since: new Date().toISOString() },
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-state')).toHaveTextContent('Queued');
+    expect(screen.getByTestId('run-queue')).toHaveTextContent(
+      'Queued: waiting for the environment of GWP-77 to stop',
+    );
+    expect(screen.getByTestId('run-queue')).toHaveTextContent('5173');
+    unmount();
+    wrap(
+      <RunPanel
+        env={env({ urls: { baseUrl: 'http://localhost:24002', apiUrl: 'http://localhost:24001' } }) as never}
+      />,
+    );
+    expect(screen.getByTestId('run-urls')).toHaveTextContent('App: http://localhost:24002');
+    expect(screen.getByTestId('run-urls')).toHaveTextContent('API: http://localhost:24001');
+  });
+
   it('a stopped environment says why in plain words', () => {
     wrap(
       <RunPanel

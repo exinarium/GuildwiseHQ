@@ -14,8 +14,8 @@
   {
     "kind": "role",
     "key": "ba",
-    "version": 18,
-    "sha256": "b6cbb4de570a2d89e80e60931990539f6786e89b3471e2403c819959d9d9f33f"
+    "version": 19,
+    "sha256": "d395a43e0697cbfeaab66647d41fc96fc263fbdf09e53e883698c12c7fef5b02"
   },
   {
     "kind": "role",
@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 10,
-    "sha256": "e7eb6c583fa8e6a73b79248460cb3de129097bca4828037a6c2717d9678b8a0d"
+    "version": 11,
+    "sha256": "ed21a72f2f77c647859ce41e582c548acef961999f4a0bf133e987b362c78951"
   },
   {
     "kind": "role",
@@ -110,8 +110,8 @@
   {
     "kind": "role",
     "key": "reviewer",
-    "version": 12,
-    "sha256": "1886ff2c57f3a849a4232634ec72fd1441413a5871c4ef11c79ff198d78715b4"
+    "version": 14,
+    "sha256": "be841dec7dd4323902bea424306b1a26379f8072a330e849596ea977e97873de"
   },
   {
     "kind": "role",

@@ -53,7 +53,7 @@ import { resolveDefinitionIn } from './designer.ts';
 import { resolveDevOpsApprovalIn } from './devops.ts';
 import { environmentQuestionAnswered } from './env-questions.ts';
 import { mergedAnswerNotes } from './escalation.ts';
-import { resolveLargeMergeIn } from './finalize.ts';
+import { resolveLargeMergeIn, resolveRequirementGapIn } from './finalize.ts';
 import { runHygieneForConfirmedRepo, workingBranchAnsweredEvents } from './hygiene.ts';
 import { continueIntake, mappingAnsweredEvents } from './intake.ts';
 import { batchAnsweredEvents, batchDismissedEvents } from './intake-batch.ts';
@@ -476,6 +476,12 @@ async function closeLockedItemIn(
       throw badRequest('wrong_resolution', 'a merge approval is approved or rejected');
     after.workstationToDeliver =
       (await resolveLargeMergeIn(ctx, tx, user, item, resolution, note)) ?? undefined;
+  } else if (item.kind === 'approval' && item.subkind === DESK_SUBKIND.requirementGap) {
+    // The owner decides: Finish anyway (approved) or Keep it open (rejected). Never dismissed, so the card is not left waiting.
+    if (resolution === 'dismissed' || resolution === 'acknowledged')
+      throw badRequest('wrong_resolution', 'decide it: Finish anyway or Keep it open');
+    after.workstationToDeliver =
+      (await resolveRequirementGapIn(ctx, tx, user, item, resolution, note)) ?? undefined;
   } else if (item.kind === 'approval' && item.subkind === SIZE_EXCEPTION_SUBKIND) {
     // A size exception: approved keeps the over-budget pull request as one, rejected sends it back to its author.
     await resolveSizeExceptionIn(ctx, tx, user, item, resolution, note);
