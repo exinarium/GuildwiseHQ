@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { RequirementChecklistSchema } from '../cards/requirement-checklist.ts';
 import { PriorityInput } from '../cards/priority.ts';
+import { RequirementChecklistSchema } from '../cards/requirement-checklist.ts';
 import { IntakeTitleSchema } from '../cards/title.ts';
 import { CardType, RiskTier, StoredCompletionAction, StoredFinalizeAction } from '../cards/types.ts';
 import { ExternalSystem } from '../events/intake.ts';
