@@ -330,4 +330,8 @@ export function CoverCandidates({
 
 /** Whether a post has anything for the picker (pictures or requests); otherwise the page shows today's controls. */
 export const hasCoverPicker = (s: CoverState | undefined): s is CoverState =>
-  !!s && (s.candidates.length > 0 || s.requests.length > 0);
+  // a reply that does not match the schema is logged, not refused: anything else means "no picker"
+  !!s &&
+  Array.isArray(s.candidates) &&
+  Array.isArray(s.requests) &&
+  (s.candidates.length > 0 || s.requests.length > 0);
