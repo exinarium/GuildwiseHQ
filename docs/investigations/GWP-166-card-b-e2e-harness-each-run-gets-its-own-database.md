@@ -291,7 +291,6 @@ AOM_E2E_DB and AOM_E2E_PORT"`, because a free port and a dropped database cannot
   `BASE_URL` (that is, another run's mail). A single run never sees such a message, so it changes nothing there. The
   setup's `deleteMailFor()` can still delete another run's unread mail in a short window: that residual risk is noted
   below and goes on the backlog.
-- `e2e/README.md`: see 4.8.
 
 ### 4.7 Data model / API
 
@@ -300,7 +299,7 @@ for `aom_test_<id>`.
 
 ### 4.8 Docs
 
-`e2e/README.md` (tester, under `e2e/**`). Add a section "Database and port of a run":
+`e2e/README.md` (builder: a Markdown file, so docs, not E2E code). Add a section "Database and port of a run":
 
 - Database: `AOM_E2E_DB` if set (dropped and created at setup, kept afterwards, as before). Otherwise
   `aom_e2e_<AOM_TEST_RUN_ID>`, or `aom_e2e_w<12 hex>` derived from the worktree path. It is created and marked with
@@ -334,13 +333,14 @@ database)".
 
 ## 6. Who builds what
 
-- **Builder** (outside `e2e/**`): `apps/server/test/helpers/run-database.ts` (new), the refactor of
+- **Builder** (outside the E2E code): `apps/server/test/helpers/run-database.ts` (new), the refactor of
   `apps/server/test/global-setup.ts`, `src/db/pool.ts`, `src/app.ts`, `src/dispatcher/dispatcher.ts`, the server unit
-  tests (section 7) and the `docs/ARCHITECTURE.md` line.
-- **Tester** (recorded with `aom e2e-change`, because builders cannot edit `e2e/**`): `e2e/support/env.ts`,
-  `e2e/global-setup.ts`, `e2e/guide-global-setup.ts`, `e2e/playwright.config.ts`, `e2e/support/summary.ts`,
-  `e2e/support/mail.ts`, `e2e/README.md`. Then the test plan runs: one run by hand, a pinned run, the leftover check and
-  two concurrent runs.
+  tests (section 7), and the docs: `e2e/README.md` (Markdown files are docs, not E2E code) and the
+  `docs/ARCHITECTURE.md` line.
+- **Tester** (recorded with `aom e2e-change`, entries 1 and 2, because builders cannot edit E2E code under `e2e/**`):
+  `e2e/support/env.ts`, `e2e/global-setup.ts`, `e2e/guide-global-setup.ts`, `e2e/playwright.config.ts`,
+  `e2e/support/summary.ts`, `e2e/support/mail.ts`. Then the test plan runs: one run by hand, a pinned run, the leftover
+  check and two concurrent runs.
 
 ## 7. Unit tests (builder, apps/server vitest)
 
