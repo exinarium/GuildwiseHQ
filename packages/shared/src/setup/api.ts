@@ -139,6 +139,8 @@ export const TestRunPlanRequestSchema = z.object({
   workstationId: z.uuid(),
   /** Absent: the plan that is saved for that workstation (its own, else the project's). */
   plan: RunPlanSchema.optional(),
+  /** Keep the try running after its verdict (so it can be opened); it then stops when idle or its panel closes. */
+  keep: z.boolean().optional(),
 });
 export type TestRunPlanRequest = z.infer<typeof TestRunPlanRequestSchema>;
 

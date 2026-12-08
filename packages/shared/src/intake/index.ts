@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { RequirementChecklistSchema } from '../cards/requirement-checklist.ts';
+import { PriorityInput } from '../cards/priority.ts';
+import { IntakeTitleSchema } from '../cards/title.ts';
 import { CardType, RiskTier, StoredCompletionAction, StoredFinalizeAction } from '../cards/types.ts';
 import { ExternalSystem } from '../events/intake.ts';
 
@@ -45,7 +47,8 @@ export const CardDraftFieldsSchema = z
 export const CardDraftSchema = z.object({
   /** Project key. Defaults to the project the intake is mapped to. */
   project: z.string().optional(),
-  title: z.string().min(1).max(300),
+  /** A leading "TITLE:" is removed; a title that is empty after that is refused. */
+  title: IntakeTitleSchema,
   cardType: CardType.default('feature'),
   /** One of the project's enabled workflows; absent: the project's default for the card type. */
   workflowKey: z.string().min(1).optional(),
@@ -58,7 +61,8 @@ export const CardDraftSchema = z.object({
   investigationOnly: z.boolean().optional(),
   /** Merge the latest main branch first: only set to false for a reason (e.g. a hotfix on the working branch). */
   mergeMainFirst: z.boolean().nullable().optional(),
-  priority: z.number().int().min(1).max(9).optional(),
+  /** A number 1-9 or a label of the board's priority scale ("Medium"); the server resolves it. Absent: the board default. */
+  priority: PriorityInput.optional(),
   riskTier: RiskTier.optional(),
   /** Repository name or id; optional when the project has exactly one. */
   repo: z.string().optional(),

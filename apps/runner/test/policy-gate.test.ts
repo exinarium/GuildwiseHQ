@@ -407,6 +407,20 @@ describe('deploy env stripping', () => {
     );
     expect(env).toEqual({ DATABASE_URL: 'keep', PATH: '/usr/bin:/bin' });
     expect(isStrippedDeployVar('_JAVA_OPTIONS')).toBe(true);
+    const glibc = [
+      'GLIBC_TUNABLES',
+      'GCONV_PATH',
+      'LOCPATH',
+      'MALLOC_CHECK_',
+      'MALLOC_ARENA_MAX',
+      'MALLOC_PERTURB_',
+    ];
+    const stripped = stripDeployEnv(
+      { ...Object.fromEntries(glibc.map((k) => [k, 'x'])), APP_NAME: 'keep', TZDIR: 'keep' },
+      '/bin',
+    );
+    expect(stripped).toEqual({ APP_NAME: 'keep', TZDIR: 'keep', PATH: '/bin' });
+    for (const k of glibc) expect(isStrippedDeployVar(k)).toBe(true);
     expect(isStrippedDeployVar('APP_NAME')).toBe(false);
   });
 });

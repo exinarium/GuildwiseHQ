@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isGlibcUnsafeEnv } from '@aom/shared';
 import { forbiddenReadPath } from '../read-repos.ts';
 import { redact } from '../secrets/redact.ts';
 import { compareVersions, describeDotnet, selectDotnet } from './dotnet.ts';
@@ -102,13 +103,13 @@ const SECRET_VALUE =
   /\b(sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.)|-----BEGIN [A-Z ]*PRIVATE KEY|:\/\/[^\s/:@]+:[^\s/@]+@|^Bearer\s/i;
 /** Never settable by a toolchain: process control, the runner's own variables, the sandbox identity. */
 const RESERVED =
-  /^(PATH|HOME|USERPROFILE|TMP|TMPDIR|TEMP|SHELL|USER|LOGNAME|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PERL5LIB|RUBYLIB|LD_.*|DYLD_.*|GLIBC_TUNABLES|GCONV_PATH|LOCPATH|MALLOC_.*|AOM_.*|CLAUDE.*|ANTHROPIC.*|GIT_.*|NPM_CONFIG_.*|npm_config_.*|NUGET_.*|DOTNET_CLI_HOME)$/;
+  /^(PATH|HOME|USERPROFILE|TMP|TMPDIR|TEMP|SHELL|USER|LOGNAME|IFS|ENV|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PERL5LIB|RUBYLIB|LD_.*|DYLD_.*|AOM_.*|CLAUDE.*|ANTHROPIC.*|GIT_.*|NPM_CONFIG_.*|npm_config_.*|NUGET_.*|DOTNET_CLI_HOME)$/;
 
 /** Throws `ToolchainError` when the variable may not be set by a toolchain. */
 export function checkEnvVar(key: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
     throw new ToolchainError(`"${key}" is not a valid variable name`);
-  if (RESERVED.test(key))
+  if (RESERVED.test(key) || isGlibcUnsafeEnv(key))
     throw new ToolchainError(`${key} is managed by the runner and cannot be set by a toolchain`);
   if (value.length > 1000 || /[\r\n\0]/.test(value))
     throw new ToolchainError(`the value of ${key} must be one line of at most 1000 characters`);

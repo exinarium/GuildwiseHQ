@@ -51,7 +51,7 @@ import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from '
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
 import { FileFollower, rotateIfBig, tailLines } from './logs.ts';
-import { PortAllocator, type PortRange } from './ports.ts';
+import { checkPortsFree, heldPortsText, PortAllocator, type PortHeld, type PortRange } from './ports.ts';
 import { pidAlive, procStartTime, sameProcess, signalGroup, stopGroup } from './proc.ts';
 import {
   checkTestRootInside,
@@ -63,6 +63,7 @@ import {
   scrubEnv,
   TEST_ROOT_ENV,
 } from './sandbox.ts';
+import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
   type EnvState,
   isLiveEnv,
@@ -131,9 +132,13 @@ export interface RunManagerDeps {
   /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`) when it exists and the tool folder verified. */
   browsersPath?(): string | undefined;
   fetchImpl?: typeof fetch;
+  /** Test hook: replaces `child_process.spawn` for steps, services and stop commands. */
+  spawnImpl?: typeof spawn;
   timing?: Partial<RunTiming>;
   /** Test hook: where services are looked up for ports (default: real sockets). */
   isPortFree?: (port: number) => Promise<boolean>;
+  /** Test hook: the after-stop check of an environment's ports (default: `checkPortsFree`, read-only). */
+  checkPorts?: (ports: number[]) => Promise<PortHeld[]>;
   /** The runner's sandbox setting for the claude-code runtime. Absent: no service sandbox (tests). */
   sandboxMode?(): { mode: SandboxMode; allowUnsandboxed: boolean };
   launcher?: ServiceLauncher;
@@ -340,6 +345,13 @@ export class RunManager {
 
   /** `run.start`: creates the environment and its run worktrees. Idempotent (a redelivered command changes nothing). */
   async startEnv(p: RunStartPayload): Promise<{ ok: boolean; error?: string }> {
+    if (this.envs.has(p.envId)) return { ok: true };
+    // An environment that is being stopped here (a sweep before this start) frees its slot first.
+    if (this.stopping.size > 0)
+      await Promise.race([
+        Promise.all([...this.stopping.values()].map((r) => r.catch(() => undefined))),
+        sleep(this.timing.stopGraceMs + 5000),
+      ]);
     if (this.envs.has(p.envId)) return { ok: true };
     const live = [...this.envs.values()].filter(isLiveEnv).length;
     if (live >= this.deps.maxEnvironments())
@@ -564,12 +576,18 @@ export class RunManager {
       this.deps.send('run.status', { envId: p.envId, state: 'stopped', services: [], endReason: p.reason });
       return;
     }
+    const running = this.stopping.get(env.envId);
+    if (running) return running;
     if (!isLiveEnv(env) && env.state !== 'stopping') {
+      // "Stop again": an environment whose ports were still held runs the teardown and the port check once more.
+      if (env.stopProblem) {
+        const again = this.stopAgain(env).finally(() => this.stopping.delete(env.envId));
+        this.stopping.set(env.envId, again);
+        return again;
+      }
       if (!env.reportedFinal) this.report(env, true);
       return;
     }
-    const running = this.stopping.get(env.envId);
-    if (running) return running;
     const run = this.doStop(env, p.reason).finally(() => this.stopping.delete(env.envId));
     this.stopping.set(env.envId, run);
     return run;
@@ -583,13 +601,70 @@ export class RunManager {
     this.report(env);
     // A manual environment that has a plan keeps its worktrees for a day: Restart revives it with the build outputs.
     const keep = env.purpose === 'manual' && !!env.plan && reason !== 'failed';
-    await this.teardown(env, keep);
+    const { held } = await this.teardown(env, keep);
     if (keep) env.keptUntil = Date.now() + RUN_WORKTREE_KEEP_HOURS * 3600_000;
+    if (held.length > 0) {
+      await this.finishHeld(env, reason, held);
+      return;
+    }
     await this.finish(env, reason === 'failed' ? 'failed' : 'stopped', reason);
   }
 
-  /** Stops every service and step, closes follow, removes the run worktrees (unless they are kept for a restart). */
-  private async teardown(env: EnvState, keepWorktrees = false): Promise<void> {
+  /** "Stop again" on an environment that could not free its ports: services once more, then the port check. */
+  private async stopAgain(env: EnvState): Promise<void> {
+    const { held } = await this.teardown(env, !!env.keptUntil);
+    if (held.length > 0) {
+      env.stopProblem = { ports: held, checkedAt: Date.now() };
+      env.error = `could not stop: ${heldPortsText(held)}`;
+      env.reportedFinal = false;
+      this.save(env);
+      this.report(env, true);
+      return;
+    }
+    this.portsFreed(env);
+  }
+
+  /** The held ports of an environment have freed: it counts as stopped now. */
+  private portsFreed(env: EnvState): void {
+    env.stopProblem = undefined;
+    env.state = 'stopped';
+    env.error = undefined;
+    env.reportedFinal = false;
+    this.save(env);
+    this.report(env, true);
+  }
+
+  /** The services stopped but ports are still held: failed (never stopped), with the ports and their holders. */
+  private async finishHeld(env: EnvState, reason: RunEndReason, held: PortHeld[]): Promise<void> {
+    env.stopProblem = { ports: held, checkedAt: Date.now() };
+    const msg = `could not stop: ${heldPortsText(held)}`;
+    env.error = env.error && env.state === 'failed' ? `${env.error}; ${msg}` : msg;
+    env.state = 'failed';
+    env.endReason = reason;
+    env.activity = undefined;
+    env.endedAt = Date.now();
+    env.reportedFinal = false;
+    for (const s of env.services) if (s.state !== 'failed' && s.state !== 'exited') s.state = 'stopped';
+    this.deps.log.warn(`run ${env.envId}: ${msg}`);
+    this.save(env);
+    this.report(env, true);
+  }
+
+  /** The ports this environment's services were given (only those: other ports are never looked at). */
+  private envPorts(env: EnvState): number[] {
+    return [...new Set(env.services.flatMap((s) => s.ports.map((p) => p.port)))];
+  }
+
+  private checkPorts(ports: number[]): Promise<PortHeld[]> {
+    if (ports.length === 0) return Promise.resolve([]);
+    return this.deps.checkPorts ? this.deps.checkPorts(ports) : checkPortsFree(ports);
+  }
+
+  /**
+   * Stops every service and step, closes follow, removes the run worktrees (unless they are kept for a restart), then
+   * checks (read-only) that the environment's own ports are free again. Returns the ports that are still held.
+   */
+  private async teardown(env: EnvState, keepWorktrees = false): Promise<{ held: PortHeld[] }> {
     this.unfollow(env.envId);
     for (const s of env.steps) if (s.status === 'running') this.killStep(env, s);
     const order =
@@ -599,8 +674,12 @@ export class RunManager {
       const svc = env.services.find((s) => s.def.name === o.name);
       if (svc) await this.stopService(env, svc);
     }
+    const held = await this.checkPorts(this.envPorts(env)).catch((e) => {
+      this.deps.log.warn(`run ${env.envId}: the port check failed: ${String(e)}`);
+      return [] as PortHeld[];
+    });
     if (env.runTmp) rmSync(env.runTmp, { recursive: true, force: true });
-    if (keepWorktrees) return;
+    if (keepWorktrees) return { held };
     for (const src of env.sources) {
       await removeWorktree({ path: src.path, deleteBranch: false, roots: [this.deps.paths.worktrees] }).catch(
         (e) => this.deps.log.warn(`could not remove the run worktree ${src.path}: ${String(e)}`),
@@ -615,6 +694,7 @@ export class RunManager {
         // not empty or gone
       }
     }
+    return { held };
   }
 
   private async finish(
@@ -624,11 +704,15 @@ export class RunManager {
     error?: string,
   ): Promise<void> {
     if (!isLiveEnv(env) && env.state === state && env.endedAt) return;
-    if (error && state === 'failed') {
-      // cleanup also on a failed start
-      await this.teardown(env).catch(() => undefined);
-    } else if (error && reason === 'runner_restarted') {
-      await this.teardown(env).catch(() => undefined);
+    if ((error && state === 'failed') || (error && reason === 'runner_restarted')) {
+      // cleanup also on a failed start; the ports must be proved free like on any stop
+      const r = await this.teardown(env).catch(() => ({ held: [] as PortHeld[] }));
+      if (r.held.length > 0) {
+        if (error) env.error = error;
+        env.state = 'failed';
+        await this.finishHeld(env, reason, r.held);
+        return;
+      }
     }
     env.state = state;
     env.endReason = reason;
@@ -918,6 +1002,7 @@ export class RunManager {
       env.endReason = undefined;
       env.error = undefined;
       env.keptUntil = undefined;
+      env.stopProblem = undefined;
       env.reportedFinal = false;
     }
     env.state = 'starting';
@@ -986,6 +1071,7 @@ export class RunManager {
       ...(env.rebaseConflictFiles ? { rebaseConflictFiles: env.rebaseConflictFiles.slice(0, 200) } : {}),
       ...(env.rebaseError ? { rebaseError: env.rebaseError } : {}),
       ...(dockerOf(env) ? { docker: dockerOf(env) } : {}),
+      ...(env.stopProblem ? { stopProblem: env.stopProblem } : {}),
     };
   }
 
@@ -1260,6 +1346,17 @@ export class RunManager {
     );
   }
 
+  /** The whole environment of a process that runs bwrap: an allow-list, never a copy of the runner's environment. */
+  private bwrapHostEnv(tmp: string): Record<string, string> {
+    return {
+      PATH: this.baseEnv(true).PATH ?? '',
+      HOME: this.deps.realHome ?? homedir(),
+      LANG: 'C.UTF-8',
+      LC_ALL: 'C.UTF-8',
+      TMPDIR: tmp,
+    };
+  }
+
   private scrubbedEnv(): Record<string, string> {
     const out = scrubEnv(process.env);
     const dirs = this.deps.pathDirs?.() ?? [];
@@ -1298,11 +1395,11 @@ export class RunManager {
     /** A CI step: refuse instead of running outside the sandbox (default false: the handoff checks keep their fallback). */
     requireSandbox?: boolean;
     /**
-     * CI steps and handoff checks: bwrap itself starts with only PATH, HOME, LANG, LC_ALL and TMPDIR, and the sandbox
+     * Always on for a sandboxed launch: bwrap itself starts with only PATH, HOME, LANG, LC_ALL and TMPDIR, and the sandbox
      * environment goes in over fd 3 (`--args 3`: `--clearenv`, `--setenv K V`...), never in the world-readable command line.
-     * Only applies when sandboxed.
+     * Accepted for older callers; there is no way to turn it off.
      */
-    minimalHostEnv?: boolean;
+    minimalHostEnv?: true;
     /**
      * A unit run: one private writable folder outside every tmp root (`<tmp>/test-root`, bound at
      * `<runner root>/check-test-root`), passed as `AOM_TEST_TMP`. Only when sandboxed; it goes with `tmp`.
@@ -1402,29 +1499,18 @@ export class RunManager {
     if (testRoot) env[TEST_ROOT_ENV] = testRoot.inside;
     else delete env[TEST_ROOT_ENV];
     const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
-    if (kind === 'sandboxed' && o.minimalHostEnv) {
-      const fdArgs = ['--clearenv'];
-      for (const [k, v] of Object.entries(env)) {
-        // fd 3 is NUL-separated: a NUL in a name or value would add bwrap options of its own (fail closed, as spawn did)
-        if (k.includes('\0') || k.includes('=') || v.includes('\0')) {
-          forwards?.close();
-          throw new Error(
-            `the environment variable ${JSON.stringify(k.replace(/\0/g, ''))} has a name or value that cannot be passed to the sandbox (NUL byte or "=" in the name)`,
-          );
-        }
-        fdArgs.push('--setenv', k, v);
+    if (kind === 'sandboxed') {
+      let fdArgs: string[];
+      try {
+        fdArgs = sandboxEnvArgs(env);
+      } catch (err) {
+        forwards?.close();
+        throw err;
       }
       return {
         cmd,
         args: ['--args', '3', ...args],
-        // an allow-list, never a copy of the runner's or the job's environment
-        env: {
-          PATH: this.baseEnv(true).PATH ?? '',
-          HOME: this.deps.realHome ?? homedir(),
-          LANG: 'C.UTF-8',
-          LC_ALL: 'C.UTF-8',
-          TMPDIR: tmp,
-        },
+        env: this.bwrapHostEnv(tmp),
         fdArgs,
         sandbox: 'sandboxed',
         tmp,
@@ -1437,7 +1523,7 @@ export class RunManager {
       cmd,
       args,
       env,
-      sandbox: kind === 'sandboxed' ? 'sandboxed' : 'off',
+      sandbox: 'off',
       tmp,
       ...testRootOut,
       network,
@@ -1462,11 +1548,14 @@ export class RunManager {
     cmd: string;
     args: string[];
     env: Record<string, string>;
+    /** Sandboxed: the sandbox environment, for bwrap's fd 3 (`--args 3`). */
+    fdArgs?: string[];
     sandbox: 'sandboxed' | 'docker' | 'off';
   }> {
     const sandbox = await this.sandboxKind(argv, o.docker);
     let cmd = argv[0] as string;
     let args = argv.slice(1);
+    let fdArgs: string[] | undefined;
     if (sandbox === 'sandboxed') {
       this.ensureRunTmp(env);
       const cacheRoot = sharedCacheRoot(this.deps.paths);
@@ -1483,10 +1572,15 @@ export class RunManager {
         argv,
       );
       cmd = c.cmd;
-      args = c.args;
+      // the sandbox environment goes over fd 3 (`--clearenv` first), never into bwrap's own environment or command line
+      fdArgs = sandboxEnvArgs({ ...this.baseEnv(true), ...extraEnv });
+      args = ['--args', '3', ...c.args];
       this.warnSandbox(c.warning);
     }
-    const childEnv = { ...this.baseEnv(sandbox === 'sandboxed'), ...extraEnv };
+    const childEnv =
+      sandbox === 'sandboxed'
+        ? this.bwrapHostEnv(env.runTmp as string)
+        : { ...this.baseEnv(false), ...extraEnv };
     // Services leave the runner's cgroup (systemd scope) so a runner restart or update does not kill them.
     if (o.service && (await this.launcher.scopeAvailable())) {
       let inner = [cmd, ...args];
@@ -1505,7 +1599,7 @@ export class RunManager {
       cmd = c.cmd;
       args = c.args;
     }
-    return { cmd, args, env: childEnv, sandbox };
+    return { cmd, args, env: childEnv, ...(fdArgs ? { fdArgs } : {}), sandbox };
   }
 
   private checkEnv(env: Record<string, string>): void {
@@ -1611,12 +1705,13 @@ export class RunManager {
           const l = await this.launch(env, step.cmd, extra, { docker: false });
           step.sandbox = l.sandbox;
           writeSync(fd, `[aom] ${formatCommandLine(step.cmd)}${sandboxNote(l.sandbox)}\n`);
-          const child = spawn(l.cmd, l.args, {
+          const child = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
             cwd,
             env: l.env,
             detached: true,
-            stdio: ['ignore', fd, fd],
+            stdio: l.fdArgs ? ['ignore', fd, fd, 'pipe'] : ['ignore', fd, fd],
           });
+          if (l.fdArgs) writeFdArgs(child, l.fdArgs);
           (child as unknown as { aomStep?: boolean }).aomStep = true;
           stepProcs.set(`${env.envId}/${step.name.toLowerCase()}`, child);
           const timer = setTimeout(() => {
@@ -1663,6 +1758,8 @@ export class RunManager {
 
   private heldPorts(): Set<number> {
     const held = new Set<number>();
+    for (const e of this.envs.values())
+      if (e.stopProblem) for (const p of e.stopProblem.ports) held.add(p.port);
     for (const e of this.envs.values())
       if (isLiveEnv(e))
         for (const s of e.services)
@@ -1874,12 +1971,13 @@ export class RunManager {
       });
       svc.sandbox = l.sandbox;
       writeSync(fd, `[aom] starting ${svc.def.name}: ${formatCommandLine(argv)}${sandboxNote(l.sandbox)}\n`);
-      const child = spawn(l.cmd, l.args, {
+      const child = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
         cwd: resolve(src.path, svc.def.cwd),
         env: l.env,
         detached: true, // setsid: its own process group, so the whole tree can be stopped and it survives the runner
-        stdio: ['ignore', fd, fd],
+        stdio: l.fdArgs ? ['ignore', fd, fd, 'pipe'] : ['ignore', fd, fd],
       });
+      if (l.fdArgs) writeFdArgs(child, l.fdArgs);
       svc.state = 'starting';
       svc.lastError = undefined;
       svc.exitCode = undefined;
@@ -2050,14 +2148,24 @@ export class RunManager {
     const prev = svc.state;
     if (!keepState) svc.state = 'stopped';
     const pid = svc.pid;
-    if (pid && (await sameProcess(pid, svc.startTime ?? null).catch(() => true))) {
+    if (pid && (await sameProcess(pid, svc.startTime ?? null).catch(() => false))) {
       if (svc.def.stopCmd && prev !== 'exited') {
         const src = env.sources.find((s) => s.repoId === svc.def.repoId);
         if (src) await this.runStopCmd(env, svc, src);
       }
-      await stopGroup(pid, this.timing.stopGraceMs);
-    } else if (pid) {
-      signalGroup(pid, 'SIGKILL'); // stragglers of a leader that has gone
+    }
+    if (pid) {
+      // The whole group, until it is empty; a group that is no longer ours (a reused pid) is never signalled, while the
+      // stragglers of a leader that has gone still are (ownGroup).
+      const { survivors } = await stopGroup(pid, svc.startTime ?? null, this.timing.stopGraceMs).catch(
+        () => ({
+          survivors: [] as number[],
+        }),
+      );
+      if (survivors.length > 0) {
+        svc.lastError = `${survivors.length} process${survivors.length === 1 ? '' : 'es'} did not stop (${survivors.slice(0, 5).join(', ')})`;
+        this.deps.log.warn(`run ${env.envId}: service ${svc.def.name}: ${svc.lastError}`);
+      }
     }
     svc.pid = undefined;
     for (const w of rt.waiters.splice(0)) w();
@@ -2071,12 +2179,13 @@ export class RunManager {
           const l = await this.launch(env, svc.def.stopCmd as string[], this.serviceEnv(env, svc), {
             docker: svc.def.docker,
           });
-          const c = spawn(l.cmd, l.args, {
+          const c = (this.deps.spawnImpl ?? spawn)(l.cmd, l.args, {
             cwd: resolve(src.path, svc.def.cwd),
             env: l.env,
-            stdio: 'ignore',
+            stdio: l.fdArgs ? ['ignore', 'ignore', 'ignore', 'pipe'] : 'ignore',
             detached: true,
           });
+          if (l.fdArgs) writeFdArgs(c, l.fdArgs);
           const t = setTimeout(() => {
             if (c.pid) signalGroup(c.pid, 'SIGKILL');
             done();
@@ -2332,6 +2441,20 @@ export class RunManager {
   private async tick(): Promise<void> {
     const now = Date.now();
     for (const env of [...this.envs.values()]) {
+      // An environment that could not free its ports: re-checked every 30 s (read-only; nothing is signalled here).
+      if (env.stopProblem && !this.stopping.has(env.envId)) {
+        if (now - env.stopProblem.checkedAt >= STOP_PROBLEM_RECHECK_MS) {
+          const ports = env.stopProblem.ports.map((p) => p.port);
+          const held = await this.checkPorts(ports).catch(() => env.stopProblem?.ports ?? []);
+          if (!env.stopProblem) continue;
+          if (held.length === 0) this.portsFreed(env);
+          else {
+            env.stopProblem = { ports: held, checkedAt: Date.now() };
+            this.save(env);
+          }
+        }
+        continue;
+      }
       if (!isLiveEnv(env) || env.state === 'stopping') continue;
       // safety net for a server that cannot be reached: the runner honours the expiry itself, a while later
       if (Date.parse(env.ttlAt) + this.timing.ttlGraceMs < now) {
@@ -2358,6 +2481,9 @@ export class RunManager {
     }
   }
 }
+
+/** How often an environment that could not free its ports is checked again. */
+export const STOP_PROBLEM_RECHECK_MS = 30_000;
 
 /** Running setup steps (process handles are not part of the saved state). */
 const stepProcs = new Map<string, import('node:child_process').ChildProcess>();

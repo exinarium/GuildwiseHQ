@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { IntegrationSuiteSchema } from '@aom/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { capture, type LaunchOptions, runHandoffChecks } from '../src/checks/run.ts';
+import { RegressionUnits } from '../src/checks/regression-units.ts';
+import { capture, type LaunchOptions, runHandoffChecks, withExtraEnv } from '../src/checks/run.ts';
 import { type CiJobsInput, runCiJobs } from '../src/ci/run-jobs.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { RunManager } from '../src/runs/manager.ts';
 import { ServiceLauncher } from '../src/runs/sandbox.ts';
+import { prepareWorktree } from '../src/toolchain/prepare-worktree.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -163,12 +165,14 @@ describe('minimal host environment of the bwrap process', () => {
     expect(spawned).toHaveLength(0);
   });
 
-  it('checkLaunch without the flag is unchanged: full scrubbed env, no fdArgs', async () => {
+  it('checkLaunch without the flag is minimal too (the default)', async () => {
     vi.stubEnv('RUNNER_ONLY', 'x');
     const l = await sandboxed().checkLaunch({ key: 'k', worktree: tmp(), argv: ['true'] });
-    expect(l.fdArgs).toBeUndefined();
-    expect(l.args[0]).not.toBe('--args');
-    expect(l.env.RUNNER_ONLY).toBe('x');
+    expect(l.fdArgs?.[0]).toBe('--clearenv');
+    expect(l.args.slice(0, 2)).toEqual(['--args', '3']);
+    expect(Object.keys(l.env).sort()).toEqual(HOST_KEYS);
+    expect(l.env).not.toHaveProperty('RUNNER_ONLY');
+    expect(setenvs(l.fdArgs ?? []).RUNNER_ONLY).toBe('x');
   });
 
   it('a CI job: glibc variables never reach the host env or the sandbox; ordinary ones do, inside only', async () => {
@@ -310,5 +314,151 @@ describe('minimal host environment of the bwrap process', () => {
       spy,
     );
     expect(r.exitCode).toBe(1);
+  });
+});
+
+const MARKERS = ['GWP_FAKE_API_TOKEN', 'RUNNER_ONLY', 'LD_PRELOAD', 'GLIBC_TUNABLES', 'MALLOC_ARENA_MAX'];
+function stubMarkers(): void {
+  vi.stubEnv('GWP_FAKE_API_TOKEN', 'fake-marker');
+  vi.stubEnv('RUNNER_ONLY', 'x');
+  vi.stubEnv('LD_PRELOAD', '');
+  vi.stubEnv('GLIBC_TUNABLES', 'glibc.malloc.check=0');
+  vi.stubEnv('MALLOC_ARENA_MAX', '2');
+}
+function expectMinimal(s: Spawned): void {
+  expect(Object.keys(s.env).sort()).toEqual(HOST_KEYS);
+  for (const k of MARKERS) expect(s.env).not.toHaveProperty(k);
+  expect(s.args.slice(0, 2)).toEqual(['--args', '3']);
+  expect(s.args.join('\0')).not.toContain('fake-marker');
+}
+
+describe('every sandboxed launch has the minimal host env (GWP-107)', () => {
+  it('withExtraEnv: unsandboxed merges into env, sandboxed appends to fd 3', () => {
+    const plain = withExtraEnv({ cmd: 'x', args: [], env: { A: '1' } }, { B: '2' });
+    expect(plain.env).toEqual({ A: '1', B: '2' });
+    const box = withExtraEnv({ cmd: 'x', args: [], env: { H: '1' }, fdArgs: ['--clearenv'] }, { B: '2' });
+    expect(box.env).toEqual({ H: '1' });
+    expect(box.fdArgs).toEqual(['--clearenv', '--setenv', 'B', '2']);
+    expect(() => withExtraEnv({ cmd: 'x', args: [], env: {}, fdArgs: [] }, { B: 'a\0b' })).toThrow(
+      /cannot be passed to the sandbox/,
+    );
+  });
+
+  it('worktree preparation installs: host env minimal; CI and trust-lockfile variables are inside the box', async () => {
+    stubMarkers();
+    const mgr = sandboxed([tmp('mhe-bin-')]);
+    const wt = tmp('mhe-prep-');
+    const spawned: Spawned[] = [];
+    const run = (trustLockfile?: boolean) =>
+      prepareWorktree({
+        worktree: wt,
+        launch: (argv: string[], key: string) =>
+          mgr.checkLaunch({ key, worktree: wt, argv, network: 'none' }),
+        stacks: () => [{ id: 'node', steps: [{ name: 'pnpm install', cmd: 'pnpm', args: ['install'] }] }],
+        spawnImpl: fakeSpawn(spawned),
+        platform: 'linux',
+        ...(trustLockfile === undefined ? {} : { trustLockfile }),
+      } as never);
+    await run();
+    await run(false);
+    expect(spawned).toHaveLength(2);
+    for (const s of spawned) {
+      expectMinimal(s);
+      expect(setenvs(s.fd3)).toMatchObject({ CI: 'true', pnpm_config_offline: 'true', HOME: '/tmp/home' });
+    }
+    expect(setenvs(spawned[0]?.fd3 ?? []).pnpm_config_trust_lockfile).toBe('true');
+    expect(setenvs(spawned[1]?.fd3 ?? [])).not.toHaveProperty('pnpm_config_trust_lockfile');
+  });
+
+  it('regression units: host env minimal; the check env is inside the box', async () => {
+    stubMarkers();
+    const mgr = sandboxed();
+    const wt = tmp('mhe-reg-');
+    const spawned: Spawned[] = [];
+    const reg = new RegressionUnits({
+      suites: [
+        IntegrationSuiteSchema.parse({
+          name: 'units',
+          repoId: '019e3f6a-7b1c-7a2d-8c3e-0123456789a1',
+          kind: 'unit',
+          cmd: ['sh', '-c', 'exit 0'],
+          cwd: '.',
+        }),
+      ],
+      worktree: wt,
+      logDir: tmp('mhe-reglog-'),
+      launch: (argv: string[], key: string) => mgr.checkLaunch({ key, worktree: wt, argv, network: 'host' }),
+      report: async () => {},
+      spawnImpl: fakeSpawn(spawned),
+    } as never);
+    await reg.start();
+    expect(spawned.length).toBeGreaterThan(0);
+    for (const s of spawned) {
+      expectMinimal(s);
+      expect(setenvs(s.fd3)).toMatchObject({ NO_COLOR: '1', pnpm_config_offline: 'true', HOME: '/tmp/home' });
+    }
+  });
+
+  const runEnv = () => ({ envId: 'abcdef0123456789', sources: [{ path: tmp('mhe-src-') }] });
+  const launchOf = (mgr: RunManager, extra: Record<string, string>, service?: string) =>
+    (
+      mgr as unknown as {
+        launch: (
+          e: unknown,
+          a: string[],
+          x: Record<string, string>,
+          o: unknown,
+        ) => Promise<{
+          cmd: string;
+          args: string[];
+          env: Record<string, string>;
+          fdArgs?: string[];
+        }>;
+      }
+    ).launch(runEnv(), ['node', 'x.js'], extra, { docker: false, ...(service ? { service } : {}) });
+
+  it('run step and service launch: host env minimal, the own variables only in fd 3', async () => {
+    stubMarkers();
+    const mgr = sandboxed([tmp('mhe-bin-')]);
+    (mgr as unknown as { launcher: ServiceLauncher }).launcher = new ServiceLauncher({
+      platform: 'linux',
+      probeBwrap: async () => true,
+      probeNetns: async () => true,
+      probeScope: async () => false,
+    });
+    const l = await launchOf(mgr, { MY_VAR: '1', SVC_SECRET: 'fake-marker', PORT: '43001' });
+    expect(Object.keys(l.env).sort()).toEqual(HOST_KEYS);
+    for (const k of [...MARKERS, 'MY_VAR', 'SVC_SECRET', 'PORT']) expect(l.env).not.toHaveProperty(k);
+    expect(l.args.slice(0, 2)).toEqual(['--args', '3']);
+    expect(l.args.join('\0')).not.toContain('fake-marker');
+    expect(l.fdArgs?.[0]).toBe('--clearenv');
+    expect(setenvs(l.fdArgs ?? [])).toMatchObject({
+      MY_VAR: '1',
+      SVC_SECRET: 'fake-marker',
+      PORT: '43001',
+      HOME: '/tmp/home',
+      TMPDIR: '/tmp',
+    });
+  });
+
+  it('scoped service: bus variables go to systemd-run only, bwrap still reads fd 3', async () => {
+    stubMarkers();
+    vi.stubEnv('XDG_RUNTIME_DIR', '/run/user/1');
+    const mgr = sandboxed();
+    (mgr as unknown as { launcher: ServiceLauncher }).launcher = new ServiceLauncher({
+      platform: 'linux',
+      probeBwrap: async () => true,
+      probeNetns: async () => true,
+      probeScope: async () => true,
+    });
+    const l = await launchOf(mgr, { PORT: '43001' }, 'web');
+    expect(l.cmd).toBe('systemd-run');
+    const joined = l.args.join(' ');
+    expect(joined).toContain('env -u XDG_RUNTIME_DIR');
+    expect(joined).toContain('bwrap --args 3');
+    for (const k of MARKERS) expect(l.env).not.toHaveProperty(k);
+    expect(l.env.XDG_RUNTIME_DIR).toBe('/run/user/1');
+    expect(l.fdArgs?.[0]).toBe('--clearenv');
+    expect(setenvs(l.fdArgs ?? [])).not.toHaveProperty('XDG_RUNTIME_DIR');
   });
 });

@@ -8,6 +8,7 @@ import {
   NON_FIELD_COLUMNS,
   parseCardFields,
   type RunnerToServerOf,
+  resolvePriority,
   SPEC_CARD_OUTCOME,
   type SpecCardData,
   SpecCardDataSchema,
@@ -36,6 +37,7 @@ import {
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { graphsEnabled } from './graph.ts';
 import { needsSplitBaFailedIn, needsSplitRecord } from './needs-split.ts';
+import { boardPriorityScale } from './priority-scale.ts';
 import type { ReportResult } from './shifts.ts';
 import { vaultForProject } from './vaults.ts';
 
@@ -222,6 +224,9 @@ export async function buildSpecCardTask(
     fields,
     missing: split.fields,
     listFields: split.lists,
+    priorityScale: await boardPriorityScale(db, card.project_id),
+    ...(typeof card.priority === 'number' ? { priority: card.priority } : {}),
+    docsNeeded: card.docs_needed === true,
     ...(split.scoping ? { chooseRepo: true, repos: await scopingRepos(db, card.project_id), by } : {}),
     ...(await needsSplitTaskPart(db, card)),
   };
@@ -315,6 +320,15 @@ interface ChildPlan {
   fields: Record<string, unknown>;
   designNeeded: boolean | undefined;
   investigationOnly: boolean | undefined;
+  /** The child's own value, else the parent's: used for both the specify check and the created card. */
+  docsNeeded: boolean;
+  priority: number;
+}
+
+/** What every split child inherits unless it sets its own (the report's value, else the card's). */
+export interface SplitInherited {
+  docsNeeded: boolean;
+  priority: number;
 }
 
 /**
@@ -326,13 +340,25 @@ async function planSplit(
   tx: Tx,
   card: Row,
   split: SpecCardSplitChild[],
+  inherited: SplitInherited,
 ): Promise<{ plans: ChildPlan[] } | { problems: string[] }> {
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   const parentWf = await loadWorkflowById(tx, card.workflow_version_id);
+  const scale = await boardPriorityScale(tx, card.project_id);
   const problems: string[] = [];
   const plans: ChildPlan[] = [];
   for (const [i, child] of split.entries()) {
     const at = `child ${i + 1} (${child.title.slice(0, 60)})`;
+    const docsNeeded = child.docsNeeded ?? inherited.docsNeeded;
+    let priority = inherited.priority;
+    if (child.priority !== undefined) {
+      const r = resolvePriority(child.priority, scale);
+      if (!r.ok) {
+        problems.push(`${at}: priority ${r.error}`);
+        continue;
+      }
+      priority = r.value;
+    }
     let repoId: string;
     try {
       repoId = await resolveRepo(tx, card.project_id, child.repo);
@@ -383,11 +409,11 @@ async function planSplit(
       cardType,
       repoId,
       completionAction: card.completion_action ?? null,
-      docsNeeded: card.docs_needed === true,
+      docsNeeded,
       designNeeded: flags.designNeeded,
       investigationOnly: flags.investigationOnly,
       riskTier: null,
-      priority: card.priority,
+      priority,
       fields: parsed.data,
     } as never);
     if (missing.length) {
@@ -404,6 +430,8 @@ async function planSplit(
       fields: parsed.data as Record<string, unknown>,
       designNeeded,
       investigationOnly,
+      docsNeeded,
+      priority,
     });
   }
   return problems.length ? { problems } : { plans };
@@ -447,9 +475,10 @@ async function applySplit(
   shift: Row,
   card: Row,
   split: SpecCardSplitChild[],
+  inherited: SplitInherited,
   splitMode = false,
 ): Promise<ReportResult> {
-  const planned = await planSplit(tx, card, split);
+  const planned = await planSplit(tx, card, split, inherited);
   if ('problems' in planned)
     return {
       accepted: false,
@@ -478,8 +507,8 @@ async function applySplit(
           cardType: plan.cardType as CreateCardRequest['cardType'],
           fields: plan.fields,
           repoId: plan.repoId,
-          priority: card.priority,
-          docsNeeded: card.docs_needed === true,
+          priority: plan.priority,
+          docsNeeded: plan.docsNeeded,
           ...(plan.designNeeded !== undefined ? { designNeeded: plan.designNeeded } : {}),
           ...(plan.investigationOnly !== undefined ? { investigationOnly: plan.investigationOnly } : {}),
           ...(card.merge_main_first !== null && card.merge_main_first !== undefined
@@ -644,13 +673,24 @@ export async function applySpecCardReport(
   const parsed = SpecCardDataSchema.safeParse(report.data);
   if (!parsed.success) return { accepted: false, error: `invalid fields: ${parsed.error.message}` };
   const data: SpecCardData = parsed.data;
+  // A priority label ("Medium") becomes the board's number before anything is written.
+  let reportedPriority: number | undefined;
+  if (data.priority !== undefined) {
+    const r = resolvePriority(data.priority, await boardPriorityScale(tx, card.project_id));
+    if (!r.ok) return { accepted: false, error: `priority ${r.error}; nothing was written` };
+    reportedPriority = r.value;
+  }
+  const inherited: SplitInherited = {
+    docsNeeded: data.docsNeeded ?? card.docs_needed === true,
+    priority: reportedPriority ?? (card.priority as number),
+  };
   if (splitMode) {
     if (!data.split)
       return {
         accepted: false,
         error: `${card.ref} was returned to be split: report a split of 2 to 8 cards, or report that it cannot be split`,
       };
-    return applySplit(ctx, tx, task, shift, card, data.split, true);
+    return applySplit(ctx, tx, task, shift, card, data.split, inherited, true);
   }
   if (scoping && !data.repo && !data.split)
     return {
@@ -676,7 +716,7 @@ export async function applySpecCardReport(
       accepted: false,
       error: 'write at least one field, or report that the card cannot be specified',
     };
-  if (data.split) return applySplit(ctx, tx, task, shift, card, data.split);
+  if (data.split) return applySplit(ctx, tx, task, shift, card, data.split, inherited);
   const owner = { id: card.owner_user_id } as AuthSession['user'];
   const acting = { actor: agentActor(shift.agent_id) };
   // The gateway commits a rejected report too, so the repository and the fields are written under a savepoint that a
@@ -690,6 +730,8 @@ export async function applySpecCardReport(
       card.id,
       {
         ...(data.fields ? { fields: data.fields } : {}),
+        ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
+        ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
         ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
       },
       acting,
