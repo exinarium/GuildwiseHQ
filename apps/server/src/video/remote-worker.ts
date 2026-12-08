@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   RENDER_HEARTBEAT_MS,
   RENDER_IDLE_POLL_MS,
@@ -9,12 +9,20 @@ import {
   RenderClaimResponseSchema,
   type RenderJobInput,
   RenderJobInputSchema,
-  WORKER_VERSION_HEADER,
 } from '@aom/shared';
-import type { EncoderChoice, RenderEncoderUsed, RenderStep } from '@aom/video';
+import {
+  type EncoderChoice,
+  type GpuHold,
+  type GpuMutex,
+  memoryGpuMutex,
+  type RenderEncoderUsed,
+  type RenderStep,
+} from '@aom/video';
 import { appVersion } from '../app-version.ts';
 import { parseEncodeThreads } from '../config.ts';
+import { ImageWorker, imageWorkerConfig } from './image-worker.ts';
 import { type PushDeps, pushArtifacts, sha256File } from './push-client.ts';
+import { type ApiBody, HttpFailure, MAX_BACKOFF_MS, WorkerApi } from './worker-api.ts';
 
 /**
  * The remote render worker (`video-worker --remote`, core DESIGN R16, R19, R23). It runs on the GPU machine (the DevBox)
@@ -134,6 +142,8 @@ export interface RemoteWorkerDeps {
   heartbeatMs?: number;
   /** The clock (tests fake it). */
   now?: () => number;
+  /** The host GPU mutex shared with the image side (default: in memory, which behaves exactly as before). */
+  gpu?: GpuMutex;
 }
 
 const defaultRender: RemoteRenderFn = async (script, opts) => {
@@ -156,44 +166,25 @@ const defaultRender: RemoteRenderFn = async (script, opts) => {
 };
 const defaultDetect = async (): Promise<EncoderChoice> => (await import('@aom/video')).detectEncoder();
 
-/** A JSON answer of the job API: a result (`status`, `error` text of a failed complete) or `{error: {code, message}}`. */
-interface ApiBody {
-  status?: string;
-  error?: string | { code?: string; message?: string };
-  [key: string]: unknown;
-}
-const errorOf = (b: ApiBody | null) => (b && typeof b.error === 'object' ? b.error : undefined);
-
-class HttpFailure extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string | null,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 export type TickOutcome = 'idle' | 'rendered' | 'failed' | 'lost' | 'backoff' | 'outdated' | 'refused';
-
-const MAX_BACKOFF_MS = 5 * 60_000;
 
 export class RemoteWorker {
   private encoder: EncoderChoice = { encoder: 'cpu', reason: 'not detected yet', bin: null };
-  private backoff = 0;
-  private readonly fetch: typeof fetch;
+  private readonly api: WorkerApi;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (line: string) => void;
   private readonly version: string | null;
+  private readonly gpu: GpuMutex;
 
   constructor(
     private readonly cfg: RemoteWorkerConfig,
     private readonly deps: RemoteWorkerDeps = {},
   ) {
-    this.fetch = deps.fetch ?? fetch;
     this.sleep = deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
     this.log = deps.log ?? ((l) => console.log(l));
     this.version = deps.version !== undefined ? deps.version : appVersion();
+    this.api = new WorkerApi(cfg.serverUrl, cfg.token, this.version, deps.fetch ?? fetch);
+    this.gpu = deps.gpu ?? memoryGpuMutex();
   }
 
   get currentEncoder(): EncoderChoice {
@@ -202,7 +193,15 @@ export class RemoteWorker {
 
   /** Detects the encoder once (R19) and logs it; `AOM_VIDEO_GPU=require` makes this throw (the worker exits). */
   async start(): Promise<EncoderChoice> {
-    this.encoder = await (this.deps.detect ?? defaultDetect)();
+    // the NVENC test encode is GPU work: it never runs while the image model holds the GPU
+    const hold = await this.gpu.acquireVideo({
+      onWaiting: () => this.log('render worker: waiting for the GPU (image model in use)'),
+    });
+    try {
+      this.encoder = await (this.deps.detect ?? defaultDetect)();
+    } finally {
+      await hold.release();
+    }
     // render-worker.sh `status` reads this line: it names `encoder` and `nvenc` or `cpu`
     this.log(
       this.encoder.encoder === 'nvenc'
@@ -213,49 +212,17 @@ export class RemoteWorker {
     return this.encoder;
   }
 
-  /**
-   * A server-relative link resolved against AOM_RENDER_SERVER_URL. Anything that resolves to another origin (for
-   * example `//other.host/...`) is refused, so the bearer token never goes anywhere else.
-   */
+  /** A server-relative link resolved against AOM_RENDER_SERVER_URL; another origin is refused (see WorkerApi). */
   resolve(path: string): string {
-    const base = new URL(`${this.cfg.serverUrl}/`);
-    const url = new URL(path, base);
-    if (url.origin !== base.origin) throw new Error('the server sent a link to another origin; refused');
-    return url.toString();
+    return this.api.resolve(path);
   }
 
-  private headers(json = true): Record<string, string> {
-    return {
-      authorization: `Bearer ${this.cfg.token}`,
-      ...(json ? { 'content-type': 'application/json' } : {}),
-      ...(this.version ? { [WORKER_VERSION_HEADER]: this.version } : {}),
-    };
-  }
-
-  private async call(
+  private call(
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: ApiBody | null }> {
-    const res = await this.fetch(this.resolve(path), {
-      method,
-      headers: this.headers(body !== undefined),
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    const text = await res.text().catch(() => '');
-    let json: ApiBody | null = null;
-    try {
-      json = text ? (JSON.parse(text) as ApiBody) : null;
-    } catch {
-      json = null;
-    }
-    if (res.status >= 400)
-      throw new HttpFailure(
-        res.status,
-        errorOf(json)?.code ?? null,
-        `${method} ${path.split('?')[0]} -> HTTP ${res.status} ${errorOf(json)?.message ?? text.slice(0, 200)}`,
-      );
-    return { status: res.status, json };
+    return this.api.call(method, path, body);
   }
 
   private encoderBody() {
@@ -267,8 +234,7 @@ export class RemoteWorker {
 
   /** The wait after a 429, a 5xx or a network error: 15 s doubling to 5 min, reset by the next good answer. */
   private nextBackoff(): number {
-    this.backoff = this.backoff ? Math.min(this.backoff * 2, MAX_BACKOFF_MS) : RENDER_IDLE_POLL_MS;
-    return this.backoff;
+    return this.api.nextBackoff();
   }
 
   /** One claim and, if there is a job, its whole render. Returns what happened and how long to wait before the next. */
@@ -279,7 +245,7 @@ export class RemoteWorker {
         version: this.version,
         ...this.encoderBody(),
       });
-      this.backoff = 0;
+      this.api.resetBackoff();
       if (r.status === 204 || !r.json) return { outcome: 'idle', waitMs: RENDER_IDLE_POLL_MS };
       job = RenderClaimResponseSchema.parse(r.json);
     } catch (err) {
@@ -307,6 +273,7 @@ export class RemoteWorker {
     let step: RenderStep | 'input' | 'upload' | 'complete' = 'input';
     let lastBeat = now();
     let inFlight = false;
+    let gpuHold: GpuHold | null = null;
     const heartbeat = async () => {
       const t = now();
       const gap = t - lastBeat;
@@ -338,6 +305,26 @@ export class RemoteWorker {
       await heartbeat();
       await rm(outDir, { recursive: true, force: true });
       await mkdir(outDir, { recursive: true });
+      // on NVENC the whole render holds the host GPU (voice, browser, every encode): the image model is never loaded
+      // next to it. The wait is bounded by one image job plus its unload; heartbeats keep running meanwhile.
+      if (this.encoder.encoder === 'nvenc') {
+        const wait = new AbortController();
+        const watch = setInterval(() => lost && wait.abort(), 1_000);
+        try {
+          gpuHold = await this.gpu.acquireVideo({
+            signal: wait.signal,
+            onWaiting: () => this.log('render worker: waiting for the GPU (image model in use)'),
+          });
+        } catch (err) {
+          if (lost) {
+            this.log(`render worker: render ${job.renderId} lost its lease while waiting for the GPU`);
+            return 'lost';
+          }
+          throw err;
+        } finally {
+          clearInterval(watch);
+        }
+      }
       const out = await (this.deps.render ?? defaultRender)(input.script, {
         outDir,
         log: (l) => this.log(`video render: ${l}`),
@@ -353,6 +340,8 @@ export class RemoteWorker {
           this.log(`render worker: encoder cpu (${this.encoder.reason})`);
         },
       });
+      await gpuHold?.release();
+      gpuHold = null;
       if (lost) {
         this.log(
           `render worker: render ${job.renderId} attempt ${job.attempt} lost its lease; nothing is uploaded`,
@@ -398,6 +387,7 @@ export class RemoteWorker {
       return 'failed';
     } finally {
       clearInterval(beat);
+      await gpuHold?.release();
       await rm(outDir, { recursive: true, force: true }).catch(() => {});
     }
   }
@@ -416,9 +406,53 @@ export async function runRemoteWorker(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<void> {
   const cfg = remoteWorkerConfig(env);
-  const worker = new RemoteWorker(cfg);
+  const imageCfg = imageWorkerConfig(env);
+  const log = (l: string) => console.log(l);
+  const video = await import('@aom/video');
+  // every GPU process on the host points at the same lock file; with none set, video behaves exactly as before
+  const lockFile = env.AOM_GPU_LOCK_FILE?.trim() || imageCfg?.gpuLockFile;
+  let gpu: GpuMutex = memoryGpuMutex();
+  let hostLock = false;
+  if (lockFile) {
+    try {
+      await mkdir(dirname(lockFile), { recursive: true });
+      gpu = video.hostGpuMutex({ lockFile, log });
+      hostLock = true;
+    } catch (e) {
+      log(`render worker: no host GPU lock (${(e as Error).message}); video renders without it`);
+    }
+  }
+  const worker = new RemoteWorker(cfg, { gpu });
   await worker.start();
+  let image: ImageWorker | null = null;
+  if (imageCfg && !hostLock) log('image jobs off: the host GPU lock (flock) is not available');
+  else if (imageCfg) {
+    const api = new WorkerApi(cfg.serverUrl, cfg.token, appVersion());
+    const home = join(cfg.videoDir, 'image-home');
+    await mkdir(home, { recursive: true });
+    const host = new video.ModelHost({
+      mutex: gpu,
+      verify: () => video.verifyWeights(imageCfg.weightsDir, { log }),
+      spawnRuntime: (modelDir) => video.spawnImageRuntime({ python: imageCfg.python, modelDir, home, env }),
+      probe: video.nvidiaSmiProbe(),
+      idleUnloadMs: imageCfg.idleUnloadMs,
+      log,
+    });
+    image = new ImageWorker(api, host, { ...imageCfg, outRoot: cfg.videoDir });
+  }
   let stopping = false;
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stopping = true));
-  await worker.loop(() => stopping);
+  await runWorkerLoops(worker, image, () => stopping);
+}
+
+/**
+ * Runs the video loop and the image loop side by side. The image side's start (isolation check, weight download)
+ * happens inside its own branch, so video renders are claimed from the first moment.
+ */
+export async function runWorkerLoops(
+  video: Pick<RemoteWorker, 'loop'>,
+  image: Pick<ImageWorker, 'run'> | null,
+  stopping: () => boolean,
+): Promise<void> {
+  await Promise.all([video.loop(stopping), image?.run(stopping)]);
 }

@@ -212,6 +212,57 @@ Desk items go to the platform organisation's desk (a mail to the super admins wh
   worker and the version, never a path or a digest. The same file and version never raise a second item; a new version
   does. The attempt does not count, and the job waits 15 minutes before it may be claimed again.
 
+## Images (local model)
+
+The worker side of [Image jobs](#image-jobs). Only the remote render worker (`video-worker --remote`) makes pictures,
+in a second loop next to its video loop (video claiming is unchanged). The in-process worker (`--loop`) is CPU-only and
+never makes pictures. Image jobs switch on when `AOM_IMAGE_WEIGHTS_DIR` is set.
+
+| Env | Meaning | Default |
+| --- | --- | --- |
+| `AOM_IMAGE_WEIGHTS_DIR` | Weight cache on the host (absolute path, local disk, about 8 GB free). Setting it switches image jobs on | unset (off) |
+| `AOM_IMAGE_PYTHON` | Python of the image runtime (torch, diffusers, transformers, safetensors, Pillow) | `$AOM_VIDEO_HOME/image-venv/bin/python` |
+| `AOM_IMAGE_IDLE_UNLOAD_SECONDS` | Unload the model after this much idle time (30 to 86400) | `300` |
+| `AOM_GPU_LOCK_FILE` | The host GPU lock. Every GPU process on one host must point at the same file | `<AOM_IMAGE_WEIGHTS_DIR>/gpu.lock` |
+
+**GPU sharing.** The picture model and a video render never hold VRAM at the same time. A host lock (`flock` on the lock
+file, so it works across processes and containers that share the directory; not on NFS) decides who owns the GPU.
+Videos always win: a video render on NVENC raises a "video wants the GPU" flag (a shared lock on `<lock>.video`) and
+then waits for the GPU; it holds it for the whole render (voice, browser and every encode) and for the NVENC test
+encode at start. The picture side takes the GPU only without waiting and never while that flag is up, and it claims a
+job only once it holds the GPU, so a picture lease never waits behind a video. When a video wants the GPU, the picture
+side finishes its current job (at most 3 minutes), ends the model process and releases the GPU; the video then starts
+on NVENC as before. Renders on the CPU encoder take no lock. The model is also unloaded after the idle time. VRAM is
+logged in three lines: at load, after each job and at unload (`unknown` when `nvidia-smi` is absent). Without `flock`
+the picture side stays off; video renders without the lock.
+
+**Model.** SDXL base 1.0 (fp16, diffusers), chosen over FLUX.1-schnell because it fits whole in 10 GB next to NVENC
+without quantization or offload, comes from one first-party source, has a real negative prompt for "no text", and makes
+4 candidates in about 70 s cold on an RTX 3080 (the devbox run measures it). It renders 1344x768 and each candidate is
+resized and centre-cropped to the three cover sizes. The prompt, style words and negative prompt come from the server;
+the style words are always kept whole within the model's 77-token limit, and the brief is shortened if needed. One job
+(check, load and every candidate) must finish within 180 s, or the model process is ended and the job fails with a
+`timeout:` message. Licence: CreativeML Open RAIL++-M; the operator's host downloads the weights, they are not
+redistributed.
+
+**Weight cache.** Each weight file has a pinned URL and an owner-approved SHA-256 in
+`packages/video/src/image-weights.ts` (safetensors, JSON and text only). Until the pins are approved the list is empty
+and image jobs stay off with one log line. The worker downloads the files once, before it claims any job, into
+`<AOM_IMAGE_WEIGHTS_DIR>/sdxl-base-1.0/<revision>/` (no credentials are sent), checks each against its digest, and
+checks every file again before every load. A file that does not match is refused: deleted after a download, or moved to
+`<AOM_IMAGE_WEIGHTS_DIR>/quarantine/` before a load, and never loaded. Weights are never in an image or the repository.
+
+**No network.** The model runs in a child process under `net-jail.py`: a seccomp filter makes every `socket()` (and
+`io_uring_setup`) fail, the jail checks that it holds, and only then starts the model. The child gets an allow-listed
+environment with the offline switches and no tokens. If the filter cannot be installed (an unknown CPU type, a kernel
+without seccomp), picture jobs stay off ("image jobs off: no network isolation") and are checked again after 6 hours;
+they never run with network.
+
+**"The picture model on <worker> failed its safety check".** This Desk item means the worker found model files that
+differ from the approved version and refused to use them. Nothing was loaded, and covers keep the stock picture. The
+worker pauses pictures for 6 hours, then downloads the files again and checks them. If the item comes back, the source
+of the model changed, and a newly approved version is needed.
+
 ## Tests
 
 `cd packages/shared && npx vitest run test/video.test.ts`; `cd packages/video && npx vitest run` (the render smoke test
