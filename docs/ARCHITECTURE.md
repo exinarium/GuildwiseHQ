@@ -54,7 +54,7 @@ Rules that hold everywhere:
 | Server | Fastify 5, `@fastify/cookie`, `@fastify/websocket` (ws), `@fastify/static`, `@fastify/rate-limit`, `pg` (node-postgres), `@node-rs/argon2`, `nodemailer`, `cron-parser`, `pino` (Fastify logger) | No ORM: raw SQL through a 30-line typed helper. The event store needs explicit transactions and conditional updates; an ORM adds nothing. |
 | Web | React 19, Vite 7, TanStack Query v5, React Router v7 (library mode), Tailwind CSS v4 | Deviation: React Router instead of TanStack Router; the app has ~12 routes and no need for typed search params. |
 | Runner | Node CLI: `commander`, `ws`, `execa`, `picomatch`; bundled to a single `aom-runner.mjs` + `aom.mjs` with tsup | Runs on Linux, macOS, Windows. |
-| Tests | vitest (unit + integration), Playwright (web E2E) | Server integration tests use DB `aom_test`. |
+| Tests | vitest (unit + integration), Playwright (web E2E) | Server integration tests use DB `aom_test_core` (`aom_test_<id>` with a run id). |
 | Lint/format | Biome | Deviation from eslint+prettier: one fast tool, zero plugin config. |
 | IDs | `uuidv7()` (built into Postgres 18) as column default; `uuid` v7 in TS where IDs are minted client-side (message ids) | Time-ordered keys. |
 
@@ -196,7 +196,7 @@ Migrations are plain SQL files `apps/server/migrations/NNNN_name.sql`, applied i
 
 - takes `pg_advisory_lock(7300)`; creates `schema_migrations(version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())` if missing;
 - for each file not applied: run it in its own transaction and insert the row; for applied files, compare sha256 checksum and abort with an error if a file changed;
-- runs on server boot (`AOM_MIGRATE_ON_BOOT=true`, default) and via `pnpm db:migrate`; tests run it against `aom_test` once in vitest `globalSetup`.
+- runs on server boot (`AOM_MIGRATE_ON_BOOT=true`, default) and via `pnpm db:migrate`; tests run it against `aom_test_core` (`aom_test_<id>` with a run id) once in vitest `globalSetup`.
 
 Migration number ranges are reserved per milestone so parallel builders never collide: M1 `0001–0099`, M2 `0200–0299`, M3 `0300–0399`, M4 `0400–0499`, M5 `0500–0599`, M6 `0600–0699`, M7 `0700–0799`, M8 `0800–0899`, M9 `0900–0999`, M10 `1000–1099`. Organizations added `1310_organizations.sql` (tables, `users.kind`, invitation kinds, `org_id` on the projections that lacked it), `1311_org_fks.sql` (the `org_id` foreign keys re-pointed from `users` to `organizations`, `DEFERRABLE INITIALLY DEFERRED` and validated by the data migration) and `1312_two_factor.sql` (`user_totp`, recovery codes, login challenges, `organizations.require_two_factor`). Data migrations (`apps/server/src/data-migrations/`, recorded in `data_migrations`) run on boot after the schema: `orgs-2026-10` appends `OrganizationCreated` + `OrgMemberAdded(owner)` for every user (org id = user id) and is idempotent; `pnpm --filter @aom/server orgs:migrate [--dry-run]` runs or previews it. Both data-migration CLIs (`orgs:migrate`, `restructure:migrate`) do their `--dry-run` through `withPendingMigrations` (`db/migrate.ts`): the pending SQL migrations are applied inside one transaction on one connection, the plan reads that migrated schema, and the transaction is rolled back (nothing is written; the CLI says how many migrations were pending). Costs and budgets added `1317_costs_budgets.sql` (section 26). Dropping the work/personal domain added `1322_project_ranking.sql`: `projects.rank` (seeded in the old order: work before personal, then tier, then age), the snapshot table `legacy_project_domains` (what `projects.domain` and `priority_tier` held, kept for the data migration; not a projection, a rebuild leaves it alone), `DROP COLUMN` of `projects.domain`, `projects.priority_tier` and `interests.domain`, and the vault kinds (`work` becomes `org`, `personal` stays until it is merged). `1323_card_last_rejection.sql` adds `cards.last_rejection jsonb` (the latest runner rejection of a queued card, from `ClaimReleased.rejection`; read by the workability check).
 
@@ -2169,7 +2169,7 @@ Server env (`apps/server/src/config.ts`, zod-validated):
 
 | Var | Dev default | Notes |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgres://aom:aom@127.0.0.1:5433/aom` | tests: `.../aom_test` |
+| `DATABASE_URL` | `postgres://aom:aom@127.0.0.1:5433/aom` | tests: `.../aom_test_core` (`.../aom_test_<id>` with a run id) |
 | `AOM_PORT` / `AOM_HOST` | `4600` / `127.0.0.1` | `0.0.0.0` in container |
 | `AOM_PUBLIC_ORIGIN` | `http://localhost:5173` | used for links, Origin check, cookie Secure flag (https) |
 | `AOM_SMTP_URL` | `smtp://127.0.0.1:1025` | Mailpit in dev |
@@ -2196,7 +2196,7 @@ Production (`docker-compose.prod.yml`): services `postgres` (postgres:18, volume
 | Layer | Tool | What |
 | --- | --- | --- |
 | shared | vitest | workflow validation (each rule has a failing fixture), `resolveOutcome`, `columnFor`, `requiredMissing`, prompt rendering snapshots, every zod protocol message round-trip |
-| server integration | vitest + `aom_test` | `globalSetup` migrates; `beforeEach` truncates all tables (`TRUNCATE ... RESTART IDENTITY CASCADE`); Fastify `inject` for REST; real WS via `ws` client for runner + browser gateways; Mailpit API (`http://127.0.0.1:8025/api/v1/messages`) to read invitation emails, or a capturing transport in unit runs |
+| server integration | vitest + `aom_test_core` (`aom_test_<id>` with a run id) | `globalSetup` migrates; `beforeEach` truncates all tables (`TRUNCATE ... RESTART IDENTITY CASCADE`); Fastify `inject` for REST; real WS via `ws` client for runner + browser gateways; Mailpit API (`http://127.0.0.1:8025/api/v1/messages`) to read invitation emails, or a capturing transport in unit runs |
 | key server tests | | concurrent claim (50 parallel → 1 winner); dispatcher ordering (scheduled > work > own rework > other rework > To do; dependencies; repo presence; home workstation; capacity; senior-only; excluded agents); lease expiry → requeue; reconnection reconciliation; projection rebuild equals live state (replay test); two-user isolation; decision-policy authorization |
 | runner | vitest | temp git repos (`git init --bare` origin + clone) for worktree create/reuse/rebase-conflict/guard; claude stream parser fixtures; mock adapter end-to-end against an in-process fake server implementing the protocol; outbox persistence across restart |
 | E2E | Playwright | starts server (a free port per run, its own `aom_e2e_<id>` database), Vite preview, and a runner with the mock adapter in a temp data dir against a temp git repo; flows per milestone |
