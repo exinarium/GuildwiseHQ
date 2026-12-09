@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { isSafeGitRef, maskSecrets } from '@aom/shared';
 import { maskHomeIn } from '../home-path.ts';
-import { git, hasCommit, hasRemote, originAuth, originTip, type RemoteAuth, revParse } from './git.ts';
+import { git, hasCommit, hasRemote, originAuth, type RemoteAuth, revParse } from './git.ts';
+import { originTipStrictIn, withMergeRepo } from './merge-repo.ts';
 import { recordTip } from './pushable-tips.ts';
 import { withRepoLock } from './repo-lock.ts';
 
@@ -75,7 +76,9 @@ async function ensureLocalBranchLocked(
   // gate-fixes-2 Rule B: the start is origin's tip read with ls-remote, never a ref a writer could have changed
   let sha: string | null;
   try {
-    sha = await originTip(repoPath, branch, a);
+    // asked from the private repository, so the answer is noted in origin-seen (a guard then sees the new branch's tip
+    // as origin's, not as a session's commit)
+    sha = await withMergeRepo(repoPath, (mr) => originTipStrictIn(mr, branch, a));
   } catch (err) {
     const why =
       first(String((err as { result?: { stderr?: string } }).result?.stderr ?? '')) || first(String(err));
