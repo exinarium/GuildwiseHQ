@@ -36,7 +36,7 @@ beforeAll(async () => {
   });
   await until(async () => (await cardRow(a.id)).status === 'done', 3000, 'finalized');
   await p.run('Tess', testPass('suite green')); // the full E2E suite the finalize spawned
-  // B: fails test once (a bug card goes back to Bea) and ends waiting at Finalize.
+  // B: fails test once (the card itself goes back to Build for rework, no child card) and ends waiting at Finalize.
   await w.card({ title: 'B' });
   await p.run('Bea', handoff(), diffWithTests(0));
   await p.run('Rex', approveWith(5));
@@ -87,8 +87,8 @@ describe('dashboard metrics', () => {
     const m = await get();
     expect(m.projectId).toBe(w.projectId);
     expect(m.throughput.length).toBeGreaterThanOrEqual(30);
-    // A, and B's bug card once its fix passed review. The suite card spawned by the finalize is not work.
-    expect(m.throughput.reduce((s: number, d: any) => s + d.count, 0)).toBe(2);
+    // Only A: B passed test after its rework round but waits at Finalize. The suite card spawned by the finalize is not work.
+    expect(m.throughput.reduce((s: number, d: any) => s + d.count, 0)).toBe(1);
   });
 
   it('time blocked on the manager is the span a card sat in Blocked', async () => {
@@ -101,15 +101,15 @@ describe('dashboard metrics', () => {
 
   it('bounce rate per builder covers review bounces and test failures over the submitted cards', async () => {
     const m = await get();
-    // Bea submitted A, B and the bug card B2; A bounced in review, B failed test: 2 of 3 cards.
+    // Bea submitted A and B (one card each, however many rounds it took); A bounced in review, B failed test: 2 of 2 cards.
     expect(m.bounceRate).toEqual([
       {
         agentId: expect.any(String),
         name: 'Bea',
-        submitted: 3,
+        submitted: 2,
         reviewBounces: 1,
         testFailures: 1,
-        rate: expect.closeTo(2 / 3, 3),
+        rate: 1,
       },
     ]);
   });
@@ -122,10 +122,10 @@ describe('dashboard metrics', () => {
 
   it('duration per card and per agent', async () => {
     const m = await get();
-    expect(m.duration.cards).toBe(2);
+    expect(m.duration.cards).toBe(1); // A only: B is not finalized
     expect(m.duration.avgMsPerCard).toBeGreaterThan(0);
     expect(m.duration.medianMsPerCard).toBeGreaterThan(0);
-    // One-second shifts: Bea A, A, B, B2 and the question shift; Rex A, A, B, B2; Tess A, the suite, B fail, B pass.
+    // One-second shifts: Bea A, A, B, B (the rework round) and the question shift; Rex A, A, B, B; Tess A, the suite, B fail, B pass.
     expect(m.duration.perAgent).toEqual([
       { agentId: expect.any(String), name: 'Bea', shifts: 5, totalMs: 5000, avgMsPerShift: 1000 },
       { agentId: expect.any(String), name: 'Rex', shifts: 4, totalMs: 4000, avgMsPerShift: 1000 },
@@ -143,7 +143,7 @@ describe('dashboard metrics', () => {
         seniority: expect.any(String),
         model: expect.any(String),
         shifts: 5,
-        cards: 4,
+        cards: 3,
         totalMs: 5000,
         medianMsPerShift: 1000,
         costUsd: expect.any(Number),
@@ -154,9 +154,9 @@ describe('dashboard metrics', () => {
     expect(role('tester').reduce((s: number, x: any) => s + x.shifts, 0)).toBe(4);
     const shifts = m.team.byRole.reduce((s: number, x: any) => s + x.shifts, 0);
     expect(shifts).toBe(m.duration.perAgent.reduce((s: number, a: any) => s + a.shifts, 0));
-    // Bea submitted A (came back once), B and the bug card: 3 cards, 1 came back, 1 rework round
+    // Bea submitted A (came back from review once) and B (its test failure is not a review round): 2 cards, 1 came back, 1 rework round
     const rework = m.team.builderRework;
-    expect(rework.reduce((s: number, x: any) => s + x.cards, 0)).toBe(3);
+    expect(rework.reduce((s: number, x: any) => s + x.cards, 0)).toBe(2);
     expect(rework.reduce((s: number, x: any) => s + x.reworkedCards, 0)).toBe(1);
     expect(rework.reduce((s: number, x: any) => s + x.reworkRounds, 0)).toBe(1);
     for (const x of rework) {

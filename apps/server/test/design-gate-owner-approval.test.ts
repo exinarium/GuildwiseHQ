@@ -1,3 +1,4 @@
+import { getBuiltinWorkflow } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sweepSubworkflows } from '../src/commands/subworkflows.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -18,8 +19,9 @@ import { cardRow } from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, fullFields, ok, type World } from './helpers/world.ts';
 
-// Regression: the owner approval after the review (large or high-risk cards / every card) keeps working on code v7,
-// with the design gate on and off.
+// Regression: the owner approval after the review (large or high-risk cards / every card) keeps working on code v7 and later,
+// with the design gate on and off. Cards created now take the newest code version (v8 at the time of writing).
+const LATEST_CODE_VERSION = getBuiltinWorkflow('code')!.version;
 
 let w: World;
 let r: FakeRunner;
@@ -55,10 +57,10 @@ async function team(gate: boolean) {
   await hireLeanTeam(w);
 }
 
-/** A v7 card through Planning, design (and the gate when it is on), waiting in Build. */
+/** A card on the newest code version through Planning, design (and the gate when it is on), waiting in Build. */
 async function cardInBuild(title: string) {
   const card = await w.card({ title, fields: fullFields({ affectedAreas: 'apps/web/src/components/' }) });
-  expect(card.workflowVersion).toBe(7);
+  expect(card.workflowVersion).toBe(LATEST_CODE_VERSION);
   await p.run('Pia', planned());
   await p.run('Arc', designed(card.ref));
   const row = await cardRow(card.id);
@@ -78,7 +80,7 @@ async function reviewed(title: string, sha: string, paths?: string[]) {
   return card;
 }
 
-describe.each([false, true])('owner approval on code v7 (design gate %s)', (gate) => {
+describe.each([false, true])('owner approval on code v7 and later (design gate %s)', (gate) => {
   it('large_or_high_risk approves a small low-risk card automatically', async () => {
     await team(gate);
     const card = await reviewed('auto', SHA1);

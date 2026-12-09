@@ -1,3 +1,4 @@
+import { getBuiltinWorkflow } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerBuiltins } from '../src/catalogue/boot.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
@@ -26,6 +27,8 @@ import {
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 const q = async (sql: string, params?: unknown[]): Promise<any[]> => (await rawQ(sql, params)) as any[];
+// The newest code version the shared catalogue ships: what a new card is created on.
+const LATEST_CODE_VERSION = getBuiltinWorkflow('code')!.version;
 
 let w: World;
 let r: FakeRunner;
@@ -98,8 +101,8 @@ describe('code v6 follows automatically, like v3 to v5: new cards take it, cards
     const fresh = await w.card({ title: 'After the release' });
     expect(fresh).toMatchObject({
       workflowKey: 'code',
-      // the boot registers every missing built-in: code v7 (v6 plus the design gate) is now the newest lean version
-      workflowVersion: 7,
+      // the boot registers every missing built-in: new cards take the newest code version the shared catalogue ships
+      workflowVersion: LATEST_CODE_VERSION,
       stage: 'planning',
       designNeeded: true,
     });
