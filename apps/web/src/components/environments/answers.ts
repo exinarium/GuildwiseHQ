@@ -491,10 +491,13 @@ function withOwnScript(env: SetupEnv, own: OwnScriptAnswers): SetupEnv {
   };
 }
 
-/** One build argument as typed: a plain value, or the name of a deploy secret (the value is set under Secrets). */
+/**
+ * One build argument or secret as typed: a plain value, or the name of a deploy secret (the value is set under Secrets),
+ * given to the build as a build argument (`secret`) or as a BuildKit secret mount (`mount`, the name is the secret id).
+ */
 export interface BuildArgAnswer {
   name: string;
-  kind: 'text' | 'secret';
+  kind: 'text' | 'secret' | 'mount';
   value: string;
 }
 export interface BuildAnswers {
@@ -513,25 +516,36 @@ export const emptyBuild = (): BuildAnswers => ({ target: '', args: [] });
 export function buildOf(b: BuildAnswers | undefined): ServiceBuild | undefined {
   if (!b) return undefined;
   const args = b.args
-    .filter((x) => x.name.trim())
+    .filter((x) => x.name.trim() && x.kind !== 'mount')
     .map((x) =>
       x.kind === 'secret'
         ? { name: x.name.trim(), secret: x.value.trim() }
         : { name: x.name.trim(), value: x.value },
     );
+  const mounts = b.args
+    .filter((x) => x.name.trim() && x.kind === 'mount')
+    .map((x) => ({ id: x.name.trim(), secret: x.value.trim() }));
   const target = b.target.trim();
-  if (!args.length && !target) return undefined;
-  return { ...(args.length ? { args } : {}), ...(target ? { target } : {}) };
+  if (!args.length && !target && !mounts.length) return undefined;
+  return {
+    ...(args.length ? { args } : {}),
+    ...(target ? { target } : {}),
+    ...(mounts.length ? { mounts } : {}),
+  };
 }
 
 export function buildAnswersOf(b: ServiceBuild | undefined): BuildAnswers {
   return {
     target: b?.target ?? '',
-    args: (b?.args ?? []).map((x) =>
-      'secret' in x
-        ? { name: x.name, kind: 'secret', value: x.secret }
-        : { name: x.name, kind: 'text', value: x.value },
-    ),
+    args: [
+      ...(b?.args ?? []).map(
+        (x): BuildArgAnswer =>
+          'secret' in x
+            ? { name: x.name, kind: 'secret', value: x.secret }
+            : { name: x.name, kind: 'text', value: x.value },
+      ),
+      ...(b?.mounts ?? []).map((m): BuildArgAnswer => ({ name: m.id, kind: 'mount', value: m.secret })),
+    ],
   };
 }
 

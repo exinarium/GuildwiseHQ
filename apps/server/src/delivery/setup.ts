@@ -501,7 +501,7 @@ export async function previewSetup(
           level: 'warn',
           code: 'secret_not_set',
           env: env.name,
-          message: `${env.name}: a build argument uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
+          message: `${env.name}: a build setting uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
         });
   }
   const buildCommands: Record<string, BuildCommandLine[]> = {};
