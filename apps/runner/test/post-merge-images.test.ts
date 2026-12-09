@@ -117,6 +117,19 @@ describe('dockerfileInputs and touchedImages', () => {
     expect(touchedImages([c], () => ['deploy/compose.yml'], files)).toHaveLength(1);
     expect(touchedImages([c], () => ['src/a.ts'], files)).toHaveLength(0);
   });
+  it('a root .dockerignore change touches an image with the root context', () => {
+    const f = { read: (p: string) => (p === 'Dockerfile' ? 'FROM a\nCOPY src ./src\n' : null) };
+    const im = job({
+      source: {
+        from: 'dockerfile',
+        dockerfile: 'Dockerfile',
+        context: '.',
+        buildArgs: {},
+        buildContexts: {},
+      },
+    });
+    expect(touchedImages([im], () => ['.dockerignore'], f)).toHaveLength(1);
+  });
 });
 
 describe('classifyDockerFailure', () => {
@@ -280,5 +293,144 @@ describe('cleanupLeftovers', () => {
       },
     });
     expect(calls.every((c) => c[1] === 'ls')).toBe(true);
+  });
+});
+
+describe('compose images', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'pmc-'));
+    mkdirSync(join(dir, 'deploy'));
+    mkdirSync(join(dir, 'svc'));
+    writeFileSync(join(dir, 'deploy/compose.yml'), 'services: {}\n');
+    writeFileSync(join(dir, 'svc/Dockerfile'), 'FROM node:22\nCOPY app ./app\n');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const cj = (build: unknown) => JSON.stringify({ services: { web: build === undefined ? {} : { build } } });
+  const composeJob = () => job({ source: { from: 'compose', file: 'deploy/compose.yml', service: 'web' } });
+  const fakeC = (compose: Partial<Captured>) => {
+    const calls: string[][] = [];
+    const cli: DockerCli = {
+      run: async (argv) => {
+        calls.push(argv);
+        if (argv[0] === 'compose') return cap(compose);
+        if (argv[0] === 'build') writeFileSync(argv[argv.indexOf('--iidfile') + 1] as string, 'sha256:abc\n');
+        if (argv[0] === 'info') return cap({ output: '27.0 /nonexistent-root' });
+        if (argv[0] === 'image' && argv[1] === 'inspect') return cap({ output: '1024' });
+        return cap({});
+      },
+    };
+    return { cli, calls };
+  };
+  const input = (cli: DockerCli, changed: string[]) => ({
+    images: [composeJob()],
+    checkout: dir,
+    head: 'h',
+    runId: '22222222-2222-4222-8222-222222222222',
+    allowDocker: true,
+    localDockerOff: () => [],
+    docker: cli,
+    waitIdle: async () => undefined,
+    changed: () => changed,
+    logDir: join(dir, 'log'),
+    tmpRoot: join(dir, 'tmp'),
+  });
+
+  it('resolves the build section and builds it as a Dockerfile source when the compose file changed', async () => {
+    const { cli, calls } = fakeC({
+      output: cj({
+        context: join(dir, 'svc'),
+        dockerfile: 'Dockerfile',
+        target: 'prod',
+        args: { A: '1', B: null },
+        additional_contexts: { shared: join(dir, 'deploy') },
+      }),
+    });
+    const [r] = await runImageBuilds(input(cli, ['deploy/compose.yml']));
+    expect(r?.outcome).toBe('passed');
+    const build = calls.find((c) => c[0] === 'build') as string[];
+    expect(build).toEqual(
+      expect.arrayContaining(['--target', 'prod', '--build-arg', 'A=1', join(dir, 'svc/Dockerfile')]),
+    );
+    expect(build).not.toContain('B=null');
+    expect(build).toContain(`shared=${join(dir, 'deploy')}`);
+  });
+  it('a file the resolved build copies in builds the image, an unrelated file does not', async () => {
+    const compose = { output: cj({ context: join(dir, 'svc') }) };
+    const a = fakeC(compose);
+    expect((await runImageBuilds(input(a.cli, ['svc/app/x.ts']))).map((x) => x.outcome)).toEqual(['passed']);
+    const b = fakeC(compose);
+    expect(await runImageBuilds(input(b.cli, ['README.md']))).toEqual([]);
+    expect(b.calls.some((c) => c[0] === 'build')).toBe(false);
+  });
+  it('a service with no build section, or a remote context, fails the image', async () => {
+    const none = await runImageBuilds(input(fakeC({ output: cj(undefined) }).cli, ['deploy/compose.yml']));
+    expect(none[0]?.outcome).toBe('failed');
+    expect(none[0]?.failing[0]).toMatchObject({ file: 'deploy/compose.yml', name: 'build' });
+    expect(none[0]?.failing[0]?.message).toContain('no build section');
+    const remote = fakeC({ output: cj({ context: 'https://example.com/x.git' }) });
+    const r = await runImageBuilds(input(remote.cli, ['deploy/compose.yml']));
+    expect(r[0]?.outcome).toBe('failed');
+    expect(remote.calls.some((c) => c[0] === 'build')).toBe(false);
+  });
+  it('a compose file that does not parse fails; docker compose missing could not run', async () => {
+    const bad = await runImageBuilds(
+      input(fakeC({ exitCode: 1, output: 'yaml: line 3: did not find expected key' }).cli, [
+        'deploy/compose.yml',
+      ]),
+    );
+    expect(bad[0]?.outcome).toBe('failed');
+    const gone = await runImageBuilds(
+      input(fakeC({ exitCode: 1, output: "docker: 'compose' is not a docker command" }).cli, [
+        'deploy/compose.yml',
+      ]),
+    );
+    expect(gone[0]?.outcome).toBe('could_not_run');
+  });
+});
+
+describe('size limit without a readable size', () => {
+  it('could not run, not a silent pass', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pms-'));
+    try {
+      writeFileSync(join(dir, 'Dockerfile'), 'FROM node:22\n');
+      const cli: DockerCli = {
+        run: async (argv) => {
+          if (argv[0] === 'build')
+            writeFileSync(argv[argv.indexOf('--iidfile') + 1] as string, 'sha256:abc\n');
+          if (argv[0] === 'info') return cap({ output: '27.0 /nonexistent-root' });
+          if (argv[0] === 'image' && argv[1] === 'inspect')
+            return cap({ exitCode: 1, output: 'no such image' });
+          return cap({});
+        },
+      };
+      const [r] = await runImageBuilds({
+        images: [
+          job({
+            maxSizeMb: 10,
+            source: {
+              from: 'dockerfile',
+              dockerfile: 'Dockerfile',
+              context: '.',
+              buildArgs: {},
+              buildContexts: {},
+            },
+          }),
+        ],
+        checkout: dir,
+        head: 'h',
+        runId: '22222222-2222-4222-8222-222222222222',
+        allowDocker: true,
+        localDockerOff: () => [],
+        docker: cli,
+        waitIdle: async () => undefined,
+        changed: () => ['Dockerfile'],
+        logDir: join(dir, 'log'),
+        tmpRoot: join(dir, 'tmp'),
+      });
+      expect(r?.outcome).toBe('could_not_run');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

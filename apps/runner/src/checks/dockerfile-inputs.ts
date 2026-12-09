@@ -177,7 +177,8 @@ export function dockerfileInputs(o: {
     }
   }
   if (whole) patterns.add(ctx === '' ? '**' : `${ctx}/**`);
-  for (const f of [`${ctx}/.dockerignore`, `${o.dockerfile}.dockerignore`]) patterns.add(norm(f));
+  for (const f of [ctx === '' ? '.dockerignore' : `${ctx}/.dockerignore`, `${o.dockerfile}.dockerignore`])
+    patterns.add(norm(f));
   return { patterns: [...patterns], wholeContext: whole };
 }
 

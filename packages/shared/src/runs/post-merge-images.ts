@@ -76,15 +76,7 @@ const PostMergeImageBase = z.object({
   checks: z.array(ImageCheckSchema).max(5).default([]),
   confirmed: z.boolean().default(true),
 });
-export const PostMergeImageSchema = PostMergeImageBase.superRefine((v, ctx) => {
-  if (v.source.from === 'compose')
-    ctx.addIssue({
-      code: 'custom',
-      path: ['source', 'from'],
-      message:
-        'compose services are not built by this runner yet: describe the image as a Dockerfile (with its context and build args)',
-    });
-});
+export const PostMergeImageSchema = PostMergeImageBase;
 export type PostMergeImage = z.infer<typeof PostMergeImageSchema>;
 
 /** An image as sent to a runner: with the commit its change range starts at (null: the runner uses HEAD^1). */

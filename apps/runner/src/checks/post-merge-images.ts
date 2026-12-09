@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statfsSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import {
+  ImageSourceSchema,
   POST_MERGE_MESSAGE_MAX,
   POST_MERGE_OUTPUT_TAIL,
   type PostMergeImageJob,
@@ -107,11 +108,9 @@ export function touchedImages(
       return list.some((p) => m(p));
     }
     if (im.source.from === 'compose') {
-      const dir = posix.dirname(im.source.file);
-      const base = dir === '.' ? '' : `${dir}/`;
-      // the compose file, or anything next to it (its build contexts are resolved at build time)
+      // the compose file itself; the build section's inputs are checked once it is resolved to a Dockerfile source
       const file = im.source.file;
-      return list.some((p) => p === file || p.startsWith(base));
+      return list.some((p) => p === file);
     }
     const src = im.source;
     const text = files.read(src.dockerfile);
@@ -209,6 +208,7 @@ export function buildArgv(
     'build',
     '--progress',
     'plain',
+    '--load',
     '--iidfile',
     o.iidfile,
     '--label',
@@ -226,9 +226,107 @@ export function buildArgv(
 const showCommand = (argv: string[], checkout: string): string =>
   `docker ${argv.map((a) => a.split(checkout).join('.').replace(/^\.\//, '')).join(' ')}`.slice(0, 2000);
 
+/** What `docker compose config` says about a service's build section, as a Dockerfile source. */
+export type ComposeResolution =
+  | { ok: true; job: PostMergeImageJob }
+  | { ok: false; kind: 'failed' | 'could_not_run'; message: string; environment: string | null };
+
+export async function resolveCompose(
+  cli: DockerCli,
+  checkout: string,
+  im: PostMergeImageJob,
+  signal?: AbortSignal,
+): Promise<ComposeResolution> {
+  const src = im.source;
+  if (src.from !== 'compose') return { ok: true, job: im };
+  const bad = (message: string): ComposeResolution => ({
+    ok: false,
+    kind: 'failed',
+    message,
+    environment: null,
+  });
+  const file = resolve(checkout, src.file);
+  if (!isInside(checkout, file) || !existsSync(file))
+    return bad(`${src.file} does not exist in the repository`);
+  const r = await cli.run(
+    ['compose', '-f', file, '--project-directory', dirname(file), 'config', '--format', 'json'],
+    { timeoutMs: 60_000, signal, cwd: checkout },
+  );
+  const text = stripAnsi(r.output);
+  if (r.exitCode !== 0) {
+    if (
+      r.spawnError ||
+      r.timedOut ||
+      r.aborted ||
+      /is not a docker command|unknown shorthand flag/i.test(text)
+    )
+      return {
+        ok: false,
+        kind: 'could_not_run',
+        message: `docker compose is not available: ${(r.spawnError ?? text.trim()).slice(0, 200) || 'no answer'}`,
+        environment: 'docker',
+      };
+    const env = classifyDockerFailure(text);
+    if (env)
+      return {
+        ok: false,
+        kind: 'could_not_run',
+        message: text.trim().slice(-200),
+        environment: env.environment,
+      };
+    return bad(`${src.file} is not a valid compose file: ${redactSecrets(text.trim()).slice(-300)}`);
+  }
+  let svc: { build?: unknown } | undefined;
+  try {
+    svc = (JSON.parse(text) as { services?: Record<string, { build?: unknown }> }).services?.[src.service];
+  } catch {
+    return bad(`${src.file}: docker compose printed no JSON`);
+  }
+  if (!svc) return bad(`${src.file} has no service ${src.service}`);
+  const build = svc.build;
+  if (build === undefined || build === null) return bad(`service ${src.service} has no build section`);
+  const o: Record<string, unknown> =
+    typeof build === 'string' ? { context: build } : (build as Record<string, unknown>);
+  const rel = (p: unknown): string | null => {
+    if (typeof p !== 'string' || !p || /^[a-z][a-z0-9+.-]*:/i.test(p) || p.startsWith('git@')) return null;
+    const abs = resolve(checkout, p);
+    if (!isInside(checkout, abs)) return null;
+    return posix.normalize(abs.slice(resolve(checkout).length).replace(/^\/+/, '') || '.');
+  };
+  const context = rel(o.context ?? '.');
+  if (context === null)
+    return bad(`service ${src.service}: the build context is remote or outside the repository`);
+  const df = typeof o.dockerfile === 'string' && o.dockerfile ? o.dockerfile : 'Dockerfile';
+  const dockerfile = df.startsWith('/') ? rel(df) : posix.normalize(posix.join(context, df));
+  if (dockerfile === null) return bad(`service ${src.service}: the Dockerfile is outside the repository`);
+  const buildArgs: Record<string, string> = {};
+  for (const [k, v] of Object.entries((o.args ?? {}) as Record<string, unknown>))
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') buildArgs[k] = String(v);
+  const buildContexts: Record<string, string> = {};
+  for (const [k, v] of Object.entries((o.additional_contexts ?? {}) as Record<string, unknown>)) {
+    const p = rel(v);
+    if (p === null)
+      return bad(`service ${src.service}: additional context ${k} is remote or outside the repository`);
+    buildContexts[k] = p;
+  }
+  const parsed = ImageSourceSchema.safeParse({
+    from: 'dockerfile',
+    dockerfile,
+    context,
+    ...(typeof o.target === 'string' && o.target ? { target: o.target } : {}),
+    buildArgs,
+    buildContexts,
+  });
+  if (!parsed.success)
+    return bad(
+      `service ${src.service}: the build section is not usable (${parsed.error.issues[0]?.message ?? ''})`,
+    );
+  return { ok: true, job: { ...im, source: parsed.data } };
+}
+
 export async function runImageBuilds(i: ImageRunInput): Promise<PostMergeImageResult[]> {
   const now = i.now ?? Date.now;
-  const touched = touchedImages(i.images, i.changed, {
+  const files: ImageFiles = {
     read: (p) => {
       try {
         const f = resolve(i.checkout, p);
@@ -237,16 +335,64 @@ export async function runImageBuilds(i: ImageRunInput): Promise<PostMergeImageRe
         return null;
       }
     },
-  });
-  if (touched.length === 0) return [];
+  };
+  const direct = touchedImages(i.images, i.changed, files);
   const access = runDockerAccess(i.allowDocker, i.localDockerOff());
   const out: PostMergeImageResult[] = [];
   const base = { failing: [], outputTail: null, sizeBytes: null, command: null, environment: null };
   if (!access.allowed) {
+    if (direct.length === 0) return [];
     const reason = `images are not built: ${runDockerOffText(access.off)}`.slice(0, 500);
-    return touched.map((im) => ({ ...base, name: im.name, outcome: 'skipped', reason, durationMs: 0 }));
+    return direct.map((im) => ({ ...base, name: im.name, outcome: 'skipped', reason, durationMs: 0 }));
   }
-  for (const im of touched) {
+  // a compose image is resolved to its Dockerfile source; its build section's inputs decide whether it is touched
+  const work: PostMergeImageJob[] = [];
+  const done: PostMergeImageResult[] = [];
+  for (const im of i.images) {
+    const selected = direct.includes(im);
+    if (im.source.from !== 'compose') {
+      if (selected) work.push(im);
+      continue;
+    }
+    const hasChanges = (i.changed(im.sinceSha)?.length ?? 1) > 0;
+    if (!selected && !hasChanges) continue;
+    await i.waitIdle();
+    const res = await resolveCompose(i.docker, i.checkout, im, i.signal).catch(
+      (err): ComposeResolution => ({
+        ok: false,
+        kind: 'could_not_run',
+        message: err instanceof Error ? err.message : String(err),
+        environment: 'docker',
+      }),
+    );
+    if (!res.ok) {
+      if (!selected) continue;
+      const file = im.source.from === 'compose' ? im.source.file : '';
+      done.push(
+        res.kind === 'could_not_run'
+          ? {
+              ...base,
+              name: im.name,
+              outcome: 'could_not_run',
+              reason: res.message.slice(0, 500),
+              environment: res.environment,
+              durationMs: 0,
+            }
+          : {
+              ...base,
+              name: im.name,
+              outcome: 'failed',
+              reason: res.message.slice(0, 500),
+              durationMs: 0,
+              failing: [{ file, name: 'build', message: res.message.slice(0, POST_MERGE_MESSAGE_MAX) }],
+            },
+      );
+      continue;
+    }
+    if (selected || touchedImages([res.job], i.changed, files).length > 0) work.push(res.job);
+  }
+  out.push(...done);
+  for (const im of work) {
     if (i.signal?.aborted) break;
     await i.waitIdle();
     const t0 = now();
@@ -389,6 +535,15 @@ async function buildOne(i: ImageRunInput, im: PostMergeImageJob, base: Base): Pr
       signal: i.signal,
     });
     if (insp.exitCode === 0 && /^\d+$/.test(insp.output.trim())) sizeBytes = Number(insp.output.trim());
+    else if (im.maxSizeMb !== undefined)
+      return couldNot(
+        'the size of the built image could not be read, so the size limit was not checked',
+        'docker',
+        {
+          command,
+          outputTail: tail,
+        },
+      );
     if (im.maxSizeMb !== undefined && sizeBytes !== null && sizeBytes > im.maxSizeMb * 1024 * 1024)
       failing.push({
         file: 'image size',
