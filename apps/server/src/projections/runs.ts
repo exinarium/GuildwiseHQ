@@ -150,7 +150,7 @@ export const runProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE post_merge_runs SET status=$2, ran_commit=$3, reason=$4, reason_kind=$5, suites=$6::jsonb, finished_at=$7,
-          event_seq=$8
+          event_seq=$8, images=$9::jsonb
         WHERE id=$1`,
       [
         p.runId,
@@ -161,6 +161,7 @@ export const runProjectors: Record<string, Projector> = {
         JSON.stringify(p.suites),
         p.at,
         e.seq.toString(),
+        JSON.stringify(p.images ?? []),
       ],
     );
     if (p.status !== 'done') return;
@@ -190,6 +191,38 @@ export const runProjectors: Record<string, Projector> = {
           s.outcome === 'could_not_run' ? `could not run: ${s.reason ?? 'unknown'}`.slice(0, 500) : null,
           p.runId,
           s.outcome,
+          e.seq.toString(),
+          e.createdAt,
+        ],
+      );
+    }
+    for (const im of p.images ?? []) {
+      if (im.outcome === 'skipped') continue;
+      const failures = im.failing
+        .slice(0, 50)
+        .map((t) => (t.name ? `${t.file} > ${t.name}` : t.file).slice(0, 300));
+      if (im.outcome === 'failed' && failures.length === 0 && im.reason)
+        failures.push(im.reason.slice(0, 300));
+      await exec(
+        tx,
+        `INSERT INTO test_suite_results (id, org_id, project_id, card_id, shift_id, agent_id, suite, kind, commit, status,
+            passed, failed, skipped, duration_ms, attempts, failures, note, post_merge_run_id, outcome, event_seq, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, NULL, NULL, $4, 'image', $5, $6, $7, $8, 0, $9, 1, $10::jsonb, $11, $12,
+            $13, $14, $15)`,
+        [
+          run.org_id,
+          run.project_id,
+          run.card_id,
+          im.name,
+          p.ranCommit,
+          im.outcome === 'could_not_run' ? 'skipped' : im.outcome,
+          im.outcome === 'passed' ? 1 : 0,
+          im.outcome === 'failed' ? 1 : 0,
+          im.durationMs,
+          JSON.stringify(failures),
+          im.outcome === 'could_not_run' ? `could not run: ${im.reason ?? 'unknown'}`.slice(0, 500) : null,
+          p.runId,
+          im.outcome,
           e.seq.toString(),
           e.createdAt,
         ],

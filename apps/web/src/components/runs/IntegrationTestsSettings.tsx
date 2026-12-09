@@ -9,6 +9,7 @@ import {
   handoffBudgetLine,
   type IntegrationSuite,
   type IntegrationTests,
+  PostMergeImageSchema,
   parseCommandLine,
   UNIT_HANDOFF_TIMEOUT_MIN,
   validateIntegrationTests,
@@ -119,6 +120,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
   const toast = useToast();
   const [mode, setMode] = useState<IntegrationTests['mode']>('off');
   const [services, setServices] = useState('');
+  const [imagesText, setImagesText] = useState('[]');
   const [keep, setKeep] = useState(DEFAULT_KEEP_ON_FAILURE_MIN);
   const [retry, setRetry] = useState(DEFAULT_FLAKY_RETRY);
   const [capText, setCapText] = useState(String(HANDOFF_BUDGET_CAP_DEFAULT_MIN));
@@ -137,6 +139,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
     setCapText(String(s.handoffBudgetCapMin));
     setTarget(s.deployTargetId ?? '');
     setRows(s.suites.map((x, i) => toRow(x, i)));
+    setImagesText(JSON.stringify(s.images ?? [], null, 2));
   }, [data]);
 
   if (q.isPending) return <Panel title="Integration tests">Loading...</Panel>;
@@ -174,8 +177,12 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
     e.preventDefault();
     setProblem(undefined);
     let suites: IntegrationSuite[];
+    let images: IntegrationTests['images'];
     try {
       suites = rows.map(fromRow);
+      const parsed: unknown = JSON.parse(imagesText.trim() || '[]');
+      if (!Array.isArray(parsed)) throw new Error('Images after a merge: expected a list');
+      images = PostMergeImageSchema.array().parse(parsed);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
       return;
@@ -185,6 +192,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       ...(mode === 'remote' && target ? { deployTargetId: target } : {}),
       services: services.split(/[\s,]+/).filter(Boolean),
       suites,
+      images,
       keepOnFailureMin: keep,
       flakyRetry: retry,
       handoffBudgetCapMin: clampCap(Number(capText)),
@@ -724,6 +732,26 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
               </Button>
             </div>
           )}
+        </fieldset>
+
+        <fieldset className="flex flex-col gap-3" data-testid="post-merge-images">
+          <legend className="text-sm font-medium">Images built after a merge</legend>
+          <p className="text-sm text-muted">
+            After a merge that touches an image (its Dockerfile or a file it copies in), the post-merge run
+            builds it locally (no push, no tag), applies the size limit and runs the listed checks inside it,
+            then removes it. It builds only when "Branch code may use Docker" is on and the workstation allows
+            Docker. Image names must differ from suite names. One JSON list; each entry has name, repoId,
+            source (from: dockerfile with dockerfile, context, target, buildArgs, buildContexts), optional
+            paths, maxSizeMb, minFreeGb, timeoutMin and checks.
+          </p>
+          <textarea
+            className="min-h-24 rounded border border-border bg-surface p-2 font-mono text-xs"
+            aria-label="Images built after a merge"
+            value={imagesText}
+            disabled={!canEdit}
+            data-testid="post-merge-images-json"
+            onChange={(e) => setImagesText(e.target.value)}
+          />
         </fieldset>
 
         <fieldset className="flex flex-col gap-3" data-testid="handoff-budget">

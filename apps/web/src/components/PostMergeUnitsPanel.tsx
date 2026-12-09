@@ -1,4 +1,4 @@
-import type { KnownEnvFailure, PostMergeRepo, ProjectDetailResponse } from '@aom/shared';
+import type { KnownEnvFailure, PostMergeRepo, PostMergeRepoImage, ProjectDetailResponse } from '@aom/shared';
 import { useState } from 'react';
 import {
   usePostMergeRuns,
@@ -92,8 +92,53 @@ export function PostMergeRepoLine({ repo }: { repo: PostMergeRepo }) {
             ))}
         </ul>
       )}
+      {l && (l.images ?? []).length > 0 && (
+        <ul className="mt-1 pl-5 text-muted" data-testid={`${testId}-images`}>
+          {(l.images ?? []).map((im) => (
+            <li key={im.name} data-testid={`${testId}-image-${im.name}`}>
+              <span className="text-fg">Image {im.name}</span>: <ImageState image={im} />
+              {im.failing.length > 0 && (
+                <ul className="list-disc pl-5">
+                  {im.failing.map((f) => (
+                    <li key={f.label} className="break-all font-mono text-xs">
+                      {f.label}
+                      {f.known && <Badge tone="neutral">known</Badge>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </li>
   );
+}
+
+function ImageState({ image }: { image: PostMergeRepoImage }) {
+  const at = image.shortCommit ? ` at ${image.shortCommit}` : '';
+  switch (image.outcome) {
+    case 'passed':
+      return (
+        <span>
+          built and checked{at}
+          {image.sizeBytes ? `, ${Math.round(image.sizeBytes / 1024 / 1024)} MB` : ''}
+        </span>
+      );
+    case 'failed':
+      return <span>failed{at}</span>;
+    case 'could_not_run':
+      return (
+        <span>
+          could not be built{at}
+          {image.reason ? `: ${image.reason}` : ''}
+        </span>
+      );
+    case 'skipped':
+      return <span>not built{image.reason ? `: ${image.reason}` : ''}</span>;
+    default:
+      return <span>not built yet</span>;
+  }
 }
 
 /**
