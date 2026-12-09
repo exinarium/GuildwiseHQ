@@ -2599,7 +2599,9 @@ they share one total (below).
   suite with its full `cmd` (never `handoffCmd`, never a related selection) and its own `timeoutMin`, in the check
   sandbox with no network, the declared test services (the same per-service rules as handoff runs, without the builder
   gate) and a per-launch `AOM_TEST_RUN_ID` (`p` + 8 of the run id + 8 of the head + 4 random hex). Its processes run at
-  niceness 10. Each suite is `passed`, `failed` (with the failing tests: file and test name) or `could_not_run` (the
+  niceness 10. Each suite is `passed`, `failed` (with the failing tests: file, test name and the test's assertion
+  output, at most 40 lines and 1500 characters, masked like the logs) or `could_not_run` (with what it needed, when the
+  runner could tell; the
   GWP-164 split: a missing tool, a test service that did not answer, a timeout with no failure seen). Idempotent per run
   id; a run cut by a restart answers `not_run` (`interrupted`). Logs: `<logs>/post-merge/<runId>/`, the last 20 runs.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the

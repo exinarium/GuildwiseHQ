@@ -20,6 +20,10 @@ export const POST_MERGE_SLACK_MS = 15 * 60_000;
 export const POST_MERGE_FAILING_MAX = 50;
 /** The output tail kept per suite (masked by the runner). */
 export const POST_MERGE_OUTPUT_TAIL = 8_000;
+/** The assertion output kept per failing test (masked by the runner). */
+export const POST_MERGE_MESSAGE_MAX = 1500;
+/** The most entries on a project's list of known environment-only failures. */
+export const POST_MERGE_KNOWN_FAILURES_MAX = 50;
 
 export const PostMergeRunPayloadSchema = z.object({
   runId: z.uuid(),
@@ -40,6 +44,8 @@ export const PostMergeFailingTestSchema = z.object({
   file: z.string().max(300),
   /** '' when the output names the file only. */
   name: z.string().max(300),
+  /** The assertion output of the test (capped, masked); absent from older runners. */
+  message: z.string().max(POST_MERGE_MESSAGE_MAX).optional(),
 });
 export type PostMergeFailingTest = z.infer<typeof PostMergeFailingTestSchema>;
 
@@ -57,6 +63,8 @@ export const PostMergeSuiteResultSchema = z.object({
   durationMs: z.number().int().min(0),
   failing: z.array(PostMergeFailingTestSchema).max(POST_MERGE_FAILING_MAX),
   outputTail: z.string().max(POST_MERGE_OUTPUT_TAIL).nullable(),
+  /** could_not_run: what the suite needed (a test service, a tool), when the runner could tell. */
+  environment: z.string().max(100).nullable().optional(),
 });
 export type PostMergeSuiteResult = z.infer<typeof PostMergeSuiteResultSchema>;
 
@@ -128,7 +136,10 @@ export const PostMergeRepoSchema = z.object({
           failed: z.number(),
           skipped: z.number(),
           durationMs: z.number(),
-          failing: z.array(z.string()),
+          /** known: the reason when the test is on the project's known environment-only list. */
+          failing: z.array(z.object({ label: z.string(), known: z.string().nullable() })),
+          /** How many failing tests are known environment-only failures. */
+          known: z.number(),
         }),
       ),
     })
@@ -152,3 +163,84 @@ export type PostMergeRunsResponse = z.infer<typeof PostMergeRunsResponseSchema>;
 
 export const SetPostMergeUnitsRequestSchema = z.object({ enabled: z.boolean() });
 export type SetPostMergeUnitsRequest = z.infer<typeof SetPostMergeUnitsRequestSchema>;
+
+// ------------------------------------------------------------------------------- failures that need work
+
+/**
+ * A test that always fails in a known environment (for example installer tests that need systemd): it is shown as known
+ * in the post-merge result and never opens or extends a bug card.
+ */
+export const KnownEnvFailureSchema = z.object({
+  id: z.uuid(),
+  /** null: every repository of the project. */
+  repoId: z.uuid().nullable(),
+  /** Matched ignoring case. */
+  suite: z.string().trim().min(1).max(60),
+  /** The test file, relative to the repository. */
+  file: z.string().trim().min(1).max(300),
+  /** '' = every test of that file. */
+  test: z.string().trim().max(300).default(''),
+  environment: z.string().trim().min(1).max(80),
+  reason: z.string().trim().min(1).max(300),
+});
+export type KnownEnvFailure = z.infer<typeof KnownEnvFailureSchema>;
+export const KnownEnvFailuresSchema = z.array(KnownEnvFailureSchema).max(POST_MERGE_KNOWN_FAILURES_MAX);
+
+/** `PUT /api/projects/:id/post-merge-known-failures`: the server gives entries without an id a new one. */
+export const SetPostMergeKnownFailuresRequestSchema = z.object({
+  entries: z
+    .array(KnownEnvFailureSchema.extend({ id: z.uuid().optional() }))
+    .max(POST_MERGE_KNOWN_FAILURES_MAX),
+});
+export type SetPostMergeKnownFailuresRequest = z.infer<typeof SetPostMergeKnownFailuresRequestSchema>;
+
+const normFile = (f: string): string =>
+  f
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '')
+    .replace(/\/+$/, '');
+const normName = (n: string): string => n.replace(/\s+/g, ' ').trim().slice(0, 300);
+const normSuite = (s: string): string => s.trim().toLowerCase();
+
+/** The identity of a failing test inside a suite: the normalised file and test name. */
+export const failureKey = (f: { file: string; name: string }): string =>
+  `${normFile(f.file)} > ${normName(f.name)}`;
+
+/** Fingerprint of a post-merge failure: repository + suite + test file + test name. */
+export const postMergeFingerprint = (
+  repoId: string,
+  suite: string,
+  f: { file: string; name: string },
+): string => `${repoId}\u0000${normSuite(suite)}\u0000${failureKey(f)}`;
+
+/** The entry of the known environment-only list that covers this failing test, if any. */
+export function knownFailureOf(
+  list: readonly KnownEnvFailure[],
+  repoId: string,
+  suite: string,
+  f: { file: string; name: string },
+): KnownEnvFailure | undefined {
+  return list.find(
+    (k) =>
+      (k.repoId === null || k.repoId === repoId) &&
+      normSuite(k.suite) === normSuite(suite) &&
+      normFile(k.file) === normFile(f.file) &&
+      (k.test.trim() === '' || normName(k.test) === normName(f.name)),
+  );
+}
+
+/** Parses a `test_suite_results.failures` label back: split on the first ' > '; a bare label is the file. */
+export function parseFailingLabel(label: string): { file: string; name: string } {
+  const i = label.indexOf(' > ');
+  return i < 0 ? { file: label, name: '' } : { file: label.slice(0, i), name: label.slice(i + 3) };
+}
+
+/** The known list as stored on a project (bad entries dropped). */
+export function knownFailuresOf(raw: unknown): KnownEnvFailure[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((e) => {
+    const p = KnownEnvFailureSchema.safeParse(e);
+    return p.success ? [p.data] : [];
+  });
+}

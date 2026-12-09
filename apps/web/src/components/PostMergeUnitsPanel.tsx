@@ -1,5 +1,10 @@
-import type { PostMergeRepo, ProjectDetailResponse } from '@aom/shared';
-import { usePostMergeRuns, useSetPostMergeUnits } from '../api/queries/projects.ts';
+import type { KnownEnvFailure, PostMergeRepo, ProjectDetailResponse } from '@aom/shared';
+import { useState } from 'react';
+import {
+  usePostMergeRuns,
+  useSetPostMergeKnownFailures,
+  useSetPostMergeUnits,
+} from '../api/queries/projects.ts';
 import { Badge, ErrorBox, Panel } from './ui.tsx';
 
 /** One repository's latest post-merge result: green, red with the failing tests, could not run, or not run yet. */
@@ -20,6 +25,12 @@ export function PostMergeRepoLine({ repo }: { repo: PostMergeRepo }) {
           <Badge tone="success">
             <span data-testid={`${testId}-verdict`}>Green</span>
           </Badge>
+        )}
+        {l?.verdict === 'passed' && l.suites.some((s) => s.known > 0) && (
+          <span className="text-muted" data-testid={`${testId}-known`}>
+            apart from {l.suites.reduce((n, s) => n + s.known, 0)} known failure
+            {l.suites.reduce((n, s) => n + s.known, 0) === 1 ? '' : 's'}
+          </span>
         )}
         {l?.verdict === 'failed' && (
           <Badge tone="danger">
@@ -61,9 +72,18 @@ export function PostMergeRepoLine({ repo }: { repo: PostMergeRepo }) {
                 <span className="text-fg">{s.name}</span>: {s.failed} failed
                 {s.failing.length > 0 && (
                   <ul className="list-disc pl-5" data-testid={`${testId}-failing`}>
-                    {s.failing.map((f) => (
-                      <li key={f} className="break-all font-mono text-xs">
-                        {f}
+                    {s.failing.map((f, n) => (
+                      <li
+                        key={f.label}
+                        className={`break-all font-mono text-xs${f.known ? ' text-subtle' : ''}`}
+                        title={f.known ?? undefined}
+                      >
+                        {f.label}
+                        {f.known && (
+                          <span className="ml-1" data-testid={`post-merge-known-${n}`}>
+                            <Badge tone="neutral">known</Badge>
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -130,6 +150,150 @@ export function PostMergeUnitsPanel({
           ))}
         </ul>
       )}
+      <KnownFailuresEditor
+        projectId={projectId}
+        entries={project.postMergeKnownFailures ?? []}
+        repos={[...new Map((runs.data?.repos ?? []).map((r) => [r.repoId, r.repoName])).entries()]}
+        canChange={canChange}
+      />
     </Panel>
+  );
+}
+
+type Draft = Omit<KnownEnvFailure, 'id'> & { id?: string };
+const blank = (): Draft => ({ repoId: null, suite: '', file: '', test: '', environment: '', reason: '' });
+
+/**
+ * "Known environment-only failures": tests that always fail in a given environment, with the reason. They are shown as
+ * known in the post-merge result and never open or extend a bug card. Owner and Admins edit; everyone else reads.
+ */
+function KnownFailuresEditor({
+  projectId,
+  entries,
+  repos,
+  canChange,
+}: {
+  projectId: string;
+  entries: KnownEnvFailure[];
+  repos: Array<[string, string]>;
+  canChange: boolean;
+}) {
+  const save = useSetPostMergeKnownFailures(projectId);
+  const [draft, setDraft] = useState<Draft[] | null>(null);
+  const list: Draft[] = draft ?? entries;
+  const change = (i: number, patch: Partial<Draft>) =>
+    setDraft(list.map((e, n) => (n === i ? { ...e, ...patch } : e)));
+  const repoName = (id: string | null) =>
+    id ? (repos.find(([r]) => r === id)?.[1] ?? 'a removed repository') : 'all repositories';
+  const field = 'min-h-9 rounded border border-line bg-surface px-2 text-sm';
+  return (
+    <div className="mt-4 border-t border-line pt-3" data-testid="post-merge-known-failures">
+      <h3 className="text-sm font-semibold text-fg">Known environment-only failures</h3>
+      <p className="mt-1 text-sm text-muted">
+        These tests are shown as known in the post-merge result and never open or extend a bug card.
+      </p>
+      {list.length === 0 && <p className="mt-2 text-sm text-subtle">None listed.</p>}
+      {!canChange && list.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-sm text-muted">
+          {list.map((e) => (
+            <li key={e.id ?? `${e.suite}:${e.file}:${e.test}`} data-testid="post-merge-known-entry">
+              <span className="font-mono text-xs">
+                {e.file}
+                {e.test ? ` > ${e.test}` : ''}
+              </span>{' '}
+              ({e.suite}, {repoName(e.repoId)}) in {e.environment}: {e.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canChange && (
+        <>
+          {list.map((e, i) => (
+            <div
+              key={e.id ?? `new-${i}`}
+              className="mt-2 grid gap-2 sm:grid-cols-3"
+              data-testid="post-merge-known-entry"
+            >
+              <select
+                aria-label="Repository"
+                className={field}
+                value={e.repoId ?? ''}
+                onChange={(ev) => change(i, { repoId: ev.target.value || null })}
+              >
+                <option value="">All repositories</option>
+                {repos.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label="Suite"
+                placeholder="Suite"
+                className={field}
+                value={e.suite}
+                onChange={(ev) => change(i, { suite: ev.target.value })}
+              />
+              <input
+                aria-label="Test file"
+                placeholder="Test file"
+                className={field}
+                value={e.file}
+                onChange={(ev) => change(i, { file: ev.target.value })}
+              />
+              <input
+                aria-label="Test (empty: the whole file)"
+                placeholder="Test (empty: the whole file)"
+                className={field}
+                value={e.test}
+                onChange={(ev) => change(i, { test: ev.target.value })}
+              />
+              <input
+                aria-label="Environment"
+                placeholder="Environment"
+                className={field}
+                value={e.environment}
+                onChange={(ev) => change(i, { environment: ev.target.value })}
+              />
+              <div className="flex gap-2">
+                <input
+                  aria-label="Reason"
+                  placeholder="Reason"
+                  className={`${field} flex-1`}
+                  value={e.reason}
+                  onChange={(ev) => change(i, { reason: ev.target.value })}
+                />
+                <button
+                  type="button"
+                  className="text-sm text-danger underline"
+                  onClick={() => setDraft(list.filter((_, n) => n !== i))}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="mt-2 flex gap-3">
+            <button
+              type="button"
+              className="text-sm text-brand-text underline"
+              onClick={() => setDraft([...list, blank()])}
+            >
+              Add
+            </button>
+            <button
+              type="button"
+              className="text-sm font-medium text-brand-text underline disabled:opacity-50"
+              disabled={!draft || save.isPending}
+              data-testid="post-merge-known-save"
+              onClick={() => save.mutate(list, { onSuccess: () => setDraft(null) })}
+            >
+              Save
+            </button>
+          </div>
+          <ErrorBox error={save.error} />
+        </>
+      )}
+    </div>
   );
 }

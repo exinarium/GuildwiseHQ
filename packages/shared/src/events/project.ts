@@ -18,6 +18,7 @@ import {
   PrReviewTriggerSchema,
 } from '../review/pr-review.ts';
 import { SPLIT_REASONS } from '../review/size-check.ts';
+import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -673,6 +674,11 @@ export const projectEvents = [
   defineEvent('ProjectFullSuiteSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
   /** "Run the full unit suites after each merge" turned on or off. */
   defineEvent('ProjectPostMergeUnitsSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
+  /** The tests that always fail in a known environment: shown as known after a merge, never a bug card. */
+  defineEvent(
+    'ProjectPostMergeKnownFailuresSet',
+    z.object({ projectId: Id, entries: KnownEnvFailuresSchema, by: Id }),
+  ),
   /** The regression loop (redeploy and rerun a failed regression run once its bugs are merged) turned on or off. */
   defineEvent('ProjectRegressionLoopSet', z.object({ projectId: Id, enabled: z.boolean(), by: Id })),
   /** The owner typed the targets for reviewer precision and baseline review effort, based on a finished replay. */

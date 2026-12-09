@@ -39,6 +39,7 @@ import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
+import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -268,6 +269,8 @@ export const ProjectDtoSchema = z.object({
   fullSuiteAfterFinalize: z.boolean().optional(),
   /** Run the full unit suites after each merge (default on). */
   postMergeUnits: z.boolean().optional(),
+  /** Tests that always fail in a known environment: never a bug card after a merge. */
+  postMergeKnownFailures: KnownEnvFailuresSchema.optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */
   regressionLoop: z.boolean().optional(),
   /** The owner's targets for reviewer precision and baseline review effort (set after the 20-PR replay). */

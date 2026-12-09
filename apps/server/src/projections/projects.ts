@@ -53,6 +53,7 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, 'DELETE FROM backlog_item_cards WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_environments WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plans WHERE project_id=$1', P);
+  await exec(tx, 'DELETE FROM post_merge_suite_bugs WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM setup_proposals WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plan_consents WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM delivery_setup_drafts WHERE project_id=$1', P);
@@ -406,6 +407,13 @@ export const projectProjectors: Record<string, Projector> = {
   ProjectPostMergeUnitsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPostMergeUnitsSet'>).payload;
     await exec(tx, 'UPDATE projects SET post_merge_units=$2 WHERE id=$1', [p.projectId, p.enabled]);
+  },
+  ProjectPostMergeKnownFailuresSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectPostMergeKnownFailuresSet'>).payload;
+    await exec(tx, 'UPDATE projects SET post_merge_known_failures=$2::jsonb WHERE id=$1', [
+      p.projectId,
+      JSON.stringify(p.entries),
+    ]);
   },
   ProjectRegressionLoopSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectRegressionLoopSet'>).payload;

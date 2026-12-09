@@ -196,6 +196,27 @@ export const runProjectors: Record<string, Projector> = {
       );
     }
   },
+  PostMergeSuiteBugOpened: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeSuiteBugOpened'>).payload;
+    const failing = JSON.stringify(p.failing);
+    await exec(
+      tx,
+      `INSERT INTO post_merge_suite_bugs (card_id, project_id, repo_id, suite, suite_key, failing, seen, state,
+          last_run_id, last_commit, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, lower(btrim($4)), $5::jsonb, $5::jsonb, 'failing', $6, $7, $8, $8)
+       ON CONFLICT (card_id) DO NOTHING`,
+      [p.cardId, p.projectId, p.repoId, p.suite, failing, p.runId, p.commit, e.createdAt],
+    );
+  },
+  PostMergeSuiteBugUpdated: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeSuiteBugUpdated'>).payload;
+    await exec(
+      tx,
+      `UPDATE post_merge_suite_bugs SET failing=$2::jsonb, seen=$3::jsonb, state=$4, last_run_id=$5, last_commit=$6,
+          updated_at=$7 WHERE card_id=$1`,
+      [p.cardId, JSON.stringify(p.failing), JSON.stringify(p.seen), p.state, p.runId, p.commit, e.createdAt],
+    );
+  },
   RunPlanSaved: async (tx, e) => {
     const p = (e.event as EventOf<'RunPlanSaved'>).payload;
     const req = p.requestId

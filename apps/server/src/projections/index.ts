@@ -368,6 +368,7 @@ export const PROJECTION_TABLES = [
   'ci_secret_grants',
   'ci_runs',
   'post_merge_runs',
+  'post_merge_suite_bugs',
   'ci_streaks',
   'ci_fix_cards',
   'ci_manual_checks',
