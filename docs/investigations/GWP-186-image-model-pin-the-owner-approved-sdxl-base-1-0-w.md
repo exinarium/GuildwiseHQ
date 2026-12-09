@@ -10,6 +10,12 @@ out, and merging without pins was ruled out for this card. The card was resumed 
 so the table is still empty and the card waits for that output. It does not go to build until the table is filled and
 the owner has approved it.
 
+Update 2026-12-09 (second resume): still no collection output in the card thread. DevOps reported that its proxy
+also refuses huggingface.co (CONNECT 403), so option B cannot run as decided. A fresh check from the design sandbox
+gives the same result (`403 host is not on the allow list`). The table stays empty. Collecting the values now needs an
+owner decision on network access: allow huggingface.co on the DevOps proxy, have the owner run the "Value collection"
+commands, or approve a one-off unproxied run of those exact commands. The design below does not change.
+
 ## Question
 
 Release 1.11.0 is live, but generated covers are still off. The render worker logs
