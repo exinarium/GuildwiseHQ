@@ -1324,11 +1324,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
     ...sshGuard(env),
     ...(many
       ? method === 'ship'
-        ? [
-            '',
-            ...overrideWriter(units),
-            ...(hasBuildMounts(env) ? secretsWriter(env, units) : []),
-          ]
+        ? ['', ...overrideWriter(units), ...(hasBuildMounts(env) ? secretsWriter(env, units) : [])]
         : []
       : a.build && !opts.exportedBuildArgs && method !== 'build_on_server'
         ? [
@@ -1711,10 +1707,7 @@ const unitMounts = (u: BuildUnit) =>
   (u.build?.mounts ?? []).filter((m, k, all) => all.findIndex((x) => x.id === m.id) === k);
 
 /** The local function that prints one service's build argument values for the server, and the private names they fill there. */
-function serverArgFeed(
-  u: BuildUnit,
-  env: SetupEnv,
-): { fn: string; values: string[]; names: string[] } {
+function serverArgFeed(u: BuildUnit, env: SetupEnv): { fn: string; values: string[]; names: string[] } {
   const args = u.build?.args ?? [];
   // secret mount values follow the argument values on the same feed, one per id
   const mounts = unitMounts(u);
@@ -2294,9 +2287,7 @@ export function reservedNameIssues(e: SetupEnv): string[] {
     for (const m of b.build?.mounts ?? []) {
       const why = reservedBuildArgReason(m.id);
       if (why)
-        out.push(
-          `${e.name}: the secret mount ${m.id} of "${b.service}" cannot be used: ${why}. Rename it.`,
-        );
+        out.push(`${e.name}: the secret mount ${m.id} of "${b.service}" cannot be used: ${why}. Rename it.`);
       const sWhy = reservedBuildArgReason(m.secret);
       if (sWhy)
         out.push(

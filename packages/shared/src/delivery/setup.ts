@@ -811,9 +811,7 @@ const allBuilds = (env: Pick<SetupEnv, 'app'>): Array<ServiceBuild | undefined> 
  */
 export function buildSecretNames(env: Pick<SetupEnv, 'app'>): string[] {
   const builds = allBuilds(env);
-  const all = builds.flatMap((b) =>
-    (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])),
-  );
+  const all = builds.flatMap((b) => (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])));
   const mounts = builds.flatMap((b) => (b?.mounts ?? []).map((m) => m.secret));
   return [...new Set([...all, ...mounts])];
 }

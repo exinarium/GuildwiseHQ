@@ -65,8 +65,11 @@ function sshEnv(method: 'ship' | 'build_on_server', app: Record<string, unknown>
   return { ...e, app: { ...e.app, ...app } } as SetupEnv;
 }
 const sshScript = (e: unknown) =>
-  (compile({ environments: [e] }).files.find((f) => f.path === 'scripts/production.sh') as { content: string })
-    .content;
+  (
+    compile({ environments: [e] }).files.find((f) => f.path === 'scripts/production.sh') as {
+      content: string;
+    }
+  ).content;
 
 /** The text of the shell function `name` (from its first line to the closing brace). */
 function fnText(c: string, name: string): string {
@@ -206,7 +209,9 @@ describe('secret mounts: this computer', () => {
     expect(script).toContain('  write_build_secrets "$SECRETS"');
     expect(script).toContain('  docker buildx version >/dev/null 2>&1 || die ');
     expect(script).toContain('  dc -f "$OVERRIDE" -f "$SECRETS" config -q >/dev/null 2>&1 || die ');
-    expect(script).toContain('  DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS" build "$SERVICE" </dev/null');
+    expect(script).toContain(
+      '  DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS" build "$SERVICE" </dev/null',
+    );
     expect(script).toContain('  dc -f "$OVERRIDE" up -d --no-build --no-deps "$SERVICE"');
     expect(script).not.toMatch(/SECRETS" up/);
     expect(script).toContain(
@@ -260,12 +265,17 @@ describe('secret mounts: this computer', () => {
     u.steps.splice(at, 0, { kind: 'compose_run', label: 'migrate', argv: ['npm', 'run', 'migrate'] });
     const c = fileOf(compile(s), 'scripts/uat.sh');
     expect(bashOk(c)).toBe(true);
-    expect(c).toContain('  DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS" build "$RUN_SERVICE" </dev/null');
+    expect(c).toContain(
+      '  DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS" build "$RUN_SERVICE" </dev/null',
+    );
     expect(c).toMatch(/dc -f "\$OVERRIDE" run --rm -T "\$RUN_SERVICE"/);
   });
 
   it('without mounts nothing of this is in the script', () => {
-    const c = fileOf(compile(withBuild({ build: { args: [{ name: 'A', secret: 'S1' }] } })), 'scripts/uat.sh');
+    const c = fileOf(
+      compile(withBuild({ build: { args: [{ name: 'A', secret: 'S1' }] } })),
+      'scripts/uat.sh',
+    );
     expect(c).not.toContain('write_build_secrets');
     expect(c).not.toContain('DOCKER_BUILDKIT');
     expect(c).not.toContain('buildx');
@@ -287,7 +297,12 @@ describe('secret mounts: a server, built here', () => {
       '    DOCKER_BUILDKIT=1 docker compose -p guildwise-build -f "$BUILD_DIR/override.yml" -f "$BUILD_DIR/secrets.yml" build "$SERVICE" </dev/null',
     );
     expect(c).not.toContain('--build-arg');
-    expect(earlierScriptsOf(compile({ environments: [sshEnv('ship', { build: MOUNT_BUILD })] }).setup, sshEnv('ship', { build: MOUNT_BUILD }))).toEqual([]);
+    expect(
+      earlierScriptsOf(
+        compile({ environments: [sshEnv('ship', { build: MOUNT_BUILD })] }).setup,
+        sshEnv('ship', { build: MOUNT_BUILD }),
+      ),
+    ).toEqual([]);
   });
 
   it('several services: one secrets file lists each part that has mounts', () => {
@@ -344,9 +359,15 @@ describe('secret mounts: a server, built on the server', () => {
   function harnessRun(c: string, envVars: Record<string, string>) {
     const lineOf = (start: string) => c.split('\n').find((l) => l.startsWith(start)) as string;
     const helpers = [lineOf('rquote() {'), lineOf("REMOTE_PRE='")].join('\n');
-    const feeds = c.slice(c.indexOf('send_build_args_1() {'), c.indexOf('\n}\n', c.indexOf('remote_fed() {')) + 3);
+    const feeds = c.slice(
+      c.indexOf('send_build_args_1() {'),
+      c.indexOf('\n}\n', c.indexOf('remote_fed() {')) + 3,
+    );
     const step = c.slice(c.indexOf('# step 2'));
-    const call = step.slice(step.indexOf('\nelse\n') + 6, step.indexOf('\nAOM_REMOTE\n', step.indexOf('\nelse\n')) + 12);
+    const call = step.slice(
+      step.indexOf('\nelse\n') + 6,
+      step.indexOf('\nAOM_REMOTE\n', step.indexOf('\nelse\n')) + 12,
+    );
     const log = mkdtempSync(join(tmpdir(), 'aom-bm-'));
     const harness = [
       'set -euo pipefail',
@@ -367,7 +388,13 @@ describe('secret mounts: a server, built on the server', () => {
     });
     const read = (f: string) => (existsSync(join(log, f)) ? readFileSync(join(log, f), 'utf8') : '');
     const leftOver = readdirSync(log).filter((n) => n.startsWith('aom-build.'));
-    return { code: r.status, output: `${r.stdout}${r.stderr}`, read, leftOver, done: () => rmSync(log, { recursive: true, force: true }) };
+    return {
+      code: r.status,
+      output: `${r.stdout}${r.stderr}`,
+      read,
+      leftOver,
+      done: () => rmSync(log, { recursive: true, force: true }),
+    };
   }
 
   const one = () => sshScript(sshEnv('build_on_server', { build: BUILD }));
@@ -398,7 +425,9 @@ describe('secret mounts: a server, built on the server', () => {
     f.done();
     const b = harnessRun(one(), { S1: 'a', UAT_NPM_TOKEN: MARKER, NO_BUILDX: '1' });
     expect(b.code).toBe(1);
-    expect(b.output).toContain('the secret mounts need BuildKit (docker buildx) on the server; nothing was built');
+    expect(b.output).toContain(
+      'the secret mounts need BuildKit (docker buildx) on the server; nothing was built',
+    );
     expect(b.read('docker')).not.toMatch(/ build demo-server/);
     expect(b.leftOver).toEqual([]);
     b.done();
