@@ -1017,7 +1017,12 @@ function sshFunctions(env: SetupEnv): string[] {
   ];
 }
 
-function sshScript(setup: DeliverySetup, env: SetupEnv): string {
+/** Internal: write the script as an earlier release of this generator did (see `earlierScriptsOf`). */
+interface ScriptVariant {
+  exportedBuildArgs?: boolean;
+}
+
+function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
   const a = env.app;
   const dir = a.composeFile.slice(0, a.composeFile.lastIndexOf('/')) || '/';
   const method = updateMethodOf(env);
@@ -1064,10 +1069,10 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
     'BACKUP_FILE=""',
     '',
     ...sshGuard(env),
-    ...(a.build ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])] : []),
+    ...(a.build && !opts.exportedBuildArgs ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])] : []),
   );
   env.steps.forEach((s, i) => {
-    out.push(...sshStep(s, i, env));
+    out.push(...sshStep(s, i, env, opts));
   });
   out.push(...sshTail(env));
   return lines(out);
@@ -1111,7 +1116,7 @@ function sshGuard(env: SetupEnv): string[] {
   ];
 }
 
-function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
+function sshStep(s: DeployStep, i: number, env: SetupEnv, opts: ScriptVariant = {}): string[] {
   const DCF = env.app.composeProject ? 'dc -p "$proj" -f "$file"' : 'dc -f "$file"';
   switch (s.kind) {
     case 'db_backup':
@@ -1176,7 +1181,9 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         'if docker image inspect "$TAG" >/dev/null 2>&1; then',
         '  say "image $TAG already exists here"',
         ...(env.app.build
-          ? sshBuildCustom(i, env)
+          ? opts.exportedBuildArgs
+            ? earlierSshBuildCustom(i, env)
+            : sshBuildCustom(i, env)
           : [
               'elif [ "$DRY_RUN" = 1 ]; then',
               '  would "build $TAG from the approved version"',
@@ -1345,6 +1352,45 @@ function sshBuildCustom(i: number, env: SetupEnv): string[] {
     `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
     'fi',
   ];
+}
+
+/**
+ * build_image_local with build settings as an earlier release wrote it: `docker build --build-arg NAME` took each value from
+ * the environment of a subshell. Only used to recognise such a script (`earlierScriptsOf`); never written.
+ */
+function earlierSshBuildCustom(i: number, env: SetupEnv): string[] {
+  const u = buildUnits(env)[0] as BuildUnit;
+  const b = env.app.build;
+  const stepNo = i + 1;
+  const flags = [
+    ...(b?.target ? [`--target ${shq(b.target)}`] : []),
+    ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
+  ];
+  return [
+    'elif [ "$DRY_RUN" = 1 ]; then',
+    ...earlierSshBuildLines(env).map((c) => `  would ${shq(c)}`),
+    'else',
+    ...secretChecks(u, stepNo).map((l) => `  ${l}`),
+    '  (',
+    ...(b?.args ?? []).map((x) =>
+      isSecretArg(x) ? sh`    export ${x.name}="@{${x.secret}:-}"` : `    export ${x.name}=${shq(x.value)}`,
+    ),
+    `    docker build -t "$TAG" ${flags.join(' ')} "$CHECKOUT"`,
+    `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
+    'fi',
+  ];
+}
+
+/** The dry-run text of `earlierSshBuildCustom` (the target is not quoted here, as it was not then). */
+function earlierSshBuildLines(env: SetupEnv): string[] {
+  const a = env.app;
+  const b = a.build;
+  const flags = [
+    ...(b?.target ? [`--target ${b.target}`] : []),
+    ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
+  ];
+  const command = `docker build -t ${a.registry ? `${a.registry}/` : ''}${a.imageName}:<version>${flags.map((f) => ` ${f}`).join('')} <the approved version>`;
+  return [commandText(a.service, command, b?.target ?? null, argsShown(b))];
 }
 
 /** The compose project of a server build on this computer (only the build runs in it; nothing is started). */
@@ -1592,12 +1638,35 @@ export function compileEnvScript(setup: DeliverySetup, env: SetupEnv): string {
 }
 
 /**
- * Build argument names (and the secret names they read) the generated scripts, the shell or Docker rely on. Checked after
+ * The scripts this generator wrote for the environment in an earlier release, before the build arguments of a server
+ * build moved into the build override. Only used to tell "an improved version is available" from a hand edit; never
+ * written. Empty when the environment's script did not change since. A later change to these scripts adds its earlier
+ * variant here.
+ */
+export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] {
+  if (env.mode !== 'guided' || env.runtime === 'direct' || env.ownScript) return [];
+  if (env.hosting !== 'ssh' || !env.app.build) return [];
+  // the release copy came with the current script, so an environment that has it never had an earlier one
+  if (env.steps.some((s) => s.kind === 'copy_runner_release')) return [];
+  return [sshScript(setup, env, { exportedBuildArgs: true })];
+}
+
+/**
+ * Build argument names, the secret names they read and every secret name of the environment (each is exported to the
+ * deploy script under its own name) that the generated scripts, the shell or Docker rely on. Checked after
  * parsing, not in the schema, so a stored setup with such a name still loads and shows the message. Never names a value.
  */
 export function reservedNameIssues(e: SetupEnv): string[] {
-  if (e.mode !== 'guided' || e.runtime === 'direct' || e.ownScript) return [];
-  const out: string[] = [];
+  const argsChecked = !(e.mode !== 'guided' || e.runtime === 'direct' || e.ownScript);
+  // every secret is exported to the deploy script under its own name; one a build argument reads is reported with it
+  const fromArgs = new Set(argsChecked ? buildSecretNames(e) : []);
+  const out: string[] = e.secrets
+    .filter((n) => !fromArgs.has(n))
+    .flatMap((n) => {
+      const why = reservedBuildArgReason(n);
+      return why ? [`${e.name}: the secret ${n} cannot be used: ${why}. Rename the secret.`] : [];
+    });
+  if (!argsChecked) return out;
   const builds = [
     { service: e.app.service, build: e.app.build },
     ...(e.app.alsoRebuild ?? []).map((x) => ({ service: x.service, build: x.build })),
@@ -1622,11 +1691,12 @@ export function reservedNameIssues(e: SetupEnv): string[] {
 
 /**
  * Validates and compiles. `customScripts` holds the text of hand-written scripts of `custom` environments; a custom
- * environment without text keeps the file that is in `delivery/` now (`keep`).
+ * environment without text keeps the file that is in `delivery/` now (`keep`). `skipNameChecks` leaves out the reserved
+ * name check, for classifying the scripts already on disk only.
  */
 export function compileSetup(
   input: unknown,
-  opts: { customScripts?: Record<string, string> } = {},
+  opts: { customScripts?: Record<string, string>; skipNameChecks?: boolean } = {},
 ): CompileResult {
   const parsed = DeliverySetupSchema.safeParse(input);
   if (!parsed.success)
@@ -1644,7 +1714,7 @@ export function compileSetup(
       if (!e.app.appUrl)
         issues.push(`${e.name}: the health check uses the app address, but no app address is set`);
     }
-  for (const e of setup.environments) issues.push(...reservedNameIssues(e));
+  if (!opts.skipNameChecks) for (const e of setup.environments) issues.push(...reservedNameIssues(e));
   if (issues.length) return { ok: false, issues };
 
   const files: CompiledFile[] = [];

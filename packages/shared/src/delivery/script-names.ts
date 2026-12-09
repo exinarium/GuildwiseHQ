@@ -115,7 +115,7 @@ const NUMBERED = /^(SERVICE|IMAGE|TAG|PREVIOUS)_[0-9]+$/;
 const OWN = new Set<string>(SCRIPT_OWN);
 const SHELL = new Set<string>(SHELL_READS);
 
-/** Why a build argument (or the secret it reads) cannot have this name, or null when it can. */
+/** Why a build argument, or any deploy secret (each is exported to the deploy script), cannot have this name, or null when it can. */
 export function reservedBuildArgReason(name: string): string | null {
   if (OWN.has(name) || NUMBERED.test(name)) return `the deploy script uses ${name} for its own value`;
   if (SHELL.has(name) || name.startsWith('BASH_') || name.startsWith('LD_'))
