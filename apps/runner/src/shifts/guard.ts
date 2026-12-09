@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { lstat, readlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   type AgentPermissions,
   CARD_BRANCH_PREFIXES,
@@ -24,7 +24,8 @@ import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
 import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
-import { type TrustedHistory, withTrustedHistory } from '../git/trusted-history.ts';
+import { type TrustedHistory, TrustedHistoryError, withTrustedHistory } from '../git/trusted-history.ts';
+import { trustedLocalBase } from '../git/local-only.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
@@ -250,14 +251,16 @@ export async function untouchedSinceStart(
  */
 export async function netChangedFromBase(
   worktree: string,
-  base: { sha?: string | undefined; branch?: string | undefined },
+  base: { sha?: string | undefined; branch?: string | undefined; local?: boolean },
   paths: string[],
   onWarn?: (message: string) => void,
 ): Promise<string[]> {
   if (paths.length === 0 || !base.branch) return paths;
   if (!base.sha) {
     onWarn?.(
-      `every changed end-to-end path counts: origin's tip of ${base.branch} was not read at the shift start`,
+      base.local
+        ? `every changed end-to-end path counts: the local ${base.branch} is not a tip this runner made or recorded`
+        : `every changed end-to-end path counts: origin's tip of ${base.branch} was not read at the shift start`,
     );
     return paths;
   }
@@ -345,9 +348,14 @@ const lines = (out: string): string[] =>
     .map((l) => l.trim())
     .filter(Boolean);
 
-async function diffNames(worktree: string, a: string, b: string): Promise<Set<string>> {
-  return new Set(lines((await git(worktree, ['diff', '--name-only', a, b])).stdout));
-}
+const headOf = async (worktree: string): Promise<string> =>
+  (await git(worktree, ['rev-parse', 'HEAD'])).stdout.trim();
+
+const noExemptions = (): MergeExemptions => ({
+  exempt: new Set(),
+  restoreFrom: new Map(),
+  handEdits: new Set(),
+});
 
 /**
  * What merges of the recorded main branch or of the card's base/working branch brought in, and nothing changed
@@ -358,16 +366,40 @@ async function diffNames(worktree: string, a: string, b: string): Promise<Set<st
  *   on both sides (conflict resolution). A path changed by hand inside the merge commit stays judged.
  * - A fast-forward onto base content (no merge commit): the commits that are base history are exempt as well.
  * A path edited again after the merge, or edited without committing, is not exempt.
+ *
+ * Every object is read in the runner's private repository (the shared clone's object store is session-writable). When
+ * the shift's history cannot be read there, nothing is exempt (fail closed).
  */
 export async function mergeExemptions(
   worktree: string,
   startSha: string,
   opts: MergeExemptOpts = {},
 ): Promise<MergeExemptions> {
-  const res: MergeExemptions = { exempt: new Set(), restoreFrom: new Map(), handEdits: new Set() };
+  if (!hasExemptShas(opts)) return noExemptions();
+  const head = await headOf(worktree);
+  if (!head || head === startSha) return noExemptions();
+  try {
+    return await withTrustedHistory(worktree, (h) => mergeExemptionsIn(h, startSha, head, opts));
+  } catch (err) {
+    if (err instanceof TrustedHistoryError) return noExemptions();
+    throw err;
+  }
+}
+
+const hasExemptShas = (opts: MergeExemptOpts): boolean =>
+  (opts.mainShas?.length ?? 0) > 0 || (opts.baseTips?.length ?? 0) > 0;
+
+/** `mergeExemptions` over an open trusted history, for the commits `startSha..head`. Throws `TrustedHistoryError`. */
+async function mergeExemptionsIn(
+  h: TrustedHistory,
+  startSha: string,
+  head: string,
+  opts: MergeExemptOpts,
+): Promise<MergeExemptions> {
+  const res = noExemptions();
   const mainShas = opts.mainShas ?? [];
   const baseTips = [...new Set(opts.baseTips ?? [])];
-  if (mainShas.length === 0 && baseTips.length === 0) return res;
+  if (!hasExemptShas(opts) || head === startSha) return res;
 
   const baseCache = new Map<string, boolean>();
   const isBase = async (sha: string): Promise<boolean> => {
@@ -375,7 +407,9 @@ export async function mergeExemptions(
     if (hit !== undefined) return hit;
     let ok = false;
     for (const t of baseTips) {
-      if (t === sha || (await git(worktree, ['merge-base', '--is-ancestor', sha, t])).exitCode === 0) {
+      // a tip (or merge parent) that cannot be read in the private repository is not base content
+      const anc = t === sha || (await h.isAncestor(sha, t).catch(() => false));
+      if (anc) {
         ok = true;
         break;
       }
@@ -384,14 +418,11 @@ export async function mergeExemptions(
     return ok;
   };
 
-  const logArgs = ['rev-list', '--merges', '--parents', `${startSha}..HEAD`];
-  if (baseTips.length) logArgs.push('--not', ...baseTips);
-  const log = await git(worktree, logArgs);
-  for (const line of lines(log.stdout)) {
-    const [sha, first, ...others] = line.split(' ');
+  for (const { sha, parents } of await h.merges(head, [startSha, ...baseTips], [startSha])) {
+    const [first, ...others] = parents;
     if (!sha || !first || others.length === 0) continue;
-    const brought = await diffNames(worktree, first, sha);
-    const after = await diffNames(worktree, sha, 'HEAD');
+    const brought = await h.diffNames(first, sha);
+    const after = await h.diffNames(sha, head);
     let candidates: Set<string>;
     if (others.some((p) => mainShas.includes(p))) {
       candidates = brought;
@@ -404,11 +435,10 @@ export async function mergeExemptions(
         }
       }
       if (!baseParent) continue;
-      const mb = await git(worktree, ['merge-base', first, baseParent]);
-      const mergeBase = mb.exitCode === 0 ? mb.stdout.trim() : '';
-      const baseChanged = mergeBase ? await diffNames(worktree, mergeBase, baseParent) : new Set<string>();
-      const cardChanged = mergeBase ? await diffNames(worktree, mergeBase, first) : new Set<string>();
-      const fromBase = await diffNames(worktree, baseParent, sha);
+      const mergeBase = await h.mergeBase(first, baseParent);
+      const baseChanged = mergeBase ? await h.diffNames(mergeBase, baseParent) : new Set<string>();
+      const cardChanged = mergeBase ? await h.diffNames(mergeBase, first) : new Set<string>();
+      const fromBase = await h.diffNames(baseParent, sha);
       candidates = new Set();
       for (const p of brought) {
         const hand = fromBase.has(p) && !(baseChanged.has(p) && cardChanged.has(p));
@@ -428,15 +458,19 @@ export async function mergeExemptions(
   if (baseTips.length) {
     let best: string | undefined;
     for (const t of baseTips) {
-      const mb = await git(worktree, ['merge-base', 'HEAD', t]);
-      const x = mb.exitCode === 0 ? mb.stdout.trim() : '';
-      if (!x || x === startSha) continue;
-      if ((await git(worktree, ['merge-base', '--is-ancestor', startSha, x])).exitCode !== 0) continue;
-      if (!best || (await git(worktree, ['merge-base', '--is-ancestor', best, x])).exitCode === 0) best = x;
+      // a tip that cannot be read in the private repository brings nothing (not exempt)
+      try {
+        const x = await h.mergeBase(head, t);
+        if (!x || x === startSha) continue;
+        if (!(await h.isAncestor(startSha, x))) continue;
+        if (!best || (await h.isAncestor(best, x))) best = x;
+      } catch (err) {
+        if (!(err instanceof TrustedHistoryError)) throw err;
+      }
     }
     if (best) {
-      const brought = await diffNames(worktree, startSha, best);
-      const after = await diffNames(worktree, best, 'HEAD');
+      const brought = await h.diffNames(startSha, best);
+      const after = await h.diffNames(best, head);
       for (const p of brought) {
         if (!after.has(p)) res.exempt.add(p);
         else if (!res.restoreFrom.has(p)) res.restoreFrom.set(p, best);
@@ -467,21 +501,44 @@ async function dirtyPaths(worktree: string): Promise<string[]> {
   return [...out].filter((p) => !isTestArtifact(p));
 }
 
-/** Changed paths: committed since the shift start plus uncommitted (tracked and untracked), minus test output dirs. */
+/**
+ * Changed paths: committed since the shift start plus uncommitted (tracked and untracked), minus test output dirs. The
+ * committed part is read in the runner's private repository; when it cannot be read there this throws
+ * `TrustedHistoryError` (never a fallback to the shared clone's object store).
+ */
 export async function changedPaths(
   worktree: string,
   startSha: string,
   opts: MergeExemptOpts = {},
 ): Promise<string[]> {
-  const committed = await git(worktree, ['diff', '--name-only', `${startSha}..HEAD`]);
-  const { exempt } = await mergeExemptions(worktree, startSha, opts);
-  // a placeholder the shift (or its `git add -A`) committed, or a committed one it dropped, is not a change
-  const names = lines(committed.stdout).map((l) => l.trim());
-  const stubs = await placeholderPathsBetween(worktree, startSha, 'HEAD', names);
-  const out = new Set<string>();
-  for (const l of names) if (l && !exempt.has(l) && !stubs.has(l)) out.add(l);
+  const head = await headOf(worktree);
+  const committed =
+    head && head !== startSha
+      ? await withTrustedHistory(worktree, (h) => committedPathsIn(h, worktree, startSha, head, opts))
+      : [];
+  return withDirty(worktree, committed);
+}
+
+async function withDirty(worktree: string, committed: readonly string[]): Promise<string[]> {
+  const out = new Set(committed);
   for (const p of await dirtyPaths(worktree)) out.add(p);
   return [...out].filter((p) => !isTestArtifact(p));
+}
+
+/** The committed part of `changedPaths` (`startSha..head`, minus exemptions and placeholders) over an open history. */
+async function committedPathsIn(
+  h: TrustedHistory,
+  worktree: string,
+  startSha: string,
+  head: string,
+  opts: MergeExemptOpts,
+): Promise<string[]> {
+  if (head === startSha) return [];
+  const names = [...(await h.diffNames(startSha, head))];
+  const { exempt } = await mergeExemptionsIn(h, startSha, head, opts);
+  // a placeholder the shift (or its `git add -A`) committed, or a committed one it dropped, is not a change
+  const stubs = await placeholderPathsBetween(worktree, startSha, head, names, (a) => h.read(a));
+  return names.filter((l) => l && !exempt.has(l) && !stubs.has(l));
 }
 
 /**
@@ -551,8 +608,11 @@ export interface DiscardResult {
   discarded: string[];
   /** Out of scope but left alone: not part of the shift's own changes (another process brought it onto the branch). */
   kept: string[];
-  /** Set when nothing was discarded because HEAD left the shift's history. */
-  skipped?: { reason: 'head_moved'; from: string; to: string };
+  /**
+   * Set when nothing was discarded: HEAD left the shift's history (`head_moved`), or the shift's commits could not be
+   * read in the runner's private repository (`history_unreadable`, `why` says what failed).
+   */
+  skipped?: { reason: 'head_moved' | 'history_unreadable'; from: string; to: string; why?: string };
 }
 
 interface HeadReflogEntry {
@@ -582,29 +642,45 @@ async function headReflogSince(
   return out;
 }
 
-/** Paths of the commits this worktree created since the shift started (HEAD reflog), or of its non-merge commits. */
-async function ownCommitPaths(input: GuardInput): Promise<Set<string>> {
+/**
+ * Paths of the commits this worktree created since the shift started (HEAD reflog), or of its non-merge commits. Read in
+ * the runner's private repository: a commit that cannot be read there is not own (its paths are kept, not restored).
+ */
+async function ownCommitPathsIn(h: TrustedHistory, input: GuardInput, head: string): Promise<Set<string>> {
   const out = new Set<string>();
-  const wt = input.worktree;
   const addCommit = async (c: string): Promise<void> => {
-    const d = await git(wt, ['diff', '--name-only', `${c}^1`, c]);
-    if (d.exitCode === 0) for (const p of lines(d.stdout)) out.add(p);
+    const [first] = await h.parents(c);
+    if (!first) return;
+    for (const p of await h.diffNames(first, c)) out.add(p);
   };
   if (input.startedAtMs !== undefined) {
-    const entries = await headReflogSince(wt, input.startedAtMs);
+    const entries = await headReflogSince(input.worktree, input.startedAtMs);
     if (entries) {
       for (const { sha, subject } of entries) {
         const own =
           /^(commit|cherry-pick|revert)\b/.test(subject) || /^merge .*: Merge made by/.test(subject);
         if (!own) continue;
-        if ((await git(wt, ['merge-base', '--is-ancestor', sha, 'HEAD'])).exitCode !== 0) continue;
-        await addCommit(sha);
+        try {
+          if (!(await h.isAncestor(sha, head))) continue;
+          await addCommit(sha);
+        } catch (err) {
+          if (!(err instanceof TrustedHistoryError)) throw err;
+        }
       }
       return out;
     }
   }
-  const revs = await git(wt, ['rev-list', '--no-merges', `${input.startSha}..HEAD`]);
-  for (const c of lines(revs.stdout)) await addCommit(c);
+  if (head === input.startSha) return out;
+  try {
+    for (const c of await h.only(head, [input.startSha], undefined, {
+      strictNot: true,
+      noMerges: true,
+    }))
+      await addCommit(c);
+  } catch (err) {
+    if (!(err instanceof TrustedHistoryError)) throw err;
+    return new Set();
+  }
   return out;
 }
 
@@ -622,40 +698,65 @@ export async function uncommittedOutOfScope(input: GuardInput): Promise<string[]
 export async function discardOutOfScope(input: GuardInput): Promise<DiscardResult> {
   const result: DiscardResult = { discarded: [], kept: [] };
   if (!effectiveWritableGlobs(input)) return result;
-  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  if (
-    head !== input.startSha &&
-    (await git(input.worktree, ['merge-base', '--is-ancestor', input.startSha, 'HEAD'])).exitCode !== 0
-  ) {
-    result.skipped = { reason: 'head_moved', from: input.startSha, to: head };
+  const head = await headOf(input.worktree);
+  // nothing committed and nothing out of scope left uncommitted: nothing to read
+  if (head === input.startSha && outOfScope(input, await dirtyPaths(input.worktree)).length === 0)
     return result;
+  try {
+    return await withTrustedHistory(input.worktree, async (h) => {
+      if (await headLeftShiftHistory(h, input.startSha, head)) {
+        result.skipped = { reason: 'head_moved', from: input.startSha, to: head };
+        return result;
+      }
+      const opts = exemptOpts(input);
+      const ex = await mergeExemptionsIn(h, input.startSha, head, opts);
+      const committed = await committedPathsIn(h, input.worktree, input.startSha, head, opts);
+      const bad = outOfScope(input, await withDirty(input.worktree, committed));
+      if (bad.length === 0) return result;
+      const done = await restorePathsIn(h, input, head, bad, ex);
+      result.discarded = done.restored;
+      result.kept = done.kept;
+      return result;
+    });
+  } catch (err) {
+    if (!(err instanceof TrustedHistoryError)) throw err;
+    return {
+      discarded: [],
+      kept: [],
+      skipped: { reason: 'history_unreadable', from: input.startSha, to: head, why: err.message },
+    };
   }
-  const opts = exemptOpts(input);
-  const bad = outOfScope(input, await changedPaths(input.worktree, input.startSha, opts));
-  if (bad.length === 0) return result;
-  const ex = await mergeExemptions(input.worktree, input.startSha, opts);
-  const done = await restorePaths(input, bad, ex);
-  result.discarded = done.restored;
-  result.kept = done.kept;
-  return result;
 }
 
-/** The per-path restore of `discardOutOfScope`: only the shift's own changes, each to its pre-shift content. */
-async function restorePaths(
+/**
+ * The per-path restore of `discardOutOfScope`: only the shift's own changes, each to its pre-shift content. What is own
+ * and what existed before is decided in the private repository; a path whose pre-shift content cannot be read there is
+ * kept. The checkout itself writes in the worktree.
+ */
+async function restorePathsIn(
+  h: TrustedHistory,
   input: GuardInput,
+  head: string,
   paths: readonly string[],
   ex: MergeExemptions,
 ): Promise<{ restored: string[]; kept: string[] }> {
   const out = { restored: [] as string[], kept: [] as string[] };
-  const own = new Set([...(await dirtyPaths(input.worktree)), ...(await ownCommitPaths(input))]);
+  const own = new Set([...(await dirtyPaths(input.worktree)), ...(await ownCommitPathsIn(h, input, head))]);
   for (const p of paths) {
     if (!own.has(p)) {
       out.kept.push(p);
       continue;
     }
     const from = ex.restoreFrom.get(p) ?? input.startSha;
-    const there = await git(input.worktree, ['cat-file', '-e', `${from}:${p}`]);
-    if (there.exitCode === 0) {
+    let there: boolean;
+    try {
+      there = (await h.blobAt(from, p)) !== null;
+    } catch (err) {
+      if (!(err instanceof TrustedHistoryError)) throw err;
+      out.kept.push(p);
+      continue;
+    }
+    if (there) {
       await git(input.worktree, ['checkout', from, '--', p]);
     } else {
       await git(input.worktree, ['rm', '-rf', '--cached', '--ignore-unmatch', '--', p]);
@@ -666,34 +767,55 @@ async function restorePaths(
   return out;
 }
 
-/** True when HEAD left the shift's history (a reset, rebase or rewrite): the same predicate as `discardOutOfScope`. */
-async function headLeftShiftHistory(input: GuardInput): Promise<boolean> {
-  const head = (await git(input.worktree, ['rev-parse', 'HEAD'])).stdout.trim();
-  return (
-    head !== input.startSha &&
-    (await git(input.worktree, ['merge-base', '--is-ancestor', input.startSha, 'HEAD'])).exitCode !== 0
-  );
+/**
+ * True when HEAD left the shift's history (a reset, rebase or rewrite), read in the private repository: the predicate of
+ * `discardOutOfScope` and `restoreOwnPaths`. Throws `TrustedHistoryError` when it cannot be read there.
+ */
+async function headLeftShiftHistory(h: TrustedHistory, startSha: string, head: string): Promise<boolean> {
+  return head !== startSha && !(await h.isAncestor(startSha, head));
 }
 
 /**
  * Restores the shift's own changes to `paths` to their content before the shift (the `restoreFrom` of a main or
  * base-branch merge, else `startSha`), staged in the index. Paths this shift did not change are returned in `kept`.
- * Null when HEAD left the shift's history, so nothing was touched.
+ * Null when HEAD left the shift's history, or it could not be read in the runner's private repository, so nothing was
+ * touched.
  */
 export async function restoreOwnPaths(
   input: GuardInput,
   paths: readonly string[],
 ): Promise<{ restored: string[]; kept: string[] } | null> {
-  if (await headLeftShiftHistory(input)) return null;
-  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
-  return restorePaths(input, paths, ex);
+  const head = await headOf(input.worktree);
+  try {
+    return await withTrustedHistory(input.worktree, async (h) => {
+      if (await headLeftShiftHistory(h, input.startSha, head)) return null;
+      const ex = await mergeExemptionsIn(h, input.startSha, head, exemptOpts(input));
+      return restorePathsIn(h, input, head, paths, ex);
+    });
+  } catch (err) {
+    if (err instanceof TrustedHistoryError) return null;
+    throw err;
+  }
 }
 
-/** True when `path` existed before the shift (at the `restoreFrom` of a main or base-branch merge, else `startSha`). */
+/**
+ * True when `path` existed before the shift (at the `restoreFrom` of a main or base-branch merge, else `startSha`), read
+ * in the runner's private repository. False when it cannot be read there (the path is then treated as new).
+ */
 export async function existedAtStart(input: GuardInput, path: string): Promise<boolean> {
-  const ex = await mergeExemptions(input.worktree, input.startSha, exemptOpts(input));
-  const from = ex.restoreFrom.get(path) ?? input.startSha;
-  return (await git(input.worktree, ['cat-file', '-e', `${from}:${path}`])).exitCode === 0;
+  const head = await headOf(input.worktree);
+  try {
+    return await withTrustedHistory(input.worktree, async (h) => {
+      const ex = head
+        ? await mergeExemptionsIn(h, input.startSha, head, exemptOpts(input))
+        : noExemptions();
+      const from = ex.restoreFrom.get(path) ?? input.startSha;
+      return (await h.blobAt(from, path)) !== null;
+    });
+  } catch (err) {
+    if (err instanceof TrustedHistoryError) return false;
+    throw err;
+  }
 }
 
 /** Post-shift guard (docs/ARCHITECTURE.md section 13.7). Returns the violations; empty means the report may go ahead. */
@@ -724,7 +846,27 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
       input.onRunnerMoveAccepted?.({ from: input.startSha, to: head, links });
     }
   }
-  const all = await changedPaths(input.worktree, since, exemptOpts(input));
+  let all: string[];
+  try {
+    all = await changedPaths(input.worktree, since, exemptOpts(input));
+  } catch (err) {
+    if (!(err instanceof TrustedHistoryError)) throw err;
+    // fail closed: the shift's commits are judged only in the private repository, never in the shared clone
+    return [
+      {
+        rule: 'history_unreadable',
+        detail: `The shift's commits could not be read into the runner's private repository for ${basename(input.worktree)}: ${err.message}; the guard cannot judge them`,
+      },
+      ...(input.permissions.mayCommit
+        ? []
+        : [
+            {
+              rule: input.roleKey === 'reviewer' ? 'reviewer_modified_code' : 'readonly_role_modified_code',
+              detail: 'This role must not change code but the worktree changed: HEAD moved',
+            },
+          ]),
+    ];
+  }
   // A read-only role is judged on its own shift only: paths already dirty at the start and unchanged are not its doing
   // (BLOCKERS.md section 3). A role that commits is judged on every path, since its leftovers commit would commit them.
   const untouched = input.permissions.mayCommit
@@ -769,10 +911,19 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
   // Only real test content counts (docs, package.json, lock files and JSON configuration in the E2E folders do not).
   if (input.roleKey === 'builder' && input.e2eGlobs.length > 0) {
     const isE2e = builderE2eMatcher(input.e2eGlobs);
+    const e2e = changed.filter((p) => isE2e(p));
+    // GWP-174: without a remote the trusted base is the local base branch, when it is a tip this runner made or recorded
+    const local =
+      e2e.length > 0 && !input.baseFromOrigin && !!input.baseBranch && !(await hasRemote(input.worktree));
+    const sha = input.baseFromOrigin
+      ? input.baseSha
+      : local && input.baseBranch
+        ? ((await trustedLocalBase(input.worktree, input.baseBranch)) ?? undefined)
+        : undefined;
     const touched = await netChangedFromBase(
       input.worktree,
-      { sha: input.baseFromOrigin ? input.baseSha : undefined, branch: input.baseBranch },
-      changed.filter((p) => isE2e(p)),
+      { sha, branch: input.baseBranch, local },
+      e2e,
       input.onWarn,
     );
     if (touched.length > 0) {
@@ -909,7 +1060,12 @@ async function shiftHeadShas(input: GuardInput): Promise<Set<string> | null> {
   if (cfg.stdout.trim() === 'false') return null;
   const entries = await headReflogSince(input.worktree, input.startedAtMs);
   if (!entries) return null;
-  return new Set(entries.filter((e) => !/^(checkout|reset):/.test(e.subject)).map((e) => e.sha));
+  // checkouts, resets and a rebase's own start/finish only point HEAD at commits that exist already
+  return new Set(
+    entries
+      .filter((e) => !/^(checkout|reset):|^rebase( -i)? \((start|finish)\):/.test(e.subject))
+      .map((e) => e.sha),
+  );
 }
 
 /**
@@ -961,7 +1117,8 @@ async function cardHasOwnWork(
   const from = input.baseSha ?? input.startSha;
   if (!card || !from || !h) return false;
   try {
-    return (await h.only(card, [from, tip], 1)).length > 0;
+    // GWP-174: an exclusion that cannot be read (a forged or unreadable moved tip) means no own work, never a dropped one
+    return (await h.only(card, [from, tip], 1, { strictNot: true })).length > 0;
   } catch {
     return false;
   }
@@ -1027,6 +1184,21 @@ async function judgeMoves(
       !siblings.has(b) &&
       (readOnlyRole(input) || (await cardHasOwnWork(h, input, now, tip)))
     ) {
+      // GWP-174: the excuse is for a move made elsewhere; one made in this worktree (or of unknown provenance) is refused
+      if (shas === undefined) shas = await shiftHeadShas(input);
+      if (shas === null) {
+        moved.push(`${b} (provenance unknown: this worktree keeps no HEAD reflog)`);
+        continue;
+      }
+      const made = await madeByThisShift(h, input, now, tip, before, shas);
+      if (made.why) {
+        moved.push(`${b} (could not be checked in the runner's private repository: ${made.why})`);
+        continue;
+      }
+      if (made.made) {
+        moved.push(`${b} (commits made in this worktree)`);
+        continue;
+      }
       // gate-fixes-4 Rework 2: main (or the working or base branch) gained commits in the owner's checkout while the
       // card branch holds work of its own: a person's hand commit, not the shift's. It never reaches the card (the
       // runner leaves commits only on the local base out of it) nor origin (NOT PUSHED), so it does not block the card.
