@@ -246,7 +246,10 @@ function seed(scenario: string): Store {
       return { ...saved(norm([uatEnv(), prodEnv()]), 'observed', []), targets: [office({}), vps({})] };
     case 'improved-build': {
       const p = prodEnv();
-      const built = { ...p, app: { ...p.app, build: { target: 'runtime', args: [{ name: 'RUNNER_RELEASE', value: 'own-key' }] } } };
+      const built = {
+        ...p,
+        app: { ...p.app, build: { target: 'runtime', args: [{ name: 'RUNNER_RELEASE', value: 'own-key' }] } },
+      };
       return { ...saved(norm([uatEnv(), built]), 'observed', []), targets: [office({}), vps({})] };
     }
     case 'ready':

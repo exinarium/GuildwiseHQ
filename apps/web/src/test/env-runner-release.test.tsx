@@ -19,7 +19,8 @@ const base = (): Answers => ({
 });
 
 const SIGNED = { signedRunner: true };
-const hasCopy = (env: { steps: Array<{ kind: string }> }) => env.steps.some((s) => s.kind === 'copy_runner_release');
+const hasCopy = (env: { steps: Array<{ kind: string }> }) =>
+  env.steps.some((s) => s.kind === 'copy_runner_release');
 
 describe('answers: copy the signed runner release', () => {
   it('a place that does not take only signed runners drops the ticked copy (the choice stays in the answers)', () => {
@@ -40,42 +41,60 @@ describe('answers: copy the signed runner release', () => {
   });
 
   it('an empty folder becomes runner-release/; off adds nothing', () => {
-    expect(buildEnv({ ...base(), runnerRelease: { on: true, dest: ' ' } }, undefined, SIGNED).steps[0]).toEqual({
+    expect(
+      buildEnv({ ...base(), runnerRelease: { on: true, dest: ' ' } }, undefined, SIGNED).steps[0],
+    ).toEqual({
       kind: 'copy_runner_release',
       dest: 'runner-release/',
     });
-    const off = buildEnv({ ...base(), runnerRelease: { on: false, dest: 'runner-release/' } }, undefined, SIGNED);
+    const off = buildEnv(
+      { ...base(), runnerRelease: { on: false, dest: 'runner-release/' } },
+      undefined,
+      SIGNED,
+    );
     expect(off.steps.some((s) => s.kind === 'copy_runner_release')).toBe(false);
   });
 
   it('a server that builds the app itself and the own script drop the step', () => {
-    const server = buildEnv({
-      ...base(),
-      hosting: 'ssh',
-      host: 'srv',
-      stackPath: '/srv/app/docker-compose.yml',
-      method: 'build_on_server',
-      runnerRelease: { on: true, dest: 'runner-release/' },
-    }, undefined, SIGNED);
+    const server = buildEnv(
+      {
+        ...base(),
+        hosting: 'ssh',
+        host: 'srv',
+        stackPath: '/srv/app/docker-compose.yml',
+        method: 'build_on_server',
+        runnerRelease: { on: true, dest: 'runner-release/' },
+      },
+      undefined,
+      SIGNED,
+    );
     expect(server.steps.some((s) => s.kind === 'copy_runner_release')).toBe(false);
-    const own = buildEnv({
-      ...base(),
-      updateBy: 'own',
-      ownScript: { path: 'deploy/uat.sh', sha256: 'a'.repeat(64), args: '', services: [] },
-      runnerRelease: { on: true, dest: 'runner-release/' },
-    }, undefined, SIGNED);
+    const own = buildEnv(
+      {
+        ...base(),
+        updateBy: 'own',
+        ownScript: { path: 'deploy/uat.sh', sha256: 'a'.repeat(64), args: '', services: [] },
+        runnerRelease: { on: true, dest: 'runner-release/' },
+      },
+      undefined,
+      SIGNED,
+    );
     expect(own.steps.some((s) => s.kind === 'copy_runner_release')).toBe(false);
   });
 
   it('a server that builds here keeps the step before the build', () => {
-    const env = buildEnv({
-      ...base(),
-      hosting: 'ssh',
-      host: 'srv',
-      stackPath: '/srv/app/docker-compose.yml',
-      method: 'ship',
-      runnerRelease: { on: true, dest: 'runner-release/' },
-    }, undefined, SIGNED);
+    const env = buildEnv(
+      {
+        ...base(),
+        hosting: 'ssh',
+        host: 'srv',
+        stackPath: '/srv/app/docker-compose.yml',
+        method: 'ship',
+        runnerRelease: { on: true, dest: 'runner-release/' },
+      },
+      undefined,
+      SIGNED,
+    );
     const kinds = env.steps.map((s) => s.kind);
     expect(kinds[0]).toBe('copy_runner_release');
     expect(kinds).toContain('build_image_local');
@@ -155,8 +174,16 @@ function Flow() {
         stack={{ services: [{ name: 'app' }, { name: 'postgres' }] } as never}
         signedRunner={signedRunner}
       />
-      <button type="button" data-testid="pick-other" onClick={() => setA((c) => ({ ...c, targetName: 'other' }))} />
-      <button type="button" data-testid="pick-cloud" onClick={() => setA((c) => ({ ...c, targetName: 'cloud-uat' }))} />
+      <button
+        type="button"
+        data-testid="pick-other"
+        onClick={() => setA((c) => ({ ...c, targetName: 'other' }))}
+      />
+      <button
+        type="button"
+        data-testid="pick-cloud"
+        onClick={() => setA((c) => ({ ...c, targetName: 'cloud-uat' }))}
+      />
       <button type="button" data-testid="unsign" onClick={() => setSignedPlaces([])} />
       <button type="button" data-testid="sign" onClick={() => setSignedPlaces(['cloud-uat'])} />
       <output data-testid="saved">{saved.steps.map((s) => s.kind).join(',')}</output>

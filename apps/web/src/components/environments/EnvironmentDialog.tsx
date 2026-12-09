@@ -398,7 +398,8 @@ export function EnvironmentDialog({
   );
   // one value for the release-copy checkbox and the environment that is saved, so what is shown is what is saved
   const signedRunner =
-    s.targets.find((t) => t.name.toLowerCase() === answers.targetName.toLowerCase())?.signing?.required === true;
+    s.targets.find((t) => t.name.toLowerCase() === answers.targetName.toLowerCase())?.signing?.required ===
+    true;
   const env = useMemo(
     () =>
       buildEnv({ ...answers, hosting, workstationId: wsId, testEnv: testEnvName }, homeDir, { signedRunner }),
