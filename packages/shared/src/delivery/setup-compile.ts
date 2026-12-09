@@ -321,7 +321,11 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
   if (sshMany(env)) {
     if (kinds.includes('build_image_local'))
       return buildUnits(env).map((u) =>
-        line(u.service, `docker compose -p ${SSH_BUILD_PROJECT} -f <build override> build ${u.service}`, u.build),
+        line(
+          u.service,
+          `docker compose -p ${SSH_BUILD_PROJECT} -f <build override> build ${u.service}`,
+          u.build,
+        ),
       );
     if (kinds.includes('build_image_server'))
       return buildUnits(env).map((u) =>
@@ -1697,8 +1701,7 @@ function sshTail(env: SetupEnv): string[] {
       'fi',
     );
   out.push('FINISHED=1');
-  if (many)
-    out.push(...buildUnits(env).map((u) => `say "released: $${u.svc} runs $${u.tag}"`));
+  if (many) out.push(...buildUnits(env).map((u) => `say "released: $${u.svc} runs $${u.tag}"`));
   out.push('', 'done_line');
   return out;
 }

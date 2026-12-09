@@ -554,7 +554,7 @@ function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
     app: {
       ...env.app,
       ...(build ? { build } : {}),
-      ...(extra.length && a.hosting !== 'ssh' ? { alsoRebuild: extra } : {}),
+      ...(extra.length && !(a.hosting === 'ssh' && a.method === 'registry') ? { alsoRebuild: extra } : {}),
     },
   };
 }
@@ -612,6 +612,13 @@ export function tildePath(path: string, home: string | undefined): string {
   return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
+/**
+ * A server that rebuilds several parts: they are switched together in the override file next to the compose file, so the settings
+ * line (`imageVar`) is not used. (A registry cannot do this yet: its extra parts are dropped, and the settings line stays.)
+ */
+export const sshSeveralParts = (a: Answers): boolean =>
+  a.hosting === 'ssh' && a.method !== 'registry' && (a.alsoRebuild ?? []).some((x) => x.service);
+
 /** The structured environment the answers make. Throws nothing; the server compiles and checks it. */
 export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   if (a.runtime === 'native') return buildNativeEnv(a);
@@ -636,7 +643,7 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
             ...(a.composeProject ? { composeProject: a.composeProject } : {}),
             service: a.appService,
             imageName: a.imageName,
-            ...(a.imageVar ? { imageVar: a.imageVar } : {}),
+            ...(a.imageVar && !sshSeveralParts(a) ? { imageVar: a.imageVar } : {}),
             method: a.method,
             ...(a.method === 'registry' && a.registry ? { registry: a.registry } : {}),
             ...(a.healthUrl ? { healthUrl: a.healthUrl } : {}),

@@ -81,9 +81,10 @@ describe('a server with several rebuilt services: validation', () => {
     const c = many(1, 'build_on_server', {
       alsoRebuild: [{ service: 'worker', imageName: 'demo-worker', build: { target: 'worker' } }],
     });
-    expect(issues(c).join()).toMatch(/Build settings on a server need the image to be built on this computer/);
+    expect(issues(c).join()).toMatch(
+      /Build settings on a server need the image to be built on this computer/,
+    );
   });
-
 });
 
 describe('a server with several rebuilt services: the script', () => {
@@ -94,43 +95,49 @@ describe('a server with several rebuilt services: the script', () => {
     [2, 'build_on_server'],
   ] as const;
 
-  it.each(cases)('%i extra service(s), %s: valid bash, every service built, switched and checked', (n, method) => {
-    const c = script(many(n, method));
-    expect(bashOk(c)).toBe(true);
-    const suffixes = ['', '_2', '_3'].slice(0, n + 1);
-    for (const s of suffixes) {
-      expect(c).toContain(`\nSERVICE${s}='`);
-      expect(c).toContain(`"$TAG${s}"`);
-    }
-    // the previous images are recorded before the switch is marked, and one file names every image
-    const rec = c.indexOf('record_previous "$SERVICE"');
-    expect(rec).toBeGreaterThan(0);
-    expect(rec).toBeLessThan(c.indexOf('SWITCHED=1\n  write_override_many'));
-    const pairs = suffixes.map((s) => `"$SERVICE${s}" "$TAG${s}"`).join(' ');
-    expect(c).toContain(`write_override_many ${pairs} ||`);
-    expect(c).toContain(`wait_services_remote "$HEALTH_TIMEOUT" ${pairs}`);
-    expect(c).toContain(`compose_up_remote_many 0 ${suffixes.map((s) => `"$SERVICE${s}"`).join(' ')}`);
-    // the rollback names every service, and the reason is printed last
-    expect(c).toContain('rollback_override_many');
-    for (const s of suffixes) expect(c).toContain(`PAIRS+=("$SERVICE${s}" "$PREVIOUS${s}")`);
-    expect(c).toContain('[ -z "$FAIL_MSG" ] || printf');
-    expect(c).toContain('say "released: $SERVICE runs $TAG"');
-    if (method === 'ship') {
+  it.each(cases)(
+    '%i extra service(s), %s: valid bash, every service built, switched and checked',
+    (n, method) => {
+      const c = script(many(n, method));
+      expect(bashOk(c)).toBe(true);
+      const suffixes = ['', '_2', '_3'].slice(0, n + 1);
       for (const s of suffixes) {
-        expect(c).toContain(`docker save "$TAG${s}" | gzip | rsh 'gunzip | docker load' || die`);
-        expect(c).toContain(`docker compose -p guildwise-build -f "$BUILD_DIR/override.yml" build "$SERVICE${s}"`);
+        expect(c).toContain(`\nSERVICE${s}='`);
+        expect(c).toContain(`"$TAG${s}"`);
       }
-    } else {
-      expect(c.match(/the server could not build it; nothing was switched/g)?.length).toBe(n + 1);
-      expect(c).not.toContain('docker save');
-    }
-    // never more than the named services are touched
-    expect(c).not.toMatch(/compose[^\n]*\b(down|rm|stop|kill)\b|--remove-orphans|--volumes|prune/);
-    for (const line of c.split('\n').filter((l) => /\bup -d\b/.test(l))) expect(line).toContain('--no-deps');
-    // every step has a dry-run branch
-    for (const part of c.split(/\n# step \d+: /).slice(1))
-      expect(part.split('\n# the end')[0], part.slice(0, 60)).toMatch(/DRY_RUN|dry/);
-  });
+      // the previous images are recorded before the switch is marked, and one file names every image
+      const rec = c.indexOf('record_previous "$SERVICE"');
+      expect(rec).toBeGreaterThan(0);
+      expect(rec).toBeLessThan(c.indexOf('SWITCHED=1\n  write_override_many'));
+      const pairs = suffixes.map((s) => `"$SERVICE${s}" "$TAG${s}"`).join(' ');
+      expect(c).toContain(`write_override_many ${pairs} ||`);
+      expect(c).toContain(`wait_services_remote "$HEALTH_TIMEOUT" ${pairs}`);
+      expect(c).toContain(`compose_up_remote_many 0 ${suffixes.map((s) => `"$SERVICE${s}"`).join(' ')}`);
+      // the rollback names every service, and the reason is printed last
+      expect(c).toContain('rollback_override_many');
+      for (const s of suffixes) expect(c).toContain(`PAIRS+=("$SERVICE${s}" "$PREVIOUS${s}")`);
+      expect(c).toContain('[ -z "$FAIL_MSG" ] || printf');
+      expect(c).toContain('say "released: $SERVICE runs $TAG"');
+      if (method === 'ship') {
+        for (const s of suffixes) {
+          expect(c).toContain(`docker save "$TAG${s}" | gzip | rsh 'gunzip | docker load' || die`);
+          expect(c).toContain(
+            `docker compose -p guildwise-build -f "$BUILD_DIR/override.yml" build "$SERVICE${s}"`,
+          );
+        }
+      } else {
+        expect(c.match(/the server could not build it; nothing was switched/g)?.length).toBe(n + 1);
+        expect(c).not.toContain('docker save');
+      }
+      // never more than the named services are touched
+      expect(c).not.toMatch(/compose[^\n]*\b(down|rm|stop|kill)\b|--remove-orphans|--volumes|prune/);
+      for (const line of c.split('\n').filter((l) => /\bup -d\b/.test(l)))
+        expect(line).toContain('--no-deps');
+      // every step has a dry-run branch
+      for (const part of c.split(/\n# step \d+: /).slice(1))
+        expect(part.split('\n# the end')[0], part.slice(0, 60)).toMatch(/DRY_RUN|dry/);
+    },
+  );
 
   it('a service with a secret build argument: the value never reaches the script', () => {
     const env = many(1, 'ship', {
@@ -151,7 +158,13 @@ describe('a server with several rebuilt services: the script', () => {
 
   it('single service output does not get any of the new code', () => {
     const c = script(many(0, 'ship'));
-    for (const word of ['FAIL_MSG', 'write_override_many', 'record_previous', 'wait_services_remote', 'RUNNING_2'])
+    for (const word of [
+      'FAIL_MSG',
+      'write_override_many',
+      'record_previous',
+      'wait_services_remote',
+      'RUNNING_2',
+    ])
       expect(c).not.toContain(word);
   });
 

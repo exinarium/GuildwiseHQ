@@ -15,6 +15,7 @@ import {
   guessExtraImage,
   releaseCopyUnavailable,
   type Stack,
+  sshSeveralParts,
 } from './answers.ts';
 
 const SECRET_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -222,9 +223,21 @@ export function BuildSettings({
           allowSecret={allowSecret}
           testId="build-app"
         />
-        {!server && others.length > 0 && (
+        {server && answers.method === 'registry' && others.length > 0 && (
+          <p className="text-sm text-fg-muted" data-testid="also-rebuild-registry">
+            Rebuilding several parts on a server works with Build here and copy it, or Build it on the server.
+          </p>
+        )}
+        {!(server && answers.method === 'registry') && others.length > 0 && (
           <div className="flex flex-col gap-2" data-testid="also-rebuild">
             <span className="text-sm font-medium text-fg">Also rebuild from the approved version</span>
+            {sshSeveralParts(answers) && (
+              <p className="text-sm text-fg-muted" data-testid="also-rebuild-server-hint">
+                On a server, the new versions of all parts are named together in docker-compose.guildwise.yml
+                next to your compose file
+                {answers.imageVar ? `, so the settings line ${answers.imageVar} is no longer changed` : ''}.
+              </p>
+            )}
             {others.map((name) => {
               const picked = extra.find((x) => x.service === name);
               return (

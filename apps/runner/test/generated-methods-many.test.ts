@@ -42,7 +42,17 @@ function world(): W {
   const bin = join(root, 'bin');
   const server = join(root, 'state-server');
   const local = join(root, 'state-local');
-  for (const d of [home, appDir, checkout, bin, server, local, join(server, 'c'), join(server, 'images'), join(local, 'images')])
+  for (const d of [
+    home,
+    appDir,
+    checkout,
+    bin,
+    server,
+    local,
+    join(server, 'c'),
+    join(server, 'images'),
+    join(local, 'images'),
+  ])
     mkdirSync(d, { recursive: true });
   writeFileSync(join(checkout, 'Dockerfile'), 'FROM scratch\n');
   writeFileSync(join(checkout, 'app.js'), 'console.log(1)\n');
@@ -131,7 +141,11 @@ function run(w: W, content: string, over: Record<string, string> = {}) {
 
 const override = (w: W) => join(w.appDir, 'docker-compose.guildwise.yml');
 const record = (w: W, short = SHORT) => join(w.appDir, `.guildwise-previous-before-${short}`);
-const lastAom = (out: string) => out.split('\n').filter((l) => l.startsWith('AOM:')).pop() ?? '';
+const lastAom = (out: string) =>
+  out
+    .split('\n')
+    .filter((l) => l.startsWith('AOM:'))
+    .pop() ?? '';
 const untouched = (w: W) => {
   expect(w.cid('postgres')).toBe('db-cid-1');
 };
