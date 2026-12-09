@@ -17,6 +17,7 @@ const TONE: Record<SuiteStatus, 'green' | 'red' | 'amber' | 'neutral'> = {
 const seconds = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${Math.round(ms / 100) / 10} s`);
 
 function where(r: TestSuiteResultDto): string {
+  if (r.postMerge) return r.commit ? `merged head, commit ${r.commit.slice(0, 7)}` : 'merged head';
   if (r.envMode === 'remote') return r.targetName ? `target ${r.targetName}` : 'deployed target';
   if (r.envMode === 'local') return r.commit ? `this branch, commit ${r.commit.slice(0, 7)}` : 'this branch';
   return '';
@@ -96,6 +97,11 @@ export function SuiteResultsPanel({ cardId, testing }: { cardId: string; testing
                               : 'integration'}
                         </span>
                       )}
+                      {r.postMerge && (
+                        <span className="ml-1 text-xs text-subtle" data-testid="post-merge-label">
+                          after the merge (whole suite)
+                        </span>
+                      )}
                       {r.attempts > 1 && (
                         <span className="ml-1 text-xs text-subtle">attempt {r.attempts}</span>
                       )}
@@ -108,7 +114,18 @@ export function SuiteResultsPanel({ cardId, testing }: { cardId: string; testing
                       )}
                     </td>
                     <td className="py-1.5 pr-3">
-                      <Badge tone={TONE[r.status]}>{r.status}</Badge>
+                      {r.postMerge?.outcome === 'could_not_run' ? (
+                        <>
+                          <Badge tone="amber">could not run</Badge>
+                          {r.note && (
+                            <p className="mt-1 text-xs text-muted" data-testid="could-not-run-reason">
+                              {r.note.replace(/^could not run:\s*/, '')}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <Badge tone={TONE[r.status]}>{r.status}</Badge>
+                      )}
                     </td>
                     <td className="py-1.5 pr-3 tabular-nums">
                       {r.passed} / {r.failed} / {r.skipped}
