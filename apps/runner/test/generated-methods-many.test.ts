@@ -431,6 +431,251 @@ describe('several rebuilt services on a server: pull from a registry', () => {
   });
 });
 
+/**
+ * A stack that pins images in the server's .env: the app and the worker each have their own line, cron is named in
+ * docker-compose.guildwise.yml. Only the two lines change; every other line, comment, `export ` prefix and CR stays as it was,
+ * and a failure puts the lines (and the override file) back exactly.
+ */
+describe('several rebuilt services on a server: .env image lines per service', () => {
+  const OLD_CRON = 'demo-cron:old-cron-000000';
+  const SECRET = 'hunter2-not-for-logs-5c1e';
+  const ENV_BEFORE = [
+    '# the settings of the stack',
+    `DEMO_IMAGE=${OLD_APP}`,
+    `SECRET="${SECRET}"`,
+    '',
+    `export WORKER_IMAGE=${OLD_WORKER}\r`,
+    'DEMO_IMAGE_TAG=keep-me',
+    '',
+  ].join('\n');
+  const envFile = (w: W) => join(w.appDir, '.env');
+  const readEnv = (w: W) => readFileSync(envFile(w), 'utf8');
+  const snapshot = (w: W, short = SHORT) => join(w.appDir, `.guildwise-switch-before-${short}`);
+
+  /** The world of the other cases, with the images pinned in .env and a third part (cron) that has no line. */
+  const envWorld = (opts: { cron?: boolean; override?: string } = {}): W => {
+    const w = world();
+    const cron = opts.cron ?? true;
+    const files = join(w.appDir, 'compose.yaml');
+    writeFileSync(
+      files,
+      `services:\n  demo-server:\n    image: \${DEMO_IMAGE}\n    ports:\n      - "5500:500"\n  worker:\n    image: \${WORKER_IMAGE:-demo-worker:fallback}\n${
+        cron ? `  cron:\n    image: ${OLD_CRON}\n` : ''
+      }  postgres:\n    image: postgres:18\n`,
+    );
+    writeFileSync(envFile(w), ENV_BEFORE);
+    const started = opts.override ? `${files},${override(w)}` : files;
+    if (opts.override) writeFileSync(override(w), opts.override);
+    const seed = (svc: string, id: string, image: string, port = '') =>
+      writeFileSync(join(w.server, 'c', svc), `${id}\n${image}\ndemo-flow5-remote\n${started}\n${port}\n`);
+    seed('demo-server', 'app-old-cid', OLD_APP, '5500');
+    seed('worker', 'worker-old-cid', OLD_WORKER);
+    if (cron) {
+      seed('cron', 'cron-old-cid', OLD_CRON);
+      writeFileSync(join(w.server, 'images', OLD_CRON.replace(/[/:@]/g, '_')), OLD_CRON);
+    }
+    // a server `mv` that fails once when it writes the override file (switch: fail-mv-override in the server's state folder)
+    const bin = join(w.root, 'bin');
+    writeFileSync(
+      join(bin, 'mv'),
+      `#!/bin/bash\nlast="\${*: -1}"\nif [ "\${FAKE_SIDE:-}" = remote ] && [ -f "$FAKE_STATE_REMOTE/fail-mv-override" ] && [ "\${last##*/}" = docker-compose.guildwise.yml ]; then rm -f "$FAKE_STATE_REMOTE/fail-mv-override"; echo "mv: cannot move to $last: Read-only file system" >&2; exit 1; fi\nPATH=/usr/bin:/bin exec mv "$@"\n`,
+    );
+    chmodSync(join(bin, 'mv'), 0o755);
+    return w;
+  };
+
+  const envFlow = (
+    w: W,
+    method: 'ship' | 'build_on_server' | 'registry' = 'ship',
+    opts: { cron?: boolean; rollback?: boolean } = {},
+  ) => {
+    const env = sshShipEnv({
+      ...(method === 'registry' ? { registry: REG } : {}),
+      name: 'live',
+      label: 'Live site',
+      target: 'flow5-server',
+      host: 'e2e-flow',
+      composeFile: join(w.appDir, 'compose.yaml'),
+      composeProject: 'demo-flow5-remote',
+      service: 'demo-server',
+      imageName: 'demo-server',
+      imageVar: 'DEMO_IMAGE',
+      healthUrl: 'http://127.0.0.1:5500/ready',
+      method,
+      database: { service: 'postgres', dir: join(w.appDir, 'backups') },
+    });
+    return {
+      ...env,
+      ...(opts.rollback === false ? { rollback: false } : {}),
+      app: {
+        ...env.app,
+        alsoRebuild: [
+          { service: 'worker', imageName: 'demo-worker', imageVar: 'WORKER_IMAGE' },
+          ...((opts.cron ?? true) ? [{ service: 'cron', imageName: 'demo-cron' }] : []),
+        ],
+      },
+    };
+  };
+
+  const prefix = (method: string) => (method === 'registry' ? `${REG}/` : '');
+  const envAfter = (p: string, short: string) =>
+    ENV_BEFORE.replace(`DEMO_IMAGE=${OLD_APP}`, `DEMO_IMAGE=${p}demo-server:${short}`).replace(
+      `export WORKER_IMAGE=${OLD_WORKER}\r`,
+      `export WORKER_IMAGE=${p}demo-worker:${short}\r`,
+    );
+  const noSecret = (w: W, out: string) => {
+    expect(out).not.toContain(SECRET);
+    expect(w.calls('server').join('\n')).not.toContain(SECRET);
+    expect(w.calls('local').join('\n')).not.toContain(SECRET);
+    const sshLog = join(w.root, 'calls.log');
+    if (existsSync(sshLog)) expect(readFileSync(sshLog, 'utf8')).not.toContain(SECRET);
+  };
+  const oldImages = (w: W) => {
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    expect(w.image('cron')).toBe(OLD_CRON);
+  };
+
+  for (const method of ['ship', 'build_on_server', 'registry'] as const) {
+    it(`${method}: the two lines hold the new images, cron is named in the override, every other line is unchanged`, () => {
+      const w = envWorld();
+      const r = run(w, script(envFlow(w, method)));
+      expect(r.code, r.out).toBe(0);
+      const p = prefix(method);
+      expect(readEnv(w)).toBe(envAfter(p, SHORT));
+      const ov = readFileSync(override(w), 'utf8');
+      expect(ov).toContain(`  cron:\n    image: "${p}demo-cron:${SHORT}"`);
+      expect(ov).not.toContain('demo-server:');
+      expect(ov).not.toContain('worker:');
+      expect(w.image('demo-server')).toBe(`${p}demo-server:${SHORT}`);
+      expect(w.image('worker')).toBe(`${p}demo-worker:${SHORT}`);
+      expect(w.image('cron')).toBe(`${p}demo-cron:${SHORT}`);
+      expect(r.out).toContain(`released: worker runs ${p}demo-worker:${SHORT}`);
+      expect(r.out).toContain(`settings point at (worker): ${OLD_WORKER}`);
+      // the snapshot holds only the named lines, exactly, and no override (there was none)
+      expect(readFileSync(join(snapshot(w), 'env-lines'), 'utf8')).toBe(
+        `DEMO_IMAGE\tDEMO_IMAGE=${OLD_APP}\nWORKER_IMAGE\texport WORKER_IMAGE=${OLD_WORKER}\r\n`,
+      );
+      expect(existsSync(join(snapshot(w), 'override'))).toBe(false);
+      noSecret(w, r.out);
+      untouched(w);
+      expect(w.calls('server').some((c) => /\b(down|rm|stop|kill)\b/.test(c))).toBe(false);
+    });
+
+    it(`${method}: a service that stays exited after the restart: .env byte-identical, no override, every part back on its old image`, () => {
+      const w = envWorld();
+      writeFileSync(join(w.server, 'exited-worker'), `demo-worker:${SHORT}`);
+      const r = run(w, script(envFlow(w, method)));
+      expect(r.code, r.out).not.toBe(0);
+      expect(readEnv(w)).toBe(ENV_BEFORE);
+      expect(existsSync(override(w))).toBe(false);
+      oldImages(w);
+      expect(lastAom(r.out)).toContain('worker');
+      expect(r.out).toContain('rolled back demo-server worker cron');
+      noSecret(w, r.out);
+      untouched(w);
+    });
+  }
+
+  it('the switch fails half-way (the override cannot be written): .env unchanged, nothing restarted', () => {
+    const w = envWorld();
+    writeFileSync(join(w.server, 'fail-mv-override'), '1');
+    const r = run(w, script(envFlow(w)));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('could not switch the settings lines');
+    expect(r.out).toContain('nothing was restarted');
+    expect(readEnv(w)).toBe(ENV_BEFORE);
+    expect(existsSync(override(w))).toBe(false);
+    expect(w.cid('demo-server')).toBe('app-old-cid');
+    expect(w.cid('worker')).toBe('worker-old-cid');
+    expect(w.cid('cron')).toBe('cron-old-cid');
+    expect(w.calls('server').some((c) => / up /.test(c))).toBe(false);
+    noSecret(w, r.out);
+  });
+
+  it('a failure before the restart with automatic rollback switched off still puts the files back', () => {
+    const w = envWorld();
+    writeFileSync(join(w.server, 'fail-mv-override'), '1');
+    const r = run(w, script(envFlow(w, 'ship', { rollback: false })));
+    expect(r.code, r.out).not.toBe(0);
+    expect(readEnv(w)).toBe(ENV_BEFORE);
+    expect(existsSync(override(w))).toBe(false);
+    expect(w.cid('worker')).toBe('worker-old-cid');
+  });
+
+  it('going back to an earlier release puts the lines back to that release; the other lines stay as they were', () => {
+    const w = envWorld();
+    expect(run(w, script(envFlow(w))).code).toBe(0);
+    expect(run(w, script(envFlow(w)), { AOM_DEPLOY_COMMIT: COMMIT2 }).code).toBe(0);
+    expect(readEnv(w)).toBe(envAfter('', SHORT2));
+    const r = run(w, script(envFlow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(readEnv(w)).toBe(envAfter('', SHORT));
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+    expect(w.image('cron')).toBe(`demo-cron:${SHORT}`);
+  });
+
+  it('already running every new image with the lines pointing at them: nothing is done', () => {
+    const w = envWorld();
+    expect(run(w, script(envFlow(w))).code).toBe(0);
+    const r = run(w, script(envFlow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('already deployed');
+  });
+
+  it('a stale line is not skipped: the containers run the new images but a line points elsewhere', () => {
+    const w = envWorld();
+    expect(run(w, script(envFlow(w))).code).toBe(0);
+    writeFileSync(
+      envFile(w),
+      readEnv(w).replace(`WORKER_IMAGE=demo-worker:${SHORT}`, `WORKER_IMAGE=${OLD_WORKER}`),
+    );
+    const r = run(w, script(envFlow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain('already deployed');
+    expect(readEnv(w)).toBe(envAfter('', SHORT));
+  });
+
+  it('a dry run changes no line and no file', () => {
+    const w = envWorld();
+    const r = run(w, script(envFlow(w)), { AOM_DEPLOY_DRY_RUN: '1' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`would: set DEMO_IMAGE=demo-server:${SHORT}`);
+    expect(readEnv(w)).toBe(ENV_BEFORE);
+    expect(existsSync(override(w))).toBe(false);
+    expect(existsSync(snapshot(w))).toBe(false);
+    expect(w.cid('worker')).toBe('worker-old-cid');
+  });
+
+  describe('coming from an override that names every part (several parts before per-part lines)', () => {
+    const EARLIER = `# Written by Guildwise. It names the version that runs; your own compose file is not changed.\nservices:\n  demo-server:\n    image: "${OLD_APP}"\n  worker:\n    image: "${OLD_WORKER}"\n`;
+
+    it('both parts get a line: the override is removed and both run the new images from .env', () => {
+      const w = envWorld({ cron: false, override: EARLIER });
+      const r = run(w, script(envFlow(w, 'ship', { cron: false })));
+      expect(r.code, r.out).toBe(0);
+      expect(existsSync(override(w))).toBe(false);
+      expect(readEnv(w)).toBe(envAfter('', SHORT));
+      expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+      expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+      expect(readFileSync(join(snapshot(w), 'override'), 'utf8')).toBe(EARLIER);
+    });
+
+    it('a failure in that update puts the earlier override back exactly, with the lines and the old images', () => {
+      const w = envWorld({ cron: false, override: EARLIER });
+      writeFileSync(join(w.server, 'exited-worker'), `demo-worker:${SHORT}`);
+      const r = run(w, script(envFlow(w, 'ship', { cron: false })));
+      expect(r.code, r.out).not.toBe(0);
+      expect(readFileSync(override(w), 'utf8')).toBe(EARLIER);
+      expect(readEnv(w)).toBe(ENV_BEFORE);
+      expect(w.image('demo-server')).toBe(OLD_APP);
+      expect(w.image('worker')).toBe(OLD_WORKER);
+      expect(lastAom(r.out)).toContain('worker');
+    });
+  });
+});
+
 describe('several rebuilt services on a server: build on the server with secret build arguments', () => {
   const MARK_APP = 'MARKER_9f3c_app';
   const MARK_WORKER = 'MARKER_9f3c_worker';

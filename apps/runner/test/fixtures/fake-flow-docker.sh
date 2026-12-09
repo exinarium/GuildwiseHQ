@@ -5,7 +5,8 @@
 #   c/<service>        one running container: line 1 its id, line 2 its image, line 3 the project, line 4 the compose file(s)
 #   images/<name>      an image that exists here (a name with / : @ is stored with _)
 #   calls.log          every call, for the tests
-# The compose files are READ (a literal `image:`, the project directory), never written. A real image whose name starts with a
+# The compose files are READ (an `image:`, the project directory), never written; an image text with ${VAR} / ${VAR:-default}
+# / $VAR is resolved from the environment, then from the .env next to the first compose file, as compose does. A real image whose name starts with a
 # registry host named in FAKE_REAL_REGISTRY (for example 127.0.0.1:5050) is handed to the real docker: that is how the journey
 # talks to its throwaway registry. FAKE_REGISTRY_MAP="127.0.0.1:5050=host.docker.internal:5050" lets a pull on the "server" reach
 # that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull, and for
@@ -70,7 +71,33 @@ parse_compose_args() {
 effective_image() { # $1 service: the last file that names an image wins (an override file comes after the compose file)
   local f img out=
   for f in "${COMPOSE_FILES[@]}"; do img=$(file_image "$f" "$1"); [ -n "$img" ] && out=$img; done
-  printf %s "$out"
+  resolve_vars "$out"
+}
+# the last value of a variable in the project's .env (the folder of the first compose file), as compose reads it: a leading
+# `export ` and the quotes are dropped, a CR at the end of the line is ignored
+env_file_value() { # $1 variable
+  local envf
+  envf="$(dirname -- "${COMPOSE_FILES[0]:-.}")/.env"
+  [ -f "$envf" ] || return 0
+  awk -v v="$1" '{ sub(/\r$/, ""); l = $0; sub(/^[ \t]*(export[ \t]+)?/, "", l); if (index(l, v "=") != 1) next
+    val = substr(l, length(v) + 2); gsub(/^["\x27]|["\x27]$/, "", val); last = val } END { printf "%s", last }' "$envf"
+}
+# ${VAR}, ${VAR:-default} and $VAR in an image text, resolved the way compose does (the environment first, then .env; unset or
+# empty takes the default). Only a text with a $ in it is changed, so literal images behave as before.
+resolve_vars() { # $1 text
+  local v=$1 pre name def post val n=0
+  local re1='^(.*)\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}(.*)$' re2='^(.*)\$([A-Za-z_][A-Za-z0-9_]*)(.*)$'
+  while [ "$n" -lt 10 ]; do
+    n=$((n + 1))
+    if [[ $v =~ $re1 ]]; then pre=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}; def=${BASH_REMATCH[4]}; post=${BASH_REMATCH[5]}
+    elif [[ $v =~ $re2 ]]; then pre=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}; def=; post=${BASH_REMATCH[3]}
+    else break; fi
+    val=$(printenv "$name" 2>/dev/null) || val=
+    [ -n "$val" ] || val=$(env_file_value "$name")
+    [ -n "$val" ] || val=$def
+    v="$pre$val$post"
+  done
+  printf %s "$v"
 }
 
 serve() { # the app answers /ready on its published port, from a tiny web server (busybox httpd, else python)

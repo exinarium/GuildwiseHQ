@@ -254,6 +254,11 @@ export const AlsoRebuildSchema = z
     /** Its own image name, so its versions and rollback are separate. */
     imageName: ImageNameSchema,
     build: ServiceBuildSchema.optional(),
+    /**
+     * On a server: the `.env` key that pins this service's image (`WORKER_IMAGE`). Absent: it is named in
+     * docker-compose.guildwise.yml. The name is checked in validateBuildShape, so the message names the service.
+     */
+    imageVar: z.string().max(64).optional(),
   })
   .strict();
 export type AlsoRebuild = z.infer<typeof AlsoRebuildSchema>;
@@ -287,6 +292,10 @@ export const SetupAppSchema = z.object({
   alsoRebuild: z.array(AlsoRebuildSchema).min(1).max(8).optional(),
 });
 export type SetupApp = z.infer<typeof SetupAppSchema>;
+
+/** Does any rebuilt service of this app pin its image in the server's `.env`? */
+export const anyImageVar = (a: Pick<SetupApp, 'imageVar' | 'alsoRebuild'>): boolean =>
+  !!a.imageVar || (a.alsoRebuild ?? []).some((x) => !!x.imageVar);
 
 const Keep = z.number().int().min(0).max(500).default(20);
 
@@ -637,11 +646,12 @@ export function validateEnvShape(
       out.push('On a server the compose file needs a full path like /opt/app/docker-compose.yml.');
     if (!e.host) out.push('A server deploy needs the name of the server.');
     const method = updateMethodOf({ steps: e.steps });
-    const switchStep: DeployStepKind = e.app.imageVar ? 'set_image_var' : 'write_override';
-    const wrongSwitch: DeployStepKind = e.app.imageVar ? 'write_override' : 'set_image_var';
+    const envSwitch = anyImageVar(e.app);
+    const switchStep: DeployStepKind = envSwitch ? 'set_image_var' : 'write_override';
+    const wrongSwitch: DeployStepKind = envSwitch ? 'write_override' : 'set_image_var';
     if (kinds.includes(wrongSwitch))
       out.push(
-        e.app.imageVar
+        envSwitch
           ? 'The version is named in the settings file (.env), so the override file step does not belong here.'
           : 'No settings line is named for the image, so the step that edits .env does not belong here: the new version is named in an override file.',
       );
@@ -676,7 +686,7 @@ export function validateEnvShape(
             ? 'The steps must run in this order: build, upload, download on the server, switch the image, restart the app.'
             : 'The steps must run in this order: build, copy to the server, switch the image, restart the app.',
       );
-    if (kinds.includes('env_backup') && !e.app.imageVar)
+    if (kinds.includes('env_backup') && !envSwitch)
       out.push('There is no settings line to save a copy of: the settings-file backup does not belong here.');
     if (kinds.includes('env_backup') && order('env_backup') > order(switchStep))
       out.push('The settings file must be saved before the image is switched.');
@@ -776,12 +786,26 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
     else if (extra.findIndex((y) => y.imageName === x.imageName) !== i)
       out.push(`The image name ${x.imageName} is used by two parts.`);
   });
+  for (const x of extra)
+    if (x.imageVar !== undefined && !EnvVarNameSchema.safeParse(x.imageVar).success)
+      out.push(
+        `"${x.service}": the settings line ${x.imageVar || '(empty)'} is not a valid name (UPPER_SNAKE_CASE, like WORKER_IMAGE).`,
+      );
+  const lines = [
+    ...(a.imageVar ? [{ service: a.service, v: a.imageVar }] : []),
+    ...extra.flatMap((x) => (x.imageVar ? [{ service: x.service, v: x.imageVar }] : [])),
+  ];
+  lines.forEach((l, i) => {
+    const first = lines.findIndex((y) => y.v === l.v);
+    if (first !== i)
+      out.push(
+        `"${l.service}" uses the settings line ${l.v}, which "${lines[first]?.service}" already uses: each part needs its own line.`,
+      );
+  });
+  if (e.hosting === 'this_computer' && extra.some((x) => x.imageVar !== undefined))
+    out.push('A settings line per part is only used on a server.');
   if (e.hosting === 'ssh') {
     const method = updateMethodOf(e);
-    if (a.alsoRebuild && a.imageVar)
-      out.push(
-        `Several parts on a server are switched together in docker-compose.guildwise.yml next to your compose file, so the settings line ${a.imageVar} is not used: remove it from the setup, or rebuild only the app.`,
-      );
     const extraBuild = (a.alsoRebuild ?? []).some((x) => !!x.build);
     // build on the server: the argument values travel on the ssh connection's input, never on a command line
     if (
@@ -871,9 +895,17 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
         return `The server downloads the new image of each of ${names} from the registry (each skipped if it is already there). If a download fails, nothing is switched.`;
       case 'write_override':
         return `Switch the server to the new versions by naming every image of ${names} together in docker-compose.guildwise.yml next to your compose file (your own compose file is not edited). The images each part ran before are written next to it first, and every part goes back together if an update fails.`;
+      case 'set_image_var': {
+        const units = [{ service: env.app.service, imageVar: env.app.imageVar }, ...env.app.alsoRebuild];
+        const vars = units.flatMap((u) => (u.imageVar ? [u.imageVar] : []));
+        const ov = units.filter((u) => !u.imageVar).map((u) => `"${u.service}"`);
+        return `Switch the server to the new versions of ${names} together: only the ${vars.join(', ')} ${vars.length > 1 ? 'lines' : 'line'} of its settings file (.env) change${ov.length ? `, and ${ov.join(', ')} ${ov.length > 1 ? 'are' : 'is'} named in docker-compose.guildwise.yml next to your compose file` : ''}. The lines and images each part had before are recorded next to it first, and every part goes back together if an update fails.`;
+      }
       case 'build_image_server':
         return `The server builds ${names} from those files.`;
       case 'compose_up_remote':
+        if (anyImageVar(env.app))
+          return `Restart only ${names} on the server from your own compose files, together (nothing else is stopped). If one of them does not start or is unhealthy, all of them go back.`;
         return `Restart only ${names} on the server, together (nothing else is stopped). If one of them does not start or is unhealthy, all of them go back.`;
       default:
         break;
