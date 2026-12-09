@@ -18,7 +18,8 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
-import { blogStream, getPost, getPostRow, type Origin } from './blog.ts';
+import { ConcurrencyError } from '../eventstore/types.ts';
+import { blogStream, blogStreamVersion, getPost, getPostRow, type Origin } from './blog.ts';
 import { SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -251,9 +252,24 @@ export async function recordComposedCover(
   images: CoverImages,
   meta: { backgroundKey: string | null; title: string },
   by: Origin,
+  /** The event stream version of the post the image was made from. */
+  expectedVersion: number,
 ): Promise<BlogPost> {
   const r = await getPostRow(ctx, 'id', postId);
   if (!r) throw notFound('post not found', 'post_not_found');
+  const metaParsed = BlogComposedCoverSchema.omit({ assetKey: true }).safeParse(meta);
+  if (!metaParsed.success)
+    throw badRequest(
+      'validation_error',
+      'invalid composed cover',
+      metaParsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })),
+    );
+  const stale = () =>
+    conflict('stale_cover', 'the post changed while the image was made, it is composed again later');
+  // every refusal comes before the pictures are stored (no unused assets)
+  if ((await blogStreamVersion(ctx.pool, postId)) !== expectedVersion) throw stale();
+  const background = (r.content as BlogContent).coverImage?.generated?.assetKey ?? null;
+  if (metaParsed.data.title !== r.title || metaParsed.data.backgroundKey !== background) throw stale();
   const assetKey = await storeCoverAsset(ctx, images);
   const parsed = BlogComposedCoverSchema.safeParse({ assetKey, ...meta });
   if (!parsed.success)
@@ -263,9 +279,6 @@ export async function recordComposedCover(
       parsed.error.issues.map((i) => ({ field: i.path.join('.'), message: i.message })),
     );
   const value = parsed.data;
-  const background = (r.content as BlogContent).coverImage?.generated?.assetKey ?? null;
-  if (value.title !== r.title || value.backgroundKey !== background)
-    throw conflict('stale_cover', 'the title or the picture of the post changed while the image was made');
   const cur = r.cover_composed as BlogComposedCover | null;
   if (
     cur &&
@@ -274,14 +287,20 @@ export async function recordComposedCover(
     cur.title === value.title
   )
     return getPost(ctx, 'id', postId);
-  await ctx.store.append([
-    {
-      streamId: blogStream(postId),
-      event: { type: 'BlogPostCoverComposed', payload: { postId, composed: value, by } },
-      actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
-      scope: adminScope,
-    },
-  ]);
+  try {
+    await ctx.store.append([
+      {
+        streamId: blogStream(postId),
+        event: { type: 'BlogPostCoverComposed', payload: { postId, composed: value, by } },
+        actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
+        scope: adminScope,
+        expectedVersion,
+      },
+    ]);
+  } catch (err) {
+    if (err instanceof ConcurrencyError) throw stale();
+    throw err;
+  }
   return getPost(ctx, 'id', postId);
 }
 
