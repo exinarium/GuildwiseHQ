@@ -329,6 +329,9 @@ export function shotPath(name: string): string {
   return join(RESULTS_DIR, 'screenshots', name);
 }
 
+/** True inside an agent session (a tester shift): the runner then refuses every local approval write. */
+export const IN_AGENT_SESSION = !!(process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID);
+
 /**
  * Why a spec that needs a local approval on its own test runner cannot run inside a tester shift: the runner never writes its
  * local approval settings from an agent session (apps/runner/src/policy/integrity.ts). Shared by the config and the spec.

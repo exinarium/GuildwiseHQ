@@ -66,6 +66,13 @@ anyone: when a check fails, step 10 says whom to ask for what.
      with that reason) and skip it with the same reason on a direct run with `AOM_SHIFT_TOKEN`/`AOM_SHIFT_ID` set; DevOps runs
      it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
      (`$AOM_E2E_DIR/runner-storage-vault-policy`) before the first start, never into `~/.config/aom-runner`.
+   - **Other vault specs.** Every suite runner has its own policy folder `<runner home>-policy` in `$AOM_E2E_DIR`, never
+     `~/.config/aom-runner`; global teardown removes the folders. Outside a shift, research, architect, interests,
+     interests-migration, ranking, devops and project-convert register their git vaults before the runner starts and write
+     the owner's approval for exactly those vaults into that folder (`approveVaultsBeforeStart`, `support/vault.ts`). In a
+     shift their vault tests are **skipped** with the local-approval reason; the projects stay in the run because other
+     projects depend on them. ranking's first two tests and devops AC1, AC5a-c and reset still run. business-terms has no
+     runner, so nothing waits for an approval there.
 10. **When a preflight line is `NOT READY`:**
 
     | Line | Ask | For |

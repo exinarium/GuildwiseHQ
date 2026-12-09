@@ -25,7 +25,7 @@ import {
 } from './support/env.ts';
 import { SUPER_DEMO } from './support/guide.ts';
 import { deleteMailFor } from './support/mail.ts';
-import { killAllRunners } from './support/runner.ts';
+import { killAllRunners, removeRunnerPolicyDirs } from './support/runner.ts';
 import { seedE2eAccounts } from './support/seed.ts';
 
 /**
@@ -174,6 +174,7 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     if (keep) return undefined;
     return async () => {
       killAllRunners('SIGTERM');
+      removeRunnerPolicyDirs();
       srv.kill('SIGTERM');
       await dropOwn();
     };

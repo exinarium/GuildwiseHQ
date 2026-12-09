@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
-import { makeVault } from '../support/vault.ts';
+import { paths } from '../support/env.ts';
+import { approveVaultsBeforeStart, makeVault, registeredVaults } from '../support/vault.ts';
 import { click, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/interests.ts';
@@ -36,6 +37,8 @@ test('record the interests video', async ({ browser }) => {
     data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 5 },
   });
   expect(v.status(), await v.text()).toBe(201);
+  // the runner holds a new git vault until the owner approves it: written into its own policy folder, before it starts
+  approveVaultsBeforeStart(paths.runnerHome('video'), await registeredVaults([vault.origin]));
   const workstationId = await pairWorkstation(api, "Alex's laptop", undefined, { AOM_MOCK_STEP_MS: '400' });
   await waitFor(
     'the runner cloned the vault',
