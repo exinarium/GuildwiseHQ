@@ -75,7 +75,7 @@ import {
   type OpenedLibraryFile,
   openLibraryFile,
 } from './library.ts';
-import { signedMediaUrl } from './media-url.ts';
+import { issueShareMediaUrl, signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';
 import {
   claimRender,
@@ -945,12 +945,18 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     await setShare(`detail=$4::jsonb`, [JSON.stringify(detail)]);
   };
   const fail = async (message: string, alert: boolean, rejection?: FileRejection) => {
+    // the share ended: the signed address Instagram fetched the video from is revoked
+    delete state.igMedia;
     if (rejection)
       await setShare(
         `status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1, detail=$5::jsonb`,
         [message, JSON.stringify({ ...detail, dest: state, fileRejection: rejection })],
       );
-    else await setShare(`status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1`, [message]);
+    else
+      await setShare(
+        `status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1, detail=COALESCE(detail, '{}'::jsonb) #- '{dest,igMedia}'`,
+        [message],
+      );
     await ctx.store.append([
       {
         streamId: stream,
@@ -1184,6 +1190,21 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         instagramCoverUrl = instagramCoverJpegUrl(ctx.config.publicOrigin, key);
       }
     }
+    // Instagram fetches the file itself: a new signed address (about 15 minutes, this file only) while the file has not been
+    // handed over yet. The grant is on record before the upload request, since Meta may fetch while it is still open.
+    let instagramVideoUrl: string | undefined;
+    if (network === 'instagram' && !state.igUploaded) {
+      const issued = await issueShareMediaUrl(
+        ctx,
+        post.id,
+        'instagram',
+        render.id,
+        sendFile ? 'copy' : 'original',
+      );
+      state.igMedia = issued.grant;
+      await save();
+      instagramVideoUrl = issued.url;
+    }
     await beatHeartbeat(ctx, 'publish', { busy: 'post' });
     const payload: DestinationPayload = {
       network,
@@ -1197,6 +1218,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       title: meta.title,
       ...(tiktok ? { tiktok } : {}),
       ...(instagramCoverUrl ? { instagramCoverUrl } : {}),
+      ...(instagramVideoUrl ? { instagramVideoUrl } : {}),
     };
     const out = await ctx.videoDestinations.publish(payload, {
       state,
@@ -1205,6 +1227,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       now: () => ctx.clock.now().getTime(),
     });
     delete detail.metaDiagnosis;
+    // the address is kept only while Meta may still be fetching the file (handed over, not yet published)
+    if (out.done || !state.igUploaded) delete state.igMedia;
     if (sentCopy && out.done) {
       // Instagram took the copy: the share records which file it got, and the copy is not needed any more
       if (sentCopy.file) await rm(join(ctx.config.videoDir, sentCopy.file), { force: true });
@@ -1250,6 +1274,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         'Meta refused the video',
       );
     } else delete detail.metaDiagnosis;
+    // the signed address stays only while Meta may still be fetching the file (a retry after the hand-over)
+    if (!(kind === 'retry' && state.igUploaded)) delete state.igMedia;
     if (kind === 'auth') {
       // not the video's fault: pause the channel, keep the share waiting for the reconnect
       await exec(ctx.pool, `UPDATE social_channels SET status='needs_reconnect' WHERE network=$1`, [network]);
@@ -1259,6 +1285,15 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       ]);
       await alertOnce(ctx, network, message, true);
       return;
+    }
+    const igCoverSent = network === 'instagram' ? readIgCover(detail) : undefined;
+    if (kind === 'file' && diag?.stage === 'processing' && igCoverSent?.status === 'sent') {
+      // a container that failed processing while it carried the cover: the cover rule comes first (the Retry posts it
+      // without the cover), not the file fallback
+      const text = coverRefusedMessage(message);
+      detail.igCover = { ...igCoverSent, status: 'refused', error: text } satisfies IgCover;
+      await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+      return void (await fail(text, true));
     }
     if (kind === 'file' && ig) {
       // the network refused this very file: the same bytes are never sent again for the same reason

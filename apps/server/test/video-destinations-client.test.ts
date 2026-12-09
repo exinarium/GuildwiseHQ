@@ -72,6 +72,9 @@ const io = (state: Record<string, unknown> = {}): DestinationIO & { saved: numbe
   };
   return o;
 };
+/** The signed address Meta fetches an Instagram Reel from (hosted-file upload). */
+const IG_VIDEO_URL =
+  'https://aom.test/api/public/video-media/s/7f0c2a52-3a8e-4f0e-9a51-1d2b3c4d5e6f/AAAAAAAAAAAAAAAAAAAAAA/1800000000/sig-abc/video.mp4';
 const payload = (
   network: DestinationPayload['network'],
   over: Partial<DestinationPayload> = {},
@@ -85,6 +88,7 @@ const payload = (
   text: 'Caption #ai',
   facets: [],
   title: 'A title',
+  ...(network === 'instagram' ? { instagramVideoUrl: IG_VIDEO_URL } : {}),
   ...over,
 });
 const path = (c: Call) => new URL(c.url).pathname;
@@ -205,7 +209,7 @@ describe('Instagram Reels', () => {
       ['access_token', 'the-token'],
       ['cover_url', cover],
     ]);
-    // the video bytes still go through the chunked upload; the cover is only a URL Meta fetches
+    // the video still goes through the hosted-file upload; the cover is only a URL Meta fetches
     expect(calls.some((c) => c.url.startsWith('https://rupload.facebook.com/ig-api-upload/v26.0/c1'))).toBe(
       true,
     );
@@ -239,8 +243,36 @@ describe('Instagram Reels', () => {
     expect(await client.publish(payload('instagram'), state)).toMatchObject({ done: false });
     expect(state.state.igContainer).toBe('c2');
     router = () => ({ json: { status_code: 'ERROR', status: 'bad codec' } });
-    await expect(client.publish(payload('instagram'), state)).rejects.toMatchObject({ kind: 'final' });
+    // a container ERROR is the file refused: kind file starts the smaller Reels copy
+    await expect(client.publish(payload('instagram'), state)).rejects.toMatchObject({
+      kind: 'file',
+      code: 'ig_container_error',
+    });
     expect(state.state.igContainer).toBeUndefined();
+  });
+
+  it('a container ERROR because Meta could not fetch the file is retried with a new container; EXPIRED stays final', async () => {
+    for (const status of [
+      'Error: 2207052',
+      'Media could not be fetched from the URI',
+      'The media download has timed out',
+    ]) {
+      router = () => ({ json: { status_code: 'ERROR', status } });
+      const state = io({ igContainer: 'c1', igUploaded: true });
+      const err = await client.publish(payload('instagram'), state).catch((e) => e);
+      expect(err).toMatchObject({
+        kind: 'retry',
+        code: 'ig_fetch_failed',
+        maxAttempts: IG_PROCESSING_ATTEMPTS,
+        diagnosis: { stage: 'processing' },
+      });
+      expect(state.state.igContainer).toBeUndefined();
+      expect(state.state.igUploaded).toBeUndefined();
+    }
+    router = () => ({ json: { status_code: 'EXPIRED' } });
+    await expect(
+      client.publish(payload('instagram'), io({ igContainer: 'c1', igUploaded: true })),
+    ).rejects.toMatchObject({ kind: 'final' });
   });
 
   it('a ProcessingFailedError on the upload is its own failure kind (the file); no retry, nothing is published', async () => {
@@ -888,77 +920,144 @@ describe('Meta chunked upload and diagnosis', () => {
     big = join(dir, 'big.mp4');
     writeFileSync(big, Buffer.alloc(15 * MB, 3));
   });
+  let five: string;
+  beforeAll(() => {
+    five = join(dir, 'five.mp4');
+    writeFileSync(five, Buffer.alloc(5 * MB, 4));
+  });
+  const ruploads = () => calls.filter((c) => c.url.startsWith('https://rupload.facebook.com/'));
   const igUploads = () =>
     calls.filter((c) => c.url.startsWith('https://rupload.facebook.com/ig-api-upload/'));
-  const igRouter =
-    (opts: { reported?: (n: number) => number | undefined } = {}) =>
-    (c: Call) => {
-      if (path(c).endsWith('/ig-1/media')) return { json: { id: 'c1' } };
-      if (c.url.startsWith('https://rupload')) return { json: { success: true } };
-      if (c.url.includes('/c1?fields=status_code,status')) {
-        const sent = igUploads().reduce(
-          (n, u) => Math.max(n, Number(u.headers.offset) + (u.body as Buffer).length),
-          0,
-        );
-        return {
-          json: {
-            status_code: 'FINISHED',
-            video_status: { uploading_phase: { bytes_transferred: opts.reported?.(sent) ?? sent } },
-          },
-        };
-      }
-      if (path(c).endsWith('/ig-1/media_publish')) return { json: { id: 'm1' } };
-      if (c.url.includes('/m1?fields=permalink')) return { json: { permalink: 'https://i/r' } };
-      return undefined;
-    };
-  const igPayload = () => payload('instagram', { accountId: 'ig-1', filePath: big, bytes: 15 * MB });
+  let containers = 0;
+  const igRouter = () => (c: Call) => {
+    if (path(c).endsWith('/ig-1/media')) return { json: { id: `c${++containers}` } };
+    if (c.url.startsWith('https://rupload'))
+      return { json: { success: true, message: 'Upload successful.' } };
+    if (/\/c\d+\?fields=status_code,status/.test(c.url)) return { json: { status_code: 'FINISHED' } };
+    if (path(c).endsWith('/ig-1/media_publish')) return { json: { id: 'm1' } };
+    if (c.url.includes('/m1?fields=permalink')) return { json: { permalink: 'https://i/r' } };
+    return undefined;
+  };
+  const igPayload = (filePath = big, bytes = 15 * MB) =>
+    payload('instagram', { accountId: 'ig-1', filePath, bytes });
+  /** Fails on a second upload request into one container, on any body, and on any non-zero offset. */
+  const expectOneHostedUploadPerContainer = () => {
+    const ups = ruploads();
+    expect(ups.length).toBeGreaterThan(0);
+    const perContainer = new Map<string, number>();
+    for (const u of ups) {
+      expect(u.url).toMatch(/^https:\/\/rupload\.facebook\.com\/ig-api-upload\/v26\.0\/c\d+$/);
+      perContainer.set(u.url, (perContainer.get(u.url) ?? 0) + 1);
+      expect(u.method).toBe('POST');
+      expect(u.headers.file_url).toBe(IG_VIDEO_URL);
+      expect(u.headers.authorization).toBe('OAuth the-token');
+      expect(u.body ?? null).toBeNull();
+      expect(u.headers.offset ?? '0').toBe('0');
+      expect(u.headers.file_size).toBeUndefined();
+    }
+    for (const n of perContainer.values()) expect(n).toBe(1);
+  };
 
-  it('Instagram: a 15 MB file goes in four chunks with the offsets and the total size on every request', async () => {
+  for (const [label, size] of [
+    ['5 MB', 5],
+    ['15 MB', 15],
+  ] as const) {
+    it(`Instagram: a ${label} Reel is one hosted-file request (file_url, no body, no offset), never chunks`, async () => {
+      router = igRouter();
+      const state = io();
+      const out = await client.publish(igPayload(size === 5 ? five : big, size * MB), state);
+      expect(out).toMatchObject({ done: true, externalId: 'm1' });
+      expect(ruploads()).toHaveLength(1);
+      expectOneHostedUploadPerContainer();
+      expect(calls.some((c) => c.url.includes('/video-upload/'))).toBe(false);
+      expect(state.state.igUploaded).toBe(true);
+      expect(state.state.igOffset).toBeUndefined();
+    });
+  }
+
+  it('Instagram: no signed address means nothing is sent to Meta', async () => {
     router = igRouter();
-    const state = io();
+    const err = await client
+      .publish(payload('instagram', { accountId: 'ig-1', instagramVideoUrl: undefined }), io())
+      .catch((e) => e);
+    expect(err).toMatchObject({ kind: 'final' });
+    expect(ruploads()).toHaveLength(0);
+  });
+
+  it('Instagram: a share left mid-upload by the chunked upload starts a new container with one hosted-file request', async () => {
+    router = igRouter();
+    const state = io({ igContainer: 'old', igOffset: 4 * MB });
     const out = await client.publish(igPayload(), state);
-    expect(out).toMatchObject({ done: true, externalId: 'm1' });
-    const ups = igUploads();
-    expect(ups.map((u) => u.headers.offset)).toEqual(['0', String(4 * MB), String(8 * MB), String(12 * MB)]);
-    expect(ups.map((u) => (u.body as Buffer).length)).toEqual([4 * MB, 4 * MB, 4 * MB, 3 * MB]);
-    for (const u of ups) expect(u.headers.file_size).toBe(String(15 * MB));
+    expect(out).toMatchObject({ done: true });
+    expect(calls.some((c) => c.url.includes('/old'))).toBe(false);
+    expect(ruploads()).toHaveLength(1);
+    expectOneHostedUploadPerContainer();
     expect(state.state.igOffset).toBeUndefined();
   });
 
-  it('Instagram: a file under one chunk is a single request (no status query)', async () => {
-    router = igRouter();
-    await client.publish(payload('instagram', { accountId: 'ig-1' }), io());
-    expect(igUploads()).toHaveLength(1);
-    expect(calls.filter((c) => c.url.includes('video_status'))).toHaveLength(0);
-  });
-
-  it('Instagram: when Meta reports another offset the upload resumes from it and completes', async () => {
-    let once = true;
-    router = igRouter({
-      reported: (sent) => {
-        if (sent === 8 * MB && once) {
-          once = false;
-          return 6 * MB;
-        }
-        return undefined;
-      },
-    });
-    const out = await client.publish(igPayload(), io());
-    expect(out).toMatchObject({ done: true });
-    const offsets = igUploads().map((u) => Number(u.headers.offset));
-    expect(offsets).toEqual([0, 4 * MB, 6 * MB, 10 * MB, 14 * MB].slice(0, offsets.length));
-    expect(offsets).toContain(6 * MB);
-    const last = igUploads().at(-1) as Call;
-    expect(Number(last.headers.offset) + (last.body as Buffer).length).toBe(15 * MB);
-  });
-
-  it('Instagram: a persistent offset mismatch fails with a DestinationError after the resume limit', async () => {
-    router = igRouter({ reported: () => 4 * MB });
+  it('Instagram: a lost answer on the upload drops the container; the next attempt makes a new one', async () => {
+    let lost = true;
+    const base = igRouter();
+    router = (c) => {
+      if (c.url.startsWith('https://rupload') && lost) {
+        lost = false;
+        return { throw: true };
+      }
+      return base(c);
+    };
     const state = io();
     const err = await client.publish(igPayload(), state).catch((e) => e);
-    expect(err).toBeInstanceOf(DestinationError);
-    expect(err).toMatchObject({ kind: 'final', code: 'upload_offset' });
+    expect(err).toMatchObject({ kind: 'retry' });
+    expect(err.message).not.toContain(IG_VIDEO_URL);
     expect(state.state.igContainer).toBeUndefined();
+    expect(await client.publish(igPayload(), state)).toMatchObject({ done: true });
+    expect(ruploads()).toHaveLength(2);
+    expectOneHostedUploadPerContainer();
+  });
+
+  it('the one-request check fails on a second upload request or a non-zero offset', () => {
+    const fake = (headers: Record<string, string>): Call => ({
+      url: 'https://rupload.facebook.com/ig-api-upload/v26.0/c1',
+      method: 'POST',
+      headers: { authorization: 'OAuth the-token', file_url: IG_VIDEO_URL, ...headers },
+      body: undefined,
+    });
+    calls = [fake({}), fake({})];
+    expect(() => expectOneHostedUploadPerContainer()).toThrow();
+    calls = [fake({ offset: String(4 * MB) })];
+    expect(() => expectOneHostedUploadPerContainer()).toThrow();
+    calls = [fake({})];
+    expect(() => expectOneHostedUploadPerContainer()).not.toThrow();
+  });
+
+  it('Instagram: a ProcessingFailedError saying Meta could not fetch the file is retried, not a file refusal', async () => {
+    router = (c) => {
+      if (path(c).endsWith('/ig-1/media')) return { json: { id: 'c1' } };
+      if (c.url.startsWith('https://rupload'))
+        return {
+          status: 400,
+          json: {
+            debug_info: {
+              retriable: true,
+              type: 'ProcessingFailedError',
+              message: `Media could not be fetched from ${IG_VIDEO_URL}`,
+            },
+          },
+        };
+      return undefined;
+    };
+    const state = io();
+    const err = await client.publish(igPayload(), state).catch((e) => e);
+    expect(err).toMatchObject({
+      kind: 'retry',
+      code: 'ig_fetch_failed',
+      maxAttempts: IG_PROCESSING_ATTEMPTS,
+    });
+    expect(err.message).not.toContain(IG_VIDEO_URL);
+    expect(JSON.stringify(err.diagnosis)).not.toContain(IG_VIDEO_URL);
+    expect(JSON.stringify(err.diagnosis)).not.toContain('sig-abc');
+    expect(state.state.igContainer).toBeUndefined();
+    expect(ruploads()).toHaveLength(1);
   });
 
   it('Facebook: a 15 MB reel is chunked with the offsets (one-r spelling of the reported bytes)', async () => {
@@ -988,11 +1087,23 @@ describe('Meta chunked upload and diagnosis', () => {
     for (const u of ups()) expect(u.headers.file_size).toBe(String(15 * MB));
   });
 
-  it('a smaller chunk size can be given to the client', async () => {
+  it('a smaller chunk size can be given to the client (Facebook); Instagram stays one hosted-file request', async () => {
     const small = createVideoDestinationClient({ metaChunkBytes: 100 * 1024 });
+    router = (c) => {
+      if (c.url.includes('/video_reels') && String(c.body).includes('upload_phase=start'))
+        return { json: { video_id: 'v1' } };
+      if (c.url.startsWith('https://rupload')) return { json: { success: true } };
+      if (c.url.includes('/v1?fields=status')) return { json: { status: { video_status: 'ready' } } };
+      if (c.url.includes('/video_reels')) return { json: { success: true } };
+      return undefined;
+    };
+    await small.publish(payload('facebook'), io());
+    expect(calls.filter((c) => c.url.includes('/video-upload/'))).toHaveLength(2);
+    calls = [];
     router = igRouter();
     await small.publish(payload('instagram', { accountId: 'ig-1' }), io());
-    expect(igUploads()).toHaveLength(2);
+    expect(igUploads()).toHaveLength(1);
+    expectOneHostedUploadPerContainer();
   });
 
   it("Instagram: a ProcessingFailedError stores Meta's answer and the container status, never the token", async () => {
