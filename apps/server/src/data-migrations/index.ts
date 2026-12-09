@@ -1,3 +1,4 @@
+import { connectHeld } from '../db/pool.ts';
 import { migrateBlogCiteCleanup } from './blog-cite-cleanup.ts';
 import { migrateBlogLaunch } from './blog-launch.ts';
 import { migrateBusinessBuiltin } from './business-builtin.ts';
@@ -183,7 +184,7 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {
   // two instances starting together (app and worker) run the migrations one after the other: the second finds them done
-  const lock = await env.pool.connect();
+  const lock = await connectHeld(env.pool, 'data-migrations');
   try {
     await lock.query(`SELECT pg_advisory_lock(hashtext('data-migrations'))`);
     for (const m of DATA_MIGRATIONS) {

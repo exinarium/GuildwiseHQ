@@ -15,6 +15,7 @@ import {
 import type { AuthSession } from '../auth/sessions.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { assertBlogEnabled, blogEnabled, type Origin } from './blog.ts';
@@ -164,7 +165,7 @@ export async function submitSocialPost(
   if (!release) throw badRequest('unknown_release', `there is no release ${input.ref} in the changelog`);
   // Two submits of the same release at once (a drafter and the super admin) must not both pass the check: the second event
   // would be stored but never projected (the (kind, ref) key is unique). A session lock on the key serializes them.
-  const lock = await ctx.pool.connect();
+  const lock = await connectHeld(ctx.pool, 'social-posts submit');
   try {
     await lock.query('SELECT pg_advisory_lock(hashtext($1))', [`social-post:${input.kind}:${input.ref}`]);
     const existing = await row(ctx, 'ref', input.ref, input.kind);

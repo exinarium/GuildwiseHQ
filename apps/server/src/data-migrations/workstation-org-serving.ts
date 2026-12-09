@@ -1,4 +1,5 @@
 import { servingEvent } from '../commands/workstation-serving.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { DataMigrationEnv } from './orgs.ts';
@@ -29,7 +30,7 @@ export async function migrateWorkstationOrgServing(
   const { pool, store, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [WORKSTATION_ORG_SERVING_MIGRATION]))
     return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration workstation-org-serving');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [WORKSTATION_ORG_SERVING_MIGRATION]))
