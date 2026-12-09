@@ -1,0 +1,372 @@
+import {
+  KEEP_REASON_LABEL,
+  KEEP_REJECTED_LABEL,
+  KEEP_UNTIL_LABEL,
+  LABEL,
+  REQUEST_LABEL,
+} from '../box/docker-proxy.js';
+
+/**
+ * Containers a DevOps shift starts through the gatekeeper carry the request label (see box/docker-proxy.ts). This
+ * module stops and removes them when the request ends or a keep expires, and lists what is left behind for hygiene.
+ * It takes a Docker Engine API client (`dockerApi(socket)`) so tests can pass a fake daemon.
+ */
+
+/** The hygiene age threshold: an unlabelled container older than this is listed. One constant. */
+export const DEVOPS_CONTAINER_REPORT_AGE_MS = 3 * 24 * 3_600_000;
+
+export type DockerCall = (
+  method: string,
+  path: string,
+  body?: unknown,
+) => Promise<{ status: number; json: unknown }>;
+
+export interface ContainerLog {
+  info(msg: string): void;
+  warn(msg: string): void;
+}
+
+export interface Removal {
+  id: string;
+  name: string;
+  image: string;
+  requestId?: string;
+  reason: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface KeptContainer {
+  id: string;
+  name: string;
+  image: string;
+  until: string;
+  reason: string;
+}
+
+export interface ListedContainer {
+  id: string;
+  name: string;
+  image: string;
+  createdAt: number; // ms
+  state: string;
+  labels: Record<string, string>;
+  ports: string[];
+}
+
+export type AuditFn = (e: { requestId: string; name: string; reason: string }) => void;
+
+interface TeardownOpts {
+  instance: string;
+  now: () => number;
+  log: ContainerLog;
+  audit?: AuditFn;
+}
+
+const filterQuery = (labels: string[]): string =>
+  `all=true&filters=${encodeURIComponent(JSON.stringify({ label: labels }))}`;
+
+function toListed(raw: unknown): ListedContainer | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.Id !== 'string') return null;
+  const names = Array.isArray(r.Names) ? r.Names : [];
+  const name = typeof names[0] === 'string' ? names[0].replace(/^\//, '') : r.Id.slice(0, 12);
+  const labels: Record<string, string> = {};
+  if (r.Labels && typeof r.Labels === 'object')
+    for (const [k, v] of Object.entries(r.Labels as Record<string, unknown>))
+      if (typeof v === 'string') labels[k] = v;
+  const ports = (Array.isArray(r.Ports) ? r.Ports : [])
+    .map((p) => {
+      const o = p as Record<string, unknown>;
+      if (typeof o.PrivatePort !== 'number') return null;
+      const pub =
+        typeof o.PublicPort === 'number'
+          ? `${typeof o.IP === 'string' ? `${o.IP}:` : ''}${o.PublicPort}->`
+          : '';
+      return `${pub}${o.PrivatePort}/${typeof o.Type === 'string' ? o.Type : 'tcp'}`;
+    })
+    .filter((x): x is string => !!x);
+  return {
+    id: r.Id,
+    name,
+    image: typeof r.Image === 'string' ? r.Image : '',
+    createdAt: typeof r.Created === 'number' ? r.Created * 1000 : 0,
+    state: typeof r.State === 'string' ? r.State : '',
+    labels,
+    ports,
+  };
+}
+
+async function list(api: DockerCall, query: string): Promise<ListedContainer[]> {
+  const r = await api('GET', `/containers/json?${query}`);
+  if (r.status !== 200 || !Array.isArray(r.json))
+    throw new Error(`listing containers failed (HTTP ${r.status})`);
+  return r.json.map(toListed).filter((x): x is ListedContainer => !!x);
+}
+
+/** The container's valid keep (both labels, a date, a reason), or null. Expiry is not checked here. */
+export function keepOf(c: ListedContainer): { until: number; reason: string } | null {
+  const u = c.labels[KEEP_UNTIL_LABEL];
+  const reason = c.labels[KEEP_REASON_LABEL]?.trim();
+  if (!u || !reason) return null;
+  const t = Date.parse(u);
+  return Number.isNaN(t) ? null : { until: t, reason };
+}
+
+const keptOf = (c: ListedContainer, k: { until: number; reason: string }): KeptContainer => ({
+  id: c.id,
+  name: c.name,
+  image: c.image,
+  until: new Date(k.until).toISOString(),
+  reason: k.reason,
+});
+
+/** Stop, then force-remove (also takes out unless-stopped/always containers). 404 and 409 are success. */
+async function removeOne(
+  api: DockerCall,
+  c: ListedContainer,
+  requestId: string | undefined,
+  reason: string,
+  o: TeardownOpts,
+): Promise<Removal> {
+  const base = { id: c.id, name: c.name, image: c.image, ...(requestId ? { requestId } : {}), reason };
+  try {
+    await api('POST', `/containers/${c.id}/stop?t=10`).catch(() => undefined);
+    const r = await api('DELETE', `/containers/${c.id}?force=true&v=true`);
+    if (r.status === 204 || r.status === 200 || r.status === 404 || r.status === 409) {
+      o.log.info(
+        `container teardown: removed ${c.name} (${c.id.slice(0, 12)}, ${c.image}) of DevOps request ${requestId?.slice(0, 8) ?? 'none'}: ${reason}`,
+      );
+      try {
+        if (requestId) o.audit?.({ requestId, name: c.name, reason });
+      } catch {}
+      return { ...base, ok: true };
+    }
+    const msg = `HTTP ${r.status}`;
+    o.log.warn(
+      `container teardown: could not remove ${c.name} (${c.id.slice(0, 12)}) of request ${requestId ?? 'none'}: ${msg}`,
+    );
+    return { ...base, ok: false, error: msg };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    o.log.warn(
+      `container teardown: could not remove ${c.name} (${c.id.slice(0, 12)}) of request ${requestId ?? 'none'}: ${msg}`,
+    );
+    return { ...base, ok: false, error: msg };
+  }
+}
+
+async function removeNetworks(api: DockerCall, requestId: string, o: TeardownOpts): Promise<void> {
+  try {
+    const r = await api(
+      'GET',
+      `/networks?filters=${encodeURIComponent(JSON.stringify({ label: [`${LABEL}=${o.instance}`, `${REQUEST_LABEL}=${requestId}`] }))}`,
+    );
+    if (r.status !== 200 || !Array.isArray(r.json)) return;
+    for (const n of r.json as Array<{ Id?: string }>)
+      if (n.Id) await api('DELETE', `/networks/${n.Id}`).catch(() => undefined);
+  } catch {}
+}
+
+const ours = (instance: string, requestId: string): string[] => [
+  `${LABEL}=${instance}`,
+  `${REQUEST_LABEL}=${requestId}`,
+];
+
+/**
+ * Every container of this runner labelled with `requestId` is stopped and removed; a valid keep that has not
+ * expired is spared. Never throws: failures come back in `failed`.
+ */
+export async function teardownRequest(
+  api: DockerCall,
+  o: TeardownOpts & { requestId: string; reason: string },
+): Promise<{ removed: Removal[]; kept: KeptContainer[]; failed: Removal[] }> {
+  const out = { removed: [] as Removal[], kept: [] as KeptContainer[], failed: [] as Removal[] };
+  let all: ListedContainer[];
+  try {
+    all = await list(api, filterQuery(ours(o.instance, o.requestId)));
+  } catch (e) {
+    o.log.warn(`container teardown: ${e instanceof Error ? e.message : String(e)} (request ${o.requestId})`);
+    return out;
+  }
+  const now = o.now();
+  for (const c of all) {
+    const k = keepOf(c);
+    if (k && k.until > now) {
+      out.kept.push(keptOf(c, k));
+      continue;
+    }
+    const r = await removeOne(api, c, o.requestId, k ? `keep expired: ${k.reason}` : o.reason, o);
+    (r.ok ? out.removed : out.failed).push(r);
+  }
+  if (!out.kept.length && !out.failed.length) await removeNetworks(api, o.requestId, o);
+  return out;
+}
+
+/** Kept containers past their `guildwise.keep.until` are removed (labels only, so a restart changes nothing). */
+export async function expireKeptContainers(
+  api: DockerCall,
+  o: TeardownOpts,
+): Promise<{ removed: Removal[]; failed: Removal[]; nextExpiry?: number }> {
+  const out = {
+    removed: [] as Removal[],
+    failed: [] as Removal[],
+    nextExpiry: undefined as number | undefined,
+  };
+  let all: ListedContainer[];
+  try {
+    all = await list(api, filterQuery([`${LABEL}=${o.instance}`, KEEP_UNTIL_LABEL]));
+  } catch (e) {
+    o.log.warn(`container teardown: ${e instanceof Error ? e.message : String(e)}`);
+    return out;
+  }
+  const now = o.now();
+  for (const c of all) {
+    const k = keepOf(c);
+    if (!k) continue;
+    if (k.until > now) {
+      out.nextExpiry = out.nextExpiry === undefined ? k.until : Math.min(out.nextExpiry, k.until);
+      continue;
+    }
+    const r = await removeOne(api, c, c.labels[REQUEST_LABEL], `keep expired: ${k.reason}`, o);
+    (r.ok ? out.removed : out.failed).push(r);
+  }
+  return out;
+}
+
+/** What a request leaves (valid keeps) and what is removed when it ends, now. Changes nothing. */
+export async function requestContainers(
+  api: DockerCall,
+  o: { instance: string; requestId: string; now: () => number },
+): Promise<{
+  kept: KeptContainer[];
+  removing: Array<{ id: string; name: string; image: string; keepRejected?: string }>;
+}> {
+  const all = await list(api, filterQuery(ours(o.instance, o.requestId)));
+  const now = o.now();
+  const kept: KeptContainer[] = [];
+  const removing: Array<{ id: string; name: string; image: string; keepRejected?: string }> = [];
+  for (const c of all) {
+    const k = keepOf(c);
+    if (k && k.until > now) kept.push(keptOf(c, k));
+    else {
+      const rej = c.labels[KEEP_REJECTED_LABEL];
+      removing.push({ id: c.id, name: c.name, image: c.image, ...(rej ? { keepRejected: rej } : {}) });
+    }
+  }
+  return { kept: kept.slice(0, 50), removing: removing.slice(0, 50) };
+}
+
+export type FindingWhy = 'unlabelled' | 'request_ended' | 'keep_expired';
+
+export interface ContainerFinding {
+  id: string;
+  name: string;
+  image: string;
+  createdAt: string;
+  state: string;
+  ports: string[];
+  labels: Record<string, string>;
+  why: FindingWhy;
+  detail: string;
+}
+
+export interface HygieneContainers {
+  skipped?: string;
+  removed: Array<{ id: string; name: string; image: string; requestId?: string; reason: string }>;
+  findings: ContainerFinding[];
+}
+
+const SHOWN_LABEL = /^(guildwise\.|com\.docker\.compose\.(project|service)$)/;
+
+/**
+ * Hygiene: classify every container on the daemon. Containers of a finished request and expired keeps are removed
+ * (the same teardown as above); an unlabelled container older than the threshold is only listed, never removed.
+ */
+export async function scanContainers(
+  api: DockerCall,
+  o: TeardownOpts & {
+    /** Requests with a live shift or a held approval here: never touched. */
+    activeRequestIds: ReadonlySet<string>;
+    /** Host ports of the run manager's live environments. */
+    runOwnedPorts: ReadonlySet<number>;
+    /** Request ids → status on the server; absent or null when unknown (a failed ask answers {}). */
+    requestStates: (ids: string[]) => Promise<Record<string, string | null>>;
+  },
+): Promise<HygieneContainers> {
+  const out: HygieneContainers = { removed: [], findings: [] };
+  const all = await list(api, 'all=true');
+  const now = o.now();
+  const ids = [
+    ...new Set(
+      all
+        .filter((c) => c.labels[LABEL] === o.instance && c.labels[REQUEST_LABEL])
+        .map((c) => c.labels[REQUEST_LABEL] as string)
+        .filter((id) => !o.activeRequestIds.has(id)),
+    ),
+  ].slice(0, 200);
+  const states = ids.length
+    ? await o.requestStates(ids).catch(() => ({}) as Record<string, string | null>)
+    : {};
+  const find = (c: ListedContainer, why: FindingWhy, detail: string): void => {
+    if (out.findings.length >= 100) return;
+    const labels = Object.fromEntries(
+      Object.entries(c.labels)
+        .filter(([k]) => SHOWN_LABEL.test(k))
+        .slice(0, 20)
+        .map(([k, v]) => [k, v.slice(0, 300)]),
+    );
+    out.findings.push({
+      id: c.id.slice(0, 80),
+      name: c.name.slice(0, 200),
+      image: c.image.slice(0, 300),
+      createdAt: new Date(c.createdAt || 0).toISOString(),
+      state: c.state.slice(0, 40),
+      ports: c.ports.slice(0, 20).map((p) => p.slice(0, 60)),
+      labels,
+      why,
+      detail: detail.slice(0, 300),
+    });
+  };
+  const hostPorts = (c: ListedContainer): number[] =>
+    c.ports
+      .map((p) => /(?:^|:)(\d+)->/.exec(p)?.[1])
+      .filter((x): x is string => !!x)
+      .map(Number);
+
+  for (const c of all) {
+    const runner = c.labels[LABEL];
+    if (runner !== undefined && runner !== o.instance) continue;
+    const requestId = runner === o.instance ? c.labels[REQUEST_LABEL] : undefined;
+    if (requestId) {
+      if (o.activeRequestIds.has(requestId)) continue;
+      const k = keepOf(c);
+      if (k && k.until > now) continue;
+      const status = states[requestId];
+      if (k) {
+        const r = await removeOne(api, c, requestId, `keep expired: ${k.reason}`, o);
+        if (r.ok) out.removed.push({ id: r.id, name: r.name, image: r.image, requestId, reason: r.reason });
+        else
+          find(
+            c,
+            'keep_expired',
+            `keep expired ${new Date(k.until).toISOString()}; remove failed: ${r.error}`,
+          );
+        continue;
+      }
+      if (status === 'done' || status === 'failed' || status === 'cancelled') {
+        const r = await removeOne(api, c, requestId, `hygiene: request ${status}, container left behind`, o);
+        if (r.ok) out.removed.push({ id: r.id, name: r.name, image: r.image, requestId, reason: r.reason });
+        else find(c, 'request_ended', `request ${status}; remove failed: ${r.error}`);
+      }
+      continue;
+    }
+    if (runner === o.instance && (c.labels['guildwise.project'] || c.labels['guildwise.role'])) continue;
+    if (hostPorts(c).some((p) => o.runOwnedPorts.has(p))) continue;
+    const age = now - c.createdAt;
+    if (age <= DEVOPS_CONTAINER_REPORT_AGE_MS) continue;
+    find(c, 'unlabelled', `no DevOps request label, ${Math.floor(age / 86_400_000)} days old`);
+  }
+  return out;
+}

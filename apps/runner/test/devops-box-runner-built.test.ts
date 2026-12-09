@@ -544,7 +544,12 @@ describe('R4-B2 wiring: the outer box reaches Docker only through the gatekeeper
       const proxy = await startDockerProxy({
         socketPath: sock,
         upstream: real,
-        policy: { instance: 'i', bindRoots: [], containerEgress: false },
+        policy: {
+          instance: 'i',
+          bindRoots: [],
+          containerEgress: false,
+          owner: { requestId: 'req-1', shiftId: 'shift-1' },
+        },
       });
       const root = realpathSync(tmp('aom-rbd-'));
       const requestDir = join(root, 'req');
