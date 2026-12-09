@@ -2,7 +2,13 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { ceilingRootRefusal, type NeverListContext } from '../box/folder-check.ts';
 import { STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
-import { acceptStandard, type Choices, chooseStrict, reposNotAllowed } from './choices.ts';
+import {
+  acceptStandard,
+  type Choices,
+  chooseStrict,
+  reposNotAllowed,
+  standardPresetRows,
+} from './choices.ts';
 import type { Prompter } from './prompt.ts';
 
 /**
@@ -91,7 +97,12 @@ export async function askTrustProfile(
 export async function editTrustProfile(c: Choices, p: Prompter, say: (l: string) => void): Promise<Choices> {
   if (c.trustProfile === 'strict') return askTrustProfile(c, p, say);
   const a = await p.choose('1) keep Standard  2) Strict: ask for everything', ['1', '2'] as const, '1');
-  return a === '2' ? chooseStrict(c) : c;
+  if (a !== '2') return c;
+  const reset = standardPresetRows(c);
+  const next = chooseStrict(c);
+  if (reset.length === 1) say(`Strict: row ${reset[0]} was set back to its default.`);
+  else if (reset.length > 1) say(`Strict: rows ${reset.join(', ')} were set back to their defaults.`);
+  return next;
 }
 
 /**
