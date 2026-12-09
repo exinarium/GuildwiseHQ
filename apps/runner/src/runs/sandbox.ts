@@ -8,7 +8,8 @@ import {
   onPath,
 } from '../adapters/claude-policy.ts';
 import { resolverMount } from '../box/resolver.ts';
-import { SECRETISH } from '../toolchain/registry.ts';
+import { checkEnvVar, ENV_ALLOW, SECRETISH } from '../toolchain/registry.ts';
+import { HOST_IDENTITY_ENV, HOST_LOCALE_CA_ENV, HOST_PROXY_ENV } from './sandbox-env.ts';
 
 /**
  * The service sandbox (docs/design/run-and-integration-tests.md, D10): setup steps and services of a run environment run
@@ -233,6 +234,37 @@ export function scrubEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
     if (k.startsWith('AOM_') || /^(CLAUDE|ANTHROPIC)/.test(k) || SECRETISH.test(k)) continue;
     out[k] = v;
   }
+  return out;
+}
+
+/**
+ * What a sandboxed check, install, CI step, regression unit or service takes from the runner's environment: named
+ * variables only, never a copy of the whole environment (no LD_*, glibc, NODE_OPTIONS or unknown variables).
+ * HOME, TMPDIR, the caches and the offline switches are set by the caller.
+ */
+export function sandboxHostEnv(
+  parent: NodeJS.ProcessEnv,
+  toolchainEnv: Record<string, string> = {},
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (parent.PATH) out.PATH = parent.PATH;
+  for (const k of [...HOST_LOCALE_CA_ENV, ...HOST_PROXY_ENV, ...HOST_IDENTITY_ENV]) {
+    const v = parent[k];
+    if (v) out[k] = v;
+  }
+  // toolchain roots the owner set for the runner (JAVA_HOME, DOTNET_ROOT, ...), checked like a registered toolchain's
+  for (const k of ENV_ALLOW) {
+    const v = parent[k];
+    if (!v) continue;
+    try {
+      checkEnvVar(k, v);
+      out[k] = v;
+    } catch {
+      /* not a plain tool path: left out */
+    }
+  }
+  // the registered and detected toolchains (already checked by the registry) win over the runner's own values
+  Object.assign(out, toolchainEnv);
   return out;
 }
 

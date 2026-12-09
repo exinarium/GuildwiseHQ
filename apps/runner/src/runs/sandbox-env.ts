@@ -31,3 +31,27 @@ export function writeFdArgs(child: { stdio?: ReadonlyArray<unknown> }, fdArgs: r
   fd3.resume?.();
   fd3.end(Buffer.from(fdArgs.map((a) => `${a}\0`).join(''), 'utf8'));
 }
+
+/** Locale, time zone and CA settings a sandboxed process may take from the runner's environment. */
+export const HOST_LOCALE_CA_ENV = [
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+] as const;
+/** The workstation's proxy (services use the host network). */
+export const HOST_PROXY_ENV = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'all_proxy',
+] as const;
+/** Who the process runs as (getpass, some build tools). */
+export const HOST_IDENTITY_ENV = ['USER', 'LOGNAME', 'SHELL'] as const;

@@ -61,10 +61,15 @@ describe('capabilities() and the version gate', () => {
     mkdirSync(join(home, '.claude'), { recursive: true });
     writeFileSync(
       join(home, '.claude', '.credentials.json'),
-      JSON.stringify({ claudeAiOauth: { accessToken: 'A', refreshToken: 'R', expiresAt: 5_000_000_000_000 } }),
+      JSON.stringify({
+        claudeAiOauth: { accessToken: 'A', refreshToken: 'R', expiresAt: 5_000_000_000_000 },
+      }),
     );
     const bin = join(t, 'fakeclaude');
-    writeFileSync(bin,`#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version} (Claude Code)"; exit 0; fi\nexit 0\n`);
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version} (Claude Code)"; exit 0; fi\nexit 0\n`,
+    );
     chmodSync(bin, 0o755);
     const empty = join(t, 'empty');
     mkdirSync(empty, { recursive: true });

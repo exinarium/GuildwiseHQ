@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -7,7 +8,6 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { runtimeRoleProblem, sealLarge } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -34,8 +34,8 @@ import { buildAdapters } from '../src/adapters/registry.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { GeminiRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
-import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
@@ -48,7 +48,8 @@ cleanupTmp();
 /** The real bubblewrap can make a box here (Linux, unprivileged user namespaces). */
 const realBwrap =
   process.platform === 'linux' &&
-  spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true']).status === 0;
+  spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true']).status ===
+    0;
 const ORG = '11111111-1111-4111-8111-111111111111';
 const NOW = Date.now();
 const NEW_TOKEN = 'ya29.refreshed-token-0123456789';
@@ -1317,7 +1318,16 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
         encoding: 'utf8',
         env: { PATH: '/usr/bin:/bin' },
       });
-      for (const word of ['READ-OK', 'WRITE-NO', 'APPEND-NO', 'RM-NO', 'RENAME-OVER-NO', 'MKDIR-NO', 'TOUCH-NO', 'OWN-RO'])
+      for (const word of [
+        'READ-OK',
+        'WRITE-NO',
+        'APPEND-NO',
+        'RM-NO',
+        'RENAME-OVER-NO',
+        'MKDIR-NO',
+        'TOUCH-NO',
+        'OWN-RO',
+      ])
         expect(res.stdout, res.stderr).toContain(word);
       expect(readFileSync(m, 'utf8')).toBe('{"skills":[]}');
       expect(existsSync(join(root, 'forged'))).toBe(false);
