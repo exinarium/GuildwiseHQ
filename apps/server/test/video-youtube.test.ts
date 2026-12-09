@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -25,9 +33,9 @@ import { withTx } from '../src/db/tx.ts';
 import { PLATFORM_TEAM_KEY } from '../src/platform-team/settings.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { videoPostProjectors } from '../src/projections/video-posts.ts';
-import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
 import { cleanupLibraryTemps } from '../src/video/library.ts';
 import { signedMediaUrl } from '../src/video/media-url.ts';
+import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
 import { crossPostThumbnail, THUMBNAIL_NOTICE, thumbnailNoticeKey } from '../src/video/thumbnail.ts';
 import {
   type UploadSpec,
@@ -1409,7 +1417,13 @@ describe('library: the publish worker fetches help videos from the media service
       join(appDir, 'video-library.json'),
       JSON.stringify({
         videos: [
-          { slug: 'agents', title: 'Your agents', duration: 80, vtt: true, chapters: [{ t: 0, title: 'Start' }] },
+          {
+            slug: 'agents',
+            title: 'Your agents',
+            duration: 80,
+            vtt: true,
+            chapters: [{ t: 0, title: 'Start' }],
+          },
         ],
       }),
     );
@@ -1561,7 +1575,9 @@ describe('library: the publish worker fetches help videos from the media service
     const r = await ok(api('POST', '/api/platform/video/library/import', {}));
     const p = r.posts[0];
     expect(await crossPostThumbnail(t.app.ctx, p.id)).toBeUndefined();
-    const ig = await api('POST', `/api/platform/video/posts/${p.id}/schedule`, { destinations: ['instagram'] });
+    const ig = await api('POST', `/api/platform/video/posts/${p.id}/schedule`, {
+      destinations: ['instagram'],
+    });
     expect(ig.status).toBe(400);
     expect(JSON.stringify(ig.body)).toContain('long videos go to YouTube only');
     await ok(api('POST', `/api/platform/video/posts/${p.id}/approve`));

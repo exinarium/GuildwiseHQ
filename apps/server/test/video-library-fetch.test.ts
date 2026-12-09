@@ -11,7 +11,9 @@ describe('library markers and media service URLs', () => {
 
   it('builds <base>/videos/<slug>.<ext>, keeping a path prefix and dropping a query string', () => {
     expect(libraryMediaUrl('http://media:80', 'agents', 'mp4')).toBe('http://media/videos/agents.mp4');
-    expect(libraryMediaUrl('http://media:8080/', 'agents', 'vtt')).toBe('http://media:8080/videos/agents.vtt');
+    expect(libraryMediaUrl('http://media:8080/', 'agents', 'vtt')).toBe(
+      'http://media:8080/videos/agents.vtt',
+    );
     expect(libraryMediaUrl('https://cdn.example/media/?x=1#y', 'agents', 'mp4')).toBe(
       'https://cdn.example/media/videos/agents.mp4',
     );

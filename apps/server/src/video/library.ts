@@ -180,7 +180,10 @@ export async function openLibraryFile(
       `the media service (AOM_MEDIA_URL) could not provide the help video "${slug}" (${file}): ${cause}`,
     );
   const ctl = new AbortController();
-  const headersTimer = setTimeout(() => ctl.abort(new Error('no answer in time')), opts.headersTimeoutMs ?? 10_000);
+  const headersTimer = setTimeout(
+    () => ctl.abort(new Error('no answer in time')),
+    opts.headersTimeoutMs ?? 10_000,
+  );
   try {
     let res: Response;
     try {
