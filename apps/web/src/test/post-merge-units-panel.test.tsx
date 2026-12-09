@@ -74,7 +74,8 @@ const RUNS: PostMergeRunsResponse = {
             failed: 1,
             skipped: 0,
             durationMs: 10,
-            failing: ['apps/server/test/a.test.ts > breaks'],
+            failing: [{ label: 'apps/server/test/a.test.ts > breaks', known: null }],
+            known: 0,
           },
         ],
       }),
@@ -93,6 +94,7 @@ const RUNS: PostMergeRunsResponse = {
             skipped: 0,
             durationMs: 0,
             failing: [],
+            known: 0,
           },
         ],
       }),
@@ -145,6 +147,115 @@ describe('post-merge unit suites panel (project settings)', () => {
         expect.objectContaining({ method: 'PUT', body: JSON.stringify({ enabled: false }) }),
       ),
     );
+  });
+
+  it('marks a known failure and says green apart from the known failures', async () => {
+    const known: PostMergeRunsResponse = {
+      enabled: true,
+      repos: [
+        repo(
+          'core',
+          latest('passed', {
+            suites: [
+              {
+                name: 'server',
+                outcome: 'failed',
+                reason: null,
+                passed: 3,
+                failed: 1,
+                skipped: 0,
+                durationMs: 10,
+                failing: [{ label: 'test/installer.test.ts', known: 'needs systemd' }],
+                known: 1,
+              },
+            ],
+          }),
+        ),
+        repo(
+          'cloud',
+          latest('failed', {
+            suites: [
+              {
+                name: 'server',
+                outcome: 'failed',
+                reason: null,
+                passed: 3,
+                failed: 2,
+                skipped: 0,
+                durationMs: 10,
+                failing: [
+                  { label: 'test/a.test.ts > breaks', known: null },
+                  { label: 'test/installer.test.ts', known: 'needs systemd' },
+                ],
+                known: 1,
+              },
+            ],
+          }),
+        ),
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).endsWith('/post-merge-runs') ? json(known) : json({}),
+    );
+    renderPanel(project());
+    expect(await screen.findByTestId('post-merge-repo-core-verdict')).toHaveTextContent('Green');
+    expect(screen.getByTestId('post-merge-repo-core-known')).toHaveTextContent('apart from 1 known failure');
+    expect(screen.getByTestId('post-merge-known-1')).toHaveTextContent('known');
+    expect(screen.getByTestId('post-merge-known-1').closest('li')).toHaveAttribute('title', 'needs systemd');
+  });
+
+  it('the owner adds a known environment-only failure and saves the list', async () => {
+    renderPanel(project({ postMergeKnownFailures: [] }));
+    expect(screen.getByTestId('post-merge-known-save')).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await userEvent.type(screen.getByLabelText('Suite'), 'server');
+    await userEvent.type(screen.getByLabelText('Test file'), 'test/installer.test.ts');
+    await userEvent.type(screen.getByLabelText('Environment'), 'CI container');
+    await userEvent.type(screen.getByLabelText('Reason'), 'needs systemd');
+    await userEvent.click(screen.getByTestId('post-merge-known-save'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/projects/${PROJECT}/post-merge-known-failures`),
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({
+            entries: [
+              {
+                repoId: null,
+                suite: 'server',
+                file: 'test/installer.test.ts',
+                test: '',
+                environment: 'CI container',
+                reason: 'needs systemd',
+              },
+            ],
+          }),
+        }),
+      ),
+    );
+  });
+
+  it('the known list is read-only for somebody who is not the Owner or an Admin', () => {
+    renderPanel(
+      project({
+        myRole: 'manager',
+        postMergeKnownFailures: [
+          {
+            id: '0192f3a0-0000-7000-8000-0000000000d1',
+            repoId: null,
+            suite: 'server',
+            file: 'test/installer.test.ts',
+            test: '',
+            environment: 'CI container',
+            reason: 'needs systemd',
+          },
+        ],
+      }),
+      false,
+    );
+    expect(screen.getByTestId('post-merge-known-entry')).toHaveTextContent('needs systemd');
+    expect(screen.queryByTestId('post-merge-known-save')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
   });
 
   it('is read-only for somebody who is not the Owner or an Admin', () => {

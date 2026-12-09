@@ -19,6 +19,7 @@ import {
   PublicationsResponseSchema,
   type SetArchitectSettingsRequest,
   type SetClaudeAccountRequest,
+  type SetPostMergeKnownFailuresRequest,
   type SetReviewSettingsRequest,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -214,6 +215,18 @@ export function useSetPostMergeUnits(id: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['project', id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+/** Saves the project's known environment-only failures (never a bug card after a merge). */
+export function useSetPostMergeKnownFailures(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: SetPostMergeKnownFailuresRequest['entries']) =>
+      put(`/projects/${id}/post-merge-known-failures`, { entries }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
     },
   });
 }
