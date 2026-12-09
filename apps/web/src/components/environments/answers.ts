@@ -426,9 +426,14 @@ export interface Answers {
   runnerRelease?: { on: boolean; dest: string };
 }
 
-/** Can this environment copy the signed runner release? Only Docker builds on this computer (not "build on the server"). */
-export const releaseCopyPossible = (a: Pick<Answers, 'runtime' | 'hosting' | 'method'>): boolean =>
-  a.runtime !== 'native' && (a.hosting === 'this_computer' || a.method !== 'build_on_server');
+/**
+ * Can this environment copy the signed runner release? Docker, built on this computer (not "build on the server"), for a
+ * place that takes only signed runners: exactly when the checkbox can be ticked.
+ */
+export const releaseCopyPossible = (
+  a: Pick<Answers, 'runtime' | 'hosting' | 'method' | 'targetName'>,
+  signedRunner: boolean,
+): boolean => a.runtime !== 'native' && releaseCopyUnavailable(a, signedRunner) === null;
 
 /** Why the copy of the signed runner release cannot be turned on here, or null when it can. */
 export function releaseCopyUnavailable(
@@ -442,9 +447,12 @@ export function releaseCopyUnavailable(
   return null;
 }
 
-/** The copy step first (a missing release stops the update before anything else happens). */
-function withReleaseCopy(env: SetupEnv, a: Answers): SetupEnv {
-  if (!a.runnerRelease?.on || !releaseCopyPossible(a)) return env;
+/**
+ * The copy step first (a missing release stops the update before anything else happens). While the copy is not possible
+ * the choice is kept in the answers but adds nothing, as the checkbox shows it unticked.
+ */
+function withReleaseCopy(env: SetupEnv, a: Answers, signedRunner: boolean): SetupEnv {
+  if (!a.runnerRelease?.on || !releaseCopyPossible(a, signedRunner)) return env;
   return {
     ...env,
     steps: [
@@ -613,7 +621,8 @@ export function tildePath(path: string, home: string | undefined): string {
 }
 
 /** The structured environment the answers make. Throws nothing; the server compiles and checks it. */
-export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
+/** `signedRunner`: the place takes only signed runners (needed for the copy of the signed runner release; absent: no copy). */
+export function buildEnv(a: Answers, homeDir?: string, opts: { signedRunner?: boolean } = {}): SetupEnv {
   if (a.runtime === 'native') return buildNativeEnv(a);
   const test = a.role === 'live' ? a.testEnv : null;
   const database = a.dbService
@@ -682,7 +691,7 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   const shaped =
     a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
       ? withOwnScript(env, a.ownScript)
-      : withReleaseCopy(withBuildSettings(env, a), a);
+      : withReleaseCopy(withBuildSettings(env, a), a, opts.signedRunner === true);
   return {
     ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
