@@ -736,11 +736,21 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
       out.push(`The image name ${x.imageName} is used by two parts.`);
   });
   if (e.hosting === 'ssh') {
-    if (a.alsoRebuild)
-      out.push('Rebuilding more than one part is available for apps on this computer, not yet on a server.');
-    if (a.build && !e.steps.some((s) => s.kind === 'build_image_local'))
+    const method = updateMethodOf(e);
+    if (a.alsoRebuild) {
+      if (method === 'registry')
+        out.push(
+          'Rebuilding several parts on a server works with Build here and copy it, or Build it on the server; not yet with a registry.',
+        );
+      if (a.imageVar)
+        out.push(
+          `Several parts on a server are switched together in docker-compose.guildwise.yml next to your compose file, so the settings line ${a.imageVar} is not used: remove it from the setup, or rebuild only the app.`,
+        );
+    }
+    const extraBuild = (a.alsoRebuild ?? []).some((x) => !!x.build);
+    if ((a.build || extraBuild) && !e.steps.some((s) => s.kind === 'build_image_local'))
       out.push(
-        updateMethodOf(e) === 'build_on_server'
+        method === 'build_on_server'
           ? 'Build settings on a server need the image to be built on this computer (a secret cannot be sent to the server safely): build here, or remove the build settings.'
           : 'Build settings need a step that builds the image on this computer.',
       );
@@ -789,6 +799,25 @@ export function parseSetupText(text: string): SetupParse {
 
 /** One line about a step, for the "Each update will" list. */
 export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'hosting'>): string {
+  if (env.hosting === 'ssh' && env.app.alsoRebuild) {
+    const names = [env.app.service, ...env.app.alsoRebuild.map((x) => x.service)]
+      .map((x) => `"${x}"`)
+      .join(', ');
+    switch (s.kind) {
+      case 'build_image_local':
+        return `Build ${names} from the approved version on this computer, each as its own image. If a build fails, nothing is switched.`;
+      case 'ship_image_ssh':
+        return 'Copy each new image to the server (skipped if it is already there).';
+      case 'write_override':
+        return `Switch the server to the new versions by naming every image of ${names} together in docker-compose.guildwise.yml next to your compose file (your own compose file is not edited). The images each part ran before are written next to it first, and every part goes back together if an update fails.`;
+      case 'build_image_server':
+        return `The server builds ${names} from those files.`;
+      case 'compose_up_remote':
+        return `Restart only ${names} on the server, together (nothing else is stopped). If one of them does not start or is unhealthy, all of them go back.`;
+      default:
+        break;
+    }
+  }
   switch (s.kind) {
     case 'db_backup':
       return `Back up the database (${s.service}) to ${s.dir}${s.keep ? `, keeping the newest ${s.keep}` : ''}. If the backup fails, nothing else happens.`;
