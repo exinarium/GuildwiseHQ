@@ -8,7 +8,16 @@ import { RunManager } from '../src/runs/manager.ts';
 import { PortAllocator } from '../src/runs/ports.ts';
 import { ServiceLauncher } from '../src/runs/sandbox.ts';
 import { rewriteLoopbackPorts, substitute } from '../src/runs/text.ts';
-import { cleanupTmp, closeServer, freePorts, listenLoopback, makeRepo, sh, tmp, waitUntil } from './helpers.ts';
+import {
+  cleanupTmp,
+  closeServer,
+  freePorts,
+  listenLoopback,
+  makeRepo,
+  sh,
+  tmp,
+  waitUntil,
+} from './helpers.ts';
 
 cleanupTmp();
 
