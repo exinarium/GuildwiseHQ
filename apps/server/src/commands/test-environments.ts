@@ -517,6 +517,9 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
           const at = sources.find((s) => s.repoId === card.repo_id)?.commit ?? null;
           if (card.head_sha && at && at !== card.head_sha) {
             // Healthy, but at another commit than the reviewed one: it is stopped and a new one is started next pass.
+            // The server stops it on purpose, so however it ends (the runner reports this stop as failed) it is not a
+            // failed start: it is marked handled so handleFailedEnvironments neither parks nor hard-stops the card.
+            await exec(tx, 'UPDATE run_environments SET failure_handled=true WHERE id=$1', [env.id]);
             await requestStopIn(ctx, tx, env, null, 'failed');
             await ctx.store.append(
               [
@@ -583,7 +586,8 @@ function couldNotStop(env: Row): boolean {
  * A test environment that failed (its plan did not work and the DevOps engineer could not repair it, or the runner
  * refused it): the card waits for that DevOps request and then tries again; a second failure needs a person. An
  * environment that failed only because it could not stop cleanly (ports still held after a stop) is not a failed start:
- * it is explained on the card thread, and the card is neither hard-stopped nor parked.
+ * it is explained on the card thread, and the card is neither hard-stopped nor parked. An environment the server stopped
+ * to restart it at the reviewed commit (testDeployPass) is marked handled when it is stopped and never comes here.
  */
 async function handleFailedEnvironments(ctx: Ctx): Promise<void> {
   const failed = await rows<{ id: string }>(

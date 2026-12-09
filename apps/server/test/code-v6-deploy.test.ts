@@ -128,6 +128,88 @@ describe('the server-run Test deploy', () => {
     expect(stop).toBeTruthy();
   });
 
+  describe('a restart at the reviewed commit is not a failed start', () => {
+    const HARD_STOP_TEXT = 'failed before the DevOps engineer could look at it';
+    const messagesOf = async (cardId: string) =>
+      (await q(`SELECT body FROM thread_messages WHERE thread_id=$1`, [cardId])).map((m: any) =>
+        String(m.body),
+      );
+
+    for (const variant of ['no DevOps request', 'a DevOps request'] as const) {
+      it(`with ${variant}: no hard stop, no park, a new environment at the reviewed commit`, async () => {
+        const card = await cardInTestDeploy();
+        await dispatcher().run();
+        await r.barrier();
+        const env = await envOf(card.id);
+        if (variant === 'no DevOps request')
+          await q('UPDATE run_environments SET devops_request_id=NULL WHERE id=$1', [env.id]);
+        await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: SHA2 }] });
+        await dispatcher().run();
+        await r.barrier();
+        const stop = (await r.waitFor(
+          'command',
+          (f) => f.command === 'run.stop' && f.payload.envId === env.id,
+        )) as any;
+        expect(stop.payload.reason).toBe('failed');
+
+        // the runner ends the stop as failed: no stop problem
+        await status(env.id, 'failed', { endReason: 'failed' });
+        const ended = (await q('SELECT * FROM run_environments WHERE id=$1', [env.id]))[0];
+        expect(ended).toMatchObject({ state: 'failed', stop_problem: null });
+        if (variant === 'no DevOps request') expect(ended.devops_request_id).toBeNull();
+
+        const before = startFrames().length;
+        await dispatcher().run();
+        await r.barrier();
+
+        expect(await cardRow(card.id)).toMatchObject({
+          stage: 'test_deploy',
+          status: 'queued',
+          park_problem: null,
+        });
+        expect(
+          await q(`SELECT 1 FROM desk_items WHERE subkind='test_environment' AND card_id=$1`, [card.id]),
+        ).toHaveLength(0);
+        expect(
+          await q(`SELECT 1 FROM events WHERE type='TestEnvironmentParked' AND payload->>'cardId'=$1`, [
+            card.id,
+          ]),
+        ).toHaveLength(0);
+        const msgs = await messagesOf(card.id);
+        expect(msgs.some((m) => m.includes(HARD_STOP_TEXT))).toBe(false);
+        expect(msgs.some((m) => m.includes('did not come up'))).toBe(false);
+        expect(msgs.some((m) => m.includes('restarted at the reviewed commit'))).toBe(true);
+
+        const next = await envOf(card.id);
+        expect(next.id).not.toBe(env.id);
+        expect(next).toMatchObject({ purpose: 'test', state: 'requested' });
+        const frame = (await r.waitFor(
+          'command',
+          (f) => f.command === 'run.start' && f.payload.envId === next.id,
+        )) as any;
+        expect(startFrames().length).toBe(before + 1);
+        expect(frame.payload.rebaseCard).toBeUndefined();
+      });
+    }
+
+    it('a real failed start without a restart stop and no DevOps request is still a hard stop', async () => {
+      const card = await cardInTestDeploy();
+      await dispatcher().run();
+      await r.barrier();
+      const env = await envOf(card.id);
+      await q('UPDATE run_environments SET devops_request_id=NULL WHERE id=$1', [env.id]);
+      await status(env.id, 'failed', { endReason: 'failed', error: 'the plan did not come up' });
+      await dispatcher().run();
+      await r.barrier();
+      expect(await cardRow(card.id)).toMatchObject({ stage: 'test_deploy', status: 'blocked' });
+      const items = await q(`SELECT * FROM desk_items WHERE subkind='test_environment' AND card_id=$1`, [
+        card.id,
+      ]);
+      expect(items).toHaveLength(1);
+      expect(items[0].body).toContain(HARD_STOP_TEXT);
+    });
+  });
+
   it('a failed start raises the DevOps request path and the card stays in Test deploy', async () => {
     const card = await cardInTestDeploy();
     await dispatcher().run();
