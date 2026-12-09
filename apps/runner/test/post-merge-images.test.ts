@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dockerfileInputs } from '../src/checks/dockerfile-inputs.ts';
 import {
   classifyDockerFailure,
+  cleanupLeftovers,
   type DockerCli,
   runImageBuilds,
   touchedImages,
@@ -252,5 +253,32 @@ describe('runImageBuilds', () => {
     expect(run).toEqual(
       expect.arrayContaining(['--network', 'none', '--pull', 'never', '--cap-drop', 'ALL']),
     );
+  });
+});
+
+describe('cleanupLeftovers', () => {
+  it('removes labelled containers and images a crashed run left behind', async () => {
+    const calls: string[][] = [];
+    const cli: DockerCli = {
+      run: async (argv) => {
+        calls.push(argv);
+        if (argv[0] === 'container' && argv[1] === 'ls') return cap({ output: 'c1\nc2\n' });
+        if (argv[0] === 'image' && argv[1] === 'ls') return cap({ output: 'i1\n' });
+        return cap({});
+      },
+    };
+    await cleanupLeftovers(cli);
+    expect(calls).toContainEqual(['container', 'rm', '-f', 'c1', 'c2']);
+    expect(calls).toContainEqual(['image', 'rm', '-f', 'i1']);
+  });
+  it('never throws when Docker is missing', async () => {
+    const calls: string[][] = [];
+    await cleanupLeftovers({
+      run: async (argv) => {
+        calls.push(argv);
+        throw new Error('no docker');
+      },
+    });
+    expect(calls.every((c) => c[1] === 'ls')).toBe(true);
   });
 });

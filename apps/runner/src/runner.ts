@@ -195,7 +195,7 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
-import { defaultDockerCli } from './checks/post-merge-images.ts';
+import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
 import { CiExecutor } from './ci/executor.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
@@ -2047,6 +2047,11 @@ export class Runner {
       .adopt()
       .catch((err) => this.log.warn(`could not re-adopt run environments: ${String(err)}`));
     this.runs.start();
+    // images and containers a crashed post-merge image build left behind (only when Docker is allowed here)
+    if (localRunDockerOff(this.authority.policy()).length === 0)
+      void cleanupLeftovers(defaultDockerCli()).catch((err) =>
+        this.log.warn(`post-merge image cleanup failed: ${String(err)}`),
+      );
     this.vaults.start();
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);

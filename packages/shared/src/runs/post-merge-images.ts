@@ -62,7 +62,7 @@ export const ImageSourceSchema = z.discriminatedUnion('from', [
 ]);
 export type ImageSource = z.infer<typeof ImageSourceSchema>;
 
-export const PostMergeImageSchema = z.object({
+const PostMergeImageBase = z.object({
   /** The "suite" name in results and in the bug card fingerprint. Unique across suites and images. */
   name: PostMergeImageNameSchema,
   repoId: z.uuid(),
@@ -76,10 +76,19 @@ export const PostMergeImageSchema = z.object({
   checks: z.array(ImageCheckSchema).max(5).default([]),
   confirmed: z.boolean().default(true),
 });
+export const PostMergeImageSchema = PostMergeImageBase.superRefine((v, ctx) => {
+  if (v.source.from === 'compose')
+    ctx.addIssue({
+      code: 'custom',
+      path: ['source', 'from'],
+      message:
+        'compose services are not built by this runner yet: describe the image as a Dockerfile (with its context and build args)',
+    });
+});
 export type PostMergeImage = z.infer<typeof PostMergeImageSchema>;
 
 /** An image as sent to a runner: with the commit its change range starts at (null: the runner uses HEAD^1). */
-export const PostMergeImageJobSchema = PostMergeImageSchema.extend({
+export const PostMergeImageJobSchema = PostMergeImageBase.extend({
   sinceSha: z.string().max(64).nullable().default(null),
 });
 export type PostMergeImageJob = z.infer<typeof PostMergeImageJobSchema>;

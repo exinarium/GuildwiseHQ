@@ -25,6 +25,14 @@ describe('post-merge images', () => {
         .success,
     ).toBe(false);
   });
+  it('refuses a compose source with a clear message', () => {
+    const r = PostMergeImageSchema.safeParse({
+      ...image('a'),
+      source: { from: 'compose', file: 'compose.yml', service: 'web' },
+    });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toMatch(/compose services are not built/);
+  });
   it('image names are unique across suites and images', () => {
     const s = IntegrationTestsSchema.parse({
       suites: [{ name: 'Core', repoId: REPO, cmd: ['x'] }],
