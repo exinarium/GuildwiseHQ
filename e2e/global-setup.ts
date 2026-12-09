@@ -10,23 +10,19 @@ import {
 } from '../apps/server/test/helpers/run-database.ts';
 import {
   BASE_URL,
-  BIZORG,
   DATABASE_URL,
   DB_NAME,
   DB_PINNED,
   DB_SOURCE,
   E2E_DIR,
-  MAIL_TAG,
-  MEMBER,
   NEWORG,
   ORGMEM,
   PG_ADMIN_URL,
   PORT,
   paths,
-  RANKMEM,
   ROOT,
-  SCHEDULER,
   SMTP_URL,
+  SUPER,
 } from './support/env.ts';
 import { deleteMailFor } from './support/mail.ts';
 import { killAllRunners, killFakeServers } from './support/runner.ts';
@@ -129,13 +125,35 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.TEMP = tmp;
 
   await prepareDb();
-  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}, mail tag ${MAIL_TAG}`);
+  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}`);
   let server: ChildProcess | undefined;
   try {
     makeToyRepo();
-    // only this run's own (tagged) addresses: with a fresh tag there is nothing yet; it matters when AOM_E2E_MAIL_TAG is pinned
     await Promise.all(
-      [MEMBER, ORGMEM, NEWORG, BIZORG, RANKMEM, SCHEDULER].map((p) => deleteMailFor(p.email)),
+      [
+        'member@e2e.test',
+        'other@e2e.test',
+        'devops@e2e.test',
+        'sharer@e2e.test',
+        'guest@e2e.test',
+        'tester@e2e.test',
+        'migrant@e2e.test',
+        'scholar@e2e.test',
+        'intaker@e2e.test',
+        'outboxer@e2e.test',
+        'phaser@e2e.test',
+        'reporter@e2e.test',
+        'hygiener@e2e.test',
+        'interester@e2e.test',
+        'scheduler@e2e.test',
+        'installer@e2e.test',
+        'supporter@e2e.test',
+        'tourist@e2e.test',
+        'visitor@e2e.test',
+        SUPER.email,
+        NEWORG.email,
+        ORGMEM.email,
+      ].map(deleteMailFor),
     );
 
     const releaseDir = join(E2E_DIR, 'release');

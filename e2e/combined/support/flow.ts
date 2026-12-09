@@ -1,7 +1,7 @@
 import { type APIRequestContext, expect } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../../support/api.ts';
 import { q, waitFor } from '../../support/db.ts';
-import { ADMIN, BASE_URL, runEmail } from '../../support/env.ts';
+import { ADMIN, BASE_URL } from '../../support/env.ts';
 import { stepUp } from '../../support/step-up.ts';
 
 export interface Person {
@@ -10,7 +10,7 @@ export interface Person {
   password: string;
 }
 export const person = (slug: string): Person => ({
-  email: runEmail(slug),
+  email: `${slug}@e2e.test`,
   name: `Combined ${slug}`,
   password: `${slug}-password-12345`,
 });

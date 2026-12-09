@@ -16,7 +16,6 @@ import {
   DB_PINNED,
   DB_SOURCE,
   E2E_DIR,
-  MAIL_TAG,
   PG_ADMIN_URL,
   PORT,
   PORT_PINNED,
@@ -103,11 +102,10 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
   mkdirSync(E2E_DIR, { recursive: true });
 
   await prepareDb();
-  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}, mail tag ${MAIL_TAG}`);
+  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}`);
   let server: ChildProcess | undefined;
   try {
     makeToyRepo();
-    // display addresses (shown in screenshots, so untagged): origin scope, only mail that links to this run's BASE_URL
     await Promise.all(
       [
         'pieter@demo.local',
