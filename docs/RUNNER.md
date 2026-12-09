@@ -2473,9 +2473,10 @@ they share one total (below).
   - **Isolation.** Each unit run gets `AOM_TEST_RUN_ID` (`c` + 8 of the shift id + 8 of the head + 4 random hex). The
     `apps/server` suite then uses the database `aom_test_<id>`: `test/global-setup.ts` creates it, marks it with the
     comment `aom-test-run <time>`, migrates it and drops it (`WITH (FORCE)`) at teardown; a killed run's database is
-    dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test` or one made by
+    dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test`, `aom_test_core` or one made by
     hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, the parallel unit runs of one handoff, or a handoff during a regression run, never
-    share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, `aom_test`.
+    share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, the shared `aom_test_core` (the
+    suite's default without a run id; only core migrations run there, so the hosting extension's tables never reach it).
   - **Environment problem.** When the runner's forwarder cannot connect to a declared service, the bridge cannot start
     (exit 125, `aom-check: environment: ...`, for example socat missing), or the output has a refused connection to a
     loopback `host:port` and names no failing test file, the unit run is `error` with the summary `environment problem:
@@ -2495,7 +2496,7 @@ they share one total (below).
        and `8025` if the server mail tests should run at handoff).
     3. Project settings > checks: the `apps/server` unit suite with a handoff command, for example
        `pnpm exec vitest related --run {files}` (folder `apps/server`). Without one the suite stays `regression_only`.
-    4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test`.
+    4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test_core`.
     5. Check with `aom-runner doctor`: `ok handoff checks: GWP postgres-test 127.0.0.1:5433 reachable now`, or `warn ...
        not answering now` (the runner probes it live), `warn ... not bridged: no network namespace for checks on this
        platform`, `warn handoff checks: socat not installed`. The `test service shm` line reports the Postgres

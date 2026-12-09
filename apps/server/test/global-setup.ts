@@ -47,7 +47,7 @@ function sweepStaleRoots(base: string): void {
 /**
  * Creates the test database when it does not exist yet (42P04: it does). A run with AOM_TEST_RUN_ID that created its own
  * database marks it with a comment and first drops marked databases older than STALE_MS (left by killed runs). A database
- * created by hand, and the shared aom_test, are never marked, so never dropped. Returns true when this run created and
+ * created by hand, and the default aom_test_core (or aom_test), are never marked, so never dropped. Returns true when this run created and
  * marked the database (and so drops it at teardown).
  */
 async function ensureDatabase(url: string, name: string, perRun: boolean): Promise<boolean> {
