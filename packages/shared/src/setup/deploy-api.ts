@@ -189,6 +189,10 @@ export const BuildCommandLineSchema = z.object({
   target: z.string().nullable(),
   args: z.array(z.object({ name: z.string(), shown: z.string(), secret: z.string().nullable() })),
   text: z.string(),
+  /** The secret mounts of the build (absent when there are none), each with the Dockerfile line that reads it. */
+  mounts: z
+    .array(z.object({ id: z.string(), secret: z.string(), dockerfileLine: z.string() }))
+    .optional(),
 });
 export type BuildCommandLineDto = z.infer<typeof BuildCommandLineSchema>;
 

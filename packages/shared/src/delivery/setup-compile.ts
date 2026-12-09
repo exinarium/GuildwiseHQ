@@ -3,10 +3,12 @@ import { sha256Hex } from '../graph/sha256.ts';
 import { type BundleEntry, bundleHash, DELIVERY_DIR, RECIPE_FILE, RECIPE_VERSION } from './recipe.ts';
 import { reservedBuildArgReason } from './script-names.ts';
 import {
+  buildMountIds,
   buildSecretNames,
   type DeliverySetup,
   DeliverySetupSchema,
   type DeployStep,
+  hasBuildMounts,
   hasBuildSettings,
   isSecretArg,
   type OwnScript,
@@ -274,7 +276,21 @@ export interface BuildCommandLine {
   args: Array<{ name: string; shown: string; secret: string | null }>;
   /** One line with all of the above, as the dry run prints it. */
   text: string;
+  /** The secret mounts of this build (absent when there are none), each with the Dockerfile line that reads it. */
+  mounts?: Array<{ id: string; secret: string; dockerfileLine: string }>;
 }
+
+/** The private variable that carries the value of one secret mount (k = 1-based place in `buildMountIds`). */
+const bmVar = (k: number) => `AOM_BA_M${k}`;
+
+/** The private variable of a secret mount id of the environment. */
+function bmVarOf(env: SetupEnv, id: string): string {
+  return bmVar(buildMountIds(env).findIndex((m) => m.id === id) + 1);
+}
+
+/** The Dockerfile line that reads a secret mount (we never change the Dockerfile; the preview shows this line). */
+export const dockerfileMountLine = (id: string): string =>
+  `RUN --mount=type=secret,id=${id} <your command, which reads the value from /run/secrets/${id}>`;
 
 export const MASKED = '****';
 
@@ -291,12 +307,16 @@ function commandText(
   command: string,
   target: string | null,
   args: BuildCommandLine['args'],
+  mounts: NonNullable<BuildCommandLine['mounts']> = [],
 ) {
   const details = [
     target ? `target ${target}` : 'no target',
     args.length
       ? `build arguments ${args.map((x) => `${x.name}=${x.shown}`).join(' ')}`
       : 'no build arguments',
+    ...(mounts.length
+      ? [`secret mounts ${mounts.map((m) => `${m.id} (from secret ${m.secret})`).join(' ')}`]
+      : []),
   ].join('; ');
   return `build ${service}: ${command} (${details})`;
 }
@@ -311,10 +331,24 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
   const line = (service: string, command: string, b: ServiceBuild | undefined): BuildCommandLine => {
     const args = argsShown(b);
     const target = b?.target ?? null;
-    return { service, command, target, args, text: commandText(service, command, target, args) };
+    const mounts = (b?.mounts ?? []).map((m) => ({
+      id: m.id,
+      secret: m.secret,
+      dockerfileLine: dockerfileMountLine(m.id),
+    }));
+    return {
+      service,
+      command,
+      target,
+      args,
+      text: commandText(service, command, target, args, mounts),
+      ...(mounts.length ? { mounts } : {}),
+    };
   };
+  // the build secrets file is given to every build command of an environment with secret mounts (this computer, built here)
+  const sec = hasBuildMounts(env) ? ' -f <build secrets>' : '';
   if (env.hosting === 'this_computer') {
-    const base = `docker compose${a.composeProject ? ` -p ${a.composeProject}` : ''} -f ${a.composeFile} -f <override>`;
+    const base = `docker compose${a.composeProject ? ` -p ${a.composeProject}` : ''} -f ${a.composeFile} -f <override>${sec}`;
     return buildUnits(env).map((u) => line(u.service, `${base} build ${u.service}`, u.build));
   }
   const kinds = env.steps.map((s) => s.kind);
@@ -323,7 +357,7 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
       return buildUnits(env).map((u) =>
         line(
           u.service,
-          `docker compose -p ${SSH_BUILD_PROJECT} -f <build override> build ${u.service}`,
+          `docker compose -p ${SSH_BUILD_PROJECT} -f <build override>${sec} build ${u.service}`,
           u.build,
         ),
       );
@@ -340,7 +374,9 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
   if (kinds.includes('build_image_local')) {
     const b = a.build;
     if (b)
-      return [line(a.service, `docker compose -p guildwise-build -f <build override> build ${a.service}`, b)];
+      return [
+        line(a.service, `docker compose -p guildwise-build -f <build override>${sec} build ${a.service}`, b),
+      ];
     return [
       line(
         a.service,
@@ -362,14 +398,61 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
 
 /** The shell lines that refuse a missing secret before anything is built. */
 function secretChecks(u: BuildUnit, stepNo: number): string[] {
-  return (u.build?.args ?? []).flatMap((x) =>
-    isSecretArg(x)
-      ? [
-          sh`[ -n "@{${x.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the build argument ${x.name} needs the secret ${x.secret}, which is not set on this computer; nothing was changed`)}`,
-        ]
-      : [],
-  );
+  return [
+    ...(u.build?.args ?? []).flatMap((x) =>
+      isSecretArg(x)
+        ? [
+            sh`[ -n "@{${x.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the build argument ${x.name} needs the secret ${x.secret}, which is not set on this computer; nothing was changed`)}`,
+          ]
+        : [],
+    ),
+    ...(u.build?.mounts ?? []).map(
+      (m) =>
+        sh`[ -n "@{${m.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the secret mount ${m.id} needs the secret ${m.secret}, which is not set on this computer; nothing was changed`)}`,
+    ),
+  ];
 }
+
+/**
+ * The shell function that writes the build secrets file to "$1": each service's `build.secrets` and one top-level secret per
+ * id whose value compose reads from the environment (`environment: AOM_BA_M<k>`), so a value is never in a file or on a
+ * command line. The file is only given to the build commands, never to `up`, so the running app never sees these secrets.
+ */
+function secretsWriter(env: SetupEnv, units: BuildUnit[]): string[] {
+  const withMounts = units.filter((u) => u.build?.mounts?.length);
+  const ids = buildMountIds(env).filter((m) =>
+    withMounts.some((u) => u.build?.mounts?.some((x) => x.id === m.id)),
+  );
+  return [
+    '# secret mounts: compose reads each value from the environment (secrets: environment), never from a file or a command',
+    '# line; this file is only given to the build, so the running app never sees these secrets',
+    'write_build_secrets() {',
+    ...ids.map((m) => sh`  export ${bmVarOf(env, m.id)}="@{${m.secret}:-}"`),
+    '  {',
+    `    printf 'services:\\n'`,
+    ...withMounts.flatMap((u) => [
+      `    printf '  %s:\\n    build:\\n      secrets:\\n' "$${u.svc}"`,
+      ...unitMounts(u).map((m) => `    printf '        - "%s"\\n' ${shq(m.id)}`),
+    ]),
+    `    printf 'secrets:\\n'`,
+    ...ids.map(
+      (m) => `    printf '  "%s":\\n    environment: "%s"\\n' ${shq(m.id)} ${shq(bmVarOf(env, m.id))}`,
+    ),
+    '  } > "$1"',
+    '}',
+  ];
+}
+
+/** The checks that BuildKit and a compose that accepts build secrets with an environment source are here, before a build. */
+function mountChecks(stepNo: number, files: string, indent: string): string[] {
+  return [buildxCheck(stepNo, indent), configCheck(stepNo, files, indent)];
+}
+
+const buildxCheck = (stepNo: number, indent: string): string =>
+  `${indent}docker buildx version >/dev/null 2>&1 || die ${shq(`step ${stepNo}: the secret mounts need BuildKit (docker buildx) on this computer; nothing was changed`)}`;
+
+const configCheck = (stepNo: number, files: string, indent: string): string =>
+  `${indent}${files} config -q >/dev/null 2>&1 || die ${shq(`step ${stepNo}: this docker compose cannot pass secret mounts (it needs build secrets with an environment source: update Docker Compose), or a compose file already declares a secret with the name of a secret mount (rename the secret mount); nothing was changed`)}`;
 
 /**
  * The shell function that writes the build override to "$1": every rebuilt service with its image, the approved version as the
@@ -407,6 +490,20 @@ function overrideWriter(units: BuildUnit[]): string[] {
 const svcList = (units: BuildUnit[]) => units.map((u) => `"$${u.svc}"`).join(' ');
 const svcNames = (units: BuildUnit[]) => units.map((u) => u.service).join(', ');
 
+/** With secret mounts: write the build secrets file and check BuildKit and compose can use it (nothing otherwise). */
+function localSecretsLines(env: SetupEnv, stepNo: number): string[] {
+  if (!hasBuildMounts(env)) return [];
+  return [
+    '  SECRETS="$WORK/build-secrets.yml"',
+    '  write_build_secrets "$SECRETS"',
+    ...mountChecks(stepNo, 'dc -f "$OVERRIDE" -f "$SECRETS"', '  '),
+  ];
+}
+
+/** The local build command (without `build`): the build secrets file only with secret mounts, and then BuildKit on. */
+const localBuild = (env: SetupEnv): string =>
+  hasBuildMounts(env) ? 'DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS"' : 'dc -f "$OVERRIDE"';
+
 /** compose_up_local with build settings: build every service first, switch only when all of them are built. */
 function composeUpCustom(i: number, env: SetupEnv): string[] {
   const units = buildUnits(env);
@@ -422,9 +519,10 @@ function composeUpCustom(i: number, env: SetupEnv): string[] {
     ...units.flatMap((u) => secretChecks(u, stepNo)).map((l) => `  ${l}`),
     '  OVERRIDE="$WORK/override.yml"',
     '  write_build_override "$OVERRIDE"',
+    ...localSecretsLines(env, stepNo),
     ...units.map(
       (u) =>
-        `  dc -f "$OVERRIDE" build "$${u.svc}" </dev/null || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${u.build?.target ? `target ${u.build.target}` : 'no target'}); nothing was switched, the previous version still runs`)}`,
+        `  ${localBuild(env)} build "$${u.svc}" </dev/null || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${u.build?.target ? `target ${u.build.target}` : 'no target'}); nothing was switched, the previous version still runs`)}`,
     ),
     '  SWITCHED=1',
     `  dc -f "$OVERRIDE" up -d --no-build --no-deps ${svcList(units)}`,
@@ -486,6 +584,7 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
     'WORK="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
     `trap 'rm -rf -- "$WORK"' EXIT`,
     ...(custom ? ['', ...overrideWriter(buildUnits(env))] : []),
+    ...(hasBuildMounts(env) ? secretsWriter(env, buildUnits(env)) : []),
     '',
     'running_image() {',
     '  local id',
@@ -734,7 +833,8 @@ function composeRunCustom(
     ...units.flatMap((u) => secretChecks(u, stepNo)).map((l) => `  ${l}`),
     '  OVERRIDE="$WORK/override.yml"',
     '  write_build_override "$OVERRIDE"',
-    `  dc -f "$OVERRIDE" build "$RUN_SERVICE" </dev/null || die ${shq(`step ${stepNo}, service ${runService}: the build failed; the app was not restarted`)}`,
+    ...localSecretsLines(env, stepNo),
+    `  ${localBuild(env)} build "$RUN_SERVICE" </dev/null || die ${shq(`step ${stepNo}, service ${runService}: the build failed; the app was not restarted`)}`,
     `  if ! dc -f "$OVERRIDE" run --rm -T "$RUN_SERVICE" ${s.argv.map(shq).join(' ')} </dev/null; then`,
     '    die "the database updates failed; the app was not restarted"',
     '  fi',
@@ -1224,10 +1324,18 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
     ...sshGuard(env),
     ...(many
       ? method === 'ship'
-        ? ['', ...overrideWriter(units)]
+        ? [
+            '',
+            ...overrideWriter(units),
+            ...(hasBuildMounts(env) ? secretsWriter(env, units) : []),
+          ]
         : []
       : a.build && !opts.exportedBuildArgs && method !== 'build_on_server'
-        ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])]
+        ? [
+            '',
+            ...overrideWriter([buildUnits(env)[0] as BuildUnit]),
+            ...(hasBuildMounts(env) ? secretsWriter(env, [buildUnits(env)[0] as BuildUnit]) : []),
+          ]
         : []),
     ...(serverBuildSettings(env) ? ['', ...serverArgFeeds(env)] : []),
   );
@@ -1554,15 +1662,20 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv, opts: ScriptVariant = 
  * The temporary folder and its trap live inside the subshell, so the script's own EXIT trap stays in place.
  */
 function sshBuildCustom(i: number, env: SetupEnv): string[] {
-  return sshBuildUnit(buildUnits(env)[0] as BuildUnit, i, buildCommandLines(env));
+  return sshBuildUnit(buildUnits(env)[0] as BuildUnit, i, buildCommandLines(env), hasBuildMounts(env));
 }
 
-/** One service built here with its own build settings: the lines from `elif` to `fi` (the caller opens the `if` for an image that already exists). */
-function sshBuildUnit(u: BuildUnit, i: number, cmds: BuildCommandLine[]): string[] {
+/**
+ * One service built here with its own build settings: the lines from `elif` to `fi` (the caller opens the `if` for an image
+ * that already exists). With secret mounts (`mounts`), the build secrets file goes with every build (it lists the secrets of
+ * all the services built here).
+ */
+function sshBuildUnit(u: BuildUnit, i: number, cmds: BuildCommandLine[], mounts = false): string[] {
   const b = u.build;
   const stepNo = i + 1;
   const composeCheck =
     '  docker compose version >/dev/null 2>&1 || die "docker compose (version 2) is needed on this computer to build with build settings"';
+  const files = `docker compose -p ${SSH_BUILD_PROJECT} -f "$BUILD_DIR/override.yml"${mounts ? ' -f "$BUILD_DIR/secrets.yml"' : ''}`;
   return [
     'elif [ "$DRY_RUN" = 1 ]; then',
     composeCheck,
@@ -1570,11 +1683,18 @@ function sshBuildUnit(u: BuildUnit, i: number, cmds: BuildCommandLine[]): string
     'else',
     composeCheck,
     ...secretChecks(u, stepNo).map((l) => `  ${l}`),
+    ...(mounts ? [buildxCheck(stepNo, '  ')] : []),
     '  (',
     '    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
     `    trap 'rm -rf -- "$BUILD_DIR"' EXIT`,
     '    write_build_override "$BUILD_DIR/override.yml"',
-    `    docker compose -p ${SSH_BUILD_PROJECT} -f "$BUILD_DIR/override.yml" build "$${u.svc}" </dev/null`,
+    ...(mounts
+      ? [
+          '    write_build_secrets "$BUILD_DIR/secrets.yml"',
+          configCheck(stepNo, files, '    '),
+          `    DOCKER_BUILDKIT=1 ${files} build "$${u.svc}" </dev/null`,
+        ]
+      : [`    ${files} build "$${u.svc}" </dev/null`]),
     `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
     'fi',
   ];
@@ -1586,13 +1706,25 @@ const serverBuildSettings = (env: SetupEnv): boolean =>
   updateMethodOf(env) === 'build_on_server' &&
   buildUnits(env).some((u) => !!u.build);
 
+/** The secret mounts of one service, one per id (the first wins; a repeated id is refused by the validation anyway). */
+const unitMounts = (u: BuildUnit) =>
+  (u.build?.mounts ?? []).filter((m, k, all) => all.findIndex((x) => x.id === m.id) === k);
+
 /** The local function that prints one service's build argument values for the server, and the private names they fill there. */
-function serverArgFeed(u: BuildUnit): { fn: string; values: string[]; names: string[] } {
+function serverArgFeed(
+  u: BuildUnit,
+  env: SetupEnv,
+): { fn: string; values: string[]; names: string[] } {
   const args = u.build?.args ?? [];
+  // secret mount values follow the argument values on the same feed, one per id
+  const mounts = unitMounts(u);
   return {
     fn: `send_build_args_${u.n}`,
-    values: args.map((x) => (isSecretArg(x) ? sh`"@{${x.secret}:-}"` : shq(x.value))),
-    names: args.map((_, j) => baVar(u, j)),
+    values: [
+      ...args.map((x) => (isSecretArg(x) ? sh`"@{${x.secret}:-}"` : shq(x.value))),
+      ...mounts.map((m) => sh`"@{${m.secret}:-}"`),
+    ],
+    names: [...args.map((_, j) => baVar(u, j)), ...mounts.map((m) => bmVarOf(env, m.id))],
   };
 }
 
@@ -1602,7 +1734,7 @@ function serverArgFeed(u: BuildUnit): { fn: string; values: string[]; names: str
  */
 function serverArgFeeds(env: SetupEnv): string[] {
   const units = buildUnits(env);
-  const fed = units.filter((u) => u.build?.args?.length);
+  const fed = units.filter((u) => u.build?.args?.length || u.build?.mounts?.length);
   const stepNo = env.steps.findIndex((s) => s.kind === 'build_image_server') + 1;
   const checks = units.flatMap((u) => secretChecks(u, stepNo));
   return [
@@ -1611,7 +1743,7 @@ function serverArgFeeds(env: SetupEnv): string[] {
           "# the build argument values for the server: they travel on the ssh connection's input (NUL-separated), never on a",
           "# command line or in a file. printf is the shell's own (no program is started with a value).",
           ...fed.flatMap((u) => {
-            const f = serverArgFeed(u);
+            const f = serverArgFeed(u, env);
             return [`${f.fn}() {`, `  builtin printf '%s\\0' ${f.values.join(' ')}`, '}'];
           }),
           "# like remote, but the server's input carries what the named feed prints (and nothing else); the script still travels",
@@ -1643,8 +1775,10 @@ function serverArgFeeds(env: SetupEnv): string[] {
  */
 function sshBuildServerUnitArgs(u: BuildUnit, i: number, env: SetupEnv, cmds: BuildCommandLine[]): string[] {
   const b = u.build;
-  const f = serverArgFeed(u);
+  const f = serverArgFeed(u, env);
   const fed = f.names.length > 0;
+  const mounts = unitMounts(u);
+  const argNames = f.names.slice(0, b?.args?.length ?? 0);
   const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
   return [
     'if [ "$DRY_RUN" = 1 ]; then',
@@ -1676,12 +1810,29 @@ function sshBuildServerUnitArgs(u: BuildUnit, i: number, env: SetupEnv, cmds: Bu
     '{',
     `  printf 'services:\\n  %s:\\n    image: "%s"\\n    build:\\n      context: "%s"\\n' "$svc" "$tag" "$ctx"`,
     ...(b?.target ? [`  printf '      target: "%s"\\n' ${shq(b.target)}`] : []),
-    ...(fed ? [`  printf '      args:\\n'`] : []),
+    ...(argNames.length ? [`  printf '      args:\\n'`] : []),
     ...(b?.args ?? []).map(
-      (x, j) => `  printf '        %s: "\${%s}"\\n' ${shq(x.name)} ${shq(f.names[j] as string)}`,
+      (x, j) => `  printf '        %s: "\${%s}"\\n' ${shq(x.name)} ${shq(argNames[j] as string)}`,
     ),
+    ...(mounts.length
+      ? [
+          '  # secret mounts: compose reads each value from the environment, never from a file',
+          `  printf '      secrets:\\n'`,
+          ...mounts.map((m) => `  printf '        - "%s"\\n' ${shq(m.id)}`),
+          `  printf 'secrets:\\n'`,
+          ...mounts.map(
+            (m) => `  printf '  "%s":\\n    environment: "%s"\\n' ${shq(m.id)} ${shq(bmVarOf(env, m.id))}`,
+          ),
+        ]
+      : []),
     '} > "$tmpd/build.yml"',
-    'dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null',
+    ...(mounts.length
+      ? [
+          `docker buildx version >/dev/null 2>&1 || { echo "AOM: the secret mounts need BuildKit (docker buildx) on the server; nothing was built" >&2; exit 62; }`,
+          `dc "\${pa[@]}" -f "$tmpd/build.yml" config -q >/dev/null 2>&1 || { echo "AOM: docker compose on the server cannot pass secret mounts (it needs build secrets with an environment source: update Docker Compose), or your compose file already declares a secret with the name of a secret mount (rename the secret mount); nothing was built" >&2; exit 63; }`,
+          'DOCKER_BUILDKIT=1 dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null',
+        ]
+      : ['dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null']),
     'AOM_REMOTE',
     'fi',
   ];
@@ -1725,6 +1876,7 @@ function sshStepMany(s: DeployStep, i: number, env: SetupEnv): string[] | null {
             u,
             i,
             cmds.filter((c) => c.service === u.service),
+            hasBuildMounts(env),
           ),
         ]),
       ];
@@ -2098,6 +2250,8 @@ export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] 
   if (env.steps.some((s) => s.kind === 'copy_runner_release')) return [];
   // build settings on the server came with the current script, so it never had an earlier one
   if (updateMethodOf(env) === 'build_on_server') return [];
+  // secret mounts came with the current script, so it never had an earlier one
+  if (hasBuildMounts(env)) return [];
   return [sshScript(setup, env, { exportedBuildArgs: true })];
 }
 
@@ -2135,6 +2289,19 @@ export function reservedNameIssues(e: SetupEnv): string[] {
             `${e.name}: the build argument ${x.name} of "${b.service}" reads the secret ${x.secret}, which cannot be used: ${sWhy}. Rename the secret.`,
           );
       }
+    }
+  for (const b of builds)
+    for (const m of b.build?.mounts ?? []) {
+      const why = reservedBuildArgReason(m.id);
+      if (why)
+        out.push(
+          `${e.name}: the secret mount ${m.id} of "${b.service}" cannot be used: ${why}. Rename it.`,
+        );
+      const sWhy = reservedBuildArgReason(m.secret);
+      if (sWhy)
+        out.push(
+          `${e.name}: the secret mount ${m.id} of "${b.service}" reads the secret ${m.secret}, which cannot be used: ${sWhy}. Rename the secret.`,
+        );
     }
   return out;
 }

@@ -216,11 +216,33 @@ export const BuildTargetSchema = z
     'a build target is the name of a Dockerfile stage (letters, digits, . _ -)',
   );
 
-/** Build settings of one service. Both keys are optional with no default, and an argument list is never empty. */
+/** A BuildKit secret id (the `id=` of `RUN --mount=type=secret`, and the key under compose `secrets:`). */
+export const BuildSecretIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+    'a secret mount name has letters, digits and . _ - and starts with a letter or digit',
+  );
+
+/**
+ * A BuildKit secret mount: the value of a deploy secret, given to the build as a secret (`RUN --mount=type=secret,id=<id>`),
+ * never as a build argument, so it is not kept in the image or its history. Only the secret's NAME is stored.
+ */
+export const BuildMountSchema = z
+  .object({
+    id: BuildSecretIdSchema,
+    secret: z.string().regex(SECRET_NAME, 'a secret name is UPPER_SNAKE_CASE'),
+  })
+  .strict();
+export type BuildMount = z.infer<typeof BuildMountSchema>;
+
+/** Build settings of one service. Every key is optional with no default, and a list is never empty. */
 export const ServiceBuildSchema = z
   .object({
     args: z.array(BuildArgSchema).min(1).max(30).optional(),
     target: BuildTargetSchema.optional(),
+    /** Secret mounts (`RUN --mount=type=secret,id=<id>`). Absent: none. */
+    mounts: z.array(BuildMountSchema).min(1).max(20).optional(),
   })
   .strict();
 export type ServiceBuild = z.infer<typeof ServiceBuildSchema>;
@@ -718,7 +740,26 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
     const names = (b.build?.args ?? []).map((x) => x.name);
     const dup = names.find((n, i) => names.indexOf(n) !== i);
     if (dup) out.push(`The build argument ${dup} of "${b.service}" is listed twice.`);
+    const ids = (b.build?.mounts ?? []).map((x) => x.id);
+    const dupId = ids.find((n, i) => ids.indexOf(n) !== i);
+    if (dupId) out.push(`The secret mount ${dupId} of "${b.service}" is listed twice.`);
+    for (const id of new Set(ids))
+      if (names.includes(id))
+        out.push(
+          `${id} of "${b.service}" is both a build argument and a secret mount: a build argument is kept in the image history, so give it one kind only.`,
+        );
   }
+  // one compose secret per id across the environment, so one id reads one secret
+  const seen = new Map<string, { service: string; secret: string }>();
+  for (const b of builds)
+    for (const m of b.build?.mounts ?? []) {
+      const first = seen.get(m.id);
+      if (!first) seen.set(m.id, { service: b.service, secret: m.secret });
+      else if (first.secret !== m.secret && first.service !== b.service)
+        out.push(
+          `The secret mount ${m.id} reads ${first.secret} in "${first.service}" but ${m.secret} in "${b.service}": one name, one secret.`,
+        );
+    }
   const extra = a.alsoRebuild ?? [];
   const dbServices = e.steps.flatMap((s) => (s.kind === 'db_backup' ? [s.service] : []));
   extra.forEach((x, i) => {
@@ -759,12 +800,35 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
   return out;
 }
 
-/** The deploy secrets that build arguments name, in order, without repeats. */
+const allBuilds = (env: Pick<SetupEnv, 'app'>): Array<ServiceBuild | undefined> => [
+  env.app.build,
+  ...(env.app.alsoRebuild ?? []).map((x) => x.build),
+];
+
+/**
+ * The deploy secrets that build settings name, in order, without repeats: the build arguments' secrets first, then the
+ * secret mounts' secrets (so an environment without secret mounts lists exactly what it did before).
+ */
 export function buildSecretNames(env: Pick<SetupEnv, 'app'>): string[] {
-  const all = [env.app.build, ...(env.app.alsoRebuild ?? []).map((x) => x.build)].flatMap((b) =>
+  const builds = allBuilds(env);
+  const all = builds.flatMap((b) =>
     (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])),
   );
-  return [...new Set(all)];
+  const mounts = builds.flatMap((b) => (b?.mounts ?? []).map((m) => m.secret));
+  return [...new Set([...all, ...mounts])];
+}
+
+/** Does any build of this environment have secret mounts? */
+export const hasBuildMounts = (env: Pick<SetupEnv, 'app'>): boolean =>
+  allBuilds(env).some((b) => !!b?.mounts?.length);
+
+/** The secret mounts of the environment, in order, one per id (the first occurrence wins): one compose secret per id. */
+export function buildMountIds(env: Pick<SetupEnv, 'app'>): BuildMount[] {
+  const out: BuildMount[] = [];
+  for (const b of allBuilds(env))
+    for (const m of b?.mounts ?? [])
+      if (!out.some((x) => x.id === m.id)) out.push({ id: m.id, secret: m.secret });
+  return out;
 }
 
 /** Does this environment use build settings (arguments, a target or other services)? Absent: the scripts are as before. */
