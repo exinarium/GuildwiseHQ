@@ -1297,6 +1297,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
     ...commitChecks(),
     ...units.slice(1).map((u) => `${u.tag}="$${u.img}:$SHORT"`),
     ...(a.registry ? ['TAG="$REGISTRY/$TAG"'] : []),
+    ...(a.registry ? units.slice(1).map((u) => `${u.tag}="$REGISTRY/$${u.tag}"`) : []),
     ...healthUrlCheck(env),
     ...lockBlock(`${a.composeProject ?? a.service}-${env.name}`),
     '',
@@ -1323,7 +1324,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
     '',
     ...sshGuard(env),
     ...(many
-      ? method === 'ship'
+      ? env.steps.some((s) => s.kind === 'build_image_local')
         ? ['', ...overrideWriter(units), ...(hasBuildMounts(env) ? secretsWriter(env, units) : [])]
         : []
       : a.build && !opts.exportedBuildArgs && method !== 'build_on_server'
@@ -1884,6 +1885,32 @@ function sshStepMany(s: DeployStep, i: number, env: SetupEnv): string[] | null {
           `  would "copy $${u.tag} to the server"`,
           'else',
           `  docker save "$${u.tag}" | gzip | rsh 'gunzip | docker load' || die "step ${stepNo}, service ${dq(u.service)}: could not copy $${u.tag} to the server; nothing was switched"`,
+          'fi',
+        ]),
+      ];
+    case 'push_image_registry':
+      return [
+        ...stepNumberComment(i, `upload the images of ${names} to the registry`),
+        ...units.flatMap((u) => [
+          'if [ "$DRY_RUN" = 1 ]; then',
+          `  would "upload $${u.tag} ($${u.svc}) to the registry $REGISTRY"`,
+          'else',
+          `  docker push "$${u.tag}" || die "step ${stepNo}, service ${dq(u.service)}: could not upload $${u.tag} to the registry $REGISTRY (is it reachable from this computer, and are you signed in to it?); nothing was switched"`,
+          `  say "uploaded ($${u.svc}): $${u.tag}"`,
+          'fi',
+        ]),
+      ];
+    case 'pull_image_ssh':
+      return [
+        ...stepNumberComment(i, `the server downloads the images of ${names} from the registry`),
+        ...units.flatMap((u) => [
+          `if rsh "docker image inspect$(rquote "$${u.tag}")" </dev/null >/dev/null 2>&1; then`,
+          `  say "image $${u.tag} is already on the server"`,
+          'elif [ "$DRY_RUN" = 1 ]; then',
+          `  would "let the server download $${u.tag} ($${u.svc}) from the registry $REGISTRY"`,
+          'else',
+          `  rsh "docker pull$(rquote "$${u.tag}")" </dev/null || die "step ${stepNo}, service ${dq(u.service)}: the server could not download $${u.tag} from the registry $REGISTRY (is the registry reachable from the server, and does its Docker trust it?); nothing was switched"`,
+          `  say "downloaded ($${u.svc}): $${u.tag}"`,
           'fi',
         ]),
       ];

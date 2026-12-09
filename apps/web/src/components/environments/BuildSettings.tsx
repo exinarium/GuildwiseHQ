@@ -244,12 +244,7 @@ export function BuildSettings({
       <div className="flex flex-col gap-4 pt-2">
         <RunnerReleaseCopy answers={answers} set={set} signedRunner={signedRunner} />
         <BuildEditor value={appBuild} onChange={(b) => set({ appBuild: b })} testId="build-app" />
-        {server && answers.method === 'registry' && others.length > 0 && (
-          <p className="text-sm text-fg-muted" data-testid="also-rebuild-registry">
-            Rebuilding several parts on a server works with Build here and copy it, or Build it on the server.
-          </p>
-        )}
-        {!(server && answers.method === 'registry') && others.length > 0 && (
+        {others.length > 0 && (
           <div className="flex flex-col gap-2" data-testid="also-rebuild">
             <span className="text-sm font-medium text-fg">Also rebuild from the approved version</span>
             {sshSeveralParts(answers) && (
@@ -302,6 +297,11 @@ export function BuildSettings({
                         }
                         data-testid={`also-rebuild-${name}-image`}
                       />
+                      {server && answers.method === 'registry' && (
+                        <p className="text-sm text-fg-muted" data-testid={`also-rebuild-ref-${name}`}>
+                          {`Uploaded and downloaded as ${answers.registry || '<registry>'}/${picked.imageName}:<version>`}
+                        </p>
+                      )}
                       <BuildEditor
                         value={picked.build}
                         onChange={(b) =>

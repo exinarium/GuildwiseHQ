@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IntegrationSuite, PostMergeRunPayload } from '@aom/shared';
@@ -348,5 +349,171 @@ describe('post-merge helpers', () => {
       "related scope too wide: ran the package's own tests; the full unit suites run after the merge",
     );
     expect(relatedScopeNote(false)).toBe("related scope too wide: ran the package's own tests");
+  });
+});
+
+describe('the checkout a restart left behind', () => {
+  const gitIn = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const listed = (src: string) => gitIn(src, 'worktree', 'list', '--porcelain');
+  const REMOTE = 'github.com/x/core';
+
+  function setup(
+    o: {
+      git?: (cwd: string, args: string[]) => Promise<{ exitCode: number; stderr: string }>;
+      rm?: (p: string) => Promise<void>;
+      cleanupWaitMs?: number;
+      checkout?: ConstructorParameters<typeof PostMergeRuns>[0]['checkout'];
+    } = {},
+  ) {
+    const root = realpathSync(tmp('aom-pm-left-'));
+    const src = join(root, 'src');
+    mkdirSync(src);
+    gitIn(src, 'init', '-q');
+    gitIn(src, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const warns: string[] = [];
+    const launches: PostMergeLaunchInput[] = [];
+    const runs = new PostMergeRuns({
+      root,
+      logsDir: join(root, 'logs'),
+      findRepo: async (n) => (n === REMOTE ? { localPath: src } : undefined),
+      checkLaunch: async (l) => {
+        launches.push(l);
+        return { cmd: 'true', args: [], env: {} };
+      },
+      prepare: async () => ({ ok: true }),
+      services: (d) => d,
+      busy: () => false,
+      sleep: async () => {},
+      log: { info() {}, warn: (m: string) => void warns.push(m), error() {} },
+      ...(o.git ? { git: o.git } : {}),
+      ...(o.rm ? { rm: o.rm } : {}),
+      ...(o.cleanupWaitMs !== undefined ? { cleanupWaitMs: o.cleanupWaitMs } : {}),
+      ...(o.checkout ? { checkout: o.checkout } : {}),
+    });
+    const runDir = (id: string) => join(root, 'post-merge', id);
+    /** A run cut by a restart: started.json and (unless `noCheckout`) a registered worktree. */
+    const cut = (id: string, extra: { noCheckout?: true; result?: true } = {}) => {
+      mkdirSync(runDir(id), { recursive: true });
+      writeFileSync(join(runDir(id), 'started.json'), JSON.stringify({ at: 1, remote: REMOTE }));
+      if (!extra.noCheckout)
+        gitIn(src, 'worktree', 'add', '-q', '--detach', join(runDir(id), 'checkout'), 'HEAD');
+      if (extra.result) writeFileSync(join(runDir(id), 'result.json'), JSON.stringify({ runId: id }));
+    };
+    return { root, src, runs, warns, launches, runDir, cut };
+  }
+  const CUT = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const OTHER = 'bbbbbbbb-2222-4222-8222-222222222222';
+
+  it('answers interrupted, removes the checkout and its worktree entry, and keeps everything else', async () => {
+    const s = setup();
+    s.cut(CUT);
+    const log = join(s.root, 'logs', 'post-merge', CUT);
+    mkdirSync(log, { recursive: true });
+    writeFileSync(join(log, 'unit-x.log'), 'x');
+    mkdirSync(join(s.runDir(OTHER), 'checkout'), { recursive: true });
+    writeFileSync(join(s.runDir(OTHER), 'checkout', 'f'), 'f');
+    expect(listed(s.src)).toContain(join(s.runDir(CUT), 'checkout'));
+
+    const r = await s.runs.run(payload(CUT, [suite('s', 'exit 0')]));
+    expect(r).toMatchObject({ status: 'not_run', reasonKind: 'interrupted', suites: [] });
+    expect(existsSync(join(s.runDir(CUT), 'checkout'))).toBe(false);
+    expect(listed(s.src)).not.toContain(join(s.runDir(CUT), 'checkout'));
+    expect(existsSync(join(s.runDir(CUT), 'started.json'))).toBe(true);
+    expect(existsSync(join(log, 'unit-x.log'))).toBe(true);
+    expect(existsSync(join(s.runDir(OTHER), 'checkout', 'f'))).toBe(true);
+    expect(s.launches).toHaveLength(0);
+    expect(s.warns).toEqual([]);
+  });
+
+  it('a checkout already gone still answers interrupted, without a warning', async () => {
+    const s = setup();
+    s.cut(CUT, { noCheckout: true });
+    const r = await s.runs.run(payload(CUT, [suite('s', 'exit 0')]));
+    expect(r).toMatchObject({ status: 'not_run', reasonKind: 'interrupted' });
+    expect(s.warns).toEqual([]);
+  });
+
+  it('a failing git and a failing removal are logged; the answer stays interrupted', async () => {
+    const s = setup({
+      git: async () => ({ exitCode: 128, stderr: 'boom' }),
+      rm: async () => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      },
+    });
+    s.cut(CUT);
+    const r = await s.runs.run(payload(CUT, [suite('s', 'exit 0')]));
+    expect(r).toMatchObject({ status: 'not_run', reasonKind: 'interrupted' });
+    expect(s.warns.some((w) => w.includes('git worktree remove failed: boom'))).toBe(true);
+    expect(s.warns.some((w) => w.includes('EACCES'))).toBe(true);
+    expect(existsSync(join(s.runDir(CUT), 'checkout'))).toBe(true);
+  });
+
+  it('a hanging cleanup does not hold the answer past the wait', async () => {
+    const s = setup({ git: () => new Promise(() => {}), cleanupWaitMs: 20 });
+    s.cut(CUT);
+    const r = await s.runs.run(payload(CUT, [suite('s', 'exit 0')]));
+    expect(r).toMatchObject({ status: 'not_run', reasonKind: 'interrupted' });
+  });
+
+  it('started.json records the remote of the run', async () => {
+    const s = setup({
+      checkout: async (c) => {
+        mkdirSync(c.dest, { recursive: true });
+        return { path: c.dest, commit: SHA, cleanup: async () => {} };
+      },
+    });
+    await s.runs.run(payload(OTHER, [suite('s', 'exit 0')]));
+    expect(JSON.parse(readFileSync(join(s.runDir(OTHER), 'started.json'), 'utf8'))).toMatchObject({
+      remote: REMOTE,
+    });
+  });
+
+  it('the start-up sweep removes a cut run checkout and keeps finished and running ones', async () => {
+    const ACTIVE = 'cccccccc-3333-4333-8333-333333333333';
+    const FINISHED = 'dddddddd-4444-4444-8444-444444444444';
+    let release: () => void = () => {};
+    const blocked = new Promise<void>((r) => {
+      release = r;
+    });
+    let checkedOut: () => void = () => {};
+    const reached = new Promise<void>((r) => {
+      checkedOut = r;
+    });
+    const s = setup({
+      checkout: async (c) => {
+        mkdirSync(c.dest, { recursive: true });
+        checkedOut();
+        await blocked;
+        return { path: c.dest, commit: SHA, cleanup: async () => {} };
+      },
+    });
+    s.cut(CUT);
+    s.cut(FINISHED, { result: true });
+    mkdirSync(join(s.root, 'post-merge', 'not-a-run', 'checkout'), { recursive: true });
+    writeFileSync(join(s.root, 'post-merge', 'not-a-run', 'started.json'), '{}');
+    const active = s.runs.run(payload(ACTIVE, [suite('s', 'exit 0')]));
+    await reached;
+    expect(existsSync(join(s.runDir(ACTIVE), 'started.json'))).toBe(true);
+
+    expect(await s.runs.sweepLeftCheckouts()).toBe(1);
+    expect(existsSync(join(s.runDir(CUT), 'checkout'))).toBe(false);
+    expect(listed(s.src)).not.toContain(join(s.runDir(CUT), 'checkout'));
+    expect(existsSync(join(s.runDir(FINISHED), 'checkout'))).toBe(true);
+    expect(existsSync(join(s.runDir(ACTIVE), 'checkout'))).toBe(true);
+    expect(existsSync(join(s.root, 'post-merge', 'not-a-run', 'checkout'))).toBe(true);
+    release();
+    expect((await active).status).toBe('done');
+  });
+
+  it('the sweep with no post-merge folder does nothing', async () => {
+    const s = setup();
+    expect(await s.runs.sweepLeftCheckouts()).toBe(0);
   });
 });
