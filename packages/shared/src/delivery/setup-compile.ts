@@ -3,6 +3,7 @@ import { sha256Hex } from '../graph/sha256.ts';
 import { type BundleEntry, bundleHash, DELIVERY_DIR, RECIPE_FILE, RECIPE_VERSION } from './recipe.ts';
 import { reservedBuildArgReason } from './script-names.ts';
 import {
+  anyImageVar,
   buildSecretNames,
   type DeliverySetup,
   DeliverySetupSchema,
@@ -236,11 +237,19 @@ interface BuildUnit {
   img: string;
   tag: string;
   prev: string;
+  /** On a server: the `.env` key that pins its image (absent: named in the override file). */
+  imageVar: string | undefined;
+  /** Shell variable names of that key and of its value in `.env` before the switch. */
+  ivar: string;
+  cur: string;
 }
 
 function buildUnits(env: SetupEnv): BuildUnit[] {
   const a = env.app;
-  const all = [{ service: a.service, imageName: a.imageName, build: a.build }, ...(a.alsoRebuild ?? [])];
+  const all = [
+    { service: a.service, imageName: a.imageName, build: a.build, imageVar: a.imageVar },
+    ...(a.alsoRebuild ?? []),
+  ];
   return all.map((x, i) => {
     const sfx = i === 0 ? '' : `_${i + 1}`;
     return {
@@ -252,12 +261,18 @@ function buildUnits(env: SetupEnv): BuildUnit[] {
       img: `IMAGE${sfx}`,
       tag: `TAG${sfx}`,
       prev: `PREVIOUS${sfx}`,
+      imageVar: x.imageVar,
+      ivar: `IMAGE_VAR${sfx}`,
+      cur: i === 0 ? 'CURRENT_IMAGE' : `CURRENT${sfx}`,
     };
   });
 }
 
 /** A server (ssh) environment that rebuilds several services: every line of the multi-service script is behind this. */
 const sshMany = (env: SetupEnv): boolean => env.hosting === 'ssh' && !!env.app.alsoRebuild;
+
+/** Several rebuilt services on a server where at least one pins its image in `.env`: every line of that switch is behind this. */
+const sshEnvMany = (env: SetupEnv): boolean => sshMany(env) && anyImageVar(env.app);
 
 /** Text for inside a double-quoted shell string. */
 const dq = (s: string): string => s.replace(/[\\"$`]/g, '\\$&');
@@ -900,9 +915,17 @@ function originCheck(indent: string, extra: 'none' | 'guildwise_override' | 'tem
 function remoteState(env: SetupEnv): string[] {
   const p = !!env.app.composeProject;
   const extra = sshMany(env) ? buildUnits(env).slice(1) : [];
+  const envMany = sshEnvMany(env);
   const dcf = p ? 'dc -p "$proj" -f "$file"' : 'dc -f "$file"';
+  const serviceCheck = (s: string) => [
+    `  { cd "$dir" && { ${dcf} --profile '*' config --services 2>/dev/null || ${dcf} config --services; }; } | grep -x -- "${s}" >/dev/null || { echo "AOM: the compose file has no service called ${s}" >&2; exit 25; }`,
+    `  rid=$(cd "$dir" && ${dcf} ps -q "${s}" 2>/dev/null | head -n 1) || rid=`,
+    '  rimg=',
+    `  if [ -n "$rid" ]; then rimg=$(docker inspect --format '{{.Config.Image}}' "$rid" 2>/dev/null) || rimg=; fi`,
+    `  printf 'running_%s=%s\\n' "$i" "$rimg"`,
+  ];
   return [
-    `STATE="$(remote "$APP_DIR" "$COMPOSE_FILE" "$IMAGE_VAR" "$SERVICE"${p ? ' "$COMPOSE_PROJECT"' : ''}${extra.map((u) => ` "$${u.svc}"`).join('')} <<'AOM_REMOTE'`,
+    `STATE="$(remote "$APP_DIR" "$COMPOSE_FILE" "$IMAGE_VAR" "$SERVICE"${p ? ' "$COMPOSE_PROJECT"' : ''}${extra.map((u) => (envMany ? ` "$${u.svc}" "$${u.ivar}"` : ` "$${u.svc}"`)).join('')} <<'AOM_REMOTE'`,
     'set -eu',
     p ? 'dir=$1; file=$2; var=$3; svc=$4; proj=$5' : 'dir=$1; file=$2; var=$3; svc=$4',
     '[ -d "$dir" ] || { echo "AOM: there is no folder $dir on the server" >&2; exit 21; }',
@@ -915,15 +938,30 @@ function remoteState(env: SetupEnv): string[] {
       ? 'id=$(cd "$dir" && dc -p "$proj" -f "$file" ps -q "$svc" 2>/dev/null | head -n 1) || id='
       : 'id=$(cd "$dir" && dc -f "$file" ps -q "$svc" 2>/dev/null | head -n 1) || id=',
     'fail() { echo "AOM: $1" >&2; exit 24; }',
-    ...originCheck('', usesOverride(env) ? 'guildwise_override' : 'none'),
+    ...originCheck('', overrideAware(env) ? 'guildwise_override' : 'none'),
     `if [ -n "$id" ]; then run=$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null) || run=; fi`,
-    ...(usesOverride(env) ? ['ovr=0; [ -f "$dir/' + OVERRIDE_NAME + '" ] && ovr=1'] : ['ovr=0']),
+    ...(overrideAware(env) ? ['ovr=0; [ -f "$dir/' + OVERRIDE_NAME + '" ] && ovr=1'] : ['ovr=0']),
     `engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || engine=`,
     'comp=',
     'if docker compose version >/dev/null 2>&1; then comp="v2 $(docker compose version --short 2>/dev/null)"',
     'elif docker-compose version >/dev/null 2>&1; then comp="v1 $(docker-compose version --short 2>/dev/null)"; fi',
     `printf 'image=%s\\nrunning=%s\\nengine=%s\\ncompose=%s\\noverride=%s\\n' "$cur" "$run" "$engine" "$comp" "$ovr"`,
-    ...(extra.length
+    ...(envMany
+      ? [
+          '# the other rebuilt services (pairs: SERVICE SETTINGS-LINE): each must be in the compose file; what each one runs now',
+          '# and, for a service with its own settings line, only the value of that line',
+          `shift ${p ? 5 : 4}`,
+          'i=2',
+          'while [ "$#" -ge 2 ]; do',
+          '  s=$1; v=$2; shift 2',
+          ...serviceCheck('$s'),
+          '  ival=',
+          `  if [ -n "$v" ] && [ -f "$dir/.env" ]; then ival=$(VAR="$v" awk '${ENV_VALUE_AWK}' "$dir/.env"); fi`,
+          `  printf 'image_%s=%s\\n' "$i" "$ival"`,
+          '  i=$((i + 1))',
+          'done',
+        ]
+      : extra.length
       ? [
           '# the other rebuilt services: each must be in the compose file; what each one runs now',
           `shift ${p ? 5 : 4}`,
@@ -950,6 +988,13 @@ function remoteState(env: SetupEnv): string[] {
       `RUNNING_${u.n}="$(printf '%s\\n' "$STATE" | sed -n 's/^running_${u.n}=//p' | head -n 1)"`,
       sh`case "$RUNNING_${String(u.n)}" in *[!A-Za-z0-9._/:@-]*) RUNNING_${String(u.n)}="" ;; esac`,
       sh`say "server runs ($${u.svc}): @{RUNNING_${String(u.n)}:-nothing}"`,
+      ...(envMany && u.imageVar
+        ? [
+            `${u.cur}="$(printf '%s\\n' "$STATE" | sed -n 's/^image_${u.n}=//p' | head -n 1)"`,
+            sh`case "$${u.cur}" in *[!A-Za-z0-9._/:@-]*) ${u.cur}="" ;; esac`,
+            sh`say "settings point at ($${u.svc}): @{${u.cur}:-nothing}"`,
+          ]
+        : []),
     ]),
     `ENGINE_VERSION="$(printf '%s\\n' "$STATE" | sed -n 's/^engine=//p' | head -n 1 | tr -cd '0-9A-Za-z._+-')"`,
     `COMPOSE_VERSION="$(printf '%s\\n' "$STATE" | sed -n 's/^compose=//p' | head -n 1 | tr -cd '0-9A-Za-z._+ -')"`,
@@ -967,6 +1012,8 @@ function remoteState(env: SetupEnv): string[] {
 /** The override file next to the compose file that names the new image when there is no `.env` variable. */
 export const OVERRIDE_NAME = 'docker-compose.guildwise.yml';
 const usesOverride = (env: SetupEnv): boolean => !env.app.imageVar;
+/** The override file may be there and is added to compose calls: one service without a settings line, or several services. */
+const overrideAware = (env: SetupEnv): boolean => usesOverride(env) || sshMany(env);
 /** The shell function that switches the server to image "$1" (and back, on rollback). */
 const switchFn = (env: SetupEnv): string => (usesOverride(env) ? 'write_override' : 'set_image_var');
 /** The function that puts the previous image back on a rollback. */
@@ -974,7 +1021,7 @@ const rollbackFn = (env: SetupEnv): string => (usesOverride(env) ? 'rollback_ove
 
 function sshFunctions(env: SetupEnv): string[] {
   const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
-  const ov = usesOverride(env);
+  const ov = overrideAware(env);
   return [
     ...(ov
       ? [
@@ -1151,6 +1198,104 @@ function sshManyFunctions(env: SetupEnv): string[] {
     'done',
     'AOM_REMOTE',
     '}',
+    ...(sshEnvMany(env) ? sshEnvManyFunctions() : []),
+  ];
+}
+
+/** awk: the named `.env` lines (VARS, space separated), exactly as they are, every occurrence in order, as `KEY<tab>line`. */
+export const ENV_RECORD_AWK = String.raw`BEGIN { n = split(ENVIRON["VARS"], v, " "); for (i = 1; i <= n; i++) want[v[i]] = 1 }
+  { l = $0; sub(/\r$/, "", l); sub(/^[ \t]*(export[ \t]+)?/, "", l); k = l; sub(/=.*/, "", k)
+    if ((k in want) && index(l, k "=") == 1) print k "\t" $0 }`;
+
+/**
+ * awk: set the named `.env` lines (PAIRS, `KEY=value` per line). Every occurrence is rewritten in place, keeping a leading
+ * `export `/indentation and a CR; a missing key is appended; every other line is printed as it is.
+ */
+export const ENV_SWITCH_AWK = String.raw`BEGIN { n = split(ENVIRON["PAIRS"], p, "\n"); for (i = 1; i <= n; i++) if (p[i] != "") { k = p[i]; sub(/=.*/, "", k); val[k] = substr(p[i], length(k) + 2); ord[++m] = k } }
+  { cr = ($0 ~ /\r$/ ? "\r" : ""); l = $0; sub(/\r$/, "", l); pre = l; sub(/^[ \t]*(export[ \t]+)?/, "", l)
+    pre = substr(pre, 1, length(pre) - length(l)); k = l; sub(/=.*/, "", k)
+    if ((k in val) && index(l, k "=") == 1) { print pre k "=" val[k] cr; seen[k] = 1; next }
+    print }
+  END { for (j = 1; j <= m; j++) if (!(ord[j] in seen)) print ord[j] "=" val[ord[j]] }`;
+
+/**
+ * awk (run with -F '\t' on the record file, then `.env`): put the named lines (VARS) back as the record has them, in place;
+ * a line the record did not have is dropped, a recorded line that is gone is appended.
+ */
+export const ENV_RESTORE_AWK = String.raw`BEGIN { n = split(ENVIRON["VARS"], v, " "); for (i = 1; i <= n; i++) { want[v[i]] = 1; ord[i] = v[i] } }
+  FILENAME == ARGV[1] { k = $1; old[k, ++cnt[k]] = substr($0, length(k) + 2); next }
+  { l = $0; sub(/\r$/, "", l); sub(/^[ \t]*(export[ \t]+)?/, "", l); k = l; sub(/=.*/, "", k)
+    if ((k in want) && index(l, k "=") == 1) { j = ++at[k]; if (j <= cnt[k]) print old[k, j]; next }
+    print }
+  END { for (i = 1; i <= n; i++) { k = ord[i]; for (j = at[k] + 1; j <= cnt[k]; j++) print old[k, j] } }`;
+
+/** The server functions of several services where some pin their image in `.env`: record, switch and restore both files. */
+function sshEnvManyFunctions(): string[] {
+  const files = [
+    'envf="$dir/.env"',
+    `ov="$dir/${OVERRIDE_NAME}"`,
+    'snap="$dir/.guildwise-switch-before-$short"',
+  ];
+  return [
+    '# before the switch: keep the named settings lines (exactly, never printed) and the override file next to .env',
+    '# (arguments: VAR ...)',
+    'record_switch_state() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    ...files,
+    '[ -f "$envf" ] || { echo "AOM: there is no .env in $dir" >&2; exit 51; }',
+    'umask 077',
+    'tmp="$snap.aom-tmp.$$"',
+    `trap 'rm -rf -- "$tmp"' EXIT`,
+    'rm -rf -- "$tmp"; mkdir -- "$tmp"',
+    `VARS="$*" awk '${ENV_RECORD_AWK}' "$envf" > "$tmp/env-lines"`,
+    'if [ -f "$ov" ]; then cp -p -- "$ov" "$tmp/override"; fi',
+    'rm -rf -- "$snap"; mv -- "$tmp" "$snap"',
+    'echo "recorded the settings lines and the override file in $snap" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# the switch, in one step: only the named .env lines change; the override names the other services (none: it is removed)',
+    '# (arguments: COUNT, then COUNT pairs VAR IMAGE, then pairs SERVICE IMAGE)',
+    'switch_many() {',
+    '  remote "$APP_DIR" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; ne=$2; shift 2',
+    'envf="$dir/.env"',
+    `ov="$dir/${OVERRIDE_NAME}"`,
+    '[ -f "$envf" ] || { echo "AOM: there is no .env in $dir" >&2; exit 51; }',
+    'etmp="$envf.aom-tmp.$$"; otmp="$ov.aom-tmp.$$"',
+    `trap 'rm -f -- "$etmp" "$otmp"' EXIT`,
+    'pairs=; i=0',
+    'while [ "$i" -lt "$ne" ]; do pairs="$pairs$1=$2',
+    '"; shift 2; i=$((i + 1)); done',
+    'cp -p -- "$envf" "$etmp"',
+    `PAIRS="$pairs" awk '${ENV_SWITCH_AWK}' "$envf" > "$etmp"`,
+    'if [ "$#" -gt 0 ]; then',
+    `  { printf '# Written by Guildwise. It names the version that runs; your own compose file is not changed.\\nservices:\\n'`,
+    `    while [ "$#" -ge 2 ]; do printf '  %s:\\n    image: "%s"\\n' "$1" "$2"; shift 2; done; } > "$otmp"`,
+    'fi',
+    'mv -- "$etmp" "$envf"',
+    'if [ -f "$otmp" ]; then mv -- "$otmp" "$ov"; else rm -f -- "$ov"; fi',
+    'echo "switched the settings lines in $envf and the override file in $dir" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# going back: the named settings lines and the override file exactly as they were before this update (arguments: VAR ...)',
+    'restore_switch_state() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    ...files,
+    '[ -d "$snap" ] || { echo "AOM: nothing was recorded in $snap" >&2; exit 52; }',
+    'etmp="$envf.aom-tmp.$$"; otmp="$ov.aom-tmp.$$"',
+    `trap 'rm -f -- "$etmp" "$otmp"' EXIT`,
+    'cp -p -- "$envf" "$etmp"',
+    `VARS="$*" awk -F '\\t' '${ENV_RESTORE_AWK}' "$snap/env-lines" "$envf" > "$etmp"`,
+    'mv -- "$etmp" "$envf"',
+    'if [ -f "$snap/override" ]; then cp -p -- "$snap/override" "$otmp"; mv -- "$otmp" "$ov"; else rm -f -- "$ov"; fi',
+    'echo "put the settings lines and the override file back as they were before $short" >&2',
+    'AOM_REMOTE',
+    '}',
   ];
 }
 
@@ -1172,6 +1317,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
     `IMAGE=${shq(a.imageName)}`,
     ...units.slice(1).flatMap((u) => [`${u.svc}=${shq(u.service)}`, `${u.img}=${shq(u.imageName)}`]),
     `IMAGE_VAR=${shq(a.imageVar ?? '')}`,
+    ...(sshEnvMany(env) ? units.slice(1).map((u) => `${u.ivar}=${shq(u.imageVar ?? '')}`) : []),
     ...(a.registry ? [`REGISTRY=${shq(a.registry)}`] : []),
     ...(method === 'build_on_server'
       ? [`SRC_DIR=${shq(a.sourceDir ?? `${dir === '/' ? '' : dir}/guildwise-src`)}`]
@@ -1211,7 +1357,14 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
       ? `if [ "$RUNNING_IMAGE" = "$TAG" ]${units
           .slice(1)
           .map((u) => ` && [ "$RUNNING_${u.n}" = "$${u.tag}" ]`)
-          .join('')} && healthy; then`
+          .join('')}${
+          sshEnvMany(env)
+            ? units
+                .filter((u) => u.imageVar)
+                .map((u) => ` && [ "$${u.cur}" = "$${u.tag}" ]`)
+                .join('')
+            : ''
+        } && healthy; then`
       : usesOverride(env)
         ? 'if [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then'
         : 'if [ "$CURRENT_IMAGE" = "$TAG" ] && [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then',
@@ -1299,12 +1452,15 @@ function sshGuardMany(env: SetupEnv): string[] {
     'PREVIOUS="${RUNNING_IMAGE:-$CURRENT_IMAGE}"',
     ...units.slice(1).map((u) => `${u.prev}="$RUNNING_${u.n}"`),
     'SWITCHED=0',
+    ...(sshEnvMany(env) ? ['RESTARTED=0'] : []),
     'FINISHED=0',
     'on_exit() {',
     '  local rc=$?',
     '  trap - EXIT',
     '  if [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then',
-    ...(env.rollback
+    ...(sshEnvMany(env)
+      ? envGuardBody(env, units, back, names)
+      : env.rollback
       ? [
           '    local BACK=() PAIRS=()',
           ...back,
@@ -1327,6 +1483,44 @@ function sshGuardMany(env: SetupEnv): string[] {
     'trap on_exit EXIT',
     "trap 'exit 143' TERM",
     "trap 'exit 130' INT",
+  ];
+}
+
+/** `"$IMAGE_VAR" "$IMAGE_VAR_2" ...`: the settings lines of the services that have one. */
+const envVarArgs = (units: BuildUnit[]): string =>
+  units
+    .filter((u) => u.imageVar)
+    .map((u) => `"$${u.ivar}"`)
+    .join(' ');
+
+/**
+ * The rollback of several services where some pin their image in `.env`: before the restart only the files changed, so they
+ * are always put back (whatever the rollback setting says); after it, the files and the images go back together.
+ */
+function envGuardBody(env: SetupEnv, units: BuildUnit[], back: string[], names: string): string[] {
+  const vars = envVarArgs(units);
+  return [
+    '    if [ "$RESTARTED" != 1 ]; then',
+    `      if restore_switch_state ${vars}; then say "the settings lines and ${OVERRIDE_NAME} are as they were; nothing was restarted"`,
+    '      else say "ROLLBACK FAILED: put the settings lines back from $APP_DIR/.guildwise-switch-before-$SHORT by hand (nothing was restarted)"; fi',
+    ...(env.rollback
+      ? [
+          '    else',
+          '      local BACK=() PAIRS=()',
+          ...back.map((l) => `  ${l}`),
+          sh`      say "putting the previous versions back: @{BACK[*]:-(no part ran before)}"`,
+          sh`      if restore_switch_state ${vars} && { [ "@{#BACK[@]}" -eq 0 ] || compose_up_remote_many 0 "@{BACK[@]}"; }; then`,
+          sh`        [ "@{#BACK[@]}" -eq 0 ] || { if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi; }`,
+          '      else',
+          sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. The settings lines and override file from before are in $APP_DIR/.guildwise-switch-before-$SHORT, the images each part ran in $APP_DIR/.guildwise-previous-before-$SHORT; put them back by hand."`,
+          '      fi',
+          '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
+        ]
+      : [
+          '    else',
+          `      say ${shq(`automatic rollback is switched off; ${names} may be running the new version`)}`,
+        ]),
+    '    fi',
   ];
 }
 
@@ -1790,12 +1984,47 @@ function sshStepMany(s: DeployStep, i: number, env: SetupEnv): string[] | null {
         `  write_override_many ${pairs} || die "step ${stepNo}: could not write ${OVERRIDE_NAME} on the server (every part is put back)"`,
         'fi',
       ];
+    case 'set_image_var': {
+      if (!sshEnvMany(env)) return null;
+      const withLine = units.filter((u) => u.imageVar);
+      const withOv = units.filter((u) => !u.imageVar);
+      const plan = [
+        withLine.length
+          ? `set ${withLine.map((u) => `$${u.ivar}=$${u.tag} (now: \${${u.cur}:-not set})`).join(', ')} in $APP_DIR/.env`
+          : '',
+        withOv.length
+          ? `name ${withOv.map((u) => `$${u.tag} for $${u.svc}`).join(', ')} in $APP_DIR/${OVERRIDE_NAME}`
+          : `remove $APP_DIR/${OVERRIDE_NAME} if it is there`,
+      ]
+        .filter(Boolean)
+        .join('; ');
+      const args = [
+        String(withLine.length),
+        ...withLine.map((u) => `"$${u.ivar}" "$${u.tag}"`),
+        ...withOv.map((u) => `"$${u.svc}" "$${u.tag}"`),
+      ].join(' ');
+      return [
+        ...stepNumberComment(
+          i,
+          `switch the server to the new versions of ${names} together (.env lines; ${OVERRIDE_NAME})`,
+        ),
+        'if [ "$DRY_RUN" = 1 ]; then',
+        `  would "${plan}"`,
+        'else',
+        `  record_previous ${units.map((u) => `"$${u.svc}" "$${u.prev}"`).join(' ')} || die "step ${stepNo}: could not record the running images on the server; nothing was switched"`,
+        `  record_switch_state ${envVarArgs(units)} || die "step ${stepNo}: could not record the settings lines on the server; nothing was switched"`,
+        '  SWITCHED=1',
+        `  switch_many ${args} || die "step ${stepNo}: could not switch the settings lines and ${OVERRIDE_NAME} on the server (every part is put back)"`,
+        'fi',
+      ];
+    }
     case 'compose_up_remote':
       return [
         ...stepNumberComment(i, `restart only ${names} on the server, together`),
         'if [ "$DRY_RUN" = 1 ]; then',
         `  compose_up_remote_many 1 ${svcs}`,
         'else',
+        ...(sshEnvMany(env) ? ['  RESTARTED=1'] : []),
         `  if ! compose_up_remote_many 0 ${svcs}; then`,
         `    WAIT_OUT="$(wait_services_remote 0 ${pairs} || true)"`,
         `    BAD="$(printf '%s\\n' "$WAIT_OUT" | sed -n 's/^bad=//p' | head -n 1 | tr -cd 'A-Za-z0-9._ :()/-')"`,

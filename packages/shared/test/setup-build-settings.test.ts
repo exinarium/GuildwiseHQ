@@ -96,10 +96,8 @@ describe('build settings: the model', () => {
     );
   });
 
-  it('a server: other parts are refused with a settings line; build settings need the build on this computer', () => {
-    expect(issues(withBuild({}, { alsoRebuild: [{ service: 'w', imageName: 'w' }] })).join()).toMatch(
-      /settings line GUILDWISE_IMAGE is not used/,
-    );
+  it('a server: other parts are accepted with a settings line; build settings need the build on this computer', () => {
+    expect(issues(withBuild({}, { alsoRebuild: [{ service: 'w', imageName: 'w' }] }))).toEqual([]);
     expect(parseSetup(withBuild({}, { build: CLOUD.build })).ok).toBe(true);
   });
 

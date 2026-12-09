@@ -84,10 +84,10 @@ describe('a server with several rebuilt services: validation', () => {
     expect(issues(many(n, 'registry', {}, { registryPush: false }))).toEqual([]);
   });
 
-  it('refuses a settings line (also with a registry); accepts the registry method and build settings of an extra with build on the server', () => {
+  it("accepts the app's settings line (also with a registry), the registry method and build settings of an extra with build on the server", () => {
     const withVar = sshShipEnv({ ...base, imageVar: 'DEMO_IMAGE' });
     const a = { ...withVar, app: { ...withVar.app, alsoRebuild: EXTRA.slice(0, 1) } };
-    expect(issues(a).join()).toMatch(/settings line DEMO_IMAGE is not used/);
+    expect(issues(a)).toEqual([]);
 
     const reg = sshShipEnv({ ...base, method: 'registry', registry: '192.168.1.11:5000' });
     const b = { ...reg, app: { ...reg.app, alsoRebuild: EXTRA.slice(0, 1) } };
@@ -100,7 +100,7 @@ describe('a server with several rebuilt services: validation', () => {
       imageVar: 'DEMO_IMAGE',
     });
     const d = { ...regVar, app: { ...regVar.app, alsoRebuild: EXTRA.slice(0, 1) } };
-    expect(issues(d).join()).toMatch(/settings line DEMO_IMAGE is not used/);
+    expect(issues(d)).toEqual([]);
 
     const c = many(1, 'build_on_server', {
       alsoRebuild: [{ service: 'worker', imageName: 'demo-worker', build: { target: 'worker' } }],
