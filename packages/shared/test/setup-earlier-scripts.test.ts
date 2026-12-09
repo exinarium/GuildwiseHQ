@@ -1,0 +1,140 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  compileSetup,
+  type DeliverySetup,
+  earlierScriptsOf,
+  reservedBuildArgReason,
+  reservedNameIssues,
+  type SetupEnv,
+} from '../src/index.ts';
+import { FIRST_ADOPTER } from './setup-fixtures.ts';
+
+type Env = Record<string, unknown> & { app: Record<string, unknown>; steps: Array<{ kind: string }> };
+
+const BUILD = {
+  target: 'runtime',
+  args: [
+    { name: 'RUNNER_RELEASE', value: 'own-key' },
+    { name: 'AOM_RUNNER_RELEASE_PUBKEY', secret: 'UAT_RUNNER_PUBKEY' },
+  ],
+};
+
+/** The first adopter; `edit` changes its environments [uat (this computer), production (server, builds here)]. */
+function adopter(edit: (uat: Env, production: Env) => void = () => {}) {
+  const s = FIRST_ADOPTER() as unknown as { environments: Env[] };
+  const [u, p] = s.environments as [Env, Env];
+  edit(u, p);
+  return s;
+}
+
+function compiled(input: unknown, opts: Parameters<typeof compileSetup>[1] = {}) {
+  const r = compileSetup(input, opts);
+  if (!r.ok) throw new Error(r.issues.join('; '));
+  return r;
+}
+
+const envOf = (setup: DeliverySetup, name: string) =>
+  setup.environments.find((e) => e.name === name) as SetupEnv;
+
+const GOLDEN = readFileSync(new URL('./fixtures/setup/ssh-build-args-earlier.sh', import.meta.url), 'utf8');
+
+describe('earlierScriptsOf', () => {
+  it('reproduces, byte for byte, what the earlier generator wrote for a server that builds here with build settings', () => {
+    const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
+    const earlier = earlierScriptsOf(r.setup, envOf(r.setup, 'production'));
+    expect(earlier).toHaveLength(1);
+    expect(earlier[0]).toBe(GOLDEN);
+    // and the current script is different, so the two can be told apart
+    const now = r.files.find((f) => f.path === 'scripts/production.sh')?.content;
+    expect(now).not.toBe(GOLDEN);
+  });
+
+  it('is empty for a server without build settings', () => {
+    const r = compiled(adopter());
+    expect(earlierScriptsOf(r.setup, envOf(r.setup, 'production'))).toEqual([]);
+  });
+
+  it('is empty for an environment on this computer', () => {
+    const r = compiled(adopter((u) => (u.app = { ...u.app, build: BUILD })));
+    expect(earlierScriptsOf(r.setup, envOf(r.setup, 'uat'))).toEqual([]);
+  });
+
+  it('is empty when the environment copies the signed runner release (that step came with the current script)', () => {
+    const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
+    const env = envOf(r.setup, 'production');
+    const withCopy = {
+      ...env,
+      steps: [{ kind: 'copy_runner_release' }, ...env.steps],
+    } as unknown as SetupEnv;
+    expect(earlierScriptsOf(r.setup, withCopy)).toEqual([]);
+  });
+
+  it('is empty for custom, direct and own-script environments', () => {
+    const r = compiled(adopter((_, p) => (p.app = { ...p.app, build: BUILD })));
+    const env = envOf(r.setup, 'production');
+    expect(earlierScriptsOf(r.setup, { ...env, mode: 'custom' } as SetupEnv)).toEqual([]);
+    expect(earlierScriptsOf(r.setup, { ...env, runtime: 'direct' } as SetupEnv)).toEqual([]);
+    expect(
+      earlierScriptsOf(r.setup, { ...env, ownScript: { path: 'deploy/x.sh' } } as unknown as SetupEnv),
+    ).toEqual([]);
+  });
+});
+
+describe('reserved secret names', () => {
+  const issuesOf = (input: unknown) => {
+    const r = compileSetup(input);
+    return r.ok ? [] : r.issues;
+  };
+
+  it('refuses every environment secret with a reserved name, naming the secret and why', () => {
+    const issues = issuesOf(
+      adopter((_, p) => {
+        p.secrets = ['DOCKER_HOST', 'COMPOSE_FILE', 'TAG', 'API_TOKEN'];
+      }),
+    );
+    expect(issues).toEqual(
+      ['DOCKER_HOST', 'COMPOSE_FILE', 'TAG'].map(
+        (n) => `production: the secret ${n} cannot be used: ${reservedBuildArgReason(n)}. Rename the secret.`,
+      ),
+    );
+  });
+
+  it('accepts ordinary secret names', () => {
+    expect(issuesOf(adopter((_, p) => (p.secrets = ['API_TOKEN', 'DEPLOY_KEY'])))).toEqual([]);
+  });
+
+  it('checks the secrets of a hand-written (custom) environment too', () => {
+    const r = compiled(adopter());
+    const env = { ...envOf(r.setup, 'production'), mode: 'custom', secrets: ['PATH'] } as SetupEnv;
+    expect(reservedNameIssues(env)).toEqual([
+      `production: the secret PATH cannot be used: ${reservedBuildArgReason('PATH')}. Rename the secret.`,
+    ]);
+  });
+
+  it('reports a secret that a build argument reads once, with the build argument', () => {
+    const issues = issuesOf(
+      adopter((_, p) => {
+        p.app = { ...p.app, build: { args: [{ name: 'PUBKEY', secret: 'DOCKER_CONFIG' }] } };
+        p.secrets = ['DOCKER_CONFIG'];
+      }),
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain('the build argument PUBKEY of "app" reads the secret DOCKER_CONFIG');
+  });
+
+  it('still refuses reserved build argument names', () => {
+    const issues = issuesOf(
+      adopter((_, p) => (p.app = { ...p.app, build: { args: [{ name: 'PATH', value: 'x' }] } })),
+    );
+    expect(issues).toEqual([
+      `production: the build argument PATH of "app" cannot be used: ${reservedBuildArgReason('PATH')}. Rename the argument.`,
+    ]);
+  });
+
+  it('skipNameChecks compiles such a setup (classifying the scripts on disk only)', () => {
+    const input = adopter((_, p) => (p.secrets = ['DOCKER_HOST']));
+    expect(compileSetup(input).ok).toBe(false);
+    expect(compileSetup(input, { skipNameChecks: true }).ok).toBe(true);
+  });
+});
