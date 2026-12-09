@@ -1,0 +1,301 @@
+# GWP-186: Pin the owner-approved SDXL base 1.0 weights
+
+Status: design written. **The pin table is not filled in yet.** huggingface.co is not reachable from the design sandbox,
+so none of the values below have been read. The table must be filled from Hugging Face and approved by the owner before
+anything is pinned (see "Gate" below).
+
+## Question
+
+Release 1.11.0 is live, but generated covers are still off. The render worker logs
+`image jobs off: image model weights are not pinned (revision is not a 40-hex commit)` because `IMAGE_MODEL` in
+`packages/video/src/image-weights.ts` ships with `revision: ''` and `files: []` on purpose. What has to change to turn
+covers on without weakening the weight checks, and how do the pin values get from Hugging Face to the owner's approval
+and then into the code?
+
+## Findings
+
+### Code (read on base `f419bea3`)
+
+- `IMAGE_MODEL` (`packages/video/src/image-weights.ts:40-44`) is the only thing that changes. Each `WeightPin` holds
+  `path`, `url`, `sha256` and `bytes`. The URL is **stored per file**, not built at runtime, so the pinned data must
+  include the full URL (`https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/<revision>/<path>`).
+- `pinProblems()` (line 51) already refuses: a revision that is not 40 lowercase hex, an empty list, bad paths, any
+  extension other than `.safetensors/.json/.txt`, a SHA-256 that is not 64 lowercase hex, non-positive or non-integer
+  sizes, non-https URLs, URLs not at the pinned revision, duplicates and names longer than 120 characters. After the pin,
+  it must return `[]`. No change to it is needed.
+- `ensureWeights()` (169) downloads each missing file with no auth header, stops when a download is longer than `bytes`,
+  retries once when it is short, and refuses a SHA-256 mismatch (deletes the partial file and throws `WeightsRefused`).
+  `verifyWeights()` (210) hashes every file before every load and moves a mismatched file to quarantine. **Neither
+  changes.** Note: `bytes` matters as much as `sha256`. A wrong size makes a correct file fail as "larger than pinned"
+  or "short download", so sizes must be exact too.
+- Cache layout: `<AOM_IMAGE_WEIGHTS_DIR>/sdxl-base-1.0/<revision>/<path>` (`modelDir`, line 109). Files are made
+  read-only (0444) after verification. Nothing deletes them on restart, so they survive restarts and upgrades as long
+  as the directory is on a persistent volume and the revision does not change.
+- `imageModelVersion()` changes from `sdxl-base-1.0+unpinned` to `sdxl-base-1.0+<first 12 hex of revision>`. This is
+  the version reported to the server (`ImageWorker.weightsBody`, the "image jobs on" log line, the job-done line) and it
+  passes the shared fail schema (`^[A-Za-z0-9._+-]{1,60}$`). No test asserts `unpinned`.
+- `packages/video/assets/image-gen.py:93-98` loads with `StableDiffusionXLPipeline.from_pretrained(<modelDir>,
+  variant='fp16', use_safetensors=True, local_files_only=True)`. That needs exactly the diffusers fp16 layout in the
+  `IMAGE_MODEL` comment: `model_index.json`, the scheduler config, both text encoders, both tokenizers, the unet and the
+  vae. No other file is needed and none may be added.
+- Consumers that must keep working: `apps/server/src/video/image-worker.ts` (`start` calls the default
+  `ensureWeights`, so on the devbox the first `start()` after the upgrade downloads the weights before any image job is
+  claimed), `apps/server/src/video/remote-worker.ts:484` (`verifyWeights` before every model load) and
+  `packages/video/src/image-runtime.ts` (reads `IMAGE_MODEL.id` only). The server tests (`image-worker.test.ts`,
+  `image-worker-api.test.ts`) inject `ensureWeights: async () => {}` and `checkIsolation`, so pinning the real values
+  does **not** make any unit test reach the network.
+
+### Number of files: 18, not 19
+
+The list in the `IMAGE_MODEL` comment expands to **18** paths: 1 (`model_index.json`) + 1 (scheduler) + 2x2 (text
+encoders) + 2x4 (tokenizers) + 2 (unet) + 2 (vae). The card's test plan says "19 paths" and the GWP-145 ledger entry
+says "20 files", but both enumerate the same list, so those counts are miscounts. The test must assert the explicit list
+of 18 below, not a number taken from the card.
+
+### Things the card names that are not in this repository
+
+- `scripts/check-no-model-weights.sh` does not exist in core (no file, no CI reference). The builder should not
+  create it as part of this card. The check that matters is that the change commits no weight file. The builder states
+  `git diff --name-only <base>...HEAD` in the handoff (only `image-weights.ts`, its test, `docs/VIDEO-RENDERER.md` and
+  `CHANGELOG.md`), and the reviewer checks that no `*.safetensors`/`*.bin`/`*.ckpt`/`*.pt` file is tracked.
+- `/data/guildwise-render/image-weights` is set by Guildwise Cloud's `deploy/render-worker/render-worker.sh` for the
+  1.11 devbox. The read-only Cloud clone on this workstation is at 1.10.0 and does not have that code yet, so the path
+  and its persistence are taken from the card (existing behaviour) and must be confirmed on the devbox after release
+  (acceptance criterion 7).
+
+### Network
+
+`curl https://huggingface.co/...` from this design shift fails: `CONNECT tunnel failed, response 403`, "host is not
+on the allow list". `aom devops` is not available to this role. The table therefore cannot be filled in this shift.
+The values are **not** taken from memory, a mirror or a summary tool. A web fetcher that rewrites pages through a model
+cannot hash files locally and may garble 64-hex strings, so it is not an acceptable source either.
+
+## Options for getting the values
+
+| Option | Provenance | Effort / risk |
+| --- | --- | --- |
+| A. huggingface.co is allowed in the design sandbox for this card. The architect runs the collection below, writes the table into this report and raises the approval. | Best: commands and raw outputs are in the shift log, and a reviewer can repeat them if the allow-list also covers review. | An allow-list change has not always reached the next shift in time before (ledger 1dd3b8a3, the ffmpeg.org case). |
+| B. DevOps (or the owner) runs the same collection outside the sandbox and posts the raw output in the card thread. The architect copies it into the table, then raises the approval. | Good: same commands, same source (huggingface.co only). Precedent: GWP-65 (ledger da960dbe). | Values are copied by hand once more. The approval and review compare characters, so a copy error is caught. |
+| C. The owner types the table into the thread. | Weakest: the source is not shown. | Not recommended. |
+
+**Recommendation: B**, because it has worked before and needs no sandbox change. Choose A if huggingface.co will be
+allowed for design and review shifts anyway. In both cases the approval gate stays the same.
+
+## Value collection (exact procedure, huggingface.co only)
+
+Run outside any mirror, with no proxy that rewrites content. Nothing is installed, and the large safetensors files are
+not downloaded.
+
+```sh
+R=stabilityai/stable-diffusion-xl-base-1.0
+# 1. The current commit of main (40 hex)
+REV=$(curl -fsSL "https://huggingface.co/api/models/$R/revision/main" | jq -r .sha)
+echo "$REV" | grep -Eq '^[0-9a-f]{40}$' && echo "REV=$REV"
+
+# 2. Size and LFS oid (= SHA-256) of every pinned path, at that commit
+curl -fsSL -X POST "https://huggingface.co/api/models/$R/paths-info/$REV" \
+  -d expand=true \
+  -d paths=model_index.json -d paths=scheduler/scheduler_config.json \
+  -d paths=text_encoder/config.json -d paths=text_encoder/model.fp16.safetensors \
+  -d paths=text_encoder_2/config.json -d paths=text_encoder_2/model.fp16.safetensors \
+  -d paths=tokenizer/vocab.json -d paths=tokenizer/merges.txt \
+  -d paths=tokenizer/special_tokens_map.json -d paths=tokenizer/tokenizer_config.json \
+  -d paths=tokenizer_2/vocab.json -d paths=tokenizer_2/merges.txt \
+  -d paths=tokenizer_2/special_tokens_map.json -d paths=tokenizer_2/tokenizer_config.json \
+  -d paths=unet/config.json -d paths=unet/diffusion_pytorch_model.fp16.safetensors \
+  -d paths=vae/config.json -d paths=vae/diffusion_pytorch_model.fp16.safetensors \
+  > paths-info.json
+jq -r '.[] | [.path, .size, (.lfs.oid // "-")] | @tsv' paths-info.json
+
+# 3. Every path WITHOUT an lfs entry (the JSON/text files): download at the commit and hash locally
+d=$(mktemp -d)
+for p in $(jq -r '.[] | select(.lfs == null) | .path' paths-info.json); do
+  curl -fsSL "https://huggingface.co/$R/resolve/$REV/$p" -o "$d/$(echo "$p" | tr / .)"
+  printf '%s\t%s\t%s\n' "$p" "$(wc -c < "$d/$(echo "$p" | tr / .)")" "$(sha256sum "$d/$(echo "$p" | tr / .)" | cut -d' ' -f1)"
+done
+```
+
+Checks before the table goes for approval:
+
+- All 18 paths are present in `paths-info.json` and each is a `file` (not a directory). If any path is missing at the
+  commit, stop and ask: the list does not change without the owner.
+- For LFS files, `size` equals `lfs.size` and `lfs.oid` is 64 lowercase hex (some API versions return the oid with a
+  `sha256:` prefix: strip it).
+- For hashed files, the local `wc -c` equals the API `size`.
+- The four safetensors files together come to about 7 GB (the card's figure). This is only a sanity check, not a value
+  to pin.
+- If `main` moves between collection and approval, nothing is lost: the table is pinned to `REV`, not to `main`. If
+  the owner wants the newer commit instead, the table is collected again and goes back for approval.
+
+## Pin table (to be approved by the owner on the Desk)
+
+Model: `stabilityai/stable-diffusion-xl-base-1.0`, fp16 diffusers layout.
+
+**Revision:** `<40-hex commit: NOT YET COLLECTED>`
+
+| # | Path | Bytes | SHA-256 | Source |
+| --- | --- | --- | --- | --- |
+| 1 | `model_index.json` | — | — | local hash |
+| 2 | `scheduler/scheduler_config.json` | — | — | local hash |
+| 3 | `text_encoder/config.json` | — | — | local hash |
+| 4 | `text_encoder/model.fp16.safetensors` | — | — | LFS oid |
+| 5 | `text_encoder_2/config.json` | — | — | local hash |
+| 6 | `text_encoder_2/model.fp16.safetensors` | — | — | LFS oid |
+| 7 | `tokenizer/vocab.json` | — | — | local hash (or LFS oid if the API reports one) |
+| 8 | `tokenizer/merges.txt` | — | — | local hash (or LFS oid) |
+| 9 | `tokenizer/special_tokens_map.json` | — | — | local hash |
+| 10 | `tokenizer/tokenizer_config.json` | — | — | local hash |
+| 11 | `tokenizer_2/vocab.json` | — | — | local hash (or LFS oid) |
+| 12 | `tokenizer_2/merges.txt` | — | — | local hash (or LFS oid) |
+| 13 | `tokenizer_2/special_tokens_map.json` | — | — | local hash |
+| 14 | `tokenizer_2/tokenizer_config.json` | — | — | local hash |
+| 15 | `unet/config.json` | — | — | local hash |
+| 16 | `unet/diffusion_pytorch_model.fp16.safetensors` | — | — | LFS oid |
+| 17 | `vae/config.json` | — | — | local hash |
+| 18 | `vae/diffusion_pytorch_model.fp16.safetensors` | — | — | LFS oid |
+
+Every URL is `https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/<revision>/<path>`.
+
+## Gate
+
+1. The table above is filled in from Hugging Face only (option A or B).
+2. The filled table is raised to the owner as a blocking design approval. The owner approves that exact table on the
+   Desk, quoting or naming the revision.
+3. Only then does the card go to build. The builder copies the approved values character for character. Any value that
+   differs from the approved table (a moved commit, a size that does not match) sends the table back for approval. The
+   builder never fetches or changes a value itself.
+4. The reviewer compares the committed revision, sizes and digests character for character with the approved table.
+
+## Design (for the builder, once the table is approved)
+
+### 1. `packages/video/src/image-weights.ts`: data only
+
+Replace the `IMAGE_MODEL` literal and update its comment. Do not touch any function. Suggested shape (one constant
+for the revision and one small local helper so every URL is built the same way; the helper is plain data construction
+and changes no behaviour):
+
+```ts
+const SDXL_REPO = 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0';
+/** Owner-approved on <date> (GWP-186). */
+const SDXL_REVISION = '<approved 40-hex>';
+const sdxl = (path: string, bytes: number, sha256: string): WeightPin => ({
+  path,
+  url: `${SDXL_REPO}/resolve/${SDXL_REVISION}/${path}`,
+  sha256,
+  bytes,
+});
+
+/**
+ * huggingface.co/stabilityai/stable-diffusion-xl-base-1.0, the fp16 variant (diffusers layout), pinned at
+ * <revision>. The revision, sizes and SHA-256 values were approved by the owner; they come from Hugging Face only
+ * (LFS oid for the safetensors files, a download at the commit hashed locally for the JSON and text files). A new
+ * revision or any changed value needs a new approval. Only safetensors, JSON and text: never .bin, .ckpt or .pt.
+ * (keep the existing file list line from the current comment)
+ */
+export const IMAGE_MODEL: ImageModelPins = {
+  id: 'sdxl-base-1.0',
+  revision: SDXL_REVISION,
+  files: [
+    sdxl('model_index.json', <bytes>, '<sha256>'),
+    sdxl('scheduler/scheduler_config.json', <bytes>, '<sha256>'),
+    // ... all 18 rows of the approved table, in table order
+  ],
+};
+```
+
+Sizes are integers with no separators, or with `_` separators if the linter allows them. The values must equal the
+approved table exactly. Lowercase hex only.
+
+### 2. `packages/video/test/image-weights.test.ts`: new assertions, nothing removed
+
+Keep every existing test unchanged, in particular "a download that does not match its digest is deleted and refused"
+and "a tampered file is refused, moved to quarantine and never loaded". The existing first test
+(`IMAGE_MODEL.files.length === 0 || imagePinsReady()`) still passes after the pin; leave it as it is.
+
+Add a `describe('the built-in SDXL pins', ...)` block:
+
+```ts
+const SDXL_FILES = [
+  'model_index.json',
+  'scheduler/scheduler_config.json',
+  'text_encoder/config.json', 'text_encoder/model.fp16.safetensors',
+  'text_encoder_2/config.json', 'text_encoder_2/model.fp16.safetensors',
+  ...['tokenizer', 'tokenizer_2'].flatMap((t) =>
+    ['vocab.json', 'merges.txt', 'special_tokens_map.json', 'tokenizer_config.json'].map((f) => `${t}/${f}`)),
+  'unet/config.json', 'unet/diffusion_pytorch_model.fp16.safetensors',
+  'vae/config.json', 'vae/diffusion_pytorch_model.fp16.safetensors',
+];
+```
+
+Assertions:
+- `pinProblems(IMAGE_MODEL)` equals `[]` and `imagePinsReady()` is `true`.
+- `IMAGE_MODEL.id === 'sdxl-base-1.0'`, and `IMAGE_MODEL.revision` matches `/^[0-9a-f]{40}$/`.
+- The sorted list of paths equals the sorted `SDXL_FILES` (18 entries, no more and no fewer, no duplicates).
+- For every file: `url === \`https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/${IMAGE_MODEL.revision}/${path}\``,
+  `sha256` matches `/^[0-9a-f]{64}$/`, `bytes` is a positive integer, and the path matches
+  `/\.(safetensors|json|txt)$/` (no `.bin`, `.ckpt`, `.pt`, `.pkl`).
+- `imageModelVersion()` equals `` `sdxl-base-1.0+${IMAGE_MODEL.revision.slice(0, 12)}` ``.
+- Optional and recommended: the four `.safetensors` files are the ones under `text_encoder`, `text_encoder_2`, `unet`
+  and `vae`, and their total is between 6 and 8 GB. This catches a size typo of whole digits without restating the
+  table.
+
+Do not assert the literal digests in the test. That would only copy the table a second time. The reviewer checks
+the values against the Desk approval instead.
+
+No test may call the default `ensureWeights` or `verifyWeights` without `pins` and a fake `fetch`. The existing tests
+already pass both, so this is a rule for new tests only.
+
+### 3. `docs/VIDEO-RENDERER.md`, section "Images (local model)"
+
+- In **Model**: "Pinned: SDXL base 1.0 (`stabilityai/stable-diffusion-xl-base-1.0`, fp16) at revision `<40-hex>`,
+  owner-approved."
+- Replace "Until the pins are approved the list is empty and image jobs stay off with one log line." with the pinned
+  state: 18 files, about 7 GB. Then add one paragraph:
+  "On the devbox the cache is `/data/guildwise-render/image-weights`. When the worker starts with the pinned weights for
+  the first time, it downloads about 7 GB from huggingface.co into `sdxl-base-1.0/<revision>/` before it claims an
+  image job, and verifies every file by its SHA-256. The files are kept across worker restarts and upgrades and are not
+  downloaded again while the revision stays the same. A new pinned revision downloads into a new folder; remove the old
+  revision folder by hand to free the space."
+- Keep "about 8 GB free" in the env table.
+
+### 4. `CHANGELOG.md`, `## [Unreleased]`
+
+Add a `### Changed` (or `### Added`, whichever the release-notes flow expects for a feature switch-on) entry, for example:
+
+> - Generated covers are on. The render worker's image model is pinned to the owner-approved Stable Diffusion XL base
+>   1.0 weights (revision `<first 12 hex>`). On the devbox, the first image job after the upgrade downloads about 7 GB
+>   into `/data/guildwise-render/image-weights` and verifies every file by its SHA-256. The files are kept across restarts
+>   and upgrades. Posts keep their stock cover until a picture is made and chosen. See docs/VIDEO-RENDERER.md,
+>   "Images (local model)".
+
+## Acceptance criteria mapping
+
+| AC | Where it is met |
+| --- | --- |
+| 1. Table in the design, from HF only, owner-approved before any pin | "Pin table" and "Gate" in this report. Filled by option A/B, approved on the Desk before build. |
+| 2. Revision and files exactly as approved, 18 files, no extra, none missing | Design step 1. Test checks the path set, and the reviewer checks the values character for character. |
+| 3. Test: `pinProblems(IMAGE_MODEL)` empty, `imagePinsReady()` true | Design step 2. |
+| 4. Test: every URL is `.../resolve/<pinned revision>/<path>` | Design step 2 (exact string equality per file). |
+| 5. Digest-refusal test unchanged and green; packages/video and server image/remote worker suites green | Design step 2 removes nothing. Builder runs `packages/video` (vitest), `apps/server/test/image-worker.test.ts`, `image-worker-api.test.ts`, `remote-worker*.test.ts`. |
+| 6. Docs and release notes name model and revision, plus the 7 GB / path / persistence | Design steps 3 and 4. |
+| 7. Devbox: image jobs on, first job downloads and verifies, cover used in hero, og:image, IG/YT | Manual after release (DevOps/tester): `render-worker.sh status`, a new post, then a restart that downloads nothing. No code beyond the pin is needed. |
+
+## Risks
+
+- **A wrong size is as fatal as a wrong digest.** `downloadOnce` stops above `bytes` and retries below it. A mistyped
+  size fails a correct file. The approval and review check sizes too.
+- **First start downloads 7 GB inside `ImageWorker.start()`**, before image claims start. Video claims are not held up
+  (separate loop, `runWorkerLoops`). A slow link means covers start later, which is expected and documented.
+- **Every model load re-hashes about 7 GB** (`verifyWeights`), including after each idle unload (default 5 min). That
+  is existing behaviour (GWP-145) and adds seconds to a cold job. Not changed here.
+- **Disk:** an old revision folder is never deleted. That only matters for a future revision change; the docs say so.
+- **Upstream changes:** pinning by commit makes a later push to `main` harmless. If Hugging Face ever served different
+  bytes at the pinned commit, the digest check refuses them and the Desk item "The picture model on <worker> failed its
+  safety check" appears, which is the intended behaviour.
+- **Licence:** CreativeML Open RAIL++-M, already accepted in GWP-145. The weights are downloaded by the operator's host
+  and not redistributed. Nothing new.
+
+## Out of scope
+
+Guildwise Cloud (it gets the change through the usual core submodule bump), any change to download, verify or
+quarantine, cleaning old revision folders, and `scripts/check-no-model-weights.sh` (absent in core; see Findings).
