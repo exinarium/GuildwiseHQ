@@ -2638,7 +2638,17 @@ export class ShiftSupervisor {
           ? {
               dockerGate: {
                 ...s.docker.gate,
-                ...(msg.devops ? { owner: { requestId: msg.devops.requestId, shiftId: msg.shiftId } } : {}),
+                ...(msg.devops
+                  ? {
+                      owner: {
+                        requestId: msg.devops.requestId,
+                        shiftId: msg.shiftId,
+                        ...(msg.kind === 'card' && msg.brief.card?.ref
+                          ? { cardRef: msg.brief.card.ref }
+                          : {}),
+                      },
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -4345,6 +4355,34 @@ export class ShiftSupervisor {
         findings: [],
       };
     }
+  }
+
+  /**
+   * GWP-164 / GWP-183: what a `devops_done` report says about the conflict move and the containers is the runner's
+   * measurement; whatever the agent sent for them is dropped.
+   */
+  async withRequestContainers<R extends Extract<ShiftReport, { kind: 'outcome' }>>(
+    s: ActiveShift,
+    report: R,
+  ): Promise<R> {
+    if (!report.data) return report;
+    const { conflictMove: _forgedMove, containers: _forgedContainers, ...clean } = report.data;
+    const { msg } = s;
+    const listed =
+      msg.devops && !msg.devops.hygiene && s.docker?.state === 'gate'
+        ? await this.requestContainersFor(s)
+        : null;
+    return {
+      ...report,
+      ...(listed?.line ? { note: `${report.note.trimEnd()}\n\n${listed.line}`.slice(0, 20000) } : {}),
+      data: {
+        ...(s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean),
+        ...(listed?.containers ? { containers: listed.containers } : {}),
+        ...(listed?.line && typeof clean.summary === 'string'
+          ? { summary: `${clean.summary.trimEnd()}\n\n${listed.line}`.slice(0, 20000) }
+          : {}),
+      },
+    };
   }
 
   /** GWP-183: the containers of this DevOps request now (kept and to be removed), for its result. Never throws. */
@@ -6257,25 +6295,8 @@ export class ShiftSupervisor {
         toSend = { ...toSend, data: clean };
       }
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
-      if (report.outcomeId === 'devops_done' && toSend.data) {
-        const { conflictMove: _forgedMove, containers: _forgedContainers, ...clean } = toSend.data;
-        // GWP-183: the containers this request leaves or removes are the runner's measurement too
-        const listed =
-          msg.devops && !msg.devops.hygiene && s.docker?.state === 'gate'
-            ? await this.requestContainersFor(s)
-            : null;
-        toSend = {
-          ...toSend,
-          ...(listed?.line ? { note: `${toSend.note.trimEnd()}\n\n${listed.line}`.slice(0, 20000) } : {}),
-          data: {
-            ...(s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean),
-            ...(listed?.containers ? { containers: listed.containers } : {}),
-            ...(listed?.line && typeof clean.summary === 'string'
-              ? { summary: `${clean.summary.trimEnd()}\n\n${listed.line}`.slice(0, 20000) }
-              : {}),
-          },
-        };
-      }
+      if (report.outcomeId === 'devops_done' && toSend.data)
+        toSend = await this.withRequestContainers(s, toSend);
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).
