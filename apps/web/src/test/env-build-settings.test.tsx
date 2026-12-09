@@ -191,6 +191,34 @@ describe('a server with several rebuilt parts', () => {
     expect(screen.getByTestId('also-rebuild-registry')).toBeInTheDocument();
   });
 
+  it('offers a secret build argument for Build it on the server, for the app and another part', () => {
+    const stack = { services: [{ name: 'app' }, { name: 'postgres' }, { name: 'video-worker' }] } as never;
+    const answers = server({
+      method: 'build_on_server',
+      appBuild: { target: '', args: [{ name: 'A', kind: 'text', value: '' }] },
+      alsoRebuild: [
+        {
+          service: 'video-worker',
+          imageName: '',
+          build: { target: '', args: [{ name: 'B', kind: 'text', value: '' }] },
+        },
+      ],
+    });
+    render(<BuildSettings answers={answers} set={() => {}} stack={stack} />);
+    for (const id of ['build-app-arg-kind', 'build-video-worker-arg-kind']) {
+      const kind = screen.getByTestId(id);
+      expect(kind.querySelector('option[value="secret"]')).not.toBeNull();
+    }
+    const env = buildEnv(
+      server({
+        method: 'build_on_server',
+        appBuild: { target: '', args: [{ name: 'A', kind: 'secret', value: 'S1' }] },
+      }),
+    );
+    expect(env.app.build).toEqual({ args: [{ name: 'A', secret: 'S1' }] });
+    expect(DeliverySetupSchema.safeParse({ environments: [env] }).success).toBe(true);
+  });
+
   it('reads the other parts back from a stored server environment', () => {
     const env = buildEnv(server({ alsoRebuild: worker }));
     const again = answersFromEnv(env, { production: false });
