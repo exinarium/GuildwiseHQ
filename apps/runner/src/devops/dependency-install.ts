@@ -16,6 +16,7 @@ import { type IpcRpcResponse, parseYamlDocumentsLimited, parseYamlLimited } from
 import { underRoot } from '../box/folder-check.ts';
 import { allowScriptsHint } from '../policy/installs.ts';
 import { maskedPaths, SERVICE_HOME, sandboxCommand } from '../runs/sandbox.ts';
+import { HOST_LOCALE_CA_ENV } from '../runs/sandbox-env.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
@@ -527,7 +528,7 @@ export function scanWorkspaceDetailed(
 
 // ---------------------------------------------------------------- where and with what it runs
 
-const PASS = ['LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+const PASS = HOST_LOCALE_CA_ENV;
 
 /**
  * The whole environment of the install (nothing else is inherited): PATH, the sandbox HOME, temp, this worktree's own

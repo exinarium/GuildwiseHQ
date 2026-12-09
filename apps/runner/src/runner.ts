@@ -1214,6 +1214,7 @@ export class Runner {
       maxEnvironments: () => this.freshConfig().maxRunEnvironments,
       portRange: () => this.freshConfig().runPortRange,
       pathDirs: () => this.toolchains.resolve().pathDirs,
+      toolchainEnv: () => this.toolchains.resolve().env,
       browsersPath: () => {
         const root = opts.toolchainsRoot ?? toolchainsRoot();
         const p = playwrightBrowsersPath(root);

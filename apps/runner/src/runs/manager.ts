@@ -72,6 +72,7 @@ import {
   SERVICE_HOME,
   ServiceLauncher,
   sandboxCommand,
+  sandboxHostEnv,
   scopeCommand,
   scrubEnv,
   TEST_ROOT_ENV,
@@ -149,6 +150,8 @@ export interface RunManagerDeps {
   portRange(): PortRange;
   /** Directories for the front of PATH (the registered toolchains). */
   pathDirs?(): string[];
+  /** Variables of the registered and detected toolchains (JAVA_HOME, DOTNET_ROOT, ...), already checked by the registry. */
+  toolchainEnv?(): Record<string, string>;
   /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`) when it exists and the tool folder verified. */
   browsersPath?(): string | undefined;
   fetchImpl?: typeof fetch;
@@ -1336,7 +1339,9 @@ export class RunManager {
 
   private baseEnv(sandboxed = false): Record<string, string> {
     const out: Record<string, string> = {};
-    if (sandboxed) Object.assign(out, scrubEnv(process.env));
+    // Sandboxed: named variables only (sandboxHostEnv). There is deliberately no way to inherit the whole host
+    // environment: a launch that needs more passes it by name (`extraEnv`, or a named entry in runs/sandbox-env.ts).
+    if (sandboxed) Object.assign(out, sandboxHostEnv(process.env, this.deps.toolchainEnv?.() ?? {}));
     else
       for (const [k, v] of Object.entries(process.env))
         if (v !== undefined && !k.startsWith('AOM_')) out[k] = v;

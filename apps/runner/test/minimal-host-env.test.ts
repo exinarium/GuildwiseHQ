@@ -11,7 +11,7 @@ import { capture, type LaunchOptions, runHandoffChecks, withExtraEnv } from '../
 import { type CiJobsInput, runCiJobs } from '../src/ci/run-jobs.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { RunManager } from '../src/runs/manager.ts';
-import { ServiceLauncher } from '../src/runs/sandbox.ts';
+import { ServiceLauncher, sandboxHostEnv } from '../src/runs/sandbox.ts';
 import { prepareWorktree } from '../src/toolchain/prepare-worktree.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -32,6 +32,7 @@ const sandboxed = (pathDirs: string[] = []) =>
     portRange: () => ({ from: 43000, to: 43010 }),
     realHome: '/nonexistent-home',
     pathDirs: () => pathDirs,
+    toolchainEnv: () => ({ DOTNET_ROOT: '/opt/dotnet' }),
     sandboxMode: () => ({ mode: 'required' as const, allowUnsandboxed: false }),
     launcher: new ServiceLauncher({
       platform: 'linux',
@@ -172,11 +173,12 @@ describe('minimal host environment of the bwrap process', () => {
     expect(l.args.slice(0, 2)).toEqual(['--args', '3']);
     expect(Object.keys(l.env).sort()).toEqual(HOST_KEYS);
     expect(l.env).not.toHaveProperty('RUNNER_ONLY');
-    expect(setenvs(l.fdArgs ?? []).RUNNER_ONLY).toBe('x');
+    // inside the box only named variables come from the runner's environment: an unknown one does not
+    expect(setenvs(l.fdArgs ?? [])).not.toHaveProperty('RUNNER_ONLY');
   });
 
   it('a CI job: glibc variables never reach the host env or the sandbox; ordinary ones do, inside only', async () => {
-    // the runner's own environment must not add the names under test (the inner env keeps it as today)
+    // the runner's own environment must not add the names under test (the inner env is an allow-list, so none of them can come from here)
     for (const k of GLIBC) vi.stubEnv(k, undefined);
     vi.stubEnv('RUNNER_ONLY', 'x');
     const mgr = sandboxed();
@@ -317,19 +319,46 @@ describe('minimal host environment of the bwrap process', () => {
   });
 });
 
-const MARKERS = ['GWP_FAKE_API_TOKEN', 'RUNNER_ONLY', 'LD_PRELOAD', 'GLIBC_TUNABLES', 'MALLOC_ARENA_MAX'];
+const GLIBC_UNSECURE = ['NLSPATH', 'HOSTALIASES', 'RES_OPTIONS', 'LOCALDOMAIN', 'TZDIR', 'GETCONF_DIR'];
+const MARKERS = [
+  'FOO_SECRET',
+  'GWP_FAKE_API_TOKEN',
+  'RUNNER_ONLY',
+  'LD_PRELOAD',
+  'NODE_OPTIONS',
+  'GLIBC_TUNABLES',
+  'MALLOC_ARENA_MAX',
+  ...GLIBC_UNSECURE,
+];
 function stubMarkers(): void {
+  vi.stubEnv('FOO_SECRET', '1');
   vi.stubEnv('GWP_FAKE_API_TOKEN', 'fake-marker');
   vi.stubEnv('RUNNER_ONLY', 'x');
-  vi.stubEnv('LD_PRELOAD', '');
+  vi.stubEnv('LD_PRELOAD', 'libnone-test.so');
+  vi.stubEnv('NODE_OPTIONS', '--require=/x.js');
   vi.stubEnv('GLIBC_TUNABLES', 'glibc.malloc.check=0');
   vi.stubEnv('MALLOC_ARENA_MAX', '2');
+  for (const k of GLIBC_UNSECURE) vi.stubEnv(k, '/x');
+  // what a sandboxed launch really takes from the host, by name
+  vi.stubEnv('LANG', 'en_US.UTF-8');
+  vi.stubEnv('HTTPS_PROXY', 'http://proxy.test:3128');
+  vi.stubEnv('JAVA_HOME', '/opt/jdk');
 }
 function expectMinimal(s: Spawned): void {
   expect(Object.keys(s.env).sort()).toEqual(HOST_KEYS);
   for (const k of MARKERS) expect(s.env).not.toHaveProperty(k);
   expect(s.args.slice(0, 2)).toEqual(['--args', '3']);
   expect(s.args.join('\0')).not.toContain('fake-marker');
+  // inside the box too: an allow-list, not a copy of the runner's environment
+  const inner = setenvs(s.fd3);
+  for (const k of MARKERS) expect(inner).not.toHaveProperty(k);
+  expect(inner).toMatchObject({
+    LANG: 'en_US.UTF-8',
+    HTTPS_PROXY: 'http://proxy.test:3128',
+    JAVA_HOME: '/opt/jdk',
+    DOTNET_ROOT: '/opt/dotnet',
+  });
+  expect(inner.PATH).toBeTruthy();
 }
 
 describe('every sandboxed launch has the minimal host env (GWP-107)', () => {
@@ -438,7 +467,12 @@ describe('every sandboxed launch has the minimal host env (GWP-107)', () => {
       PORT: '43001',
       HOME: '/tmp/home',
       TMPDIR: '/tmp',
+      LANG: 'en_US.UTF-8',
+      HTTPS_PROXY: 'http://proxy.test:3128',
+      JAVA_HOME: '/opt/jdk',
+      DOTNET_ROOT: '/opt/dotnet',
     });
+    for (const k of MARKERS) expect(setenvs(l.fdArgs ?? [])).not.toHaveProperty(k);
   });
 
   it('scoped service: bus variables go to systemd-run only, bwrap still reads fd 3', async () => {
@@ -460,5 +494,34 @@ describe('every sandboxed launch has the minimal host env (GWP-107)', () => {
     expect(l.env.XDG_RUNTIME_DIR).toBe('/run/user/1');
     expect(l.fdArgs?.[0]).toBe('--clearenv');
     expect(setenvs(l.fdArgs ?? [])).not.toHaveProperty('XDG_RUNTIME_DIR');
+  });
+});
+
+describe('sandboxHostEnv', () => {
+  it('passes named variables only; a secret-looking toolchain root is left out; the toolchain env wins', () => {
+    const env = sandboxHostEnv(
+      {
+        PATH: '/usr/bin',
+        LANG: 'C',
+        HTTP_PROXY: 'http://p:1',
+        USER: 'u',
+        JAVA_HOME: '/opt/jdk',
+        GOPATH: 'ghp_0123456789abcdef0123456789abcdef0123',
+        DOTNET_ROOT: '/host/dotnet',
+        LD_PRELOAD: 'x.so',
+        NODE_OPTIONS: '--require=/x.js',
+        FOO_SECRET: '1',
+        UNKNOWN_VAR: 'y',
+      },
+      { DOTNET_ROOT: '/reg/dotnet' },
+    );
+    expect(env).toEqual({
+      PATH: '/usr/bin',
+      LANG: 'C',
+      HTTP_PROXY: 'http://p:1',
+      USER: 'u',
+      JAVA_HOME: '/opt/jdk',
+      DOTNET_ROOT: '/reg/dotnet',
+    });
   });
 });

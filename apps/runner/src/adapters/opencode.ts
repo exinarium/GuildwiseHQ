@@ -570,6 +570,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
           ...(script ? [dirname(script)] : []),
           ...opencodeInstallDirs(this.cfg.bin),
           ...(('addDirs' in input ? input.addDirs : []) ?? []),
+          // the folder of all sessions is read-only: another live session's folder cannot be changed from this box
+          join(ohome, AOM_SESSIONS_DIR),
           // GWP-77: the session's own files, a read-only bind inside the writable home
           own.dir,
         ],

@@ -22,8 +22,8 @@ export const OFFLINE_INSTALL =
   /ERR_PNPM_NO_OFFLINE_META|ERR_PNPM_NO_OFFLINE_TARBALL|ENOTCACHED|EAI_AGAIN|getaddrinfo/;
 
 /**
- * A job's or step's own variables without the names the runner manages (LD_*, BASH_ENV, GIT_*, glibc's GLIBC_TUNABLES,
- * GCONV_PATH, LOCPATH and MALLOC_*, …). These variables reach only the sandbox (bwrap `--setenv` over fd 3), never the
+ * A job's or step's own variables without the names the runner manages (LD_*, BASH_ENV, GIT_*, and every glibc name of
+ * `isGlibcUnsafeEnv`, the same list the deploy env strips, …). These variables reach only the sandbox (bwrap `--setenv` over fd 3), never the
  * host process; this is a second line of defence for a definition that skipped validation. `dropped` names what was left out.
  */
 export function ciOwnEnv(env: Record<string, string> | undefined): {

@@ -986,6 +986,9 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(script ? [dirname(script)] : []),
       ...geminiInstallDirs(this.cfg.bin),
       ...(input.addDirs ?? []),
+      // the folder of all sessions is read-only: another live session's own folder (its skills.json) cannot be created,
+      // changed or removed from this box; the own folder is a separate (read-only) bind below it
+      join(ghome, AOM_SESSIONS_DIR),
       ...ownPaths,
     ];
     const gitDirs = gitCommonDirs(input.cwd);

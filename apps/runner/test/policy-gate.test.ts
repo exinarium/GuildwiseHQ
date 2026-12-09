@@ -1,4 +1,4 @@
-import type { DeployExecPayload } from '@aom/shared';
+import { type DeployExecPayload, GLIBC_LOADER_ENV, GLIBC_UNSECURE_ENV, isCiReservedEnv } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { deployPinHashes, isStrippedDeployVar, stripDeployEnv } from '../src/policy/deploy-pin.ts';
 import {
@@ -416,12 +416,26 @@ describe('deploy env stripping', () => {
       'MALLOC_PERTURB_',
     ];
     const stripped = stripDeployEnv(
-      { ...Object.fromEntries(glibc.map((k) => [k, 'x'])), APP_NAME: 'keep', TZDIR: 'keep' },
+      { ...Object.fromEntries(glibc.map((k) => [k, 'x'])), APP_NAME: 'keep' },
       '/bin',
     );
-    expect(stripped).toEqual({ APP_NAME: 'keep', TZDIR: 'keep', PATH: '/bin' });
+    expect(stripped).toEqual({ APP_NAME: 'keep', PATH: '/bin' });
     for (const k of glibc) expect(isStrippedDeployVar(k)).toBe(true);
     expect(isStrippedDeployVar('APP_NAME')).toBe(false);
+  });
+
+  // the rest of glibc's UNSECURE_ENVVARS: refused by CI and stripped for deploys, from one shared list (GWP-175)
+  it.each([...GLIBC_UNSECURE_ENV])('%s is stripped from a deploy env and reserved for CI', (name) => {
+    expect(stripDeployEnv({ [name]: 'v', KEEP: '1' }, '/usr/bin')).toEqual({ KEEP: '1', PATH: '/usr/bin' });
+    expect(isStrippedDeployVar(name)).toBe(true);
+    expect(isCiReservedEnv(name)).toBe(true);
+  });
+
+  it('the deploy strip and the CI refusal cover the same glibc names (no drift)', () => {
+    for (const n of [...GLIBC_LOADER_ENV, ...GLIBC_UNSECURE_ENV, 'MALLOC_ARENA_MAX']) {
+      expect(isStrippedDeployVar(n), n).toBe(true);
+      expect(isCiReservedEnv(n), n).toBe(true);
+    }
   });
 });
 

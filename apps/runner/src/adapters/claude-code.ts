@@ -142,6 +142,7 @@ import {
   gitDirsOf,
   isReadOnlyWorktreeRole,
   type LaunchSettings,
+  type SandboxMode,
   type SandboxState,
   sandboxMissing,
   sandboxState,
@@ -415,6 +416,17 @@ export const INSTRUCTIONS_FILE = 'instructions.md';
  * two: an older CLI exits with "unknown option" (seen on 2.1.221), while a version below this one only loses the flag.
  */
 export const SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION = '2.1.267';
+
+/** Oldest Claude Code the runner drives at all. */
+export const CLAUDE_MIN_VERSION = '2.1';
+/** Oldest Claude Code with the permission/sandbox settings the runner writes (blockReadsOutsideWorkingDirectories). */
+export const CLAUDE_SANDBOX_MIN_VERSION = '2.1.257';
+
+/** Does this Claude Code version meet the runner's minimum for this sandbox mode? */
+export function claudeVersionSupported(version: string, sandbox: SandboxMode): boolean {
+  if (!versionAtLeast(version, CLAUDE_MIN_VERSION)) return false;
+  return sandbox === 'off' || versionAtLeast(version, CLAUDE_SANDBOX_MIN_VERSION);
+}
 
 const warnStderr = (m: string): void => {
   process.stderr.write(`WARN claude: ${m}\n`);
@@ -1444,15 +1456,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
       }
       this.cliVersion = m[0];
-      const major = Number(m[1]);
-      const minor = Number(m[2]);
-      let ok = major > 2 || (major === 2 && minor >= 1);
       // The permission/sandbox settings used below need 2.1.257 (blockReadsOutsideWorkingDirectories).
-      if (
-        this.cfg.sandbox !== 'off' &&
-        !(major > 2 || (major === 2 && minor >= 1 && Number(m[3] ?? 0) >= 257))
-      )
-        ok = false;
+      let ok = claudeVersionSupported(m[0], this.cfg.sandbox);
       // `unavailable`: required and missing, or best_effort without the allowUnsandboxed acknowledgement.
       if (sb.state === 'unavailable') ok = false;
       // No account can take a shift (every login expired or never completed, or every usage limit hit): the runtime is
