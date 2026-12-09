@@ -100,6 +100,10 @@ Pushing and pulling several images is a small loop, but no acceptance criterion 
 matrix. **Choice: refuse it for now** with a plain message ("Rebuilding several parts on a server works with Build here
 and copy it, or Build it on the server; not yet with a registry."). Follow-up on the backlog.
 
+Update: the registry method with several services is designed in
+`docs/investigations/GWP-217-server-ssh-environments-several-rebuilt-compose-se.md` (every image pushed, every image pulled
+before the switch, then the same override switch and rollback as here).
+
 ### C. How a start/health failure names the service
 
 | Option | Names the service | Cost |
