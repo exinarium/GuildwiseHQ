@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { rm as fsRm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import type { RunDockerOff } from '@aom/shared';
 import {
   type IntegrationSuite,
@@ -26,9 +27,15 @@ import { failingTestFiles, failingTests, postMergeRunId, unitCounts } from './un
  * `AOM_TEST_RUN_ID` (`p…`). One run at a time, in a queue of its own; it waits while the workstation is busy (handoff
  * checks, CI, every shift slot taken) and yields again before every image build and suite; with a server announcing
  * `post-merge-progress:2` it reports `waiting`/`resumed` around those waits so the server deadline covers them. Its
- * processes run niced. It never takes a shift slot and
- * does not hold a runner restart. Whatever happens is an answer, never an exception.
+ * processes run niced. It never takes a shift slot and does not hold a runner restart: the checkout of a run a restart
+ * cut is removed (with its worktree entry) when the run is answered `interrupted` and at runner start
+ * (`sweepLeftCheckouts`). Whatever happens is an answer, never an exception.
  */
+
+/** How long the `interrupted` answer waits for the left checkout to be removed; the removal goes on after it. */
+export const POST_MERGE_CLEANUP_WAIT_MS = 10_000;
+const CLEANUP_GIT_TIMEOUT_MS = 60_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const KEEP_LOG_RUNS = 20;
 export const POST_MERGE_IDLE_POLL_MS = 15_000;
@@ -82,6 +89,15 @@ export interface PostMergeRunsDeps {
   spawnImpl?: typeof nodeSpawn;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** Tests swap these: git in the clone, the recursive folder removal. */
+  git?: (
+    cwd: string,
+    args: string[],
+    o?: { timeoutMs?: number },
+  ) => Promise<{ exitCode: number; stderr: string }>;
+  rm?: (path: string) => Promise<void>;
+  /** How long the interrupted answer waits for the checkout cleanup (default POST_MERGE_CLEANUP_WAIT_MS). */
+  cleanupWaitMs?: number;
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -105,6 +121,7 @@ export class PostMergeRuns {
   private readonly log: Logger;
   private readonly inflight = new Map<string, Promise<PostMergeRunResult>>();
   private chain: Promise<unknown> = Promise.resolve();
+  private readonly cleaning = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: PostMergeRunsDeps) {
     this.log = deps.log ?? nullLogger;
@@ -132,8 +149,12 @@ export class PostMergeRuns {
         // unreadable: answered below as interrupted
       }
     }
-    if (existsSync(join(dir, 'started.json')))
-      return Promise.resolve(this.notRun(p, 'interrupted', 'the workstation restarted during the run'));
+    if (existsSync(join(dir, 'started.json'))) {
+      const answer = this.notRun(p, 'interrupted', 'the workstation restarted during the run');
+      return this.boundedCleanup(this.removeLeftCheckout(p.runId, p.repo.remoteUrlNormalized)).then(
+        () => answer,
+      );
+    }
     const job = this.chain
       .catch(() => undefined)
       .then(() => this.execute(p))
@@ -151,6 +172,102 @@ export class PostMergeRuns {
     this.chain = job;
     this.inflight.set(p.runId, job);
     return job;
+  }
+
+  /** Resolves when `job` ends or after the cleanup wait, whichever comes first; never rejects. */
+  private boundedCleanup(job: Promise<void>): Promise<void> {
+    const waitMs = this.deps.cleanupWaitMs ?? POST_MERGE_CLEANUP_WAIT_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const bound = new Promise<void>((r) => {
+      timer = setTimeout(r, waitMs);
+      timer.unref?.();
+    });
+    return Promise.race([job.catch(() => undefined), bound]).finally(() => clearTimeout(timer));
+  }
+
+  /** Removes the checkout a cut run left behind and its worktree entry. Never throws; one cleanup per run id at a time. */
+  private removeLeftCheckout(runId: string, remote: string | null): Promise<void> {
+    if (this.inflight.has(runId)) return Promise.resolve(); // never the active run
+    const going = this.cleaning.get(runId);
+    if (going) return going;
+    const job = this.doRemoveLeftCheckout(runId, remote)
+      .catch((err) =>
+        this.log.warn(`post-merge ${runId}: the left checkout could not be removed: ${errText(err)}`),
+      )
+      .finally(() => this.cleaning.delete(runId));
+    this.cleaning.set(runId, job);
+    return job;
+  }
+
+  private async doRemoveLeftCheckout(runId: string, remote: string | null): Promise<void> {
+    const base = resolve(this.deps.root, 'post-merge');
+    const dest = resolve(base, runId, 'checkout');
+    // exactly <root>/post-merge/<runId>/checkout, runId one plain segment
+    if (
+      !UUID_RE.test(runId) ||
+      dest !== resolve(this.dir(runId), 'checkout') ||
+      dirname(dirname(dest)) !== base
+    ) {
+      this.log.warn(`post-merge ${runId}: refused to remove ${dest}`);
+      return;
+    }
+    const git = this.deps.git ?? (await import('../git/git.ts')).git;
+    const rmDir = this.deps.rm ?? ((path: string) => fsRm(path, { recursive: true, force: true }));
+    const repo = remote ? await this.deps.findRepo(remote).catch(() => undefined) : undefined;
+    let removed = false;
+    // a folder already gone needs no remove (git refuses a path it does not list); the prune below drops its entry
+    if (repo && existsSync(dest)) {
+      const r = await git(repo.localPath, ['worktree', 'remove', '--force', dest], {
+        timeoutMs: CLEANUP_GIT_TIMEOUT_MS,
+      }).catch((err) => ({ exitCode: -1, stderr: errText(err) }));
+      removed = r.exitCode === 0;
+      if (!removed)
+        this.log.warn(`post-merge ${runId}: git worktree remove failed: ${r.stderr.trim().slice(0, 200)}`);
+    }
+    // async: a node_modules tree must not block the event loop; force: a missing folder is fine
+    await rmDir(dest);
+    if (repo && !removed) {
+      const pr = await git(repo.localPath, ['worktree', 'prune'], {
+        timeoutMs: CLEANUP_GIT_TIMEOUT_MS,
+      }).catch((err) => ({ exitCode: -1, stderr: errText(err) }));
+      if (pr.exitCode !== 0)
+        this.log.warn(`post-merge ${runId}: git worktree prune failed: ${pr.stderr.trim().slice(0, 200)}`);
+    }
+    this.log.info(`post-merge ${runId}: removed the checkout a restart left behind`);
+  }
+
+  /** At runner start: removes the checkouts of runs a restart cut (started.json, no result.json), never an active one. */
+  async sweepLeftCheckouts(): Promise<number> {
+    const base = join(this.deps.root, 'post-merge');
+    let names: string[];
+    try {
+      names = readdirSync(base, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+    } catch {
+      return 0; // no post-merge folder yet
+    }
+    let n = 0;
+    for (const runId of names) {
+      if (!UUID_RE.test(runId) || this.inflight.has(runId)) continue;
+      const dir = this.dir(runId);
+      if (
+        !existsSync(join(dir, 'checkout')) ||
+        !existsSync(join(dir, 'started.json')) ||
+        existsSync(join(dir, 'result.json'))
+      )
+        continue;
+      let remote: string | null = null;
+      try {
+        const s = JSON.parse(readFileSync(join(dir, 'started.json'), 'utf8')) as { remote?: unknown };
+        remote = typeof s?.remote === 'string' ? s.remote : null;
+      } catch {
+        // an unreadable started.json: the folder is still removed, the regular worktree sweep prunes
+      }
+      await this.removeLeftCheckout(runId, remote);
+      n++;
+    }
+    return n;
   }
 
   private notRun(
@@ -194,7 +311,10 @@ export class PostMergeRuns {
     const started = now();
     const dir = this.dir(p.runId);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'started.json'), JSON.stringify({ at: started }));
+    writeFileSync(
+      join(dir, 'started.json'),
+      JSON.stringify({ at: started, remote: p.repo.remoteUrlNormalized }),
+    );
     this.deps.send?.('postmerge.progress', { runId: p.runId, phase: 'started' });
     const checkoutImpl = this.deps.checkout ?? (await import('../delivery/checkout.ts')).detachedCheckout;
     let co: DetachedCheckout;
