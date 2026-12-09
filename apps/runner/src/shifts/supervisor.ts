@@ -633,6 +633,8 @@ export interface SupervisorDeps {
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
   conflictSubmitWaitMs?: number;
+  /** Test hook: how long the shift end waits for aborted conflict checks to be reaped (default `CONFLICT_ABORT_GRACE_MS`). */
+  conflictAbortGraceMs?: number;
   /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
   checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
@@ -778,6 +780,8 @@ interface ActiveShift {
   conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
   /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
   conflictMove?: ConflictMove;
+  /** GWP-168: the shift was stopped before the runner moved the branch; nothing was moved or reported. */
+  conflictAborted?: boolean;
   /**
    * GWP-164: the terminal report of a conflict shift being submitted (the runner's checks can take minutes). A second
    * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
@@ -1248,6 +1252,7 @@ export class ShiftSupervisor {
       if (shift.graceTimer) clearTimeout(shift.graceTimer);
       shift.forwards?.close();
       shift.checkAbort?.abort();
+      shift.stopAbort.abort();
       shift.releaseWorktree?.();
       shift.releaseCardBarrier?.();
       // GWP-158: the scratch clone is moved aside while the shift still holds its request (no next shift of the same
@@ -2770,6 +2775,12 @@ export class ShiftSupervisor {
       const bound = this.deps.conflictSubmitWaitMs ?? CONFLICT_SUBMIT_WAIT_MS;
       const w = await settleWithin(s.conflictSubmit, bound, s.stopAbort.signal);
       const tag = msg.shiftId.slice(0, 8);
+      // the shift end gives up its wait: stop the checks too, so nothing is moved or reported after shift.ended
+      if (w.kind === 'timeout') s.stopAbort.abort();
+      if (w.kind === 'aborted' || w.kind === 'timeout') {
+        // the checks die within the kill grace: wait that long so no install or check process outlives shift.ended
+        await settleWithin(s.conflictSubmit, this.deps.conflictAbortGraceMs ?? CONFLICT_ABORT_GRACE_MS);
+      }
       if (w.kind === 'rejected')
         this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
       else if (w.kind === 'timeout') {
@@ -5499,7 +5510,7 @@ export class ShiftSupervisor {
       await this.applyConflictFf(s, report);
     } catch (err) {
       const c = s.conflictFf;
-      if (c?.done && !s.conflictMove)
+      if (c?.done && !s.conflictMove && !s.stopAbort.signal.aborted)
         s.conflictMove = {
           target: c.target.kind,
           branch: c.target.branch.slice(0, 300),
@@ -5559,9 +5570,20 @@ export class ShiftSupervisor {
       s.conflictRead = read.catch(() => undefined);
       const q = await read;
       if (!q.ok) return notMoved(q.reason);
+      const stoppedBeforeMove = () => {
+        if (!s.stopAbort.signal.aborted) return false;
+        s.conflictAborted = true;
+        this.log.info(`shift ${shiftTag}: the shift was stopped; ${c.target.branch} was not moved`);
+        return true;
+      };
       const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      if (pre.aborted) {
+        s.conflictAborted = true;
+        return;
+      }
       if (pre.refused !== null) return setAside(pre.refused, pre.by, q.ref);
       notRun = pre.notRun;
+      if (stoppedBeforeMove()) return;
       try {
         await promoteHandover(c.target.repoPath, q.name, q.sha);
       } catch (err) {
@@ -5569,6 +5591,11 @@ export class ShiftSupervisor {
       }
       checkedSha = q.sha;
       quarantineRef = q.ref;
+    }
+    if (!s.scratchClone && s.stopAbort.signal.aborted) {
+      s.conflictAborted = true;
+      this.log.info(`shift ${shiftTag}: the shift was stopped; ${c.target.branch} was not moved`);
+      return;
     }
     const r = await applyConflictResolution({
       target: c.target,
@@ -5583,7 +5610,7 @@ export class ShiftSupervisor {
         note: `${c.target.branch} was not moved: ${String(err)}`,
       }),
     );
-    this.addProgress(s, 'status', r.note);
+    if (!s.stopAbort.signal.aborted) this.addProgress(s, 'status', r.note);
     (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${shiftTag}: ${r.note}`);
     if (r.moved) {
       const sha =
@@ -5592,7 +5619,7 @@ export class ShiftSupervisor {
           await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined)
         )?.stdout.trim();
       move({ status: 'applied', ...(sha ? { sha: sha.slice(0, 64) } : {}), checksNotRun: notRun });
-      if (notRun.length)
+      if (notRun.length && !s.stopAbort.signal.aborted)
         this.addProgress(
           s,
           'status',
@@ -5639,6 +5666,15 @@ export class ShiftSupervisor {
         })),
       };
     const shiftKey = s.msg.shiftId.slice(0, 8);
+    // GWP-168: the shift-lifetime stop signal; an aborted run is never classified (it would read as "could not run")
+    const signal = s.stopAbort.signal;
+    const aborted = (): PreMoveResult => {
+      this.log.info(
+        `shift ${shiftKey}: the shift was stopped during the checks before the move; nothing was moved or reported`,
+      );
+      return { refused: null, aborted: true };
+    };
+    if (signal.aborted) return aborted();
     // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox; under
     // the runner's data folder, so the offline install links from the shared store on the same file system
     const parent = join(this.deps.paths.root, 'conflict-checks');
@@ -5655,6 +5691,7 @@ export class ShiftSupervisor {
       // offline submodule fill: only registered local clones that already hold the pinned commit (no fetch, no url)
       let submodules: PrepStep | undefined;
       let filled: string[] = [];
+      if (signal.aborted) return aborted();
       if (existsSync(join(wt, '.gitmodules'))) {
         const t = Date.now();
         let fills: SubmoduleFill[];
@@ -5670,6 +5707,7 @@ export class ShiftSupervisor {
         submodules = fills.length ? submodulesStepOf(fills, Date.now() - t) : undefined;
         filled = fills.filter((f) => f.status === 'filled' || f.status === 'present').map((f) => f.path);
       }
+      if (signal.aborted) return aborted();
       this.addProgress(s, 'status', 'installing the dependencies for the checks before the move (offline)');
       this.flushProgress(s);
       let prep: PrepResult;
@@ -5683,6 +5721,7 @@ export class ShiftSupervisor {
           budgetMs: CONFLICT_PREP_BUDGET_MS,
           ...(submodules ? { submodules } : {}),
           extraDirs: submoduleInstallDirs(wt, filled),
+          signal,
         });
       } catch (err) {
         prep = {
@@ -5690,6 +5729,7 @@ export class ShiftSupervisor {
           steps: [{ name: 'prepare', status: 'failed', detail: String(err).slice(0, 400), ms: 0 }],
         };
       }
+      if (signal.aborted) return aborted();
       const incomplete = prep.steps.filter((x) => x.status !== 'done');
       const secs = Math.round(prep.steps.reduce((a, x) => a + x.ms, 0) / 1000);
       const prepProblem = incomplete.length
@@ -5722,7 +5762,9 @@ export class ShiftSupervisor {
           tmps.push(l.tmp);
           return l;
         },
+        signal,
       });
+      if (r.aborted || signal.aborted) return aborted();
       const c = classifyPreMove(r, prepProblem);
       if (c.failed.length) return { refused: c.refusal, by: 'check' };
       this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
@@ -6092,6 +6134,12 @@ export class ShiftSupervisor {
     }
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
     if (terminal) await this.applyConflictFfSafe(s, report);
+    // The shift was stopped while the runner checked or moved the resolution: its shift end does not wait, so nothing of
+    // this report may leave the runner (it would arrive after shift.ended).
+    if (terminal && s.conflictFf && s.stopAbort.signal.aborted)
+      return rejected(
+        'the shift was stopped while the runner checked the resolution; nothing was moved or reported',
+      );
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';
@@ -6512,6 +6560,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export const CONFLICT_SUBMIT_WAIT_MS =
   CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+
+/** After a stop, the shift end waits this long for the aborted pre-move checks to be killed and reaped. */
+export const CONFLICT_ABORT_GRACE_MS = 10_000;
 
 export type SettleOutcome =
   | { kind: 'settled' }

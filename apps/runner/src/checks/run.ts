@@ -126,6 +126,8 @@ export interface RunChecksResult {
    * conflict pre-move step reads this list.
    */
   couldNotRun: Array<{ name: string; command: string; reason: string }>;
+  /** The stop signal fired before the run finished: the result is no verdict (the conflict pre-move step drops it). */
+  aborted?: true;
 }
 
 const slug = (s: string) =>
@@ -708,6 +710,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         );
       }
       if (!i.launch) return fail('error', 'this runner cannot run checks');
+      // stopped: do not spawn a process only to kill it at once
+      if (i.signal?.aborted) return fail('error', 'stopped: the shift ended while the check was running');
       let l: CheckLaunch;
       try {
         // one key per job: the tmp dir (HOME, /tmp, the service forwarders' sockets) is named after it, so runs at the same time share none
@@ -959,5 +963,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               : `${n} ${e.status}`;
   });
   const summary = bits.length ? `Checks: ${bits.join('; ')}.` : '';
-  return { evidence, blocking, refusal, summary, couldNotRun };
+  return {
+    evidence,
+    blocking,
+    refusal,
+    summary,
+    couldNotRun,
+    ...(i.signal?.aborted ? { aborted: true as const } : {}),
+  };
 }
