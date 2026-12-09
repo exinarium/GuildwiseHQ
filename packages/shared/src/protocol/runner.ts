@@ -46,7 +46,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
-import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
+import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -2842,6 +2842,32 @@ export const RepoCiReadResultSchema = msg('repo.ci.read.result', {
 export type RepoCiRead = z.infer<typeof RepoCiReadSchema>;
 export type RepoCiReadResult = z.infer<typeof RepoCiReadResultSchema>;
 
+// ---------------------------------------------------------------- CI log fetch (full log of one CI job)
+/**
+ * Server to runner: the full masked log of job `job` of CI run `runId`, read from this workstation's own CI log folder.
+ * Live and in memory, never queued. It names the run and the job only: never a path.
+ */
+export const CiLogFetchSchema = msg('ci.log.fetch', {
+  requestId: z.uuid(),
+  runId: z.uuid(),
+  /** The job's index in the run (CiRunResult.jobs order). */
+  job: z.number().int().min(0).max(19),
+  deadlineMs: z.number().int().positive(),
+});
+export const CiLogFetchResultSchema = msg('ci.log.fetch.result', {
+  requestId: z.uuid(),
+  ok: z.boolean(),
+  /** Masked (secrets redacted, ANSI stripped); the END of the log when truncated. */
+  text: z.string().max(CI_LOG_FETCH_MAX_BYTES).optional(),
+  /** Size of the log file on the workstation, in bytes. */
+  totalBytes: z.number().int().nonnegative().optional(),
+  truncated: z.boolean().optional(),
+  error: z.enum(['not_found', 'unreadable']).optional(),
+  message: z.string().max(500).optional(),
+});
+export type CiLogFetch = z.infer<typeof CiLogFetchSchema>;
+export type CiLogFetchResult = z.infer<typeof CiLogFetchResultSchema>;
+
 // ---------------------------------------------------------------- storage connections
 // The write relay: the server streams a public upload to the runner in credit-windowed chunks and keeps nothing.
 // None of the write frames is acked (a transfer has one deadline); `storage.report` and `storage.auth` are.
@@ -3061,6 +3087,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   RelayResponseSchema,
   RepoCommitProbeResultSchema,
   RepoCiReadResultSchema,
+  CiLogFetchResultSchema,
   StorageReportSchema,
   StorageAuthSchema,
   StorageWriteCreditSchema,
@@ -3095,6 +3122,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RelayRequestSchema,
   RepoCommitProbeSchema,
   RepoCiReadSchema,
+  CiLogFetchSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

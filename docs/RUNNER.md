@@ -2750,6 +2750,13 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
 - The job's database password is masked in its logs and result while the job runs, and dropped from the mask list
   when the job ends (what was written stays masked).
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
+- Full log in the browser: the server sends `ci.log.fetch { requestId, runId, job, deadlineMs }` (live, not acked) to
+  the workstation that ran the run; the runner announces `ci-log-fetch:1` with `ci-run:1` and the server refuses an
+  older runner up front ("needs an update"). The runner finds the file only from the run id and the job index (it lists
+  `logs/ci/<runId>/` and takes the regular file named `<n>-<slug>.log`; symlinks are not followed, no path is ever taken
+  from the message), masks it like the tail (secrets redacted, ANSI codes stripped) and answers
+  `ci.log.fetch.result` with at most the last 1 MiB, the file's total size and `truncated`. A cut log starts on a line
+  boundary. Once the run's logs are pruned it answers `not_found`. The server stores nothing; it waits 15 s.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
   A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it
