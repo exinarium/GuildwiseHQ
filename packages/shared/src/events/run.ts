@@ -181,6 +181,21 @@ export const runEvents = [
     'PostMergeRunStarted',
     z.object({ runId: Id, projectId: Id, workstationId: Id, deadlineAt: z.string(), at: z.string() }),
   ),
+  /**
+   * The runner waits for an idle workstation between steps (waiting) or starts the next step (resumed): the deadline
+   * moves, never past started + budget + queue.
+   */
+  defineEvent(
+    'PostMergeRunDeadlineMoved',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      workstationId: Id,
+      phase: z.enum(['waiting', 'resumed']),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
   /** The run ended: its suites (done), why it did not run, or cancelled (the setting went off). */
   defineEvent(
     'PostMergeRunFinished',

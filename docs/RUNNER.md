@@ -2595,8 +2595,12 @@ they share one total (below).
 - **Post-merge unit run (`postmerge.run`, `post-merge-units:1`).** After a finalize merges a card, the server sends the
   repository's confirmed unit suites to a workstation of the project (`checks/post-merge.ts`, `PostMergeRuns`). One run
   at a time, in a queue of its own; it never takes a shift slot and does not hold a runner restart or update. It waits
-  while the workstation is busy (handoff checks running, a CI run, every shift slot taken) and checks again before each
-  suite. It checks the merged commit out detached, installs the dependencies offline (`prepareWorktree`), then runs each
+  while the workstation is busy (handoff checks running, a CI run, every shift slot taken), then sends
+  `postmerge.progress started`, and checks again before each image build and each suite. When the server announces
+  `post-merge-progress:2`, a wait after the start is framed by `postmerge.progress waiting` and `resumed` (none when the
+  workstation is idle), so the server deadline covers the wait: `waiting` moves it to the cap
+  `started_at + run_budget_ms + POST_MERGE_QUEUE_MS` (6 h), `resumed` to `min(now + run_budget_ms, cap)`. An older server
+  gets only `started`. It checks the merged commit out detached, installs the dependencies offline (`prepareWorktree`), then runs each
   suite with its full `cmd` (never `handoffCmd`, never a related selection) and its own `timeoutMin`, in the check
   sandbox with no network, the declared test services (the same per-service rules as handoff runs, without the builder
   gate) and a per-launch `AOM_TEST_RUN_ID` (`p` + 8 of the run id + 8 of the head + 4 random hex). Its processes run at

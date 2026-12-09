@@ -13,6 +13,7 @@ import {
   normalizeRemoteUrl,
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
+  POST_MERGE_PROGRESS_FEATURE,
   RELAY_FEATURE,
   ReleaseRefCleanupResultSchema,
   RUN_STATUS_ACK_FEATURE,
@@ -1363,6 +1364,7 @@ export class RunnerHandlers {
         CAPABILITY_REGISTRY_FEATURE,
         PACKS_CAPABILITY,
         RELAY_FEATURE,
+        POST_MERGE_PROGRESS_FEATURE,
       ],
       // R21, R27: the runner then refuses to start as a root-equivalent user, whatever its local policy says.
       ...((await securitySetting(ctx, 'requireSignedRunners')) ? { requireSignedRunners: true } : {}),

@@ -24,7 +24,9 @@ import { failingTestFiles, failingTests, postMergeRunId, unitCounts } from './un
  * `postmerge.run`: every confirmed unit suite of one repository, run whole after a merge (`suite.cmd`, never `handoffCmd`,
  * never a related or narrowed selection) on the merged head, in the check sandbox, each launch with its own
  * `AOM_TEST_RUN_ID` (`p…`). One run at a time, in a queue of its own; it waits while the workstation is busy (handoff
- * checks, CI, every shift slot taken) and yields between suites; its processes run niced. It never takes a shift slot and
+ * checks, CI, every shift slot taken) and yields again before every image build and suite; with a server announcing
+ * `post-merge-progress:2` it reports `waiting`/`resumed` around those waits so the server deadline covers them. Its
+ * processes run niced. It never takes a shift slot and
  * does not hold a runner restart. Whatever happens is an answer, never an exception.
  */
 
@@ -67,7 +69,12 @@ export interface PostMergeRunsDeps {
   /** Repository-relative paths changed between `since` and `head` in the checkout; null when unknown. */
   changedPaths?: (checkout: string, since: string | null, head: string) => string[] | null;
   /** Best effort, not acked. */
-  send?(type: 'postmerge.progress', payload: { runId: string; phase: 'started' }): void;
+  send?(
+    type: 'postmerge.progress',
+    payload: { runId: string; phase: 'started' | 'waiting' | 'resumed' },
+  ): void;
+  /** True when the server announced `post-merge-progress:2` (it moves the deadline on `waiting`/`resumed`). */
+  progressSteps?: () => boolean;
   log?: Logger;
   signal?: AbortSignal;
   /** Tests swap these. */
@@ -169,6 +176,18 @@ export class PostMergeRuns {
     while (this.deps.busy() && !this.deps.signal?.aborted) await sleep(POST_MERGE_IDLE_POLL_MS);
   }
 
+  /**
+   * An idle wait between steps, after `started`. With a server that understands it (`progressSteps`) the runner reports
+   * `waiting` before and `resumed` after, so the server deadline covers the wait. No wait, no message.
+   */
+  private async waitBetween(runId: string): Promise<void> {
+    if (!this.deps.busy() || this.deps.signal?.aborted) return;
+    const tell = this.deps.progressSteps?.() === true;
+    if (tell) this.deps.send?.('postmerge.progress', { runId, phase: 'waiting' });
+    await this.waitIdle();
+    if (tell) this.deps.send?.('postmerge.progress', { runId, phase: 'resumed' });
+  }
+
   private async execute(p: PostMergeRunPayload): Promise<PostMergeRunResult> {
     const now = this.deps.now ?? Date.now;
     await this.waitIdle();
@@ -218,7 +237,7 @@ export class PostMergeRuns {
               localDockerOff: this.deps.localDockerOff ?? (() => []),
               docker,
               signal: this.deps.signal,
-              waitIdle: () => this.waitIdle(),
+              waitIdle: () => this.waitBetween(p.runId),
               changed: (since) => changedPaths(co.path, since, co.commit),
               logDir,
               tmpRoot: join(dir, 'images'),
@@ -243,7 +262,7 @@ export class PostMergeRuns {
       const suites: PostMergeSuiteResult[] = [];
       for (const [ix, suite] of p.suites.entries()) {
         if (this.deps.signal?.aborted) break;
-        await this.waitIdle();
+        await this.waitBetween(p.runId);
         suites.push(await this.runSuite(p, co, suite, ix, logDir, prepNote));
       }
       this.pruneLogs();

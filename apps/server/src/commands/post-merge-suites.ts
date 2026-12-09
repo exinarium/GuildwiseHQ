@@ -452,12 +452,35 @@ export async function applyPostMergeRunResult(
   );
 }
 
-/** `postmerge.progress started`: the workstation was idle and started; the deadline now counts from here. */
+/**
+ * The deadline of a started run when the runner waits for an idle workstation between steps (`waiting`: the cap) or
+ * starts the next step (`resumed`: the whole budget from now, at most the cap). The cap, `started + budget +
+ * POST_MERGE_QUEUE_MS`, bounds every run: no progress message moves the deadline past it.
+ */
+export function postMergeDeadline(
+  phase: 'waiting' | 'resumed',
+  nowMs: number,
+  startedAtMs: number,
+  budgetMs: number,
+): number {
+  const cap = startedAtMs + budgetMs + POST_MERGE_QUEUE_MS;
+  return phase === 'waiting' ? cap : Math.min(nowMs + budgetMs, cap);
+}
+
+/**
+ * `postmerge.progress`. `started`: the workstation was idle and started; the deadline now counts from here.
+ * `waiting`/`resumed` (`post-merge-progress:2`): an idle wait between steps begins or ends; the deadline moves
+ * (`postMergeDeadline`). Ignored for an unknown run, a run that is not running, on another workstation or not started.
+ */
 export async function applyPostMergeRunProgress(
   ctx: Ctx,
   workstationId: string,
   msg: { runId: string; phase: string },
 ): Promise<void> {
+  if (msg.phase === 'waiting' || msg.phase === 'resumed') {
+    await moveDeadline(ctx, workstationId, msg.runId, msg.phase);
+    return;
+  }
   if (msg.phase !== 'started') return;
   const run = await one(
     ctx.pool,
@@ -477,6 +500,46 @@ export async function applyPostMergeRunProgress(
           projectId: run.project_id,
           workstationId,
           deadlineAt: new Date(now.getTime() + Number(run.run_budget_ms ?? 0)).toISOString(),
+          at: now.toISOString(),
+        },
+      },
+      actor: runnerActor(workstationId),
+      scope: projectScope(run.org_id, run.project_id),
+    },
+  ]);
+}
+
+async function moveDeadline(
+  ctx: Ctx,
+  workstationId: string,
+  runId: string,
+  phase: 'waiting' | 'resumed',
+): Promise<void> {
+  const run = await one(
+    ctx.pool,
+    `SELECT id, org_id, project_id, run_budget_ms, started_at FROM post_merge_runs
+      WHERE id=$1 AND status='running' AND workstation_id=$2 AND started_at IS NOT NULL`,
+    [runId, workstationId],
+  );
+  if (!run) return;
+  const now = ctx.clock.now();
+  const deadline = postMergeDeadline(
+    phase,
+    now.getTime(),
+    new Date(run.started_at).getTime(),
+    Number(run.run_budget_ms ?? 0),
+  );
+  await ctx.store.append([
+    {
+      streamId: streamId.project(run.project_id),
+      event: {
+        type: 'PostMergeRunDeadlineMoved',
+        payload: {
+          runId: run.id,
+          projectId: run.project_id,
+          workstationId,
+          phase,
+          deadlineAt: new Date(deadline).toISOString(),
           at: now.toISOString(),
         },
       },
