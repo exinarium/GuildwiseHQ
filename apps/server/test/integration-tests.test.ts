@@ -583,11 +583,10 @@ describe('suites, the verdict and the environment', () => {
     await report(start.shiftId, testFail());
     r.ended(start.shiftId, 'reported');
     expect((await envOf(card.id)).verdict_at).toBeTruthy();
-    // the bug child is fixed and reviewed: the card returns to Test
-    const bug = (await q(`SELECT id FROM cards WHERE parent_card_id=$1`, [card.id]))[0];
-    await p.run('Bea', handoff());
+    // the card went back to Build as rework (no child card); it is fixed and reviewed and returns to Test
+    expect(await q(`SELECT id FROM cards WHERE parent_card_id=$1`, [card.id])).toHaveLength(0);
+    await p.run('Bea', handoff(), DIFF_SMALL);
     await p.run('Rex', approve());
-    expect(bug.id).toBeTruthy();
     await dispatcher().run();
     const next = await envOf(card.id);
     expect(next.id).not.toBe(env.id);

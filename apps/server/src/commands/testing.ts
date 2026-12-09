@@ -25,18 +25,14 @@ import { environmentGateRefusal, environmentProblemGate, problemOfText } from '.
 import { bugJoinEvents } from './phases.ts';
 import { failedRunLoop, greenRunEvents } from './regression-loop.ts';
 import { spawnCardEvent } from './spawn.ts';
-import {
-  bugCardEvents,
-  latestFailureChild,
-  reworkOrEscalateEvents,
-  testerLoopQuestionEvents,
-} from './tester-loop.ts';
+import { testReworkEvents } from './test-rework.ts';
+import { reworkOrEscalateEvents } from './tester-loop.ts';
 
 /**
- * A failed feature test (spec "Testing strategy"). A failure in the product is a bug child that shares the parent's
- * worktree and branch (`bugCardEvents`). A failure in the E2E spec or its fixtures is a rework: builders may not change
- * those, so the card goes back to the tester (`TestReworkRequested`), capped when it makes no progress. A product failure
- * reported again after the card's bug card was cancelled creates no new bug card but asks the CEO (GWP-11).
+ * A failed feature test (spec "Testing strategy"). A failure in the product sends the card itself back to Build as rework,
+ * with the failure as its rework note (`testReworkEvents`, GWP-214): no child card. A failure in the E2E spec or its
+ * fixtures is a rework of the tester: builders may not change those, so the card goes back to the tester
+ * (`TestReworkRequested`), capped when it makes no progress.
  */
 export async function testFailedEvents(
   ctx: Ctx,
@@ -47,9 +43,10 @@ export async function testFailedEvents(
   evidence: TestEvidence,
   /** The commit the reporting tester shift started at (`shifts.start_sha`). */
   headSha: string | null = null,
+  /** The reporting tester shift: its suite results and start commit go into the rework note. */
+  shift: { id: string; start_sha?: string | null } | null = null,
 ): Promise<AppendInput[]> {
   const title = evidence.title?.trim() || `Bug found testing ${card.ref}`;
-  const scope = projectScope(card.org_id, card.project_id);
   // The failure is in the E2E spec or its fixtures: builders may not change those, so a bug card for a builder could
   // never fix it. The card stays in Test and goes back to the tester.
   if (evidence.failureScope === 'e2e_spec')
@@ -64,66 +61,7 @@ export async function testFailedEvents(
       `Test failed in the E2E spec itself ("${title}"). No bug card was created: only the tester may change E2E tests, so ${card.ref} stays in Test and goes back to the tester.`,
       headSha,
     );
-  const desc = bugDescription({ note, evidence, parentRef: card.ref });
-  // A bug child of this failure is still open: append the new findings to it instead of creating a duplicate.
-  const open = await one(
-    tx,
-    `SELECT id, ref FROM cards WHERE parent_card_id=$1 AND card_type='bug' AND origin='test_failure'
-        AND status NOT IN ('done','cancelled') AND merged_into_working_at IS NULL
-      ORDER BY created_at DESC LIMIT 1`,
-    [card.id],
-  );
-  if (open) {
-    return [
-      {
-        streamId: streamId.card(card.id),
-        event: {
-          type: 'TestFailed',
-          payload: { cardId: card.id, testerAgentId: agentId, bugCardId: open.id, evidence, summary: title },
-        },
-        actor: agentActor(agentId),
-        scope,
-      },
-      cardMessage(
-        { id: open.id, org_id: card.org_id, project_id: card.project_id },
-        { kind: 'system' },
-        'system',
-        `The tester failed ${card.ref} again while this bug is still open ("${title}"). No second bug card was created.\n\n${desc}`,
-        { duplicateOf: open.id },
-      ),
-      cardMessage(
-        card,
-        { kind: 'system' },
-        'system',
-        `Test failed again: the open bug card ${open.ref} already covers it, so no new bug card was created. The new findings were added to ${open.ref}; ${card.ref} waits in Test until it passed review.`,
-        { bugCardId: open.id },
-      ),
-    ];
-  }
-  const previous = await latestFailureChild(tx, card.id);
-  const cancelled = previous?.status === 'cancelled' ? previous : undefined;
-  // A bug card of this card was cancelled and the failure is reported again: no fresh bug card, the CEO decides. The tester's
-  // scope is never overridden; a report that names only E2E paths is shown as a hint in the question.
-  if (cancelled) {
-    const project = await one(tx, 'SELECT e2e_globs FROM projects WHERE id=$1', [card.project_id]);
-    const verdict = e2eOnlyFailure(
-      [title, note, evidence.summary, evidence.outputExcerpt].join('\n'),
-      (project?.e2e_globs as string[] | undefined) ?? [],
-    );
-    return testerLoopQuestionEvents(ctx, tx, card, {
-      reason: 'cancelled_bug',
-      summary: `${title}. ${note}`.slice(0, 1500),
-      testerAgentId: agentId,
-      evidence,
-      note,
-      title,
-      cancelledRef: cancelled.ref,
-      ...(verdict.e2eOnly
-        ? { e2eHint: `the evidence only names E2E paths (${verdict.paths.slice(0, 3).join(', ')})` }
-        : {}),
-    });
-  }
-  return bugCardEvents(tx, card, agentId, note, evidence, title);
+  return testReworkEvents(ctx, tx, card, agentId, note, evidence, title, shift);
 }
 
 /** Outcome of a suite or regression card: green ends it; a genuine failure files a bug in Spec and a desk notice. */

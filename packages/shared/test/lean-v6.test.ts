@@ -7,6 +7,7 @@ import {
   capDiff,
   codeWorkflowV6,
   codeWorkflowV7,
+  codeWorkflowV8,
   DEFAULT_OWNER_APPROVAL_SWITCHES,
   DIFF_MAX_BYTES,
   DIFF_TRUNCATED_NOTE,
@@ -331,7 +332,7 @@ describe('code version 6 (the lean team flow)', () => {
     expect(pre?.defaultModel.model).toBe('sonnet');
     for (const role of [planner, pre]) expect(role?.permissions.mayCommit).toBe(false);
     const reviewer = BUILTIN_ROLES.find((r) => r.key === 'reviewer');
-    expect(reviewer?.version).toBe(14);
+    expect(reviewer?.version).toBe(15);
     expect(reviewer?.coreRules.join(' ')).toMatch(/never build the project and never run its tests/i);
     expect(reviewer?.instructions).not.toMatch(/rsync|cp -a/);
   });
@@ -340,8 +341,8 @@ describe('code version 6 (the lean team flow)', () => {
 describe('code v6 rolled out like v3 to v5 (no workflow of its own)', () => {
   it('is the newest built-in version of `code`, flagged lean team, and no built-in has the legacy key', () => {
     const codes = BUILTIN_WORKFLOWS.filter((w) => w.key === 'code').map((w) => w.version);
-    expect(Math.max(...codes)).toBe(7);
-    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV7);
+    expect(Math.max(...codes)).toBe(8);
+    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV8);
     expect(codeWorkflowV6).toMatchObject({ key: 'code', version: 6, leanTeam: true });
     expect(BUILTIN_WORKFLOWS.some((w) => w.key === LEGACY_CODE_V6_KEY)).toBe(false);
     // the classic versions are not lean team

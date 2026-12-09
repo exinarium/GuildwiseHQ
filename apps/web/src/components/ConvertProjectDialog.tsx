@@ -21,11 +21,11 @@ type RepoEntry =
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The latest version of each workflow the project could be converted to (feed and code-bugfix are never targets). */
+/** The latest version of each workflow the project could be converted to (feed is never a target). */
 function targets(all: WorkflowDefinition[], currentKey: string, business: boolean): WorkflowDefinition[] {
   const latest = new Map<string, WorkflowDefinition>();
   for (const d of all) {
-    if (d.fieldSet === 'feed' || d.key === 'code-bugfix' || d.key === currentKey) continue;
+    if (d.fieldSet === 'feed' || d.key === currentKey) continue;
     const had = latest.get(d.key);
     if (!had || d.version > had.version) latest.set(d.key, d);
   }

@@ -74,7 +74,7 @@ guildwise-hq/
     index.ts
     ids.ts                     # Uuid brand, card ref helpers, slugify
     events/                    # envelope.ts + one file per domain + index.ts (union)
-    workflows/                 # schema.ts, validate.ts, builtin/{code,code-bugfix,research,feed}.ts, index.ts
+    workflows/                 # schema.ts, validate.ts, builtin/{code (v1-v8),research,feed}.ts, index.ts
     roles/                     # schema.ts, builtin.ts
     cards/                     # fields.ts (per-workflow field schemas), columns.ts (board column derivation)
     api/                       # REST request/response zod schemas, one file per resource
@@ -448,7 +448,7 @@ CREATE TABLE cards (
   branch_name              text,
   worktree_path            text,
   home_workstation_id      uuid REFERENCES workstations(id),   -- set on first claim that creates the worktree
-  worktree_card_id         uuid REFERENCES cards(id),          -- bug child shares parent's worktree
+  worktree_card_id         uuid REFERENCES cards(id),          -- legacy bug child (retired, GWP-214) shares parent's worktree
   parent_card_id           uuid REFERENCES cards(id),
   origin                   text NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','intake','schedule','test_failure','full_suite','regression')),
   scheduled                boolean NOT NULL DEFAULT false,
@@ -709,9 +709,9 @@ Heartbeats are not events.
 | **`ChangesRequested`** | `{cardId, fromStage:'review', toStage:'build', reviewerAgentId, reasons: ReworkReason[], score:1..5, criteriaMissed: string[], comments}` | stage build, rework_round+1, status queued, excluded_agent_ids '{}', thread message kind review |
 | **`ReviewApproved`** | `{cardId, reviewerAgentId, score, comments, approvalsSoFar, approvalsRequired, toStage: 'review'|'test'}` | if toStage review: review_approvals+1, add reviewer to excluded_agent_ids, status queued; else stage test, status queued |
 | **`TestPassed`** | `{cardId, testerAgentId, evidence:{commands[], summary, outputExcerpt}, toStage:'docs'|'finalize'}` | stage toStage, queued; test_runs (M4) |
-| **`TestFailed`** | `{cardId, testerAgentId, bugCardId, evidence, summary}` | parent status waiting (stage stays test); bug card created by a `CardCreated` in the same append (`origin:'test_failure'`, `cardType:'bug'`, workflow `code-bugfix`, `worktreeCardId: parent`, `parentCardId: parent`, original builder copied) |
+| **`TestFailed`** | `{cardId, testerAgentId, evidence, summary, rework: true, toStage, reworkNote}` (GWP-214); legacy events carry `bugCardId` and no `rework` | the card itself moves to `toStage` (Build) as rework: `rework_round + 1`, no child card. `reworkNote` has the tester's notes, the failing suites and test names, the tested commit, the repro commands and the output (first 4000 characters). A legacy event (a `bugCardId`) only sets the parent to waiting, for replay |
 | `ChildCardResolved` | `{cardId (parent), childCardId, toStage:'test'}` | parent status queued at test |
-| `ParentCardRewaited` | `{cardId (parent), childCardId}` | parent `status='waiting'` (guarded by `stage='test'`). Appended by `reopenCard` for a reopened `test_failure` bug child whose parent is queued or claimed in Test (after a `ClaimReleased` when claimed); a parent that is waiting, blocked, held, done or past Test is left alone and gets a warning message instead |
+| `ParentCardRewaited` (legacy) | `{cardId (parent), childCardId}` | parent `status='waiting'` (guarded by `stage='test'`). Appended by `reopenCard` for a reopened `test_failure` bug child whose parent is queued or claimed in Test (after a `ClaimReleased` when claimed); a parent that is waiting, blocked, held, done or past Test is left alone and gets a warning message instead |
 | **`RebaseConflict`** | `{cardId, stage, baseBranch, conflictedFiles[]}` | stage build, rework_round+1, queued |
 | `StageCompleted` | `{cardId, fromStage, toStage, outcome}` | generic move for custom/research/feed workflows and docs stage |
 | `CardMovedByManager` | `{cardId, fromStage, toStage, status, reason}` | manual override (manager) |
@@ -964,14 +964,16 @@ Resolution of a move: `resolveOutcome(def, card, stageId, outcomeId) → { event
 | `spec` | manual (BA in intake or manager) | title, cardType | `specified` → build (`CardSpecified`) | card status `draft` |
 | `build` | agent / builder | title, cardType, context, requirements, acceptanceCriteria (≥1), affectedAreas, constraints, testPlan, completionAction, repoId | `handoff` → review (`ReviewRequested`, data diffStats) | worktree create/reuse; done criteria: builds, all unit tests pass, unit tests written for the change, work committed |
 | `review` | agent / reviewer, seniorOnly | — | `approve` → test (`ReviewApproved`, data review); `changes` → build (`ChangesRequested`, failure, rework) | approvals small 1 / large 2 (distinct reviewers); worktree reuse |
-| `test` | agent / tester | — | `pass` → docs (`TestPassed`, testEvidence); `fail` → test (`TestFailed`, failure, effect spawn_bug_child) | rebaseBefore; worktree reuse; requiredCapabilities `['shell']` |
+| `test` | agent / tester | — | `pass` → docs (`TestPassed`, testEvidence); `fail` → build as rework (`TestFailed`, failure; code v8. Versions 1 to 7 carry the retired effect `spawn_bug_child`, but the server reworks them to Build too) | rebaseBefore; worktree reuse; requiredCapabilities `['shell']` |
 | `docs` | agent / writer | — | `done` → finalize (`StageCompleted`) | `when: { field: 'docsNeeded', equals: true }` |
 | `finalize` | agent / ba, seniorOnly | — | `finalized` → done (`CardFinalized`, data finalize, effect finalize) | rebaseBefore; manager may trigger finalize from the UI if the org has no BA |
 | `done` | terminal | — | — | worktree removed |
 
 **code v2** (adds the optional `investigate` stage; v1 stays registered and cards in flight finish on it; docs/design/architect-and-workflows.md): `spec` → `investigate` (agent / architect, seniorOnly, `when designNeeded`, worktree create, `syncMainBefore`, maxShiftMinutes 90; requires title, cardType, context, requirements, repoId) with two **guarded outcomes** (`Outcome.when`): `handoff` → build (`StageCompleted`, data `investigation`, `when investigationOnly=false`) and `report` → finalize (`when investigationOnly=true`); `build` also creates the worktree when investigate is skipped and has `syncMainBefore`. `designNeeded` (card column, default from `projects.design_step`, which is **false** for every project) and `investigationOnly` (implies `designNeeded`) are card columns; `resolveOutcome` skips the inactive investigate stage (`specifyTarget` uses it, so a card without the design step goes from Spec to Build) and refuses an outcome whose guard does not apply (`outcome_not_allowed`); the brief lists only the allowed outcomes. At specify the card needs `requiredForSpecify`: the required fields of every stage on its success path (an investigation-only card: title, cardType, context, requirements, repoId). Outcome transitions into an agent stage also check `requiredMissing`. The architect's outcome data is `InvestigationData {reportPath, summary, location repo|vault, commit?}` and appends `InvestigationReported`; the BA's Finalize of an investigation-only card needs `aom investigation record` first (ledger entry tagged `investigation` and the `investigations` managed section of `PROJECT.md`) and may use `--action none` (`FinalizeAction`, event `CardFinalized.action`) for a vault report. Project settings `design_step`, `merge_main_first`, `investigation_path`, `investigation_location` (event `ProjectArchitectSettingsSet`, migration `1670_architect.sql`).
 
-**code-bugfix v1** (internal; used only for bug children created by `TestFailed`): `build` (builder, worktree reuse of `worktree_card_id`) → `review` (`approve` → done with effect `resume_parent` emitting `ChildCardResolved` on the parent; `changes` → build rework) → `done`.
+**code v8** (GWP-214): v7 with one change: a failed test sends the card back to Build as rework (`rework_round + 1`), with the failure in the rework note; no child card.
+
+**code-bugfix v1** (retired by GWP-214, no longer built in or offered; the row is deactivated by the data migration `code-bugfix-retired-2026-12`, so cards that ran on it still open and render, and cannot be reopened): `build` (builder, worktree reuse of `worktree_card_id`) → `review` (`approve` → done with effect `resume_parent` emitting `ChildCardResolved` on the parent; `changes` → build rework) → `done`.
 
 **research v1** (field set `research`: question, scope, depth `quick|standard|deep`, subCategory, preferredSites[], maxPerKind): `question` (manual) → `research` (researcher, `handoff` → factcheck) → `factcheck` (checker; `published` → done via `ResearchPublished`, data publication; `unsupported` → research, failure, rework) → `done`.
 
@@ -1082,7 +1084,7 @@ export const AgentPermissionsSchema = z.object({
 });
 ```
 
-Built-in roles v1 (`roles/builtin.ts`): `ba` (senior only; claims code.spec/finalize, code-bugfix none; interactive intake), `builder` (code.build, code-bugfix.build), `reviewer` (senior only; code.review, code-bugfix.review; `mayCommit:false`, no edit), `tester` (code.test; `writableGlobs` = project e2e globs), `writer` (code.docs; writable `docs/**`, `*.md`), `devops` (no stages; one per user per workstation), `researcher` (research.research), `checker` (research.factcheck), `scout` (feed.scan), `curator` (feed.curate). Instruction texts are in the same file as markdown template strings.
+Built-in roles v1 (`roles/builtin.ts`): `ba` (senior only; claims code.spec/finalize; interactive intake), `builder` (code.build), `reviewer` (senior only; code.review; `mayCommit:false`, no edit), `tester` (code.test; `writableGlobs` = project e2e globs), `writer` (code.docs; writable `docs/**`, `*.md`), `devops` (no stages; one per user per workstation), `researcher` (research.research), `checker` (research.factcheck), `scout` (feed.scan), `curator` (feed.curate). Instruction texts are in the same file as markdown template strings.
 
 Effective role for a shift = built-in/custom role definition at the agent's `role_version` + `role_extensions` of the org (owner-only edits) + the agent's own `skills`.
 
@@ -2208,8 +2210,8 @@ Root scripts: `pnpm test` (all vitest), `pnpm e2e`, `pnpm typecheck` (`tsc --noE
 
 1. **Organization = user.** One org per user; agent names unique per org forever (retired included).
 2. **Card owner** = the user who created or imported the card.
-3. **Rework and Blocked are not stages.** Rework = `build` stage with `rework_round > 0` (or bug card); Blocked = status overlay; columns derived (§6.5).
-4. **Test failure before finalize** creates a bug child card on workflow `code-bugfix` that shares the parent's worktree and branch and is routed to the original builder first; the parent waits in Test until the child passes review, then re-enters the Test queue.
+3. **Rework and Blocked are not stages.** Rework = `build` stage with `rework_round > 0`; Blocked = status overlay; columns derived (§6.5).
+4. **Test failure before finalize** sends the card itself back to Build as rework (`rework_round + 1`, the same counter, limits and stop-loss review round as a review rejection), with the failure evidence in its rework note, then Review and Test again. No child card is created; a builder who finds the failure is not caused by the card says so in its handoff with evidence and the card goes on. The retired `code-bugfix` workflow only remains for cards that ran on it (post-merge bug cards use the project's code workflow).
 5. **Post-finalize failures and regression bugs** create standalone bug cards in Spec for the BA (M4) and never block merges.
 6. **Dependencies** gate the first build claim until every dependency is done (finalized); dependent cards still branch from the working branch. Branching from a dependency's branch is out of scope for v1.
 7. **Card pinning to a workstation**: after the first claim creates the worktree, all later stages run on that workstation (`home_workstation_id`). Cards do not move between workstations; the manager can re-home a card (restarting its current stage from the base branch). Card branches are never pushed except by the completion action.

@@ -85,7 +85,7 @@ export async function projectWorkflowsView(
     const shown = active ?? pending;
     if (!shown) continue;
     const entry = enabled.find((e) => e.workflowKey === key);
-    // research, feed and code-bugfix (and their variants) are only offered to a project of that very lineage
+    // research and feed (and their variants) are only offered to a project of that very lineage
     const lineage = lineageKey(WorkflowDefinitionSchema.parse(shown.definition));
     if (!entry && NOT_ENABLEABLE_WORKFLOWS.includes(lineage) && lineage !== primaryLineage) continue;
     // Non-variants need an active version to be offered at all.
@@ -150,7 +150,7 @@ export async function setProjectWorkflows(
     const current = await enabledWorkflows(tx, project);
     const primary = current.find((e) => e.isPrimary);
     const primaryKey = (primary?.workflowKey ?? project.workflow_key) as string;
-    // A project of a special lineage (research, feed, code-bugfix) runs that workflow and its own variants only.
+    // A project of a special lineage (research, feed) runs that workflow and its own variants only.
     const primaryWf = await resolveWorkflow(tx, project.org_id, primaryKey, projectId);
     const primaryLineage = primaryWf ? lineageKey(primaryWf.definition) : primaryKey;
     const lineageOf = new Map<string, string>();

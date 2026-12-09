@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_ROLES,
   BUILTIN_WORKFLOWS,
-  codeBugfixWorkflowV1,
   codeWorkflowV1,
   codeWorkflowV2,
   codeWorkflowV3,
@@ -10,12 +9,14 @@ import {
   codeWorkflowV5,
   codeWorkflowV6,
   codeWorkflowV7,
+  codeWorkflowV8,
   DomainEventSchema,
   feedWorkflowV1,
   getBuiltinWorkflow,
   getOutcome,
   hasErrors,
   type IssueCode,
+  RETIRED_BUILTIN_WORKFLOW_KEYS,
   researchWorkflowV1,
   resolveOutcome,
   validateWorkflow,
@@ -57,7 +58,6 @@ describe('built-in workflows', () => {
       'business-quote@1',
       'business-reminder@1',
       'business-report@1',
-      'code-bugfix@1',
       'code@1',
       'code@2',
       'code@3',
@@ -65,24 +65,28 @@ describe('built-in workflows', () => {
       'code@5',
       'code@6',
       'code@7',
+      'code@8',
       'feed@1',
       'research@1',
     ]);
-    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV7);
+    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV8);
+    expect(getBuiltinWorkflow('code', 7)).toBe(codeWorkflowV7);
+    expect(getBuiltinWorkflow('code-bugfix')).toBeUndefined();
+    expect(RETIRED_BUILTIN_WORKFLOW_KEYS).toContain('code-bugfix');
     expect(getBuiltinWorkflow('code', 6)).toBe(codeWorkflowV6);
     expect(getBuiltinWorkflow('code', 5)).toBe(codeWorkflowV5);
     // the legacy key resolves as code (workflows/legacy.ts)
-    expect(getBuiltinWorkflow('code-v6')).toBe(codeWorkflowV7);
+    expect(getBuiltinWorkflow('code-v6')).toBe(codeWorkflowV8);
     expect(getBuiltinWorkflow('code', 4)).toBe(codeWorkflowV4);
     expect(getBuiltinWorkflow('code', 3)).toBe(codeWorkflowV3);
     expect(getBuiltinWorkflow('code', 2)).toBe(codeWorkflowV2);
     expect(getBuiltinWorkflow('code', 1)).toBe(codeWorkflowV1);
-    expect(getBuiltinWorkflow('code', 8)).toBeUndefined();
+    expect(getBuiltinWorkflow('code', 9)).toBeUndefined();
     expect(getBuiltinWorkflow('nope')).toBeUndefined();
   });
 
   it('registers as a WorkflowVersionRegistered event', () => {
-    for (const w of [codeWorkflowV1, codeBugfixWorkflowV1, researchWorkflowV1, feedWorkflowV1]) {
+    for (const w of [codeWorkflowV1, codeWorkflowV8, researchWorkflowV1, feedWorkflowV1]) {
       const r = DomainEventSchema.safeParse({
         type: 'WorkflowVersionRegistered',
         payload: {
@@ -320,9 +324,10 @@ describe('resolveOutcome', () => {
       event: 'CardFinalized',
       toStage: 'done',
     });
-    expect(resolveOutcome(codeBugfixWorkflowV1, {}, 'review', 'approve')).toEqual({
-      event: 'StageCompleted',
-      toStage: 'done',
+    // code v8: a failed test sends the card back to Build as rework (no bug child)
+    expect(resolveOutcome(codeWorkflowV8, {}, 'test', 'fail')).toEqual({
+      event: 'TestFailed',
+      toStage: 'build',
     });
     expect(resolveOutcome(researchWorkflowV1, {}, 'factcheck', 'unsupported').toStage).toBe('research');
     expect(resolveOutcome(feedWorkflowV1, {}, 'curate', 'digest').event).toBe('DigestPosted');
@@ -340,6 +345,25 @@ describe('workflow capability predicates', () => {
     for (const wf of [researchWorkflowV1, feedWorkflowV1]) {
       expect(workflowUsesRepos(wf)).toBe(false);
       expect(workflowHasTestStage(wf)).toBe(false);
+    }
+  });
+});
+
+describe('code v8 (GWP-214): a failed test reworks the card', () => {
+  it('the test fail outcome goes back to build as rework, with no bug child effect', () => {
+    const fail = getOutcome(codeWorkflowV8, 'test', 'fail');
+    expect(fail).toMatchObject({ to: 'build', event: 'TestFailed', rework: true });
+    expect(fail?.effect).toBe('none');
+    expect(validateWorkflow(codeWorkflowV8, BUILTIN_ROLES).filter((i) => i.severity === 'error')).toEqual([]);
+  });
+  it('older versions are untouched', () => {
+    expect(getOutcome(codeWorkflowV7, 'test', 'fail')?.effect).toBe('spawn_bug_child');
+  });
+  it('no built-in workflow or role binds code-bugfix', () => {
+    expect(BUILTIN_WORKFLOWS.some((w) => w.key === 'code-bugfix')).toBe(false);
+    for (const r of BUILTIN_ROLES) {
+      expect((r.claimableStages ?? []).some((c) => c.workflowKey === 'code-bugfix')).toBe(false);
+      expect(r.instructions).not.toMatch(/spawn_bug_child|code-bugfix|bug card for the original builder/);
     }
   });
 });

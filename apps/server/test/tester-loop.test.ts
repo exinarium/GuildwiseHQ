@@ -1,13 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { cardRow, eventsOfType, hireTeam, pipeline, testFail } from './helpers/pipeline.ts';
+import {
+  approve,
+  cardRow,
+  DIFF_SMALL,
+  eventsOfType,
+  handoff,
+  hireTeam,
+  pipeline,
+  testFail,
+} from './helpers/pipeline.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
- * GWP-11: a card whose remaining work is in the E2E spec went tester -> bug card for a builder (who may not change E2E
- * paths) -> cancelled -> tester -> a new bug card, every 20 seconds.
+ * GWP-11: a card whose remaining work is in the E2E spec went tester -> builder (who may not change E2E paths) ->
+ * tester, every 20 seconds. GWP-214: a product failure sends the card itself back to Build as rework (no bug card).
  */
 let w: World;
 let r: FakeRunner;
@@ -50,13 +59,6 @@ const PRODUCT = {
 const children = (parentId: string) =>
   q('SELECT * FROM cards WHERE parent_card_id=$1 ORDER BY created_at', [parentId]);
 const mine = (rows: any[], id: string) => rows.filter((e) => e.cardId === id);
-const cancel = (id: string) =>
-  ok(
-    w.t.req('POST', `/api/cards/${id}/cancel`, {
-      cookie: w.owner.cookie,
-      body: { reason: 'no builder can fix it' },
-    }),
-  );
 const openItem = async (cardId: string) =>
   (
     await q(`SELECT * FROM desk_items WHERE card_id=$1 AND subkind='tester_loop' ORDER BY created_at DESC`, [
@@ -71,35 +73,72 @@ const answerItem = (id: string, optionId: string | undefined, answer: string) =>
     }),
   );
 
-/** A card in Test whose first failure created a bug card, which the owner then cancelled. */
-async function cancelledBugCard(title: string) {
+/** A card in Test whose E2E-spec reworks hit the cap: one open `tester_loop` question. */
+async function cappedCard(title: string) {
   await freshState();
   await hireTeam(w);
   const card = await w.card({ title });
   await p.toTest('Bea', ['Rex']);
-  await p.run('Tess', failing('Capture missing', PRODUCT));
-  const [bug] = await children(card.id);
-  await cancel(bug!.id);
-  expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'queued' });
-  return { card, bug: bug! };
+  for (let i = 0; i < 4; i++) await p.run('Tess', failing('Spec still wrong', { scope: 'e2e_spec' }));
+  expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'blocked' });
+  return { card };
 }
 
-describe('the first failure', () => {
-  it('with product evidence still creates a bug card for a builder', async () => {
+describe('a product failure (GWP-214)', () => {
+  it('sends the card back to Build as rework: no child card, rework_round + 1, the evidence in the note', async () => {
     await freshState();
     await hireTeam(w);
     const card = await w.card({ title: 'Normal bug' });
     await p.toTest('Bea', ['Rex']);
+    const before = await cardRow(card.id);
+    const cardsBefore = (await q('SELECT count(*)::int AS n FROM cards'))[0]!.n;
     await p.run('Tess', failing('Login is broken', PRODUCT));
-    const kids = await children(card.id);
-    expect(kids).toHaveLength(1);
-    expect(kids[0]).toMatchObject({ origin: 'test_failure', stage: 'build' });
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
+    expect(await children(card.id)).toHaveLength(0);
+    expect((await q('SELECT count(*)::int AS n FROM cards'))[0]!.n).toBe(cardsBefore);
+    expect(await cardRow(card.id)).toMatchObject({
+      stage: 'build',
+      status: 'queued',
+      rework_round: before.rework_round + 1,
+    });
     expect(mine(await eventsOfType('TestReworkRequested'), card.id)).toHaveLength(0);
     expect(await openItem(card.id)).toBeUndefined();
+    const failed = mine(await eventsOfType('TestFailed'), card.id);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({ rework: true, toStage: 'build' });
+    expect(failed[0].bugCardId).toBeUndefined();
+    expect(failed[0].reworkNote).toContain('Test failed on');
+    expect(failed[0].reworkNote).toContain(PRODUCT.note);
+    expect(failed[0].reworkNote).toContain(PRODUCT.output);
+    expect(failed[0].reworkNote).toContain('Repro commands:');
+    expect(failed[0].reworkNote).toMatch(/at commit \S+:/);
   });
 
-  it("naming only E2E paths in the note or the command still creates a bug card: the scope is the tester's", async () => {
+  it('caps the output of the failure in the rework note at 4000 characters', async () => {
+    await freshState();
+    await hireTeam(w);
+    const card = await w.card({ title: 'Long output' });
+    await p.toTest('Bea', ['Rex']);
+    await p.run('Tess', failing('Long', { note: PRODUCT.note, output: 'y'.repeat(5000) }));
+    const [ev] = mine(await eventsOfType('TestFailed'), card.id);
+    expect((ev.reworkNote.match(/y/g) ?? []).length).toBe(4000);
+  });
+
+  it('the builder brief shows the failure as the review comments, and the card goes on to review and Test again', async () => {
+    await freshState();
+    await hireTeam(w);
+    const card = await w.card({ title: 'Round trip' });
+    await p.toTest('Bea', ['Rex']);
+    await p.run('Tess', failing('Login is broken', PRODUCT));
+    const { start } = await p.run('Bea', handoff('fixed'), DIFF_SMALL);
+    expect(start.brief.reviewComments[0]!.comments).toContain(PRODUCT.note);
+    expect(start.brief.reviewComments[0]!.reviewerName).toContain('Test: tests failed');
+    expect(await cardRow(card.id)).toMatchObject({ stage: expect.stringMatching(/review/) });
+    await p.run('Rex', approve());
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'test' });
+    expect(await children(card.id)).toHaveLength(0);
+  });
+
+  it("naming only E2E paths in the note or the command still reworks the card: the scope is the tester's", async () => {
     await freshState();
     await hireTeam(w);
     const card = await w.card({ title: 'Docs card' });
@@ -107,102 +146,47 @@ describe('the first failure', () => {
     const f = failing('Spec path failure', { note: 'e2e/x.spec.ts:12 fails', output: '' });
     f.data.commands = ['pnpm exec playwright test e2e/x.spec.ts:12'];
     await p.run('Tess', f);
-    expect(await children(card.id)).toHaveLength(1);
+    expect(await children(card.id)).toHaveLength(0);
     expect(mine(await eventsOfType('TestReworkRequested'), card.id)).toHaveLength(0);
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'build', status: 'queued' });
   });
 
-  it('"image missing" in a product failure creates a bug card', async () => {
+  it('a second failure keeps counting on rework_round and creates no card', async () => {
     await freshState();
     await hireTeam(w);
-    const card = await w.card({ title: 'Image card' });
+    const card = await w.card({ title: 'Twice' });
     await p.toTest('Bea', ['Rex']);
-    await p.run(
-      'Tess',
-      failing('Hero image missing', { note: 'The hero image is missing on the landing page', output: '' }),
-    );
-    expect(await children(card.id)).toHaveLength(1);
-    expect(mine(await eventsOfType('TestReworkRequested'), card.id)).toHaveLength(0);
-  });
-
-  it('a path outside the E2E paths keeps it a product failure', async () => {
-    await freshState();
-    await hireTeam(w);
-    const card = await w.card({ title: 'Mixed' });
+    await p.run('Tess', failing('First', PRODUCT));
     await p.toTest('Bea', ['Rex']);
-    await p.run(
-      'Tess',
-      failing('Mixed', {
-        note: 'e2e/tests/login.spec.ts fails because apps/web/src/Login.tsx throws',
-        output: '',
-      }),
-    );
-    expect(await children(card.id)).toHaveLength(1);
+    await p.run('Tess', failing('Second', PRODUCT));
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'build', rework_round: 2 });
+    expect(await children(card.id)).toHaveLength(0);
   });
 });
 
-describe('a failure after the bug card was cancelled', () => {
-  it('with E2E-only evidence still asks the question (never reroutes), with a hint', async () => {
-    const { card, bug } = await cancelledBugCard('Cancelled then e2e');
-    await p.run('Tess', failing('Screenshots still missing', E2E_ONLY));
-    expect((await children(card.id)).map((k) => k.id)).toEqual([bug.id]);
-    expect(mine(await eventsOfType('TestReworkRequested'), card.id)).toHaveLength(0);
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'blocked' });
-    expect((await openItem(card.id))!.title).toContain('the evidence only names E2E paths');
-  });
-
-  it('without E2E evidence asks one blocking question and creates no bug card', async () => {
-    const { card, bug } = await cancelledBugCard('Cancelled then unclear');
-    await p.run('Tess', failing('Still failing', PRODUCT));
-    expect((await children(card.id)).map((k) => k.id)).toEqual([bug.id]);
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'blocked', claim_id: null });
+describe('the tester_loop question after the rework cap', () => {
+  it('option builder: the card goes back to Build as rework, no bug card', async () => {
+    const { card } = await cappedCard('Option builder');
     const item = (await openItem(card.id))!;
-    expect(item).toMatchObject({ kind: 'question', blocking: true, status: 'open', routed_to: 'manager' });
-    expect(item.title).toContain(
-      `he tester reports the failure again after bug card ${bug.ref} was cancelled`,
-    );
     expect(item.options.map((o: any) => o.id)).toEqual(['builder', 'tester', 'cancel']);
-    // a second failure report while the question is open does not raise another one
-    expect(
-      await q(`SELECT 1 FROM desk_items WHERE card_id=$1 AND subkind='tester_loop'`, [card.id]),
-    ).toHaveLength(1);
-  });
-
-  it('option builder: a new bug card is created', async () => {
-    const { card } = await cancelledBugCard('Option builder');
-    await p.run('Tess', failing('Still failing', PRODUCT));
-    await answerItem((await openItem(card.id))!.id, 'builder', 'The product is wrong');
-    const kids = await children(card.id);
-    expect(kids).toHaveLength(2);
-    expect(kids[1]).toMatchObject({ origin: 'test_failure', stage: 'build', status: 'queued' });
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
+    expect(item.options[0].label).toMatch(/rework/);
+    await answerItem(item.id, 'builder', 'The product is wrong');
+    expect(await children(card.id)).toHaveLength(0);
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'build', status: 'queued' });
   });
 
   it('option tester: the card goes back to the tester with the decision as instruction', async () => {
-    const { card } = await cancelledBugCard('Option tester');
-    await p.run('Tess', failing('Still failing', PRODUCT));
+    const { card } = await cappedCard('Option tester');
     await answerItem((await openItem(card.id))!.id, 'tester', 'Edit the spec and run the capture yourself');
-    expect(await children(card.id)).toHaveLength(1);
+    expect(await children(card.id)).toHaveLength(0);
     expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'queued' });
-    const rework = mine(await eventsOfType('TestReworkRequested'), card.id);
+    const rework = mine(await eventsOfType('TestReworkRequested'), card.id).filter((e) => e.instruction);
     expect(rework).toHaveLength(1);
     expect(rework[0].instruction).toContain('run the capture yourself');
-    // a rework ordered by an answer is not a failed run of the tester: only the TestFailed of the first report counts
-    expect(await q(`SELECT 1 FROM test_runs WHERE card_id=$1 AND result='failed'`, [card.id])).toHaveLength(
-      1,
-    );
-    const { start } = await p.run('Tess', {
-      kind: 'outcome',
-      outcomeId: 'pass',
-      note: 'ok',
-      data: { summary: 'ok', commands: [], outputExcerpt: '' },
-    });
-    expect(start.brief.card.ref).toBe(card.ref);
   });
 
   it('option cancel: the card is cancelled', async () => {
-    const { card } = await cancelledBugCard('Option cancel');
-    await p.run('Tess', failing('Still failing', PRODUCT));
+    const { card } = await cappedCard('Option cancel');
     await answerItem((await openItem(card.id))!.id, 'cancel', 'Give up on it');
     expect(await cardRow(card.id)).toMatchObject({ status: 'cancelled' });
   });

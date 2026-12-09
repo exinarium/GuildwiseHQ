@@ -16,7 +16,7 @@ import {
 
 describe('code v7: the design gate stage', () => {
   it('is the newest code, valid, and v6 plus one approval stage between Investigate & design and Build', () => {
-    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV7);
+    expect(getBuiltinWorkflow('code', 7)).toBe(codeWorkflowV7);
     expect(validateWorkflow(codeWorkflowV7, BUILTIN_ROLES)).toEqual([]);
     const ids = codeWorkflowV7.stages.map((s) => s.id);
     const v6 = codeWorkflowV6.stages.map((s) => s.id);

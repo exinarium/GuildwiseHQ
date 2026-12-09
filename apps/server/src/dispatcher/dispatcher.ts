@@ -45,6 +45,7 @@ const TRIGGER_TYPES = new Set([
   'ChangesRequested',
   'ReviewApproved',
   'TestPassed',
+  'TestFailed',
   'StageCompleted',
   'ChildCardResolved',
   'TestReworkRequested',
