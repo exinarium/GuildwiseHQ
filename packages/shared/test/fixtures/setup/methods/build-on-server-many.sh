@@ -175,7 +175,7 @@ cd "$dir"
 pa=(-f "$file"); [ -z "$proj" ] || pa=(-p "$proj" -f "$file")
 [ ! -f "$dir/docker-compose.guildwise.yml" ] || pa+=(-f "$dir/docker-compose.guildwise.yml")
 args=("$@"); n=${#args[@]}
-deadline=$(( $(date +%s) + secs ))
+deadline=$((SECONDS + secs))
 while :; do
   waiting=; bad=; k=0
   while [ "$k" -lt "$n" ]; do
@@ -194,7 +194,7 @@ while :; do
   done
   if [ -n "$bad" ]; then echo "bad=$bad"; exit 61; fi
   [ -n "$waiting" ] || exit 0
-  if [ "$(date +%s)" -ge "$deadline" ]; then echo "bad=$waiting did not become ready in time"; exit 61; fi
+  if [ "$SECONDS" -ge "$deadline" ]; then echo "bad=$waiting did not become ready in time"; exit 61; fi
   sleep 3
 done
 AOM_REMOTE
