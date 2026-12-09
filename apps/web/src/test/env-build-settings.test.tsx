@@ -169,16 +169,28 @@ describe('a server with several rebuilt parts', () => {
     }
   });
 
-  it('without other parts the settings line is still used; a registry drops the other parts', () => {
+  it('without other parts the settings line is still used; a registry keeps the other parts and drops the settings line', () => {
     expect(buildEnv(server({ imageVar: 'APP_IMAGE' })).app.imageVar).toBe('APP_IMAGE');
     const reg = buildEnv(
       server({ method: 'registry', registry: 'r.example:5000', imageVar: 'APP_IMAGE', alsoRebuild: worker }),
     );
-    expect(reg.app.alsoRebuild).toBeUndefined();
-    expect(reg.app.imageVar).toBe('APP_IMAGE');
+    expect(reg.app.alsoRebuild?.map((x) => x.service)).toEqual(['video-worker']);
+    expect(reg.app.imageVar).toBeUndefined();
+    expect(reg.app.registry).toBe('r.example:5000');
+    const kinds = reg.steps.map((s) => s.kind);
+    expect(kinds).toContain('write_override');
+    expect(kinds).toContain('push_image_registry');
+    expect(kinds).toContain('pull_image_ssh');
+    expect(kinds).not.toContain('env_backup');
+    expect(DeliverySetupSchema.safeParse({ environments: [reg] }).success).toBe(true);
+    const again = answersFromEnv(reg, { production: false });
+    expect(again.method).toBe('registry');
+    expect(again.registry).toBe('r.example:5000');
+    expect(again.alsoRebuild?.map((x) => x.service)).toEqual(['video-worker']);
+    expect(buildEnv(again).app).toEqual(reg.app);
   });
 
-  it('shows the other parts and a hint for a server, and only a note for a registry', () => {
+  it('shows the other parts and a hint for a server, also for a registry with the full image reference', () => {
     const stack = { services: [{ name: 'app' }, { name: 'postgres' }, { name: 'video-worker' }] } as never;
     const noop = () => {};
     const { rerender } = render(
@@ -186,9 +198,28 @@ describe('a server with several rebuilt parts', () => {
     );
     expect(screen.getByTestId('also-rebuild-video-worker')).toBeInTheDocument();
     expect(screen.getByTestId('also-rebuild-server-hint')).toBeInTheDocument();
+    expect(screen.queryByTestId('also-rebuild-ref-video-worker')).toBeNull();
     rerender(<BuildSettings answers={server({ method: 'registry' })} set={noop} stack={stack} />);
-    expect(screen.queryByTestId('also-rebuild-video-worker')).toBeNull();
-    expect(screen.getByTestId('also-rebuild-registry')).toBeInTheDocument();
+    expect(screen.getByTestId('also-rebuild-video-worker')).toBeInTheDocument();
+    expect(screen.queryByTestId('also-rebuild-registry')).toBeNull();
+    rerender(
+      <BuildSettings
+        answers={server({
+          method: 'registry',
+          registry: 'r.example:5000',
+          alsoRebuild: [
+            { service: 'video-worker', imageName: 'cloud-worker', build: { target: '', args: [] } },
+          ],
+        })}
+        set={noop}
+        stack={stack}
+      />,
+    );
+    expect(screen.getByTestId('also-rebuild-server-hint')).toBeInTheDocument();
+    expect(screen.queryByTestId('also-rebuild-registry')).toBeNull();
+    expect(screen.getByTestId('also-rebuild-ref-video-worker')).toHaveTextContent(
+      'r.example:5000/cloud-worker:<version>',
+    );
   });
 
   it('offers a secret build argument for Build it on the server, for the app and another part', () => {

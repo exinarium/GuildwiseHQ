@@ -42,8 +42,18 @@ const EXTRA = [
   { service: 'cron', imageName: 'demo-cron' },
 ];
 
-function many(n: number, method: 'ship' | 'build_on_server', extra: Record<string, unknown> = {}): SetupEnv {
-  const env = sshShipEnv({ ...base, method });
+function many(
+  n: number,
+  method: 'ship' | 'build_on_server' | 'registry',
+  extra: Record<string, unknown> = {},
+  opts: { registryPush?: boolean } = {},
+): SetupEnv {
+  const env = sshShipEnv({
+    ...base,
+    method,
+    ...(method === 'registry' ? { registry: '192.168.1.11:5000' } : {}),
+    ...opts,
+  });
   return {
     ...env,
     app: { ...env.app, ...(n > 0 ? { alsoRebuild: EXTRA.slice(0, n) } : {}), ...extra },
@@ -69,14 +79,28 @@ describe('a server with several rebuilt services: validation', () => {
     expect(issues(many(n, 'build_on_server'))).toEqual([]);
   });
 
-  it('refuses a settings line and the registry method; accepts build settings of an extra with build on the server', () => {
+  it.each([1, 2] as const)('accepts %i extra services with the registry method (build here or CI)', (n) => {
+    expect(issues(many(n, 'registry'))).toEqual([]);
+    expect(issues(many(n, 'registry', {}, { registryPush: false }))).toEqual([]);
+  });
+
+  it('refuses a settings line (also with a registry); accepts the registry method and build settings of an extra with build on the server', () => {
     const withVar = sshShipEnv({ ...base, imageVar: 'DEMO_IMAGE' });
     const a = { ...withVar, app: { ...withVar.app, alsoRebuild: EXTRA.slice(0, 1) } };
     expect(issues(a).join()).toMatch(/settings line DEMO_IMAGE is not used/);
 
     const reg = sshShipEnv({ ...base, method: 'registry', registry: '192.168.1.11:5000' });
     const b = { ...reg, app: { ...reg.app, alsoRebuild: EXTRA.slice(0, 1) } };
-    expect(issues(b).join()).toMatch(/not yet with a registry/);
+    expect(issues(b)).toEqual([]);
+
+    const regVar = sshShipEnv({
+      ...base,
+      method: 'registry',
+      registry: '192.168.1.11:5000',
+      imageVar: 'DEMO_IMAGE',
+    });
+    const d = { ...regVar, app: { ...regVar.app, alsoRebuild: EXTRA.slice(0, 1) } };
+    expect(issues(d).join()).toMatch(/settings line DEMO_IMAGE is not used/);
 
     const c = many(1, 'build_on_server', {
       alsoRebuild: [{ service: 'worker', imageName: 'demo-worker', build: { target: 'worker' } }],
@@ -170,6 +194,64 @@ describe('a server with several rebuilt services: the script', () => {
     golden('copy-many.sh', script(many(2, 'ship')));
     golden('build-on-server-many.sh', script(many(2, 'build_on_server')));
   });
+
+  it('golden file: registry-many.sh', () => {
+    golden('registry-many.sh', script(many(2, 'registry')));
+  });
+});
+
+describe('a server with several rebuilt services: the registry method', () => {
+  it.each([1, 2] as const)(
+    '%i extra service(s): every image is pushed and pulled before anything is switched',
+    (n) => {
+      const c = script(many(n, 'registry'));
+      expect(bashOk(c)).toBe(true);
+      const suffixes = ['', '_2', '_3'].slice(0, n + 1);
+      const services = ['demo-server', 'worker', 'cron'].slice(0, n + 1);
+      expect(c).toContain('\nTAG="$REGISTRY/$TAG"\n');
+      for (const s of suffixes.slice(1)) expect(c).toContain(`\nTAG${s}="$REGISTRY/$TAG${s}"\n`);
+      const firstPull = c.indexOf('docker pull');
+      const rec = c.indexOf('record_previous "$SERVICE"');
+      const switched = c.indexOf('SWITCHED=1\n  write_override_many');
+      expect(firstPull).toBeGreaterThan(0);
+      suffixes.forEach((s, k) => {
+        const push = c.indexOf(`docker push "$TAG${s}" || die "step `);
+        expect(push, s).toBeGreaterThan(0);
+        expect(push).toBeLessThan(firstPull);
+        expect(c).toContain(`service ${services[k]}: could not upload $TAG${s}`);
+        expect(c).toContain(`say "uploaded ($SERVICE${s}): $TAG${s}"`);
+        const pull = c.indexOf(`rsh "docker pull$(rquote "$TAG${s}")" </dev/null || die "step `);
+        expect(pull, s).toBeGreaterThan(0);
+        expect(pull).toBeLessThan(rec);
+        expect(c).toContain(`service ${services[k]}: the server could not download $TAG${s}`);
+        expect(c).toContain(
+          `docker compose -p guildwise-build -f "$BUILD_DIR/override.yml" build "$SERVICE${s}"`,
+        );
+      });
+      expect(c.match(/docker push "/g)?.length).toBe(n + 1);
+      expect(c.match(/rsh "docker pull/g)?.length).toBe(n + 1);
+      expect(c.match(/; nothing was switched"/g)?.length).toBeGreaterThanOrEqual(2 * (n + 1));
+      expect(rec).toBeLessThan(switched);
+      const pairs = suffixes.map((s) => `"$SERVICE${s}" "$TAG${s}"`).join(' ');
+      expect(c).toContain(`write_override_many ${pairs} ||`);
+      expect(c).toContain('write_build_override');
+      expect(c).not.toContain('docker login');
+      expect(c).not.toContain('docker save');
+      expect(c).not.toMatch(/compose[^\n]*\b(down|rm|stop|kill)\b|--remove-orphans|--volumes|prune/);
+      for (const line of c.split('\n').filter((l) => /\bup -d\b/.test(l)))
+        expect(line).toContain('--no-deps');
+      for (const part of c.split(/\n# step \d+: /).slice(1))
+        expect(part.split('\n# the end')[0], part.slice(0, 60)).toMatch(/DRY_RUN|dry/);
+    },
+  );
+
+  it('the CI variant (no build here): one pull per service, no build, no push', () => {
+    const c = script(many(2, 'registry', {}, { registryPush: false }));
+    expect(bashOk(c)).toBe(true);
+    expect(c).not.toMatch(/docker build|compose[^\n]* build |docker push|write_build_override/);
+    expect(c.match(/rsh "docker pull/g)?.length).toBe(3);
+    expect(c).toContain('\nTAG_3="$REGISTRY/$TAG_3"\n');
+  });
 });
 
 describe('a server with several rebuilt services: preview texts', () => {
@@ -181,6 +263,22 @@ describe('a server with several rebuilt services: preview texts', () => {
     expect(srv.map((l) => l.service)).toEqual(['demo-server', 'worker']);
     expect(srv[1]?.command).toContain('(on the server)');
     expect(buildCommandLines(many(0, 'ship'))).toHaveLength(1);
+    const reg = buildCommandLines(many(2, 'registry'));
+    expect(reg.map((l) => l.service)).toEqual(['demo-server', 'worker', 'cron']);
+    expect(reg[2]?.command).toContain('docker compose -p guildwise-build -f <build override> build cron');
+  });
+
+  it('registry step texts name every service; a single registry service keeps its texts', () => {
+    const e = many(2, 'registry');
+    for (const kind of ['push_image_registry', 'pull_image_ssh'] as const) {
+      const t = describeSetupStep({ kind } as never, e);
+      for (const svc of ['"demo-server"', '"worker"', '"cron"']) expect(t).toContain(svc);
+      expect(t).toContain('nothing is switched');
+    }
+    expect(describeSetupStep({ kind: 'push_image_registry' }, e)).toContain('192.168.1.11:5000');
+    const single = many(0, 'registry');
+    for (const kind of ['push_image_registry', 'pull_image_ssh'] as const)
+      expect(describeSetupStep({ kind } as never, single)).not.toContain('"demo-server"');
   });
 
   it('step texts name every service; a single service keeps its text', () => {
