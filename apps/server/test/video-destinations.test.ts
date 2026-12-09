@@ -974,6 +974,117 @@ describe('errors', () => {
     expect(igFiles().at(-1)).toMatch(/\/short\.mp4$/);
   });
 
+  describe('a share that failed after the Reels copy was made', () => {
+    const retryIg = (id: string) => api('POST', `/api/platform/video/posts/${id}/shares/instagram/retry`);
+    const retryEvents = async (id: string) =>
+      (
+        await q(`SELECT payload FROM events WHERE stream_id=$1 AND type='VideoRetryRequested' ORDER BY seq`, [
+          `video-${id}`,
+        ])
+      ).map((e) => e.payload.what);
+
+    it('a non-file final error on the copy: the retry is accepted, audited and sends the same copy', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-final', ['instagram']);
+      await tick(); // the copy is sent and refused with a final (non-file) error
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      expect(f?.detail?.igFallback).toMatchObject({ status: 'made' });
+      expect(f?.detail?.fileRejection).toMatchObject({ kind: 'rejected_compliant' });
+      const dto = (await post(p.id)).shares.find((x: { network: string }) => x.network === 'instagram');
+      expect(dto.reelsCopy).toMatchObject({ status: 'made', downloadable: true });
+      const r = await retryIg(p.id);
+      expect(r.status).toBe(200);
+      expect(await retryEvents(p.id)).toEqual(['upload']);
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted' });
+      expect(copy.calls).toBe(1);
+      expect(igFiles().map((x) => x?.split('/').at(-1))).toEqual([
+        'short.mp4',
+        'instagram-reels.mp4',
+        'instagram-reels.mp4',
+      ]);
+    });
+
+    it('the copy is gone: the retry makes it again and sends it, never the refused original', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-gone', ['instagram']);
+      await tick();
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      rmSync(join(videoDir, f?.detail?.igFallback?.file), { force: true });
+      const r = await retryIg(p.id);
+      expect(r.status).toBe(200);
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(copy.calls).toBe(2);
+      expect(
+        igFiles()
+          .slice(1)
+          .every((x) => /\/instagram-reels\.mp4$/.test(x as string)),
+      ).toBe(true);
+      expect(igFiles()).toHaveLength(3);
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted', file: null });
+    });
+
+    it('the copy is gone and cannot be made again: failed, transcode_failed, and the original is not sent', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-gone-fail', ['instagram']);
+      await tick();
+      rmSync(join(videoDir, (await share(p.id, 'instagram'))?.detail?.igFallback?.file), { force: true });
+      expect((await retryIg(p.id)).status).toBe(200);
+      copy.fail = true;
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('failed');
+      expect(s?.error).toMatch(/Reels copy was gone and could not be made again: ffmpeg failed: boom/);
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'transcode_failed', file: null });
+      expect(s?.detail?.fileRejection).toMatchObject({ kind: 'rejected_compliant' });
+      expect(igFiles()).toHaveLength(2);
+    });
+
+    it('the deadline passed right after the copy was made: the retry is accepted and sends the copy', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['retry', 'igfile'];
+      const { p } = await setup('ig-made-deadline', ['instagram']);
+      expect((await share(p.id, 'instagram'))?.status).toBe('pending');
+      // the window has 30 seconds left: the copy is made, but there is no time to send it
+      await q(
+        `UPDATE social_shares SET created_at = now() - interval '5 hours 59 minutes 30 seconds',
+                next_attempt_at = now() - interval '5 seconds'
+          WHERE post_id=$1 AND network='instagram'`,
+        [p.id],
+      );
+      await tick();
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      expect(f?.error).toMatch(/gave up 6 hours after the slot/);
+      expect(f?.detail?.igFallback).toMatchObject({ status: 'made' });
+      expect((await retryIg(p.id)).status).toBe(200);
+      await tick();
+      expect((await share(p.id, 'instagram'))?.status).toBe('sent');
+      expect(copy.calls).toBe(1);
+      expect(igFiles().at(-1)).toMatch(/\/instagram-reels\.mp4$/);
+    });
+
+    it('Instagram refusing the copy file itself still needs a new render', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'igfile'];
+      const { p } = await setup('ig-made-refused', ['instagram']);
+      await tick();
+      expect((await share(p.id, 'instagram'))?.detail?.igFallback).toMatchObject({ status: 'refused' });
+      const r = await retryIg(p.id);
+      expect([r.status, r.body.error.code]).toEqual([409, 'needs_rerender']);
+      expect(await retryEvents(p.id)).toEqual([]);
+    });
+  });
+
   it('a check that cannot run fails the share without a retry', async () => {
     dest.script.instagram = ['igfile', 'igfile'];
     reels.next = () => {
