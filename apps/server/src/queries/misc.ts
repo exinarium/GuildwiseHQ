@@ -141,6 +141,7 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     stopLoss: StopLossSettingsSchema.safeParse(p.stop_loss).data ?? DEFAULT_STOP_LOSS,
     reviewSettings: reviewSettingsOf(p),
     fullSuiteAfterFinalize: p.full_suite_after_finalize ?? true,
+    postMergeUnits: p.post_merge_units ?? true,
     regressionLoop: p.regression_loop ?? false,
     reviewTargets: {
       precisionTarget: p.review_precision_target == null ? null : Number(p.review_precision_target),

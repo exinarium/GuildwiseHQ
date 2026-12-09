@@ -26,6 +26,7 @@ import {
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
+  SetPostMergeUnitsRequestSchema,
   SetProjectMcpServersRequestSchema,
   SetProjectPolicyRequestSchema,
   SetProviderAccountRequestSchema,
@@ -54,6 +55,7 @@ import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
+import { postMergeRunsOf } from '../commands/post-merge-suites.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
 import {
@@ -83,6 +85,7 @@ import {
   setHighRiskApproval,
   setManualQa,
   setMergePolicy,
+  setPostMergeUnits,
   setProjectPolicy,
   setProviderAccount,
   setReferenceRepos,
@@ -487,6 +490,29 @@ export function projectRoutes(ctx: Ctx) {
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },
     );
+
+    app.put(
+      '/api/projects/:id/post-merge-units',
+      { schema: { params: IdParamsSchema, body: SetPostMergeUnitsRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setPostMergeUnits(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.enabled,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.get('/api/projects/:id/post-merge-runs', { schema: { params: IdParamsSchema } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      // the same visibility as the project detail
+      await getProjectDetail(ctx, a.session.user.id, req.params.id);
+      return postMergeRunsOf(ctx.pool, req.params.id);
+    });
 
     app.put(
       '/api/projects/:id/regression-loop',

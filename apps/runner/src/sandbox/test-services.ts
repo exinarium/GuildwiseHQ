@@ -317,22 +317,33 @@ export function decideCheckServices(i: CheckServiceInput): TestServiceDecision[]
   const services = i.services ?? [];
   if (services.length === 0) return [];
   if (i.kind !== 'card' || i.isDevops || i.roleKey !== 'builder') return [];
-  const refuse = (s: LocalTestService, reason: string): TestServiceDecision => ({
-    ...s,
-    state: 'refused',
-    reason,
-  });
-  return services.map((s): TestServiceDecision => {
-    if (!(TEST_SERVICE_HOSTS as readonly string[]).includes(s.host))
-      return refuse(s, 'only 127.0.0.1, ::1 and localhost can be opened');
-    if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535)
-      return refuse(s, `port ${s.port} is not valid`);
-    if (i.platform !== 'linux') return refuse(s, 'no network namespace for the checks on this platform');
-    if (i.runnerPorts.has(s.port))
-      return refuse(s, `port ${s.port} belongs to the runner (its local HTTP port or a run environment)`);
-    if (RESERVED_RUN_PORTS.includes(s.port)) return refuse(s, `port ${s.port} is used by the sandbox proxy`);
-    return { ...s, state: 'allowed' };
-  });
+  return services.map((s) => decideServiceRoute(s, i.platform, i.runnerPorts));
+}
+
+/** The per-service rules of a check's route to a declared test service (host, port, platform, runner and proxy ports). */
+export function decideServiceRoute(
+  s: LocalTestService,
+  platform: NodeJS.Platform,
+  runnerPorts: ReadonlySet<number>,
+): TestServiceDecision {
+  const refuse = (reason: string): TestServiceDecision => ({ ...s, state: 'refused', reason });
+  if (!(TEST_SERVICE_HOSTS as readonly string[]).includes(s.host))
+    return refuse('only 127.0.0.1, ::1 and localhost can be opened');
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) return refuse(`port ${s.port} is not valid`);
+  if (platform !== 'linux') return refuse('no network namespace for the checks on this platform');
+  if (runnerPorts.has(s.port))
+    return refuse(`port ${s.port} belongs to the runner (its local HTTP port or a run environment)`);
+  if (RESERVED_RUN_PORTS.includes(s.port)) return refuse(`port ${s.port} is used by the sandbox proxy`);
+  return { ...s, state: 'allowed' };
+}
+
+/** The declared services a post-merge unit run reaches: the same per-service rules, no shift or role behind it. */
+export function decidePostMergeServices(
+  services: LocalTestService[] | undefined,
+  platform: NodeJS.Platform,
+  runnerPorts: ReadonlySet<number>,
+): TestServiceDecision[] {
+  return (services ?? []).map((s) => decideServiceRoute(s, platform, runnerPorts));
 }
 
 /** The allowed services of a decision list, without the decision fields. */

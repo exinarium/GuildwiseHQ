@@ -360,6 +360,7 @@ export async function buildBrief(
       vaultFolder: project.vault_folder ?? undefined,
       ...(businessCard ? { repoless: true as const } : {}),
       ...(repo?.project_path ? { projectPath: repo.project_path as string } : {}),
+      postMergeUnits: project.post_merge_units !== false,
     },
     role: {
       key: role.definition.key,

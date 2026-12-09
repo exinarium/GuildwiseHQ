@@ -84,6 +84,7 @@ import { applyPacksReport, applyProjectCapabilitiesReport, queuePacksSync } from
 import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
+import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
 import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
@@ -586,6 +587,9 @@ export class RunnerHandlers {
       case 'ci.progress':
         await applyCiRunProgress(this.ctx, conn.workstationId, msg);
         return;
+      case 'postmerge.progress':
+        await applyPostMergeRunProgress(this.ctx, conn.workstationId, msg);
+        return;
       case 'devops.install.local':
         // UAT 1.10.0 finding 3: the local "may install tools" choice sets the workstation's Install switch
         await applyLocalInstallChoice(this.ctx, conn.workstationId, msg.on);
@@ -940,6 +944,17 @@ export class RunnerHandlers {
     } else if (cmd?.type === 'ci.run') {
       // Terminal: the run's per-job result (or why it could not run) is recorded; an error is never reused.
       await applyCiRunResult(
+        this.ctx,
+        conn.workstationId,
+        msg.commandId,
+        cmd.payload,
+        msg.ok,
+        msg.result,
+        msg.error,
+      );
+    } else if (cmd?.type === 'postmerge.run') {
+      // Terminal: the suites of the post-merge unit run are recorded and the waiting run (if any) goes next.
+      await applyPostMergeRunResult(
         this.ctx,
         conn.workstationId,
         msg.commandId,

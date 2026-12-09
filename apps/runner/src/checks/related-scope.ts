@@ -5,8 +5,10 @@ import { UNIT_FILES_MAX, type UnitRun, withFiles } from './units.ts';
 
 /** Over this share of a suite's test files, the related run is replaced by the directly covering tests. */
 export const RELATED_SHARE_MAX = 0.5;
-export const RELATED_SCOPE_NOTE =
-  "related scope too wide: ran the package's own tests; the full suite runs in Test";
+export const RELATED_SCOPE_BASE = "related scope too wide: ran the package's own tests";
+/** The narrowed-run note: with the project's post-merge unit run on it names it; off, it promises no later run. */
+export const relatedScopeNote = (postMergeUnits: boolean): string =>
+  postMergeUnits ? `${RELATED_SCOPE_BASE}; the full unit suites run after the merge` : RELATED_SCOPE_BASE;
 /** The scan gives up (no estimate: the run stays as today) past this many files or this long. */
 export const RELATED_SCAN_FILES_MAX = 20_000;
 export const RELATED_SCAN_MS = 5_000;

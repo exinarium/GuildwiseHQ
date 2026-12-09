@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   ASSISTANT_PACK_CHECK_ARGV,
@@ -19,7 +20,7 @@ import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { assistantPackApplies, packAttribution } from './assistant-pack.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
-import { narrowUnitRun, RELATED_SCOPE_NOTE } from './related-scope.ts';
+import { narrowUnitRun, relatedScopeNote } from './related-scope.ts';
 import { runScheduled } from './schedule.ts';
 import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
 
@@ -110,6 +111,8 @@ export interface RunChecksInput {
   cache?: Map<string, { evidence: CheckEvidence; log: string }>;
   /** Absent: every file counts as the role's own (nothing is deferred). */
   scope?: CheckScope;
+  /** The project runs the full unit suites after each merge: a narrowed run's note says so (absent: says nothing). */
+  postMergeUnits?: boolean;
 }
 
 export interface RunChecksResult {
@@ -166,6 +169,7 @@ export function capture(
   timeoutMs: number,
   signal: AbortSignal | undefined,
   spawnImpl: typeof nodeSpawn,
+  opts?: { lowPriority?: boolean },
 ): Promise<Captured> {
   return new Promise((resolveP) => {
     const chunks: Buffer[] = [];
@@ -200,6 +204,14 @@ export function capture(
         stdio: l.fdArgs ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
       });
       if (l.fdArgs) writeFdArgs(child, l.fdArgs);
+      if (opts?.lowPriority && child.pid) {
+        try {
+          // best effort: the post-merge run yields the CPU to shifts and handoff checks (children inherit it)
+          setPriority(child.pid, 10);
+        } catch {
+          // not allowed here
+        }
+      }
     } catch (err) {
       resolveP({
         output: '',
@@ -654,7 +666,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       if (!isSafeRelativeDir(suite.cwd)) return fail('error', 'the folder must stay inside the repository');
       const nar = job.narrowed;
       const noteText = nar
-        ? `${RELATED_SCOPE_NOTE} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
+        ? `${relatedScopeNote(i.postMergeUnits === true)} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
         : '';
       if (nar && nar.ran === 0) {
         return {

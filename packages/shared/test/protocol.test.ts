@@ -309,6 +309,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   },
   'deploy.progress': { ...env('deploy.progress'), runId: U.d, phase: 'started' },
   'ci.progress': { ...env('ci.progress'), runId: U.d, phase: 'started' },
+  'postmerge.progress': { ...env('postmerge.progress'), runId: U.d, phase: 'started' },
   'token.rotate': { ...env('token.rotate') },
   'storage.report': {
     ...env('storage.report'),

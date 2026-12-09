@@ -216,6 +216,9 @@ export function toSuiteResultDto(r: Row): TestSuiteResultDto {
     attachmentId: r.attachment_id ?? null,
     note: r.note ?? null,
     createdAt: iso(r.created_at) as string,
+    ...(r.post_merge_run_id && r.outcome
+      ? { postMerge: { runId: r.post_merge_run_id as string, outcome: r.outcome } }
+      : {}),
   };
 }
 

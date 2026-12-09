@@ -1,0 +1,170 @@
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { IntegrationSuite, PostMergeRunPayload } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
+import { type PostMergeLaunchInput, PostMergeRuns } from '../src/checks/post-merge.ts';
+import { relatedScopeNote } from '../src/checks/related-scope.ts';
+import { failingTests, postMergeRunId } from '../src/checks/units.ts';
+
+const REPO = '11111111-1111-4111-8111-111111111111';
+const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
+const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+
+const suite = (name: string, script: string, extra: Partial<IntegrationSuite> = {}): IntegrationSuite =>
+  ({
+    name,
+    repoId: REPO,
+    cwd: '.',
+    cmd: ['sh', '-c', script],
+    kind: 'unit',
+    timeoutMin: 3,
+    destructive: false,
+    confirmed: true,
+    handoffCmd: ['sh', '-c', 'echo narrowed; exit 9', '{files}'],
+    ...extra,
+  }) as IntegrationSuite;
+
+const payload = (runId: string, suites: IntegrationSuite[]): PostMergeRunPayload => ({
+  runId,
+  projectId: '22222222-2222-4222-8222-222222222222',
+  projectKey: 'GWP',
+  repo: { id: REPO, name: 'core', remoteUrlNormalized: 'github.com/x/core' },
+  branch: 'development',
+  commit: SHA,
+  suites,
+  testServices: [],
+});
+
+function harness(o: { busy?: () => boolean } = {}) {
+  const root = tmp('aom-pm-root-');
+  const launches: PostMergeLaunchInput[] = [];
+  const events: string[] = [];
+  let sleeps = 0;
+  const runs = new PostMergeRuns({
+    root,
+    logsDir: join(root, 'logs'),
+    findRepo: async () => ({ localPath: root }),
+    checkout: async (c) => {
+      events.push('checkout');
+      mkdirSync(c.dest, { recursive: true });
+      return { path: c.dest, commit: SHA, cleanup: async () => void events.push('cleanup') };
+    },
+    prepare: async () => {
+      events.push('prepare');
+      return { ok: true };
+    },
+    checkLaunch: async (l) => {
+      launches.push(l);
+      events.push(`launch:${l.argv.join(' ')}`);
+      return {
+        cmd: l.argv[0] as string,
+        args: l.argv.slice(1),
+        env: { ...process.env } as Record<string, string>,
+      };
+    },
+    services: (d) => d,
+    busy: o.busy ?? (() => false),
+    sleep: async () => {
+      sleeps++;
+    },
+  });
+  return { runs, launches, events, sleeps: () => sleeps };
+}
+
+const RUN1 = '33333333-3333-4333-8333-333333333333';
+const RUN2 = '44444444-4444-4444-8444-444444444444';
+
+describe('the post-merge unit run on the runner', () => {
+  it('runs every suite whole with its cmd (never handoffCmd) and a distinct p-prefixed run id per launch', async () => {
+    const h = harness();
+    const r = await h.runs.run(
+      payload(RUN1, [
+        suite('server', 'echo "Tests  4 passed (4)"; exit 0'),
+        suite('runner', 'echo "Tests  2 passed (2)"; exit 0'),
+      ]),
+    );
+    expect(r).toMatchObject({ runId: RUN1, status: 'done', commit: SHA });
+    expect(r.suites.map((s) => [s.name, s.outcome, s.passed])).toEqual([
+      ['server', 'passed', 4],
+      ['runner', 'passed', 2],
+    ]);
+    const unitLaunches = h.launches.filter((l) => l.runId);
+    expect(unitLaunches.map((l) => l.argv)).toEqual([
+      ['sh', '-c', 'echo "Tests  4 passed (4)"; exit 0'],
+      ['sh', '-c', 'echo "Tests  2 passed (2)"; exit 0'],
+    ]);
+    expect(unitLaunches.every((l) => !l.argv.includes('{files}'))).toBe(true);
+    const ids = unitLaunches.map((l) => l.runId as string);
+    expect(ids.every((id) => /^p[a-z0-9]{20}$/.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect(unitLaunches.every((l) => l.network === 'none' && l.testRoot === true)).toBe(true);
+    expect(h.events.at(-1)).toBe('cleanup');
+  });
+
+  it('a failing suite names its failing tests; a missing tool could not run', async () => {
+    const h = harness();
+    const r = await h.runs.run(
+      payload(RUN2, [
+        suite(
+          'server',
+          'echo " FAIL  test/a.test.ts > group > breaks"; echo "Tests  1 failed | 3 passed (4)"; exit 1',
+          { cwd: '.' },
+        ),
+        suite('tools', 'echo "sh: 1: nope: not found"; exit 127'),
+      ]),
+    );
+    const [server, tools] = r.suites;
+    expect(server).toMatchObject({ outcome: 'failed', failed: 1, passed: 3 });
+    expect(server?.failing).toEqual([{ file: 'test/a.test.ts', name: 'group > breaks' }]);
+    expect(tools?.outcome).toBe('could_not_run');
+    expect(tools?.reason).toBeTruthy();
+  });
+
+  it('waits while the workstation is busy before it checks out or launches anything', async () => {
+    let busyFor = 3;
+    const h = harness({ busy: () => busyFor-- > 0 });
+    await h.runs.run(payload('55555555-5555-4555-8555-555555555555', [suite('s', 'exit 0')]));
+    expect(h.sleeps()).toBe(3);
+    expect(h.events[0]).toBe('checkout');
+  });
+
+  it('is idempotent per run id: a redelivery gets the same answer and runs nothing again', async () => {
+    const h = harness();
+    const p = payload('66666666-6666-4666-8666-666666666666', [suite('s', 'echo "Tests  1 passed (1)"')]);
+    const a = await h.runs.run(p);
+    const n = h.launches.length;
+    const b = await h.runs.run(p);
+    expect(b).toEqual(a);
+    expect(h.launches.length).toBe(n);
+  });
+});
+
+describe('post-merge helpers', () => {
+  it('postMergeRunId is p + 20 lowercase characters and differs per call', () => {
+    const a = postMergeRunId(RUN1, SHA);
+    expect(a).toMatch(/^p33333333abcdef01[0-9a-f]{4}$/);
+    expect(postMergeRunId(RUN1, SHA)).not.toBe(a);
+  });
+
+  it('failingTests reads vitest, jest and file-only failures', () => {
+    expect(failingTests(' FAIL  test/x.test.ts > a > b\n FAIL  test/x.test.ts > c')).toEqual([
+      { file: 'test/x.test.ts', name: 'a > b' },
+      { file: 'test/x.test.ts', name: 'c' },
+    ]);
+    expect(failingTests('FAIL src/y.test.js\n  ● suite › does it\n\n  ● suite › other')).toEqual([
+      { file: 'src/y.test.js', name: 'suite > does it' },
+      { file: 'src/y.test.js', name: 'suite > other' },
+    ]);
+    expect(failingTests(' FAIL  test/z.test.ts [ test/z.test.ts ]')).toEqual([
+      { file: 'test/z.test.ts', name: '' },
+    ]);
+  });
+
+  it('the narrowed-run note names the post-merge run only when the setting is on', () => {
+    expect(relatedScopeNote(true)).toBe(
+      "related scope too wide: ran the package's own tests; the full unit suites run after the merge",
+    );
+    expect(relatedScopeNote(false)).toBe("related scope too wide: ran the package's own tests");
+  });
+});

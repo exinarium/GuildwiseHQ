@@ -73,6 +73,7 @@ import {
   PasskeyWithdrawPayloadSchema,
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
+  POST_MERGE_UNITS_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
@@ -192,6 +193,7 @@ import { PackManager } from './capabilities/packs.ts';
 import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
+import { PostMergeRuns } from './checks/post-merge.ts';
 import { CiExecutor } from './ci/executor.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
@@ -369,6 +371,7 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
+import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
@@ -417,6 +420,7 @@ import {
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
+import { prepareWorktree } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -655,6 +659,8 @@ export class Runner {
   readonly delivery: DeliveryService;
   readonly deployExec: DeployExecutor;
   readonly ciExec: CiExecutor;
+  /** The full unit suites after a merge (`postmerge.run`): one at a time, waits while busy, never holds a restart. */
+  readonly postMerge: PostMergeRuns;
   /** Dedicated deploy keys, guided connect and server preparation (design v2): keys live in `<data dir>/keys/deploy`. */
   readonly deployKeys: DeployKeys;
   readonly deployConnector: DeployConnector;
@@ -1481,6 +1487,7 @@ export class Runner {
       ...(opts.deployTiming ? { timing: opts.deployTiming } : {}),
     });
     this.ciExec = this.createCiExecutor();
+    this.postMerge = this.createPostMergeRuns();
     this.repoCloner = new RepoCloner({
       repoRoots: () => this.opts.config.repoRoots,
       exec: this.exec,
@@ -2710,6 +2717,8 @@ export class Runner {
         ...(platform() === 'linux'
           ? [CI_RUN_CAPABILITY, CI_RUN_STARTED_CAPABILITY, CI_LOG_FETCH_CAPABILITY]
           : []),
+        // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
+        POST_MERGE_UNITS_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
@@ -4471,6 +4480,35 @@ export class Runner {
   }
 
   /** `ci.run`: the CI executor with the sandbox launch, the job secrets (grant + local yes) and a test Postgres per job. */
+  private createPostMergeRuns(): PostMergeRuns {
+    const cfg = this.opts.config;
+    return new PostMergeRuns({
+      root: this.paths.root,
+      logsDir: this.paths.logs,
+      findRepo: (n) => this.findRepo(n),
+      checkLaunch: (o) => this.runs.checkLaunch(o),
+      prepare: async (o) => {
+        const r = await prepareWorktree({
+          worktree: o.worktree,
+          ...(o.projectPath ? { projectPath: o.projectPath } : {}),
+          launch: o.launch,
+          platform: process.platform as Platform,
+          trustLockfile: cfg.prepTrustLockfile !== false,
+        });
+        const bad = r.steps.find((s) => s.status === 'failed');
+        return r.ok
+          ? { ok: true }
+          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
+      },
+      services: (declared) =>
+        allowedServices(decidePostMergeServices(declared, process.platform, this.supervisor.runnerPorts())),
+      busy: () =>
+        this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),
+      send: (type, payload) => void this.client.send(type as never, payload as never),
+      log: this.log,
+    });
+  }
+
   private createCiExecutor(): CiExecutor {
     const instance = () => createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16);
     const cfg = this.opts.config;
@@ -5425,6 +5463,9 @@ export class Runner {
       } else if (command === 'ci.run') {
         // A CI run in the sandbox; whatever happens is an answer (outcome), never an exception.
         done(true, await this.ciExec.run(CommandPayloadSchemas['ci.run'].parse(payload)));
+      } else if (command === 'postmerge.run') {
+        // The full unit suites after a merge; whatever happens is an answer, never an exception.
+        done(true, await this.postMerge.run(CommandPayloadSchemas['postmerge.run'].parse(payload)));
       } else if (command === 'deploy.probe') {
         // Read-only questions to Docker / a server; a failure is an answer, never an exception.
         done(

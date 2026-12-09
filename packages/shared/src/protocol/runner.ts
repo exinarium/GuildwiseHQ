@@ -154,6 +154,7 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
   RunLogLinesSchema,
@@ -436,6 +437,8 @@ export const ShiftBriefSchema = z.object({
     repoless: z.boolean().optional(),
     /** The sub directory of the card's repository the project lives in; absent: the repository root. */
     projectPath: z.string().optional(),
+    /** The project runs the full unit suites after each merge; absent: older servers (said nothing about a later run). */
+    postMergeUnits: z.boolean().optional(),
     /** M3: `PROJECT.md` from the card's vault, filled in by the runner (the site holds no vault content). */
     projectDoc: z.string().optional(),
   }),
@@ -1580,6 +1583,7 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.inspect',
   'ci.write',
   'ci.run',
+  'postmerge.run',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1754,6 +1758,8 @@ export const CommandPayloadSchemas = {
   'ci.inspect': CiInspectPayloadSchema,
   'ci.write': CiWritePayloadSchema,
   'ci.run': CiRunPayloadSchema,
+  /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
+  'postmerge.run': PostMergeRunPayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -2480,6 +2486,11 @@ export const DeployProgressSchema = msg('deploy.progress', {
  * answer is the durable `command.result` of `ci.run`.
  */
 export const CiProgressSchema = msg('ci.progress', { runId: z.uuid(), phase: z.enum(['started']) });
+/** A post-merge unit run waited for an idle workstation and starts now. Best effort, not acked. */
+export const PostMergeProgressSchema = msg('postmerge.progress', {
+  runId: z.uuid(),
+  phase: z.enum(['started']),
+});
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -3089,6 +3100,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   VaultConflictSchema,
   DeployProgressSchema,
   CiProgressSchema,
+  PostMergeProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,

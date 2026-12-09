@@ -160,3 +160,52 @@ export function checkRunId(shiftId: string, sha: string): string {
   const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   return `c${clean(shiftId).slice(0, 8)}${clean(sha).slice(0, 8)}${randomBytes(2).toString('hex')}`;
 }
+
+/**
+ * `AOM_TEST_RUN_ID` of one suite launch of a post-merge unit run: `p` + 8 of the run id + 8 of the head + 4 random hex,
+ * lowercase `[a-z0-9]` (21 characters), distinct per suite launch and never equal to a handoff run's (`c`).
+ */
+export function postMergeRunId(runId: string, sha: string): string {
+  const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return `p${clean(runId).slice(0, 8)}${clean(sha).slice(0, 8)}${randomBytes(2).toString('hex')}`;
+}
+
+/**
+ * The failing tests a unit run's output names, file and test name (at most `max`): vitest `FAIL  <file> > a > b` lines
+ * (name `a > b`), jest `FAIL <file>` blocks followed by `● a › b` lines, and a `FAIL <file>` with no test line (name '').
+ */
+export function failingTests(output: string, max = 50): Array<{ file: string; name: string }> {
+  const out: Array<{ file: string; name: string }> = [];
+  const add = (file: string, name: string) => {
+    if (out.length >= max) return;
+    if (out.some((t) => t.file === file && t.name === name)) return;
+    if (name) {
+      // a named test replaces the bare file entry
+      const bare = out.findIndex((t) => t.file === file && t.name === '');
+      if (bare >= 0) out.splice(bare, 1);
+    } else if (out.some((t) => t.file === file)) return;
+    out.push({ file, name });
+  };
+  let jestFile: string | null = null;
+  for (const raw of output.split(/\r?\n/)) {
+    const m = /^\s*(?:[✗×❯]\s*)?FAIL\s+(?:\|[^|]*\|\s+)?(\S+?\.[cm]?[jt]sx?)\b(.*)$/.exec(raw);
+    if (m) {
+      const file = m[1] as string;
+      const rest = (m[2] as string).trim();
+      const name = rest.startsWith('>')
+        ? rest
+            .slice(1)
+            .replace(/\s+\[[^\]]*\]\s*$/, '')
+            .replace(/\s+\d+m?s\s*$/, '')
+            .trim()
+        : '';
+      add(file, name.slice(0, 300));
+      jestFile = name ? null : file;
+      continue;
+    }
+    const j = /^\s*●\s+(.+?)\s*$/.exec(raw);
+    if (j && jestFile && !/^Console\b/.test(j[1] as string))
+      add(jestFile, (j[1] as string).replace(/\s+›\s+/g, ' > ').slice(0, 300));
+  }
+  return out;
+}
