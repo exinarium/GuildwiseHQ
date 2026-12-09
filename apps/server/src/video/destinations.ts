@@ -586,10 +586,7 @@ function instagramContainerForm(p: DestinationPayload, token: string): URLSearch
   return form;
 }
 
-async function postToInstagram(
-  p: DestinationPayload,
-  io: DestinationIO,
-): Promise<DestinationOutcome> {
+async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promise<DestinationOutcome> {
   const s = io.state;
   const token = p.credentials;
   const secrets = [token, p.instagramVideoUrl];
@@ -667,7 +664,10 @@ async function postToInstagram(
         delete s.igContainer;
         delete s.igUploaded;
         await io.save();
-        const msg = redact(`Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(), ...secrets);
+        const msg = redact(
+          `Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(),
+          ...secrets,
+        );
         // EXPIRED: not published within 24 h, not the file's fault. ERROR: Meta could not fetch the file (retried with a
         // new container and a new address) or refused it (kind `file`: the smaller Reels copy is tried once)
         const err =

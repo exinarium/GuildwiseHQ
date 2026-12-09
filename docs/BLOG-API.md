@@ -577,7 +577,11 @@ starts from scratch and opens a new 6-hour window; if the clean-up already remov
 which Instagram answers before it has the file, is retried by the sweep with a new container, with code `ig_processing`, after the
 usual 1, 5 and 30 minutes inside the 6-hour window, and gives up after 4 attempts ("gave up after 4 attempts"). Authorization,
 rate-limit and 5xx handling are unchanged and any other refusal (invalid media included) is final. Publishing is still reached only
-after the container is `FINISHED`, so nothing is posted twice.
+after the container is `FINISHED`, so nothing is posted twice. When Meta could not fetch the video from the signed address (subcodes
+2207052, 2207003 or 2207020, or "could not be fetched" / a download that failed or timed out, on the upload answer or as a container
+`ERROR`) the code is `ig_fetch_failed`: it is retried the same way, with a new container and a new address, up to 4 attempts. Any
+other container `ERROR` is Meta refusing the file and is handled like `ProcessingFailedError` below (code `ig_container_error`);
+`EXPIRED` (not published within 24 hours) stays final.
 
 **Instagram refusing the file (`ProcessingFailedError`).** An upload answered with `ProcessingFailedError` is its own failure kind
 (`file`, code `ig_processing_failed`): the same bytes are never sent again. On the first refusal the sweep checks the stored MP4
@@ -588,8 +592,11 @@ post's event stream as `VideoFileChecked`. If a rule fails, the destination stay
 review screens offer **Render again and retry Instagram** (`POST /api/platform/video/posts/:id/shares/instagram/rerender`, which
 renders a new revision and retries only that destination once the new file exists) and no retry for that file, and
 `POST /shares/instagram/retry` answers `409 needs_rerender` while the file is unchanged. After the re-render the new file is checked
-before it is sent. If the file meets every rule and Instagram still refuses it, one extra attempt follows after 5 minutes (logged); a
-second refusal fails the destination for good with an alert. Other destinations are not affected. The rendered MP4 is written
+before it is sent. If the file meets every rule and Instagram still refuses it, the worker makes the strict Reels copy once
+(`packages/video/src/reels-copy.ts`; it aims under 10 MB by capping the video bitrate for the clip's length, because Instagram
+processed files above about 11 MB unreliably) and sends it at once through a newly issued signed address; a second refusal fails the
+destination for good, keeps both Meta diagnoses and raises the Desk item (or mail) with the download of the copy. A container
+`ERROR` while the Reel carried its cover is the cover refused (the rule above), not the file. Other destinations are not affected. The rendered MP4 is written
 without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render. A share that failed
 after the strict Reels copy was made (the deadline, a non-file error, a refused cover) can be retried with Retry: the copy is sent,
 and the worker makes it again first if it was removed; the refused original is never sent again. Only a copy that Instagram refused
@@ -621,9 +628,17 @@ revokes its token. Links typed into an X or TikTok caption are removed. A video 
   is available at Standard Access for a Page you own without app review.
 - *Instagram (Reels)*: the id of the Instagram professional account linked to your Page and that **Page's** access token with
   `instagram_basic`, `instagram_content_publish` and `pages_read_engagement` (re-issue the token if it was made without them). It
-  is checked with the Graph API when you connect. Flow: `POST /{ig-user}/media` `media_type=REELS&upload_type=resumable`, the file
-  to `rupload.facebook.com/ig-api-upload/{version}/{container}`, poll `status_code` until `FINISHED` (about every 10 seconds, then
-  again later), `POST /{ig-user}/media_publish`. 100 API-published posts per 24 hours (an earlier figure of 50 is not what the
+  is checked with the Graph API when you connect. Flow: `POST /{ig-user}/media` `media_type=REELS&upload_type=resumable`, then
+  Meta's hosted-file upload: **one** `POST rupload.facebook.com/ig-api-upload/{version}/{container}` with the headers
+  `Authorization: OAuth <token>` and `file_url: <signed address>`, no body and no offset, so Meta fetches the MP4 itself (Instagram
+  does not take the file in chunks: it treats the first chunk as the whole file). Then poll `status_code` until `FINISHED` (about
+  every 10 seconds, then again later), `POST /{ig-user}/media_publish`. The signed address is
+  `https://<public origin>/api/public/video-media/s/<postId>/<grant>/<exp>/<sig>/video.mp4`: it serves only that share's file (the
+  render, or the strict Reels copy), is valid for about 15 minutes, carries an HMAC signature over the post, the network, a random
+  per-issue grant and the expiry (the same `AOM_SECRET_KEY`-derived key as TikTok's link), and answers 403 when the signature is
+  wrong, expired or revoked. The grant is stored on the share (`detail.dest.igMedia`), a new one is issued for every new upload, and
+  it is revoked when the share is sent or fails; a share that is no longer pending serves nothing. Facebook keeps its chunked
+  resumable upload (4 MiB). The choice is recorded in `docs/investigations/GWP-205-instagram-reels-let-meta-fetch-the-video-from-a-si.md`. 100 API-published posts per 24 hours (an earlier figure of 50 is not what the
   documentation says now). Unverified: Meta documents `upload_type=resumable` under "Facebook Login for Business"; it is used with
   a Page token here and the first real post will show whether the app type allows it.
 - *X*: the existing OAuth 1.0a keys. Flow: `POST /2/media/upload/initialize` (`media_type video/mp4`, `media_category tweet_video`),

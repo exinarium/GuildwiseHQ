@@ -1398,7 +1398,9 @@ describe("the Instagram Reel cover (the article's composed square)", () => {
     const p = await setup('igc-error', ['instagram']);
     const f = await share(p.id, 'instagram');
     expect(f?.status).toBe('failed');
-    expect(f?.error).toMatch(/^Instagram did not post the Reel with its cover image: .*Use Retry to post it without/);
+    expect(f?.error).toMatch(
+      /^Instagram did not post the Reel with its cover image: .*Use Retry to post it without/,
+    );
     expect(f?.detail.igCover).toMatchObject({ status: 'refused' });
     expect(f?.detail.metaDiagnosis).toMatchObject({ stage: 'processing' });
     expect(f?.detail).not.toHaveProperty('igFallback');
@@ -1709,13 +1711,18 @@ describe('the signed Instagram address (Meta fetches the Reel itself)', () => {
     const p = await start('igm-serve', ['instagram', 'facebook']);
     const url = igPayloads()[0]?.instagramVideoUrl;
     expect(url).toMatch(
-      new RegExp(`^https?://[^/]+/api/public/video-media/s/${p.id}/[A-Za-z0-9_-]{22}/\\d+/[A-Za-z0-9_-]{43}/video\\.mp4$`),
+      new RegExp(
+        `^https?://[^/]+/api/public/video-media/s/${p.id}/[A-Za-z0-9_-]{22}/\\d+/[A-Za-z0-9_-]{43}/video\\.mp4$`,
+      ),
     );
     expect(seen).toEqual([{ status: 200, grant: urlPath(url).split('/')[6] }]);
     // no other destination gets an Instagram address
     expect(dest.payloads.find((x) => x.network === 'facebook')).not.toHaveProperty('instagramVideoUrl');
     const s = await share(p.id, 'instagram');
-    expect(s?.detail?.dest?.igMedia).toMatchObject({ file: 'original', exp: Number(urlPath(url).split('/')[7]) });
+    expect(s?.detail?.dest?.igMedia).toMatchObject({
+      file: 'original',
+      exp: Number(urlPath(url).split('/')[7]),
+    });
     const path = urlPath(url);
     const full = await t.req('GET', path);
     expect(full.status).toBe(200);
@@ -1748,7 +1755,8 @@ describe('the signed Instagram address (Meta fetches the Reel itself)', () => {
     expect(await at(`${grant.slice(0, -1)}${grant.endsWith('A') ? 'B' : 'A'}`, exp, sig)).toBe(403);
     // another post id with the same signature
     expect(
-      (await t.req('GET', `/api/public/video-media/s/${randomUUID()}/${grant}/${exp}/${sig}/video.mp4`)).status,
+      (await t.req('GET', `/api/public/video-media/s/${randomUUID()}/${grant}/${exp}/${sig}/video.mp4`))
+        .status,
     ).toBe(403);
     // correctly signed, but for another grant than the one on record
     const other = 'B'.repeat(22);

@@ -1194,7 +1194,13 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     // handed over yet. The grant is on record before the upload request, since Meta may fetch while it is still open.
     let instagramVideoUrl: string | undefined;
     if (network === 'instagram' && !state.igUploaded) {
-      const issued = await issueShareMediaUrl(ctx, post.id, 'instagram', render.id, sendFile ? 'copy' : 'original');
+      const issued = await issueShareMediaUrl(
+        ctx,
+        post.id,
+        'instagram',
+        render.id,
+        sendFile ? 'copy' : 'original',
+      );
       state.igMedia = issued.grant;
       await save();
       instagramVideoUrl = issued.url;

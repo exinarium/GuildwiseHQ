@@ -579,6 +579,9 @@ except TikTok, which needs a developer app: set `AOM_TIKTOK_CLIENT_KEY` and `AOM
 `https://<your host>/api/platform/social/tiktok/callback` as its redirect URI and verify your domain in the app. TikTok pulls the
 video from `https://<your host>/api/public/video-media/...` (a signed link that lives under 2 hours), so `AOM_PUBLIC_ORIGIN` must
 be your public HTTPS address, the app must be able to read the video volume, and `AOM_SECRET_KEY` must be the same on the app and the worker.
+Instagram works the same way: Meta fetches each Reel from `https://<your host>/api/public/video-media/s/...` (a signed link for that
+one file, valid about 15 minutes and revoked when the share ends), so the public origin must be reachable from the internet. No new
+port, Caddy or CSP rule is needed.
 
 The `video` volume must be writable by the worker (uid 1000, user `node`). The app image creates `/data/video` owned by `node`, so a
 new volume is right. A volume that already exists (made by an older image) is root-owned and the worker fails with `EACCES`; fix it once:

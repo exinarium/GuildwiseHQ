@@ -931,7 +931,8 @@ describe('Meta chunked upload and diagnosis', () => {
   let containers = 0;
   const igRouter = () => (c: Call) => {
     if (path(c).endsWith('/ig-1/media')) return { json: { id: `c${++containers}` } };
-    if (c.url.startsWith('https://rupload')) return { json: { success: true, message: 'Upload successful.' } };
+    if (c.url.startsWith('https://rupload'))
+      return { json: { success: true, message: 'Upload successful.' } };
     if (/\/c\d+\?fields=status_code,status/.test(c.url)) return { json: { status_code: 'FINISHED' } };
     if (path(c).endsWith('/ig-1/media_publish')) return { json: { id: 'm1' } };
     if (c.url.includes('/m1?fields=permalink')) return { json: { permalink: 'https://i/r' } };
@@ -1047,7 +1048,11 @@ describe('Meta chunked upload and diagnosis', () => {
     };
     const state = io();
     const err = await client.publish(igPayload(), state).catch((e) => e);
-    expect(err).toMatchObject({ kind: 'retry', code: 'ig_fetch_failed', maxAttempts: IG_PROCESSING_ATTEMPTS });
+    expect(err).toMatchObject({
+      kind: 'retry',
+      code: 'ig_fetch_failed',
+      maxAttempts: IG_PROCESSING_ATTEMPTS,
+    });
     expect(err.message).not.toContain(IG_VIDEO_URL);
     expect(JSON.stringify(err.diagnosis)).not.toContain(IG_VIDEO_URL);
     expect(JSON.stringify(err.diagnosis)).not.toContain('sig-abc');

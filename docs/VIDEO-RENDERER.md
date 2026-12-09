@@ -79,7 +79,7 @@ machine. `AOM_FFMPEG` picks another ffmpeg, `AOM_MEDIA_VIDEOS_DIR` another folde
 unset, see "Help videos on the publish worker"), `--silent` renders with
 silent placeholder audio when the voice is missing (smoke tests only).
 
-`checkReelsFile(file)` (`packages/video/src/reels.ts`) checks a rendered MP4 against Instagram's Reels rules with that ffmpeg (no ffprobe needed); the publish sweep runs it after Instagram refuses a file.
+`checkReelsFile(file)` (`packages/video/src/reels.ts`) checks a rendered MP4 against Instagram's Reels rules with that ffmpeg (no ffprobe needed); the publish sweep runs it after Instagram refuses a file. When the file passes and Instagram still refused it, the sweep makes the strict Reels copy once (`makeReelsCopy`, `packages/video/src/reels-copy.ts`): it aims under 10 MB (`REELS_COPY.maxBytes`) by capping the video bitrate for the clip's length, and re-encodes once more when the first pass is too large.
 
 ## Worker roles
 
