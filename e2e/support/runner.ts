@@ -6,6 +6,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,6 +22,9 @@ import { E2E_DIR, paths, ROOT } from './env.ts';
 const current = new Map<string, ChildProcess>();
 const logFile = (home: string) => (home === paths.runnerData ? paths.runnerLog : `${home}.out.log`);
 
+/** A test runner's own policy folder, beside its data dir in E2E_DIR (never ~/.config/aom-runner). */
+export const runnerPolicyDir = (home: string = paths.runnerData): string => `${home}-policy`;
+
 function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
@@ -32,6 +36,9 @@ function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.Pro
     // Only the runners get it: in the suite's own env it would read as "inside a tester shift" (test-services.ts).
     // A tester shift's own value wins.
     AOM_AGENT_TMP_ROOT: process.env.AOM_AGENT_TMP_ROOT ?? join(E2E_DIR, 'agent-tmp'),
+    // every runner (and its CLI calls) reads and writes its own approval settings. The caller's own value never applies
+    // (all runners would share one folder); a spec may still pass another one in `extra`.
+    AOM_RUNNER_POLICY_DIR: runnerPolicyDir(home),
     ...extra,
   };
 }
@@ -160,6 +167,12 @@ export async function stopRunnerAndWait(api: ApiGet, timeoutMs = 30_000): Promis
 export function killAllRunners(signal: NodeJS.Signals = 'SIGTERM'): void {
   const homes = new Set([...current.keys(), ...Object.keys(readPids())]);
   for (const h of homes) killRunner(signal, h);
+}
+
+/** Global teardown: the policy folders of every runner a spec started (they live as long as the run, restarts need them). */
+export function removeRunnerPolicyDirs(): void {
+  const homes = new Set([...current.keys(), ...Object.keys(readPids())]);
+  for (const h of homes) rmSync(runnerPolicyDir(h), { recursive: true, force: true });
 }
 
 const readAll = (): Record<string, any> =>

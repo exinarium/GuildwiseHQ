@@ -1,11 +1,22 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths, SCHOLAR } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, SCHOLAR } from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
-import { git, makeVault, originFile, originHas, type VaultFixture } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  git,
+  makeVault,
+  originFile,
+  originHas,
+  registeredVaults,
+  type VaultFixture,
+} from '../support/vault.ts';
 
 test.describe.configure({ mode: 'serial' });
+// The vault is cloned only after the owner's local approval, which the runner never writes from an agent session. Outside one
+// the spec approves it in its runner's own policy folder before that runner starts. See e2e/README.md.
+test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 
 // M6: research projects. A researcher gathers and writes, a checker verifies every claim against its source and the
 // verified note is published to the project's vault folder with its citations. Mock researcher and checker drive
@@ -96,6 +107,14 @@ async function createResearchCard(title: string, fields: Record<string, unknown>
 }
 
 test('setup: a paired workstation with the organization vault, a research project, a researcher and a checker', async () => {
+  // The vault is registered before the runner starts, so the owner's approval can name it.
+  vault = makeVault('research', { 'projects/shoot/PROJECT.md': '# Shooting research\n' });
+  const v = await api.post('/api/vaults', {
+    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
+  });
+  expect(v.status(), await v.text()).toBe(201);
+  approveVaultsBeforeStart(HOME, await registeredVaults([vault.origin]));
+
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Research Box', HOME);
@@ -107,12 +126,6 @@ test('setup: a paired workstation with the organization vault, a research projec
     30_000,
   );
   workstationId = (await (await api.get('/api/workstations')).json()).workstations[0].id;
-
-  vault = makeVault('research', { 'projects/shoot/PROJECT.md': '# Shooting research\n' });
-  const v = await api.post('/api/vaults', {
-    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
-  });
-  expect(v.status(), await v.text()).toBe(201);
   await waitFor(
     'the runner cloned the vault',
     () => q<{ local_path: string | null }>('SELECT local_path FROM workstation_vaults'),

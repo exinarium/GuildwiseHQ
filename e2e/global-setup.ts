@@ -29,7 +29,7 @@ import {
   SMTP_URL,
 } from './support/env.ts';
 import { deleteMailFor } from './support/mail.ts';
-import { killAllRunners, killFakeServers } from './support/runner.ts';
+import { killAllRunners, killFakeServers, removeRunnerPolicyDirs } from './support/runner.ts';
 import { defaultAccounts, seedE2eAccounts } from './support/seed.ts';
 import { requireBindable } from './support/test-services.ts';
 
@@ -202,6 +202,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
     return async () => {
       killAllRunners('SIGTERM');
+      removeRunnerPolicyDirs();
       srv.kill('SIGTERM');
       if (process.env.AOM_JOURNEY_KEEP !== '1') killFakeServers(E2E_DIR);
       await dropOwn();

@@ -1,11 +1,30 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, DATABASE_URL, paths, RANKER, RANKMEM, ROOT, SMTP_URL } from '../support/env.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  DATABASE_URL,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+  RANKER,
+  RANKMEM,
+  ROOT,
+  SMTP_URL,
+} from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
-import { makeVault, originFile, originHas, type VaultFixture } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  makeVault,
+  originFile,
+  originHas,
+  registeredVaults,
+  type VaultFixture,
+} from '../support/vault.ts';
 
 // Projects ranked by drag and drop, and "personal" dropped. One Owner, one Member and one
 // runner: the Owner orders the projects with the move buttons, the keyboard and a drag, the Member only looks, and the
@@ -15,6 +34,7 @@ import { makeVault, originFile, originHas, type VaultFixture } from '../support/
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('ranking');
+const personalId = randomUUID();
 let page: Page;
 let api: APIRequestContext;
 let orgId: string;
@@ -156,6 +176,29 @@ test('a Member sees the order and cannot change it; neither can the API', async 
 });
 
 test('setup: a runner with the organization vault, a personal vault with files, and the data of before (personal projects and interest)', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  // Both git vaults are registered or chosen before the runner starts, so the owner's approval can name them.
+  orgVault = makeVault('ranking-org', {
+    'README.md': '# Organization vault\n',
+    'standing-orders.md': '# Standing orders\n- ORG-RULE keep answers short\n',
+  });
+  const v = await api.post('/api/vaults', {
+    data: { kind: 'org', remoteUrl: orgVault.origin, syncIntervalSec: 2 },
+  });
+  expect(v.status(), await v.text()).toBe(201);
+  personalVault = makeVault('ranking-personal', {
+    'README.md': '# Personal vault\n',
+    'standing-orders.md': '# Standing orders\n- PERSONAL-RULE\n',
+    'projects/cabin/PROJECT.md': '# Cabin\n\nPERSONAL-MARK notes about the cabin.\n',
+    'projects/garden/PROJECT.md': '# Garden\n\nPERSONAL-MARK notes about the garden.\n',
+    'interests/ai-news/INTEREST.md': '# AI news\n\nPERSONAL-MARK old interest document.\n',
+    'interests/ai-news/notes/2026-10-01-a-story.md': '# A story\n\nPERSONAL-MARK note from the old scans.\n',
+  });
+  approveVaultsBeforeStart(HOME, [
+    ...(await registeredVaults([orgVault.origin])),
+    { id: personalId, remoteUrl: personalVault.origin },
+  ]);
+
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Ranking Box', HOME);
@@ -166,14 +209,6 @@ test('setup: a runner with the organization vault, a personal vault with files, 
     (w) => w?.connected === true,
     30_000,
   );
-  orgVault = makeVault('ranking-org', {
-    'README.md': '# Organization vault\n',
-    'standing-orders.md': '# Standing orders\n- ORG-RULE keep answers short\n',
-  });
-  const v = await api.post('/api/vaults', {
-    data: { kind: 'org', remoteUrl: orgVault.origin, syncIntervalSec: 2 },
-  });
-  expect(v.status(), await v.text()).toBe(201);
   await waitFor(
     'the runner cloned the organization vault',
     () => q<{ local_path: string | null }>('SELECT local_path FROM workstation_vaults'),
@@ -193,18 +228,10 @@ test('setup: a runner with the organization vault, a personal vault with files, 
 
   // The database as the previous version left it: the personal vault (its row, written by the old code) and the
   // snapshot migration 1322 takes of every project's domain and tier before it drops the columns.
-  personalVault = makeVault('ranking-personal', {
-    'README.md': '# Personal vault\n',
-    'standing-orders.md': '# Standing orders\n- PERSONAL-RULE\n',
-    'projects/cabin/PROJECT.md': '# Cabin\n\nPERSONAL-MARK notes about the cabin.\n',
-    'projects/garden/PROJECT.md': '# Garden\n\nPERSONAL-MARK notes about the garden.\n',
-    'interests/ai-news/INTEREST.md': '# AI news\n\nPERSONAL-MARK old interest document.\n',
-    'interests/ai-news/notes/2026-10-01-a-story.md': '# A story\n\nPERSONAL-MARK note from the old scans.\n',
-  });
   await q(
     `INSERT INTO vaults (id, org_id, kind, name, remote_url, created_at)
-     VALUES (gen_random_uuid(), $1, 'personal', 'Personal vault', $2, now())`,
-    [orgId, personalVault.origin],
+     VALUES ($3, $1, 'personal', 'Personal vault', $2, now())`,
+    [orgId, personalVault.origin, personalId],
   );
   const snap = (key: string, domain: string, tier: number) =>
     q(
@@ -225,6 +252,7 @@ test('setup: a runner with the organization vault, a personal vault with files, 
 });
 
 test('dry run: the plan is printed and nothing is written', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const before = {
     events: (
       await q<{ n: number }>(
@@ -265,6 +293,7 @@ test('dry run: the plan is printed and nothing is written', async () => {
 });
 
 test('migrate: work first, personal below in tier order; the Owner finds a note on the desk; the vault page has no personal vault', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const text = server('ranking:migrate');
   expect(text).toContain('4 project(s) ranked (2 personal), vault: merged');
   expect(await dbOrder()).toEqual(['CHECK', 'BILL', 'GARDEN', 'CABIN']);
@@ -289,6 +318,7 @@ test('migrate: work first, personal below in tier order; the Owner finds a note 
 });
 
 test('the runner merges the personal vault: files under personal/, the interest folder lifted, the old repository untouched', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // the command was queued by the CLI (another process): a reconnect hands it to the runner
   killRunner('SIGTERM', HOME);
   await waitFor(
@@ -327,6 +357,7 @@ test('the runner merges the personal vault: files under personal/, the interest 
 });
 
 test('running the migration again changes nothing, and a ranking the Owner made since is kept', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/projects');
   await page.getByRole('button', { name: 'Move Cabin up' }).click();
   await expect.poll(dbOrder).toEqual(['CHECK', 'BILL', 'CABIN', 'GARDEN']);
