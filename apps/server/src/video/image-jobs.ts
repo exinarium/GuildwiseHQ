@@ -17,6 +17,7 @@ import {
 } from '@aom/shared';
 import { type CoverImages, setGeneratedCover, storeCoverAsset } from '../commands/blog-cover.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { closeDeskNotice } from '../delivery/notices.ts';
 import { badRequest, conflict } from '../errors.ts';
@@ -236,7 +237,7 @@ export async function claimImageJob(
 ): Promise<Row | undefined> {
   await expireImageLeases(ctx);
   const now = ctx.clock.now();
-  const db = await ctx.pool.connect();
+  const db = await connectHeld(ctx.pool, 'image job claim');
   try {
     await db.query('BEGIN');
     await db.query(`SELECT pg_advisory_xact_lock(hashtext('${CLAIM_LOCK}'))`);

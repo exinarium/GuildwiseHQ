@@ -42,6 +42,32 @@ export const DevopsDoneDataSchema = z.object({
   hygiene: HygieneReportSchema.optional(),
   /** Set by the runner only: what it did with a conflict resolution. */
   conflictMove: ConflictMoveSchema.optional(),
+  /** Set by the runner only: the containers of this request that stay (a valid keep) and that go when it ends. */
+  containers: z
+    .object({
+      kept: z
+        .array(
+          z.object({
+            id: z.string().max(80),
+            name: z.string().max(200),
+            image: z.string().max(300),
+            until: z.iso.datetime(),
+            reason: z.string().max(200),
+          }),
+        )
+        .max(50),
+      removing: z
+        .array(
+          z.object({
+            id: z.string().max(80),
+            name: z.string().max(200),
+            image: z.string().max(300),
+            keepRejected: z.string().max(200).optional(),
+          }),
+        )
+        .max(50),
+    })
+    .optional(),
 });
 export type DevopsDoneData = z.infer<typeof DevopsDoneDataSchema>;
 

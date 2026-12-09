@@ -113,6 +113,7 @@ import {
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
+import { dockerApi } from '../box/test-services.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -167,6 +168,12 @@ import {
   type PreMoveResult,
   submodulesStepOf,
 } from '../devops/conflict-premove.ts';
+import {
+  type HygieneContainers,
+  type KeptContainer,
+  requestContainers,
+  scanContainers,
+} from '../devops/containers.ts';
 import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
@@ -501,6 +508,8 @@ export interface SupervisorDeps {
   ) => Promise<FetchBody>;
   /** quiet-approvals R4-B2: the Docker gatekeeper's settings for an outer-box shift with Docker allowed (null: no Docker). */
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
+  /** GWP-183: DevOps requests held for a local yes here (hygiene leaves their containers alone). */
+  heldRequestIds?: () => string[];
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
@@ -568,6 +577,8 @@ export interface SupervisorDeps {
   onRunnerRestart?: (shiftId: string, reason: string | undefined) => void;
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
+  /** GWP-183: a DevOps shift left the active list (its request may have closed meanwhile). */
+  onDevopsShiftGone?: (requestId: string) => void;
   reportWaitMs?: number;
   /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
   handoffCallWaitMs?: number;
@@ -1264,6 +1275,13 @@ export class ShiftSupervisor {
       // request can start and make its own clone meanwhile); it is removed below, off the critical path
       const detached = await this.detachClone(shift);
       this.active.delete(msg.shiftId);
+      if (msg.devops) {
+        try {
+          this.deps.onDevopsShiftGone?.(msg.devops.requestId);
+        } catch (err) {
+          this.log.warn(`shift ${msg.shiftId}: closed-request teardown failed: ${String(err)}`);
+        }
+      }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)
@@ -2630,7 +2648,24 @@ export class ShiftSupervisor {
             }
           : {}),
         // the outer box reaches Docker only through the gatekeeper, and only when the (narrowed) access allows it
-        ...(s.devopsMode === 'outside' && s.docker?.state === 'gate' ? { dockerGate: s.docker.gate } : {}),
+        ...(s.devopsMode === 'outside' && s.docker?.state === 'gate'
+          ? {
+              dockerGate: {
+                ...s.docker.gate,
+                ...(msg.devops
+                  ? {
+                      owner: {
+                        requestId: msg.devops.requestId,
+                        shiftId: msg.shiftId,
+                        ...(msg.kind === 'card' && msg.brief.card?.ref
+                          ? { cardRef: msg.brief.card.ref }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
         cwd,
         sandbox,
         agent: msg.agent as AgentRuntimeSpec,
@@ -4265,12 +4300,16 @@ export class ShiftSupervisor {
         signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
-      summary = run.summary;
+      const containers = await this.hygieneContainers(msg.shiftId);
+      const withContainers = containers ? { ...run.report, containers } : run.report;
+      summary = containers
+        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.`
+        : run.summary;
       report = {
         kind: 'outcome',
         outcomeId: 'devops_done',
         note: summary,
-        data: { summary, commands: run.commands, hygiene: run.report },
+        data: { summary, commands: run.commands, hygiene: withContainers },
       } as ShiftReport;
     } catch (err) {
       summary = `Repository hygiene could not run: ${err instanceof Error ? err.message : String(err)}`;
@@ -4294,6 +4333,102 @@ export class ShiftSupervisor {
       guardViolations: [],
     });
     this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+  }
+
+  /** GWP-183: the hygiene container scan (never throws). Removes only containers of finished requests and expired keeps. */
+  private async hygieneContainers(shiftId: string): Promise<HygieneContainers | undefined> {
+    const gate = this.deps.dockerGate?.();
+    if (!gate)
+      return {
+        skipped: this.deps.dockerUnavailable?.() ?? 'Docker is not available on this computer',
+        removed: [],
+        findings: [],
+      };
+    try {
+      const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
+      for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+      return await scanContainers(dockerApi(gate.upstream), {
+        instance: gate.instance,
+        now: Date.now,
+        log: this.log,
+        activeRequestIds: active,
+        runOwnedPorts: new Set(this.deps.runs?.ownedPorts() ?? []),
+        requestStates: async (ids) => {
+          try {
+            const r = await this.deps.rpc(shiftId, 'hygiene.request_states', { ids });
+            return r.ok ? ((r.result as { states?: Record<string, string | null> }).states ?? {}) : {};
+          } catch {
+            return {};
+          }
+        },
+      });
+    } catch (err) {
+      return {
+        skipped: `container scan failed: ${err instanceof Error ? err.message : String(err)}`,
+        removed: [],
+        findings: [],
+      };
+    }
+  }
+
+  /**
+   * GWP-164 / GWP-183: what a `devops_done` report says about the conflict move and the containers is the runner's
+   * measurement; whatever the agent sent for them is dropped.
+   */
+  async withRequestContainers<R extends Extract<ShiftReport, { kind: 'outcome' }>>(
+    s: ActiveShift,
+    report: R,
+  ): Promise<R> {
+    if (!report.data) return report;
+    const { conflictMove: _forgedMove, containers: _forgedContainers, ...clean } = report.data;
+    const { msg } = s;
+    const listed =
+      msg.devops && !msg.devops.hygiene && s.docker?.state === 'gate'
+        ? await this.requestContainersFor(s)
+        : null;
+    return {
+      ...report,
+      ...(listed?.line ? { note: `${report.note.trimEnd()}\n\n${listed.line}`.slice(0, 20000) } : {}),
+      data: {
+        ...(s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean),
+        ...(listed?.containers ? { containers: listed.containers } : {}),
+        ...(listed?.line && typeof clean.summary === 'string'
+          ? { summary: `${clean.summary.trimEnd()}\n\n${listed.line}`.slice(0, 20000) }
+          : {}),
+      },
+    };
+  }
+
+  /** GWP-183: the containers of this DevOps request now (kept and to be removed), for its result. Never throws. */
+  private async requestContainersFor(s: ActiveShift): Promise<{
+    containers: {
+      kept: KeptContainer[];
+      removing: Array<{ id: string; name: string; image: string; keepRejected?: string }>;
+    };
+    line: string;
+  } | null> {
+    if (s.docker?.state !== 'gate' || !s.msg.devops) return null;
+    try {
+      const api = dockerApi(s.docker.gate.upstream);
+      const r = await Promise.race([
+        requestContainers(api, {
+          instance: s.docker.gate.instance,
+          requestId: s.msg.devops.requestId,
+          now: Date.now,
+        }),
+        new Promise<null>((res) => setTimeout(() => res(null), 2000).unref()),
+      ]);
+      if (!r || (!r.kept.length && !r.removing.length)) return null;
+      const parts: string[] = [];
+      for (const k of r.kept) parts.push(`kept ${k.name} until ${k.until} (${k.reason})`);
+      if (r.removing.length)
+        parts.push(`removed at the end of the request: ${r.removing.map((c) => c.name).join(', ')}`);
+      for (const c of r.removing)
+        if (c.keepRejected) parts.push(`keep refused for ${c.name} (${c.keepRejected})`);
+      return { containers: r, line: `Containers: ${parts.join('; ')}.` };
+    } catch {
+      return null;
+    }
   }
 
   /** GWP-34: `aom devops-still-needed --checked` in a held re-check: the request keeps waiting; the session ends. */
@@ -6175,13 +6310,8 @@ export class ShiftSupervisor {
         toSend = { ...toSend, data: clean };
       }
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
-      if (report.outcomeId === 'devops_done' && toSend.data) {
-        const { conflictMove: _forgedMove, ...clean } = toSend.data;
-        toSend = {
-          ...toSend,
-          data: s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean,
-        };
-      }
+      if (report.outcomeId === 'devops_done' && toSend.data)
+        toSend = await this.withRequestContainers(s, toSend);
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).

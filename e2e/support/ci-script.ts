@@ -18,9 +18,13 @@ export interface ScriptedJob {
   status: 'passed' | 'failed';
   failingStep?: { index: number; name: string; command: string };
   logTail?: string[];
+  /** The raw (unmasked) log file the scripted workstation writes for this job, as the runner's own log file. */
+  log?: string;
 }
 export interface ScriptedAnswer {
   jobs: ScriptedJob[];
+  /** Registered with the workstation's redaction before the log is read, as a CI secret value is. */
+  secret?: string;
 }
 /** Keyed by `${repo name}@${full commit sha}`. */
 export type CiAnswers = Record<string, ScriptedAnswer>;

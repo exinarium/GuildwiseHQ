@@ -93,9 +93,12 @@ const slug = (s: string) =>
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** The masking every CI log gets before it leaves the runner: secrets redacted, ANSI escape codes stripped. */
+export const maskCiLog = (text: string): string => stripAnsi(redactSecrets(text));
+
 /** The last non-empty lines of a (masked) log, each at most 500 characters, at most `CI_LOG_TAIL_BYTES` in all. */
 export function ciLogTail(text: string, maxLines: number = CI_LOG_TAIL_LINES): string[] {
-  const lines = stripAnsi(redactSecrets(text))
+  const lines = maskCiLog(text)
     .split(/\r?\n/)
     .map((l) => l.trimEnd())
     .filter((l) => l.trim())

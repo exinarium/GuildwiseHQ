@@ -326,7 +326,7 @@ export const DEVOPS_ALREADY_OUTSIDE =
 export function devopsOutsideNote(docker: 'yes' | 'switch' | string, toolchainDir?: string | null): string {
   const dockerLine =
     docker === 'yes'
-      ? "- Docker: yes, through the runner's Docker gatekeeper (`DOCKER_HOST` is set; the real socket is never here)."
+      ? "- Docker: yes, through the runner's Docker gatekeeper (`DOCKER_HOST` is set; the real socket is never here). Containers you create are labelled by the runner and removed when this request ends. To keep one (for example a test site the card still uses), create it with `--label guildwise.keep.until=<ISO time, at most 14 days ahead> --label guildwise.keep.reason=<why>` (in compose: `labels:`); a container without both labels is removed, and a kept one is removed at its expiry."
       : docker === 'switch'
         ? "- Docker: off by the workstation's Docker switch. A docker command is refused with the way to ask for the switch (`aom devops-approval --switch docker`); approving a single command cannot open it."
         : `- Docker: not available (${docker}). Do not ask for it; finish what works without it and say in your report what needs it.`;

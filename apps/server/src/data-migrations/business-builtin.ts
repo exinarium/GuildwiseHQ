@@ -1,5 +1,6 @@
 import { BUSINESS_WORKFLOW_KEY, BUSINESS_WORKFLOWS, streamId, WorkflowDefinitionSchema } from '@aom/shared';
 import { orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, rows as selectRows } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import type { DataMigrationEnv } from './orgs.ts';
@@ -60,7 +61,7 @@ export async function migrateBusinessBuiltin(env: DataMigrationEnv): Promise<Bus
   const { pool, store, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BUSINESS_BUILTIN_MIGRATION]))
     return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration business-builtin');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BUSINESS_BUILTIN_MIGRATION]))

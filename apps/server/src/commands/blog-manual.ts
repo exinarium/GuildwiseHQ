@@ -16,7 +16,7 @@ import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { editorImageBrief, enqueueCoverJob, enqueueCoverRegeneration } from '../video/image-jobs.ts';
 import {
   blogStream,
-  composedClearedByTitle,
+  composedClearedByRevision,
   contentErrors,
   contentHash,
   getPost,
@@ -157,7 +157,7 @@ export async function updateManualPost(
       actor: userActor(user.id),
       scope: adminScope,
     },
-    ...composedClearedByTitle(r, content.title, { userId: user.id }),
+    ...composedClearedByRevision(r, content, { userId: user.id }),
   ]);
   return getPost(ctx, 'id', postId);
 }

@@ -100,6 +100,8 @@ const config = defineConfig({
     // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
     // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
     { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
+    // View a CI run's full log in the browser: its own user, a scripted CI workstation that keeps job log files, one local origin.
+    { name: 'ci-full-log', testMatch: 'ci-full-log.spec.ts' },
     // Business mode: its own user and paired mock workstation (no runner process); needs only the shared stack.
     { name: 'business-mode', testMatch: 'business-mode.spec.ts', dependencies: ['auth'] },
     { name: 'industry-bundles', testMatch: 'industry-bundles.spec.ts', dependencies: ['auth'] },

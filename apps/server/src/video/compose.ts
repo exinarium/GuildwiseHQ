@@ -29,13 +29,15 @@ export const COMPOSED_KICKER = 'New article';
  * Candidates in the database: the same rule as `needsComposition` (which stays the single source in code; a test checks
  * that both agree), oldest change first.
  */
-export const COMPOSE_CANDIDATES_SQL = `SELECT * FROM blog_posts
+export const COMPOSE_CANDIDATES_SQL = `SELECT p.*,
+    (SELECT COALESCE(max(e.stream_version), 0)::int FROM events e WHERE e.stream_id = 'blog-' || p.id::text) AS stream_version
+  FROM blog_posts p
   WHERE content->'coverImage'->'generated'->>'assetKey' IS NOT NULL
     AND status <> 'rejected'
     AND (cover_composed IS NULL
       OR cover_composed->>'title' IS DISTINCT FROM title
       OR cover_composed->>'backgroundKey' IS DISTINCT FROM content->'coverImage'->'generated'->>'assetKey')
-  ORDER BY updated_at, id`;
+  ORDER BY p.updated_at, p.id`;
 
 const MAX_TRIES = 3;
 const BACKOFF_MS = 3_600_000;
@@ -94,10 +96,17 @@ export async function composeNext(ctx: Ctx, deps: { compose?: ComposeFn } = {}):
       '1080x1080': await readFile(out.files.square),
       '1280x720': await readFile(out.files.video),
     };
-    await recordComposedCover(ctx, r.id, images, { backgroundKey: assetKey, title: r.title }, {});
+    await recordComposedCover(
+      ctx,
+      r.id,
+      images,
+      { backgroundKey: assetKey, title: r.title },
+      {},
+      r.stream_version,
+    );
     failures.delete(key);
   } catch (err) {
-    // changed meanwhile: picked up again on the next pass with the new title or picture
+    // changed meanwhile (title, picture or any revision): picked up again on the next pass with the new title or picture
     if (err instanceof HttpError && err.code === 'stale_cover') return true;
     rememberFailure(key, now);
     ctx.log.warn({ err, postId: r.id }, 'composition failed');

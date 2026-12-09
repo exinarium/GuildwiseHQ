@@ -45,6 +45,7 @@ import { registerBudgetHook } from './commands/budgets.ts';
 import { registerDecisionHook } from './commands/decisions.ts';
 import { registerDefinitionHook } from './commands/designer.ts';
 import { registerDevopsMembershipHook } from './commands/devops.ts';
+import { createDevopsClosedReactor } from './commands/devops-closed.ts';
 import { registerDevopsQuestionHook } from './commands/devops-routing.ts';
 import { createFormsOfflineService } from './commands/forms-offline.ts';
 import { registerProviderCapHook } from './commands/org-provider-keys.ts';
@@ -57,6 +58,7 @@ import { createCostStampInterceptor } from './costs/stamp.ts';
 import { createPool } from './db/pool.ts';
 import { one, rows } from './db/sql.ts';
 import { CiSourceReadHub } from './delivery/ci-import.ts';
+import { CiLogHub } from './delivery/ci-log.ts';
 import { CommitProbeHub } from './delivery/commit-probe.ts';
 import { LogRing } from './diagnostics/log-ring.ts';
 import { Dispatcher } from './dispatcher/dispatcher.ts';
@@ -473,6 +475,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createCostStampInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
+  store.react(createDevopsClosedReactor(ctx));
   app.decorate('ctx', ctx);
   app.decorateRequest('auth', null);
 
@@ -723,6 +726,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   ctx.services.webhookRelay.start();
   ctx.services.commitProbe = new CommitProbeHub(ctx);
   ctx.services.ciSourceRead = new CiSourceReadHub(ctx);
+  ctx.services.ciLog = new CiLogHub(ctx);
   ctx.services.formsOffline = createFormsOfflineService(ctx);
   ctx.services.storage = new StorageRelay({
     config: ctx.config.storage,

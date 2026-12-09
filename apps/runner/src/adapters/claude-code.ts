@@ -1982,6 +1982,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               bindRoots,
               roBindRoots,
               containerEgress: input.dockerGate.containerEgress,
+              ...(input.dockerGate.owner ? { owner: input.dockerGate.owner } : {}),
             },
           });
           docker = { proxy, dir: gdir, socket };
@@ -2327,6 +2328,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           bindRoots: [input.cwd],
           roBindRoots: cardWorktreeRoots(join(root, 'worktrees')),
           containerEgress: input.dockerGate.containerEgress,
+          ...(input.dockerGate.owner ? { owner: input.dockerGate.owner } : {}),
         },
       });
       docker = { proxy, dir: gdir, socket };

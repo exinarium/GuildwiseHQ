@@ -1,5 +1,6 @@
 import { SYSTEM_ACTOR } from '../commands/common.ts';
 import { devopsRetireEvents } from '../commands/devops-retire.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { DataMigrationEnv } from './orgs.ts';
@@ -22,7 +23,7 @@ export async function migrateOrphanedDevops(env: DataMigrationEnv): Promise<Orph
   const { pool, store, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [ORPHANED_DEVOPS_MIGRATION]))
     return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration orphaned-devops');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [ORPHANED_DEVOPS_MIGRATION]))

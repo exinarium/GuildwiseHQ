@@ -1,6 +1,8 @@
 import type { CiJobResult, CiRepoChecksDto, CiRunDto } from '@aom/shared';
+import { useState } from 'react';
 import { useRunCi } from '../../api/queries/ci-checks.ts';
 import { Button, Callout } from '../ui.tsx';
+import { CiLogDialog } from './CiLogDialog.tsx';
 
 /**
  * The last CI run of one repository (commit, passed/failed, per job: status, duration, the failing step and the end of
@@ -80,12 +82,12 @@ export function CiRunResult({ projectId, repo }: { projectId: string; repo: CiRe
           {err.message}
         </Callout>
       )}
-      {run && <LastRun run={run} />}
+      {run && <LastRun projectId={projectId} run={run} />}
     </div>
   );
 }
 
-function LastRun({ run }: { run: CiRunDto }) {
+function LastRun({ projectId, run }: { projectId: string; run: CiRunDto }) {
   return (
     <div className="rounded border border-line p-3 text-sm" data-testid="ci-last-run">
       <div className="flex flex-wrap items-center gap-2">
@@ -108,16 +110,29 @@ function LastRun({ run }: { run: CiRunDto }) {
       )}
       {run.error && <p className="mt-1 text-xs text-danger">{run.error}</p>}
       <ul className="mt-2 space-y-2">
-        {run.jobs.map((j) => (
-          <JobResult key={j.name} job={j} computer={run.workstationName} />
+        {run.jobs.map((j, ix) => (
+          <JobResult key={j.name} projectId={projectId} run={run} index={ix} job={j} />
         ))}
       </ul>
     </div>
   );
 }
 
-function JobResult({ job, computer }: { job: CiJobResult; computer: string | null }) {
+function JobResult({
+  projectId,
+  run,
+  index,
+  job,
+}: {
+  projectId: string;
+  run: CiRunDto;
+  index: number;
+  job: CiJobResult;
+}) {
+  const computer = run.workstationName;
   const notSupplied = job.secrets.filter((s) => !s.supplied);
+  const [logOpen, setLogOpen] = useState(false);
+  const canViewLog = job.logPath !== null && run.status !== 'running';
   return (
     <li data-testid="ci-run-job">
       <div className="flex flex-wrap items-center gap-2">
@@ -148,6 +163,30 @@ function JobResult({ job, computer }: { job: CiJobResult; computer: string | nul
         <p className="mt-1 text-xs text-subtle">
           Full log on {computer ?? 'the computer'}: <code>{job.logPath}</code>
         </p>
+      )}
+      {canViewLog && (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-1"
+            data-testid="ci-view-full-log"
+            onClick={() => setLogOpen(true)}
+          >
+            View full log
+          </Button>
+          {/* mounted only while open: the log is read live each time and nothing is kept */}
+          {logOpen && (
+            <CiLogDialog
+              projectId={projectId}
+              run={run}
+              job={index}
+              jobName={job.name}
+              open
+              onOpenChange={setLogOpen}
+            />
+          )}
+        </>
       )}
       {notSupplied.map((s) => (
         <p key={s.name} className="mt-1 text-xs text-subtle">

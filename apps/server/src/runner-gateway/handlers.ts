@@ -2011,6 +2011,24 @@ export class RunnerHandlers {
       // A DevOps shift reaches only the card its request was filed for (`aom card show|comment|update`).
       if (shift.kind === 'devops' && DEVOPS_CARD_METHODS.has(msg.method))
         return reply(...(await devopsCardRpc(ctx, shift, msg.method, msg.params)));
+      // Hygiene (GWP-183): the status of DevOps requests of this workstation, to find containers of finished requests.
+      if (msg.method === 'hygiene.request_states') {
+        if (shift.kind !== 'devops') return reply(false, undefined, 'only a DevOps shift asks this');
+        const ids = ((msg.params as { ids?: unknown } | undefined)?.ids ?? []) as unknown;
+        const list = (Array.isArray(ids) ? ids : [])
+          .filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x))
+          .slice(0, 200);
+        const found = list.length
+          ? await rows(
+              ctx.pool,
+              'SELECT id, status FROM devops_requests WHERE id = ANY($1::uuid[]) AND workstation_id=$2',
+              [list, conn.workstationId],
+            )
+          : [];
+        const states: Record<string, string | null> = Object.fromEntries(list.map((i) => [i, null]));
+        for (const r of found) states[r.id as string] = r.status as string;
+        return reply(true, { states });
+      }
       if (msg.method === 'devops.request')
         return reply(...(await this.devopsRequest(conn, shift, msg.params)));
       if (msg.method === 'outbound.draft') return reply(...(await outboundDraftRpc(ctx, shift, msg.params)));

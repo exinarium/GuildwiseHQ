@@ -45,7 +45,9 @@ const takesCover = (post: Row): boolean =>
 /** The composed square of the article behind an article Short, or null (then the Reel goes out exactly as before). */
 export async function instagramCoverKey(ctx: Ctx, post: Row): Promise<string | null> {
   if (!takesCover(post)) return null;
-  const b = await one(ctx.pool, 'SELECT content, cover_composed FROM blog_posts WHERE slug=$1', [post.ref]);
+  const b = await one(ctx.pool, 'SELECT title, content, cover_composed FROM blog_posts WHERE slug=$1', [
+    post.ref,
+  ]);
   const key = b ? composedKeyOf(coverRefOf(b)) : null;
   if (!key) return null;
   const has = await one(
@@ -64,7 +66,11 @@ export async function isCurrentComposedKey(ctx: Ctx, key: string): Promise<boole
   if (!/^[0-9a-f]{64}$/.test(key)) return false;
   const r = await one(
     ctx.pool,
-    `SELECT 1 AS ok FROM blog_posts WHERE cover_composed IS NOT NULL AND cover_composed->>'assetKey' = $1 LIMIT 1`,
+    `SELECT 1 AS ok FROM blog_posts
+      WHERE cover_composed IS NOT NULL AND cover_composed->>'assetKey' = $1
+        AND cover_composed->>'title' = title
+        AND cover_composed->>'backgroundKey' IS NOT DISTINCT FROM content->'coverImage'->'generated'->>'assetKey'
+      LIMIT 1`,
     [key],
   );
   return !!r;
@@ -77,7 +83,7 @@ export async function instagramCoverKeys(ctx: Ctx, posts: Row[]): Promise<Map<st
   if (!shorts.length) return out;
   const blogs = await rows(
     ctx.pool,
-    `SELECT slug, content, cover_composed FROM blog_posts
+    `SELECT slug, title, content, cover_composed FROM blog_posts
       WHERE cover_composed IS NOT NULL AND slug = ANY($1::text[])`,
     [[...new Set(shorts.map((p) => p.ref as string))]],
   );

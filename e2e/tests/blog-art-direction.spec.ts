@@ -195,6 +195,29 @@ test('a brief asking for text, a logo or a person is dropped; the post is accept
   await key.dispose();
 });
 
+test('a negation does not reach past a connector into a new person phrase', async () => {
+  const key = await writerKey();
+  for (const notes of ['no clutter and a woman at a desk', 'without shadows and two men']) {
+    const r = await submit(key, { ...content(slug()), artDirection: { ...BRIEF, compositionNotes: notes } });
+    expect(r.status, notes).toBe(201);
+    expect(r.body.artDirectionDropped?.join(' '), notes).toMatch(/person/);
+    expect(r.body.coverImage, notes).toEqual(STOCK);
+  }
+  for (const notes of [
+    'no people',
+    'without a person',
+    'no logos and people',
+    'no shadows and people',
+    'without any people',
+  ]) {
+    const r = await submit(key, { ...content(slug()), artDirection: { ...BRIEF, compositionNotes: notes } });
+    expect(r.status, notes).toBe(201);
+    expect(r.body.artDirectionDropped, notes).toBeUndefined();
+    expect(r.body.coverImage.generated?.brief?.compositionNotes, notes).toBe(notes);
+  }
+  await key.dispose();
+});
+
 test('a post without a brief is stored exactly as before', async () => {
   const key = await writerKey();
   const r = await submit(key, content(slug()));

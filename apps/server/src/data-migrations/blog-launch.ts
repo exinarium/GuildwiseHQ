@@ -6,6 +6,7 @@ import { type BlogContent, parseBlogArticle } from '@aom/shared';
 import { blogEnabled, blogStream, contentHash, contentWarnings } from '../commands/blog.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one } from '../db/sql.ts';
 import type { DataMigrationEnv } from './orgs.ts';
 
@@ -59,7 +60,7 @@ export async function migrateBlogLaunch(
   const { pool, store, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BLOG_LAUNCH_MIGRATION])) return null;
   const articles = loadLaunchArticles(opts.dir);
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration blog-launch');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BLOG_LAUNCH_MIGRATION])) return null;
