@@ -187,6 +187,11 @@ case "$cmd" in
       ps) [ "${1:-}" = -q ] && shift; svc=${1:-}; [ -f "$S/c/$svc" ] && sed -n 1p "$S/c/$svc"; exit 0 ;;
       build)
         svc=${*: -1}
+        # what this build got: its AOM_BA_* environment and the compose files it was given
+        if [ -n "${FAKE_ROOT:-}" ]; then
+          { env | grep '^AOM_BA_' | sort || true; } > "$FAKE_ROOT/build-env-$svc"
+          cat "${COMPOSE_FILES[@]}" > "$FAKE_ROOT/build-files-$svc" 2>/dev/null || true
+        fi
         [ -f "$S/fail-build-$svc" ] && { echo "build: the build of $svc failed" >&2; exit 1; }
         ctx=; for f in "${COMPOSE_FILES[@]}"; do c=$(file_build_ctx "$f" "$svc"); [ -n "$c" ] && ctx=$c; done
         img=$(effective_image "$svc")

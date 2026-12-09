@@ -748,12 +748,13 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
         );
     }
     const extraBuild = (a.alsoRebuild ?? []).some((x) => !!x.build);
-    if ((a.build || extraBuild) && !e.steps.some((s) => s.kind === 'build_image_local'))
-      out.push(
-        method === 'build_on_server'
-          ? 'Build settings on a server need the image to be built on this computer (a secret cannot be sent to the server safely): build here, or remove the build settings.'
-          : 'Build settings need a step that builds the image on this computer.',
-      );
+    // build on the server: the argument values travel on the ssh connection's input, never on a command line
+    if (
+      (a.build || extraBuild) &&
+      method !== 'build_on_server' &&
+      !e.steps.some((s) => s.kind === 'build_image_local')
+    )
+      out.push('Build settings need a step that builds the image on this computer.');
   }
   return out;
 }

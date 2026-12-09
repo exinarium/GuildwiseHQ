@@ -87,12 +87,10 @@ export function RunnerReleaseCopy({
 function BuildEditor({
   value,
   onChange,
-  allowSecret,
   testId,
 }: {
   value: BuildAnswers;
   onChange: (b: BuildAnswers) => void;
-  allowSecret: boolean;
   testId: string;
 }) {
   const setArg = (i: number, p: Partial<BuildArgAnswer>) =>
@@ -132,17 +130,15 @@ function BuildEditor({
             onChange={(e) => setArg(i, { name: e.target.value.trim() })}
             data-testid={`${testId}-arg-name`}
           />
-          {allowSecret && (
-            <Select
-              label="Kind"
-              value={a.kind}
-              onChange={(e) => setArg(i, { kind: e.target.value as BuildArgAnswer['kind'], value: '' })}
-              data-testid={`${testId}-arg-kind`}
-            >
-              <option value="text">Text</option>
-              <option value="secret">Secret</option>
-            </Select>
-          )}
+          <Select
+            label="Kind"
+            value={a.kind}
+            onChange={(e) => setArg(i, { kind: e.target.value as BuildArgAnswer['kind'], value: '' })}
+            data-testid={`${testId}-arg-kind`}
+          >
+            <option value="text">Text</option>
+            <option value="secret">Secret</option>
+          </Select>
           <TextInput
             label={a.kind === 'secret' ? 'Secret name' : 'Value'}
             value={a.value}
@@ -204,7 +200,6 @@ export function BuildSettings({
   signedRunner?: boolean;
 }) {
   const server = answers.hosting === 'ssh';
-  const allowSecret = !(server && answers.method === 'build_on_server');
   const appBuild = answers.appBuild ?? emptyBuild();
   const extra = answers.alsoRebuild ?? [];
   const others = (stack?.services ?? [])
@@ -217,12 +212,7 @@ export function BuildSettings({
     <Disclosure summary="Build settings" defaultOpen={open} data-testid="build-settings">
       <div className="flex flex-col gap-4 pt-2">
         <RunnerReleaseCopy answers={answers} set={set} signedRunner={signedRunner} />
-        <BuildEditor
-          value={appBuild}
-          onChange={(b) => set({ appBuild: b })}
-          allowSecret={allowSecret}
-          testId="build-app"
-        />
+        <BuildEditor value={appBuild} onChange={(b) => set({ appBuild: b })} testId="build-app" />
         {server && answers.method === 'registry' && others.length > 0 && (
           <p className="text-sm text-fg-muted" data-testid="also-rebuild-registry">
             Rebuilding several parts on a server works with Build here and copy it, or Build it on the server.
@@ -286,7 +276,6 @@ export function BuildSettings({
                         onChange={(b) =>
                           setExtra(extra.map((x) => (x.service === name ? { ...x, build: b } : x)))
                         }
-                        allowSecret={allowSecret}
                         testId={`build-${name}`}
                       />
                     </div>

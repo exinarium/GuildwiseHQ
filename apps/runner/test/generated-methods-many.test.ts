@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileSetup, sshShipEnv } from '@aom/shared';
@@ -301,5 +301,95 @@ describe('several rebuilt services on a server: build on the server', () => {
     expect(w.image('demo-server')).toBe(OLD_APP);
     expect(w.image('worker')).toBe(OLD_WORKER);
     expect(lastAom(r.out)).toContain('worker');
+  });
+});
+
+describe('several rebuilt services on a server: build on the server with secret build arguments', () => {
+  const MARK_APP = 'MARKER_9f3c_app';
+  const MARK_WORKER = 'MARKER_9f3c_worker';
+  const withSecrets = (w: W) => {
+    const e = flow(w, 'build_on_server');
+    return {
+      ...e,
+      app: {
+        ...e.app,
+        build: {
+          args: [
+            { name: 'APP_TOKEN', secret: 'S1' },
+            { name: 'MODE', value: 'plain' },
+          ],
+        },
+        alsoRebuild: [
+          {
+            service: 'worker',
+            imageName: 'demo-worker',
+            build: { target: 'w', args: [{ name: 'TOKEN', secret: 'S2' }] },
+          },
+        ],
+      },
+    };
+  };
+  const secrets = { S1: MARK_APP, S2: MARK_WORKER };
+  const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
+  const leftOver = (w: W) => readdirSync(w.root).filter((n) => n.startsWith('aom-build.'));
+  const noMarker = (w: W, out: string, c: string) => {
+    for (const m of [MARK_APP, MARK_WORKER]) {
+      expect(out).not.toContain(m);
+      expect(c).not.toContain(m);
+      expect(read(join(w.root, 'calls.log'))).not.toContain(m);
+      expect(w.calls('server').join('\n')).not.toContain(m);
+      for (const svc of ['demo-server', 'worker'])
+        expect(read(join(w.root, `build-files-${svc}`))).not.toContain(m);
+    }
+  };
+
+  it('each service gets only its own values, through its own build; the values are never on a command line or in a file', () => {
+    const w = world();
+    const c = script(withSecrets(w));
+    const r = run(w, c, secrets);
+    expect(r.code, r.out).toBe(0);
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+    expect(read(join(w.root, 'build-env-demo-server'))).toBe(`AOM_BA_1_1=${MARK_APP}\nAOM_BA_1_2=plain\n`);
+    expect(read(join(w.root, 'build-env-worker'))).toBe(`AOM_BA_2_1=${MARK_WORKER}\n`);
+    expect(read(join(w.root, 'build-files-worker'))).toContain('TOKEN: "${AOM_BA_2_1}"');
+    expect(read(join(w.root, 'build-files-worker'))).toContain('target: "w"');
+    noMarker(w, r.out, c);
+    expect(leftOver(w)).toEqual([]);
+  });
+
+  it('a build that fails on the server: nothing switched, no private folder left, no value shown', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'fail-build-worker'), '1');
+    const c = script(withSecrets(w));
+    const r = run(w, c, secrets);
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: the server could not build it');
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    noMarker(w, r.out, c);
+    expect(leftOver(w)).toEqual([]);
+  });
+
+  it('a missing secret stops before the first step, naming the secret and not the value', () => {
+    const w = world();
+    const r = run(w, script(withSecrets(w)), { S1: MARK_APP });
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain(
+      'needs the secret S2, which is not set on this computer; nothing was changed',
+    );
+    expect(r.out).not.toContain(MARK_APP);
+    expect(w.calls('server').some((c) => / build /.test(c))).toBe(false);
+    expect(existsSync(join(w.root, 'build-env-demo-server'))).toBe(false);
+  });
+
+  it('a dry run sends no value and changes nothing', () => {
+    const w = world();
+    const r = run(w, script(withSecrets(w)), { ...secrets, AOM_DEPLOY_DRY_RUN: '1' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('TOKEN=****');
+    expect(r.out).not.toContain(MARK_WORKER);
+    expect(existsSync(join(w.root, 'build-env-worker'))).toBe(false);
+    expect(w.image('worker')).toBe(OLD_WORKER);
   });
 });

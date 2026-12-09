@@ -332,7 +332,7 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
         line(
           u.service,
           `docker compose -f ${a.composeFile} -f <build override> build ${u.service} (on the server)`,
-          undefined,
+          u.build,
         ),
       );
     return [];
@@ -354,7 +354,7 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
       line(
         a.service,
         `docker compose -f ${a.composeFile} -f <build override> build ${a.service} (on the server)`,
-        undefined,
+        a.build,
       ),
     ];
   return [];
@@ -1226,9 +1226,10 @@ function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}
       ? method === 'ship'
         ? ['', ...overrideWriter(units)]
         : []
-      : a.build && !opts.exportedBuildArgs
+      : a.build && !opts.exportedBuildArgs && method !== 'build_on_server'
         ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])]
         : []),
+    ...(serverBuildSettings(env) ? ['', ...serverArgFeeds(env)] : []),
   );
   env.steps.forEach((s, i) => {
     out.push(...sshStep(s, i, env, opts));
@@ -1486,6 +1487,11 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv, opts: ScriptVariant = 
         'fi',
       ];
     case 'build_image_server':
+      if (serverBuildSettings(env))
+        return [
+          ...stepNumberComment(i, `the server builds ${env.app.service}`),
+          ...sshBuildServerUnitArgs(buildUnits(env)[0] as BuildUnit, i, env, buildCommandLines(env)),
+        ];
       return [
         ...stepNumberComment(i, `the server builds ${env.app.service}`),
         'remote "$APP_DIR" "$COMPOSE_FILE" "$SERVICE" "$TAG" "$SRC_DEST" "$DRY_RUN" ' +
@@ -1574,6 +1580,113 @@ function sshBuildUnit(u: BuildUnit, i: number, cmds: BuildCommandLine[]): string
   ];
 }
 
+/** A build-on-server ssh environment where at least one rebuilt service has build settings (a target or arguments). */
+const serverBuildSettings = (env: SetupEnv): boolean =>
+  env.hosting === 'ssh' &&
+  updateMethodOf(env) === 'build_on_server' &&
+  buildUnits(env).some((u) => !!u.build);
+
+/** The local function that prints one service's build argument values for the server, and the private names they fill there. */
+function serverArgFeed(u: BuildUnit): { fn: string; values: string[]; names: string[] } {
+  const args = u.build?.args ?? [];
+  return {
+    fn: `send_build_args_${u.n}`,
+    values: args.map((x) => (isSecretArg(x) ? sh`"@{${x.secret}:-}"` : shq(x.value))),
+    names: args.map((_, j) => baVar(u, j)),
+  };
+}
+
+/**
+ * Build on the server with build settings: one feed per service with build arguments, `remote_fed` to send it on the ssh
+ * connection's input, and the check that every secret is set, before the first step changes anything.
+ */
+function serverArgFeeds(env: SetupEnv): string[] {
+  const units = buildUnits(env);
+  const fed = units.filter((u) => u.build?.args?.length);
+  const stepNo = env.steps.findIndex((s) => s.kind === 'build_image_server') + 1;
+  const checks = units.flatMap((u) => secretChecks(u, stepNo));
+  return [
+    ...(fed.length
+      ? [
+          "# the build argument values for the server: they travel on the ssh connection's input (NUL-separated), never on a",
+          "# command line or in a file. printf is the shell's own (no program is started with a value).",
+          ...fed.flatMap((u) => {
+            const f = serverArgFeed(u);
+            return [`${f.fn}() {`, `  builtin printf '%s\\0' ${f.values.join(' ')}`, '}'];
+          }),
+          "# like remote, but the server's input carries what the named feed prints (and nothing else); the script still travels",
+          '# as an argument, base64, and holds no value',
+          'remote_fed() {',
+          '  local feed=$1 b64',
+          '  shift',
+          `  b64="$({ printf '%s\\n' "$REMOTE_PRE"; cat; } | base64 | tr -d '\\n')"`,
+          '  "$feed" | rsh "bash -c \\"\\$(printf %s $b64 | base64 -d)\\" aom-remote$(rquote "$@")"',
+          '}',
+        ]
+      : []),
+    ...(checks.length
+      ? [
+          '# every secret a build argument needs is set before anything changes (the name is shown, never a value)',
+          'if [ "$DRY_RUN" != 1 ]; then',
+          ...checks.map((l) => `  ${l}`),
+          'fi',
+        ]
+      : []),
+  ];
+}
+
+/**
+ * One service with build settings built on the server. A dry run sends no value: it runs the plain check of
+ * `sshBuildServerUnit`. Otherwise the remote script first reads its own `AOM_BA_<n>_*` values from its input (and only them),
+ * closes the input, and writes a build override in a private folder that holds only `${AOM_BA_<n>_m}` tokens: compose fills
+ * them from the environment, so no value is ever on a command line or in a file.
+ */
+function sshBuildServerUnitArgs(u: BuildUnit, i: number, env: SetupEnv, cmds: BuildCommandLine[]): string[] {
+  const b = u.build;
+  const f = serverArgFeed(u);
+  const fed = f.names.length > 0;
+  const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
+  return [
+    'if [ "$DRY_RUN" = 1 ]; then',
+    ...cmds.filter((c) => c.service === u.service).map((c) => `  would ${shq(c.text)}`),
+    ...sshBuildServerUnit(u, i, env).map((l, k) => (k === 0 ? `  ${l}` : l)),
+    'else',
+    `  ${fed ? `remote_fed ${f.fn}` : 'remote'} "$APP_DIR" "$COMPOSE_FILE" "$${u.svc}" "$${u.tag}" "$SRC_DEST" ${proj} <<'AOM_REMOTE' || die ${shq(`step ${i + 1}, service ${u.service}: the server could not build it; nothing was switched`)}`,
+    'set -eu',
+    'dir=$1; file=$2; svc=$3; tag=$4; ctx=$5; proj=$6',
+    ...(fed
+      ? [
+          '# the build argument values, first and only from the input; then the input is closed for everything else',
+          `for v in ${f.names.join(' ')}; do`,
+          `  IFS= read -r -d '' val || { echo "AOM: the build settings of $svc did not arrive completely; nothing was built" >&2; exit 61; }`,
+          '  export "$v=$val"',
+          'done',
+          'unset val v',
+          'exec </dev/null',
+        ]
+      : []),
+    'cd "$dir"',
+    'pa=(-f "$file"); [ -z "$proj" ] || pa=(-p "$proj" -f "$file")',
+    'if docker image inspect "$tag" >/dev/null 2>&1; then echo "image $tag already exists on the server" >&2; exit 0; fi',
+    '# a private folder for the build override (it holds only ${AOM_BA_n_m} tokens, never a value)',
+    'umask 077',
+    'tmpd=$(mktemp -d "${TMPDIR:-/tmp}/aom-build.XXXXXX")',
+    `trap 'rm -rf -- "$tmpd"' EXIT`,
+    `trap 'exit 129' HUP; trap 'exit 143' TERM; trap 'exit 130' INT`,
+    '{',
+    `  printf 'services:\\n  %s:\\n    image: "%s"\\n    build:\\n      context: "%s"\\n' "$svc" "$tag" "$ctx"`,
+    ...(b?.target ? [`  printf '      target: "%s"\\n' ${shq(b.target)}`] : []),
+    ...(fed ? [`  printf '      args:\\n'`] : []),
+    ...(b?.args ?? []).map(
+      (x, j) => `  printf '        %s: "\${%s}"\\n' ${shq(x.name)} ${shq(f.names[j] as string)}`,
+    ),
+    '} > "$tmpd/build.yml"',
+    'dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null',
+    'AOM_REMOTE',
+    'fi',
+  ];
+}
+
 /** One service built on the server from the copied files (the body of the remote call is the same for every service). */
 function sshBuildServerUnit(u: BuildUnit, i: number, env: SetupEnv): string[] {
   return [
@@ -1632,7 +1745,9 @@ function sshStepMany(s: DeployStep, i: number, env: SetupEnv): string[] | null {
     case 'build_image_server':
       return [
         ...stepNumberComment(i, `the server builds ${names}`),
-        ...units.flatMap((u) => sshBuildServerUnit(u, i, env)),
+        ...units.flatMap((u) =>
+          u.build ? sshBuildServerUnitArgs(u, i, env, buildCommandLines(env)) : sshBuildServerUnit(u, i, env),
+        ),
       ];
     case 'write_override':
       return [
@@ -1981,6 +2096,8 @@ export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] 
   if (env.hosting !== 'ssh' || !env.app.build) return [];
   // the release copy came with the current script, so an environment that has it never had an earlier one
   if (env.steps.some((s) => s.kind === 'copy_runner_release')) return [];
+  // build settings on the server came with the current script, so it never had an earlier one
+  if (updateMethodOf(env) === 'build_on_server') return [];
   return [sshScript(setup, env, { exportedBuildArgs: true })];
 }
 

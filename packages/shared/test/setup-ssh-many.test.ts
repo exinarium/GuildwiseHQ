@@ -69,7 +69,7 @@ describe('a server with several rebuilt services: validation', () => {
     expect(issues(many(n, 'build_on_server'))).toEqual([]);
   });
 
-  it('refuses a settings line, the registry method and build settings of an extra with build on the server', () => {
+  it('refuses a settings line and the registry method; accepts build settings of an extra with build on the server', () => {
     const withVar = sshShipEnv({ ...base, imageVar: 'DEMO_IMAGE' });
     const a = { ...withVar, app: { ...withVar.app, alsoRebuild: EXTRA.slice(0, 1) } };
     expect(issues(a).join()).toMatch(/settings line DEMO_IMAGE is not used/);
@@ -81,9 +81,7 @@ describe('a server with several rebuilt services: validation', () => {
     const c = many(1, 'build_on_server', {
       alsoRebuild: [{ service: 'worker', imageName: 'demo-worker', build: { target: 'worker' } }],
     });
-    expect(issues(c).join()).toMatch(
-      /Build settings on a server need the image to be built on this computer/,
-    );
+    expect(issues(c)).toEqual([]);
   });
 });
 
