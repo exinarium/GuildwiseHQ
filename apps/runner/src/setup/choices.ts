@@ -84,6 +84,19 @@ export interface Choices {
   e2eBrowserSupported: boolean;
   /** The runner's own revision is already in the shared cache: the line shows Installed and cannot be edited. */
   e2eBrowserInstalled: boolean;
+  /** What the typed Standard acceptance turned on in this run (absent: nothing). Never written to the policy. */
+  standardPreset?: StandardPreset;
+}
+
+/**
+ * What the typed Standard acceptance turned on in THIS run, with the value each row had just before. Narrowing item 0
+ * to Strict puts these rows back; editing a row by hand removes it from here.
+ */
+export interface StandardPreset {
+  /** Keys of helper rows (1a, 1b, ...) that the acceptance turned from No to Yes. */
+  orgs: string[];
+  /** Item 7 before the acceptance, recorded only when the acceptance changed what row 7 shows. */
+  devopsInstall?: { value: boolean; chosen: boolean };
 }
 
 /** Item 11's key on the screen (after 10b; existing items are never renumbered). */
@@ -312,15 +325,53 @@ export function acceptStandard(c: Choices): Choices {
     return next;
   }
   next.trustProfile = 'standard';
-  for (const o of next.orgs) if (o.agentId && !o.notOffered) o.allow = true;
+  const orgs: string[] = [];
+  for (const o of next.orgs)
+    if (o.agentId && !o.notOffered) {
+      // only rows the preset actually changes are remembered
+      if (!o.allow) orgs.push(o.key);
+      o.allow = true;
+    }
+  const item7Shown = c.devopsInstallChosen && c.devopsInstall;
   next.devopsInstall = true;
   next.devopsInstallChosen = true;
+  next.standardPreset = {
+    orgs,
+    ...(item7Shown ? {} : { devopsInstall: { value: c.devopsInstall, chosen: c.devopsInstallChosen } }),
+  };
   return next;
 }
 
-/** A12.4: item 0 narrowed to Strict (drops the repository list too). */
+/** The rows `chooseStrict` would put back to what they showed before the Standard acceptance (helpers, then '7'). */
+export function standardPresetRows(c: Choices): string[] {
+  const p = c.standardPreset;
+  if (!p) return [];
+  return [
+    ...c.orgs.filter((o) => p.orgs.includes(o.key)).map((o) => o.key),
+    ...(p.devopsInstall ? ['7'] : []),
+  ];
+}
+
+/**
+ * A12.4: item 0 narrowed to Strict (drops the repository list too). Rows the Standard acceptance of this run turned on,
+ * and not edited by hand since, go back to what they showed before. Never raises a value.
+ */
 export function chooseStrict(c: Choices): Choices {
-  return { ...structuredClone(c), trustProfile: 'strict', standardAccepted: false, depsRepoIds: [] };
+  const next: Choices = {
+    ...structuredClone(c),
+    trustProfile: 'strict',
+    standardAccepted: false,
+    depsRepoIds: [],
+  };
+  const p = next.standardPreset;
+  delete next.standardPreset;
+  if (!p) return next;
+  for (const o of next.orgs) if (p.orgs.includes(o.key)) o.allow = false;
+  if (p.devopsInstall) {
+    next.devopsInstall = p.devopsInstall.value;
+    next.devopsInstallChosen = p.devopsInstall.chosen;
+  }
+  return next;
 }
 
 /** The keys a person may type on the screen. Items 1 and 5 are hidden when nothing is offered. */
@@ -348,6 +399,8 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
   if (org) {
     if (!org.agentId) throw new SetupError(`${org.orgName} has no DevOps helper on this workstation yet`);
     org.allow = value === true;
+    // set by hand: no longer the Standard preset
+    if (next.standardPreset) next.standardPreset.orgs = next.standardPreset.orgs.filter((k) => k !== key);
     return next;
   }
   const repo = next.repos.find((r) => r.key === key);
@@ -363,6 +416,7 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
   else if (key === '7' && typeof value === 'boolean') {
     next.devopsInstall = value;
     next.devopsInstallChosen = true;
+    if (next.standardPreset) delete next.standardPreset.devopsInstall;
   } else if (key === '8' && typeof value === 'boolean') next.toolInstall = value;
   else if (key === '9' && typeof value === 'boolean') next.hygiene = value;
   else if (key === '10a' && typeof value === 'boolean') next.ceilingDocker = value;
