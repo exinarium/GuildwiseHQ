@@ -1,3 +1,4 @@
+import { connectHeld } from '../db/pool.ts';
 import { exec, one } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { type ReleaseResult, releaseStaleHolds } from '../projections/desk-attention.ts';
@@ -22,7 +23,7 @@ export async function migrateDeskAttentionRelease(
   const done = () =>
     one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [DESK_ATTENTION_RELEASE_MIGRATION]);
   if (await done()) return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration desk-attention-release');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await done()) return null;
