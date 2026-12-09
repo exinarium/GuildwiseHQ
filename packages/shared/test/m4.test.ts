@@ -171,7 +171,7 @@ describe('M4 card fields and roles', () => {
   it('tester and writer have real instructions that state the test ownership rules (v2)', () => {
     const tester = BUILTIN_ROLES.find((r) => r.key === 'tester');
     const writer = BUILTIN_ROLES.find((r) => r.key === 'writer');
-    expect(tester?.version).toBe(16);
+    expect(tester?.version).toBe(17);
     expect(writer?.version).toBe(7);
     expect(tester?.instructions).not.toContain('TODO');
     expect(writer?.instructions).not.toContain('TODO');

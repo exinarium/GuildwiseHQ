@@ -33,8 +33,8 @@ import { spawnCardEvent } from './spawn.ts';
  */
 
 /**
- * The bug card runs the project's code workflow, entered at Build: `code-bugfix` has no finalize stage, so a fix made
- * there would never be merged into the base branch.
+ * The bug card runs the project's code workflow, entered at Build, so the fix goes through Finalize and merges into the
+ * base branch.
  */
 export const POST_MERGE_BUG_WORKFLOW = 'project' as const;
 /** High. */

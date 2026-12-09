@@ -19,6 +19,7 @@ import {
 } from '../cards/types.ts';
 import { AccountKeySchema } from '../claude/accounts.ts';
 import { StoredDesignSizingSchema } from '../projects/size-verdict.ts';
+import { TEST_REWORK_NOTE_MAX } from '../testing/index.ts';
 import { defineEvent, Id, Note, Stage } from './define.ts';
 
 const Fields = z.record(z.string(), z.unknown());
@@ -280,7 +281,18 @@ export const cardEvents = [
   ),
   defineEvent(
     'TestFailed',
-    z.object({ cardId: Id, testerAgentId: Id, bugCardId: Id, evidence: TestEvidence, summary: z.string() }),
+    z.object({
+      cardId: Id,
+      testerAgentId: Id,
+      /** Legacy (before GWP-214): the bug child the failure opened; the card then waited for it. */
+      bugCardId: Id.optional(),
+      evidence: TestEvidence,
+      summary: z.string(),
+      /** GWP-214: the card itself goes back to `toStage` (Build) as rework; no child card. */
+      rework: z.literal(true).optional(),
+      toStage: Stage.optional(),
+      reworkNote: z.string().max(TEST_REWORK_NOTE_MAX).optional(),
+    }),
   ),
   /**
    * A test failure whose cause is the E2E spec or its fixtures (`failureScope: 'e2e_spec'`): no bug card is created,

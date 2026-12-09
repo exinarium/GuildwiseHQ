@@ -30,7 +30,6 @@ import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { ensureBusinessWorkflows } from '../catalogue/business-workflows.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
-import { lineageKey } from '../catalogue/project-workflows.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -72,13 +71,6 @@ export async function createProject(
   await withAppendTx(ctx.pool, async (tx) => {
     await assertWithinLimit(ctx, tx, org.id, 'projects');
     const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
-    // `code-bugfix` runs only the bug cards a failed test files under a code card (Convert refuses it too)
-    const requested = await resolveWorkflow(tx, org.id, workflowKey);
-    if (requested && lineageKey(requested.definition) === 'code-bugfix')
-      throw badRequest(
-        'not_a_project_workflow',
-        'the code-bugfix workflow only runs bug cards of code projects',
-      );
     if (!(await resolveWorkflow(tx, org.id, workflowKey))) {
       throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
     }

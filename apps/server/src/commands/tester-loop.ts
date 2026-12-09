@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  bugDescription,
   DESK_SUBKIND,
-  emptyFields,
   streamId,
   TESTER_LOOP_OPTIONS,
   TESTER_REWORK_CAP,
@@ -15,81 +13,15 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cancelCardIn } from './cards.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
-import { spawnCardEvent } from './spawn.ts';
 import { stopLossRoute } from './stop-loss.ts';
+import { testReworkEvents } from './test-rework.ts';
 
 /**
- * The tester loop (production, GWP-11): a card whose remaining work is in the E2E spec went round tester -> bug card for a
- * builder (who may not change E2E paths) -> cancelled -> tester -> a new bug card, every 20 seconds. These are the pieces
- * that stop it: the bug card of a failure, the rework (the card goes back to the tester), the cap on reworks without
- * progress, and the `tester_loop` question the CEO answers (the owner after three arbitrations).
+ * The tester loop (production, GWP-11): a card whose remaining work is in the E2E spec went round tester -> builder (who
+ * may not change E2E paths) -> tester, every 20 seconds. These are the pieces that stop it: the rework (the card goes
+ * back to the tester), the cap on reworks without progress, and the `tester_loop` question the CEO answers (the owner
+ * after three arbitrations).
  */
-
-/** Bug child of a failed feature test: shares the parent's worktree and branch. Events: the child, `TestFailed`, a note. */
-export async function bugCardEvents(
-  tx: Tx,
-  card: Row,
-  agentId: string,
-  note: string,
-  evidence: TestEvidence,
-  title: string,
-): Promise<AppendInput[]> {
-  const desc = bugDescription({ note, evidence, parentRef: card.ref });
-  const child = await spawnCardEvent(tx, {
-    from: card,
-    title,
-    cardType: 'bug',
-    origin: 'test_failure',
-    workflowKey: 'code-bugfix',
-    stage: 'build',
-    status: 'queued',
-    fields: {
-      ...emptyFields('code'),
-      context: desc,
-      requirements: `Fix the bug described in the context.`,
-      constraints: `Fix on the branch of ${card.ref}; add a regression unit test.`,
-    },
-    parentCardId: card.id,
-    worktreeCardId: card.worktree_card_id ?? card.id,
-    completionAction: card.completion_action,
-    riskTier: null,
-  });
-  return [
-    child.event,
-    {
-      streamId: streamId.card(card.id),
-      event: {
-        type: 'TestFailed',
-        payload: {
-          cardId: card.id,
-          testerAgentId: agentId,
-          bugCardId: child.cardId,
-          evidence,
-          summary: title,
-        },
-      },
-      actor: agentActor(agentId),
-      scope: projectScope(card.org_id, card.project_id),
-    },
-    cardMessage(
-      card,
-      { kind: 'system' },
-      'system',
-      `Test failed: bug card ${child.ref} ("${title}") was created for the original builder. ${card.ref} waits in Test until the fix passed review.`,
-      { bugCardId: child.cardId },
-    ),
-  ];
-}
-
-/** The newest bug card a test failure of `parentId` created, whatever its status. */
-export async function latestFailureChild(tx: Tx, parentId: string): Promise<Row | undefined> {
-  return one(
-    tx,
-    `SELECT id, ref, status FROM cards WHERE parent_card_id=$1 AND card_type='bug' AND origin='test_failure'
-      ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [parentId],
-  );
-}
 
 /**
  * Reworks of this card in a row whose tester shift started at the same commit as the reporting shift (`head`: the shift's
@@ -135,7 +67,7 @@ export async function testerLoopQuestionEvents(
   tx: Tx,
   card: Row,
   q: {
-    reason: 'cancelled_bug' | 'rework_cap';
+    reason: 'rework_cap';
     /** Which cap a `rework_cap` question hit. */
     cap?: 'consecutive' | 'total';
     /** The text after the colon of the question. */
@@ -144,9 +76,6 @@ export async function testerLoopQuestionEvents(
     evidence: TestEvidence;
     note: string;
     title: string;
-    cancelledRef?: string;
-    /** Shown in the question when the evidence only names E2E paths. */
-    e2eHint?: string;
   },
 ): Promise<AppendInput[]> {
   const open = await one(tx, `SELECT 1 FROM desk_items WHERE card_id=$1 AND subkind=$2 AND status='open'`, [
@@ -156,15 +85,10 @@ export async function testerLoopQuestionEvents(
   if (open) return [];
   const { route, ceoHold, note } = await stopLossRoute(ctx, tx, card, DESK_SUBKIND.testerLoop);
   const deskItemId = randomUUID();
-  const stale =
-    q.reason === 'rework_cap' && q.cancelledRef ? ' (a bug card was cancelled earlier on this card)' : '';
-  const hint = q.e2eHint ? ` Note: ${q.e2eHint}.` : '';
   const text =
-    q.reason === 'cancelled_bug'
-      ? `The tester reports the failure again after bug card ${q.cancelledRef} was cancelled: ${q.summary}${hint}`
-      : q.cap === 'total'
-        ? `The tester asked for E2E rework ${TESTER_TOTAL_REWORK_CAP} times since the last test result or answer${stale}: ${q.summary}`
-        : `The tester asked for E2E rework ${TESTER_REWORK_CAP} times in a row with no new commit on the branch${stale}: ${q.summary}`;
+    q.cap === 'total'
+      ? `The tester asked for E2E rework ${TESTER_TOTAL_REWORK_CAP} times since the last test result or answer: ${q.summary}`
+      : `The tester asked for E2E rework ${TESTER_REWORK_CAP} times in a row with no new commit on the branch: ${q.summary}`;
   return [
     {
       streamId: streamId.desk(deskItemId),
@@ -180,9 +104,9 @@ export async function testerLoopQuestionEvents(
           options: [
             {
               id: TESTER_LOOP_OPTIONS.builder,
-              label: 'Send to a builder (new bug card)',
+              label: 'Send back to the builder (rework)',
               description:
-                'The product is wrong: a bug card for the original builder is created from the failure.',
+                'The product is wrong: the card goes back to Build with the failure as its rework note.',
             },
             {
               id: TESTER_LOOP_OPTIONS.tester,
@@ -213,7 +137,6 @@ export async function testerLoopQuestionEvents(
             title: q.title,
             note: q.note,
             evidence: q.evidence,
-            ...(q.cancelledRef ? { cancelledRef: q.cancelledRef } : {}),
           },
         },
       },
@@ -224,12 +147,10 @@ export async function testerLoopQuestionEvents(
       card,
       { kind: 'system' },
       'system',
-      `${card.ref} failed its test again but no bug card was created: ${
-        q.reason === 'cancelled_bug'
-          ? `its earlier bug card ${q.cancelledRef} was cancelled`
-          : q.cap === 'total'
-            ? `the tester asked for rework ${TESTER_TOTAL_REWORK_CAP} times without a test result`
-            : `the tester asked for rework ${TESTER_REWORK_CAP} times with no new commit`
+      `${card.ref} failed its test again but was not sent back again: ${
+        q.cap === 'total'
+          ? `the tester asked for rework ${TESTER_TOTAL_REWORK_CAP} times without a test result`
+          : `the tester asked for rework ${TESTER_REWORK_CAP} times with no new commit`
       }. The card waits in Test on one question. ${note}\n\n${q.summary}`,
       { deskItemId, failureScope: 'tester_loop' },
     ),
@@ -255,11 +176,9 @@ export async function reworkOrEscalateEvents(
 ): Promise<AppendInput[]> {
   const counts = await reworkCounts(tx, card, head);
   if (counts.consecutive >= TESTER_REWORK_CAP || counts.total >= TESTER_TOTAL_REWORK_CAP) {
-    const previous = await latestFailureChild(tx, card.id);
     return testerLoopQuestionEvents(ctx, tx, card, {
       reason: 'rework_cap',
       cap: counts.consecutive >= TESTER_REWORK_CAP ? 'consecutive' : 'total',
-      ...(previous?.status === 'cancelled' ? { cancelledRef: previous.ref as string } : {}),
       summary: `${title}. ${note}`.slice(0, 1500),
       testerAgentId: agentId,
       evidence,
@@ -296,7 +215,7 @@ export interface Answerer {
 
 /**
  * The answer of a `tester_loop` question performs its action, in the answer's transaction (after `QuestionAnswered`,
- * which put the card back in the Test queue): `builder` creates the bug card, `tester` sends the card back to the tester
+ * which put the card back in the Test queue): `builder` sends the card back to Build as rework, `tester` sends the card back to the tester
  * (an answer without an option too: its text is the instruction), `cancel` cancels the card.
  */
 export async function testerLoopAnswered(
@@ -347,9 +266,10 @@ export async function testerLoopAnswered(
   const title = data.title?.trim() || evidence.title?.trim() || `Bug found testing ${card.ref}`;
   const testerId = data.testerAgentId ?? card.original_builder_agent_id ?? (by.actor as { id: string }).id;
   if (choice === TESTER_LOOP_OPTIONS.builder) {
-    await ctx.store.append(await bugCardEvents(tx, card, testerId, data.note ?? answer, evidence, title), {
-      tx,
-    });
+    await ctx.store.append(
+      await testReworkEvents(ctx, tx, card, testerId, data.note ?? answer, evidence, title, null),
+      { tx },
+    );
     return;
   }
   const instruction = optionId

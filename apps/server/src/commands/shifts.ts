@@ -643,7 +643,10 @@ export async function applyShiftReport(
         break;
       }
       if (outcome.event === 'TestFailed') {
-        mains = await testFailedEvents(ctx, tx, card, agent.id, report.note, ev, shift.start_sha ?? null);
+        mains = await testFailedEvents(ctx, tx, card, agent.id, report.note, ev, shift.start_sha ?? null, {
+          id: shift.id as string,
+          start_sha: (shift.start_sha as string | null) ?? null,
+        });
         break;
       }
       // The unit suites the builder's handoff did not finish (no failures) run in full here: no pass while one has no

@@ -87,9 +87,8 @@ describe('the architect role', () => {
     expect(architect && roleClaimsStage(architect, 'code', 'build')).toBe(false);
   });
 
-  it('is not added to code-bugfix', () => {
-    const bugfix = getBuiltinWorkflow('code-bugfix');
-    expect(bugfix?.stages.some((s) => s.claimRole === 'architect')).toBe(false);
+  it('code-bugfix is retired: no built-in definition', () => {
+    expect(getBuiltinWorkflow('code-bugfix')).toBeUndefined();
   });
 
   it('the instructions give the whole recipe and the core rules the limits', () => {
@@ -122,7 +121,7 @@ describe('the architect role', () => {
     // agents never choose the completion action (#52): not even `none` for an investigation-only card
     expect(ba?.instructions).not.toMatch(/--action (pr|merge|push_branch|none)/);
     const builder = getBuiltinRole('builder');
-    expect(builder?.version).toBe(11);
+    expect(builder?.version).toBe(12);
     expect(builder?.instructions).toMatch(/design report/i);
   });
 });

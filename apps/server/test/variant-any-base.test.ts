@@ -6,7 +6,7 @@ import { pipeline } from './helpers/pipeline.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
- * Any workflow can be the base of a project variant: the six business workflows, research, feed and code-bugfix are
+ * Any workflow can be the base of a project variant: the six business workflows, research and feed are
  * drafted, approved and stored like a variant of `code`, and a card runs through one (business quote and research here).
  */
 let w: World;
@@ -38,22 +38,6 @@ const BASES: Array<{ key: string; after: string; insertion: (id: string) => unkn
   ].map((key) => ({ key, after: 'prepare', insertion: (id: string) => frontDesk(id, 'prepare') })),
   { key: 'research', after: 'research', insertion: (id) => frontDesk(id, 'research') },
   { key: 'feed', after: 'scan', insertion: (id) => frontDesk(id, 'scan') },
-  {
-    key: 'code-bugfix',
-    after: 'build',
-    insertion: () => ({
-      after: 'build',
-      stage: {
-        id: 'investigate_after_build',
-        label: 'Investigate & design',
-        claimRole: 'architect',
-        seniorOnly: true,
-        doneCriteria: 'The findings are in the report.',
-        data: 'investigation',
-        maxShiftMinutes: 90,
-      },
-    }),
-  },
 ];
 
 async function approveVariant(baseKey: string, key: string, insertion: unknown, projectId = w.projectId) {
@@ -130,8 +114,7 @@ describe('every built-in workflow is a variant base', () => {
       expect(row).toMatchObject({ status: 'active', project_id: w.projectId });
       expect(row.definition.extends).toEqual({ key: b.key, version: v.baseVersion });
       expect(row.definition.builtIn).toBe(false);
-      const stage = b.key === 'code-bugfix' ? 'investigate_after_build' : 'extra_check';
-      expect(row.definition.stages.map((s: any) => s.id)).toContain(stage);
+      expect(row.definition.stages.map((s: any) => s.id)).toContain('extra_check');
     },
   );
 
@@ -189,7 +172,7 @@ describe('a card runs through a variant of a business workflow', () => {
   });
 });
 
-describe('variants of research, feed and code-bugfix follow the rules of their base', () => {
+describe('variants of research and feed follow the rules of their base', () => {
   let researchProject: string;
   let feedProject: string;
   beforeAll(async () => {
@@ -201,7 +184,7 @@ describe('variants of research, feed and code-bugfix follow the rules of their b
   });
 
   it('a code project cannot enable them (the base cannot be enabled either)', async () => {
-    for (const key of ['research-toy', 'feed-toy', 'code-bugfix-toy']) {
+    for (const key of ['research-toy', 'feed-toy']) {
       const res = await enableReq(key);
       expect(res.status, key).toBe(400);
       expect(res.body.error.code, key).toBe('workflow_not_available');
@@ -211,11 +194,11 @@ describe('variants of research, feed and code-bugfix follow the rules of their b
       w.t.req('GET', `/api/projects/${w.projectId}/workflows`, { cookie: w.owner.cookie }),
     );
     const offered = [...view.enabled, ...view.available].map((x: any) => x.workflowKey);
-    for (const key of ['research-toy', 'feed-toy', 'code-bugfix-toy']) expect(offered).not.toContain(key);
+    for (const key of ['research-toy', 'feed-toy']) expect(offered).not.toContain(key);
   });
 
-  it('a project cannot be created on a code-bugfix workflow or a variant of it', async () => {
-    for (const workflowKey of ['code-bugfix', 'code-bugfix-toy']) {
+  it('a project cannot be created on the retired code-bugfix workflow', async () => {
+    for (const workflowKey of ['code-bugfix']) {
       const res = await w.t.req('POST', '/api/projects', {
         cookie: w.owner.cookie,
         body: { key: 'BUGP', name: 'Bugs', workflowKey },
@@ -224,8 +207,8 @@ describe('variants of research, feed and code-bugfix follow the rules of their b
     }
   });
 
-  it('a project cannot be converted onto a variant of feed or code-bugfix', async () => {
-    for (const toWorkflowKey of ['feed-toy', 'code-bugfix-toy']) {
+  it('a project cannot be converted onto a variant of feed', async () => {
+    for (const toWorkflowKey of ['feed-toy']) {
       const res = await w.t.req('POST', `/api/projects/${w.projectId}/convert`, {
         cookie: w.owner.cookie,
         body: { toWorkflowKey, repos: [], defaultDecision: 'keep', cardDecisions: {} },

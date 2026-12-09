@@ -7,6 +7,7 @@ import { migrateCeoAuthority, migrateCeoDecisionDedupe } from './ceo-authority.t
 import { migrateCeoBuiltin } from './ceo-builtin.ts';
 import { migrateCeoModels } from './ceo-models.ts';
 import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
+import { migrateCodeBugfixRetired } from './code-bugfix-retired.ts';
 import { migrateDelegationExplicit } from './delegation-explicit.ts';
 import { migrateDeployRemovedComputers } from './deploy-removed-computers.ts';
 import { migrateDesignHeldStatus } from './design-held-status.ts';
@@ -56,6 +57,11 @@ export {
 export { CEO_BUILTIN_MIGRATION, type CeoBuiltinReport, migrateCeoBuiltin } from './ceo-builtin.ts';
 export { CEO_MODELS_MIGRATION, type CeoModelsReport, migrateCeoModels } from './ceo-models.ts';
 export { CEO_WORKING_BRANCH_MIGRATION, migrateCeoWorkingBranch } from './ceo-working-branch.ts';
+export {
+  CODE_BUGFIX_RETIRED_MIGRATION,
+  type CodeBugfixRetiredReport,
+  migrateCodeBugfixRetired,
+} from './code-bugfix-retired.ts';
 export {
   DEPLOY_REMOVED_COMPUTERS_MIGRATION,
   type DeployRemovedComputersReport,
@@ -188,6 +194,7 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   { name: 'desk-attention-release-2026-12', run: (env) => migrateDeskAttentionRelease(env) },
   // after the release: it picks only released items, the release only items that are not released.
   { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
+  { name: 'code-bugfix-retired-2026-12', run: (env) => migrateCodeBugfixRetired(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {

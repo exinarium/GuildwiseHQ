@@ -4,7 +4,6 @@ import {
   BUILTIN_WORKFLOWS,
   BUSINESS_ROLES,
   boardColumnsWith,
-  codeBugfixWorkflowV1,
   codeWorkflowV1,
   hasErrors,
   investigateInsertion,
@@ -19,7 +18,7 @@ import {
 } from '../src/index.ts';
 
 const PROJECT = '0191a3b2-0000-7000-8000-000000000001';
-const CTX = { builtinWorkflowKeys: ['code', 'code-bugfix', 'research', 'feed'] };
+const CTX = { builtinWorkflowKeys: ['code', 'research', 'feed'] };
 
 /** A role that may claim `investigate*` steps in any workflow (what the architect does). */
 const investigator: RoleDefinition = {

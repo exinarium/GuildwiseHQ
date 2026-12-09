@@ -42,7 +42,7 @@ Scope:
 - Root: `package.json` (workspace scripts `dev`, `test`, `e2e`, `typecheck`, `lint`, `db:migrate`), `pnpm-workspace.yaml`, `tsconfig.base.json` (strict, ESM, `moduleResolution: bundler`), `biome.json`, `.env.example`, `.nvmrc` (22.23), `packageManager` field for pnpm 12, `.gitignore` (`.dev/`, `dist/`, `node_modules/`, `test-results/`).
 - `packages/shared` (`@aom/shared`):
   - `ids.ts`, `events/{define,user,workstation,project,card,shift,agent,catalogue,index}.ts` (M1 events of §5.2: accounts, workstations, projects except sharing, cards except testing/finalize, shifts, agents, catalogue).
-  - `workflows/{schema,resolve,validate}.ts` + `builtin/{code,code-bugfix,research,feed}.ts` (all v1 definitions now, so cards pin to stable versions from day one).
+  - `workflows/{schema,resolve,validate}.ts` + `builtin/{code,research,feed}.ts` (`code-bugfix` was retired by GWP-214; all v1 definitions now, so cards pin to stable versions from day one).
   - `roles/{schema,builtin}.ts` (all built-in roles with instruction text for builder, reviewer; placeholders marked TODO-M4/M6/M7 for others are acceptable).
   - `cards/{fields,columns}.ts` incl. `MockScriptSchema`, `requiredMissing`.
   - `api/{auth,admin,invitations,workstations,projects,cards,agents,board,shifts,catalogue,index}.ts`.

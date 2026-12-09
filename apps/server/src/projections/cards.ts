@@ -719,6 +719,17 @@ export const cardProjectors: Record<string, Projector> = {
 
   TestFailed: async (tx, e) => {
     const p = ev<'TestFailed'>(e).payload;
+    // GWP-214: the card itself goes back to Build as rework. A legacy event (a bug child was opened) waits for it.
+    if (p.rework && p.toStage) {
+      await moveTo(
+        tx,
+        e,
+        p.cardId,
+        p.toStage,
+        `rework_round = rework_round + 1, excluded_agent_ids = '{}', review_approvals = 0`,
+      );
+      return;
+    }
     await mutateCard(tx, e, p.cardId, () =>
       exec(tx, `UPDATE cards SET status='waiting', updated_at=$2 WHERE id=$1`, [p.cardId, e.createdAt]),
     );

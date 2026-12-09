@@ -150,6 +150,29 @@ async function qaSentBackBy(db: Queryable, card: Row): Promise<string | null> {
   return (await one(db, 'SELECT display_name FROM users WHERE id=$1', [by]))?.display_name ?? 'the tester';
 }
 
+/** The newest test failure that sent the card back to Build (GWP-214): the tester's name, the rework note and when. */
+async function lastTestRework(
+  db: Queryable,
+  cardId: string,
+): Promise<{ name: string; comment: string; at: string } | null> {
+  const ev = await one(
+    db,
+    `SELECT payload, created_at FROM events WHERE stream_id=$1 AND type='TestFailed' AND payload->>'rework'='true'
+      ORDER BY seq DESC LIMIT 1`,
+    [streamId.card(cardId)],
+  );
+  if (!ev) return null;
+  const p = ev.payload as { testerAgentId?: string; reworkNote?: string; summary?: string };
+  const tester = p.testerAgentId
+    ? (await one(db, 'SELECT name FROM agents WHERE id=$1', [p.testerAgentId]))?.name
+    : undefined;
+  return {
+    name: `${tester ?? 'the tester'} (Test: tests failed)`,
+    comment: p.reworkNote ?? p.summary ?? 'The tests failed.',
+    at: new Date(ev.created_at).toISOString(),
+  };
+}
+
 /** The latest send back by a person, from manual QA or an approval step: who, what and when (null: none). */
 async function personSendBack(
   db: Queryable,
@@ -174,7 +197,24 @@ function reviewCommentsOf(
   lastChanges: Row | undefined,
   card: Row,
   sb: { name: string; comment: string; at: string } | null,
+  testRework: { name: string; comment: string; at: string } | null = null,
 ): ShiftBrief['reviewComments'] {
+  // The newest of the three wins (a test failure after the last review rejection is what the builder must address).
+  const newest = (a: string | Date) => new Date(a).getTime();
+  if (
+    testRework &&
+    (!lastChanges || newest(testRework.at) > newest(lastChanges.created_at)) &&
+    (!sb || newest(testRework.at) > newest(sb.at))
+  )
+    return [
+      {
+        reviewerName: testRework.name,
+        reasons: ['test_failed'],
+        criteriaMissed: [],
+        comments: testRework.comment,
+        at: iso(testRework.at) as string,
+      },
+    ];
   if (sb && (!lastChanges || new Date(sb.at) > new Date(lastChanges.created_at)))
     return [
       {
@@ -395,7 +435,12 @@ export async function buildBrief(
       note: h.note,
       at: iso(h.created_at) as string,
     })),
-    reviewComments: reviewCommentsOf(lastChanges, card, await personSendBack(ctx.pool, card)),
+    reviewComments: reviewCommentsOf(
+      lastChanges,
+      card,
+      await personSendBack(ctx.pool, card),
+      await lastTestRework(ctx.pool, card.id),
+    ),
     thread: capThread(thread.reverse(), opts.fullThread).map((m) => {
       // Replies that came in by e-mail are outside text: their name is not the sender's to choose either.
       const outside = m.data?.source === 'email';

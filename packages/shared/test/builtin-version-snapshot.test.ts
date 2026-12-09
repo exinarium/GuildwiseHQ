@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_ROLES, BUILTIN_WORKFLOWS } from '../src/index.ts';
+import { BUILTIN_ROLES, BUILTIN_WORKFLOWS, RETIRED_BUILTIN_WORKFLOW_KEYS } from '../src/index.ts';
 
 /**
  * A built-in role or workflow is registered once per (key, version) at server boot, and agents only follow a NEWER
@@ -73,7 +73,11 @@ function problems(snap: Entry[], now: Entry[], update: boolean): string[] {
   for (const e of now)
     newest.set(`${e.kind}/${e.key}`, Math.max(newest.get(`${e.kind}/${e.key}`) ?? 0, e.version));
   for (const e of snap)
-    if (!cur.has(id(e)) && (newest.get(`${e.kind}/${e.key}`) ?? 0) <= e.version)
+    if (
+      !cur.has(id(e)) &&
+      !(e.kind === 'workflow' && RETIRED_BUILTIN_WORKFLOW_KEYS.includes(e.key)) &&
+      (newest.get(`${e.kind}/${e.key}`) ?? 0) <= e.version
+    )
       out.push(
         `${e.kind} '${e.key}' v${e.version} is in the snapshot but no longer defined: a built-in version is never removed (agents may still follow it). Restore it.`,
       );

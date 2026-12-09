@@ -1307,6 +1307,8 @@ aom test pass --evidence "<text>" [--command "<cmd>"]...
 aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"] [--command "<cmd>"]...
 ```
 
+A product failure (`aom test fail`) sends the card itself back to Build as rework (`rework_round + 1`, no child card). The rework note the builder sees under "Review comments to address" carries the tester's notes, the failing suites and test names, the tested commit, the repro commands and the output (first 4000 characters of `--evidence`). After the fix the card goes through review and Test again. `--scope e2e-spec` is unchanged: the card stays in Test and goes back to the tester. A builder that finds the failure is not caused by the card says so in its handoff with evidence; the card then goes on to review and Test.
+
 **BA shifts (Spec, Intake, Finalize, Answer) and the BA in any chat (the chat becomes an intake without a ticket on first use):**
 ```sh
 aom card create --json '<draft json>'      # or --file <draft.json>, or --file - to read stdin
@@ -1846,7 +1848,7 @@ Actions (consumed by attempt index):
 }
 ```
 
-First review bounces, second approves; first test fails (creates bug card), second passes.
+First review bounces, second approves; first test fails (the card goes back to Build as rework), second passes.
 
 **Testing options:**
 - `AOM_MOCK_STEP_MS=50` (default 100): speed up mock progress steps (in milliseconds)

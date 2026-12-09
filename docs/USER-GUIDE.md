@@ -208,7 +208,7 @@ A card in a code project goes through the same stages every time. You do not hav
 2. **Design (optional)**: when the project (or the card) asks for it, an architect investigates the code and writes a design first (4.20). Off by default.
 3. **To do and Build**: a builder takes the card and works on a branch of your repository.
 4. **Review**: a reviewer reads the change and either approves or sends it back (rework). The reviewer also tries to break the change (an *adversarial* review: callers, edge cases, old data and clients, security, performance) and writes a short **risk analysis** with an overall risk of **low, medium or high**: what else could break, concrete failure scenarios, what was and was not verified, and what to do about it. The risk badge and the analysis are on the card page (**Reviewer risk analysis**). A **medium** or **high** risk passes the reviewer's "what to test by hand" on to the tester and to the manual QA steps. A **high** risk also makes the merge wait for your approval on the desk, even if the project lets large merges through without it. A review can be sent back as a likely **regression** (it would break something outside the card). Reviewers run at high effort on purpose, and the automatic suggestions (HR and the CEO) never lower a reviewer's effort or model; only you can.
-5. **Test**: a tester runs the tests in the test plan. A failure creates a bug card, and the original waits for the fix.
+5. **Test**: a tester runs the tests in the test plan. A failure sends the card back to Build as rework with the failure evidence; after the fix it goes through review and Test again.
 6. **Finalize**: the BA completes the card the way the project says: committed and pushed to the working branch with no pull request, or as a pull request for you to approve (4.4, *How finished work lands*).
 7. **QA (optional, on by default)**: the person who started the card tests it, with test steps an agent wrote (4.12, *Manual QA*).
 8. **Done**.
@@ -1268,7 +1268,7 @@ Your CEO is your eyes and ears on the floor, and it never slows an agent down. T
 
 ### 4.12 Testing, finalizing and risk
 
-Once a reviewer approves (and, where it applies, you have given the owner approval below), the card moves to **Test**. A tester runs the tests of the test plan. If they fail, a bug card is created on the same branch, and the original card waits ("waiting on bug") until the bug is fixed and the tests pass.
+Once a reviewer approves (and, where it applies, you have given the owner approval below), the card moves to **Test**. A tester runs the tests of the test plan. If they fail, the card goes back to **Build** as rework with the failure (the suite, the failing tests, the output, the tested commit and the repro commands) in its rework note; no separate card is made. After the fix it goes through review and Test again. A builder who finds the failure is not caused by the card says so in its handoff with evidence, and the card goes on to review and Test, where the tester and you decide. A failed test counts as a review round toward the card's limits, like a review rejection.
 
 **Risk tier.** The app computes it from the size of the change: **Small**: one reviewer and one tester. **Large** (200 or more changed lines, or changes in the architectural areas you configured, or a refactor): two different senior reviewers. You can override it on the card (**Change** next to the risk tier) with a reason. The planner and the architect can also mark a card **large** (`aom risk large`) before its first build, so that a senior builder takes it; they never lower it. A 50-line change to a critical system may deserve large-tier review.
 
@@ -2374,7 +2374,7 @@ Guildwise uses the repository's default branch by itself, so you rarely see this
 | A red warning icon on a card, "Not workable" | Nobody hired could ever take this stage. Hire the missing role (hover, focus or click the icon: the explanation has a **Hire** link). |
 | An amber icon, "Waiting" | Agents exist but are offline or busy. It clears by itself. |
 | An amber icon, "Last attempt failed: ..." | The runner turned the last shift down (for a missing working branch it names the branch and the repository's default, and links to Project settings, Repositories). A desk question offers the existing branches, with the default preselected; the message clears when a shift starts. |
-| The card says "waiting on bug" | The tester found a bug and a bug card is being fixed. |
+| The card says "waiting on bug" | Only on an old card whose bug card was still open when the change to rework went out. New test failures send the card itself back to Build. |
 | The card says "waiting for sub-workflow" | A step of the card started another card (named on the tile) and the card carries on when that card finishes or is cancelled. |
 | A desk item "Could not post the update" | The ticket system refused the post. Fix the login on the workstation and use **Retry**. |
 | Vault sync paused with a conflict | A local and a remote change collided. Resolve it in the vault, then restart the sync. |

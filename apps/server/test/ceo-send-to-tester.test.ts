@@ -53,7 +53,7 @@ const PRODUCT_EVIDENCE = {
   outputExcerpt: 'Error: 500 in apps/server/src/x.ts',
 };
 
-/** A card in Test whose failure created a bug card for a builder (through the real function). */
+/** A card in Test whose failure sent it back to Build as rework (through the real function). */
 async function failedCard(title: string) {
   const card = await w.card({ title });
   await q(`UPDATE cards SET stage='test', status='queued' WHERE id=$1`, [card.id]);
@@ -65,9 +65,9 @@ async function failedCard(title: string) {
     });
     await ctx().store.append(evs, { tx });
   });
-  const bug = (await q(`SELECT * FROM cards WHERE parent_card_id=$1`, [card.id]))[0]!;
-  expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
-  return { card, bug };
+  expect(await q(`SELECT 1 FROM cards WHERE parent_card_id=$1`, [card.id])).toHaveLength(0);
+  expect(await cardRow(card.id)).toMatchObject({ stage: 'build', status: 'queued' });
+  return { card };
 }
 
 /** The tester-loop question through the real function. */
@@ -76,13 +76,12 @@ async function raiseLoop(cardId: string) {
     const row = (await tx.query('SELECT * FROM cards WHERE id=$1', [cardId])).rows[0];
     await ctx().store.append(
       await testerLoopQuestionEvents(ctx(), tx, row, {
-        reason: 'cancelled_bug',
+        reason: 'rework_cap',
         summary: 'Still failing',
         testerAgentId: testerId,
         evidence: { ...PRODUCT_EVIDENCE, title: 'Still failing' },
         note: 'Still failing',
         title: 'Still failing',
-        cancelledRef: 'TOY-99',
       }),
       { tx },
     );
@@ -103,22 +102,19 @@ describe('the policy and the action', () => {
 });
 
 describe('send-to-tester', () => {
-  it('given the bug card: cancels it and sends the parent to the tester, without the parent passing through Test first', async () => {
-    const { card, bug } = await failedCard('Docs card');
+  it('a card sent back to Build by its failed test goes straight back to the tester', async () => {
+    const { card } = await failedCard('Docs card');
     const res = result(
       await act(
         r,
         shiftId,
         'send-to-tester',
-        { card: bug.ref, note: 'Edit guide-screenshots.spec.ts and run the capture yourself' },
+        { card: card.ref, note: 'Edit guide-screenshots.spec.ts and run the capture yourself' },
         { key: 'stt-1' },
       ),
     );
     expect(res.status).toBe('executed');
-    expect(await cardRow(bug.id)).toMatchObject({ status: 'cancelled' });
     expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'queued', claim_id: null });
-    // the cancellation did not resolve the child on its own (that would be the path back to Test that re-failed it)
-    expect(await events('ChildCardResolved', card.id)).toHaveLength(0);
     const rework = await events('TestReworkRequested', card.id);
     expect(rework).toHaveLength(1);
     expect(rework[0]).toMatchObject({
@@ -131,39 +127,53 @@ describe('send-to-tester', () => {
       )
     ).map((m) => m.body);
     expect(thread.join('\n')).toMatch(/CEO sent .* back to the tester/);
-    expect(
-      await q('SELECT 1 FROM cards WHERE parent_card_id=$1 AND status<>$2', [card.id, 'cancelled']),
-    ).toHaveLength(0);
+    expect(await q('SELECT 1 FROM cards WHERE parent_card_id=$1', [card.id])).toHaveLength(0);
   });
 
-  it('given the parent card: cancels every open bug card too', async () => {
-    const { card, bug } = await failedCard('Docs card two');
+  it('refuses a card at Build that a builder already handed off to review', async () => {
+    const { card } = await failedCard('Already fixed');
+    await withAppendTx(ctx().pool, async (tx) => {
+      await ctx().store.append(
+        [
+          {
+            streamId: streamId.card(card.id),
+            event: {
+              type: 'ReviewRequested',
+              payload: {
+                cardId: card.id,
+                fromStage: 'build',
+                toStage: 'review',
+                riskTier: 'small',
+                diffStats: { files: 2, added: 10, removed: 1, architecturalPaths: [] },
+              },
+            },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(card.org_id, card.project_id),
+          } as never,
+        ],
+        { tx },
+      );
+    });
+    const res = result(
+      await act(r, shiftId, 'send-to-tester', { card: card.ref, note: 'too late now' }, { key: 'stt-late' }),
+    );
+    expect(res.status).toBe('refused');
+  });
+
+  it('refuses a card of another organization', async () => {
+    const { card } = await failedCard('Foreign');
+    const other = await w.t.createOrg(w.owner.id, 'Elsewhere');
+    await q(`UPDATE cards SET org_id=$2 WHERE id=$1`, [card.id, other]);
     const res = result(
       await act(
         r,
         shiftId,
         'send-to-tester',
-        { card: card.ref, note: 'Run the capture again' },
-        { key: 'stt-2' },
+        { card: card.ref, note: 'nope nope' },
+        { key: `stt-org-${card.ref}` },
       ),
     );
-    expect(res.status).toBe('executed');
-    expect(await cardRow(bug.id)).toMatchObject({ status: 'cancelled' });
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'queued' });
-    expect(await events('TestReworkRequested', card.id)).toHaveLength(1);
-  });
-
-  it('refuses a card of another organization', async () => {
-    const { card, bug } = await failedCard('Foreign');
-    const other = await w.t.createOrg(w.owner.id, 'Elsewhere');
-    await q(`UPDATE cards SET org_id=$2 WHERE id=ANY($1::uuid[])`, [[card.id, bug.id], other]);
-    for (const ref of [card.ref, bug.ref]) {
-      const res = result(
-        await act(r, shiftId, 'send-to-tester', { card: ref, note: 'nope nope' }, { key: `stt-org-${ref}` }),
-      );
-      expect(res.status).toBe('refused');
-    }
-    expect(await cardRow(bug.id)).toMatchObject({ status: expect.not.stringMatching(/cancelled/) });
+    expect(res.status).toBe('refused');
     expect(await events('TestReworkRequested', card.id)).toHaveLength(0);
   });
 
@@ -191,13 +201,12 @@ describe('send-to-tester status checks', () => {
   });
 
   it('refuses a card in Test with the wrong status', async () => {
-    const { card, bug } = await failedCard('Blocked status');
+    const { card } = await failedCard('Blocked status');
     await q(`UPDATE cards SET status='blocked' WHERE id=$1`, [card.id]);
     const res = result(
       await act(r, shiftId, 'send-to-tester', { card: card.ref, note: 'blocked one' }, { key: 'stt-status' }),
     );
     expect(res.status).toBe('refused');
-    expect(await cardRow(bug.id)).toMatchObject({ status: expect.not.stringMatching(/cancelled/) });
   });
 
   it('refuses a card whose test never failed', async () => {

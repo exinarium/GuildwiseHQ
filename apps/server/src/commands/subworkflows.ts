@@ -69,6 +69,7 @@ const HUMAN_ENTRY_EVENTS = new Set([
   'TestPassed',
   'ChildCardResolved',
   'ChangesRequested',
+  'TestFailed',
   'QaPassed',
   'QaSkipped',
   'CardFinalized',

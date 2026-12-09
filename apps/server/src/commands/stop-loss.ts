@@ -58,6 +58,14 @@ export async function cardUsage(db: Queryable, cardId: string): Promise<CardUsag
        FROM card_handoffs WHERE card_id=$1 AND created_at >= ${SINCE}`,
     [cardId],
   );
+  // GWP-214: a failed test sends the card back to Build like a review rejection does: it counts as a review round.
+  const t = await one<{ n: number }>(
+    db,
+    `SELECT count(*)::int AS n FROM events
+      WHERE stream_id = $2 AND type = 'TestFailed' AND payload->>'rework' = 'true'
+        AND created_at >= ${SINCE}`,
+    [cardId, `card-${cardId}`],
+  );
   const s = await one<{ n: number }>(
     db,
     // Shifts that ran (not rejections) in the stages a card goes round in; design and the closing stages do not count.
@@ -76,7 +84,7 @@ export async function cardUsage(db: Queryable, cardId: string): Promise<CardUsag
   const failedShifts = f.reduce((a, x) => a + Number(x.n), 0);
   return {
     buildPasses: Number(h?.builds ?? 0),
-    reviewRounds: Number(h?.changes ?? 0),
+    reviewRounds: Number(h?.changes ?? 0) + Number(t?.n ?? 0),
     shifts: Number(s?.n ?? 0),
     failedShifts,
     ...(f[0] ? { failureKind: f[0].outcome } : {}),
