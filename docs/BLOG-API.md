@@ -590,7 +590,10 @@ renders a new revision and retries only that destination once the new file exist
 `POST /shares/instagram/retry` answers `409 needs_rerender` while the file is unchanged. After the re-render the new file is checked
 before it is sent. If the file meets every rule and Instagram still refuses it, one extra attempt follows after 5 minutes (logged); a
 second refusal fails the destination for good with an alert. Other destinations are not affected. The rendered MP4 is written
-without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render.
+without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render. A share that failed
+after the strict Reels copy was made (the deadline, a non-file error, a refused cover) can be retried with Retry: the copy is sent,
+and the worker makes it again first if it was removed; the refused original is never sent again. Only a copy that Instagram refused
+too (or a file that fails the rules) answers `409 needs_rerender`.
 
 **Render again and retry (any failed destination).** `POST /api/platform/video/posts/:id/shares/:network/rerender` (super admin, like
 the other retries) starts a new render of an approved post (a new revision, a new file) and retries only that failed destination with

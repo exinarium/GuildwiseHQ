@@ -994,6 +994,53 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         scope: adminScope,
       },
     ]);
+  /**
+   * Makes the strict Reels copy of `src` next to it. `why` is empty when the copy was made and passed the check; otherwise
+   * it says why not, the copy file is removed and the record is `transcode_failed`.
+   */
+  const makeCopy = async (
+    src: string,
+    fp: FileRejection['artifact'],
+    original: IgFallback['original'],
+  ): Promise<{ fb: IgFallback; why: string; copyFile: string }> => {
+    const copyFile = join(dirname(src), REELS_COPY_NAME);
+    await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
+    let made: ReelsCopyResult | null = null;
+    let why = '';
+    // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
+    const beat = setInterval(() => {
+      void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
+    }, 30_000);
+    try {
+      made = await reelsCopy(src, copyFile);
+      if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
+    } catch (e) {
+      why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    } finally {
+      clearInterval(beat);
+    }
+    await beatHeartbeat(ctx, 'publish', { busy: 'post' });
+    if (made && why) await rm(copyFile, { force: true });
+    const status: IgFallback['status'] = made && !why ? 'made' : 'transcode_failed';
+    return {
+      why,
+      copyFile,
+      fb: {
+        artifact: fp,
+        file: status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
+        status,
+        at: now.toISOString(),
+        bytes: made?.bytes ?? null,
+        videoKbps: made?.videoKbps ?? null,
+        passes: made?.passes ?? 0,
+        sizeOk: made?.sizeOk ?? false,
+        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
+        warnings: made?.warnings ?? [],
+        check: made?.check ?? null,
+        original,
+      },
+    };
+  };
   // what the Instagram branch of the catch needs to know about the file that was sent
   let ig:
     | {
@@ -1038,11 +1085,34 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       ig = { file, fp, rej, fb };
       if (fb?.status === 'made') {
         // Instagram refused the original: it gets the strict Reels copy, and only Instagram
-        const copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
-        if (!copy || !existsSync(copy))
-          return void (await fail('the Instagram Reels copy is gone; retry the share', false));
-        sentCopy = fb;
+        let copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+        let use = fb;
+        if (!copy || !existsSync(copy)) {
+          // the copy was removed (it is kept 14 days after a failure): make it again from the original; the original
+          // Instagram refused is never sent again
+          const again = await makeCopy(file, fp, fb.original);
+          if (again.fb.status !== 'made') {
+            // transcode_failed: the owner's retry may try once more
+            detail.igFallback = again.fb;
+            const text =
+              `the Instagram Reels copy was gone and could not be made again: ${again.why || 'the Reels copy could not be made'}`.slice(
+                0,
+                480,
+              );
+            if (rej) return void (await fail(text, true, { ...rej, error: text }));
+            await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+            return void (await fail(text, true));
+          }
+          use = again.fb;
+          detail.igFallback = use;
+          // the new copy is on record before it is sent, so the clean-up can always find it
+          await save();
+          copy = again.copyFile;
+          ctx.log.info({ postId: post.id, bytes: use.bytes }, 'made the Instagram Reels copy again');
+        }
+        sentCopy = use;
         sendFile = copy;
+        ig.fb = use;
       } else if (rej && sameArtifact(rej.artifact, fp)) {
         // the same file Instagram refused: it is never sent again, unless it meets every rule and no copy was tried yet
         if (rej.kind !== 'rejected_compliant' || fb)
@@ -1276,40 +1346,9 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         'Instagram rejected a file that meets the Reels rules; making the Reels copy',
       );
       const original = { error: message, diagnosis: diag ?? null };
-      const copyFile = join(dirname(ig.file), REELS_COPY_NAME);
-      await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
-      let made: ReelsCopyResult | null = null;
-      let why = '';
-      // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
-      const beat = setInterval(() => {
-        void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
-      }, 30_000);
-      try {
-        made = await reelsCopy(ig.file, copyFile);
-        if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
-      } catch (e) {
-        why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
-      } finally {
-        clearInterval(beat);
-      }
-      await beatHeartbeat(ctx, 'publish', { busy: 'post' });
-      const record = (status: IgFallback['status']): IgFallback => ({
-        artifact: fp,
-        file: made && status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
-        status,
-        at: now.toISOString(),
-        bytes: made?.bytes ?? null,
-        videoKbps: made?.videoKbps ?? null,
-        passes: made?.passes ?? 0,
-        sizeOk: made?.sizeOk ?? false,
-        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
-        warnings: made?.warnings ?? [],
-        check: made?.check ?? null,
-        original,
-      });
-      if (!made || why) {
-        if (made) await rm(copyFile, { force: true });
-        detail.igFallback = record('transcode_failed');
+      const { fb: made, why } = await makeCopy(ig.file, fp, original);
+      if (made.status !== 'made') {
+        detail.igFallback = made;
         const text =
           `Instagram refused the file and the Reels copy could not be made: ${why} (original: ${message})`.slice(
             0,
@@ -1318,10 +1357,10 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         return void (await fail(text, true, { ...rec, error: text }));
       }
       if (now.getTime() + 60_000 > deadline) {
-        detail.igFallback = record('made');
+        detail.igFallback = made;
         return void (await fail(`gave up 6 hours after the slot: ${message}`, true, rec));
       }
-      detail.igFallback = record('made');
+      detail.igFallback = made;
       const { dest: _dropped, ...rest } = detail;
       await setShare(`status='pending', attempts=$4, error=$5, next_attempt_at=$6, detail=$7::jsonb`, [
         (share.attempts as number) + 1,
