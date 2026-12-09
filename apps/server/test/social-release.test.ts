@@ -389,7 +389,7 @@ describe('projection', () => {
   it('rebuilds social_posts from the events', async () => {
     const snapshot = () =>
       q(
-        'SELECT id, kind, ref, title, status, rejection_reason, (approved_at IS NOT NULL) AS approved, (review_since IS NOT NULL) AS reviewed, content FROM social_posts ORDER BY ref',
+        'SELECT id, kind, ref, title, status, rejection_reason, (approved_at IS NOT NULL) AS approved, (review_since IS NOT NULL) AS reviewed, content, art_direction FROM social_posts ORDER BY ref',
       );
     const before = await snapshot();
     expect(before.length).toBeGreaterThan(3);

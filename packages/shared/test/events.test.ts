@@ -77,3 +77,40 @@ describe('authz', () => {
     expect(canAnswerCardDeskItem({ ...base, projectRole: null, policy: 'any_manager' })).toBe(false);
   });
 });
+
+describe('release post art direction', () => {
+  const base = {
+    postId: U.a,
+    kind: 'release',
+    ref: '1.0.0',
+    content: {
+      version: '1.0.0',
+      releasedOn: '2026-01-01',
+      title: 'Version 1.0.0 is out now',
+      summary: 'A short summary of the release that is long enough to pass the limits.',
+      captions: { facebook: 'a', linkedin: 'a', x: 'a', bluesky: 'a' },
+      coverKey: 'release',
+    },
+    origin: { system: 'blog-writer' },
+    status: 'in_review',
+  };
+  const brief = {
+    subject: 'A lighthouse above a calm sea',
+    visualMetaphor: 'A steady beam',
+    mood: 'calm',
+    compositionNotes: 'Wide shot',
+  };
+  it('SocialPostSubmitted keeps the brief and accepts none', () => {
+    const withBrief = DomainEventSchema.safeParse({
+      type: 'SocialPostSubmitted',
+      payload: { ...base, artDirection: brief },
+    });
+    const without = DomainEventSchema.safeParse({ type: 'SocialPostSubmitted', payload: base });
+    expect(withBrief.success).toBe(true);
+    expect(without.success).toBe(true);
+    if (withBrief.success && without.success) {
+      expect((withBrief.data.payload as Record<string, unknown>).artDirection).toEqual(brief);
+      expect('artDirection' in (without.data.payload as object)).toBe(false);
+    }
+  });
+});
