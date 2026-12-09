@@ -214,15 +214,21 @@ describe('a merge queues the post-merge unit run', () => {
     expect(res[0].failures).toEqual(['apps/server/test/a.test.ts > x > y', 'apps/server/test/b.test.ts']);
 
     const outcome = await postMergeRunOutcome(ctx().pool, first.payload.runId);
-    expect(outcome).toMatchObject({ cardId: a, cardIds: [a], commit: 'aaaa1111', runError: null });
+    expect(outcome).toMatchObject({
+      cardId: a,
+      cardIds: [a],
+      commit: 'aaaa1111',
+      runError: null,
+      workstationId: w.workstationId,
+    });
     expect(outcome?.suites[0]?.failing).toHaveLength(2);
 
     const page = await postMergeRunsOf(ctx().pool, w.projectId);
     const dev = page.repos.find((x) => x.branch === 'development');
     expect(dev?.latest).toMatchObject({ verdict: 'failed', shortCommit: 'aaaa111' });
     expect(dev?.latest?.suites[0]?.failing).toEqual([
-      'apps/server/test/a.test.ts > x > y',
-      'apps/server/test/b.test.ts',
+      { label: 'apps/server/test/a.test.ts > x > y', known: null },
+      { label: 'apps/server/test/b.test.ts', known: null },
     ]);
     expect(dev?.current).toMatchObject({ status: 'running', commit: 'dddd4444' });
   });

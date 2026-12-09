@@ -114,6 +114,8 @@ export const CardOrigin = z.enum([
   'test_failure',
   'full_suite',
   'regression',
+  /** Opened by a failing unit suite of the full run after a merge. */
+  'post_merge_suite',
   'interest',
   /** Started by a `subworkflow` stage of a parent card. */
   'subworkflow',

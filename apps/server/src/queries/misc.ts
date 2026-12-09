@@ -6,6 +6,7 @@ import {
   detectForgeKind,
   effectiveSignOff,
   isOrgOperational,
+  knownFailuresOf,
   LEGACY_CODE_V6_KEY,
   LocalTestServicesSchema,
   McpServerInfoSchema,
@@ -142,6 +143,7 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     reviewSettings: reviewSettingsOf(p),
     fullSuiteAfterFinalize: p.full_suite_after_finalize ?? true,
     postMergeUnits: p.post_merge_units ?? true,
+    postMergeKnownFailures: knownFailuresOf(p.post_merge_known_failures),
     regressionLoop: p.regression_loop ?? false,
     reviewTargets: {
       precisionTarget: p.review_precision_target == null ? null : Number(p.review_precision_target),

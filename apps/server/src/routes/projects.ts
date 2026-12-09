@@ -26,6 +26,7 @@ import {
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
+  SetPostMergeKnownFailuresRequestSchema,
   SetPostMergeUnitsRequestSchema,
   SetProjectMcpServersRequestSchema,
   SetProjectPolicyRequestSchema,
@@ -85,6 +86,7 @@ import {
   setHighRiskApproval,
   setManualQa,
   setMergePolicy,
+  setPostMergeKnownFailures,
   setPostMergeUnits,
   setProjectPolicy,
   setProviderAccount,
@@ -502,6 +504,22 @@ export function projectRoutes(ctx: Ctx) {
           { id: a.orgId, role: a.role },
           req.params.id,
           req.body.enabled,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/post-merge-known-failures',
+      { schema: { params: IdParamsSchema, body: SetPostMergeKnownFailuresRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setPostMergeKnownFailures(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.entries,
         );
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },

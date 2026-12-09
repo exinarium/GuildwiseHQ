@@ -161,6 +161,43 @@ describe('post-merge helpers', () => {
     ]);
   });
 
+  it('failingTests keeps the assertion output of each test, capped', () => {
+    const vitest = [
+      ' FAIL  |server| test/a.test.ts > adds > two',
+      'AssertionError: expected 2 to be 3',
+      '',
+      '- Expected',
+      '+ Received',
+      ' ❯ test/a.test.ts:12:5',
+      '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯',
+      ' FAIL  |server| test/a.test.ts > reads',
+      'Error: boom',
+      '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯',
+      ' FAIL  test/b.test.ts [ test/b.test.ts ]',
+      "Error: Cannot find module './gone'",
+    ].join('\n');
+    const got = failingTests(vitest);
+    expect(got.map((t) => [t.file, t.name])).toEqual([
+      ['test/a.test.ts', 'adds > two'],
+      ['test/a.test.ts', 'reads'],
+      ['test/b.test.ts', ''],
+    ]);
+    expect(got[0]?.message).toBe(
+      'AssertionError: expected 2 to be 3\n\n- Expected\n+ Received\n ❯ test/a.test.ts:12:5',
+    );
+    expect(got[1]?.message).toBe('Error: boom');
+    expect(got[2]?.message).toBe("Error: Cannot find module './gone'");
+    const jest =
+      'FAIL src/y.test.js\n  ● suite › does it\n\n    expect(x).toBe(1)\n\n  ● suite › other\n    nope';
+    expect(failingTests(jest).map((t) => t.message?.trim())).toEqual(['expect(x).toBe(1)', 'nope']);
+    const long = failingTests(` FAIL  t.test.ts > x\n${'y'.repeat(3000)}`);
+    expect(long[0]?.message?.length).toBe(1500);
+    const many = failingTests(
+      ` FAIL  t.test.ts > x\n${Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n')}`,
+    );
+    expect(many[0]?.message?.split('\n')).toHaveLength(40);
+  });
+
   it('the narrowed-run note names the post-merge run only when the setting is on', () => {
     expect(relatedScopeNote(true)).toBe(
       "related scope too wide: ran the package's own tests; the full unit suites run after the merge",

@@ -170,26 +170,61 @@ export function postMergeRunId(runId: string, sha: string): string {
   return `p${clean(runId).slice(0, 8)}${clean(sha).slice(0, 8)}${randomBytes(2).toString('hex')}`;
 }
 
+/** The most assertion output kept per failing test (lines, characters). */
+const MESSAGE_LINES = 40;
+export const FAILING_MESSAGE_MAX = 1500;
+
+function messageOf(lines: string[]): string {
+  const kept = lines.map((l) => l.replace(/\s+$/, ''));
+  while (kept.length > 0 && kept[0] === '') kept.shift();
+  while (kept.length > 0 && kept[kept.length - 1] === '') kept.pop();
+  const text = kept.slice(0, MESSAGE_LINES).join('\n');
+  return text.length > FAILING_MESSAGE_MAX ? `${text.slice(0, FAILING_MESSAGE_MAX - 1)}…` : text;
+}
+
 /**
- * The failing tests a unit run's output names, file and test name (at most `max`): vitest `FAIL  <file> > a > b` lines
- * (name `a > b`), jest `FAIL <file>` blocks followed by `● a › b` lines, and a `FAIL <file>` with no test line (name '').
+ * The failing tests a unit run's output names, file and test name (at most `max`), each with its assertion output (at
+ * most 40 lines and 1500 characters): vitest `FAIL  <file> > a > b` headers followed by the error block up to the next
+ * `⎯` rule (name `a > b`), jest `FAIL <file>` blocks followed by `● a › b` blocks, and a `FAIL <file>` with no test line
+ * (name '').
  */
-export function failingTests(output: string, max = 50): Array<{ file: string; name: string }> {
-  const out: Array<{ file: string; name: string }> = [];
-  const add = (file: string, name: string) => {
-    if (out.length >= max) return;
-    if (out.some((t) => t.file === file && t.name === name)) return;
+export function failingTests(
+  output: string,
+  max = 50,
+): Array<{ file: string; name: string; message?: string }> {
+  const out: Array<{ file: string; name: string; message: string }> = [];
+  const add = (file: string, name: string): number => {
+    const same = out.findIndex((t) => t.file === file && t.name === name);
+    if (same >= 0) return same;
     if (name) {
       // a named test replaces the bare file entry
       const bare = out.findIndex((t) => t.file === file && t.name === '');
       if (bare >= 0) out.splice(bare, 1);
-    } else if (out.some((t) => t.file === file)) return;
-    out.push({ file, name });
+    } else {
+      const any = out.findIndex((t) => t.file === file);
+      if (any >= 0) return -1;
+    }
+    if (out.length >= max) return -1;
+    out.push({ file, name, message: '' });
+    return out.length - 1;
   };
   let jestFile: string | null = null;
+  // the entry whose output is being collected, and its lines
+  let current: { file: string; name: string } | null = null;
+  let buf: string[] = [];
+  const flush = () => {
+    if (current) {
+      const t = out.find((x) => x.file === current?.file && x.name === current?.name);
+      // keep the first non-empty message
+      if (t && !t.message) t.message = messageOf(buf);
+    }
+    current = null;
+    buf = [];
+  };
   for (const raw of output.split(/\r?\n/)) {
     const m = /^\s*(?:[✗×❯]\s*)?FAIL\s+(?:\|[^|]*\|\s+)?(\S+?\.[cm]?[jt]sx?)\b(.*)$/.exec(raw);
     if (m) {
+      flush();
       const file = m[1] as string;
       const rest = (m[2] as string).trim();
       const name = rest.startsWith('>')
@@ -199,13 +234,27 @@ export function failingTests(output: string, max = 50): Array<{ file: string; na
             .replace(/\s+\d+m?s\s*$/, '')
             .trim()
         : '';
-      add(file, name.slice(0, 300));
+      const n = name.slice(0, 300);
+      if (add(file, n) >= 0) current = { file, name: n };
       jestFile = name ? null : file;
       continue;
     }
     const j = /^\s*●\s+(.+?)\s*$/.exec(raw);
-    if (j && jestFile && !/^Console\b/.test(j[1] as string))
-      add(jestFile, (j[1] as string).replace(/\s+›\s+/g, ' > ').slice(0, 300));
+    if (j && jestFile && !/^Console\b/.test(j[1] as string)) {
+      flush();
+      const n = (j[1] as string).replace(/\s+›\s+/g, ' > ').slice(0, 300);
+      if (add(jestFile, n) >= 0) current = { file: jestFile, name: n };
+      continue;
+    }
+    if (
+      /^\s*⎯{3,}/.test(raw) ||
+      /^\s*(?:Test Files|Tests|Test Suites|Snapshots|Start at|Duration)\s/.test(raw)
+    ) {
+      flush();
+      continue;
+    }
+    if (current && buf.length < MESSAGE_LINES * 4) buf.push(raw);
   }
-  return out;
+  flush();
+  return out.map((t) => (t.message ? t : { file: t.file, name: t.name }));
 }

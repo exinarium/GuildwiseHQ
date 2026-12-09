@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { IntegrationSuiteSchema, IntegrationTestsSchema, SuiteStatusSchema } from '../runs/integration.ts';
 import { RunPlanSchema, RunSettingsSchema } from '../runs/plan.ts';
-import { PostMergeReasonKindSchema, PostMergeSuiteResultSchema } from '../runs/post-merge.ts';
+import {
+  PostMergeFailingTestSchema,
+  PostMergeReasonKindSchema,
+  PostMergeSuiteResultSchema,
+} from '../runs/post-merge.ts';
 import { RunEndReasonSchema, RunPurposeSchema, RunSourceSchema } from '../runs/types.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -188,6 +192,32 @@ export const runEvents = [
       reasonKind: PostMergeReasonKindSchema.nullable(),
       suites: z.array(PostMergeSuiteResultSchema).max(10),
       at: z.string(),
+    }),
+  ),
+  /** A failing unit suite after a merge opened a bug card (card stream): one open card per repository and suite. */
+  defineEvent(
+    'PostMergeSuiteBugOpened',
+    z.object({
+      cardId: Id,
+      projectId: Id,
+      repoId: Id,
+      suite: z.string().max(60),
+      runId: Id,
+      commit: z.string().max(64).nullable(),
+      failing: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
+    }),
+  ),
+  /** A later post-merge run of the same suite: the failing set now, every test ever recorded, and the new ones. */
+  defineEvent(
+    'PostMergeSuiteBugUpdated',
+    z.object({
+      cardId: Id,
+      runId: Id,
+      commit: z.string().max(64).nullable(),
+      state: z.enum(['failing', 'green']),
+      failing: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
+      seen: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(500),
+      newFailures: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
     }),
   ),
 ] as const;

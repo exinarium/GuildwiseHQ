@@ -201,7 +201,7 @@ export async function environmentQuestionAnswered(
         orgId: item.org_id,
         strictOrg: true,
         summary:
-          `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}\nOwner: ${answer}`.slice(
+          `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\nOwner: ${answer}`.slice(
             0,
             19000,
           ),

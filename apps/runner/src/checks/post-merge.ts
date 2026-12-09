@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import {
   type IntegrationSuite,
   type LocalTestService,
+  POST_MERGE_MESSAGE_MAX,
   POST_MERGE_OUTPUT_TAIL,
   type PostMergeRunPayload,
   type PostMergeRunResult,
@@ -282,6 +283,7 @@ export class PostMergeRuns {
       if (env || v.noRun || v.unfinished || (v.status !== 'passed' && v.status !== 'failed'))
         return {
           ...couldNot(env?.text ?? v.summary),
+          environment: env?.environment ? env.environment.slice(0, 100) : null,
           passed,
           failed,
           skipped,
@@ -297,7 +299,11 @@ export class PostMergeRuns {
         passed,
         failed,
         skipped,
-        failing: failingTests(out).map((t) => ({ file: `${prefix}${t.file}`.slice(0, 300), name: t.name })),
+        failing: failingTests(out).map((t) => ({
+          file: `${prefix}${t.file}`.slice(0, 300),
+          name: t.name,
+          ...(t.message ? { message: redactSecrets(t.message).slice(0, POST_MERGE_MESSAGE_MAX) } : {}),
+        })),
         outputTail: tail || null,
         durationMs,
       };

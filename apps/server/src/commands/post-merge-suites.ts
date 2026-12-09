@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   failingTestLabel,
+  knownFailureOf,
+  knownFailuresOf,
   LocalTestServicesSchema,
   POST_MERGE_DELIVERY_MS,
   POST_MERGE_QUEUE_MS,
@@ -24,6 +26,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { completeCommand, enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { integrationTestsOf } from './integration-tests.ts';
+import { applyPostMergeOutcome } from './post-merge-bugs.ts';
 import { projectWorkstations } from './workstation-setup.ts';
 
 /**
@@ -58,16 +61,21 @@ export interface PostMergeRunOutcome {
   commit: string | null;
   cardId: string;
   cardIds: string[];
+  /** The workstation the run went to (null: it never reached one). */
+  workstationId: string | null;
+  workstationName: string | null;
   /** Set when the whole run did not run: `kind` tells transient ones (never_picked_up, interrupted) apart. */
   runError: { reason: string; kind: string } | null;
   suites: PostMergeSuiteResult[];
 }
 
 /**
- * Called once per finished run (done or not_run, never cancelled), after its results are stored. The place where failing
- * suites become bug cards and suites that could not run become a Desk item; for now it records nothing more.
+ * Called once per finished run (done or not_run, never cancelled), after its results are stored: failing suites become
+ * bug cards (or a comment on the open one), suites that could not run become a Desk item (post-merge-bugs.ts).
  */
-export async function onPostMergeRunFinished(_ctx: Ctx, _o: PostMergeRunOutcome): Promise<void> {}
+export async function onPostMergeRunFinished(ctx: Ctx, o: PostMergeRunOutcome): Promise<void> {
+  await applyPostMergeOutcome(ctx, o);
+}
 
 const lockKey = (repoId: string, branch: string): string => `post-merge:${repoId}:${branch}`;
 const lock = (tx: Queryable, repoId: string, branch: string) =>
@@ -445,7 +453,9 @@ export async function sweepStalePostMergeRuns(ctx: Ctx): Promise<number> {
 export async function postMergeRunOutcome(db: Queryable, runId: string): Promise<PostMergeRunOutcome | null> {
   const r = await one(
     db,
-    `SELECT r.*, pr.name AS repo_name FROM post_merge_runs r LEFT JOIN project_repos pr ON pr.id = r.repo_id
+    `SELECT r.*, pr.name AS repo_name, w.name AS workstation_name FROM post_merge_runs r
+       LEFT JOIN project_repos pr ON pr.id = r.repo_id
+       LEFT JOIN workstations w ON w.id = r.workstation_id
       WHERE r.id=$1`,
     [runId],
   );
@@ -460,6 +470,8 @@ export async function postMergeRunOutcome(db: Queryable, runId: string): Promise
     commit: r.ran_commit ?? null,
     cardId: r.card_id,
     cardIds: (r.card_ids ?? []) as string[],
+    workstationId: r.workstation_id ?? null,
+    workstationName: r.workstation_name ?? null,
     runError:
       r.status === 'not_run'
         ? { reason: r.reason ?? 'it did not run', kind: r.reason_kind ?? 'runner_error' }
@@ -478,9 +490,12 @@ function suitesOf(raw: unknown): PostMergeSuiteResult[] {
 
 /** `GET /api/projects/:id/post-merge-runs`: the latest result per repository (and branch), and what runs now. */
 export async function postMergeRunsOf(db: Queryable, projectId: string): Promise<PostMergeRunsResponse> {
-  const project = await one(db, 'SELECT post_merge_units, working_branch FROM projects WHERE id=$1', [
-    projectId,
-  ]);
+  const project = await one(
+    db,
+    'SELECT post_merge_units, post_merge_known_failures, working_branch FROM projects WHERE id=$1',
+    [projectId],
+  );
+  const knownList = knownFailuresOf(project?.post_merge_known_failures);
   const repos = await rows(
     db,
     'SELECT id, name, working_branch FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name',
@@ -518,6 +533,14 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
       const fin = mine.find((r) => r.status === 'done' || r.status === 'not_run');
       const cur = mine.find((r) => r.status === 'running') ?? mine.find((r) => r.status === 'waiting');
       const suites = fin ? suitesOf(fin.suites) : [];
+      const knownOf = (s: PostMergeSuiteResult, t: { file: string; name: string }) =>
+        knownFailureOf(knownList, repo.id, s.name, t)?.reason ?? null;
+      // a suite that fails only in known environment-only tests counts as passed for the verdict
+      const judged = suites.map((s) =>
+        s.outcome === 'failed' && s.failing.length > 0 && s.failing.every((t) => knownOf(s, t))
+          ? { outcome: 'passed' as const }
+          : { outcome: s.outcome },
+      );
       out.push({
         repoId: repo.id,
         repoName: repo.name,
@@ -526,7 +549,7 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
           ? {
               runId: fin.id,
               status: fin.status,
-              verdict: postMergeVerdict(fin.status, suites),
+              verdict: postMergeVerdict(fin.status, judged),
               commit: fin.ran_commit ?? fin.commit ?? null,
               shortCommit:
                 fin.ran_commit || fin.commit ? String(fin.ran_commit ?? fin.commit).slice(0, 7) : null,
@@ -545,7 +568,10 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
                 failed: s.failed,
                 skipped: s.skipped,
                 durationMs: s.durationMs,
-                failing: s.failing.slice(0, 20).map(failingTestLabel),
+                failing: s.failing
+                  .slice(0, 20)
+                  .map((t) => ({ label: failingTestLabel(t), known: knownOf(s, t) })),
+                known: s.failing.filter((t) => knownOf(s, t)).length,
               })),
             }
           : null,

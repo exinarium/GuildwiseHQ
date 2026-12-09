@@ -9,6 +9,9 @@ import {
   isKeyScope,
   isOrgManager,
   isResearchStage,
+  type KnownEnvFailure,
+  KnownEnvFailuresSchema,
+  knownFailuresOf,
   LocalTestServicesSchema,
   normalizeProjectPath,
   normalizeRemoteUrl,
@@ -427,6 +430,62 @@ export async function setPostMergeUnits(
         {
           streamId: streamId.project(projectId),
           event: { type: 'ProjectPostMergeUnitsSet', payload: { projectId, enabled, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/**
+ * The known environment-only failures of the project (tests that always fail in a given environment): shown as known
+ * after a merge, never a bug card. The project's Owner or an organization Owner/Admin edits the list.
+ */
+export async function setPostMergeKnownFailures(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  org: { id: string; role: OrgRole | null },
+  projectId: string,
+  entries: Array<Omit<KnownEnvFailure, 'id'> & { id?: string | undefined }>,
+) {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    const orgAdmin = isOrgManager({ orgRole: org.role }) && org.id === p.org_id;
+    if (p.my_role !== 'owner' && !orgAdmin)
+      throw forbidden('only the project Owner or an organization Owner or Admin can do this');
+    const parsed = KnownEnvFailuresSchema.safeParse(entries.map((e) => ({ ...e, id: e.id ?? randomUUID() })));
+    if (!parsed.success)
+      throw badRequest('invalid_known_failures', parsed.error.issues[0]?.message ?? 'invalid list');
+    const list = parsed.data;
+    const keys = new Set<string>();
+    for (const e of list) {
+      const k = `${e.repoId ?? '*'}|${e.suite.toLowerCase()}|${e.file}|${e.test}`;
+      if (keys.has(k))
+        throw badRequest('duplicate_known_failure', `"${e.file}" is listed twice for ${e.suite}`);
+      keys.add(k);
+    }
+    const repoIds = [...new Set(list.flatMap((e) => (e.repoId ? [e.repoId] : [])))];
+    if (repoIds.length > 0) {
+      const found = await rows(
+        tx,
+        'SELECT id FROM project_repos WHERE project_id=$1 AND id = ANY($2::uuid[]) AND removed_at IS NULL',
+        [projectId, repoIds],
+      );
+      if (found.length !== repoIds.length)
+        throw badRequest('unknown_repo', 'a repository is not part of this project');
+    }
+    const row = await one(tx, 'SELECT post_merge_known_failures FROM projects WHERE id=$1', [projectId]);
+    if (JSON.stringify(knownFailuresOf(row?.post_merge_known_failures)) === JSON.stringify(list)) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: {
+            type: 'ProjectPostMergeKnownFailuresSet',
+            payload: { projectId, entries: list, by: user.id },
+          },
           actor: userActor(user.id),
           scope: projectScope(p.org_id, projectId),
         },
