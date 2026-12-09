@@ -14,7 +14,7 @@ import { type APIRequestContext, expect } from '@playwright/test';
 import { localAdoptEnv } from '../../packages/shared/src/index.ts';
 import { q, waitFor } from '../support/db.ts';
 import { BASE_URL, E2E_DIR, paths, ROOT } from '../support/env.ts';
-import { makeVault } from '../support/vault.ts';
+import { approveVaultsBeforeStart, makeVault, registeredVaults } from '../support/vault.ts';
 import { pairWorkstation } from './seed.ts';
 
 /**
@@ -26,6 +26,9 @@ import { pairWorkstation } from './seed.ts';
  */
 
 const FAKE_DOCKER = join(ROOT, 'apps/runner/test/fixtures/fake-flow-docker.sh');
+
+/** The registered git vault(s) of a project, as the policy approval needs them. */
+export type ProjectVault = Awaited<ReturnType<typeof registeredVaults>>;
 
 export interface DemoComputer {
   id: string;
@@ -50,7 +53,7 @@ export async function demoComputer(
   api: APIRequestContext,
   name: string,
   key: string,
-  o: { noCompose?: boolean } = {},
+  o: { noCompose?: boolean; vaults?: ProjectVault } = {},
 ): Promise<DemoComputer> {
   const dir = join(E2E_DIR, `computer-${key}`);
   const home = join(dir, 'home');
@@ -76,6 +79,8 @@ export async function demoComputer(
   chmodSync(join(bin, 'docker-compose'), 0o755);
   // the runner's git needs a name for the commits it writes into the project files
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Alex Morgan\n\temail = alex@demo.local\n');
+  // the runner holds a new git vault until the owner approves it: written into its own policy folder, before it starts
+  if (o.vaults) approveVaultsBeforeStart(paths.runnerHome(key), o.vaults);
   const id = await pairWorkstation(api, name, paths.runnerHome(key), {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: home,
@@ -186,18 +191,23 @@ export async function computerPlace(
 /**
  * Gives the project a git vault (a throwaway bare repository), so every demo computer reads the same deploy files: a
  * project's automatic vault is a folder on one computer, and a computer that cannot read it cannot release.
+ * Call it BEFORE the demo computers start and pass the result as `vaults` to `demoComputer` (it is approved in the
+ * computer's own policy folder before its first start); then wait with `waitProjectVaultCloned`.
  */
-export async function gitProjectVault(
+export async function registerProjectVault(
   api: APIRequestContext,
   projectId: string,
   key: string,
-  computers: DemoComputer[],
-): Promise<void> {
+): Promise<ProjectVault> {
   const v = makeVault(`project-${key}`, { 'README.md': '# Project notes\n' });
   const r = await api.post('/api/vaults', {
     data: { kind: 'project', projectId, remoteUrl: v.origin, syncIntervalSec: 2 },
   });
   expect(r.status(), await r.text()).toBeLessThan(300);
+  return registeredVaults([v.origin]);
+}
+
+export async function waitProjectVaultCloned(projectId: string, computers: DemoComputer[]): Promise<void> {
   await waitFor(
     'the computers cloned the project vault',
     () =>
