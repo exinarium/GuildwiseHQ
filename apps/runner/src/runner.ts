@@ -1300,6 +1300,7 @@ export class Runner {
       delegateUsage: () => this.serverFeatures.has(DELEGATE_GRANTS_FEATURE),
       onRunnerRestart: (shiftId, reason) => this.restartAfterReply.request(shiftId, reason),
       onShiftEnded: (shiftId, frameId) => this.restartAfterReply.turnFinished(shiftId, frameId),
+      onDevopsShiftGone: (requestId) => this.runPendingClose(requestId),
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
@@ -2997,14 +2998,35 @@ export class Runner {
    * GWP-183 `devops.closed`: the request reached a terminal status. Its containers are stopped and removed (a valid
    * keep stays until its expiry). Skipped when a later attempt or a live shift of the request runs here.
    */
+  private pendingClose = new Map<
+    string,
+    { requestId: string; attempt: number; status: 'done' | 'failed' | 'cancelled' }
+  >();
+
+  /** GWP-183: a DevOps shift ended; a close that waited for it runs now (a later attempt still skips it). */
+  private runPendingClose(requestId: string): void {
+    const p = this.pendingClose.get(requestId);
+    if (!p) return;
+    void this.closeDevopsRequest(p).catch((err) =>
+      this.log.warn(`closed-request teardown failed: ${String(err)}`),
+    );
+  }
+
   private async closeDevopsRequest(p: {
     requestId: string;
     attempt: number;
     status: 'done' | 'failed' | 'cancelled';
   }): Promise<Record<string, unknown>> {
     const started = this.startedAttempts.get(p.requestId);
-    if ((started !== undefined && started > p.attempt) || this.supervisor.devopsShiftOfRequest(p.requestId))
-      return { skipped: 'a later attempt runs' };
+    if (started !== undefined && started > p.attempt) return { skipped: 'a later attempt runs' };
+    // the shift that reported is still winding down: tear down when it has left (see runPendingClose)
+    if (this.supervisor.devopsShiftOfRequest(p.requestId)) {
+      this.pendingClose.set(p.requestId, p);
+      while (this.pendingClose.size > 1000)
+        this.pendingClose.delete(this.pendingClose.keys().next().value as string);
+      return { deferred: 'a shift of the request is still ending' };
+    }
+    this.pendingClose.delete(p.requestId);
     const t = this.containerTarget();
     if (!t) return { skipped: 'no Docker' };
     const r = await teardownRequest(t.api, {

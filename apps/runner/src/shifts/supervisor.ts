@@ -577,6 +577,8 @@ export interface SupervisorDeps {
   onRunnerRestart?: (shiftId: string, reason: string | undefined) => void;
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
+  /** GWP-183: a DevOps shift left the active list (its request may have closed meanwhile). */
+  onDevopsShiftGone?: (requestId: string) => void;
   reportWaitMs?: number;
   /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
   handoffCallWaitMs?: number;
@@ -1268,6 +1270,13 @@ export class ShiftSupervisor {
       // request can start and make its own clone meanwhile); it is removed below, off the critical path
       const detached = await this.detachClone(shift);
       this.active.delete(msg.shiftId);
+      if (msg.devops) {
+        try {
+          this.deps.onDevopsShiftGone?.(msg.devops.requestId);
+        } catch (err) {
+          this.log.warn(`shift ${msg.shiftId}: closed-request teardown failed: ${String(err)}`);
+        }
+      }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)

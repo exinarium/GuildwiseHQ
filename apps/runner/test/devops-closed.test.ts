@@ -38,11 +38,14 @@ function daemon(names: string[]) {
 
 function closer(o: { started?: number; live?: string | null; docker?: boolean; names?: string[] }) {
   const d = daemon(o.names ?? ['site']);
+  let live = o.live ?? null;
   const self = {
     startedAttempts: new Map<string, number>(o.started ? [[REQ, o.started]] : []),
-    supervisor: { devopsShiftOfRequest: () => o.live ?? null },
+    pendingClose: new Map(),
+    supervisor: { devopsShiftOfRequest: () => live },
     containerTarget: () => (o.docker === false ? null : { api: d.api, instance: INST }),
     expireKept: vi.fn(async () => undefined),
+    closeDevopsRequest: undefined as unknown,
     opts: { devopsSweepNow: () => Date.parse('2026-12-09T10:00:00Z') },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   };
@@ -52,7 +55,13 @@ function closer(o: { started?: number; live?: string | null; docker?: boolean; n
         closeDevopsRequest: (this: unknown, p: unknown) => Promise<Record<string, unknown>>;
       }
     ).closeDevopsRequest.call(self, { requestId: REQ, attempt, status });
-  return { d, close };
+  self.closeDevopsRequest = (p: unknown) =>
+    (
+      Runner.prototype as unknown as {
+        closeDevopsRequest: (this: unknown, p: unknown) => Promise<unknown>;
+      }
+    ).closeDevopsRequest.call(self, p);
+  return { d, close, self, setLive: (v: string | null) => (live = v) };
 }
 
 describe('devops.closed handler', () => {
@@ -69,10 +78,16 @@ describe('devops.closed handler', () => {
     expect(t.d.left()).toEqual(['site']);
   });
 
-  it('skips while a shift of the request is live', async () => {
-    const t = closer({ live: 's2' });
-    expect(await t.close(1)).toEqual({ skipped: 'a later attempt runs' });
+  it('a live shift of the same attempt defers; the teardown runs when it has ended', async () => {
+    const t = closer({ live: 's2', started: 1 });
+    expect(await t.close(1, 'cancelled')).toEqual({ deferred: 'a shift of the request is still ending' });
     expect(t.d.left()).toEqual(['site']);
+    t.setLive(null);
+    (
+      Runner.prototype as unknown as { runPendingClose: (this: unknown, id: string) => void }
+    ).runPendingClose.call(t.self, REQ);
+    await vi.waitFor(() => expect(t.d.left()).toEqual([]));
+    expect(t.self.pendingClose.has(REQ)).toBe(false);
   });
 
   it('skips without Docker', async () => {
