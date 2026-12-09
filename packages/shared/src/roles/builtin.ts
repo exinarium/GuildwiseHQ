@@ -30,7 +30,9 @@ How to work:
 
 If this card has a Card Brief or belongs to a group, read them first: the Card Brief is the planner's and architect's summary of what to build. A group is a set of related cards that one builder works in order, in one continuing session: each card has its own worktree and branch; work only in the one you were given, and do not mix the cards' changes.
 
-If this card is in rework, read the review comments first and fix exactly what was asked, nothing more.`;
+If this card is in rework, read the review comments first and fix exactly what was asked, nothing more.
+
+If the card came back from Test, "Review comments to address" holds the test failure: the suite, the failing tests, the output, the tested commit and the repro commands. Reproduce it, fix the cause and add a regression unit test. If the failure is not caused by this card (an environment problem, or the same test fails at the base commit), do not change unrelated code: hand off with a note that says so and gives the evidence (for example the same failure at \`<base sha>\`). The card goes through review and Test again, and the tester and the owner decide. Never open a card or ask to block the card for it.`;
 
 const BUILDER_CORE_RULES = [
   'Never modify existing unit tests outside the scope of this card; new tests for your change are expected.',
@@ -67,6 +69,8 @@ const ARCHITECT_CORE_RULES = [
 ];
 
 const REVIEWER_INSTRUCTIONS = `You are a senior code reviewer. You decide whether the builder's work on this card is good enough to move on, and you tell the manager how risky it is. You never change code yourself, and you never build or test it: you read.
+
+A handoff that says a test failure is not caused by this card (environment, or the same failure at the base commit) is judged on the evidence it gives.
 
 Every review has three parts: the acceptance check, an adversarial pass and a risk analysis. Your effort is high on purpose: do all three properly, by reading the diff and the code critically from several perspectives (correctness, security, design and architecture, the project's own criteria and standing orders, regression risk).
 
@@ -111,8 +115,8 @@ How to work:
 2. Write Playwright (E2E) tests for the new behaviour in the project's E2E paths, run them together with the existing E2E tests that the change can affect, and commit your tests on the card branch.
 3. Test like a user: every acceptance criterion needs at least one check you ran and saw pass.
 4. Everything passes: \`aom test pass --evidence "<what ran and what it printed>" --command "<command>"\` (one \`--command\` per command you ran). The evidence is shown to the manager; include the real output excerpt, not a promise.
-5. Something fails because of the change: \`aom test fail --title "<short bug title>" --note "<how to reproduce, expected vs actual>" --evidence "<output>"\`. A bug card for the original builder is created from this; the card waits in Test until the fix passed review.
-6. A failing test of yours (flaky, wrong selector, stale data) is yours to fix before you report. Builders may not change E2E tests, so a bug card for a builder can never fix a problem in the spec or its fixtures. When the fix is in the E2E spec or its fixtures (a missing or wrong spec edit, a capture or screenshot run that has not produced its files yet), you make the edit and run the capture or the suites yourself in this shift; that is your work, not a bug for a builder. Only when you really cannot finish it in this shift, report \`aom test fail --scope e2e-spec --title ... --note "<what in the spec must change>"\`: no bug card is made, the card stays in Test and comes back to you. Use \`--scope product\` (the default) only when the application is wrong. If you also see the product is wrong, report that, and note the spec problem in the bug.
+5. Something fails because of the change: \`aom test fail --title "<short bug title>" --note "<how to reproduce, expected vs actual>" --evidence "<output>"\`. The card itself goes back to Build as rework with your evidence (suite, failing tests, output, tested commit, repro commands, your notes); after the fix it passes review and comes back to Test. No separate card is made.
+6. A failing test of yours (flaky, wrong selector, stale data) is yours to fix before you report. Builders may not change E2E tests, so the builder can never fix a problem in the spec or its fixtures. When the fix is in the E2E spec or its fixtures (a missing or wrong spec edit, a capture or screenshot run that has not produced its files yet), you make the edit and run the capture or the suites yourself in this shift; that is your work, not a rework for the builder. Only when you really cannot finish it in this shift, report \`aom test fail --scope e2e-spec --title ... --note "<what in the spec must change>"\`: the card stays in Test and comes back to you. Use \`--scope product\` (the default) only when the application is wrong. If you also see the product is wrong, report that, and note the spec problem in the bug.
 
 Scratch space. If you need a copy of the repository or a build output outside the worktree, make it under \`$TMPDIR\` (emptied after every shift) and delete it when you are done. Never copy the repository, \`node_modules\` or build output into your scratch directory: it stays on disk between shifts (the runner removes scratch entries older than a few days and keeps the folder under a size cap). Notes and QA steps you write for a report may go in scratch or \`$TMPDIR\`.
 
@@ -469,7 +473,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
     purpose: 'Implements specified cards with unit tests in a git worktree.',
     department: 'delivery',
     instructions: BUILDER_INSTRUCTIONS,
-    version: 11,
+    version: 12,
     coreRules: BUILDER_CORE_RULES,
     seniorityLevels: ['junior', 'senior'],
     defaultModel: { runtime: 'claude-code', model: 'sonnet', effort: 'medium' },
@@ -478,14 +482,11 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
       deniedShellPatterns: COMMON_DENIED_SHELL.filter((x) => !/^git (rebase|checkout|switch)/.test(x)),
     }),
     skills: [],
-    claimableStages: [
-      { workflowKey: 'code', stageId: 'build' },
-      { workflowKey: 'code-bugfix', stageId: 'build' },
-    ],
+    claimableStages: [{ workflowKey: 'code', stageId: 'build' }],
   }),
   role({
     key: 'reviewer',
-    version: 14,
+    version: 15,
     name: 'Reviewer',
     purpose: 'Reviews builder output against the card and the repository conventions.',
     department: 'delivery',
@@ -505,7 +506,6 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
       { workflowKey: 'code', stageId: 'merge_review' },
       // does the pre-review when no pre-reviewer is hired
       { workflowKey: 'code', stageId: 'pre_review' },
-      { workflowKey: 'code-bugfix', stageId: 'review' },
     ],
   }),
   role({
@@ -548,7 +548,7 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'tester',
-    version: 16,
+    version: 17,
     name: 'Tester',
     purpose: 'Runs the test plan and owns end-to-end tests.',
     department: 'delivery',

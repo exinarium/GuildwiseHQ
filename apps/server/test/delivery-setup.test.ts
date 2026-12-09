@@ -14,6 +14,7 @@ import {
 } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { observeRecipe } from '../src/delivery/recipes.ts';
+import { needsV2 } from '../src/delivery/setup.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { keepOnline } from './helpers/ceo.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
@@ -895,6 +896,87 @@ describe('Scan with DevOps for the deploy setup', () => {
       'failed',
     );
   });
+});
+
+describe('a server that rebuilds several parts', () => {
+  it('the preview accepts it and shows the build command of every part', async () => {
+    const s = setup() as unknown as { environments: Array<Record<string, any>> };
+    const prod = sshShipEnv({
+      name: 'production',
+      label: 'Live site',
+      target: 'p5-prod',
+      host: 'prod',
+      composeFile: '/opt/p5/docker-compose.yml',
+      service: 'app',
+      imageName: 'p5',
+      healthUrl: 'https://p5.example.com/ready',
+      database: { service: 'postgres', dir: '/opt/p5/backups' },
+    }) as unknown as Record<string, any>;
+    prod.app = { ...prod.app, alsoRebuild: [{ service: 'worker', imageName: 'p5-worker' }] };
+    const p = await call('POST', `${base()}/delivery/setup/preview`, {
+      setup: { environments: [s.environments[0], prod] },
+    });
+    expect(p.issues).toEqual([]);
+    expect(p.ok).toBe(true);
+    expect(p.buildCommands.production.map((c: { service: string }) => c.service)).toEqual(['app', 'worker']);
+  });
+
+  it('the preview accepts it with a registry and shows the build command of every part', async () => {
+    const s = setup() as unknown as { environments: Array<Record<string, any>> };
+    const prod = sshShipEnv({
+      name: 'production',
+      label: 'Live site',
+      target: 'p5-prod',
+      host: 'prod',
+      composeFile: '/opt/p5/docker-compose.yml',
+      service: 'app',
+      imageName: 'p5',
+      healthUrl: 'https://p5.example.com/ready',
+      database: { service: 'postgres', dir: '/opt/p5/backups' },
+      method: 'registry',
+      registry: 'registry.example.com',
+    }) as unknown as Record<string, any>;
+    prod.app = { ...prod.app, alsoRebuild: [{ service: 'worker', imageName: 'p5-worker' }] };
+    const full = { environments: [s.environments[0], prod] };
+    const p = await call('POST', `${base()}/delivery/setup/preview`, { setup: full });
+    expect(p.issues).toEqual([]);
+    expect(p.ok).toBe(true);
+    const cmds = p.buildCommands.production as Array<{ service: string; command: string }>;
+    expect(cmds.map((c) => c.service)).toEqual(['app', 'worker']);
+    expect(cmds[1]?.command).toContain('docker compose -p guildwise-build -f <build override> build worker');
+    expect(needsV2(full as never)).toBe(true);
+  });
+
+  it.each(['ship', 'build_on_server', 'registry'] as const)(
+    'the preview accepts a settings line on the app and a part (%s), and it needs a current runner',
+    async (method) => {
+      const s = setup() as unknown as { environments: Array<Record<string, any>> };
+      const prod = sshShipEnv({
+        name: 'production',
+        label: 'Live site',
+        target: 'p5-prod',
+        host: 'prod',
+        composeFile: '/opt/p5/docker-compose.yml',
+        service: 'app',
+        imageName: 'p5',
+        imageVar: 'P5_IMAGE',
+        healthUrl: 'https://p5.example.com/ready',
+        database: { service: 'postgres', dir: '/opt/p5/backups' },
+        method,
+        ...(method === 'registry' ? { registry: 'registry.example.com' } : {}),
+      }) as unknown as Record<string, any>;
+      prod.app = {
+        ...prod.app,
+        alsoRebuild: [{ service: 'worker', imageName: 'p5-worker', imageVar: 'P5_WORKER_IMAGE' }],
+      };
+      const full = { environments: [s.environments[0], prod] };
+      const p = await call('POST', `${base()}/delivery/setup/preview`, { setup: full });
+      expect(p.issues).toEqual([]);
+      expect(p.ok).toBe(true);
+      expect(prod.steps.map((x: { kind: string }) => x.kind)).toContain('set_image_var');
+      expect(needsV2(full as never)).toBe(true);
+    },
+  );
 });
 
 // last: a rebuild also drops the world's directly inserted deploy targets

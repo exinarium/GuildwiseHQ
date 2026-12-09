@@ -1,4 +1,5 @@
 import type { Recipe, Trigger } from '@aom/shared';
+import { sweepStalePostMergeRuns } from '../commands/post-merge-suites.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { reconcileCiHolds } from './ci-gate.ts';
@@ -224,6 +225,7 @@ export async function deliveryPass(ctx: Ctx): Promise<void> {
   }
   await sweepExpiredDeploys(ctx);
   await sweepStaleCiRuns(ctx).catch((err) => ctx.log.warn({ err }, 'CI run sweep failed'));
+  await sweepStalePostMergeRuns(ctx).catch((err) => ctx.log.warn({ err }, 'post-merge run sweep failed'));
   await sweepCiHolds(ctx).catch((err) => ctx.log.warn({ err }, 'CI hold sweep failed'));
   await sweepManualChecks(ctx).catch((err) => ctx.log.warn({ err }, 'manual CI check sweep failed'));
 }

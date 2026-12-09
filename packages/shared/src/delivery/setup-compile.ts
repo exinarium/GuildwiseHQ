@@ -3,10 +3,13 @@ import { sha256Hex } from '../graph/sha256.ts';
 import { type BundleEntry, bundleHash, DELIVERY_DIR, RECIPE_FILE, RECIPE_VERSION } from './recipe.ts';
 import { reservedBuildArgReason } from './script-names.ts';
 import {
+  anyImageVar,
+  buildMountIds,
   buildSecretNames,
   type DeliverySetup,
   DeliverySetupSchema,
   type DeployStep,
+  hasBuildMounts,
   hasBuildSettings,
   isSecretArg,
   type OwnScript,
@@ -236,11 +239,19 @@ interface BuildUnit {
   img: string;
   tag: string;
   prev: string;
+  /** On a server: the `.env` key that pins its image (absent: named in the override file). */
+  imageVar: string | undefined;
+  /** Shell variable names of that key and of its value in `.env` before the switch. */
+  ivar: string;
+  cur: string;
 }
 
 function buildUnits(env: SetupEnv): BuildUnit[] {
   const a = env.app;
-  const all = [{ service: a.service, imageName: a.imageName, build: a.build }, ...(a.alsoRebuild ?? [])];
+  const all = [
+    { service: a.service, imageName: a.imageName, build: a.build, imageVar: a.imageVar },
+    ...(a.alsoRebuild ?? []),
+  ];
   return all.map((x, i) => {
     const sfx = i === 0 ? '' : `_${i + 1}`;
     return {
@@ -252,9 +263,21 @@ function buildUnits(env: SetupEnv): BuildUnit[] {
       img: `IMAGE${sfx}`,
       tag: `TAG${sfx}`,
       prev: `PREVIOUS${sfx}`,
+      imageVar: x.imageVar,
+      ivar: `IMAGE_VAR${sfx}`,
+      cur: i === 0 ? 'CURRENT_IMAGE' : `CURRENT${sfx}`,
     };
   });
 }
+
+/** A server (ssh) environment that rebuilds several services: every line of the multi-service script is behind this. */
+const sshMany = (env: SetupEnv): boolean => env.hosting === 'ssh' && !!env.app.alsoRebuild;
+
+/** Several rebuilt services on a server where at least one pins its image in `.env`: every line of that switch is behind this. */
+const sshEnvMany = (env: SetupEnv): boolean => sshMany(env) && anyImageVar(env.app);
+
+/** Text for inside a double-quoted shell string. */
+const dq = (s: string): string => s.replace(/[\\"$`]/g, '\\$&');
 
 /** The private variable that carries one build argument to compose (it never clashes with an argument name). */
 const baVar = (u: BuildUnit, j: number) => `AOM_BA_${u.n}_${j + 1}`;
@@ -268,7 +291,21 @@ export interface BuildCommandLine {
   args: Array<{ name: string; shown: string; secret: string | null }>;
   /** One line with all of the above, as the dry run prints it. */
   text: string;
+  /** The secret mounts of this build (absent when there are none), each with the Dockerfile line that reads it. */
+  mounts?: Array<{ id: string; secret: string; dockerfileLine: string }>;
 }
+
+/** The private variable that carries the value of one secret mount (k = 1-based place in `buildMountIds`). */
+const bmVar = (k: number) => `AOM_BA_M${k}`;
+
+/** The private variable of a secret mount id of the environment. */
+function bmVarOf(env: SetupEnv, id: string): string {
+  return bmVar(buildMountIds(env).findIndex((m) => m.id === id) + 1);
+}
+
+/** The Dockerfile line that reads a secret mount (we never change the Dockerfile; the preview shows this line). */
+export const dockerfileMountLine = (id: string): string =>
+  `RUN --mount=type=secret,id=${id} <your command, which reads the value from /run/secrets/${id}>`;
 
 export const MASKED = '****';
 
@@ -285,12 +322,16 @@ function commandText(
   command: string,
   target: string | null,
   args: BuildCommandLine['args'],
+  mounts: NonNullable<BuildCommandLine['mounts']> = [],
 ) {
   const details = [
     target ? `target ${target}` : 'no target',
     args.length
       ? `build arguments ${args.map((x) => `${x.name}=${x.shown}`).join(' ')}`
       : 'no build arguments',
+    ...(mounts.length
+      ? [`secret mounts ${mounts.map((m) => `${m.id} (from secret ${m.secret})`).join(' ')}`]
+      : []),
   ].join('; ');
   return `build ${service}: ${command} (${details})`;
 }
@@ -305,17 +346,52 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
   const line = (service: string, command: string, b: ServiceBuild | undefined): BuildCommandLine => {
     const args = argsShown(b);
     const target = b?.target ?? null;
-    return { service, command, target, args, text: commandText(service, command, target, args) };
+    const mounts = (b?.mounts ?? []).map((m) => ({
+      id: m.id,
+      secret: m.secret,
+      dockerfileLine: dockerfileMountLine(m.id),
+    }));
+    return {
+      service,
+      command,
+      target,
+      args,
+      text: commandText(service, command, target, args, mounts),
+      ...(mounts.length ? { mounts } : {}),
+    };
   };
+  // the build secrets file is given to every build command of an environment with secret mounts (this computer, built here)
+  const sec = hasBuildMounts(env) ? ' -f <build secrets>' : '';
   if (env.hosting === 'this_computer') {
-    const base = `docker compose${a.composeProject ? ` -p ${a.composeProject}` : ''} -f ${a.composeFile} -f <override>`;
+    const base = `docker compose${a.composeProject ? ` -p ${a.composeProject}` : ''} -f ${a.composeFile} -f <override>${sec}`;
     return buildUnits(env).map((u) => line(u.service, `${base} build ${u.service}`, u.build));
   }
   const kinds = env.steps.map((s) => s.kind);
+  if (sshMany(env)) {
+    if (kinds.includes('build_image_local'))
+      return buildUnits(env).map((u) =>
+        line(
+          u.service,
+          `docker compose -p ${SSH_BUILD_PROJECT} -f <build override>${sec} build ${u.service}`,
+          u.build,
+        ),
+      );
+    if (kinds.includes('build_image_server'))
+      return buildUnits(env).map((u) =>
+        line(
+          u.service,
+          `docker compose -f ${a.composeFile} -f <build override> build ${u.service} (on the server)`,
+          u.build,
+        ),
+      );
+    return [];
+  }
   if (kinds.includes('build_image_local')) {
     const b = a.build;
     if (b)
-      return [line(a.service, `docker compose -p guildwise-build -f <build override> build ${a.service}`, b)];
+      return [
+        line(a.service, `docker compose -p guildwise-build -f <build override>${sec} build ${a.service}`, b),
+      ];
     return [
       line(
         a.service,
@@ -329,7 +405,7 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
       line(
         a.service,
         `docker compose -f ${a.composeFile} -f <build override> build ${a.service} (on the server)`,
-        undefined,
+        a.build,
       ),
     ];
   return [];
@@ -337,14 +413,61 @@ export function buildCommandLines(env: SetupEnv): BuildCommandLine[] {
 
 /** The shell lines that refuse a missing secret before anything is built. */
 function secretChecks(u: BuildUnit, stepNo: number): string[] {
-  return (u.build?.args ?? []).flatMap((x) =>
-    isSecretArg(x)
-      ? [
-          sh`[ -n "@{${x.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the build argument ${x.name} needs the secret ${x.secret}, which is not set on this computer; nothing was changed`)}`,
-        ]
-      : [],
-  );
+  return [
+    ...(u.build?.args ?? []).flatMap((x) =>
+      isSecretArg(x)
+        ? [
+            sh`[ -n "@{${x.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the build argument ${x.name} needs the secret ${x.secret}, which is not set on this computer; nothing was changed`)}`,
+          ]
+        : [],
+    ),
+    ...(u.build?.mounts ?? []).map(
+      (m) =>
+        sh`[ -n "@{${m.secret}:-}" ] || die ${shq(`step ${stepNo}, service ${u.service}: the secret mount ${m.id} needs the secret ${m.secret}, which is not set on this computer; nothing was changed`)}`,
+    ),
+  ];
 }
+
+/**
+ * The shell function that writes the build secrets file to "$1": each service's `build.secrets` and one top-level secret per
+ * id whose value compose reads from the environment (`environment: AOM_BA_M<k>`), so a value is never in a file or on a
+ * command line. The file is only given to the build commands, never to `up`, so the running app never sees these secrets.
+ */
+function secretsWriter(env: SetupEnv, units: BuildUnit[]): string[] {
+  const withMounts = units.filter((u) => u.build?.mounts?.length);
+  const ids = buildMountIds(env).filter((m) =>
+    withMounts.some((u) => u.build?.mounts?.some((x) => x.id === m.id)),
+  );
+  return [
+    '# secret mounts: compose reads each value from the environment (secrets: environment), never from a file or a command',
+    '# line; this file is only given to the build, so the running app never sees these secrets',
+    'write_build_secrets() {',
+    ...ids.map((m) => sh`  export ${bmVarOf(env, m.id)}="@{${m.secret}:-}"`),
+    '  {',
+    `    printf 'services:\\n'`,
+    ...withMounts.flatMap((u) => [
+      `    printf '  %s:\\n    build:\\n      secrets:\\n' "$${u.svc}"`,
+      ...unitMounts(u).map((m) => `    printf '        - "%s"\\n' ${shq(m.id)}`),
+    ]),
+    `    printf 'secrets:\\n'`,
+    ...ids.map(
+      (m) => `    printf '  "%s":\\n    environment: "%s"\\n' ${shq(m.id)} ${shq(bmVarOf(env, m.id))}`,
+    ),
+    '  } > "$1"',
+    '}',
+  ];
+}
+
+/** The checks that BuildKit and a compose that accepts build secrets with an environment source are here, before a build. */
+function mountChecks(stepNo: number, files: string, indent: string): string[] {
+  return [buildxCheck(stepNo, indent), configCheck(stepNo, files, indent)];
+}
+
+const buildxCheck = (stepNo: number, indent: string): string =>
+  `${indent}docker buildx version >/dev/null 2>&1 || die ${shq(`step ${stepNo}: the secret mounts need BuildKit (docker buildx) on this computer; nothing was changed`)}`;
+
+const configCheck = (stepNo: number, files: string, indent: string): string =>
+  `${indent}${files} config -q >/dev/null 2>&1 || die ${shq(`step ${stepNo}: this docker compose cannot pass secret mounts (it needs build secrets with an environment source: update Docker Compose), or a compose file already declares a secret with the name of a secret mount (rename the secret mount); nothing was changed`)}`;
 
 /**
  * The shell function that writes the build override to "$1": every rebuilt service with its image, the approved version as the
@@ -382,6 +505,20 @@ function overrideWriter(units: BuildUnit[]): string[] {
 const svcList = (units: BuildUnit[]) => units.map((u) => `"$${u.svc}"`).join(' ');
 const svcNames = (units: BuildUnit[]) => units.map((u) => u.service).join(', ');
 
+/** With secret mounts: write the build secrets file and check BuildKit and compose can use it (nothing otherwise). */
+function localSecretsLines(env: SetupEnv, stepNo: number): string[] {
+  if (!hasBuildMounts(env)) return [];
+  return [
+    '  SECRETS="$WORK/build-secrets.yml"',
+    '  write_build_secrets "$SECRETS"',
+    ...mountChecks(stepNo, 'dc -f "$OVERRIDE" -f "$SECRETS"', '  '),
+  ];
+}
+
+/** The local build command (without `build`): the build secrets file only with secret mounts, and then BuildKit on. */
+const localBuild = (env: SetupEnv): string =>
+  hasBuildMounts(env) ? 'DOCKER_BUILDKIT=1 dc -f "$OVERRIDE" -f "$SECRETS"' : 'dc -f "$OVERRIDE"';
+
 /** compose_up_local with build settings: build every service first, switch only when all of them are built. */
 function composeUpCustom(i: number, env: SetupEnv): string[] {
   const units = buildUnits(env);
@@ -397,9 +534,10 @@ function composeUpCustom(i: number, env: SetupEnv): string[] {
     ...units.flatMap((u) => secretChecks(u, stepNo)).map((l) => `  ${l}`),
     '  OVERRIDE="$WORK/override.yml"',
     '  write_build_override "$OVERRIDE"',
+    ...localSecretsLines(env, stepNo),
     ...units.map(
       (u) =>
-        `  dc -f "$OVERRIDE" build "$${u.svc}" </dev/null || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${u.build?.target ? `target ${u.build.target}` : 'no target'}); nothing was switched, the previous version still runs`)}`,
+        `  ${localBuild(env)} build "$${u.svc}" </dev/null || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${u.build?.target ? `target ${u.build.target}` : 'no target'}); nothing was switched, the previous version still runs`)}`,
     ),
     '  SWITCHED=1',
     `  dc -f "$OVERRIDE" up -d --no-build --no-deps ${svcList(units)}`,
@@ -461,6 +599,7 @@ function localScript(setup: DeliverySetup, env: SetupEnv): string {
     'WORK="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
     `trap 'rm -rf -- "$WORK"' EXIT`,
     ...(custom ? ['', ...overrideWriter(buildUnits(env))] : []),
+    ...(hasBuildMounts(env) ? secretsWriter(env, buildUnits(env)) : []),
     '',
     'running_image() {',
     '  local id',
@@ -709,7 +848,8 @@ function composeRunCustom(
     ...units.flatMap((u) => secretChecks(u, stepNo)).map((l) => `  ${l}`),
     '  OVERRIDE="$WORK/override.yml"',
     '  write_build_override "$OVERRIDE"',
-    `  dc -f "$OVERRIDE" build "$RUN_SERVICE" </dev/null || die ${shq(`step ${stepNo}, service ${runService}: the build failed; the app was not restarted`)}`,
+    ...localSecretsLines(env, stepNo),
+    `  ${localBuild(env)} build "$RUN_SERVICE" </dev/null || die ${shq(`step ${stepNo}, service ${runService}: the build failed; the app was not restarted`)}`,
     `  if ! dc -f "$OVERRIDE" run --rm -T "$RUN_SERVICE" ${s.argv.map(shq).join(' ')} </dev/null; then`,
     '    die "the database updates failed; the app was not restarted"',
     '  fi',
@@ -874,8 +1014,18 @@ function originCheck(indent: string, extra: 'none' | 'guildwise_override' | 'tem
 
 function remoteState(env: SetupEnv): string[] {
   const p = !!env.app.composeProject;
+  const extra = sshMany(env) ? buildUnits(env).slice(1) : [];
+  const envMany = sshEnvMany(env);
+  const dcf = p ? 'dc -p "$proj" -f "$file"' : 'dc -f "$file"';
+  const serviceCheck = (s: string) => [
+    `  { cd "$dir" && { ${dcf} --profile '*' config --services 2>/dev/null || ${dcf} config --services; }; } | grep -x -- "${s}" >/dev/null || { echo "AOM: the compose file has no service called ${s}" >&2; exit 25; }`,
+    `  rid=$(cd "$dir" && ${dcf} ps -q "${s}" 2>/dev/null | head -n 1) || rid=`,
+    '  rimg=',
+    `  if [ -n "$rid" ]; then rimg=$(docker inspect --format '{{.Config.Image}}' "$rid" 2>/dev/null) || rimg=; fi`,
+    `  printf 'running_%s=%s\\n' "$i" "$rimg"`,
+  ];
   return [
-    `STATE="$(remote "$APP_DIR" "$COMPOSE_FILE" "$IMAGE_VAR" "$SERVICE"${p ? ' "$COMPOSE_PROJECT"' : ''} <<'AOM_REMOTE'`,
+    `STATE="$(remote "$APP_DIR" "$COMPOSE_FILE" "$IMAGE_VAR" "$SERVICE"${p ? ' "$COMPOSE_PROJECT"' : ''}${extra.map((u) => (envMany ? ` "$${u.svc}" "$${u.ivar}"` : ` "$${u.svc}"`)).join('')} <<'AOM_REMOTE'`,
     'set -eu',
     p ? 'dir=$1; file=$2; var=$3; svc=$4; proj=$5' : 'dir=$1; file=$2; var=$3; svc=$4',
     '[ -d "$dir" ] || { echo "AOM: there is no folder $dir on the server" >&2; exit 21; }',
@@ -888,14 +1038,44 @@ function remoteState(env: SetupEnv): string[] {
       ? 'id=$(cd "$dir" && dc -p "$proj" -f "$file" ps -q "$svc" 2>/dev/null | head -n 1) || id='
       : 'id=$(cd "$dir" && dc -f "$file" ps -q "$svc" 2>/dev/null | head -n 1) || id=',
     'fail() { echo "AOM: $1" >&2; exit 24; }',
-    ...originCheck('', usesOverride(env) ? 'guildwise_override' : 'none'),
+    ...originCheck('', overrideAware(env) ? 'guildwise_override' : 'none'),
     `if [ -n "$id" ]; then run=$(docker inspect --format '{{.Config.Image}}' "$id" 2>/dev/null) || run=; fi`,
-    ...(usesOverride(env) ? ['ovr=0; [ -f "$dir/' + OVERRIDE_NAME + '" ] && ovr=1'] : ['ovr=0']),
+    ...(overrideAware(env) ? ['ovr=0; [ -f "$dir/' + OVERRIDE_NAME + '" ] && ovr=1'] : ['ovr=0']),
     `engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || engine=`,
     'comp=',
     'if docker compose version >/dev/null 2>&1; then comp="v2 $(docker compose version --short 2>/dev/null)"',
     'elif docker-compose version >/dev/null 2>&1; then comp="v1 $(docker-compose version --short 2>/dev/null)"; fi',
     `printf 'image=%s\\nrunning=%s\\nengine=%s\\ncompose=%s\\noverride=%s\\n' "$cur" "$run" "$engine" "$comp" "$ovr"`,
+    ...(envMany
+      ? [
+          '# the other rebuilt services (pairs: SERVICE SETTINGS-LINE): each must be in the compose file; what each one runs now',
+          '# and, for a service with its own settings line, only the value of that line',
+          `shift ${p ? 5 : 4}`,
+          'i=2',
+          'while [ "$#" -ge 2 ]; do',
+          '  s=$1; v=$2; shift 2',
+          ...serviceCheck('$s'),
+          '  ival=',
+          `  if [ -n "$v" ] && [ -f "$dir/.env" ]; then ival=$(VAR="$v" awk '${ENV_VALUE_AWK}' "$dir/.env"); fi`,
+          `  printf 'image_%s=%s\\n' "$i" "$ival"`,
+          '  i=$((i + 1))',
+          'done',
+        ]
+      : extra.length
+        ? [
+            '# the other rebuilt services: each must be in the compose file; what each one runs now',
+            `shift ${p ? 5 : 4}`,
+            'i=2',
+            'for s in "$@"; do',
+            `  { cd "$dir" && { ${dcf} --profile '*' config --services 2>/dev/null || ${dcf} config --services; }; } | grep -x -- "$s" >/dev/null || { echo "AOM: the compose file has no service called $s" >&2; exit 25; }`,
+            `  rid=$(cd "$dir" && ${dcf} ps -q "$s" 2>/dev/null | head -n 1) || rid=`,
+            '  rimg=',
+            `  if [ -n "$rid" ]; then rimg=$(docker inspect --format '{{.Config.Image}}' "$rid" 2>/dev/null) || rimg=; fi`,
+            `  printf 'running_%s=%s\\n' "$i" "$rimg"`,
+            '  i=$((i + 1))',
+            'done',
+          ]
+        : []),
     'AOM_REMOTE',
     ')" || die "could not look at the server"',
     `CURRENT_IMAGE="$(printf '%s\\n' "$STATE" | sed -n 's/^image=//p' | head -n 1)"`,
@@ -904,6 +1084,18 @@ function remoteState(env: SetupEnv): string[] {
     sh`case "$CURRENT_IMAGE" in *[!A-Za-z0-9._/:@-]*) CURRENT_IMAGE="" ;; esac`,
     sh`case "$RUNNING_IMAGE" in *[!A-Za-z0-9._/:@-]*) RUNNING_IMAGE="" ;; esac`,
     'say "server runs: ${RUNNING_IMAGE:-nothing}; settings point at: ${CURRENT_IMAGE:-nothing}"',
+    ...extra.flatMap((u) => [
+      `RUNNING_${u.n}="$(printf '%s\\n' "$STATE" | sed -n 's/^running_${u.n}=//p' | head -n 1)"`,
+      sh`case "$RUNNING_${String(u.n)}" in *[!A-Za-z0-9._/:@-]*) RUNNING_${String(u.n)}="" ;; esac`,
+      sh`say "server runs ($${u.svc}): @{RUNNING_${String(u.n)}:-nothing}"`,
+      ...(envMany && u.imageVar
+        ? [
+            `${u.cur}="$(printf '%s\\n' "$STATE" | sed -n 's/^image_${u.n}=//p' | head -n 1)"`,
+            sh`case "$${u.cur}" in *[!A-Za-z0-9._/:@-]*) ${u.cur}="" ;; esac`,
+            sh`say "settings point at ($${u.svc}): @{${u.cur}:-nothing}"`,
+          ]
+        : []),
+    ]),
     `ENGINE_VERSION="$(printf '%s\\n' "$STATE" | sed -n 's/^engine=//p' | head -n 1 | tr -cd '0-9A-Za-z._+-')"`,
     `COMPOSE_VERSION="$(printf '%s\\n' "$STATE" | sed -n 's/^compose=//p' | head -n 1 | tr -cd '0-9A-Za-z._+ -')"`,
     'say "server tools: docker engine ${ENGINE_VERSION:-unknown}, docker compose ${COMPOSE_VERSION:-unknown}"',
@@ -920,6 +1112,8 @@ function remoteState(env: SetupEnv): string[] {
 /** The override file next to the compose file that names the new image when there is no `.env` variable. */
 export const OVERRIDE_NAME = 'docker-compose.guildwise.yml';
 const usesOverride = (env: SetupEnv): boolean => !env.app.imageVar;
+/** The override file may be there and is added to compose calls: one service without a settings line, or several services. */
+const overrideAware = (env: SetupEnv): boolean => usesOverride(env) || sshMany(env);
 /** The shell function that switches the server to image "$1" (and back, on rollback). */
 const switchFn = (env: SetupEnv): string => (usesOverride(env) ? 'write_override' : 'set_image_var');
 /** The function that puts the previous image back on a rollback. */
@@ -927,7 +1121,7 @@ const rollbackFn = (env: SetupEnv): string => (usesOverride(env) ? 'rollback_ove
 
 function sshFunctions(env: SetupEnv): string[] {
   const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
-  const ov = usesOverride(env);
+  const ov = overrideAware(env);
   return [
     ...(ov
       ? [
@@ -994,7 +1188,7 @@ function sshFunctions(env: SetupEnv): string[] {
           '# run a command in the new image on the server (the .env keeps the old image until the switch)',
           'compose_run_remote() {',
           '  local dry="$1" svc="$2"; shift 2',
-          `  remote "$APP_DIR" "$COMPOSE_FILE" "$svc" "$IMAGE_VAR" "$TAG" "$dry" ${proj} "$@" <<'AOM_REMOTE'`,
+          `  remote "$APP_DIR" "$COMPOSE_FILE" "$svc" "$IMAGE_VAR" ${sshMany(env) ? '"${RUN_TAG:-$TAG}"' : '"$TAG"'} "$dry" ${proj} "$@" <<'AOM_REMOTE'`,
           'set -eu',
           'dir=$1; file=$2; svc=$3; var=$4; tag=$5; dry=$6; proj=$7; shift 7',
           'cd "$dir"',
@@ -1013,20 +1207,217 @@ function sshFunctions(env: SetupEnv): string[] {
           '}',
         ]
       : []),
+    ...(sshMany(env) ? sshManyFunctions(env) : []),
     '',
   ];
 }
 
-function sshScript(setup: DeliverySetup, env: SetupEnv): string {
+/** The server functions of several rebuilt services: the switch, the record, the restart and the per-container check. */
+function sshManyFunctions(env: SetupEnv): string[] {
+  const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
+  const pa = [
+    'pa=(-f "$file"); [ -z "$proj" ] || pa=(-p "$proj" -f "$file")',
+    `[ ! -f "$dir/${OVERRIDE_NAME}" ] || pa+=(-f "$dir/${OVERRIDE_NAME}")`,
+  ];
+  return [
+    '',
+    '# several services: one file names every image, written in one step (arguments: SERVICE IMAGE SERVICE IMAGE ...)',
+    'write_override_many() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    `ov="$dir/${OVERRIDE_NAME}"`,
+    'tmp="$ov.aom-tmp.$$"',
+    `trap 'rm -f -- "$tmp"' EXIT`,
+    'if [ -f "$ov" ] && [ ! -e "$ov.bak-before-$short" ]; then cp -p -- "$ov" "$ov.bak-before-$short"; fi',
+    `{ printf '# Written by Guildwise. It names the version that runs; your own compose file is not changed.\\nservices:\\n'`,
+    `  while [ "$#" -ge 2 ]; do printf '  %s:\\n    image: "%s"\\n' "$1" "$2"; shift 2; done; } > "$tmp"`,
+    'mv -- "$tmp" "$ov"',
+    'echo "set the images in $ov" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# going back: the override that was there before, or none (the compose file names its own images)',
+    'rollback_override_many() { if [ "${OVERRIDE_BEFORE:-0}" = 1 ]; then write_override_many "$@"; else remove_override; fi; }',
+    '# the image each service ran before the switch, kept on the server (arguments: SERVICE IMAGE SERVICE IMAGE ...)',
+    'record_previous() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    'f="$dir/.guildwise-previous-before-$short"',
+    'tmp="$f.aom-tmp.$$"',
+    `trap 'rm -f -- "$tmp"' EXIT`,
+    `{ printf '# The images these services ran before Guildwise switched them to version %s.\\n' "$short"`,
+    `  while [ "$#" -ge 2 ]; do printf '%s=%s\\n' "$1" "$2"; shift 2; done; } > "$tmp"`,
+    'mv -- "$tmp" "$f"',
+    'echo "recorded the running images in $f" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# restart only these services, together (never down, never other services)',
+    'compose_up_remote_many() {',
+    '  local dry="$1"; shift',
+    `  remote "$APP_DIR" "$COMPOSE_FILE" "$dry" ${proj} "$@" <<'AOM_REMOTE'`,
+    'set -eu',
+    'dir=$1; file=$2; dry=$3; proj=$4; shift 4',
+    'cd "$dir"',
+    ...pa,
+    'if [ "$dry" = 1 ]; then dc "${pa[@]}" config -q; echo "would restart only $* together" >&2; exit 0; fi',
+    'dc "${pa[@]}" up -d --no-deps --no-build "$@"',
+    'AOM_REMOTE',
+    '}',
+    '# every service must run its new image and not be unhealthy; names the first one that does not as bad=SERVICE REASON (exit 61)',
+    '# arguments: SECONDS SERVICE IMAGE SERVICE IMAGE ... (0 seconds: look once)',
+    'wait_services_remote() {',
+    '  local secs="$1"; shift',
+    `  remote "$APP_DIR" "$COMPOSE_FILE" "$secs" ${proj} "$@" <<'AOM_REMOTE'`,
+    'set -eu',
+    'dir=$1; file=$2; secs=$3; proj=$4; shift 4',
+    'cd "$dir"',
+    ...pa,
+    'args=("$@"); n=${#args[@]}',
+    'deadline=$((SECONDS + secs))',
+    'while :; do',
+    '  waiting=; bad=; k=0',
+    '  while [ "$k" -lt "$n" ]; do',
+    '    svc=${args[$k]}; want=${args[$((k + 1))]}; k=$((k + 2))',
+    '    id=$(dc "${pa[@]}" ps -q "$svc" 2>/dev/null | head -n 1) || id=',
+    '    if [ -z "$id" ]; then bad="$svc has no container"; break; fi',
+    `    info=$(docker inspect --format '{{.Config.Image}}|{{.State.Status}}|{{.State.ExitCode}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null) || info=`,
+    '    img=${info%%|*}; rest=${info#*|}; st=${rest%%|*}; rest=${rest#*|}; code=${rest%%|*}; hl=${rest#*|}',
+    '    if [ "$img" != "$want" ]; then bad="$svc runs ${img:-nothing}, not $want"; break; fi',
+    '    case "$st" in',
+    '      running) case "$hl" in "" | healthy) ;; unhealthy) bad="$svc is unhealthy"; break ;; *) waiting="$svc" ;; esac ;;',
+    '      exited) [ "$code" = 0 ] || { bad="$svc stopped with exit code $code"; break; } ;;',
+    '      restarting | created) waiting="$svc" ;;',
+    '      *) bad="$svc is $st"; break ;;',
+    '    esac',
+    '  done',
+    '  if [ -n "$bad" ]; then echo "bad=$bad"; exit 61; fi',
+    '  [ -n "$waiting" ] || exit 0',
+    '  if [ "$SECONDS" -ge "$deadline" ]; then echo "bad=$waiting did not become ready in time"; exit 61; fi',
+    '  sleep 3',
+    'done',
+    'AOM_REMOTE',
+    '}',
+    ...(sshEnvMany(env) ? sshEnvManyFunctions() : []),
+  ];
+}
+
+/** awk: the named `.env` lines (VARS, space separated), exactly as they are, every occurrence in order, as `KEY<tab>line`. */
+export const ENV_RECORD_AWK = String.raw`BEGIN { n = split(ENVIRON["VARS"], v, " "); for (i = 1; i <= n; i++) want[v[i]] = 1 }
+  { l = $0; sub(/\r$/, "", l); sub(/^[ \t]*(export[ \t]+)?/, "", l); k = l; sub(/=.*/, "", k)
+    if ((k in want) && index(l, k "=") == 1) print k "\t" $0 }`;
+
+/**
+ * awk: set the named `.env` lines (PAIRS, `KEY=value` per line). Every occurrence is rewritten in place, keeping a leading
+ * `export `/indentation and a CR; a missing key is appended; every other line is printed as it is.
+ */
+export const ENV_SWITCH_AWK = String.raw`BEGIN { n = split(ENVIRON["PAIRS"], p, "\n"); for (i = 1; i <= n; i++) if (p[i] != "") { k = p[i]; sub(/=.*/, "", k); val[k] = substr(p[i], length(k) + 2); ord[++m] = k } }
+  { cr = ($0 ~ /\r$/ ? "\r" : ""); l = $0; sub(/\r$/, "", l); pre = l; sub(/^[ \t]*(export[ \t]+)?/, "", l)
+    pre = substr(pre, 1, length(pre) - length(l)); k = l; sub(/=.*/, "", k)
+    if ((k in val) && index(l, k "=") == 1) { print pre k "=" val[k] cr; seen[k] = 1; next }
+    print }
+  END { for (j = 1; j <= m; j++) if (!(ord[j] in seen)) print ord[j] "=" val[ord[j]] }`;
+
+/**
+ * awk (run with -F '\t' on the record file, then `.env`): put the named lines (VARS) back as the record has them, in place;
+ * a line the record did not have is dropped, a recorded line that is gone is appended.
+ */
+export const ENV_RESTORE_AWK = String.raw`BEGIN { n = split(ENVIRON["VARS"], v, " "); for (i = 1; i <= n; i++) { want[v[i]] = 1; ord[i] = v[i] } }
+  FILENAME == ARGV[1] { k = $1; old[k, ++cnt[k]] = substr($0, length(k) + 2); next }
+  { l = $0; sub(/\r$/, "", l); sub(/^[ \t]*(export[ \t]+)?/, "", l); k = l; sub(/=.*/, "", k)
+    if ((k in want) && index(l, k "=") == 1) { j = ++at[k]; if (j <= cnt[k]) print old[k, j]; next }
+    print }
+  END { for (i = 1; i <= n; i++) { k = ord[i]; for (j = at[k] + 1; j <= cnt[k]; j++) print old[k, j] } }`;
+
+/** The server functions of several services where some pin their image in `.env`: record, switch and restore both files. */
+function sshEnvManyFunctions(): string[] {
+  const files = [
+    'envf="$dir/.env"',
+    `ov="$dir/${OVERRIDE_NAME}"`,
+    'snap="$dir/.guildwise-switch-before-$short"',
+  ];
+  return [
+    '# before the switch: keep the named settings lines (exactly, never printed) and the override file next to .env',
+    '# (arguments: VAR ...)',
+    'record_switch_state() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    ...files,
+    '[ -f "$envf" ] || { echo "AOM: there is no .env in $dir" >&2; exit 51; }',
+    'umask 077',
+    'tmp="$snap.aom-tmp.$$"',
+    `trap 'rm -rf -- "$tmp"' EXIT`,
+    'rm -rf -- "$tmp"; mkdir -- "$tmp"',
+    `VARS="$*" awk '${ENV_RECORD_AWK}' "$envf" > "$tmp/env-lines"`,
+    'if [ -f "$ov" ]; then cp -p -- "$ov" "$tmp/override"; fi',
+    'rm -rf -- "$snap"; mv -- "$tmp" "$snap"',
+    'echo "recorded the settings lines and the override file in $snap" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# the switch, in one step: only the named .env lines change; the override names the other services (none: it is removed)',
+    '# (arguments: COUNT, then COUNT pairs VAR IMAGE, then pairs SERVICE IMAGE)',
+    'switch_many() {',
+    '  remote "$APP_DIR" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; ne=$2; shift 2',
+    'envf="$dir/.env"',
+    `ov="$dir/${OVERRIDE_NAME}"`,
+    '[ -f "$envf" ] || { echo "AOM: there is no .env in $dir" >&2; exit 51; }',
+    'etmp="$envf.aom-tmp.$$"; otmp="$ov.aom-tmp.$$"',
+    `trap 'rm -f -- "$etmp" "$otmp"' EXIT`,
+    'pairs=; i=0',
+    'while [ "$i" -lt "$ne" ]; do pairs="$pairs$1=$2',
+    '"; shift 2; i=$((i + 1)); done',
+    'cp -p -- "$envf" "$etmp"',
+    `PAIRS="$pairs" awk '${ENV_SWITCH_AWK}' "$envf" > "$etmp"`,
+    'if [ "$#" -gt 0 ]; then',
+    `  { printf '# Written by Guildwise. It names the version that runs; your own compose file is not changed.\\nservices:\\n'`,
+    `    while [ "$#" -ge 2 ]; do printf '  %s:\\n    image: "%s"\\n' "$1" "$2"; shift 2; done; } > "$otmp"`,
+    'fi',
+    'mv -- "$etmp" "$envf"',
+    'if [ -f "$otmp" ]; then mv -- "$otmp" "$ov"; else rm -f -- "$ov"; fi',
+    'echo "switched the settings lines in $envf and the override file in $dir" >&2',
+    'AOM_REMOTE',
+    '}',
+    '# going back: the named settings lines and the override file exactly as they were before this update (arguments: VAR ...)',
+    'restore_switch_state() {',
+    '  remote "$APP_DIR" "$SHORT" "$@" <<\'AOM_REMOTE\'',
+    'set -eu',
+    'dir=$1; short=$2; shift 2',
+    ...files,
+    '[ -d "$snap" ] || { echo "AOM: nothing was recorded in $snap" >&2; exit 52; }',
+    'etmp="$envf.aom-tmp.$$"; otmp="$ov.aom-tmp.$$"',
+    `trap 'rm -f -- "$etmp" "$otmp"' EXIT`,
+    'cp -p -- "$envf" "$etmp"',
+    `VARS="$*" awk -F '\\t' '${ENV_RESTORE_AWK}' "$snap/env-lines" "$envf" > "$etmp"`,
+    'mv -- "$etmp" "$envf"',
+    'if [ -f "$snap/override" ]; then cp -p -- "$snap/override" "$otmp"; mv -- "$otmp" "$ov"; else rm -f -- "$ov"; fi',
+    'echo "put the settings lines and the override file back as they were before $short" >&2',
+    'AOM_REMOTE',
+    '}',
+  ];
+}
+
+/** Internal: write the script as an earlier release of this generator did (see `earlierScriptsOf`). */
+interface ScriptVariant {
+  exportedBuildArgs?: boolean;
+}
+
+function sshScript(setup: DeliverySetup, env: SetupEnv, opts: ScriptVariant = {}): string {
   const a = env.app;
   const dir = a.composeFile.slice(0, a.composeFile.lastIndexOf('/')) || '/';
   const method = updateMethodOf(env);
+  const many = sshMany(env);
+  const units = many ? buildUnits(env) : [];
   const out: Array<string | null> = [...header(setup, env)];
   out.push(
     `ENV_NAME=${shq(env.name)}`,
     `SERVICE=${shq(a.service)}`,
     `IMAGE=${shq(a.imageName)}`,
+    ...units.slice(1).flatMap((u) => [`${u.svc}=${shq(u.service)}`, `${u.img}=${shq(u.imageName)}`]),
     `IMAGE_VAR=${shq(a.imageVar ?? '')}`,
+    ...(sshEnvMany(env) ? units.slice(1).map((u) => `${u.ivar}=${shq(u.imageVar ?? '')}`) : []),
     ...(a.registry ? [`REGISTRY=${shq(a.registry)}`] : []),
     ...(method === 'build_on_server'
       ? [`SRC_DIR=${shq(a.sourceDir ?? `${dir === '/' ? '' : dir}/guildwise-src`)}`]
@@ -1039,11 +1430,20 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
     '',
   );
   out.push(...commonFunctions());
+  if (many)
+    out.push(
+      '# the reason of a failure is kept, so it is the last thing printed after the parts were put back',
+      'FAIL_MSG=""',
+      `die() { FAIL_MSG="$*"; printf 'AOM: %s\\n' "$*" >&2; exit 1; }`,
+      '',
+    );
   out.push(...healthFunctions(env));
   out.push(...doneFunction());
   out.push(
     ...commitChecks(),
+    ...units.slice(1).map((u) => `${u.tag}="$${u.img}:$SHORT"`),
     ...(a.registry ? ['TAG="$REGISTRY/$TAG"'] : []),
+    ...(a.registry ? units.slice(1).map((u) => `${u.tag}="$REGISTRY/$${u.tag}"`) : []),
     ...healthUrlCheck(env),
     ...lockBlock(`${a.composeProject ?? a.service}-${env.name}`),
     '',
@@ -1053,9 +1453,21 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
     `rsh 'true' </dev/null || die "cannot sign in to $HOST without a password: check the sign-in of this computer"`,
     ...remoteState(env),
     '',
-    usesOverride(env)
-      ? 'if [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then'
-      : 'if [ "$CURRENT_IMAGE" = "$TAG" ] && [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then',
+    many
+      ? `if [ "$RUNNING_IMAGE" = "$TAG" ]${units
+          .slice(1)
+          .map((u) => ` && [ "$RUNNING_${u.n}" = "$${u.tag}" ]`)
+          .join('')}${
+          sshEnvMany(env)
+            ? units
+                .filter((u) => u.imageVar)
+                .map((u) => ` && [ "$${u.cur}" = "$${u.tag}" ]`)
+                .join('')
+            : ''
+        } && healthy; then`
+      : usesOverride(env)
+        ? 'if [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then'
+        : 'if [ "$CURRENT_IMAGE" = "$TAG" ] && [ "$RUNNING_IMAGE" = "$TAG" ] && healthy; then',
     '  say "already deployed: $TAG is running and healthy"',
     '  done_line',
     '  exit 0',
@@ -1064,10 +1476,21 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
     'BACKUP_FILE=""',
     '',
     ...sshGuard(env),
-    ...(a.build ? ['', ...overrideWriter([buildUnits(env)[0] as BuildUnit])] : []),
+    ...(many
+      ? env.steps.some((s) => s.kind === 'build_image_local')
+        ? ['', ...overrideWriter(units), ...(hasBuildMounts(env) ? secretsWriter(env, units) : [])]
+        : []
+      : a.build && !opts.exportedBuildArgs && method !== 'build_on_server'
+        ? [
+            '',
+            ...overrideWriter([buildUnits(env)[0] as BuildUnit]),
+            ...(hasBuildMounts(env) ? secretsWriter(env, [buildUnits(env)[0] as BuildUnit]) : []),
+          ]
+        : []),
+    ...(serverBuildSettings(env) ? ['', ...serverArgFeeds(env)] : []),
   );
   env.steps.forEach((s, i) => {
-    out.push(...sshStep(s, i, env));
+    out.push(...sshStep(s, i, env, opts));
   });
   out.push(...sshTail(env));
   return lines(out);
@@ -1075,6 +1498,7 @@ function sshScript(setup: DeliverySetup, env: SetupEnv): string {
 
 /** Everything after the image switch is undone when the script ends early (any failure, TERM, INT), unless it finished. */
 function sshGuard(env: SetupEnv): string[] {
+  if (sshMany(env)) return sshGuardMany(env);
   return [
     "# the image to go back to: what runs now (it is the last one that worked), else the settings file's value",
     'PREVIOUS="${RUNNING_IMAGE:-$CURRENT_IMAGE}"',
@@ -1111,7 +1535,104 @@ function sshGuard(env: SetupEnv): string[] {
   ];
 }
 
-function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
+/**
+ * The rollback of several switched services: all of them go back to the image each ran before, together, in one file and one
+ * restart. The reason of the failure is printed again at the end, so the last "AOM:" line names the failing service.
+ */
+function sshGuardMany(env: SetupEnv): string[] {
+  const units = buildUnits(env);
+  const prev = (u: BuildUnit) => (u.n === 1 ? 'PREVIOUS' : u.prev);
+  const names = svcNames(units);
+  const back = units.flatMap((u) => [
+    `    if [ -n "$${prev(u)}" ]; then`,
+    `      PAIRS+=("$${u.svc}" "$${prev(u)}")`,
+    `      if [ "$${prev(u)}" != "$${u.tag}" ]; then BACK+=("$${u.svc}"); fi`,
+    '    else',
+    `      say "there is no previous version of $${u.svc} to go back to; it may be running $${u.tag}"`,
+    '    fi',
+  ]);
+  return [
+    "# the images to go back to: what each service runs now (it is the last one that worked), the app's settings value if it is not running",
+    'PREVIOUS="${RUNNING_IMAGE:-$CURRENT_IMAGE}"',
+    ...units.slice(1).map((u) => `${u.prev}="$RUNNING_${u.n}"`),
+    'SWITCHED=0',
+    ...(sshEnvMany(env) ? ['RESTARTED=0'] : []),
+    'FINISHED=0',
+    'on_exit() {',
+    '  local rc=$?',
+    '  trap - EXIT',
+    '  if [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then',
+    ...(sshEnvMany(env)
+      ? envGuardBody(env, units, back, names)
+      : env.rollback
+        ? [
+            '    local BACK=() PAIRS=()',
+            ...back,
+            '    if [ "${#BACK[@]}" -gt 0 ]; then',
+            sh`      say "putting the previous versions back: @{BACK[*]}"`,
+            sh`      if rollback_override_many "@{PAIRS[@]}" && compose_up_remote_many 0 "@{BACK[@]}"; then`,
+            sh`        if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi`,
+            '      else',
+            sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. The images they ran before are listed in $APP_DIR/.guildwise-previous-before-$SHORT; put them back by hand (the image lines in ${OVERRIDE_NAME} in $APP_DIR)."`,
+            '      fi',
+            '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
+            '    fi',
+          ]
+        : [`    say ${shq(`automatic rollback is switched off; ${names} may be running the new version`)}`]),
+    '  fi',
+    '  if [ "$rc" -eq 0 ] && [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then rc=1; fi',
+    '  [ -z "$FAIL_MSG" ] || printf \'AOM: %s\\n\' "$FAIL_MSG" >&2',
+    '  exit "$rc"',
+    '}',
+    'trap on_exit EXIT',
+    "trap 'exit 143' TERM",
+    "trap 'exit 130' INT",
+  ];
+}
+
+/** `"$IMAGE_VAR" "$IMAGE_VAR_2" ...`: the settings lines of the services that have one. */
+const envVarArgs = (units: BuildUnit[]): string =>
+  units
+    .filter((u) => u.imageVar)
+    .map((u) => `"$${u.ivar}"`)
+    .join(' ');
+
+/**
+ * The rollback of several services where some pin their image in `.env`: before the restart only the files changed, so they
+ * are always put back (whatever the rollback setting says); after it, the files and the images go back together.
+ */
+function envGuardBody(env: SetupEnv, units: BuildUnit[], back: string[], names: string): string[] {
+  const vars = envVarArgs(units);
+  return [
+    '    if [ "$RESTARTED" != 1 ]; then',
+    `      if restore_switch_state ${vars}; then say "the settings lines and ${OVERRIDE_NAME} are as they were; nothing was restarted"`,
+    '      else say "ROLLBACK FAILED: put the settings lines back from $APP_DIR/.guildwise-switch-before-$SHORT by hand (nothing was restarted)"; fi',
+    ...(env.rollback
+      ? [
+          '    else',
+          '      local BACK=() PAIRS=()',
+          ...back.map((l) => `  ${l}`),
+          sh`      say "putting the previous versions back: @{BACK[*]:-(no part ran before)}"`,
+          sh`      if restore_switch_state ${vars} && { [ "@{#BACK[@]}" -eq 0 ] || compose_up_remote_many 0 "@{BACK[@]}"; }; then`,
+          sh`        [ "@{#BACK[@]}" -eq 0 ] || { if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi; }`,
+          '      else',
+          sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. The settings lines and override file from before are in $APP_DIR/.guildwise-switch-before-$SHORT, the images each part ran in $APP_DIR/.guildwise-previous-before-$SHORT; put them back by hand."`,
+          '      fi',
+          '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
+        ]
+      : [
+          '    else',
+          `      say ${shq(`automatic rollback is switched off; ${names} may be running the new version`)}`,
+        ]),
+    '    fi',
+  ];
+}
+
+function sshStep(s: DeployStep, i: number, env: SetupEnv, opts: ScriptVariant = {}): string[] {
+  if (sshMany(env)) {
+    const many = sshStepMany(s, i, env);
+    if (many) return many;
+  }
   const DCF = env.app.composeProject ? 'dc -p "$proj" -f "$file"' : 'dc -f "$file"';
   switch (s.kind) {
     case 'db_backup':
@@ -1176,7 +1697,9 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         'if docker image inspect "$TAG" >/dev/null 2>&1; then',
         '  say "image $TAG already exists here"',
         ...(env.app.build
-          ? sshBuildCustom(i, env)
+          ? opts.exportedBuildArgs
+            ? earlierSshBuildCustom(i, env)
+            : sshBuildCustom(i, env)
           : [
               'elif [ "$DRY_RUN" = 1 ]; then',
               '  would "build $TAG from the approved version"',
@@ -1263,6 +1786,11 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
         'fi',
       ];
     case 'build_image_server':
+      if (serverBuildSettings(env))
+        return [
+          ...stepNumberComment(i, `the server builds ${env.app.service}`),
+          ...sshBuildServerUnitArgs(buildUnits(env)[0] as BuildUnit, i, env, buildCommandLines(env)),
+        ];
       return [
         ...stepNumberComment(i, `the server builds ${env.app.service}`),
         'remote "$APP_DIR" "$COMPOSE_FILE" "$SERVICE" "$TAG" "$SRC_DEST" "$DRY_RUN" ' +
@@ -1325,26 +1853,389 @@ function sshStep(s: DeployStep, i: number, env: SetupEnv): string[] {
  * The temporary folder and its trap live inside the subshell, so the script's own EXIT trap stays in place.
  */
 function sshBuildCustom(i: number, env: SetupEnv): string[] {
-  const u = buildUnits(env)[0] as BuildUnit;
-  const b = env.app.build;
+  return sshBuildUnit(buildUnits(env)[0] as BuildUnit, i, buildCommandLines(env), hasBuildMounts(env));
+}
+
+/**
+ * One service built here with its own build settings: the lines from `elif` to `fi` (the caller opens the `if` for an image
+ * that already exists). With secret mounts (`mounts`), the build secrets file goes with every build (it lists the secrets of
+ * all the services built here).
+ */
+function sshBuildUnit(u: BuildUnit, i: number, cmds: BuildCommandLine[], mounts = false): string[] {
+  const b = u.build;
   const stepNo = i + 1;
   const composeCheck =
     '  docker compose version >/dev/null 2>&1 || die "docker compose (version 2) is needed on this computer to build with build settings"';
+  const files = `docker compose -p ${SSH_BUILD_PROJECT} -f "$BUILD_DIR/override.yml"${mounts ? ' -f "$BUILD_DIR/secrets.yml"' : ''}`;
   return [
     'elif [ "$DRY_RUN" = 1 ]; then',
     composeCheck,
-    ...buildCommandLines(env).map((c) => `  would ${shq(c.text)}`),
+    ...cmds.map((c) => `  would ${shq(c.text)}`),
     'else',
     composeCheck,
     ...secretChecks(u, stepNo).map((l) => `  ${l}`),
+    ...(mounts ? [buildxCheck(stepNo, '  ')] : []),
     '  (',
     '    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aom-deploy.XXXXXX")"',
     `    trap 'rm -rf -- "$BUILD_DIR"' EXIT`,
     '    write_build_override "$BUILD_DIR/override.yml"',
-    `    docker compose -p ${SSH_BUILD_PROJECT} -f "$BUILD_DIR/override.yml" build "$SERVICE" </dev/null`,
+    ...(mounts
+      ? [
+          '    write_build_secrets "$BUILD_DIR/secrets.yml"',
+          configCheck(stepNo, files, '    '),
+          `    DOCKER_BUILDKIT=1 ${files} build "$${u.svc}" </dev/null`,
+        ]
+      : [`    ${files} build "$${u.svc}" </dev/null`]),
     `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
     'fi',
   ];
+}
+
+/** A build-on-server ssh environment where at least one rebuilt service has build settings (a target or arguments). */
+const serverBuildSettings = (env: SetupEnv): boolean =>
+  env.hosting === 'ssh' &&
+  updateMethodOf(env) === 'build_on_server' &&
+  buildUnits(env).some((u) => !!u.build);
+
+/** The secret mounts of one service, one per id (the first wins; a repeated id is refused by the validation anyway). */
+const unitMounts = (u: BuildUnit) =>
+  (u.build?.mounts ?? []).filter((m, k, all) => all.findIndex((x) => x.id === m.id) === k);
+
+/** The local function that prints one service's build argument values for the server, and the private names they fill there. */
+function serverArgFeed(u: BuildUnit, env: SetupEnv): { fn: string; values: string[]; names: string[] } {
+  const args = u.build?.args ?? [];
+  // secret mount values follow the argument values on the same feed, one per id
+  const mounts = unitMounts(u);
+  return {
+    fn: `send_build_args_${u.n}`,
+    values: [
+      ...args.map((x) => (isSecretArg(x) ? sh`"@{${x.secret}:-}"` : shq(x.value))),
+      ...mounts.map((m) => sh`"@{${m.secret}:-}"`),
+    ],
+    names: [...args.map((_, j) => baVar(u, j)), ...mounts.map((m) => bmVarOf(env, m.id))],
+  };
+}
+
+/**
+ * Build on the server with build settings: one feed per service with build arguments, `remote_fed` to send it on the ssh
+ * connection's input, and the check that every secret is set, before the first step changes anything.
+ */
+function serverArgFeeds(env: SetupEnv): string[] {
+  const units = buildUnits(env);
+  const fed = units.filter((u) => u.build?.args?.length || u.build?.mounts?.length);
+  const stepNo = env.steps.findIndex((s) => s.kind === 'build_image_server') + 1;
+  const checks = units.flatMap((u) => secretChecks(u, stepNo));
+  return [
+    ...(fed.length
+      ? [
+          "# the build argument values for the server: they travel on the ssh connection's input (NUL-separated), never on a",
+          "# command line or in a file. printf is the shell's own (no program is started with a value).",
+          ...fed.flatMap((u) => {
+            const f = serverArgFeed(u, env);
+            return [`${f.fn}() {`, `  builtin printf '%s\\0' ${f.values.join(' ')}`, '}'];
+          }),
+          "# like remote, but the server's input carries what the named feed prints (and nothing else); the script still travels",
+          '# as an argument, base64, and holds no value',
+          'remote_fed() {',
+          '  local feed=$1 b64',
+          '  shift',
+          `  b64="$({ printf '%s\\n' "$REMOTE_PRE"; cat; } | base64 | tr -d '\\n')"`,
+          '  "$feed" | rsh "bash -c \\"\\$(printf %s $b64 | base64 -d)\\" aom-remote$(rquote "$@")"',
+          '}',
+        ]
+      : []),
+    ...(checks.length
+      ? [
+          '# every secret a build argument needs is set before anything changes (the name is shown, never a value)',
+          'if [ "$DRY_RUN" != 1 ]; then',
+          ...checks.map((l) => `  ${l}`),
+          'fi',
+        ]
+      : []),
+  ];
+}
+
+/**
+ * One service with build settings built on the server. A dry run sends no value: it runs the plain check of
+ * `sshBuildServerUnit`. Otherwise the remote script first reads its own `AOM_BA_<n>_*` values from its input (and only them),
+ * closes the input, and writes a build override in a private folder that holds only `${AOM_BA_<n>_m}` tokens: compose fills
+ * them from the environment, so no value is ever on a command line or in a file.
+ */
+function sshBuildServerUnitArgs(u: BuildUnit, i: number, env: SetupEnv, cmds: BuildCommandLine[]): string[] {
+  const b = u.build;
+  const f = serverArgFeed(u, env);
+  const fed = f.names.length > 0;
+  const mounts = unitMounts(u);
+  const argNames = f.names.slice(0, b?.args?.length ?? 0);
+  const proj = env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""';
+  return [
+    'if [ "$DRY_RUN" = 1 ]; then',
+    ...cmds.filter((c) => c.service === u.service).map((c) => `  would ${shq(c.text)}`),
+    ...sshBuildServerUnit(u, i, env).map((l, k) => (k === 0 ? `  ${l}` : l)),
+    'else',
+    `  ${fed ? `remote_fed ${f.fn}` : 'remote'} "$APP_DIR" "$COMPOSE_FILE" "$${u.svc}" "$${u.tag}" "$SRC_DEST" ${proj} <<'AOM_REMOTE' || die ${shq(`step ${i + 1}, service ${u.service}: the server could not build it; nothing was switched`)}`,
+    'set -eu',
+    'dir=$1; file=$2; svc=$3; tag=$4; ctx=$5; proj=$6',
+    ...(fed
+      ? [
+          '# the build argument values, first and only from the input; then the input is closed for everything else',
+          `for v in ${f.names.join(' ')}; do`,
+          `  IFS= read -r -d '' val || { echo "AOM: the build settings of $svc did not arrive completely; nothing was built" >&2; exit 61; }`,
+          '  export "$v=$val"',
+          'done',
+          'unset val v',
+          'exec </dev/null',
+        ]
+      : []),
+    'cd "$dir"',
+    'pa=(-f "$file"); [ -z "$proj" ] || pa=(-p "$proj" -f "$file")',
+    'if docker image inspect "$tag" >/dev/null 2>&1; then echo "image $tag already exists on the server" >&2; exit 0; fi',
+    '# a private folder for the build override (it holds only ${AOM_BA_n_m} tokens, never a value)',
+    'umask 077',
+    'tmpd=$(mktemp -d "${TMPDIR:-/tmp}/aom-build.XXXXXX")',
+    `trap 'rm -rf -- "$tmpd"' EXIT`,
+    `trap 'exit 129' HUP; trap 'exit 143' TERM; trap 'exit 130' INT`,
+    '{',
+    `  printf 'services:\\n  %s:\\n    image: "%s"\\n    build:\\n      context: "%s"\\n' "$svc" "$tag" "$ctx"`,
+    ...(b?.target ? [`  printf '      target: "%s"\\n' ${shq(b.target)}`] : []),
+    ...(argNames.length ? [`  printf '      args:\\n'`] : []),
+    ...(b?.args ?? []).map(
+      (x, j) => `  printf '        %s: "\${%s}"\\n' ${shq(x.name)} ${shq(argNames[j] as string)}`,
+    ),
+    ...(mounts.length
+      ? [
+          '  # secret mounts: compose reads each value from the environment, never from a file',
+          `  printf '      secrets:\\n'`,
+          ...mounts.map((m) => `  printf '        - "%s"\\n' ${shq(m.id)}`),
+          `  printf 'secrets:\\n'`,
+          ...mounts.map(
+            (m) => `  printf '  "%s":\\n    environment: "%s"\\n' ${shq(m.id)} ${shq(bmVarOf(env, m.id))}`,
+          ),
+        ]
+      : []),
+    '} > "$tmpd/build.yml"',
+    ...(mounts.length
+      ? [
+          `docker buildx version >/dev/null 2>&1 || { echo "AOM: the secret mounts need BuildKit (docker buildx) on the server; nothing was built" >&2; exit 62; }`,
+          `dc "\${pa[@]}" -f "$tmpd/build.yml" config -q >/dev/null 2>&1 || { echo "AOM: docker compose on the server cannot pass secret mounts (it needs build secrets with an environment source: update Docker Compose), or your compose file already declares a secret with the name of a secret mount (rename the secret mount); nothing was built" >&2; exit 63; }`,
+          'DOCKER_BUILDKIT=1 dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null',
+        ]
+      : ['dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null']),
+    'AOM_REMOTE',
+    'fi',
+  ];
+}
+
+/** One service built on the server from the copied files (the body of the remote call is the same for every service). */
+function sshBuildServerUnit(u: BuildUnit, i: number, env: SetupEnv): string[] {
+  return [
+    `remote "$APP_DIR" "$COMPOSE_FILE" "$${u.svc}" "$${u.tag}" "$SRC_DEST" "$DRY_RUN" ${env.app.composeProject ? '"$COMPOSE_PROJECT"' : '""'} <<'AOM_REMOTE' || die ${shq(`step ${i + 1}, service ${u.service}: the server could not build it; nothing was switched`)}`,
+    'set -eu',
+    'dir=$1; file=$2; svc=$3; tag=$4; ctx=$5; dry=$6; proj=$7',
+    'cd "$dir"',
+    'pa=(-f "$file"); [ -z "$proj" ] || pa=(-p "$proj" -f "$file")',
+    'if [ "$dry" = 1 ]; then dc "${pa[@]}" config -q; echo "would build $tag on the server from the copied files" >&2; exit 0; fi',
+    'if docker image inspect "$tag" >/dev/null 2>&1; then echo "image $tag already exists on the server" >&2; exit 0; fi',
+    'tmpd=$(mktemp -d); trap \'rm -rf -- "$tmpd"\' EXIT',
+    `printf 'services:\\n  %s:\\n    image: "%s"\\n    build:\\n      context: "%s"\\n' "$svc" "$tag" "$ctx" > "$tmpd/build.yml"`,
+    'dc "${pa[@]}" -f "$tmpd/build.yml" build "$svc" </dev/null',
+    'AOM_REMOTE',
+  ];
+}
+
+/** The steps of a server with several rebuilt services; `null` for a step that is the same as for one service. */
+function sshStepMany(s: DeployStep, i: number, env: SetupEnv): string[] | null {
+  const units = buildUnits(env);
+  const stepNo = i + 1;
+  const names = svcNames(units);
+  const pairs = units.map((u) => `"$${u.svc}" "$${u.tag}"`).join(' ');
+  const svcs = units.map((u) => `"$${u.svc}"`).join(' ');
+  switch (s.kind) {
+    case 'build_image_local': {
+      const cmds = buildCommandLines(env);
+      return [
+        ...stepNumberComment(i, `build ${names} from the approved version`),
+        'type -P docker >/dev/null 2>&1 || die "docker is not installed on this computer"',
+        sh`case "$CHECKOUT" in /*) ;; *) die "AOM_DEPLOY_CHECKOUT must be a full path" ;; esac`,
+        ...units.flatMap((u) => [
+          `if docker image inspect "$${u.tag}" >/dev/null 2>&1; then`,
+          `  say "image $${u.tag} already exists here"`,
+          ...sshBuildUnit(
+            u,
+            i,
+            cmds.filter((c) => c.service === u.service),
+            hasBuildMounts(env),
+          ),
+        ]),
+      ];
+    }
+    case 'ship_image_ssh':
+      return [
+        ...stepNumberComment(i, `copy the images of ${names} to the server`),
+        ...units.flatMap((u) => [
+          `if rsh "docker image inspect$(rquote "$${u.tag}")" </dev/null >/dev/null 2>&1; then`,
+          `  say "image $${u.tag} is already on the server"`,
+          'elif [ "$DRY_RUN" = 1 ]; then',
+          `  would "copy $${u.tag} to the server"`,
+          'else',
+          `  docker save "$${u.tag}" | gzip | rsh 'gunzip | docker load' || die "step ${stepNo}, service ${dq(u.service)}: could not copy $${u.tag} to the server; nothing was switched"`,
+          'fi',
+        ]),
+      ];
+    case 'push_image_registry':
+      return [
+        ...stepNumberComment(i, `upload the images of ${names} to the registry`),
+        ...units.flatMap((u) => [
+          'if [ "$DRY_RUN" = 1 ]; then',
+          `  would "upload $${u.tag} ($${u.svc}) to the registry $REGISTRY"`,
+          'else',
+          `  docker push "$${u.tag}" || die "step ${stepNo}, service ${dq(u.service)}: could not upload $${u.tag} to the registry $REGISTRY (is it reachable from this computer, and are you signed in to it?); nothing was switched"`,
+          `  say "uploaded ($${u.svc}): $${u.tag}"`,
+          'fi',
+        ]),
+      ];
+    case 'pull_image_ssh':
+      return [
+        ...stepNumberComment(i, `the server downloads the images of ${names} from the registry`),
+        ...units.flatMap((u) => [
+          `if rsh "docker image inspect$(rquote "$${u.tag}")" </dev/null >/dev/null 2>&1; then`,
+          `  say "image $${u.tag} is already on the server"`,
+          'elif [ "$DRY_RUN" = 1 ]; then',
+          `  would "let the server download $${u.tag} ($${u.svc}) from the registry $REGISTRY"`,
+          'else',
+          `  rsh "docker pull$(rquote "$${u.tag}")" </dev/null || die "step ${stepNo}, service ${dq(u.service)}: the server could not download $${u.tag} from the registry $REGISTRY (is the registry reachable from the server, and does its Docker trust it?); nothing was switched"`,
+          `  say "downloaded ($${u.svc}): $${u.tag}"`,
+          'fi',
+        ]),
+      ];
+    case 'build_image_server':
+      return [
+        ...stepNumberComment(i, `the server builds ${names}`),
+        ...units.flatMap((u) =>
+          u.build ? sshBuildServerUnitArgs(u, i, env, buildCommandLines(env)) : sshBuildServerUnit(u, i, env),
+        ),
+      ];
+    case 'write_override':
+      return [
+        ...stepNumberComment(
+          i,
+          `switch the server to the new versions of ${names} together (${OVERRIDE_NAME}, your compose file is not edited)`,
+        ),
+        'if [ "$DRY_RUN" = 1 ]; then',
+        `  would "name ${units.map((u) => `$${u.tag} for $${u.svc} (now: \${${u.prev}:-nothing})`).join(', ')} in $APP_DIR/${OVERRIDE_NAME}; your compose file is not changed"`,
+        'else',
+        `  record_previous ${units.map((u) => `"$${u.svc}" "$${u.prev}"`).join(' ')} || die "step ${stepNo}: could not record the running images on the server; nothing was switched"`,
+        '  SWITCHED=1',
+        `  write_override_many ${pairs} || die "step ${stepNo}: could not write ${OVERRIDE_NAME} on the server (every part is put back)"`,
+        'fi',
+      ];
+    case 'set_image_var': {
+      if (!sshEnvMany(env)) return null;
+      const withLine = units.filter((u) => u.imageVar);
+      const withOv = units.filter((u) => !u.imageVar);
+      const plan = [
+        withLine.length
+          ? `set ${withLine.map((u) => `$${u.ivar}=$${u.tag} (now: \${${u.cur}:-not set})`).join(', ')} in $APP_DIR/.env`
+          : '',
+        withOv.length
+          ? `name ${withOv.map((u) => `$${u.tag} for $${u.svc}`).join(', ')} in $APP_DIR/${OVERRIDE_NAME}`
+          : `remove $APP_DIR/${OVERRIDE_NAME} if it is there`,
+      ]
+        .filter(Boolean)
+        .join('; ');
+      const args = [
+        String(withLine.length),
+        ...withLine.map((u) => `"$${u.ivar}" "$${u.tag}"`),
+        ...withOv.map((u) => `"$${u.svc}" "$${u.tag}"`),
+      ].join(' ');
+      return [
+        ...stepNumberComment(
+          i,
+          `switch the server to the new versions of ${names} together (.env lines; ${OVERRIDE_NAME})`,
+        ),
+        'if [ "$DRY_RUN" = 1 ]; then',
+        `  would "${plan}"`,
+        'else',
+        `  record_previous ${units.map((u) => `"$${u.svc}" "$${u.prev}"`).join(' ')} || die "step ${stepNo}: could not record the running images on the server; nothing was switched"`,
+        `  record_switch_state ${envVarArgs(units)} || die "step ${stepNo}: could not record the settings lines on the server; nothing was switched"`,
+        '  SWITCHED=1',
+        `  switch_many ${args} || die "step ${stepNo}: could not switch the settings lines and ${OVERRIDE_NAME} on the server (every part is put back)"`,
+        'fi',
+      ];
+    }
+    case 'compose_up_remote':
+      return [
+        ...stepNumberComment(i, `restart only ${names} on the server, together`),
+        'if [ "$DRY_RUN" = 1 ]; then',
+        `  compose_up_remote_many 1 ${svcs}`,
+        'else',
+        ...(sshEnvMany(env) ? ['  RESTARTED=1'] : []),
+        `  if ! compose_up_remote_many 0 ${svcs}; then`,
+        `    WAIT_OUT="$(wait_services_remote 0 ${pairs} || true)"`,
+        `    BAD="$(printf '%s\\n' "$WAIT_OUT" | sed -n 's/^bad=//p' | head -n 1 | tr -cd 'A-Za-z0-9._ :()/-')"`,
+        `    die "step ${stepNo}: the server could not restart \${BAD:-${dq(names)}} on the new version (every part is put back)"`,
+        '  fi',
+        `  if ! WAIT_OUT="$(wait_services_remote "$HEALTH_TIMEOUT" ${pairs})"; then`,
+        `    BAD="$(printf '%s\\n' "$WAIT_OUT" | sed -n 's/^bad=//p' | head -n 1 | tr -cd 'A-Za-z0-9._ :()/-')"`,
+        `    die "step ${stepNo}: \${BAD:-one of ${dq(names)} did not stay up} after the restart (every part is put back)"`,
+        '  fi',
+        'fi',
+      ];
+    case 'compose_run': {
+      const u = units.find((x) => x.service === (s.service ?? env.app.service));
+      return [
+        ...stepNumberComment(i, s.label),
+        `RUN_SERVICE=${shq(s.service ?? env.app.service)}`,
+        `RUN_TAG="$${u?.tag ?? 'TAG'}"`,
+        'if [ "$DRY_RUN" = 1 ]; then',
+        `  compose_run_remote 1 "$RUN_SERVICE" ${s.argv.map(shq).join(' ')}`,
+        'else',
+        `  compose_run_remote 0 "$RUN_SERVICE" ${s.argv.map(shq).join(' ')} || die "the database updates failed; the app was not restarted"`,
+        'fi',
+      ];
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * build_image_local with build settings as an earlier release wrote it: `docker build --build-arg NAME` took each value from
+ * the environment of a subshell. Only used to recognise such a script (`earlierScriptsOf`); never written.
+ */
+function earlierSshBuildCustom(i: number, env: SetupEnv): string[] {
+  const u = buildUnits(env)[0] as BuildUnit;
+  const b = env.app.build;
+  const stepNo = i + 1;
+  const flags = [
+    ...(b?.target ? [`--target ${shq(b.target)}`] : []),
+    ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
+  ];
+  return [
+    'elif [ "$DRY_RUN" = 1 ]; then',
+    ...earlierSshBuildLines(env).map((c) => `  would ${shq(c)}`),
+    'else',
+    ...secretChecks(u, stepNo).map((l) => `  ${l}`),
+    '  (',
+    ...(b?.args ?? []).map((x) =>
+      isSecretArg(x) ? sh`    export ${x.name}="@{${x.secret}:-}"` : `    export ${x.name}=${shq(x.value)}`,
+    ),
+    `    docker build -t "$TAG" ${flags.join(' ')} "$CHECKOUT"`,
+    `  ) || die ${shq(`step ${stepNo}, service ${u.service}: the build failed (${b?.target ? `target ${b.target}` : 'no target'}); nothing was switched`)}`,
+    'fi',
+  ];
+}
+
+/** The dry-run text of `earlierSshBuildCustom` (the target is not quoted here, as it was not then). */
+function earlierSshBuildLines(env: SetupEnv): string[] {
+  const a = env.app;
+  const b = a.build;
+  const flags = [
+    ...(b?.target ? [`--target ${b.target}`] : []),
+    ...(b?.args ?? []).map((x) => `--build-arg ${x.name}`),
+  ];
+  const command = `docker build -t ${a.registry ? `${a.registry}/` : ''}${a.imageName}:<version>${flags.map((f) => ` ${f}`).join('')} <the approved version>`;
+  return [commandText(a.service, command, b?.target ?? null, argsShown(b))];
 }
 
 /** The compose project of a server build on this computer (only the build runs in it; nothing is started). */
@@ -1361,14 +2252,18 @@ function sshTail(env: SetupEnv): string[] {
     '  exit 0',
     'fi',
   );
+  const many = sshMany(env);
   if (env.health.kind === 'http')
     out.push(
       'if ! wait_healthy "$HEALTH_TIMEOUT"; then',
       '  say "the site did not become healthy within ${HEALTH_TIMEOUT}s"',
-      '  die "the update failed (the previous version is put back when it can be)"',
+      many
+        ? `  die ${shq(`the site did not become healthy after restarting ${svcNames(buildUnits(env))} (every part is put back when it can be)`)}`
+        : '  die "the update failed (the previous version is put back when it can be)"',
       'fi',
     );
   out.push('FINISHED=1');
+  if (many) out.push(...buildUnits(env).map((u) => `say "released: $${u.svc} runs $${u.tag}"`));
   out.push('', 'done_line');
   return out;
 }
@@ -1592,12 +2487,39 @@ export function compileEnvScript(setup: DeliverySetup, env: SetupEnv): string {
 }
 
 /**
- * Build argument names (and the secret names they read) the generated scripts, the shell or Docker rely on. Checked after
+ * The scripts this generator wrote for the environment in an earlier release, before the build arguments of a server
+ * build moved into the build override. Only used to tell "an improved version is available" from a hand edit; never
+ * written. Empty when the environment's script did not change since. A later change to these scripts adds its earlier
+ * variant here.
+ */
+export function earlierScriptsOf(setup: DeliverySetup, env: SetupEnv): string[] {
+  if (env.mode !== 'guided' || env.runtime === 'direct' || env.ownScript) return [];
+  if (env.hosting !== 'ssh' || !env.app.build) return [];
+  // the release copy came with the current script, so an environment that has it never had an earlier one
+  if (env.steps.some((s) => s.kind === 'copy_runner_release')) return [];
+  // build settings on the server came with the current script, so it never had an earlier one
+  if (updateMethodOf(env) === 'build_on_server') return [];
+  // secret mounts came with the current script, so it never had an earlier one
+  if (hasBuildMounts(env)) return [];
+  return [sshScript(setup, env, { exportedBuildArgs: true })];
+}
+
+/**
+ * Build argument names, the secret names they read and every secret name of the environment (each is exported to the
+ * deploy script under its own name) that the generated scripts, the shell or Docker rely on. Checked after
  * parsing, not in the schema, so a stored setup with such a name still loads and shows the message. Never names a value.
  */
 export function reservedNameIssues(e: SetupEnv): string[] {
-  if (e.mode !== 'guided' || e.runtime === 'direct' || e.ownScript) return [];
-  const out: string[] = [];
+  const argsChecked = !(e.mode !== 'guided' || e.runtime === 'direct' || e.ownScript);
+  // every secret is exported to the deploy script under its own name; one a build argument reads is reported with it
+  const fromArgs = new Set(argsChecked ? buildSecretNames(e) : []);
+  const out: string[] = e.secrets
+    .filter((n) => !fromArgs.has(n))
+    .flatMap((n) => {
+      const why = reservedBuildArgReason(n);
+      return why ? [`${e.name}: the secret ${n} cannot be used: ${why}. Rename the secret.`] : [];
+    });
+  if (!argsChecked) return out;
   const builds = [
     { service: e.app.service, build: e.app.build },
     ...(e.app.alsoRebuild ?? []).map((x) => ({ service: x.service, build: x.build })),
@@ -1617,16 +2539,28 @@ export function reservedNameIssues(e: SetupEnv): string[] {
           );
       }
     }
+  for (const b of builds)
+    for (const m of b.build?.mounts ?? []) {
+      const why = reservedBuildArgReason(m.id);
+      if (why)
+        out.push(`${e.name}: the secret mount ${m.id} of "${b.service}" cannot be used: ${why}. Rename it.`);
+      const sWhy = reservedBuildArgReason(m.secret);
+      if (sWhy)
+        out.push(
+          `${e.name}: the secret mount ${m.id} of "${b.service}" reads the secret ${m.secret}, which cannot be used: ${sWhy}. Rename the secret.`,
+        );
+    }
   return out;
 }
 
 /**
  * Validates and compiles. `customScripts` holds the text of hand-written scripts of `custom` environments; a custom
- * environment without text keeps the file that is in `delivery/` now (`keep`).
+ * environment without text keeps the file that is in `delivery/` now (`keep`). `skipNameChecks` leaves out the reserved
+ * name check, for classifying the scripts already on disk only.
  */
 export function compileSetup(
   input: unknown,
-  opts: { customScripts?: Record<string, string> } = {},
+  opts: { customScripts?: Record<string, string>; skipNameChecks?: boolean } = {},
 ): CompileResult {
   const parsed = DeliverySetupSchema.safeParse(input);
   if (!parsed.success)
@@ -1644,7 +2578,7 @@ export function compileSetup(
       if (!e.app.appUrl)
         issues.push(`${e.name}: the health check uses the app address, but no app address is set`);
     }
-  for (const e of setup.environments) issues.push(...reservedNameIssues(e));
+  if (!opts.skipNameChecks) for (const e of setup.environments) issues.push(...reservedNameIssues(e));
   if (issues.length) return { ok: false, issues };
 
   const files: CompiledFile[] = [];

@@ -70,11 +70,12 @@ export const testingProjectors: Record<string, Projector> = {
       evidence: p.evidence,
     });
     await exec(tx, 'UPDATE cards SET env_parks = 0 WHERE id=$1', [p.cardId]);
-    // The bug child (created by the CardCreated in the same append) goes to the original builder first.
-    await exec(tx, 'UPDATE cards SET original_builder_agent_id = $2 WHERE id=$1', [
-      p.bugCardId,
-      card?.original_builder_agent_id ?? null,
-    ]);
+    // Legacy: the bug child (created by the CardCreated in the same append) goes to the original builder first.
+    if (p.bugCardId)
+      await exec(tx, 'UPDATE cards SET original_builder_agent_id = $2 WHERE id=$1', [
+        p.bugCardId,
+        card?.original_builder_agent_id ?? null,
+      ]);
   },
 
   TestReworkRequested: async (tx, e) => {

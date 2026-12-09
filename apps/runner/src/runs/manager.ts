@@ -8,6 +8,7 @@ import {
   fixedPorts,
   formatCommandLine,
   type IpcRpcResponse,
+  isSafeGitRef,
   isSafeRelativeDir,
   RUN_WORKTREE_KEEP_HOURS,
   type RunDeclaredService,
@@ -40,9 +41,10 @@ import picomatch from 'picomatch';
 import { z } from 'zod';
 import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
-import { git } from '../git/git.ts';
+import { git, hasCommit, hasRemote, revParse } from '../git/git.ts';
 import { AppIdentityError, type AppTokenProbe, appIdentityWire, bindPostAs } from '../git/identity.ts';
 import { droppedNote } from '../git/local-only.ts';
+import { originTipStrictIn, withMergeRepo } from '../git/merge-repo.ts';
 import { RebaseConflictError, RebaseError, type RebaseOpts, rebaseOntoBase } from '../git/rebase.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
 import { fillSubmodules, redactGitError } from '../git/submodule-fill.ts';
@@ -72,6 +74,7 @@ import {
   SERVICE_HOME,
   ServiceLauncher,
   sandboxCommand,
+  sandboxHostEnv,
   scopeCommand,
   scrubEnv,
   TEST_ROOT_ENV,
@@ -149,6 +152,8 @@ export interface RunManagerDeps {
   portRange(): PortRange;
   /** Directories for the front of PATH (the registered toolchains). */
   pathDirs?(): string[];
+  /** Variables of the registered and detected toolchains (JAVA_HOME, DOTNET_ROOT, ...), already checked by the registry. */
+  toolchainEnv?(): Record<string, string>;
   /** The shared Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH`) when it exists and the tool folder verified. */
   browsersPath?(): string | undefined;
   fetchImpl?: typeof fetch;
@@ -582,12 +587,8 @@ export class RunManager {
     }
   }
 
-  private async resolveCommit(clone: string, branch: string): Promise<string | null> {
-    for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`, branch]) {
-      const r = await git(clone, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-      if (r.exitCode === 0 && r.stdout.trim()) return r.stdout.trim();
-    }
-    return null;
+  private resolveCommit(clone: string, branch: string): Promise<string | null> {
+    return resolveRunCommit(clone, branch, this.deps.gitAuth);
   }
 
   /** `run.stop`: services are stopped in reverse start order, the run worktrees removed. Idempotent. */
@@ -1336,7 +1337,9 @@ export class RunManager {
 
   private baseEnv(sandboxed = false): Record<string, string> {
     const out: Record<string, string> = {};
-    if (sandboxed) Object.assign(out, scrubEnv(process.env));
+    // Sandboxed: named variables only (sandboxHostEnv). There is deliberately no way to inherit the whole host
+    // environment: a launch that needs more passes it by name (`extraEnv`, or a named entry in runs/sandbox-env.ts).
+    if (sandboxed) Object.assign(out, sandboxHostEnv(process.env, this.deps.toolchainEnv?.() ?? {}));
     else
       for (const [k, v] of Object.entries(process.env))
         if (v !== undefined && !k.startsWith('AOM_')) out[k] = v;
@@ -2844,3 +2847,29 @@ export const STOP_PROBLEM_RECHECK_MS = 30_000;
 
 /** Running setup steps (process handles are not part of the saved state). */
 const stepProcs = new Map<string, import('node:child_process').ChildProcess>();
+
+/**
+ * The commit a run starts from for `branch`: the local branch, else origin's tip read with ls-remote from the runner's
+ * private repository (fetched into the clone when missing), else a tag of that name. Never the clone's
+ * `refs/remotes/origin/<branch>` (sessions can point it anywhere) and never a bare name (which resolves those too).
+ */
+export async function resolveRunCommit(
+  clone: string,
+  branch: string,
+  gitAuth?: GitAuth,
+): Promise<string | null> {
+  if (!isSafeGitRef(branch)) return null;
+  const local = await revParse(clone, `refs/heads/${branch}^{commit}`);
+  if (local) return local;
+  if (await hasRemote(clone)) {
+    const url = (await git(clone, ['remote', 'get-url', 'origin'])).stdout.trim();
+    const a = gitAuth && url ? await gitAuth(url) : { args: [] as string[], env: {} };
+    const sha = await withMergeRepo(clone, (mr) => originTipStrictIn(mr, branch, a)).catch(() => null);
+    if (sha) {
+      if (!(await hasCommit(clone, sha)))
+        await git(clone, [...a.args, 'fetch', '--no-tags', '--', 'origin', branch], { env: a.env });
+      if (await hasCommit(clone, sha)) return sha;
+    }
+  }
+  return revParse(clone, `refs/tags/${branch}^{commit}`);
+}

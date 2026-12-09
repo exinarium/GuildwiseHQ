@@ -631,7 +631,28 @@ describe('unit tests at a builder handoff', () => {
     };
     const suite = (script: string) =>
       unit('shared', { cwd: '.', handoffCmd: ['sh', '-c', `${script} #`, '{files}'] });
-    const NOTE = "related scope too wide: ran the package's own tests; the full suite runs in Test";
+    // the project's post-merge unit run is off here (not sent): the note promises no later run
+    const NOTE = "related scope too wide: ran the package's own tests";
+
+    it('with the post-merge unit run off the note mentions no later run; on, it names the run after the merge', async () => {
+      const off = await runHandoffChecks({
+        ...base(fixture()),
+        changedPaths: ['src/core.ts'],
+        suites: [],
+        units: [suite('echo "Tests  4 passed (4)"; exit 0')],
+      });
+      expect(off.evidence[0]?.summary).toContain(NOTE);
+      expect(off.evidence[0]?.summary).not.toContain('in Test');
+      expect(off.evidence[0]?.summary).not.toContain('after the merge');
+      const on = await runHandoffChecks({
+        ...base(fixture()),
+        changedPaths: ['src/core.ts'],
+        suites: [],
+        units: [suite('echo "Tests  4 passed (4)"; exit 0')],
+        postMergeUnits: true,
+      });
+      expect(on.evidence[0]?.summary).toContain(`${NOTE}; the full unit suites run after the merge`);
+    });
 
     it('a file most tests reach runs only the directly covering tests and records the note and the counts', async () => {
       const wt = fixture();

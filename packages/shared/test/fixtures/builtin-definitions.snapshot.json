@@ -26,8 +26,8 @@
   {
     "kind": "role",
     "key": "builder",
-    "version": 11,
-    "sha256": "ed21a72f2f77c647859ce41e582c548acef961999f4a0bf133e987b362c78951"
+    "version": 12,
+    "sha256": "65f3b8afe41e75b468c2641ce95d952feaa0386afe033350ac092966b369b0a5"
   },
   {
     "kind": "role",
@@ -110,8 +110,8 @@
   {
     "kind": "role",
     "key": "reviewer",
-    "version": 14,
-    "sha256": "be841dec7dd4323902bea424306b1a26379f8072a330e849596ea977e97873de"
+    "version": 15,
+    "sha256": "4b34e04640f87bb37d59fcf0af55c052c499f9008ade43ebbc2bd047fc49850f"
   },
   {
     "kind": "role",
@@ -122,8 +122,8 @@
   {
     "kind": "role",
     "key": "tester",
-    "version": 16,
-    "sha256": "2c8900a4299b54f7c85715c80f7b21d230de1bbd23b5bab7b2c7d40fc593c179"
+    "version": 17,
+    "sha256": "37e2f3affd4dc1c1ce6f4b1657588b96c69a646e3342c3896f4cb1a678d267f1"
   },
   {
     "kind": "role",
@@ -169,12 +169,6 @@
   },
   {
     "kind": "workflow",
-    "key": "code-bugfix",
-    "version": 1,
-    "sha256": "dcd3ceca333c451c3e545458be81a744cd563f9250dfeec9b4634e5bc56d649e"
-  },
-  {
-    "kind": "workflow",
     "key": "code",
     "version": 1,
     "sha256": "a50036807c94594fa43fa2cbfc0337bbfcffd8770da66bb46c73543a5fd65ebb"
@@ -214,6 +208,12 @@
     "key": "code",
     "version": 7,
     "sha256": "8f782819f73c1f0464e14a1f7cc0e25e7d820ad114744b611f8eda1cacbbbacc"
+  },
+  {
+    "kind": "workflow",
+    "key": "code",
+    "version": 8,
+    "sha256": "14f98932a8fc37c463accdb49a758a18be4a3cefbf5d1cfabf6cf4fbcc56f3dd"
   },
   {
     "kind": "workflow",

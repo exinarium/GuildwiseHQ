@@ -5,10 +5,15 @@
 #   c/<service>        one running container: line 1 its id, line 2 its image, line 3 the project, line 4 the compose file(s)
 #   images/<name>      an image that exists here (a name with / : @ is stored with _)
 #   calls.log          every call, for the tests
-# The compose files are READ (a literal `image:`, the project directory), never written. A real image whose name starts with a
+# The compose files are READ (an `image:`, the project directory), never written; an image text with ${VAR} / ${VAR:-default}
+# / $VAR is resolved from the environment, then from the .env next to the first compose file, as compose does. A real image whose name starts with a
 # registry host named in FAKE_REAL_REGISTRY (for example 127.0.0.1:5050) is handed to the real docker: that is how the journey
 # talks to its throwaway registry. FAKE_REGISTRY_MAP="127.0.0.1:5050=host.docker.internal:5050" lets a pull on the "server" reach
-# that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull.
+# that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull, and for
+# several rebuilt services: fail-build-<service> (a compose build of that service fails), fail-load-<text> (loading an image whose
+# name contains <text> fails), fail-push-<text> and fail-pull-<text> (pushing or pulling an image whose name contains <text>
+# fails, on the side whose state folder has the file), exited-<service> and unhealthy-<service> (the container of that service shows "exited, code 1" or
+# an unhealthy Docker health status while it runs an image whose name contains the text inside that file).
 S="${FAKE_STATE:-/var/fakedocker}"
 # a fake ssh runs the "server" side with FAKE_SIDE=remote: that side has its own state folder
 [ "${FAKE_SIDE:-}" = remote ] && S="${FAKE_STATE_REMOTE:-$S}"
@@ -57,8 +62,8 @@ file_port() { # $1 file, $2 service: the published port of the first `- "X:Y"` u
 # which compose files and project this call named
 COMPOSE_FILES=(); PROJECT=
 parse_compose_args() {
-  while [ "${1:-}" = -p ] || [ "${1:-}" = -f ]; do
-    if [ "$1" = -p ]; then PROJECT=$2; else COMPOSE_FILES+=("$2"); fi
+  while [ "${1:-}" = -p ] || [ "${1:-}" = -f ] || [ "${1:-}" = --profile ]; do
+    if [ "$1" = -p ]; then PROJECT=$2; elif [ "$1" = -f ]; then COMPOSE_FILES+=("$2"); fi
     shift 2
   done
   REST=("$@")
@@ -66,7 +71,33 @@ parse_compose_args() {
 effective_image() { # $1 service: the last file that names an image wins (an override file comes after the compose file)
   local f img out=
   for f in "${COMPOSE_FILES[@]}"; do img=$(file_image "$f" "$1"); [ -n "$img" ] && out=$img; done
-  printf %s "$out"
+  resolve_vars "$out"
+}
+# the last value of a variable in the project's .env (the folder of the first compose file), as compose reads it: a leading
+# `export ` and the quotes are dropped, a CR at the end of the line is ignored
+env_file_value() { # $1 variable
+  local envf
+  envf="$(dirname -- "${COMPOSE_FILES[0]:-.}")/.env"
+  [ -f "$envf" ] || return 0
+  awk -v v="$1" '{ sub(/\r$/, ""); l = $0; sub(/^[ \t]*(export[ \t]+)?/, "", l); if (index(l, v "=") != 1) next
+    val = substr(l, length(v) + 2); gsub(/^["\x27]|["\x27]$/, "", val); last = val } END { printf "%s", last }' "$envf"
+}
+# ${VAR}, ${VAR:-default} and $VAR in an image text, resolved the way compose does (the environment first, then .env; unset or
+# empty takes the default). Only a text with a $ in it is changed, so literal images behave as before.
+resolve_vars() { # $1 text
+  local v=$1 pre name def post val n=0
+  local re1='^(.*)\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}(.*)$' re2='^(.*)\$([A-Za-z_][A-Za-z0-9_]*)(.*)$'
+  while [ "$n" -lt 10 ]; do
+    n=$((n + 1))
+    if [[ $v =~ $re1 ]]; then pre=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}; def=${BASH_REMATCH[4]}; post=${BASH_REMATCH[5]}
+    elif [[ $v =~ $re2 ]]; then pre=${BASH_REMATCH[1]}; name=${BASH_REMATCH[2]}; def=; post=${BASH_REMATCH[3]}
+    else break; fi
+    val=$(printenv "$name" 2>/dev/null) || val=
+    [ -n "$val" ] || val=$(env_file_value "$name")
+    [ -n "$val" ] || val=$def
+    v="$pre$val$post"
+  done
+  printf %s "$v"
 }
 
 serve() { # the app answers /ready on its published port, from a tiny web server (busybox httpd, else python)
@@ -99,6 +130,12 @@ case "$cmd" in
     for f in "$S"/c/*; do
       if [ -f "$f" ] && [ "$(sed -n 1p "$f")" = "$id" ]; then
         case "$fmt" in
+          # image|status|exit code|health (the State of a container)
+          *State.Status*)
+            svc=$(basename "$f"); img=$(sed -n 2p "$f"); st=running; code=0; hl=
+            [ -f "$S/exited-$svc" ] && case "$img" in *"$(cat "$S/exited-$svc")"*) st=exited; code=1 ;; esac
+            [ -f "$S/unhealthy-$svc" ] && case "$img" in *"$(cat "$S/unhealthy-$svc")"*) hl=unhealthy ;; esac
+            echo "$img|$st|$code|$hl" ;;
           # config_files|working_dir|project|environment_file (the labels `docker compose` writes)
           *Labels*)
             if [ -f "$S/labels" ]; then cat "$S/labels"
@@ -130,14 +167,26 @@ case "$cmd" in
     first=$(head -n 1); name=${first#FAKEIMAGE }
     cat > /dev/null
     [ "$name" != "$first" ] || { echo "invalid tar header" >&2; exit 1; }
+    for sw in "$S"/fail-load-*; do
+      [ -f "$sw" ] || continue
+      case "$name" in *"${sw##*/fail-load-}"*) echo "Error response from daemon: write error loading $name" >&2; exit 1 ;; esac
+    done
     printf %s "$name" > "$(img_file "$name")"; echo "Loaded image: $name"; exit 0 ;;
   push)
     [ -f "$(img_file "$1")" ] || { echo "An image does not exist locally with the tag: $1" >&2; exit 1; }
+    for sw in "$S"/fail-push-*; do
+      [ -f "$sw" ] || continue
+      case "$1" in *"${sw##*/fail-push-}"*) echo "denied: requested access to the resource is denied ($1)" >&2; exit 1 ;; esac
+    done
     [ -n "${FAKE_REGISTRY_FILE:-}" ] && echo "$1" >> "$FAKE_REGISTRY_FILE"
     echo "pushed $1"; exit 0 ;;
   pull)
     name=$1
     [ -f "$S/no-pull" ] && { echo "Error response from daemon: pull access denied for $name" >&2; exit 1; }
+    for sw in "$S"/fail-pull-*; do
+      [ -f "$sw" ] || continue
+      case "$name" in *"${sw##*/fail-pull-}"*) echo "Error response from daemon: pull access denied for $name" >&2; exit 1 ;; esac
+    done
     host=${name%%/*}; rest=${name#*/}; repo=${rest%:*}; tag=${rest##*:}
     to=$host
     if [ -n "${FAKE_REGISTRY_MAP:-}" ] && [ "${FAKE_REGISTRY_MAP%%=*}" = "$host" ]; then to=${FAKE_REGISTRY_MAP#*=}; fi
@@ -174,13 +223,22 @@ case "$cmd" in
       ps) [ "${1:-}" = -q ] && shift; svc=${1:-}; [ -f "$S/c/$svc" ] && sed -n 1p "$S/c/$svc"; exit 0 ;;
       build)
         svc=${*: -1}
+        # what this build got: its AOM_BA_* environment and the compose files it was given
+        if [ -n "${FAKE_ROOT:-}" ]; then
+          { env | grep '^AOM_BA_' | sort || true; } > "$FAKE_ROOT/build-env-$svc"
+          cat "${COMPOSE_FILES[@]}" > "$FAKE_ROOT/build-files-$svc" 2>/dev/null || true
+        fi
+        [ -f "$S/fail-build-$svc" ] && { echo "build: the build of $svc failed" >&2; exit 1; }
         ctx=; for f in "${COMPOSE_FILES[@]}"; do c=$(file_build_ctx "$f" "$svc"); [ -n "$c" ] && ctx=$c; done
         img=$(effective_image "$svc")
         [ -n "$ctx" ] && [ -d "$ctx" ] || { echo "build: no build context for $svc" >&2; exit 1; }
         [ -n "$img" ] || { echo "build: no image name for $svc" >&2; exit 1; }
         printf %s "$img" > "$(img_file "$img")"; echo "built $img from $ctx"; exit 0 ;;
       up)
-        svc=${*: -1}
+       # every service named on the call (the arguments that are not flags), each handled as if it was called alone
+       svcs=(); for a in "$@"; do case "$a" in -*) ;; *) svcs+=("$a") ;; esac; done
+       [ "${#svcs[@]}" -gt 0 ] || svcs=("${*: -1}")
+       for svc in "${svcs[@]}"; do
         img=$(effective_image "$svc")
         build=0; for a in "$@"; do [ "$a" = --build ] && build=1; done
         if [ "$build" = 1 ]; then
@@ -198,6 +256,7 @@ case "$cmd" in
           printf '%s\n%s\n%s\n%s\n%s\n' "$(newid)" "$img" "${PROJECT:-$(basename "$(dirname "$first")")}" "$(IFS=,; echo "${COMPOSE_FILES[*]}")" "$port" > "$S/c/$svc"
         fi
         [ -n "$port" ] && serve "$port"
+       done
         exit 0 ;;
       exec)
         [ "${1:-}" = -T ] && shift

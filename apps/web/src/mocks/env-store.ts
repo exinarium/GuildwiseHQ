@@ -18,7 +18,9 @@ import {
  * Scenarios: `empty` (default), `proposal` (DevOps has a suggestion with questions), `waiting` (saved, nobody tried it),
  * `ready` (test site tried), `approved` (everything approved and live), `p5` (a local stack and a server whose stack lives
  * under /home/administrator, a literal image tag, a duplicate place, an unfinished draft, an old file), `failed`,
- * `offline` (a server nobody can sign in to), `member` (read-only), `old` (the runner needs an update), `improved`.
+ * `offline` (a server nobody can sign in to), `member` (read-only), `old` (the runner needs an update), `improved`,
+ * `improved-build` (a server that builds here with build settings, its script written by an earlier release: improved, not
+ * edited by hand).
  */
 
 export const WS = '00000000-0000-4000-8000-0000000000a1';
@@ -225,7 +227,7 @@ function seed(scenario: string): Store {
     runs: {},
     member: scenario === 'member' || localStorage.getItem('aom-mock-member') === '1',
     old: scenario === 'old',
-    improved: scenario === 'improved',
+    improved: scenario === 'improved' || scenario === 'improved-build',
   };
   const saved = (setup: DeliverySetup, status: Store['status'], tried: string[]): Store => ({
     ...base,
@@ -242,6 +244,14 @@ function seed(scenario: string): Store {
     case 'waiting':
     case 'improved':
       return { ...saved(norm([uatEnv(), prodEnv()]), 'observed', []), targets: [office({}), vps({})] };
+    case 'improved-build': {
+      const p = prodEnv();
+      const built = {
+        ...p,
+        app: { ...p.app, build: { target: 'runtime', args: [{ name: 'RUNNER_RELEASE', value: 'own-key' }] } },
+      };
+      return { ...saved(norm([uatEnv(), built]), 'observed', []), targets: [office({}), vps({})] };
+    }
     case 'ready':
       return { ...saved(norm([uatEnv(), prodEnv()]), 'observed', ['uat']), targets: [office({}), vps({})] };
     case 'approved':

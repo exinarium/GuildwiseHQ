@@ -309,6 +309,7 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
   },
   'deploy.progress': { ...env('deploy.progress'), runId: U.d, phase: 'started' },
   'ci.progress': { ...env('ci.progress'), runId: U.d, phase: 'started' },
+  'postmerge.progress': { ...env('postmerge.progress'), runId: U.d, phase: 'started' },
   'token.rotate': { ...env('token.rotate') },
   'storage.report': {
     ...env('storage.report'),
@@ -379,6 +380,14 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     sha: 'a'.repeat(40),
     files: [{ path: '.github/workflows/ci.yml', text: 'on: push\n' }],
     skipped: [{ path: '.github/workflows/link.yml', reason: 'symlink' }],
+  },
+  'ci.log.fetch.result': {
+    ...env('ci.log.fetch.result'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    ok: true,
+    text: '## step 1 "Test"\nok\n',
+    totalBytes: 20,
+    truncated: false,
   },
   ack: { ...env('ack'), ackOf: U.d },
 };
@@ -513,6 +522,13 @@ const serverToRunner: Record<string, Record<string, unknown>> = {
     dirs: [{ path: '.github/workflows', extensions: ['.yml', '.yaml'] }],
     files: [],
     deadlineMs: 29000,
+  },
+  'ci.log.fetch': {
+    ...env('ci.log.fetch'),
+    requestId: '11111111-1111-4111-8111-111111111111',
+    runId: '22222222-2222-4222-8222-222222222222',
+    job: 0,
+    deadlineMs: 14000,
   },
   command: {
     ...env('command'),

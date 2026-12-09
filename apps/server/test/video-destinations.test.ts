@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -34,7 +34,18 @@ import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-tea
 import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
 
-type Step = 'ok' | 'auth' | 'retry' | 'final' | 'processing' | 'igtransient' | 'igfile' | 'igcontainer';
+type Step =
+  | 'ok'
+  | 'auth'
+  | 'retry'
+  | 'final'
+  | 'processing'
+  | 'igtransient'
+  | 'igfile'
+  | 'igcontainer'
+  | 'igerror'
+  | 'igfetch'
+  | 'handed';
 
 /** Every destination at once, scripted per network. Nothing here reaches a real network. */
 class FakeDestinations implements VideoDestinationClient {
@@ -54,10 +65,49 @@ class FakeDestinations implements VideoDestinationClient {
     maxVideoPostDurationSec: 600,
   };
   igError = false;
+  /** Runs inside every publish call, before the scripted step (Meta fetching the signed address, for example). */
+  onPublish: ((p: DestinationPayload, io: DestinationIO) => Promise<void>) | null = null;
   async publish(p: DestinationPayload, io: DestinationIO): Promise<DestinationOutcome> {
     this.payloads.push(p);
-    this.resumed.push({ ...io.state });
+    // the destination's own progress; the signed-address grant the worker issues for Instagram is not part of it
+    const { igMedia: _grant, ...progress } = io.state;
+    this.resumed.push(progress);
+    if (this.onPublish) await this.onPublish(p, io);
     const step = this.script[p.network]?.shift() ?? 'ok';
+    if (step === 'igerror') {
+      // the container went to ERROR after Meta fetched the file: the file was refused
+      const e = new DestinationError(
+        'file',
+        'Instagram could not process the video: ERROR Error: 2207026',
+        'ig_container_error',
+      );
+      e.diagnosis = {
+        at: '2026-12-09T14:00:00.000Z',
+        stage: 'processing',
+        httpStatus: 200,
+        errorType: null,
+        errorCode: null,
+        message: null,
+        debugInfo: null,
+        fbtraceId: `trace-err-${this.payloads.filter((x) => x.network === p.network).length}`,
+        body: null,
+        container: { id: 'c-1', statusCode: 'ERROR', status: 'Error: 2207026' },
+      };
+      throw e;
+    }
+    if (step === 'igfetch')
+      throw new DestinationError(
+        'retry',
+        'Instagram could not process the video: ERROR Error: 2207052',
+        'ig_fetch_failed',
+        IG_PROCESSING_ATTEMPTS,
+      );
+    if (step === 'handed') {
+      // Meta has the address and is fetching/processing: the upload request answered, not published yet
+      io.state.igUploaded = true;
+      await io.save();
+      return { done: false, retryInMs: 60_000, note: `${p.network} is still processing the video` };
+    }
     if (step === 'auth') throw new DestinationError('auth', 'HTTP 401: token expired');
     if (step === 'retry') throw new DestinationError('retry', 'HTTP 503: try later');
     if (step === 'final') throw new DestinationError('final', 'HTTP 400: the video is not acceptable');
@@ -143,6 +193,7 @@ class FakeDestinations implements VideoDestinationClient {
     this.refreshes = [];
     this.revoked = [];
     this.igError = false;
+    this.onPublish = null;
   }
 }
 
@@ -974,6 +1025,117 @@ describe('errors', () => {
     expect(igFiles().at(-1)).toMatch(/\/short\.mp4$/);
   });
 
+  describe('a share that failed after the Reels copy was made', () => {
+    const retryIg = (id: string) => api('POST', `/api/platform/video/posts/${id}/shares/instagram/retry`);
+    const retryEvents = async (id: string) =>
+      (
+        await q(`SELECT payload FROM events WHERE stream_id=$1 AND type='VideoRetryRequested' ORDER BY seq`, [
+          `video-${id}`,
+        ])
+      ).map((e) => e.payload.what);
+
+    it('a non-file final error on the copy: the retry is accepted, audited and sends the same copy', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-final', ['instagram']);
+      await tick(); // the copy is sent and refused with a final (non-file) error
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      expect(f?.detail?.igFallback).toMatchObject({ status: 'made' });
+      expect(f?.detail?.fileRejection).toMatchObject({ kind: 'rejected_compliant' });
+      const dto = (await post(p.id)).shares.find((x: { network: string }) => x.network === 'instagram');
+      expect(dto.reelsCopy).toMatchObject({ status: 'made', downloadable: true });
+      const r = await retryIg(p.id);
+      expect(r.status).toBe(200);
+      expect(await retryEvents(p.id)).toEqual(['upload']);
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted' });
+      expect(copy.calls).toBe(1);
+      expect(igFiles().map((x) => x?.split('/').at(-1))).toEqual([
+        'short.mp4',
+        'instagram-reels.mp4',
+        'instagram-reels.mp4',
+      ]);
+    });
+
+    it('the copy is gone: the retry makes it again and sends it, never the refused original', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-gone', ['instagram']);
+      await tick();
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      rmSync(join(videoDir, f?.detail?.igFallback?.file), { force: true });
+      const r = await retryIg(p.id);
+      expect(r.status).toBe(200);
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(copy.calls).toBe(2);
+      expect(
+        igFiles()
+          .slice(1)
+          .every((x) => /\/instagram-reels\.mp4$/.test(x as string)),
+      ).toBe(true);
+      expect(igFiles()).toHaveLength(3);
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted', file: null });
+    });
+
+    it('the copy is gone and cannot be made again: failed, transcode_failed, and the original is not sent', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'final'];
+      const { p } = await setup('ig-made-gone-fail', ['instagram']);
+      await tick();
+      rmSync(join(videoDir, (await share(p.id, 'instagram'))?.detail?.igFallback?.file), { force: true });
+      expect((await retryIg(p.id)).status).toBe(200);
+      copy.fail = true;
+      await tick();
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('failed');
+      expect(s?.error).toMatch(/Reels copy was gone and could not be made again: ffmpeg failed: boom/);
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'transcode_failed', file: null });
+      expect(s?.detail?.fileRejection).toMatchObject({ kind: 'rejected_compliant' });
+      expect(igFiles()).toHaveLength(2);
+    });
+
+    it('the deadline passed right after the copy was made: the retry is accepted and sends the copy', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['retry', 'igfile'];
+      const { p } = await setup('ig-made-deadline', ['instagram']);
+      expect((await share(p.id, 'instagram'))?.status).toBe('pending');
+      // the window has 30 seconds left: the copy is made, but there is no time to send it
+      await q(
+        `UPDATE social_shares SET created_at = now() - interval '5 hours 59 minutes 30 seconds',
+                next_attempt_at = now() - interval '5 seconds'
+          WHERE post_id=$1 AND network='instagram'`,
+        [p.id],
+      );
+      await tick();
+      const f = await share(p.id, 'instagram');
+      expect(f?.status).toBe('failed');
+      expect(f?.error).toMatch(/gave up 6 hours after the slot/);
+      expect(f?.detail?.igFallback).toMatchObject({ status: 'made' });
+      expect((await retryIg(p.id)).status).toBe(200);
+      await tick();
+      expect((await share(p.id, 'instagram'))?.status).toBe('sent');
+      expect(copy.calls).toBe(1);
+      expect(igFiles().at(-1)).toMatch(/\/instagram-reels\.mp4$/);
+    });
+
+    it('Instagram refusing the copy file itself still needs a new render', async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = ['igfile', 'igfile'];
+      const { p } = await setup('ig-made-refused', ['instagram']);
+      await tick();
+      expect((await share(p.id, 'instagram'))?.detail?.igFallback).toMatchObject({ status: 'refused' });
+      const r = await retryIg(p.id);
+      expect([r.status, r.body.error.code]).toEqual([409, 'needs_rerender']);
+      expect(await retryEvents(p.id)).toEqual([]);
+    });
+  });
+
   it('a check that cannot run fails the share without a retry', async () => {
     dest.script.instagram = ['igfile', 'igfile'];
     reels.next = () => {
@@ -1228,6 +1390,23 @@ describe("the Instagram Reel cover (the article's composed square)", () => {
     const f = await share(p.id, 'instagram');
     expect([f?.status, f?.error]).toEqual(['failed', 'HTTP 400: the video is not acceptable']);
     expect(f?.detail.igCover?.status).toBe('sent');
+  });
+
+  it('a container ERROR while the Reel carries its cover is the cover refused, not the file: no Reels copy', async () => {
+    await composedArticle('igc-error');
+    dest.script.instagram = ['igerror'];
+    const p = await setup('igc-error', ['instagram']);
+    const f = await share(p.id, 'instagram');
+    expect(f?.status).toBe('failed');
+    expect(f?.error).toMatch(
+      /^Instagram did not post the Reel with its cover image: .*Use Retry to post it without/,
+    );
+    expect(f?.detail.igCover).toMatchObject({ status: 'refused' });
+    expect(f?.detail.metaDiagnosis).toMatchObject({ stage: 'processing' });
+    expect(f?.detail).not.toHaveProperty('igFallback');
+    expect(f?.detail?.dest?.igMedia).toBeUndefined();
+    expect(copy.calls).toBe(0);
+    expect(reels.calls).toBe(0);
   });
 });
 
@@ -1499,6 +1678,203 @@ describe('the signed media URL', () => {
     // not approved any more
     await q(`UPDATE video_posts SET status='in_review' WHERE id=$1`, [p.id]);
     expect((await t.req('GET', path)).status).toBe(404);
+  });
+});
+
+describe('the signed Instagram address (Meta fetches the Reel itself)', () => {
+  const igPayloads = () => dest.payloads.filter((x) => x.network === 'instagram');
+  const urlPath = (u: string | undefined) => new URL(u as string).pathname;
+  const start = async (ref: string, destinations = ['instagram']) => {
+    const p = await submit(ref);
+    await ok(sched(p.id, { mode: 'now', destinations }));
+    await tick();
+    return p;
+  };
+  const due = (id: string) =>
+    q(`UPDATE social_shares SET next_attempt_at = now() - interval '5 seconds' WHERE post_id=$1`, [id]);
+  const sign = async (postId: string, grant: string, exp: number) => {
+    return createHmac('sha256', await signingKey(t.app.ctx, 'video-media'))
+      .update(`video-media|share|${postId}|instagram|${grant}|${exp}`)
+      .digest('base64url');
+  };
+
+  it('serves that one file while Meta fetches it (Range, HEAD, no-store, noindex), with the grant on record first', async () => {
+    const seen: Array<{ status: number; grant: unknown }> = [];
+    dest.onPublish = async (pl, io) => {
+      if (pl.network !== 'instagram' || !pl.instagramVideoUrl) return;
+      seen.push({
+        status: (await t.req('GET', urlPath(pl.instagramVideoUrl))).status,
+        grant: (io.state.igMedia as { grant?: string } | undefined)?.grant,
+      });
+    };
+    dest.script.instagram = ['handed', 'processing'];
+    const p = await start('igm-serve', ['instagram', 'facebook']);
+    const url = igPayloads()[0]?.instagramVideoUrl;
+    expect(url).toMatch(
+      new RegExp(
+        `^https?://[^/]+/api/public/video-media/s/${p.id}/[A-Za-z0-9_-]{22}/\\d+/[A-Za-z0-9_-]{43}/video\\.mp4$`,
+      ),
+    );
+    expect(seen).toEqual([{ status: 200, grant: urlPath(url).split('/')[6] }]);
+    // no other destination gets an Instagram address
+    expect(dest.payloads.find((x) => x.network === 'facebook')).not.toHaveProperty('instagramVideoUrl');
+    const s = await share(p.id, 'instagram');
+    expect(s?.detail?.dest?.igMedia).toMatchObject({
+      file: 'original',
+      exp: Number(urlPath(url).split('/')[7]),
+    });
+    const path = urlPath(url);
+    const full = await t.req('GET', path);
+    expect(full.status).toBe(200);
+    expect(full.headers['cache-control']).toBe('no-store');
+    expect(full.headers['x-robots-tag']).toMatch(/noindex/);
+    expect(full.headers['content-type']).toBe('video/mp4');
+    expect(full.headers['content-length']).toBe('1400');
+    const part = await t.req('GET', path, { headers: { range: 'bytes=0-9' } });
+    expect(part.status).toBe(206);
+    expect((await t.req('HEAD', path)).status).toBe(200);
+    // still processing: the address is kept and no new one is issued
+    await due(p.id);
+    await tick();
+    expect(igPayloads()).toHaveLength(2);
+    expect(igPayloads()[1]).not.toHaveProperty('instagramVideoUrl');
+    expect((await t.req('GET', path)).status).toBe(200);
+  });
+
+  it('is 403 for a tampered signature, another exp or grant, an expired link and one that lives too long; 404 when malformed', async () => {
+    dest.script.instagram = ['handed'];
+    const p = await start('igm-403');
+    const path = urlPath(igPayloads()[0]?.instagramVideoUrl);
+    const parts = path.split('/');
+    const [grant, exp, sig] = [parts[6] as string, Number(parts[7]), parts[8] as string];
+    const at = (g: string, e: number | string, s: string) =>
+      t.req('GET', `/api/public/video-media/s/${p.id}/${g}/${e}/${s}/video.mp4`).then((r) => r.status);
+    expect(await at(grant, exp, sig)).toBe(200);
+    expect(await at(grant, exp, `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`)).toBe(403);
+    expect(await at(grant, exp + 1, sig)).toBe(403);
+    expect(await at(`${grant.slice(0, -1)}${grant.endsWith('A') ? 'B' : 'A'}`, exp, sig)).toBe(403);
+    // another post id with the same signature
+    expect(
+      (await t.req('GET', `/api/public/video-media/s/${randomUUID()}/${grant}/${exp}/${sig}/video.mp4`))
+        .status,
+    ).toBe(403);
+    // correctly signed, but for another grant than the one on record
+    const other = 'B'.repeat(22);
+    expect(await at(other, exp, await sign(p.id, other, exp))).toBe(403);
+    // correctly signed with the grant on record, but living 30 minutes: refused
+    const far = Math.floor(Date.now() / 1000) + 30 * 60;
+    expect(await at(grant, far, await sign(p.id, grant, far))).toBe(403);
+    // the render link's signature does not open a share path
+    const renderSig = createHmac('sha256', await signingKey(t.app.ctx, 'video-media'))
+      .update(`video-media|${p.id}|${exp}`)
+      .digest('base64url');
+    expect(await at(grant, exp, renderSig)).toBe(403);
+    // malformed and other paths: 404, nothing listed
+    for (const bad of [
+      `/api/public/video-media/s/${p.id}/${grant}/${exp}/${sig}/other.mp4`,
+      `/api/public/video-media/s/${p.id}/../${grant}/${exp}/${sig}/video.mp4`,
+      `/api/public/video-media/s/not-a-uuid/${grant}/${exp}/${sig}/video.mp4`,
+      `/api/public/video-media/s/${p.id}/short/${exp}/${sig}/video.mp4`,
+      `/api/public/video-media/s/${p.id}/${grant}/${exp}/`,
+      `/api/public/video-media/s/${p.id}/`,
+      '/api/public/video-media/s/',
+      '/api/public/video-media/',
+    ])
+      expect((await t.req('GET', bad)).status, bad).toBe(404);
+    // expired: about 15 minutes after it was issued
+    t.clock.advance(16 * 60_000);
+    expect(await at(grant, exp, sig)).toBe(403);
+    t.clock.setOffset(0);
+    expect(await at(grant, exp, sig)).toBe(200);
+  });
+
+  it('stops working once the share is sent or failed, and a new attempt gets a new address', async () => {
+    dest.script.instagram = ['handed', 'ok'];
+    const p = await start('igm-end');
+    const path = urlPath(igPayloads()[0]?.instagramVideoUrl);
+    expect((await t.req('GET', path)).status).toBe(200);
+    // a share that ended (failed) serves nothing, even with the grant still stored
+    await q(`UPDATE social_shares SET status='failed' WHERE post_id=$1 AND network='instagram'`, [p.id]);
+    expect((await t.req('GET', path)).status).toBe(403);
+    await q(`UPDATE social_shares SET status='pending' WHERE post_id=$1 AND network='instagram'`, [p.id]);
+    expect((await t.req('GET', path)).status).toBe(200);
+    await due(p.id);
+    await tick();
+    const s = await share(p.id, 'instagram');
+    expect(s?.status).toBe('sent');
+    expect(s?.detail?.dest?.igMedia).toBeUndefined();
+    expect((await t.req('GET', path)).status).toBe(403);
+
+    // a failure before the hand-over revokes the address; the retry gets a new one
+    dest.script.instagram = ['retry', 'igfetch', 'final'];
+    const q2 = await start('igm-retry');
+    const first = urlPath(igPayloads().at(-1)?.instagramVideoUrl);
+    expect((await share(q2.id, 'instagram'))?.detail?.dest?.igMedia).toBeUndefined();
+    expect((await t.req('GET', first)).status).toBe(403);
+    await due(q2.id);
+    await tick();
+    const second = urlPath(igPayloads().at(-1)?.instagramVideoUrl);
+    expect(second).not.toBe(first);
+    expect((await t.req('GET', second)).status).toBe(403);
+    await due(q2.id);
+    await tick();
+    const third = urlPath(igPayloads().at(-1)?.instagramVideoUrl);
+    expect(new Set([first, second, third]).size).toBe(3);
+    const f = await share(q2.id, 'instagram');
+    expect(f?.status).toBe('failed');
+    expect(f?.detail?.dest?.igMedia).toBeUndefined();
+    expect((await t.req('GET', third)).status).toBe(403);
+  });
+
+  for (const step of ['igfile', 'igerror'] as const) {
+    it(`${step === 'igfile' ? 'a ProcessingFailedError' : 'a container ERROR'}: one Reels copy, sent once through a new address that serves the copy`, async () => {
+      reels.next = passedCheck;
+      dest.script.instagram = [step, 'ok'];
+      const fetched: Array<{ path: string; status: number; length: string | undefined }> = [];
+      dest.onPublish = async (pl) => {
+        if (pl.network !== 'instagram' || !pl.instagramVideoUrl) return;
+        const r = await t.req('GET', urlPath(pl.instagramVideoUrl));
+        fetched.push({
+          path: urlPath(pl.instagramVideoUrl),
+          status: r.status,
+          length: r.headers['content-length'] as string | undefined,
+        });
+      };
+      const p = await start(`igm-copy-${step}`);
+      expect(copy.calls).toBe(1);
+      expect(igPayloads()).toHaveLength(2);
+      expect(fetched.map((f) => [f.status, f.length])).toEqual([
+        [200, '1400'], // the original
+        [200, '500'], // the strict Reels copy
+      ]);
+      expect(fetched[1]?.path).not.toBe(fetched[0]?.path);
+      expect((await t.req('GET', fetched[0]?.path as string)).status).toBe(403);
+      expect((await t.req('GET', fetched[1]?.path as string)).status).toBe(403);
+      const s = await share(p.id, 'instagram');
+      expect(s?.status).toBe('sent');
+      expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted' });
+    });
+  }
+
+  it('a container ERROR on the copy as well: no third attempt, both diagnoses kept, the owner is told with the download', async () => {
+    reels.next = passedCheck;
+    dest.script.instagram = Array(5).fill('igerror');
+    const p = await start('igm-copy-twice');
+    for (let i = 0; i < 3; i++) await tick();
+    expect(copy.calls).toBe(1);
+    expect(igPayloads()).toHaveLength(2);
+    const f = await share(p.id, 'instagram');
+    expect(f?.status).toBe('failed');
+    expect(f?.detail?.igFallback).toMatchObject({
+      status: 'refused',
+      original: { diagnosis: { stage: 'processing', fbtraceId: 'trace-err-1' } },
+      copy: { diagnosis: { stage: 'processing', fbtraceId: 'trace-err-2' } },
+    });
+    expect(mail.sent.some((m) => /by hand/.test(JSON.stringify(m)))).toBe(true);
+    expect(
+      (await api('GET', `/api/platform/video/posts/${p.id}/shares/instagram/reels-copy.mp4`)).status,
+    ).toBe(200);
+    expect(f?.detail?.dest?.igMedia).toBeUndefined();
   });
 });
 

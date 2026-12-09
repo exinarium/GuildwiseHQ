@@ -9,6 +9,9 @@ import {
   isKeyScope,
   isOrgManager,
   isResearchStage,
+  type KnownEnvFailure,
+  KnownEnvFailuresSchema,
+  knownFailuresOf,
   LocalTestServicesSchema,
   normalizeProjectPath,
   normalizeRemoteUrl,
@@ -27,7 +30,6 @@ import { requireStepUp } from '../auth/step-up.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { ensureBusinessWorkflows } from '../catalogue/business-workflows.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
-import { lineageKey } from '../catalogue/project-workflows.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -69,13 +71,6 @@ export async function createProject(
   await withAppendTx(ctx.pool, async (tx) => {
     await assertWithinLimit(ctx, tx, org.id, 'projects');
     const workflowKey = input.workflowKey ?? ctx.config.defaultWorkflow;
-    // `code-bugfix` runs only the bug cards a failed test files under a code card (Convert refuses it too)
-    const requested = await resolveWorkflow(tx, org.id, workflowKey);
-    if (requested && lineageKey(requested.definition) === 'code-bugfix')
-      throw badRequest(
-        'not_a_project_workflow',
-        'the code-bugfix workflow only runs bug cards of code projects',
-      );
     if (!(await resolveWorkflow(tx, org.id, workflowKey))) {
       throw badRequest('unknown_workflow', `workflow '${workflowKey}' does not exist`);
     }
@@ -396,6 +391,93 @@ export async function setRegressionLoop(
         {
           streamId: streamId.project(projectId),
           event: { type: 'ProjectRegressionLoopSet', payload: { projectId, enabled, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/**
+ * "Run the full unit suites after each merge": the project's Owner or an organization Owner/Admin turns the post-merge
+ * unit run off or on (default on). Separate from the full E2E suite setting.
+ */
+export async function setPostMergeUnits(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  org: { id: string; role: OrgRole | null },
+  projectId: string,
+  enabled: boolean,
+) {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    const orgAdmin = isOrgManager({ orgRole: org.role }) && org.id === p.org_id;
+    if (p.my_role !== 'owner' && !orgAdmin)
+      throw forbidden('only the project Owner or an organization Owner or Admin can do this');
+    if ((p.post_merge_units ?? true) === enabled) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: { type: 'ProjectPostMergeUnitsSet', payload: { projectId, enabled, by: user.id } },
+          actor: userActor(user.id),
+          scope: projectScope(p.org_id, projectId),
+        },
+      ],
+      { tx },
+    );
+  });
+}
+
+/**
+ * The known environment-only failures of the project (tests that always fail in a given environment): shown as known
+ * after a merge, never a bug card. The project's Owner or an organization Owner/Admin edits the list.
+ */
+export async function setPostMergeKnownFailures(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  org: { id: string; role: OrgRole | null },
+  projectId: string,
+  entries: Array<Omit<KnownEnvFailure, 'id'> & { id?: string | undefined }>,
+) {
+  await withAppendTx(ctx.pool, async (tx) => {
+    const p = await loadVisibleProject(tx, user.id, projectId);
+    const orgAdmin = isOrgManager({ orgRole: org.role }) && org.id === p.org_id;
+    if (p.my_role !== 'owner' && !orgAdmin)
+      throw forbidden('only the project Owner or an organization Owner or Admin can do this');
+    const parsed = KnownEnvFailuresSchema.safeParse(entries.map((e) => ({ ...e, id: e.id ?? randomUUID() })));
+    if (!parsed.success)
+      throw badRequest('invalid_known_failures', parsed.error.issues[0]?.message ?? 'invalid list');
+    const list = parsed.data;
+    const keys = new Set<string>();
+    for (const e of list) {
+      const k = `${e.repoId ?? '*'}|${e.suite.toLowerCase()}|${e.file}|${e.test}`;
+      if (keys.has(k))
+        throw badRequest('duplicate_known_failure', `"${e.file}" is listed twice for ${e.suite}`);
+      keys.add(k);
+    }
+    const repoIds = [...new Set(list.flatMap((e) => (e.repoId ? [e.repoId] : [])))];
+    if (repoIds.length > 0) {
+      const found = await rows(
+        tx,
+        'SELECT id FROM project_repos WHERE project_id=$1 AND id = ANY($2::uuid[]) AND removed_at IS NULL',
+        [projectId, repoIds],
+      );
+      if (found.length !== repoIds.length)
+        throw badRequest('unknown_repo', 'a repository is not part of this project');
+    }
+    const row = await one(tx, 'SELECT post_merge_known_failures FROM projects WHERE id=$1', [projectId]);
+    if (JSON.stringify(knownFailuresOf(row?.post_merge_known_failures)) === JSON.stringify(list)) return;
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.project(projectId),
+          event: {
+            type: 'ProjectPostMergeKnownFailuresSet',
+            payload: { projectId, entries: list, by: user.id },
+          },
           actor: userActor(user.id),
           scope: projectScope(p.org_id, projectId),
         },

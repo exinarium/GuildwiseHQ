@@ -27,6 +27,7 @@ import {
 import { rankInOrg } from '../auth/org-context.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { chooseVaultWriteTarget } from '../commands/vaults.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -809,7 +810,7 @@ export async function migrateRestructure(
   const plan = await planRestructure(pool);
   if (opts.dryRun || !(await hasInterestSchema(pool))) return { dryRun: true, plan, orgs: [] };
 
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration restructure');
   const reports: RestructureOrgReport[] = [];
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);

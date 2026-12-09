@@ -62,6 +62,13 @@ export async function originTipsSeen(
   return [...out];
 }
 
+/** The tip of `branch` the runner learned last from origin for `cloneDir` (null: none learned yet). */
+export async function lastOriginTipSeen(cloneDir: string, branch: string): Promise<string | null> {
+  const key = await cloneKey(cloneDir).catch(() => null);
+  if (!key) return null;
+  return (seen.get(key) ?? []).findLast((e) => e.branch === branch)?.sha ?? null;
+}
+
 /** Tests: forget everything. */
 export function resetOriginSeen(): void {
   seen.clear();

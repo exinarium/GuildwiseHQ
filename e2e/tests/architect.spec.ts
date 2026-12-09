@@ -2,15 +2,32 @@ import { execFileSync } from 'node:child_process';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, ARCHITECT, BASE_URL, paths } from '../support/env.ts';
+import {
+  ADMIN,
+  ARCHITECT,
+  BASE_URL,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { makeVault, originFile, originHas, type VaultFixture } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  makeVault,
+  originFile,
+  originHas,
+  registeredVaults,
+  type VaultFixture,
+} from '../support/vault.ts';
 
 // The architect (docs/design/architect-and-workflows.md): a card with the design step goes spec -> investigate
 // (architect) -> build -> review -> test -> finalize -> done with the report merged; an investigation-only card ends in
 // Finalize with a ledger entry and the PROJECT.md section; a vault report is finalized without a git step. The mock
 // architect writes the report, the runner checks it (secrets, scope) and commits it.
 test.describe.configure({ mode: 'serial' });
+// The vault is cloned only after the owner's local approval, which the runner never writes from an agent session. Outside one
+// the spec approves it in its runner's own policy folder before that runner starts. See e2e/README.md.
+test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 
 const HOME = paths.runnerHome('architect');
 let page: Page;
@@ -110,6 +127,14 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test('setup: a paired mock runner, the organization vault, project ARC on the toy repo and the whole team', async () => {
+  // The vault is registered before the runner starts, so the owner's approval can name it.
+  vault = makeVault('architect', { 'projects/arc/PROJECT.md': '# Architect project\n' });
+  const v = await api.post('/api/vaults', {
+    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
+  });
+  expect(v.status(), await v.text()).toBe(201);
+  approveVaultsBeforeStart(HOME, await registeredVaults([vault.origin]));
+
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Architect Box', HOME);
@@ -123,11 +148,6 @@ test('setup: a paired mock runner, the organization vault, project ARC on the to
   );
   const workstationId = ws[0].id as string;
 
-  vault = makeVault('architect', { 'projects/arc/PROJECT.md': '# Architect project\n' });
-  const v = await api.post('/api/vaults', {
-    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
-  });
-  expect(v.status(), await v.text()).toBe(201);
   await waitFor(
     'the runner cloned the vault',
     () => q<{ local_path: string | null }>('SELECT local_path FROM workstation_vaults'),

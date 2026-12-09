@@ -69,6 +69,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
 import { loadReleases } from '../blog/releases.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
@@ -735,7 +736,7 @@ const metaOf = (script: VideoScript, privacy?: VideoPostMeta['privacy']): VideoP
 });
 
 export async function withLock<T>(ctx: Ctx, key: string, fn: () => Promise<T>): Promise<T> {
-  const lock = await ctx.pool.connect();
+  const lock = await connectHeld(ctx.pool, 'video-posts withLock');
   try {
     await lock.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
     return await fn();
@@ -1507,6 +1508,8 @@ export function retryUpload(ctx: Ctx, by: string, postId: string): Promise<Video
  * A failed (or skipped) destination is tried again on request: YouTube, Facebook, Instagram, X, LinkedIn, Bluesky or TikTok.
  * When the clean-up already removed the MP4 the same revision is rendered again first and the share waits for it. A
  * destination other than YouTube starts from scratch (its saved progress is dropped; TikTok keeps its publish id and asks TikTok about it first) and gets a new 6-hour window.
+ * An Instagram share that failed after its Reels copy was made is retried with the copy (the worker makes the copy
+ * again first when it was removed); the original Instagram refused is never sent again.
  * 404 when the post has no such destination, 409 `not_failed` when it is not failed or skipped.
  */
 export async function retryShare(
@@ -1543,9 +1546,11 @@ export async function retryShare(
       bytes: Number(share.bytes ?? -1),
     });
   const fb = fbRaw && sameFile(fbRaw.artifact) ? fbRaw : undefined;
-  // a file that meets every rule may be tried again as it is while no Reels copy was tried; after a failed transcode the
-  // retry makes the copy again (one transcode per attempt)
-  const sameFileRetry = rej?.kind === 'rejected_compliant' && (!fb || fb.status === 'transcode_failed');
+  // a file that meets every rule may be tried again while its Reels copy was not refused: with no copy tried, or after a
+  // failed transcode, the retry makes the copy again (one transcode per attempt); with a copy made, the retry sends the
+  // copy (the worker makes it again first when it is gone)
+  const sameFileRetry =
+    rej?.kind === 'rejected_compliant' && (!fb || fb.status === 'transcode_failed' || fb.status === 'made');
   if (fb?.status === 'refused' && rej && art.video && sameFile(rej.artifact))
     throw conflict(
       'needs_rerender',

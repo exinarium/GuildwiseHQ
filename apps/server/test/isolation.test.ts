@@ -177,7 +177,7 @@ describe('two-user isolation', () => {
     );
     const wfs = await ok<any>(w.t.req('GET', '/api/workflows', { cookie: u.cookie }));
     expect(wfs.workflows.map((x: any) => x.definition.key).sort()).toEqual(
-      [...Object.values(BUSINESS_WORKFLOW_KEY), 'code', 'code-bugfix', 'feed', 'research'].sort(),
+      [...Object.values(BUSINESS_WORKFLOW_KEY), 'code', 'feed', 'research'].sort(),
     );
     expect((await w.t.req('GET', '/api/roles')).status).toBe(401);
   });

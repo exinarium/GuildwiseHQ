@@ -1,7 +1,7 @@
 ---
 title: Testing and finalization
-summary: The test stage, how finished work lands (working branch or pull request), the main and working branch, expert mode, the full suite and regression runs.
-keywords: [test, finalize, merge, commit and push, main branch, working branch, PR, pull request, how finished work lands, protected branch, expert mode, simple mode, git, completion action, mark merged, regression, full suite]
+summary: The test stage, how finished work lands, the main and working branch, expert mode, the full suite, regression runs and unit suites after each merge.
+keywords: [test, finalize, merge, commit and push, main branch, working branch, PR, pull request, how finished work lands, protected branch, expert mode, simple mode, git, completion action, mark merged, regression, full suite, post-merge, unit suites after each merge]
 order: 11
 ---
 
@@ -84,4 +84,18 @@ If you do not want these extra cards, open the project's **Settings**, find **Fu
 To run a regression suite, open the project's board and click **Run regression**, pick the **Platform** (Web, Mobile or Both) and click **Run**. One regression card per platform is queued for the testers. The button only appears on projects with a test stage.
 
 On a regression or full suite card the runner also runs every confirmed unit suite in full. Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+
+## Unit suites after each merge {#post-merge-units}
+
+A builder's handoff runs only the unit tests related to the card's changes, so a test that breaks somewhere else can slip through. To catch it, every merge into a working branch runs all confirmed unit suites of that repository in full, on the merged commit, on a computer of the project. Each suite runs with its own full command and time limit and its own test database.
+
+- **Coalesced.** At most one run per repository and branch goes at a time. Merges that land while a run is going are folded into one more run on the newest commit, never one run per merge.
+- **Never in the way.** The run waits while the computer is busy with shifts or handoff checks and runs at low priority. It never holds a card, a finalize or a release.
+- **Where to see it.** The project's **Settings**, **Unit suites after each merge**, shows the latest result per repository: **Green**, **Red** with the failing tests, **Could not run** with the reason, or **Not run yet**. The results also appear in the merged card's **Integration tests** panel, labelled **after the merge**.
+
+- **A failing suite opens one bug card.** Failing tests open one bug card per repository and suite, straight to Build with priority High. It lists the failing tests with their output, the commits since the last green run and the cards merged in between as candidate causes. While it is open, later runs only add a comment and mark new failing tests **NEW**; a green run comments "suite green again" without closing it.
+- **Could not run is a Desk item.** A suite that could not run (a missing tool, a test service that did not answer) raises one Desk item for the DevOps engineer, never a bug card. It closes by itself when the suite runs again.
+- **Known environment-only failures.** In the same panel, list tests that always fail in a given environment, with the reason. They show as **known** and never open or extend a bug card.
+
+The setting **Run the full unit suites after each merge** is on by default. The project Owner and the organization's Owners and Admins can change it; everyone else sees it read-only. It is separate from **Full test run after each card**, which stays end-to-end only. GitHub CI on the working branch is not needed for this.
 

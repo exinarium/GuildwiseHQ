@@ -37,6 +37,30 @@ describe('Reels copy UI', () => {
       true,
     );
   });
+  it('a share that failed after the copy was made can be retried; an accepted copy still needs a re-render', () => {
+    expect(needsRerender(share({ fileRejection: 'rejected_compliant', reelsCopy: copy('made') }))).toBe(
+      false,
+    );
+    expect(needsRerender(share({ fileRejection: 'rejected_compliant', reelsCopy: copy('accepted') }))).toBe(
+      true,
+    );
+  });
+  it('a made copy on a failed share says Retry sends it, not that it is being sent', () => {
+    render(<ReelsCopyLine share={share({ reelsCopy: copy('made') })} />);
+    const line = screen.getByTestId('reels-copy-line').textContent;
+    expect(line).toBe('A Reels copy is ready; Retry sends it to Instagram');
+    expect(line).not.toMatch(/render/);
+  });
+  it('a made copy that is gone on a failed share says Retry makes it again', () => {
+    render(<ReelsCopyLine share={share({ reelsCopy: { ...copy('made'), downloadable: false } })} />);
+    expect(screen.getByTestId('reels-copy-line').textContent).toBe(
+      'Retry makes the Reels copy again and sends it to Instagram',
+    );
+  });
+  it('a made copy on a pending share is being sent', () => {
+    render(<ReelsCopyLine share={share({ status: 'pending', reelsCopy: copy('made') })} />);
+    expect(screen.getByTestId('reels-copy-line').textContent).toBe('Sending a Reels copy to Instagram');
+  });
   it('the Desk block links the download and the post', () => {
     render(
       <VideoManualPostBlock

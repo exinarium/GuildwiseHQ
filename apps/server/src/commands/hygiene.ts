@@ -743,6 +743,7 @@ export async function hygieneReportEvents(
     });
   }
   events.push(...(await notPushedDeskEvents(tx, reported, byRepo)));
+  events.push(...(await leftoverContainersDeskEvents(tx, req, report.containers)));
   // Branches of finished cards that were removed: a line on each card, and one notice for the whole run.
   const removedAll: Array<{
     project: HygieneRepoSpec;
@@ -880,6 +881,124 @@ export async function hygieneReportEvents(
     );
   }
   return events;
+}
+
+type ContainerFindings = NonNullable<HygieneReport['containers']>['findings'];
+
+const WHY_TEXT: Record<ContainerFindings[number]['why'], string> = {
+  unlabelled: 'no DevOps request label',
+  request_ended: 'its DevOps request is over',
+  keep_expired: 'its keep has expired',
+};
+
+/**
+ * GWP-183: containers on the workstation's Docker daemon that hygiene lists (old and unlabelled, left by a finished
+ * request, kept past expiry). ONE Desk item per workstation: an open item is updated or left alone, a container the
+ * owner already saw (in any earlier item of the subject) does not raise a new one, and nothing found closes the open one.
+ */
+export async function leftoverContainersDeskEvents(
+  tx: Queryable,
+  req: Row,
+  containers: HygieneReport['containers'],
+): Promise<AppendInput[]> {
+  if (!containers || containers.skipped) return [];
+  const orgId = req.org_id as string;
+  const workstationId = req.workstation_id as string;
+  const key = `leftover_containers:${workstationId}`;
+  const scope = orgScope(orgId);
+  const findings = containers.findings;
+  const open = await one(
+    tx,
+    `SELECT id, data FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open' ORDER BY created_at DESC LIMIT 1`,
+    [orgId, key],
+  );
+  if (!findings.length) {
+    if (!open) return [];
+    return [
+      {
+        streamId: streamId.desk(open.id as string),
+        event: {
+          type: 'DeskItemResolved',
+          payload: {
+            deskItemId: open.id as string,
+            resolution: 'acknowledged',
+            note: 'The last hygiene run found no leftover containers.',
+            by: { kind: 'system' },
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope,
+      },
+    ];
+  }
+  const sig = (list: Array<{ id: string; why: string }>): string =>
+    list
+      .map((f) => `${f.id}:${f.why}`)
+      .sort()
+      .join(',');
+  const data = {
+    workstationId,
+    containerIds: findings.map((f) => f.id),
+    findings: findings.map((f) => ({ id: f.id, why: f.why })),
+  };
+  const now = Date.now();
+  const lines = findings.slice(0, 40).map((f) => {
+    const days = Math.max(0, Math.floor((now - Date.parse(f.createdAt)) / 86_400_000));
+    const labels = Object.entries(f.labels)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(', ');
+    return `- ${f.name} — ${f.image} — ${days} days old — ${f.state || 'unknown state'} — ${f.ports.join(', ') || 'no ports'} — ${WHY_TEXT[f.why]} (${f.detail})${labels ? ` — ${labels}` : ''}`;
+  });
+  const title =
+    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a workstation`.slice(0, 280);
+  const body = `${lines.join('\n')}\n\nHygiene never removes a container without a DevOps request label. Remove one with \`docker rm -f <name>\` if you do not need it.`;
+  if (open) {
+    const prev = (
+      (open.data as { findings?: Array<{ id: string; why: string }> } | null)?.findings ?? []
+    ).filter(Boolean);
+    if (sig(prev) === sig(data.findings)) return [];
+    return [
+      {
+        streamId: streamId.desk(open.id as string),
+        event: { type: 'DeskItemUpdated', payload: { deskItemId: open.id as string, title, body, data } },
+        actor: SYSTEM_ACTOR,
+        scope,
+      },
+    ];
+  }
+  // No open item: a container the owner already saw (the newest item of this subject, any status) is not raised again.
+  const last = await one(
+    tx,
+    `SELECT data FROM desk_items WHERE org_id=$1 AND subject_key=$2 ORDER BY created_at DESC LIMIT 1`,
+    [orgId, key],
+  );
+  const seen = new Set((last?.data as { containerIds?: string[] } | null)?.containerIds ?? []);
+  if (last && findings.every((f) => seen.has(f.id))) return [];
+  const deskItemId = randomUUID();
+  return [
+    {
+      streamId: streamId.desk(deskItemId),
+      event: {
+        type: 'DeskItemCreated',
+        payload: {
+          deskItemId,
+          kind: 'alert',
+          subkind: DESK_SUBKIND.leftoverContainers,
+          title,
+          body,
+          options: [],
+          blocking: false,
+          pinned: false,
+          affectedCardIds: [],
+          data,
+          askedBy: { kind: 'system' },
+          subjectKey: key,
+        },
+      },
+      actor: SYSTEM_ACTOR,
+      scope,
+    },
+  ];
 }
 
 /**

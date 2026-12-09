@@ -46,7 +46,7 @@ import {
   ClaudeAccountInfoSchema,
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
-import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
+import { CI_LOG_FETCH_MAX_BYTES, CiRunPayloadSchema } from '../delivery/ci-run.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -154,6 +154,7 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
   RunLogLinesSchema,
@@ -436,6 +437,8 @@ export const ShiftBriefSchema = z.object({
     repoless: z.boolean().optional(),
     /** The sub directory of the card's repository the project lives in; absent: the repository root. */
     projectPath: z.string().optional(),
+    /** The project runs the full unit suites after each merge; absent: older servers (said nothing about a later run). */
+    postMergeUnits: z.boolean().optional(),
     /** M3: `PROJECT.md` from the card's vault, filled in by the runner (the site holds no vault content). */
     projectDoc: z.string().optional(),
   }),
@@ -1529,6 +1532,8 @@ export const RunnerCommandNameSchema = z.enum([
   'pr_review.run',
   'pr_review.cancel',
   'devops.cancel',
+  /** A DevOps request reached a terminal status: stop and remove the containers it started. */
+  'devops.closed',
   'pr_review.post',
   'pr_review.notice',
   'release.ship',
@@ -1578,6 +1583,7 @@ export const RunnerCommandNameSchema = z.enum([
   'ci.inspect',
   'ci.write',
   'ci.run',
+  'postmerge.run',
   'deploy.hostkey',
   'deploy.key',
   'deploy.connect',
@@ -1668,6 +1674,11 @@ export const CommandPayloadSchemas = {
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
+  'devops.closed': z.object({
+    requestId: z.uuid(),
+    attempt: z.number().int().min(1),
+    status: z.enum(['done', 'failed', 'cancelled']),
+  }),
   /** A DevOps request was cancelled (web app or terminal deny): drop its hold, stop its shift, refuse later starts of that attempt. */
   'devops.cancel': z.object({
     requestId: z.uuid(),
@@ -1747,6 +1758,8 @@ export const CommandPayloadSchemas = {
   'ci.inspect': CiInspectPayloadSchema,
   'ci.write': CiWritePayloadSchema,
   'ci.run': CiRunPayloadSchema,
+  /** The full unit suites of one repository after a merge (`post-merge-units:1`). */
+  'postmerge.run': PostMergeRunPayloadSchema,
   /** Guided connect, dedicated deploy keys and server preparation (docs/design/deploy-run-ux-design.md v2). */
   'deploy.hostkey': HostKeyScanPayloadSchema,
   'deploy.key': DeployKeyPayloadSchema,
@@ -2473,6 +2486,15 @@ export const DeployProgressSchema = msg('deploy.progress', {
  * answer is the durable `command.result` of `ci.run`.
  */
 export const CiProgressSchema = msg('ci.progress', { runId: z.uuid(), phase: z.enum(['started']) });
+/**
+ * A post-merge unit run waited for an idle workstation and starts now (`started`), or, after it started, an idle wait
+ * between steps begins (`waiting`) or ends (`resumed`; only to a server announcing `post-merge-progress:2`). Best effort,
+ * not acked.
+ */
+export const PostMergeProgressSchema = msg('postmerge.progress', {
+  runId: z.uuid(),
+  phase: z.enum(['started', 'waiting', 'resumed']),
+});
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */
 export const ApprovalsHeldSchema = msg('approvals.held', ApprovalsHeldPayloadSchema.shape);
@@ -2842,6 +2864,32 @@ export const RepoCiReadResultSchema = msg('repo.ci.read.result', {
 export type RepoCiRead = z.infer<typeof RepoCiReadSchema>;
 export type RepoCiReadResult = z.infer<typeof RepoCiReadResultSchema>;
 
+// ---------------------------------------------------------------- CI log fetch (full log of one CI job)
+/**
+ * Server to runner: the full masked log of job `job` of CI run `runId`, read from this workstation's own CI log folder.
+ * Live and in memory, never queued. It names the run and the job only: never a path.
+ */
+export const CiLogFetchSchema = msg('ci.log.fetch', {
+  requestId: z.uuid(),
+  runId: z.uuid(),
+  /** The job's index in the run (CiRunResult.jobs order). */
+  job: z.number().int().min(0).max(19),
+  deadlineMs: z.number().int().positive(),
+});
+export const CiLogFetchResultSchema = msg('ci.log.fetch.result', {
+  requestId: z.uuid(),
+  ok: z.boolean(),
+  /** Masked (secrets redacted, ANSI stripped); the END of the log when truncated. */
+  text: z.string().max(CI_LOG_FETCH_MAX_BYTES).optional(),
+  /** Size of the log file on the workstation, in bytes. */
+  totalBytes: z.number().int().nonnegative().optional(),
+  truncated: z.boolean().optional(),
+  error: z.enum(['not_found', 'unreadable']).optional(),
+  message: z.string().max(500).optional(),
+});
+export type CiLogFetch = z.infer<typeof CiLogFetchSchema>;
+export type CiLogFetchResult = z.infer<typeof CiLogFetchResultSchema>;
+
 // ---------------------------------------------------------------- storage connections
 // The write relay: the server streams a public upload to the runner in credit-windowed chunks and keeps nothing.
 // None of the write frames is acked (a transfer has one deadline); `storage.report` and `storage.auth` are.
@@ -3056,11 +3104,13 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   VaultConflictSchema,
   DeployProgressSchema,
   CiProgressSchema,
+  PostMergeProgressSchema,
   TokenRotateSchema,
   RelayServeSchema,
   RelayResponseSchema,
   RepoCommitProbeResultSchema,
   RepoCiReadResultSchema,
+  CiLogFetchResultSchema,
   StorageReportSchema,
   StorageAuthSchema,
   StorageWriteCreditSchema,
@@ -3095,6 +3145,7 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   RelayRequestSchema,
   RepoCommitProbeSchema,
   RepoCiReadSchema,
+  CiLogFetchSchema,
   StorageWriteOpenSchema,
   StorageWriteChunkSchema,
   StorageWriteEndSchema,

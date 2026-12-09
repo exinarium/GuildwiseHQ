@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { coverUrl, imageForNetwork, squareImageUrl } from '../src/blog/cover.ts';
 import {
   blogStream,
+  blogStreamVersion,
+  coverRefOf,
   getPost,
   getPostRow,
   needsComposition,
@@ -28,6 +30,7 @@ import {
   composeNext,
   resetComposeBackoff,
 } from '../src/video/compose.ts';
+import { instagramCoverKey, isCurrentComposedKey } from '../src/video/instagram-cover.ts';
 import { videoTick } from '../src/video/sweep.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { blogContent, FakeSocial } from './helpers/blog.ts';
@@ -162,6 +165,7 @@ describe('recording the branded image', () => {
       img,
       { backgroundKey: bg, title: post.title },
       {},
+      await blogStreamVersion(t.app.ctx.pool, post.id),
     );
     const key = done.composedCover?.assetKey as string;
     expect(key).toMatch(/^[0-9a-f]{64}$/);
@@ -193,7 +197,14 @@ describe('recording the branded image', () => {
     expect(fake.calls.find((c) => c.network === 'facebook')?.p.imageUrl).toBe(hero);
 
     // the same image again is no event
-    await recordComposedCover(t.app.ctx, post.id, img, { backgroundKey: bg, title: post.title }, {});
+    await recordComposedCover(
+      t.app.ctx,
+      post.id,
+      img,
+      { backgroundKey: bg, title: post.title },
+      {},
+      await blogStreamVersion(t.app.ctx.pool, post.id),
+    );
     expect(await composedEvents(post.id)).toHaveLength(1);
 
     const before = await postRows();
@@ -212,10 +223,24 @@ describe('recording the branded image', () => {
     const { post, bg } = await publishWithBackground();
     const img = coverImages([1, 1, 1]);
     await expect(
-      recordComposedCover(t.app.ctx, post.id, img, { backgroundKey: bg, title: 'An older title' }, {}),
+      recordComposedCover(
+        t.app.ctx,
+        post.id,
+        img,
+        { backgroundKey: bg, title: 'An older title' },
+        {},
+        await blogStreamVersion(t.app.ctx.pool, post.id),
+      ),
     ).rejects.toMatchObject({ status: 409, code: 'stale_cover' });
     await expect(
-      recordComposedCover(t.app.ctx, post.id, img, { backgroundKey: G, title: post.title }, {}),
+      recordComposedCover(
+        t.app.ctx,
+        post.id,
+        img,
+        { backgroundKey: G, title: post.title },
+        {},
+        await blogStreamVersion(t.app.ctx.pool, post.id),
+      ),
     ).rejects.toMatchObject({ status: 409, code: 'stale_cover' });
     await expect(
       recordComposedCover(
@@ -224,6 +249,7 @@ describe('recording the branded image', () => {
         { ...img, '1280x720': solidPng(100, 100) },
         { backgroundKey: bg, title: post.title },
         {},
+        await blogStreamVersion(t.app.ctx.pool, post.id),
       ),
     ).rejects.toMatchObject({ status: 400, code: 'invalid_cover_image' });
     expect(await composedEvents(post.id)).toHaveLength(0);
@@ -237,6 +263,7 @@ describe('recording the branded image', () => {
       coverImages([2, 2, 2]),
       { backgroundKey: bg, title: post.title },
       {},
+      await blogStreamVersion(t.app.ctx.pool, post.id),
     );
     await revisePost(t.app.ctx, post.id, { summary: `${post.summary} More.` }, { userId: sa.id });
     expect((await getPostRow(t.app.ctx, 'id', post.id))?.cover_composed).not.toBeNull();
@@ -260,6 +287,7 @@ describe('recording the branded image', () => {
       coverImages([5, 5, 5]),
       { backgroundKey: bg, title: post.title },
       {},
+      await blogStreamVersion(t.app.ctx.pool, post.id),
     );
     await setGeneratedCover(
       t.app.ctx,
@@ -375,5 +403,112 @@ describe('composing (the video worker step)', () => {
     expect(seen).toHaveLength(0);
     await videoTick(t.app.ctx, { role: 'render', compose: fakeCompose(seen) });
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('stale composed covers (version guard, clear on revise, never served)', () => {
+  let shade = 40;
+  const compose = async (postId: string, bg: string, title: string) =>
+    recordComposedCover(
+      t.app.ctx,
+      postId,
+      coverImages([++shade, 41, 42]),
+      { backgroundKey: bg, title },
+      {},
+      await blogStreamVersion(t.app.ctx.pool, postId),
+    );
+
+  it('an API revision that changes the generated cover clears it in the same batch; a summary edit keeps it', async () => {
+    const { post, bg } = await publishWithBackground();
+    await compose(post.id, bg, post.title);
+    await revisePost(t.app.ctx, post.id, { summary: `${post.summary} Extra.` }, { userId: sa.id });
+    expect((await getPostRow(t.app.ctx, 'id', post.id))?.cover_composed).not.toBeNull();
+    const bg2 = await storeCoverAsset(t.app.ctx, coverImages([200, 3, 3]));
+    const base = (await getPostRow(t.app.ctx, 'id', post.id))?.content.coverImage;
+    await revisePost(
+      t.app.ctx,
+      post.id,
+      { coverImage: { ...base, generated: { assetKey: bg2, prompt: 'Other', style: 'brand' } } },
+      { userId: sa.id },
+    );
+    expect((await getPostRow(t.app.ctx, 'id', post.id))?.cover_composed).toBeNull();
+    const evs = await t.app.ctx.store.read(blogStream(post.id));
+    expect(evs.slice(-2).map((e) => e.event.type)).toEqual(['BlogPostRevised', 'BlogPostCoverComposed']);
+    expect(evs.at(-1)?.event.payload).toMatchObject({ composed: null, reason: 'background_changed' });
+  });
+
+  it('refuses an older version: nothing recorded, no pictures stored', async () => {
+    const { post, bg } = await publishWithBackground();
+    const old = await blogStreamVersion(t.app.ctx.pool, post.id);
+    await revisePost(t.app.ctx, post.id, { summary: `${post.summary} Newer.` }, { userId: sa.id });
+    const before = (await q('SELECT count(*)::int AS n FROM blog_cover_assets'))[0]?.n;
+    await expect(
+      recordComposedCover(
+        t.app.ctx,
+        post.id,
+        coverImages([77, 78, 79]),
+        { backgroundKey: bg, title: post.title },
+        {},
+        old,
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'stale_cover' });
+    expect(await composedEvents(post.id)).toHaveLength(0);
+    expect((await q('SELECT count(*)::int AS n FROM blog_cover_assets'))[0]?.n).toBe(before);
+    await compose(post.id, bg, post.title);
+    expect(await composedEvents(post.id)).toHaveLength(1);
+  });
+
+  it('composeNext: a post revised while composing is not failed and is composed again next call', async () => {
+    for (;;) if (!(await composeNext(t.app.ctx, { compose: fakeCompose([]) }))) break;
+    const { post } = await publishWithBackground();
+    let first = true;
+    const racing: ComposeFn = async (input, outDir) => {
+      if (first) {
+        first = false;
+        await revisePost(t.app.ctx, post.id, { summary: `${post.summary} Racing.` }, { userId: sa.id });
+      }
+      return fakeCompose([])(input, outDir);
+    };
+    expect(await composeNext(t.app.ctx, { compose: racing })).toBe(true);
+    expect(await composedEvents(post.id)).toHaveLength(0);
+    expect(await composeNext(t.app.ctx, { compose: racing })).toBe(true);
+    expect(await composedEvents(post.id)).toHaveLength(1);
+  });
+
+  it('a composed cover for another title or background is ignored by every reader', async () => {
+    t.app.ctx.social = fake;
+    const { post, bg } = await publishWithBackground();
+    const done = await compose(post.id, bg, post.title);
+    const key = done.composedCover?.assetKey as string;
+    // matching: used
+    expect(coverRefOf((await getPostRow(t.app.ctx, 'id', post.id)) as never).composed?.assetKey).toBe(key);
+    expect(await isCurrentComposedKey(t.app.ctx, key)).toBe(true);
+    expect((await get(`/blog/${post.slug}`)).body).toContain(`/blog/cover/g/${key}-1200x630.png`);
+    // stale (changed behind the API, as an old row would be)
+    await q(
+      `UPDATE blog_posts SET cover_composed = jsonb_set(cover_composed, '{title}', '"Old headline"'), updated_at = updated_at + interval '1 minute' WHERE id=$1`,
+      [post.id],
+    );
+    const r = (await getPostRow(t.app.ctx, 'id', post.id)) as Record<string, any>;
+    expect(coverRefOf(r as never).composed).toBeUndefined();
+    expect((await getPost(t.app.ctx, 'id', post.id)).composedCover).toBeNull();
+    expect(await isCurrentComposedKey(t.app.ctx, key)).toBe(false);
+    const page = (await get(`/blog/${post.slug}`)).body;
+    expect(page).not.toContain(key);
+    expect(page).toContain(`<meta property="og:image" content="${O}/blog/cover/g/${bg}-1200x630.png">`);
+    expect(
+      await instagramCoverKey(t.app.ctx, { kind: 'article', format: 'short', ref: post.slug }),
+    ).toBeNull();
+    // a stale background is ignored too
+    await q(
+      `UPDATE blog_posts SET cover_composed = jsonb_set(cover_composed, '{title}', to_jsonb(title::text)) WHERE id=$1`,
+      [post.id],
+    );
+    expect(coverRefOf((await getPostRow(t.app.ctx, 'id', post.id)) as never).composed?.assetKey).toBe(key);
+    await q(
+      `UPDATE blog_posts SET cover_composed = jsonb_set(cover_composed, '{backgroundKey}', '"${G}"') WHERE id=$1`,
+      [post.id],
+    );
+    expect(coverRefOf((await getPostRow(t.app.ctx, 'id', post.id)) as never).composed).toBeUndefined();
   });
 });

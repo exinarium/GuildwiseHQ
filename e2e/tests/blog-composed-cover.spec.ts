@@ -50,6 +50,7 @@ const GENERATED = sha('e2e-composed-background');
 const tag = randomUUID().slice(0, 8);
 const COMPOSED_SLUG = `e2e-composed-${tag}`;
 const STOCK_SLUG = `e2e-stock-${tag}`;
+const STALE_SLUG = `e2e-stale-${tag}`;
 const ids: string[] = [];
 
 async function insertPost(slug: string, composed: object | null, generated: object | null) {
@@ -93,7 +94,12 @@ test.describe('composed blog cover', () => {
     }
     await insertPost(
       COMPOSED_SLUG,
-      { assetKey: COMPOSED, backgroundKey: GENERATED, title: 'x' },
+      { assetKey: COMPOSED, backgroundKey: GENERATED, title: `Composed cover check ${COMPOSED_SLUG}` },
+      { assetKey: GENERATED },
+    );
+    await insertPost(
+      STALE_SLUG,
+      { assetKey: COMPOSED, backgroundKey: GENERATED, title: 'An old headline' },
       { assetKey: GENERATED },
     );
     await insertPost(STOCK_SLUG, null, null);
@@ -120,6 +126,14 @@ test.describe('composed blog cover', () => {
     expect(html).not.toContain(`${GENERATED}-1200x630`);
     const img = await request.get(`/blog/cover/g/${COMPOSED}-1200x630.png`);
     expect(img.status()).toBe(200);
+  });
+
+  test('a composed image whose title differs from the post falls back to the generated cover', async ({
+    request,
+  }) => {
+    const html = await (await request.get(`/blog/${STALE_SLUG}`)).text();
+    expect(html).toMatch(new RegExp(`property="og:image"[^>]*${GENERATED}-1200x630\\.png`));
+    expect(html).not.toContain(`${COMPOSED}-1200x630`);
   });
 
   test('a post without a composed image keeps the stock cover', async ({ request }) => {

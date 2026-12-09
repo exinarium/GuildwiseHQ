@@ -19,7 +19,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { imageForNetwork, squareImageUrl } from '../blog/cover.ts';
 import type { Ctx } from '../context.ts';
 import { sha256Hex } from '../crypto.ts';
-import { exec, iso, one, type Row, rows } from '../db/sql.ts';
+import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import { enqueueCoverJob } from '../video/image-jobs.ts';
 import {
@@ -230,8 +230,26 @@ async function sharesOf(ctx: Ctx, postIds: string[]): Promise<Map<string, BlogSh
 /** The cover of a post row as every reader needs it: content.coverImage plus the composed image (its own column). */
 export function coverRefOf(r: Row): BlogContent['coverImage'] & { composed?: { assetKey: string } } {
   const c = (r.content as BlogContent).coverImage;
-  const k = (r.cover_composed as BlogComposedCover | null | undefined)?.assetKey;
+  const k = currentComposed(r)?.assetKey;
   return k ? { ...c, composed: { assetKey: k } } : c; // posts without one: the very same object as before
+}
+
+/** The composed cover of a post row only while it was made for the post's current title and background. */
+export function currentComposed(r: Row): BlogComposedCover | null {
+  const c = r.cover_composed as BlogComposedCover | null | undefined;
+  if (!c) return null;
+  const bg = (r.content as BlogContent).coverImage?.generated?.assetKey ?? null;
+  return c.title === r.title && c.backgroundKey === bg ? c : null;
+}
+
+/** The version of the post's event stream (0 when it has no events). */
+export async function blogStreamVersion(q: Queryable, postId: string): Promise<number> {
+  const r = await one(
+    q,
+    'SELECT COALESCE(max(stream_version), 0)::int AS v FROM events WHERE stream_id = $1',
+    [blogStream(postId)],
+  );
+  return (r?.v as number | undefined) ?? 0;
 }
 
 /**
@@ -247,17 +265,25 @@ export function needsComposition(r: Row): boolean {
 }
 
 /**
- * The event that removes a post's branded image when its title changes (the headline is baked into the pixels), to
- * append in the same batch as the revision; none when the title stays or the post has no branded image.
+ * The event that removes a post's branded image when a revision changes what is baked into it: the title, else the
+ * generated background (one event at most), to append in the same batch as the revision.
  */
-export function composedClearedByTitle(r: Row, newTitle: string, by: Origin) {
-  if (!r.cover_composed || newTitle === r.title) return [];
+export function composedClearedByRevision(r: Row, next: BlogContent, by: Origin) {
+  if (!r.cover_composed) return [];
+  const before = (r.content as BlogContent).coverImage?.generated?.assetKey ?? null;
+  const reason =
+    next.title !== r.title
+      ? ('title_changed' as const)
+      : (next.coverImage?.generated?.assetKey ?? null) !== before
+        ? ('background_changed' as const)
+        : null;
+  if (!reason) return [];
   return [
     {
       streamId: blogStream(r.id),
       event: {
         type: 'BlogPostCoverComposed' as const,
-        payload: { postId: r.id as string, composed: null, reason: 'title_changed' as const, by },
+        payload: { postId: r.id as string, composed: null, reason, by },
       },
       actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
       scope: adminScope,
@@ -298,7 +324,7 @@ export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []
     shares,
     // same-origin paths (empty origin) for the web app: the picture each network gets
     coverImages: COVER_TARGETS.map((t) => imageForNetwork('', coverRefOf(r), t)),
-    composedCover: (r.cover_composed as BlogComposedCover | null | undefined) ?? null,
+    composedCover: currentComposed(r),
     squareImageUrl: squareImageUrl('', coverRefOf(r)),
     composedPending: needsComposition(r),
   };
@@ -589,7 +615,7 @@ export async function revisePost(
       actor: by.userId ? userActor(by.userId) : SYSTEM_ACTOR,
       scope: adminScope,
     },
-    ...composedClearedByTitle(r, content.title, by),
+    ...composedClearedByRevision(r, content, by),
   ]);
   return getPost(ctx, 'id', postId);
 }

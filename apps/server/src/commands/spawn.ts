@@ -11,7 +11,11 @@ export interface SpawnInput {
   from: Row;
   title: string;
   cardType: CardType;
-  origin: 'test_failure' | 'full_suite' | 'regression';
+  origin: 'test_failure' | 'full_suite' | 'regression' | 'post_merge_suite';
+  /** Overrides `from.priority` (1 = most urgent ... 9). */
+  priority?: number;
+  /** Overrides `from.repo_id`. */
+  repoId?: string;
   /** Workflow key; default: the workflow of `from`. */
   workflowKey?: string;
   stage?: string;
@@ -72,8 +76,8 @@ export async function spawnCardEvent(
           parentCardId: input.parentCardId,
           worktreeCardId: input.worktreeCardId,
           scheduled: input.scheduled ?? false,
-          repoId: from.repo_id ?? undefined,
-          priority: from.priority,
+          repoId: input.repoId ?? from.repo_id ?? undefined,
+          priority: input.priority ?? from.priority,
           priorityScale: 2,
           docsNeeded: false,
           designNeeded: false,

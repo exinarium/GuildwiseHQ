@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pool, waitFor } from '../support/db.ts';
 import { paths } from '../support/env.ts';
-import { makeVault, originHas, pushFromOther, writeVaultFile } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  makeVault,
+  originHas,
+  pushFromOther,
+  registeredVaults,
+  writeVaultFile,
+} from '../support/vault.ts';
 import { click, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/vaults.ts';
@@ -46,6 +53,8 @@ test('record the vaults video', async ({ browser }) => {
   });
   expect(reg.status(), await reg.text()).toBe(201);
   const orgId = (await vaults()).find((v) => v.kind === 'org')?.id as string;
+  // the runner holds a new git vault until the owner approves it: written into its own policy folder, before it starts
+  approveVaultsBeforeStart(HOME, await registeredVaults([org.origin]));
   // the workstation clones the organization vault, and gets a local folder vault for each project
   await pairWorkstation(api, "Alex's laptop");
   await waitFor(

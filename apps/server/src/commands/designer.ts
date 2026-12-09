@@ -17,6 +17,7 @@ import {
   LEGACY_CODE_V6_KEY,
   type OrgCatalogueResponse,
   type OrgRole,
+  RETIRED_BUILTIN_WORKFLOW_KEYS,
   type RoleDefinition,
   RoleDefinitionSchema,
   type RoleDraftInput,
@@ -284,7 +285,7 @@ export async function saveWorkflowDraft(
   opts: { id?: string; upsert?: boolean } = {},
 ): Promise<DraftResponse> {
   return withAppendTx(ctx.pool, async (tx) => {
-    if (BUILTIN_WORKFLOW_KEYS.includes(input.key))
+    if (BUILTIN_WORKFLOW_KEYS.includes(input.key) || RETIRED_BUILTIN_WORKFLOW_KEYS.includes(input.key))
       throw conflict(
         'builtin_protected',
         `'${input.key}' is a built-in workflow: it cannot be replaced or removed`,

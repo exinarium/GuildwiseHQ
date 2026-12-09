@@ -916,7 +916,7 @@ Change it on Approvals on this computer, "What this computer allows": **Switch t
 - the runner's code folders (`repoRoots` of the runner config) added to "The most DevOps may get" (ceiling folders), each checked as the Approvals page checks a folder; a refused folder is left out and the block says why;
 - dependency installs without asking for exactly the project repositories the server offered at that moment (`dependencyInstallRepos` in `policy.json`, keyed by the normalized remote). Install scripts still follow line 5.
 
-Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard.
+Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard. Choosing Strict there sets the rows the sentence turned on (the DevOps helpers and line 7) back to what they showed before, unless you changed them by hand after the sentence, and says which rows it set back.
 
 There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
 
@@ -1306,6 +1306,8 @@ server reads the latest checklist at finalize (see *Requirement gate* in SPEC.md
 aom test pass --evidence "<text>" [--command "<cmd>"]...
 aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"] [--command "<cmd>"]...
 ```
+
+A product failure (`aom test fail`) sends the card itself back to Build as rework (`rework_round + 1`, no child card). The rework note the builder sees under "Review comments to address" carries the tester's notes, the failing suites and test names, the tested commit, the repro commands and the output (first 4000 characters of `--evidence`). After the fix the card goes through review and Test again. `--scope e2e-spec` is unchanged: the card stays in Test and goes back to the tester. A builder that finds the failure is not caused by the card says so in its handoff with evidence; the card then goes on to review and Test.
 
 **BA shifts (Spec, Intake, Finalize, Answer) and the BA in any chat (the chat becomes an intake without a ticket on first use):**
 ```sh
@@ -1846,7 +1848,7 @@ Actions (consumed by attempt index):
 }
 ```
 
-First review bounces, second approves; first test fails (creates bug card), second passes.
+First review bounces, second approves; first test fails (the card goes back to Build as rework), second passes.
 
 **Testing options:**
 - `AOM_MOCK_STEP_MS=50` (default 100): speed up mock progress steps (in milliseconds)
@@ -2473,9 +2475,10 @@ they share one total (below).
   - **Isolation.** Each unit run gets `AOM_TEST_RUN_ID` (`c` + 8 of the shift id + 8 of the head + 4 random hex). The
     `apps/server` suite then uses the database `aom_test_<id>`: `test/global-setup.ts` creates it, marks it with the
     comment `aom-test-run <time>`, migrates it and drops it (`WITH (FORCE)`) at teardown; a killed run's database is
-    dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test` or one made by
+    dropped by the next run's sweep after 12 hours. Only marked databases are ever dropped (never `aom_test`, `aom_test_core` or one made by
     hand). An explicit `AOM_TEST_DB_URL` still wins. Two handoffs at once, the parallel unit runs of one handoff, or a handoff during a regression run, never
-    share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, `aom_test`.
+    share data. Regression runs (`startRegressionUnits`) are unchanged: host network, no run id, the shared `aom_test_core` (the
+    suite's default without a run id; only core migrations run there, so the hosting extension's tables never reach it).
   - **Environment problem.** When the runner's forwarder cannot connect to a declared service, the bridge cannot start
     (exit 125, `aom-check: environment: ...`, for example socat missing), or the output has a refused connection to a
     loopback `host:port` and names no failing test file, the unit run is `error` with the summary `environment problem:
@@ -2495,7 +2498,7 @@ they share one total (below).
        and `8025` if the server mail tests should run at handoff).
     3. Project settings > checks: the `apps/server` unit suite with a handoff command, for example
        `pnpm exec vitest related --run {files}` (folder `apps/server`). Without one the suite stays `regression_only`.
-    4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test`.
+    4. Each handoff run uses `aom_test_<AOM_TEST_RUN_ID>`, which it creates and drops itself; regression uses `aom_test_core`.
     5. Check with `aom-runner doctor`: `ok handoff checks: GWP postgres-test 127.0.0.1:5433 reachable now`, or `warn ...
        not answering now` (the runner probes it live), `warn ... not bridged: no network namespace for checks on this
        platform`, `warn handoff checks: socat not installed`. The `test service shm` line reports the Postgres
@@ -2585,10 +2588,30 @@ they share one total (below).
   `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
   test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
   `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
-  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
-  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  "related scope too wide: ran the package's own tests; the full unit suites run after the merge (related would select N
+  of M test files, ran K)" when the project runs the unit suites after each merge (`brief.project.postMergeUnits`), and
+  without the part after the semicolon when it does not (no later run is promised). It carries
+  `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
   note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
-  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
+  unchanged. The whole unit suites run after each merge (below), on regression and full-suite cards and in CI.
+- **Post-merge unit run (`postmerge.run`, `post-merge-units:1`).** After a finalize merges a card, the server sends the
+  repository's confirmed unit suites to a workstation of the project (`checks/post-merge.ts`, `PostMergeRuns`). One run
+  at a time, in a queue of its own; it never takes a shift slot and does not hold a runner restart or update. It waits
+  while the workstation is busy (handoff checks running, a CI run, every shift slot taken), then sends
+  `postmerge.progress started`, and checks again before each image build and each suite. When the server announces
+  `post-merge-progress:2`, a wait after the start is framed by `postmerge.progress waiting` and `resumed` (none when the
+  workstation is idle), so the server deadline covers the wait: `waiting` moves it to the cap
+  `started_at + run_budget_ms + POST_MERGE_QUEUE_MS` (6 h), `resumed` to `min(now + run_budget_ms, cap)`. An older server
+  gets only `started`. It checks the merged commit out detached, installs the dependencies offline (`prepareWorktree`), then runs each
+  suite with its full `cmd` (never `handoffCmd`, never a related selection) and its own `timeoutMin`, in the check
+  sandbox with no network, the declared test services (the same per-service rules as handoff runs, without the builder
+  gate) and a per-launch `AOM_TEST_RUN_ID` (`p` + 8 of the run id + 8 of the head + 4 random hex). Its processes run at
+  niceness 10. Each suite is `passed`, `failed` (with the failing tests: file, test name and the test's assertion
+  output, at most 40 lines and 1500 characters, masked like the logs) or `could_not_run` (with what it needed, when the
+  runner could tell; the
+  GWP-164 split: a missing tool, a test service that did not answer, a timeout with no failure seen). Idempotent per run
+  id; a run cut by a restart answers `not_run` (`interrupted`). Logs: `<logs>/post-merge/<runId>/`, the last 20 runs.
+- **Post-merge images (`post-merge-images:1`).** `checks/post-merge-images.ts` runs inside `PostMergeRuns.execute` first, on the fresh checkout before dependencies are prepared and any suite runs (so the build context holds no installed or generated files), and before the checkout is cleaned up. Docker is the runner's own (`docker` CLI, argv only, never the check sandbox), allowed only when `runDockerAccess(payload.allowDocker, localRunDockerOff(policy))` says so; otherwise each image is `skipped`. Touched images come from `dockerfile-inputs.ts` (stage closure, `.dockerignore`) over the range since `sinceSha`. Build: `docker build --iidfile` with a `guildwise.post-merge=<runId>` label, never `-t`, `--push`, `--output`, `--secret` or `--ssh`. Checks run the repository script inside the image (`docker run --rm --network none --pull never --cap-drop ALL`). Cleanup in `finally`: image, labelled containers, build cache to a cap; `cleanupLeftovers` does the same for a crashed run at runner start. A compose source is resolved first with `docker compose config --format json` into a Dockerfile source (`resolveCompose`). The build uses `--load`, so the image lands in the local daemon whatever the default builder; it is never tagged or pushed. A size limit with an unreadable image size is `could_not_run`. Docker not answering, no buildx or too little free disk is `could_not_run`.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a
@@ -2750,6 +2773,13 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
 - The job's database password is masked in its logs and result while the job runs, and dropped from the mask list
   when the job ends (what was written stays masked).
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
+- Full log in the browser: the server sends `ci.log.fetch { requestId, runId, job, deadlineMs }` (live, not acked) to
+  the workstation that ran the run; the runner announces `ci-log-fetch:1` with `ci-run:1` and the server refuses an
+  older runner up front ("needs an update"). The runner finds the file only from the run id and the job index (it lists
+  `logs/ci/<runId>/` and takes the regular file named `<n>-<slug>.log`; symlinks are not followed, no path is ever taken
+  from the message), masks it like the tail (secrets redacted, ANSI codes stripped) and answers
+  `ci.log.fetch.result` with at most the last 1 MiB, the file's total size and `truncated`. A cut log starts on a line
+  boundary. Once the run's logs are pruned it answers `not_found`. The server stores nothing; it waits 15 s.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
   A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it
@@ -3795,6 +3825,7 @@ Since quiet approvals, no DevOps request runs unboxed. The runner decides where 
 - **Hygiene** is a fixed routine with no AI session (`hygiene: run` tick, else one local yes); clones must realpath inside `repoRoots`.
 - **The Docker gatekeeper, after Rework 1:** an attach or exec upgrade is spliced only after the daemon's `101`; networks only from the gate's own record of successful creates; a container without a network mode goes on the gate's own internal network; network connect and disconnect check the target container; only the gate's labelled volumes; exec create without `Privileged` or `User`; image pulls by name only; card worktrees bound read-only. BuildKit (`/session`, `/grpc`, `/build`) is not available through it, so `docker build` does not work in the outer box.
 - **The Docker gatekeeper and the real CLI (gate-fixes-2):** the docker CLI and compose send many keys at their zero value (`Domainname: ""`, `Privileged: false`, `CapAdd: null`, `LogConfig {Type:"",Config:{}}` and so on). A key off an allowlist passes only when its value is a zero value (`""`, false, 0, null, or an array or object whose leaves are all zero, looked at to depth 32) or one of four daemon defaults (`MemorySwappiness: -1`, network `Driver: "bridge"`, network `IPAM` with driver `default` and nothing else, volume `Driver: "local"`); such keys are dropped, never forwarded, and every level of the body is rebuilt from filtered objects (nested allowlists for health checks, restart policy, endpoints, port bindings and mount options). Any other value off a list is refused (`Privileged: true`, `CapAdd: ["SYS_ADMIN"]`, `MaskedPaths: ["0"]`); `__proto__` is refused anywhere; a check that fails in any way answers 400. The CLI's `default` endpoint is re-keyed to the gate's internal network. Compose v5 names its volumes in `Binds`: a named-volume bind gets the same labelled check as a volume mount (options rw, ro, nocopy); a host-path bind takes only `rw` or `ro`. The answer headers of a streamed request (`wait`) are flushed at once, and a container `resize` (`docker run -t`) is a scoped route. Supported: `docker run`, `docker create`, `docker exec`, network and volume create, and `docker compose up -d --wait` (attached `compose up` needs `/events` and `/info`, which stay refused). Fixtures captured from the real CLI: `apps/runner/test/fixtures/docker-cli/` (`capture.mjs`).
+- **DevOps containers: labels, teardown and keep (GWP-183):** every container the gatekeeper creates for a DevOps request carries runner-set labels `guildwise.runner`, `guildwise.devops.request`, `guildwise.devops.shift`, `guildwise.devops.card` (when the request has a card) and `guildwise.devops.created`. The shift's own `guildwise.*` labels are dropped before the runner's are set, so it cannot override or strip them; a container create from a session without a request is refused (403). When the server sees a request become terminal (done, failed or cancelled; a retire or a timeout is a `failed`) it sends the runner `devops.closed`; the runner stops and force-removes (with its anonymous volumes) every container carrying this runner's label and the request's label, also `restart=unless-stopped` ones. A container already gone is success; a failure is logged and shows up in the next hygiene report, never in the request's outcome. Another request's containers, the run manager's and CI services are never matched. A **keep** is decided at create time (Docker cannot add labels later): `guildwise.keep.until` (ISO time, in the future, at most 14 days ahead) and `guildwise.keep.reason` (1 to 200 characters) together; anything else drops both and sets `guildwise.keep.rejected=<why>`, and the container goes with the request. A kept container is listed in the request's result (`containers.kept`, measured by the runner, never taken from the session) and removed once its expiry has passed: at runner start, hourly, and by a timer set to the next expiry, always read from the labels, so a restart changes nothing. Each removal is logged with the container, the request and the reason. Hygiene also scans the daemon: it removes containers of a finished request and expired keeps through the same teardown, and raises ONE Desk item per workstation (`leftover_containers`, updated while open, not repeated for containers the owner already saw) for what it could not remove and for containers without a request label that are older than three days (`DEVOPS_CONTAINER_REPORT_AGE_MS`). It never removes a container without a DevOps request label, and skips the run manager's host ports and CI/test-service containers.
 - **Push records (gate-fixes-2 P1):** every agent session that may commit can write the clone's shared `.git`, so the runner sends to origin, merges and finalizes only tips it made or recorded itself (`<dataDir>/pushable-tips.json`, mode 600; seeded once at the first start of this version). It reads origin's tips with `ls-remote`, never `refs/remotes`, and moves branches detached with a compare-and-swap (integration worktrees are detached too). A working-branch commit you make while no agent session runs on that clone is pushed as before; one made while a session runs, or on top of what a session left, is not pushed and shows as an error finding (`NOT PUSHED: ...`): push it yourself if it is yours. A card branch is finalized only at its last shift's end or a runner move (otherwise the card goes back to Build). Outside commits on origin are still fetched and taken; a conflicting one takes the normal conflict path. Sessions may write only their worktree's admin dir, objects, refs and logs; `packed-refs`, remote-tracking refs, tags, replace refs, the runner's refs and the other branches are read-only for them (also in a DevOps outer box over a code folder). The DevOps push tool sends a protected branch only from itself at a recorded fast-forward tip, a tag only at a recorded sha, never a card branch and never `--tags`. Known gap until the follow-up (D1): a session can rewrite object files in the shared store.
 - **The outer box's network:** besides the model and the registries, only the hosts of the project's own git remotes (https; ssh as the exact `host:port` through a `ProxyCommand` to the egress proxy) and the deploy targets this computer deployed to (`deploy-hosts.json`), by name only. Since 1.10.1 an IP literal or `localhost` (a loopback or LAN git host such as `ssh://uat-git@127.0.0.1/...`, or a deploy target written as an IP) gives the outer box no endpoint at all: an ssh session cannot be limited to upload-pack and receive-pack, so such an endpoint was a tunnel to everything that host reaches. The runner's own git (clone, fetch, card worktrees, the finalize merge and push) and `deploy.exec` run in the runner process, never through this proxy, and still reach those hosts.
 - **Tool versions and checksums (outer box, 1.10.1):** `api.github.com` stays unreachable (CONNECT cannot filter paths, so opening it would open the whole REST API, writes included). A release's version is found through `curl -fsSI https://github.com/<owner>/<repo>/releases/latest` (the tag is in `location:`) or `git ls-remote --tags --refs https://github.com/<owner>/<repo>`. A tool with a published checksum is checked against it; a tool without one (for example `fd`) still installs into the DevOps tool folder, and the owner's `toolchain approve`, which hashes every file, is the trust step. The DevOps note says both.

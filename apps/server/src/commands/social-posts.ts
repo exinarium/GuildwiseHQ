@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ArtDirection,
   type BlogShare,
+  checkArtDirection,
   type Release,
   type ReleaseList,
   type SocialPost,
@@ -13,6 +15,7 @@ import {
 import type { AuthSession } from '../auth/sessions.ts';
 import { getRelease, loadReleases } from '../blog/releases.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { iso, one, type Row, rows } from '../db/sql.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { assertBlogEnabled, blogEnabled, type Origin } from './blog.ts';
@@ -64,6 +67,7 @@ function dto(r: Row, shares: BlogShare[] = []): SocialPost {
     status: r.status as SocialPostStatus,
     title: r.title,
     content: r.content as SocialPostContent,
+    ...(r.art_direction ? { artDirection: r.art_direction as ArtDirection } : {}),
     rejectionReason: r.rejection_reason ?? null,
     origin: r.user_name ?? (r.origin_system === 'blog-writer' ? 'Blog writer' : null),
     reviewSince: iso(r.review_since),
@@ -140,10 +144,16 @@ export async function newestUnannouncedRelease(ctx: Ctx, maxAgeDays: number): Pr
  */
 export async function submitSocialPost(
   ctx: Ctx,
-  input: { kind: SocialPostKind; ref: string; content: SocialPostContent },
+  input: {
+    kind: SocialPostKind;
+    ref: string;
+    content: SocialPostContent;
+    /** Optional art-direction brief, same field and shape as submitPost's opts.artDirection; checked leniently. */
+    artDirection?: unknown;
+  },
   origin: Origin,
   status: 'draft' | 'in_review',
-): Promise<{ post: SocialPost; created: boolean }> {
+): Promise<{ post: SocialPost; created: boolean; artDirectionDropped?: string[] }> {
   assertBlogEnabled(await blogEnabled(ctx));
   // a video's cross-post is made from its video post (createVideoCrossPost), not here
   if (input.kind !== 'release')
@@ -155,24 +165,42 @@ export async function submitSocialPost(
   if (!release) throw badRequest('unknown_release', `there is no release ${input.ref} in the changelog`);
   // Two submits of the same release at once (a drafter and the super admin) must not both pass the check: the second event
   // would be stored but never projected (the (kind, ref) key is unique). A session lock on the key serializes them.
-  const lock = await ctx.pool.connect();
+  const lock = await connectHeld(ctx.pool, 'social-posts submit');
   try {
     await lock.query('SELECT pg_advisory_lock(hashtext($1))', [`social-post:${input.kind}:${input.ref}`]);
     const existing = await row(ctx, 'ref', input.ref, input.kind);
     if (existing) return { post: await getSocialPost(ctx, existing.id), created: false };
     const postId = randomUUID();
+    // the optional brief never fails the post: a brief that breaks the rule is dropped and reported
+    const checked = input.artDirection === undefined ? null : checkArtDirection(input.artDirection);
+    const brief = checked?.brief ?? null;
     await ctx.store.append([
       {
         streamId: socialPostStream(postId),
         event: {
           type: 'SocialPostSubmitted',
-          payload: { postId, kind: input.kind, ref: input.ref, content, origin, status },
+          payload: {
+            postId,
+            kind: input.kind,
+            ref: input.ref,
+            content,
+            origin,
+            status,
+            ...(brief ? { artDirection: brief } : {}),
+          },
         },
         actor: origin.userId ? userActor(origin.userId) : SYSTEM_ACTOR,
         scope: adminScope,
       },
     ]);
-    return { post: await getSocialPost(ctx, postId), created: true };
+    const dropped = checked && checked.issues.length ? checked.issues : null;
+    // the reasons only, never the brief's own text
+    if (dropped) ctx.log.warn({ postId, issues: dropped }, 'art direction dropped');
+    return {
+      post: await getSocialPost(ctx, postId),
+      created: true,
+      ...(dropped ? { artDirectionDropped: dropped } : {}),
+    };
   } finally {
     try {
       await lock.query('SELECT pg_advisory_unlock(hashtext($1))', [`social-post:${input.kind}:${input.ref}`]);

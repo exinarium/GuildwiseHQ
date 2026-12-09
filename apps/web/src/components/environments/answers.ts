@@ -371,10 +371,36 @@ export function firstAnswering(report: ProbeReport | null | undefined, candidate
   return candidates.find((u) => ok.has(u)) ?? '';
 }
 
-/** `GUILDWISE_IMAGE` and its current value from the server's settings file, for the folder of a stack. */
-export function imageVarOf(report: ProbeReport | null | undefined, stack: Stack | undefined) {
+/**
+ * The `.env` key a compose service pins its image with: the variable its `image:` names (`${WORKER_IMAGE:-x}`), when it is one
+ * of `candidates` (the folder's `.env` keys); else ''.
+ */
+export function imageVarOfService(stack: Stack | undefined, service: string, candidates: string[]): string {
+  const image = stack?.services.find((s) => s.name === service)?.image ?? '';
+  const name = /\$\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(image)?.[1] ?? '';
+  return name && candidates.includes(name) ? name : '';
+}
+
+/** The `.env` keys of a stack's folder (its image variables first), for the per-service choice. */
+export function envKeysOf(report: ProbeReport | null | undefined, stack: Stack | undefined): string[] {
   const dir = stack ? stack.path.slice(0, stack.path.lastIndexOf('/')) : '';
   const f = report?.folders.find((x) => x.path === dir);
+  return [...new Set([...(f?.imageVars ?? []).map((x) => x.name), ...(f?.envKeys ?? [])])];
+}
+
+/**
+ * `GUILDWISE_IMAGE` and its current value from the server's settings file, for the folder of a stack. With `service`, the
+ * variable that service's `image:` names comes first (so the app does not pick another part's variable).
+ */
+export function imageVarOf(
+  report: ProbeReport | null | undefined,
+  stack: Stack | undefined,
+  service?: string,
+) {
+  const dir = stack ? stack.path.slice(0, stack.path.lastIndexOf('/')) : '';
+  const f = report?.folders.find((x) => x.path === dir);
+  const own = service ? imageVarOfService(stack, service, envKeysOf(report, stack)) : '';
+  if (own) return { name: own, value: f?.imageVars?.find((x) => x.name === own)?.value ?? '', dir };
   const iv = f?.imageVars?.[0];
   return { name: iv?.name ?? f?.envKeys?.find((k) => /IMAGE/.test(k)) ?? '', value: iv?.value ?? '', dir };
 }
@@ -426,9 +452,14 @@ export interface Answers {
   runnerRelease?: { on: boolean; dest: string };
 }
 
-/** Can this environment copy the signed runner release? Only Docker builds on this computer (not "build on the server"). */
-export const releaseCopyPossible = (a: Pick<Answers, 'runtime' | 'hosting' | 'method'>): boolean =>
-  a.runtime !== 'native' && (a.hosting === 'this_computer' || a.method !== 'build_on_server');
+/**
+ * Can this environment copy the signed runner release? Docker, built on this computer (not "build on the server"), for a
+ * place that takes only signed runners: exactly when the checkbox can be ticked.
+ */
+export const releaseCopyPossible = (
+  a: Pick<Answers, 'runtime' | 'hosting' | 'method' | 'targetName'>,
+  signedRunner: boolean,
+): boolean => a.runtime !== 'native' && releaseCopyUnavailable(a, signedRunner) === null;
 
 /** Why the copy of the signed runner release cannot be turned on here, or null when it can. */
 export function releaseCopyUnavailable(
@@ -442,9 +473,12 @@ export function releaseCopyUnavailable(
   return null;
 }
 
-/** The copy step first (a missing release stops the update before anything else happens). */
-function withReleaseCopy(env: SetupEnv, a: Answers): SetupEnv {
-  if (!a.runnerRelease?.on || !releaseCopyPossible(a)) return env;
+/**
+ * The copy step first (a missing release stops the update before anything else happens). While the copy is not possible
+ * the choice is kept in the answers but adds nothing, as the checkbox shows it unticked.
+ */
+function withReleaseCopy(env: SetupEnv, a: Answers, signedRunner: boolean): SetupEnv {
+  if (!a.runnerRelease?.on || !releaseCopyPossible(a, signedRunner)) return env;
   return {
     ...env,
     steps: [
@@ -483,10 +517,13 @@ function withOwnScript(env: SetupEnv, own: OwnScriptAnswers): SetupEnv {
   };
 }
 
-/** One build argument as typed: a plain value, or the name of a deploy secret (the value is set under Secrets). */
+/**
+ * One build argument or secret as typed: a plain value, or the name of a deploy secret (the value is set under Secrets),
+ * given to the build as a build argument (`secret`) or as a BuildKit secret mount (`mount`, the name is the secret id).
+ */
 export interface BuildArgAnswer {
   name: string;
-  kind: 'text' | 'secret';
+  kind: 'text' | 'secret' | 'mount';
   value: string;
 }
 export interface BuildAnswers {
@@ -497,6 +534,8 @@ export interface AlsoRebuildAnswers {
   service: string;
   imageName: string;
   build: BuildAnswers;
+  /** On a server: the `.env` key that pins its image (empty or absent: named in docker-compose.guildwise.yml). */
+  imageVar?: string;
 }
 
 export const emptyBuild = (): BuildAnswers => ({ target: '', args: [] });
@@ -505,25 +544,36 @@ export const emptyBuild = (): BuildAnswers => ({ target: '', args: [] });
 export function buildOf(b: BuildAnswers | undefined): ServiceBuild | undefined {
   if (!b) return undefined;
   const args = b.args
-    .filter((x) => x.name.trim())
+    .filter((x) => x.name.trim() && x.kind !== 'mount')
     .map((x) =>
       x.kind === 'secret'
         ? { name: x.name.trim(), secret: x.value.trim() }
         : { name: x.name.trim(), value: x.value },
     );
+  const mounts = b.args
+    .filter((x) => x.name.trim() && x.kind === 'mount')
+    .map((x) => ({ id: x.name.trim(), secret: x.value.trim() }));
   const target = b.target.trim();
-  if (!args.length && !target) return undefined;
-  return { ...(args.length ? { args } : {}), ...(target ? { target } : {}) };
+  if (!args.length && !target && !mounts.length) return undefined;
+  return {
+    ...(args.length ? { args } : {}),
+    ...(target ? { target } : {}),
+    ...(mounts.length ? { mounts } : {}),
+  };
 }
 
 export function buildAnswersOf(b: ServiceBuild | undefined): BuildAnswers {
   return {
     target: b?.target ?? '',
-    args: (b?.args ?? []).map((x) =>
-      'secret' in x
-        ? { name: x.name, kind: 'secret', value: x.secret }
-        : { name: x.name, kind: 'text', value: x.value },
-    ),
+    args: [
+      ...(b?.args ?? []).map(
+        (x): BuildArgAnswer =>
+          'secret' in x
+            ? { name: x.name, kind: 'secret', value: x.secret }
+            : { name: x.name, kind: 'text', value: x.value },
+      ),
+      ...(b?.mounts ?? []).map((m): BuildArgAnswer => ({ name: m.id, kind: 'mount', value: m.secret })),
+    ],
   };
 }
 
@@ -536,25 +586,32 @@ export function guessExtraImage(appImage: string, service: string): string {
 }
 
 /** The app's build settings and the other services, on a Docker environment's app (only what is set). */
-function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
-  const build = buildOf(a.appBuild);
-  const extra = (a.alsoRebuild ?? [])
+/** The other rebuilt services as they are stored (only what is set; a settings line only on a server). */
+function extrasOf(a: Answers) {
+  return (a.alsoRebuild ?? [])
     .filter((x) => x.service)
     .map((x) => {
       const b = buildOf(x.build);
+      const v = a.hosting === 'ssh' ? (x.imageVar ?? '').trim() : '';
       return {
         service: x.service,
         imageName: x.imageName || guessExtraImage(a.imageName, x.service),
         ...(b ? { build: b } : {}),
+        ...(v ? { imageVar: v } : {}),
       };
     });
+}
+
+function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
+  const build = buildOf(a.appBuild);
+  const extra = extrasOf(a);
   if (!build && !extra.length) return env;
   return {
     ...env,
     app: {
       ...env.app,
       ...(build ? { build } : {}),
-      ...(extra.length && a.hosting !== 'ssh' ? { alsoRebuild: extra } : {}),
+      ...(extra.length ? { alsoRebuild: extra } : {}),
     },
   };
 }
@@ -612,8 +669,16 @@ export function tildePath(path: string, home: string | undefined): string {
   return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
+/**
+ * A server that rebuilds several parts (every update method): they are switched together, each in its own `.env` line when it
+ * has one, the others in the override file next to the compose file.
+ */
+export const sshSeveralParts = (a: Answers): boolean =>
+  a.hosting === 'ssh' && (a.alsoRebuild ?? []).some((x) => x.service);
+
 /** The structured environment the answers make. Throws nothing; the server compiles and checks it. */
-export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
+/** `signedRunner`: the place takes only signed runners (needed for the copy of the signed runner release; absent: no copy). */
+export function buildEnv(a: Answers, homeDir?: string, opts: { signedRunner?: boolean } = {}): SetupEnv {
   if (a.runtime === 'native') return buildNativeEnv(a);
   const test = a.role === 'live' ? a.testEnv : null;
   const database = a.dbService
@@ -637,6 +702,7 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
             service: a.appService,
             imageName: a.imageName,
             ...(a.imageVar ? { imageVar: a.imageVar } : {}),
+            envSwitch: !!a.imageVar || extrasOf(a).some((x) => !!x.imageVar),
             method: a.method,
             ...(a.method === 'registry' && a.registry ? { registry: a.registry } : {}),
             ...(a.healthUrl ? { healthUrl: a.healthUrl } : {}),
@@ -682,7 +748,7 @@ export function buildEnv(a: Answers, homeDir?: string): SetupEnv {
   const shaped =
     a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
       ? withOwnScript(env, a.ownScript)
-      : withReleaseCopy(withBuildSettings(env, a), a);
+      : withReleaseCopy(withBuildSettings(env, a), a, opts.signedRunner === true);
   return {
     ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
@@ -861,6 +927,7 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
             service: x.service,
             imageName: x.imageName,
             build: buildAnswersOf(x.build),
+            ...(x.imageVar ? { imageVar: x.imageVar } : {}),
           })),
         }
       : {}),

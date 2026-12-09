@@ -20,6 +20,7 @@ import { MembersPanel } from '../components/MembersPanel.tsx';
 import { MergePolicyPanel } from '../components/MergePolicyPanel.tsx';
 import { OwnerApprovalPanel } from '../components/OwnerApprovalPanel.tsx';
 import { PhasesPanel } from '../components/PhasesPanel.tsx';
+import { PostMergeUnitsPanel } from '../components/PostMergeUnitsPanel.tsx';
 import { ProjectDangerZone } from '../components/ProjectDangerZone.tsx';
 import { ProjectPolicyPanel } from '../components/ProjectPolicyPanel.tsx';
 import { ProjectWorkflows } from '../components/ProjectWorkflows.tsx';
@@ -534,6 +535,15 @@ export function ProjectSettings() {
             project={project}
             canChange={project.myRole === 'owner' || canConvert}
             repos={activeRepos}
+          />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="post-merge-units" className="scroll-mt-20">
+          <PostMergeUnitsPanel
+            projectId={id}
+            project={project}
+            canChange={project.myRole === 'owner' || canConvert}
           />
         </div>
       )}

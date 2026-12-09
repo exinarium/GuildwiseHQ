@@ -349,9 +349,6 @@ const WORKFLOW_BLURB: Record<string, { title: string; text: string; icon: typeof
   ),
 };
 
-/** Built-in workflows that never run a project (New project does not offer them). */
-const NOT_A_PROJECT_WORKFLOW: readonly string[] = ['code-bugfix'];
-
 function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const t = useOrgTerms();
   const create = useCreateProject();
@@ -367,16 +364,9 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [commitName, setCommitName] = useState<string | null>(null);
   const [commitEmail, setCommitEmail] = useState<string | null>(null);
   const business = useBusinessView();
-  // `code-bugfix` runs only the bug cards a failed test files under a code card: never a project's workflow.
   // Every workflow is offered in every view. The Business view leads with the ones that need no repository and puts the
   // code workflows under "More project types".
-  const allKeys = [
-    ...new Set(
-      workflows.data?.map((w) => w.definition.key).filter((k) => !NOT_A_PROJECT_WORKFLOW.includes(k)) ?? [
-        'code',
-      ],
-    ),
-  ];
+  const allKeys = [...new Set(workflows.data?.map((w) => w.definition.key) ?? ['code'])];
   const usesRepo = (k: string) => {
     const d = workflows.data?.find((w) => w.definition.key === k)?.definition;
     return d ? workflowUsesRepos(d) : k === 'code';

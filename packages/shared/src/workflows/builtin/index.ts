@@ -2,17 +2,16 @@ import { BUSINESS_WORKFLOWS } from '../business.ts';
 import { canonicalWorkflowKey } from '../legacy.ts';
 import type { WorkflowDefinition } from '../schema.ts';
 import { codeWorkflowV1, codeWorkflowV2 } from './code.ts';
-import { codeBugfixWorkflowV1 } from './code-bugfix.ts';
 import { codeWorkflowV3 } from './code-v3.ts';
 import { codeWorkflowV4 } from './code-v4.ts';
 import { codeWorkflowV5 } from './code-v5.ts';
 import { codeWorkflowV6 } from './code-v6.ts';
 import { codeWorkflowV7, DESIGN_GATE_STAGE } from './code-v7.ts';
+import { codeWorkflowV8 } from './code-v8.ts';
 import { feedWorkflowV1 } from './feed.ts';
 import { researchWorkflowV1 } from './research.ts';
 
 export {
-  codeBugfixWorkflowV1,
   codeWorkflowV1,
   codeWorkflowV2,
   codeWorkflowV3,
@@ -20,6 +19,7 @@ export {
   codeWorkflowV5,
   codeWorkflowV6,
   codeWorkflowV7,
+  codeWorkflowV8,
   DESIGN_GATE_STAGE,
   feedWorkflowV1,
   researchWorkflowV1,
@@ -34,11 +34,14 @@ export const BUILTIN_WORKFLOWS: readonly WorkflowDefinition[] = [
   codeWorkflowV5,
   codeWorkflowV6,
   codeWorkflowV7,
-  codeBugfixWorkflowV1,
+  codeWorkflowV8,
   researchWorkflowV1,
   feedWorkflowV1,
   ...BUSINESS_WORKFLOWS,
 ];
+
+/** Built-in keys that were retired: no organization may take them. Their stored rows stay so pinned cards render. */
+export const RETIRED_BUILTIN_WORKFLOW_KEYS: readonly string[] = ['code-bugfix'];
 
 export function getBuiltinWorkflow(key: string, version?: number): WorkflowDefinition | undefined {
   const matches = BUILTIN_WORKFLOWS.filter(

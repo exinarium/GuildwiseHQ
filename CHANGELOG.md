@@ -4,6 +4,44 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-10
+
+### Security
+
+- The help-video server (Caddy, used by the media and proxy images) is built with Go 1.27.5 and `golang.org/x/net` v0.64.0 (`x/crypto` v0.60.0 comes with it). This clears the 8 fixable scanner findings (CVE-2026-97044 to CVE-2026-97053). Nothing to do.
+
+### Fixed
+
+- Instagram Reels now publish in production again (GWP-205). Before, Reels were sent to Instagram in small pieces and Instagram refused them. Now Instagram fetches the video itself from a short-lived signed address (valid 15 minutes, for that one file only). The strict copy under 10 MB is still made when Instagram refuses the original. Nothing to do.
+- A Reel whose copy was made but whose share failed can now be retried. A copy that was removed in the meantime is made again before sending.
+- A card whose tests fail goes back to Build as rework on the same card. Before, a separate bug card was opened. The "code-bugfix" workflow is retired.
+- Server (ssh) environments: build-on-server can use build settings and secrets, because argument values now travel over the ssh input and not on the command line.
+- Server (ssh) environments with several rebuilt services now ship, switch and roll back all services together (registry method), and each service can have its own `.env` image line, switched and rolled back with the override file. The settings editor, preview and user guide show the per-part line, and a move guard stops a service from being moved by mistake.
+- Test environments: a restart at the reviewed commit no longer counts as a failed start and no longer stops the card.
+- Containers that a DevOps shift starts by hand are labelled, shown in the report and torn down. A closed request waits for its last shift before teardown.
+- Conflict shifts: pre-move checks stop when the shift is stopped.
+- Runner setup: narrowing the profile back to Strict now resets the rows that Standard had turned on.
+- Deploy setup: an earlier build-here script shows as "improved version available", not "edited by hand"; reserved secret names are refused on the Secrets panel; the hidden runner-release copy is dropped when it is unavailable.
+- Blog covers: a branded cover is cleared when the cover is edited through the API, and a stale one is never served.
+- Art-direction filter: a negation ("no ...") stops at a connector and no longer reaches into a new person phrase.
+- Desk questions released while their merged card was parked in QA are re-armed (one-off data migration).
+- The server no longer crashes when the database ends a long-held connection: migration-lock clients and held pooled clients keep an error listener, and the notifier stop is bounded. The event notifier listens again with a bounded back-off after a lost connection, not with 5-second polling.
+
+### Added
+
+- Generated blog covers are on. The image model is pinned to Stable Diffusion XL base 1.0 at revision `462165984030d82259a11f4367a4eed129e94a7b`. On the devbox the first image job downloads about 7 GB into `/data/guildwise-render/image-weights`, verifies every file by its SHA-256, and keeps the files across restarts and upgrades. Nothing to do: the download happens once, and a file that does not match its digest is refused. *(Moved from [Unreleased].)*
+- Full unit run after each merge. Every unit suite runs in full on the runner after a merge, with its results recorded, a project setting and a results page. Each failing repository and suite opens one bug card (no duplicates); a run that could not run raises a DevOps Desk item. A **Known environment-only failures** editor marks known failures. The run builds the images the merge changed (not pushed or tagged) with the release size and content checks, removes the checkout a runner restart left behind, and keeps its deadline valid across idle waits.
+- Build settings: BuildKit secret mounts as a second kind of build secret, with a secret-mount field in the editor and the Dockerfile line in the review.
+- Server (ssh) environments: several rebuilt compose services per server (see Fixed for the details).
+- View the full log of a CI run in the browser (**View full log** on CI results), served from the workstation that ran it and with secrets masked.
+- Release social posts can carry an optional art-direction brief (`submitSocialPost`). Additive migration 3044 runs at start.
+- The video publish worker fetches library help videos (`lib:<slug>`) from the media service when `AOM_MEDIA_URL` is set.
+
+### Changed
+
+- Server tests use a core-only test database by default, so projection rebuilds never meet extension tables.
+- Test and E2E tooling: every E2E runner gets its own policy folder and vault specs pre-approve their git vaults; E2E mail is isolated per run; the storage-vault spec runs in its own project; run-queue tests use free ports; 17 server test expectations updated for code workflow v8.
+
 ## [1.11.0] - 2026-12-08
 
 ### Security

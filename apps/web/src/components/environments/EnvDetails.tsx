@@ -111,7 +111,13 @@ export function DockerDetails({
           </fieldset>
         )}
         {answers.updateBy !== 'own' && (
-          <BuildSettings answers={answers} set={set} stack={stack} signedRunner={signedRunner} />
+          <BuildSettings
+            answers={answers}
+            set={set}
+            stack={stack}
+            signedRunner={signedRunner}
+            imageVars={imageVars}
+          />
         )}
         {server && (
           <Select

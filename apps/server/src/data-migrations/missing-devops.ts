@@ -1,4 +1,5 @@
 import { hireDevopsForOrgIn } from '../commands/devops.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
@@ -66,7 +67,7 @@ export async function migrateMissingDevops(env: DataMigrationEnv): Promise<Missi
   try {
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [MISSING_DEVOPS_MIGRATION]))
       return null;
-    const lock = await pool.connect();
+    const lock = await connectHeld(pool, 'data-migration missing-devops');
     try {
       await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
       if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [MISSING_DEVOPS_MIGRATION]))

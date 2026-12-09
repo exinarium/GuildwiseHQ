@@ -113,6 +113,7 @@ import {
 import { outerEgress } from '../box/egress-allow.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
+import { dockerApi } from '../box/test-services.ts';
 import {
   type CapabilityRegistry,
   makePackScriptGate,
@@ -167,6 +168,12 @@ import {
   type PreMoveResult,
   submodulesStepOf,
 } from '../devops/conflict-premove.ts';
+import {
+  type HygieneContainers,
+  type KeptContainer,
+  requestContainers,
+  scanContainers,
+} from '../devops/containers.ts';
 import {
   DEVOPS_INSTALL_RPC,
   type DependencyChange,
@@ -501,6 +508,8 @@ export interface SupervisorDeps {
   ) => Promise<FetchBody>;
   /** quiet-approvals R4-B2: the Docker gatekeeper's settings for an outer-box shift with Docker allowed (null: no Docker). */
   dockerGate?: () => { upstream: string; instance: string; containerEgress: boolean } | null;
+  /** GWP-183: DevOps requests held for a local yes here (hygiene leaves their containers alone). */
+  heldRequestIds?: () => string[];
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
@@ -568,6 +577,8 @@ export interface SupervisorDeps {
   onRunnerRestart?: (shiftId: string, reason: string | undefined) => void;
   /** Called after `shift.ended` was queued (with its outbox frame id). */
   onShiftEnded?: (shiftId: string, frameId: string | undefined) => void;
+  /** GWP-183: a DevOps shift left the active list (its request may have closed meanwhile). */
+  onDevopsShiftGone?: (requestId: string) => void;
   reportWaitMs?: number;
   /** Test hook: how long one `aom handoff` call waits for the checks (default `HANDOFF_CALL_WAIT_MS`). */
   handoffCallWaitMs?: number;
@@ -633,6 +644,8 @@ export interface SupervisorDeps {
   checksBudgetMs?: number;
   /** Test hook: how long the shift end waits for a conflict report still in its checks (default `CONFLICT_SUBMIT_WAIT_MS`). */
   conflictSubmitWaitMs?: number;
+  /** Test hook: how long the shift end waits for aborted conflict checks to be reaped (default `CONFLICT_ABORT_GRACE_MS`). */
+  conflictAbortGraceMs?: number;
   /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
   checksConcurrency?: () => number | undefined;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
@@ -778,6 +791,8 @@ interface ActiveShift {
   conflictFf?: { target: ConflictTarget; before: ConflictRefSnapshot; done?: boolean };
   /** GWP-164: what the runner did with the conflict resolution (attached to the devops_done report; never the agent's). */
   conflictMove?: ConflictMove;
+  /** GWP-168: the shift was stopped before the runner moved the branch; nothing was moved or reported. */
+  conflictAborted?: boolean;
   /**
    * GWP-164: the terminal report of a conflict shift being submitted (the runner's checks can take minutes). A second
    * terminal report waits for it, so no devops_done ever leaves without the runner's conflictMove.
@@ -1055,6 +1070,11 @@ export class ShiftSupervisor {
     return this.active.size;
   }
 
+  /** A shift's handoff checks are running right now (the post-merge unit run waits for them). */
+  checksBusy(): boolean {
+    return [...this.active.values()].some((a) => a.checksRunning === true);
+  }
+
   /** GWP-34: a card-style shift slot is free (a held re-check starts only then; it never asks the server for one). */
   hasFreeSlot(): boolean {
     const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
@@ -1248,12 +1268,20 @@ export class ShiftSupervisor {
       if (shift.graceTimer) clearTimeout(shift.graceTimer);
       shift.forwards?.close();
       shift.checkAbort?.abort();
+      shift.stopAbort.abort();
       shift.releaseWorktree?.();
       shift.releaseCardBarrier?.();
       // GWP-158: the scratch clone is moved aside while the shift still holds its request (no next shift of the same
       // request can start and make its own clone meanwhile); it is removed below, off the critical path
       const detached = await this.detachClone(shift);
       this.active.delete(msg.shiftId);
+      if (msg.devops) {
+        try {
+          this.deps.onDevopsShiftGone?.(msg.devops.requestId);
+        } catch (err) {
+          this.log.warn(`shift ${msg.shiftId}: closed-request teardown failed: ${String(err)}`);
+        }
+      }
       // D2: the process is dead; the writer count ends (after the shift left the active list, so nothing waits on it)
       await shift.releaseWriter?.().catch(() => undefined);
       // every outcome (done, crash, stop, timeout): the agent's per-shift temp content goes (backlog #81)
@@ -1656,7 +1684,7 @@ export class ShiftSupervisor {
   }
 
   /** Ports the runner itself owns (its local HTTP port and every port of a run environment): never opened to a sandbox. */
-  private runnerPorts(): Set<number> {
+  runnerPorts(): Set<number> {
     let ipcPort: number | undefined;
     try {
       ipcPort = Number(new URL(this.deps.ipc.url).port) || undefined;
@@ -2620,7 +2648,24 @@ export class ShiftSupervisor {
             }
           : {}),
         // the outer box reaches Docker only through the gatekeeper, and only when the (narrowed) access allows it
-        ...(s.devopsMode === 'outside' && s.docker?.state === 'gate' ? { dockerGate: s.docker.gate } : {}),
+        ...(s.devopsMode === 'outside' && s.docker?.state === 'gate'
+          ? {
+              dockerGate: {
+                ...s.docker.gate,
+                ...(msg.devops
+                  ? {
+                      owner: {
+                        requestId: msg.devops.requestId,
+                        shiftId: msg.shiftId,
+                        ...(msg.kind === 'card' && msg.brief.card?.ref
+                          ? { cardRef: msg.brief.card.ref }
+                          : {}),
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
         cwd,
         sandbox,
         agent: msg.agent as AgentRuntimeSpec,
@@ -2770,6 +2815,12 @@ export class ShiftSupervisor {
       const bound = this.deps.conflictSubmitWaitMs ?? CONFLICT_SUBMIT_WAIT_MS;
       const w = await settleWithin(s.conflictSubmit, bound, s.stopAbort.signal);
       const tag = msg.shiftId.slice(0, 8);
+      // the shift end gives up its wait: stop the checks too, so nothing is moved or reported after shift.ended
+      if (w.kind === 'timeout') s.stopAbort.abort();
+      if (w.kind === 'aborted' || w.kind === 'timeout') {
+        // the checks die within the kill grace: wait that long so no install or check process outlives shift.ended
+        await settleWithin(s.conflictSubmit, this.deps.conflictAbortGraceMs ?? CONFLICT_ABORT_GRACE_MS);
+      }
       if (w.kind === 'rejected')
         this.log.warn(`shift ${tag}: the conflict report failed: ${String(w.error)}`);
       else if (w.kind === 'timeout') {
@@ -2823,9 +2874,13 @@ export class ShiftSupervisor {
           );
         if (r.skipped) {
           holdCommit = await uncommittedOutOfScope(input);
+          const why =
+            r.skipped.reason === 'history_unreadable'
+              ? `The out-of-scope discard was skipped: the shift's commits could not be read in the runner's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
+              : `The out-of-scope discard was skipped: HEAD moved from ${r.skipped.from.slice(0, 8)} to ${r.skipped.to.slice(0, 8)} ` +
+                `outside this shift's commits (a reset, rebase or rewrite of ${s.worktree.branchName}). Nothing was reverted.`;
           const text =
-            `The out-of-scope discard was skipped: HEAD moved from ${r.skipped.from.slice(0, 8)} to ${r.skipped.to.slice(0, 8)} ` +
-            `outside this shift's commits (a reset, rebase or rewrite of ${s.worktree.branchName}). Nothing was reverted.` +
+            why +
             (holdCommit.length > 0
               ? ` These out-of-scope files were left uncommitted: ${holdCommit.slice(0, 10).join(', ')}.`
               : '');
@@ -4245,12 +4300,16 @@ export class ShiftSupervisor {
         signOff: (url: string) => signOffFor(msg.postAs, url),
         ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
       });
-      summary = run.summary;
+      const containers = await this.hygieneContainers(msg.shiftId);
+      const withContainers = containers ? { ...run.report, containers } : run.report;
+      summary = containers
+        ? `${run.summary}\nContainers: removed ${containers.removed.length}, ${containers.findings.length} listed on the Desk${containers.skipped ? ` (${containers.skipped})` : ''}.`
+        : run.summary;
       report = {
         kind: 'outcome',
         outcomeId: 'devops_done',
         note: summary,
-        data: { summary, commands: run.commands, hygiene: run.report },
+        data: { summary, commands: run.commands, hygiene: withContainers },
       } as ShiftReport;
     } catch (err) {
       summary = `Repository hygiene could not run: ${err instanceof Error ? err.message : String(err)}`;
@@ -4274,6 +4333,102 @@ export class ShiftSupervisor {
       guardViolations: [],
     });
     this.deps.onShiftEnded?.(msg.shiftId, typeof endedFrame === 'string' ? endedFrame : undefined);
+  }
+
+  /** GWP-183: the hygiene container scan (never throws). Removes only containers of finished requests and expired keeps. */
+  private async hygieneContainers(shiftId: string): Promise<HygieneContainers | undefined> {
+    const gate = this.deps.dockerGate?.();
+    if (!gate)
+      return {
+        skipped: this.deps.dockerUnavailable?.() ?? 'Docker is not available on this computer',
+        removed: [],
+        findings: [],
+      };
+    try {
+      const active = new Set<string>(this.deps.heldRequestIds?.() ?? []);
+      for (const a of this.active.values()) if (a.msg.devops?.requestId) active.add(a.msg.devops.requestId);
+      return await scanContainers(dockerApi(gate.upstream), {
+        instance: gate.instance,
+        now: Date.now,
+        log: this.log,
+        activeRequestIds: active,
+        runOwnedPorts: new Set(this.deps.runs?.ownedPorts() ?? []),
+        requestStates: async (ids) => {
+          try {
+            const r = await this.deps.rpc(shiftId, 'hygiene.request_states', { ids });
+            return r.ok ? ((r.result as { states?: Record<string, string | null> }).states ?? {}) : {};
+          } catch {
+            return {};
+          }
+        },
+      });
+    } catch (err) {
+      return {
+        skipped: `container scan failed: ${err instanceof Error ? err.message : String(err)}`,
+        removed: [],
+        findings: [],
+      };
+    }
+  }
+
+  /**
+   * GWP-164 / GWP-183: what a `devops_done` report says about the conflict move and the containers is the runner's
+   * measurement; whatever the agent sent for them is dropped.
+   */
+  async withRequestContainers<R extends Extract<ShiftReport, { kind: 'outcome' }>>(
+    s: ActiveShift,
+    report: R,
+  ): Promise<R> {
+    if (!report.data) return report;
+    const { conflictMove: _forgedMove, containers: _forgedContainers, ...clean } = report.data;
+    const { msg } = s;
+    const listed =
+      msg.devops && !msg.devops.hygiene && s.docker?.state === 'gate'
+        ? await this.requestContainersFor(s)
+        : null;
+    return {
+      ...report,
+      ...(listed?.line ? { note: `${report.note.trimEnd()}\n\n${listed.line}`.slice(0, 20000) } : {}),
+      data: {
+        ...(s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean),
+        ...(listed?.containers ? { containers: listed.containers } : {}),
+        ...(listed?.line && typeof clean.summary === 'string'
+          ? { summary: `${clean.summary.trimEnd()}\n\n${listed.line}`.slice(0, 20000) }
+          : {}),
+      },
+    };
+  }
+
+  /** GWP-183: the containers of this DevOps request now (kept and to be removed), for its result. Never throws. */
+  private async requestContainersFor(s: ActiveShift): Promise<{
+    containers: {
+      kept: KeptContainer[];
+      removing: Array<{ id: string; name: string; image: string; keepRejected?: string }>;
+    };
+    line: string;
+  } | null> {
+    if (s.docker?.state !== 'gate' || !s.msg.devops) return null;
+    try {
+      const api = dockerApi(s.docker.gate.upstream);
+      const r = await Promise.race([
+        requestContainers(api, {
+          instance: s.docker.gate.instance,
+          requestId: s.msg.devops.requestId,
+          now: Date.now,
+        }),
+        new Promise<null>((res) => setTimeout(() => res(null), 2000).unref()),
+      ]);
+      if (!r || (!r.kept.length && !r.removing.length)) return null;
+      const parts: string[] = [];
+      for (const k of r.kept) parts.push(`kept ${k.name} until ${k.until} (${k.reason})`);
+      if (r.removing.length)
+        parts.push(`removed at the end of the request: ${r.removing.map((c) => c.name).join(', ')}`);
+      for (const c of r.removing)
+        if (c.keepRejected) parts.push(`keep refused for ${c.name} (${c.keepRejected})`);
+      return { containers: r, line: `Containers: ${parts.join('; ')}.` };
+    } catch {
+      return null;
+    }
   }
 
   /** GWP-34: `aom devops-still-needed --checked` in a held re-check: the request keeps waiting; the session ends. */
@@ -5192,6 +5347,7 @@ export class ShiftSupervisor {
             logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
             signal: abort.signal,
             cache: s.checkCache,
+            postMergeUnits: s.msg.brief.project.postMergeUnits === true,
             ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
             concurrency,
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
@@ -5499,7 +5655,7 @@ export class ShiftSupervisor {
       await this.applyConflictFf(s, report);
     } catch (err) {
       const c = s.conflictFf;
-      if (c?.done && !s.conflictMove)
+      if (c?.done && !s.conflictMove && !s.stopAbort.signal.aborted)
         s.conflictMove = {
           target: c.target.kind,
           branch: c.target.branch.slice(0, 300),
@@ -5559,9 +5715,20 @@ export class ShiftSupervisor {
       s.conflictRead = read.catch(() => undefined);
       const q = await read;
       if (!q.ok) return notMoved(q.reason);
+      const stoppedBeforeMove = () => {
+        if (!s.stopAbort.signal.aborted) return false;
+        s.conflictAborted = true;
+        this.log.info(`shift ${shiftTag}: the shift was stopped; ${c.target.branch} was not moved`);
+        return true;
+      };
       const pre = await this.conflictPreMoveChecks(s, c.target.repoPath, c.target.branch, q.sha);
+      if (pre.aborted) {
+        s.conflictAborted = true;
+        return;
+      }
       if (pre.refused !== null) return setAside(pre.refused, pre.by, q.ref);
       notRun = pre.notRun;
+      if (stoppedBeforeMove()) return;
       try {
         await promoteHandover(c.target.repoPath, q.name, q.sha);
       } catch (err) {
@@ -5569,6 +5736,11 @@ export class ShiftSupervisor {
       }
       checkedSha = q.sha;
       quarantineRef = q.ref;
+    }
+    if (!s.scratchClone && s.stopAbort.signal.aborted) {
+      s.conflictAborted = true;
+      this.log.info(`shift ${shiftTag}: the shift was stopped; ${c.target.branch} was not moved`);
+      return;
     }
     const r = await applyConflictResolution({
       target: c.target,
@@ -5583,7 +5755,7 @@ export class ShiftSupervisor {
         note: `${c.target.branch} was not moved: ${String(err)}`,
       }),
     );
-    this.addProgress(s, 'status', r.note);
+    if (!s.stopAbort.signal.aborted) this.addProgress(s, 'status', r.note);
     (r.moved ? this.log.info : this.log.warn).call(this.log, `shift ${shiftTag}: ${r.note}`);
     if (r.moved) {
       const sha =
@@ -5592,7 +5764,7 @@ export class ShiftSupervisor {
           await git(c.target.repoPath, ['rev-parse', `refs/heads/${c.target.branch}`]).catch(() => undefined)
         )?.stdout.trim();
       move({ status: 'applied', ...(sha ? { sha: sha.slice(0, 64) } : {}), checksNotRun: notRun });
-      if (notRun.length)
+      if (notRun.length && !s.stopAbort.signal.aborted)
         this.addProgress(
           s,
           'status',
@@ -5639,6 +5811,15 @@ export class ShiftSupervisor {
         })),
       };
     const shiftKey = s.msg.shiftId.slice(0, 8);
+    // GWP-168: the shift-lifetime stop signal; an aborted run is never classified (it would read as "could not run")
+    const signal = s.stopAbort.signal;
+    const aborted = (): PreMoveResult => {
+      this.log.info(
+        `shift ${shiftKey}: the shift was stopped during the checks before the move; nothing was moved or reported`,
+      );
+      return { refused: null, aborted: true };
+    };
+    if (signal.aborted) return aborted();
     // the checks run on a runner-made detached worktree of the main clone (its own config), in the check sandbox; under
     // the runner's data folder, so the offline install links from the shared store on the same file system
     const parent = join(this.deps.paths.root, 'conflict-checks');
@@ -5655,6 +5836,7 @@ export class ShiftSupervisor {
       // offline submodule fill: only registered local clones that already hold the pinned commit (no fetch, no url)
       let submodules: PrepStep | undefined;
       let filled: string[] = [];
+      if (signal.aborted) return aborted();
       if (existsSync(join(wt, '.gitmodules'))) {
         const t = Date.now();
         let fills: SubmoduleFill[];
@@ -5670,6 +5852,7 @@ export class ShiftSupervisor {
         submodules = fills.length ? submodulesStepOf(fills, Date.now() - t) : undefined;
         filled = fills.filter((f) => f.status === 'filled' || f.status === 'present').map((f) => f.path);
       }
+      if (signal.aborted) return aborted();
       this.addProgress(s, 'status', 'installing the dependencies for the checks before the move (offline)');
       this.flushProgress(s);
       let prep: PrepResult;
@@ -5683,6 +5866,7 @@ export class ShiftSupervisor {
           budgetMs: CONFLICT_PREP_BUDGET_MS,
           ...(submodules ? { submodules } : {}),
           extraDirs: submoduleInstallDirs(wt, filled),
+          signal,
         });
       } catch (err) {
         prep = {
@@ -5690,6 +5874,7 @@ export class ShiftSupervisor {
           steps: [{ name: 'prepare', status: 'failed', detail: String(err).slice(0, 400), ms: 0 }],
         };
       }
+      if (signal.aborted) return aborted();
       const incomplete = prep.steps.filter((x) => x.status !== 'done');
       const secs = Math.round(prep.steps.reduce((a, x) => a + x.ms, 0) / 1000);
       const prepProblem = incomplete.length
@@ -5722,7 +5907,9 @@ export class ShiftSupervisor {
           tmps.push(l.tmp);
           return l;
         },
+        signal,
       });
+      if (r.aborted || signal.aborted) return aborted();
       const c = classifyPreMove(r, prepProblem);
       if (c.failed.length) return { refused: c.refusal, by: 'check' };
       this.addProgress(s, 'status', `checks before the move: ${r.summary}`);
@@ -6092,6 +6279,12 @@ export class ShiftSupervisor {
     }
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
     if (terminal) await this.applyConflictFfSafe(s, report);
+    // The shift was stopped while the runner checked or moved the resolution: its shift end does not wait, so nothing of
+    // this report may leave the runner (it would arrive after shift.ended).
+    if (terminal && s.conflictFf && s.stopAbort.signal.aborted)
+      return rejected(
+        'the shift was stopped while the runner checked the resolution; nothing was moved or reported',
+      );
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';
@@ -6117,13 +6310,8 @@ export class ShiftSupervisor {
         toSend = { ...toSend, data: clean };
       }
       // GWP-164: what happened to a conflict resolution is the runner's measurement, never what an agent sent.
-      if (report.outcomeId === 'devops_done' && toSend.data) {
-        const { conflictMove: _forgedMove, ...clean } = toSend.data;
-        toSend = {
-          ...toSend,
-          data: s.conflictMove ? { ...clean, conflictMove: s.conflictMove } : clean,
-        };
-      }
+      if (report.outcomeId === 'devops_done' && toSend.data)
+        toSend = await this.withRequestContainers(s, toSend);
 
       // A suite card's unit suites are the runner's measurement: no pass while one runs or failed; a failure report gets a
       // bug section per failing test file (the server files one bug card each, a rerun's same failure is seen again).
@@ -6512,6 +6700,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export const CONFLICT_SUBMIT_WAIT_MS =
   CONFLICT_SUBMODULE_TIMEOUT_MS + CONFLICT_PREP_BUDGET_MS + CHECKS_BUDGET_MS;
+
+/** After a stop, the shift end waits this long for the aborted pre-move checks to be killed and reaped. */
+export const CONFLICT_ABORT_GRACE_MS = 10_000;
 
 export type SettleOutcome =
   | { kind: 'settled' }

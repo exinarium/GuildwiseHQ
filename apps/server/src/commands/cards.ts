@@ -30,7 +30,7 @@ import {
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleCard, loadVisibleProject, projectRole } from '../authz/scope.ts';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
-import { resolveProjectCardWorkflow } from '../catalogue/project-workflows.ts';
+import { lineageKey, resolveProjectCardWorkflow } from '../catalogue/project-workflows.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -877,6 +877,12 @@ export async function reopenCard(
         `only a done or cancelled card can be reopened (this one is ${card.status})`,
       );
     const wf = await loadWorkflowById(tx, card.workflow_version_id);
+    // GWP-214: `code-bugfix` is retired. Its cards share their parent's branch and cannot be reopened on their own.
+    if (wf && lineageKey(wf.definition) === 'code-bugfix')
+      throw conflict(
+        'retired_workflow',
+        `${card.ref} ran on the retired code-bugfix workflow and shares ${card.parent_card_id ? "its parent's" : "another card's"} branch: reopen the card it belongs to instead`,
+      );
     const stage = wf ? getStage(wf.definition, toStage) : undefined;
     if (!wf || !stage)
       throw badRequest('unknown_stage', `stage '${toStage}' does not exist in this card's workflow`);
@@ -953,53 +959,9 @@ export async function reopenCard(
           `The earlier research note stays in the vault, marked as superseded in the Research tab, until the new one is published.`,
         ),
       );
-    // A reopened bug child is not resolved any more: the parent it sent back to Test waits for it again.
-    if (card.parent_card_id && card.origin === 'test_failure')
-      events.push(...(await parentOfReopenedBugChild(tx, card, user)));
     await ctx.store.append(events, { tx });
     return card.id as string;
   });
-}
-
-/** What a reopened bug child does to its parent: wait again while the parent is still in Test, else only a warning. */
-async function parentOfReopenedBugChild(
-  tx: Tx,
-  child: Row,
-  user: AuthSession['user'],
-): Promise<AppendInput[]> {
-  const parent = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [child.parent_card_id]);
-  if (!parent) return [];
-  if (parent.status === 'waiting' && parent.stage === 'test') return []; // already waiting for the fix
-  const inTest = parent.stage === 'test' && ['queued', 'claimed'].includes(parent.status);
-  if (!inTest) {
-    // A block or hold is never overridden; a finished or moved-on parent is left alone too.
-    const where =
-      parent.status === 'done' || parent.status === 'cancelled'
-        ? parent.status
-        : parent.stage === 'test'
-          ? `${parent.status} in Test`
-          : `in ${parent.stage}, not Test`;
-    const text = `${child.ref} (${child.title}) was reopened by ${user.displayName}, but ${parent.ref} is ${where}, so it was left as it is. The fix being reworked is not covered by the parent's test result.`;
-    return [
-      cardMessage(parent, { kind: 'system' }, 'system', text),
-      cardMessage(child, { kind: 'system' }, 'system', text),
-    ];
-  }
-  return [
-    ...releaseEvents(parent, user.id, 'manual'),
-    {
-      streamId: streamId.card(parent.id),
-      event: { type: 'ParentCardRewaited', payload: { cardId: parent.id, childCardId: child.id } },
-      actor: userActor(user.id),
-      scope: projectScope(parent.org_id, parent.project_id),
-    },
-    cardMessage(
-      parent,
-      { kind: 'system' },
-      'system',
-      `${child.ref} (${child.title}) was reopened by ${user.displayName}: ${parent.ref} waits for it again.`,
-    ),
-  ];
 }
 
 export async function releaseCard(ctx: Ctx, user: AuthSession['user'], idOrRef: string, reason?: string) {
@@ -1092,6 +1054,7 @@ export async function cancelCardIn(
 ): Promise<string | undefined> {
   // A cancelled bug child will never pass review: the parent waiting on it goes back to the Test queue
   // (unless another bug child of the same parent is still open).
+  // Legacy drain (GWP-214): a child still open on the retired code-bugfix workflow puts its waiting parent back in Test.
   const resume: AppendInput[] = [];
   if (
     card.parent_card_id &&

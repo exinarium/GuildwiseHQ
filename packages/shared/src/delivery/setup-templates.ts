@@ -118,6 +118,8 @@ export interface SshShipAnswers {
   imageName: string;
   /** The `.env` key that pins the image. Absent: the new version is named in `docker-compose.guildwise.yml` next to the compose file. */
   imageVar?: string;
+  /** Some rebuilt service pins its image in `.env` (default: `imageVar` is set): decides the settings-file backup and switch steps. */
+  envSwitch?: boolean;
   /** How the new version reaches the server (default: built here and copied over ssh). */
   method?: UpdateMethod;
   /** `registry`: the registry address, and whether this computer builds and uploads (default) or CI already did. */
@@ -137,6 +139,7 @@ export interface SshShipAnswers {
 export function sshShipEnv(a: SshShipAnswers, testEnv: string | null = null): SetupEnv {
   const d = productionDefaults(testEnv);
   const method = a.method ?? 'ship';
+  const envSwitch = a.envSwitch ?? !!a.imageVar;
   const steps: DeployStep[] = [
     ...(a.database
       ? [
@@ -148,7 +151,7 @@ export function sshShipEnv(a: SshShipAnswers, testEnv: string | null = null): Se
           },
         ]
       : []),
-    ...(a.imageVar ? [{ kind: 'env_backup' as const }] : []),
+    ...(envSwitch ? [{ kind: 'env_backup' as const }] : []),
     ...(method === 'ship'
       ? [{ kind: 'build_image_local' as const }, { kind: 'ship_image_ssh' as const }]
       : method === 'registry'
@@ -159,7 +162,7 @@ export function sshShipEnv(a: SshShipAnswers, testEnv: string | null = null): Se
             { kind: 'pull_image_ssh' as const },
           ]
         : [{ kind: 'ship_source_ssh' as const }, { kind: 'build_image_server' as const }]),
-    a.imageVar ? { kind: 'set_image_var' as const } : { kind: 'write_override' as const },
+    envSwitch ? { kind: 'set_image_var' as const } : { kind: 'write_override' as const },
     { kind: 'compose_up_remote' as const },
   ];
   return {

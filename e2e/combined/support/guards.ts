@@ -2,8 +2,8 @@ import { resolve } from 'node:path';
 
 /**
  * Isolation guards (DESIGN section 4). The combined run deletes its temp dir and drops its database, so it refuses to
- * start unless both are unmistakably its own, and refuses to run next to a normal e2e run (Mailpit is shared and the
- * normal suite deletes mail for fixed addresses).
+ * start unless both are unmistakably its own. Mail needs no guard: every run's addresses carry its own mail tag and the
+ * mail helpers act only on that run's messages (see support/mail.ts).
  */
 export const TMP_PREFIX = '/tmp/aom-combined.';
 

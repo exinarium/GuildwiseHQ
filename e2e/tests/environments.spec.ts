@@ -534,6 +534,56 @@ test.describe('Environments: user journeys (mocked world)', () => {
     await expect(settings).not.toContainText('RUNNER_RELEASE cannot be used');
   });
 
+  test('18d. build settings: a secret mount is kept apart from build arguments, the build-argument secret warns, a reused name is refused', async ({
+    browser,
+  }) => {
+    const page = await openAs(browser, { scenario: 'empty' });
+    await goEnv(page);
+    await tid(page, 'setup-add').click();
+    await tid(page, 'place-choice-Office PC').click();
+    await tid(page, 'stack-choice').click();
+    await tid(page, 'env-next').click();
+    const settings = tid(page, 'build-settings');
+    await settings.getByText('Build settings').click();
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(0).fill('API_KEY');
+    await tid(page, 'build-app-arg-kind').nth(0).selectOption('secret');
+    await tid(page, 'build-app-arg-value').nth(0).fill('UAT_API_KEY');
+    await expect(tid(page, 'build-app-arg-secret-warning')).toContainText('image history');
+    await expect(tid(page, 'build-app-arg-secret-warning')).toContainText('Secret mount');
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(1).fill('NPM_TOKEN');
+    await tid(page, 'build-app-arg-kind').nth(1).selectOption('mount');
+    await tid(page, 'build-app-arg-value').nth(1).fill('UAT_NPM_TOKEN');
+    await expect(tid(page, 'build-app-mount-hint')).toContainText('--mount=type=secret');
+    // the same name as a build argument is refused
+    await tid(page, 'build-app-arg-add').click();
+    await tid(page, 'build-app-arg-name').nth(2).fill('API_KEY');
+    await tid(page, 'build-app-arg-kind').nth(2).selectOption('mount');
+    await tid(page, 'build-app-arg-value').nth(2).fill('UAT_OTHER');
+    await expect(settings).toContainText('both a build argument and a secret mount');
+    await tid(page, 'build-app-arg-remove').nth(2).click();
+    await tid(page, 'env-to-review').click();
+    await tid(page, 'review-save').click();
+    await expect(tid(page, 'review-saved')).toBeVisible();
+    const saved = await page.evaluate(() => localStorage.getItem('aom-mock-env') ?? '');
+    expect(saved).toContain('"mounts"');
+    expect(saved).toContain('NPM_TOKEN');
+    expect(saved).toContain('"secret":"UAT_NPM_TOKEN"');
+  });
+
+  test('18c. a server build-here script from an earlier release shows as an improved version, not edited by hand', async ({
+    browser,
+  }) => {
+    test.skip(!MSW, 'needs the mocked world');
+    const page = await openAs(browser, { scenario: 'improved-build' });
+    await goEnv(page);
+    await expect(tid(page, 'setup-improved')).toContainText(
+      'An improved version of these steps is available',
+    );
+    await expect(page.getByText('Edited by hand')).toHaveCount(0);
+  });
+
   test('10. card test copies: the Test copies card says where they run and what is running; without start steps it says so', async ({
     browser,
   }) => {

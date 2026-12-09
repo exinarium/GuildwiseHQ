@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HygieneRepoSpec } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -974,15 +974,53 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
       plainLaunch: true,
       leaveAfter: marker,
       stopAfter: { marker, reason: 'card_cancelled' },
-      stacks: slowInstall(marker, 8),
+      stacks: [
+        {
+          id: 'node',
+          steps: [
+            {
+              name: 'pnpm install',
+              cmd: 'sh',
+              args: ['-c', `echo $$ > '${marker}.pid'; touch '${marker}'; exec sleep 8`],
+            },
+          ],
+        },
+      ],
       checks: lint(['true']),
     });
     expect(r.stoppedAt).toBeGreaterThan(0);
     // well before the 8 s install step ends
     expect(r.endedAt - r.stoppedAt).toBeLessThan(4_000);
     expect(r.frames).toContain('shift.ended');
-    // the checks cannot be cancelled: they finish in the background (and are answered) before the runner stops
+    // GWP-168: the stop kills the install; nothing runs on, moves the branch or is reported after the shift ended
     await r.inflight();
+    const pid = Number(readFileSync(`${marker}.pid`, 'utf8').trim());
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.frames).not.toContain('shift.report');
+    expect(r.move).toBeUndefined();
+    expect(r.progress).not.toMatch(/not fully installed|did not run/);
+  }, 120_000);
+
+  it('GWP-168: a cancel while the checks run kills them; the branch stays and nothing is reported', async () => {
+    const marker = slowMarker();
+    const r = await boxedConflict({
+      summary: 'Resolved: kept both headings',
+      resolve: (clone) => resolveIn(clone),
+      plainLaunch: true,
+      leaveAfter: marker,
+      stopAfter: { marker, reason: 'card_cancelled' },
+      checks: lint(['sh', '-c', `echo $$ > '${marker}.pid'; touch '${marker}'; exec sleep 30`]),
+    });
+    expect(r.endedAt - r.stoppedAt).toBeLessThan(8_000);
+    await r.inflight();
+    const pid = Number(readFileSync(`${marker}.pid`, 'utf8').trim());
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
+    expect(r.frames).not.toContain('shift.report');
+    expect(r.move).toBeUndefined();
+    expect(r.progress).not.toMatch(/was set aside|did not run|not fully installed/);
   }, 120_000);
 
   it('a conflict submit that fails is caught: the fallback report and shift.ended still go out', async () => {
@@ -1020,8 +1058,10 @@ describe('quiet-approvals S7: conflict work in the box, in the runner-made scrat
     expect(r.frames).toContain('shift.ended');
     const report = r.frames.indexOf('shift.report');
     expect(report === -1 || report > r.frames.indexOf('shift.ended')).toBe(true);
-    // the checks finish in the background (and are answered) before the runner stops
+    // GWP-168: the shift end gave up its wait and stopped the checks: no late report
     await r.inflight();
+    expect(report).toBe(-1);
+    expect(rev(r.repo.clone, `refs/heads/${CARD}`)).toBe(r.head);
   }, 120_000);
 
   it("GWP-164: a conflictMove the agent sends is replaced by the runner's own measurement", async () => {

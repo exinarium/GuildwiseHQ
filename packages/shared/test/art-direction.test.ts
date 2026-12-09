@@ -162,6 +162,22 @@ describe('artDirectionIssues', () => {
     expect(cat({ compositionNotes: 'no human figures and a man at a laptop' })).toContain('person');
   });
 
+  it('does not let a negation reach past a connector into a new person phrase', () => {
+    expect(cat({ compositionNotes: 'no clutter and a woman at a desk' })).toContain('person');
+    expect(cat({ compositionNotes: 'without shadows and two men' })).toContain('person');
+    expect(cat({ compositionNotes: 'no shadows and 3 people' })).toContain('person');
+  });
+
+  it.each([
+    'no people',
+    'without a person',
+    'no logos and people',
+    'no shadows and people',
+    'without any people',
+  ])('still allows a direct negation: %s', (v) => {
+    expect(artDirectionIssues({ subject: 'A quiet harbour', compositionNotes: v })).toEqual([]);
+  });
+
   it('reports each category once per field', () => {
     expect(cat({ mood: 'text, words, letters and a logo, and a woman' }).sort()).toEqual([
       'logo',
@@ -185,6 +201,12 @@ describe('checkArtDirection', () => {
     const r = checkArtDirection({ subject: 'A harbour with a company logo' });
     expect(r.brief).toBeNull();
     expect(r.issues).toEqual(['art direction asks for logo (subject: "logo")']);
+  });
+
+  it('rejects a person asked for after a negated plain word and a connector', () => {
+    for (const v of ['no clutter and a woman at a desk', 'without shadows and two men']) {
+      expect(checkArtDirection({ subject: 'A harbour', compositionNotes: v }).brief).toBeNull();
+    }
   });
 
   it('reports a brief that is not valid', () => {

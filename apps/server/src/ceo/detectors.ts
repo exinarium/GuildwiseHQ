@@ -272,7 +272,7 @@ export async function detectFailures(db: Queryable): Promise<Detected[]> {
       count: c.rework_round,
       subject: {
         title: `${c.ref} is in rework round ${c.rework_round}`,
-        detail: `Reviewers sent it back ${c.rework_round} times`,
+        detail: `Sent back to Build ${c.rework_round} times (review, test or approval)`,
         cardId: c.id,
         cardRef: c.ref,
         projectKey: c.key,

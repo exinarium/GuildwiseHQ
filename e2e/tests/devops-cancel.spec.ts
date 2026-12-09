@@ -11,7 +11,7 @@ import {
 } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
@@ -29,7 +29,7 @@ import { expandWorkstation } from '../support/ui.ts';
 test.describe.configure({ mode: 'serial' });
 
 const OWNER = { email: 'canceller@e2e.test', name: 'E2E Canceller', password: 'canceller-password-12345' };
-const MEM = { email: 'cancelmem@e2e.test', name: 'E2E CancelMem', password: 'cancelmem-password-12345' };
+const MEM = { email: runEmail('cancelmem'), name: 'E2E CancelMem', password: 'cancelmem-password-12345' };
 const HOME = paths.runnerHome('devops-cancel');
 const WS = 'Cancel Box';
 const SPEC = {

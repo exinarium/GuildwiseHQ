@@ -7,6 +7,7 @@ import {
   type CreateProjectRequest,
   type LocalTestService,
   type PatchProjectRequest,
+  type PostMergeRunsResponse,
   ProjectClaudeAccountsViewSchema,
   type ProjectDetailResponse,
   ProjectDetailResponseSchema,
@@ -18,6 +19,7 @@ import {
   PublicationsResponseSchema,
   type SetArchitectSettingsRequest,
   type SetClaudeAccountRequest,
+  type SetPostMergeKnownFailuresRequest,
   type SetReviewSettingsRequest,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -202,6 +204,39 @@ export function useSetFullSuite(id: string) {
       qc.invalidateQueries({ queryKey: ['project', id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
     },
+  });
+}
+
+/** "Run the full unit suites after each merge" switch. */
+export function useSetPostMergeUnits(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => put(`/projects/${id}/post-merge-units`, { enabled }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+/** Saves the project's known environment-only failures (never a bug card after a merge). */
+export function useSetPostMergeKnownFailures(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: SetPostMergeKnownFailuresRequest['entries']) =>
+      put(`/projects/${id}/post-merge-known-failures`, { entries }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+    },
+  });
+}
+
+/** The latest post-merge unit run per repository (refetched gently while one runs or waits). */
+export function usePostMergeRuns(id: string) {
+  return useQuery({
+    queryKey: ['project', id, 'post-merge-runs'],
+    queryFn: () => get<PostMergeRunsResponse>(`/projects/${id}/post-merge-runs`),
+    refetchInterval: (q) => (q.state.data?.repos.some((r) => r.current) ? 30_000 : false),
   });
 }
 

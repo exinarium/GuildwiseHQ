@@ -216,11 +216,33 @@ export const BuildTargetSchema = z
     'a build target is the name of a Dockerfile stage (letters, digits, . _ -)',
   );
 
-/** Build settings of one service. Both keys are optional with no default, and an argument list is never empty. */
+/** A BuildKit secret id (the `id=` of `RUN --mount=type=secret`, and the key under compose `secrets:`). */
+export const BuildSecretIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+    'a secret mount name has letters, digits and . _ - and starts with a letter or digit',
+  );
+
+/**
+ * A BuildKit secret mount: the value of a deploy secret, given to the build as a secret (`RUN --mount=type=secret,id=<id>`),
+ * never as a build argument, so it is not kept in the image or its history. Only the secret's NAME is stored.
+ */
+export const BuildMountSchema = z
+  .object({
+    id: BuildSecretIdSchema,
+    secret: z.string().regex(SECRET_NAME, 'a secret name is UPPER_SNAKE_CASE'),
+  })
+  .strict();
+export type BuildMount = z.infer<typeof BuildMountSchema>;
+
+/** Build settings of one service. Every key is optional with no default, and a list is never empty. */
 export const ServiceBuildSchema = z
   .object({
     args: z.array(BuildArgSchema).min(1).max(30).optional(),
     target: BuildTargetSchema.optional(),
+    /** Secret mounts (`RUN --mount=type=secret,id=<id>`). Absent: none. */
+    mounts: z.array(BuildMountSchema).min(1).max(20).optional(),
   })
   .strict();
 export type ServiceBuild = z.infer<typeof ServiceBuildSchema>;
@@ -232,6 +254,11 @@ export const AlsoRebuildSchema = z
     /** Its own image name, so its versions and rollback are separate. */
     imageName: ImageNameSchema,
     build: ServiceBuildSchema.optional(),
+    /**
+     * On a server: the `.env` key that pins this service's image (`WORKER_IMAGE`). Absent: it is named in
+     * docker-compose.guildwise.yml. The name is checked in validateBuildShape, so the message names the service.
+     */
+    imageVar: z.string().max(64).optional(),
   })
   .strict();
 export type AlsoRebuild = z.infer<typeof AlsoRebuildSchema>;
@@ -265,6 +292,10 @@ export const SetupAppSchema = z.object({
   alsoRebuild: z.array(AlsoRebuildSchema).min(1).max(8).optional(),
 });
 export type SetupApp = z.infer<typeof SetupAppSchema>;
+
+/** Does any rebuilt service of this app pin its image in the server's `.env`? */
+export const anyImageVar = (a: Pick<SetupApp, 'imageVar' | 'alsoRebuild'>): boolean =>
+  !!a.imageVar || (a.alsoRebuild ?? []).some((x) => !!x.imageVar);
 
 const Keep = z.number().int().min(0).max(500).default(20);
 
@@ -615,11 +646,12 @@ export function validateEnvShape(
       out.push('On a server the compose file needs a full path like /opt/app/docker-compose.yml.');
     if (!e.host) out.push('A server deploy needs the name of the server.');
     const method = updateMethodOf({ steps: e.steps });
-    const switchStep: DeployStepKind = e.app.imageVar ? 'set_image_var' : 'write_override';
-    const wrongSwitch: DeployStepKind = e.app.imageVar ? 'write_override' : 'set_image_var';
+    const envSwitch = anyImageVar(e.app);
+    const switchStep: DeployStepKind = envSwitch ? 'set_image_var' : 'write_override';
+    const wrongSwitch: DeployStepKind = envSwitch ? 'write_override' : 'set_image_var';
     if (kinds.includes(wrongSwitch))
       out.push(
-        e.app.imageVar
+        envSwitch
           ? 'The version is named in the settings file (.env), so the override file step does not belong here.'
           : 'No settings line is named for the image, so the step that edits .env does not belong here: the new version is named in an override file.',
       );
@@ -654,7 +686,7 @@ export function validateEnvShape(
             ? 'The steps must run in this order: build, upload, download on the server, switch the image, restart the app.'
             : 'The steps must run in this order: build, copy to the server, switch the image, restart the app.',
       );
-    if (kinds.includes('env_backup') && !e.app.imageVar)
+    if (kinds.includes('env_backup') && !envSwitch)
       out.push('There is no settings line to save a copy of: the settings-file backup does not belong here.');
     if (kinds.includes('env_backup') && order('env_backup') > order(switchStep))
       out.push('The settings file must be saved before the image is switched.');
@@ -718,7 +750,26 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
     const names = (b.build?.args ?? []).map((x) => x.name);
     const dup = names.find((n, i) => names.indexOf(n) !== i);
     if (dup) out.push(`The build argument ${dup} of "${b.service}" is listed twice.`);
+    const ids = (b.build?.mounts ?? []).map((x) => x.id);
+    const dupId = ids.find((n, i) => ids.indexOf(n) !== i);
+    if (dupId) out.push(`The secret mount ${dupId} of "${b.service}" is listed twice.`);
+    for (const id of new Set(ids))
+      if (names.includes(id))
+        out.push(
+          `${id} of "${b.service}" is both a build argument and a secret mount: a build argument is kept in the image history, so give it one kind only.`,
+        );
   }
+  // one compose secret per id across the environment, so one id reads one secret
+  const seen = new Map<string, { service: string; secret: string }>();
+  for (const b of builds)
+    for (const m of b.build?.mounts ?? []) {
+      const first = seen.get(m.id);
+      if (!first) seen.set(m.id, { service: b.service, secret: m.secret });
+      else if (first.secret !== m.secret && first.service !== b.service)
+        out.push(
+          `The secret mount ${m.id} reads ${first.secret} in "${first.service}" but ${m.secret} in "${b.service}": one name, one secret.`,
+        );
+    }
   const extra = a.alsoRebuild ?? [];
   const dbServices = e.steps.flatMap((s) => (s.kind === 'db_backup' ? [s.service] : []));
   extra.forEach((x, i) => {
@@ -735,25 +786,65 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
     else if (extra.findIndex((y) => y.imageName === x.imageName) !== i)
       out.push(`The image name ${x.imageName} is used by two parts.`);
   });
-  if (e.hosting === 'ssh') {
-    if (a.alsoRebuild)
-      out.push('Rebuilding more than one part is available for apps on this computer, not yet on a server.');
-    if (a.build && !e.steps.some((s) => s.kind === 'build_image_local'))
+  for (const x of extra)
+    if (x.imageVar !== undefined && !EnvVarNameSchema.safeParse(x.imageVar).success)
       out.push(
-        updateMethodOf(e) === 'build_on_server'
-          ? 'Build settings on a server need the image to be built on this computer (a secret cannot be sent to the server safely): build here, or remove the build settings.'
-          : 'Build settings need a step that builds the image on this computer.',
+        `"${x.service}": the settings line ${x.imageVar || '(empty)'} is not a valid name (UPPER_SNAKE_CASE, like WORKER_IMAGE).`,
       );
+  const lines = [
+    ...(a.imageVar ? [{ service: a.service, v: a.imageVar }] : []),
+    ...extra.flatMap((x) => (x.imageVar ? [{ service: x.service, v: x.imageVar }] : [])),
+  ];
+  lines.forEach((l, i) => {
+    const first = lines.findIndex((y) => y.v === l.v);
+    if (first !== i)
+      out.push(
+        `"${l.service}" uses the settings line ${l.v}, which "${lines[first]?.service}" already uses: each part needs its own line.`,
+      );
+  });
+  if (e.hosting === 'this_computer' && extra.some((x) => x.imageVar !== undefined))
+    out.push('A settings line per part is only used on a server.');
+  if (e.hosting === 'ssh') {
+    const method = updateMethodOf(e);
+    const extraBuild = (a.alsoRebuild ?? []).some((x) => !!x.build);
+    // build on the server: the argument values travel on the ssh connection's input, never on a command line
+    if (
+      (a.build || extraBuild) &&
+      method !== 'build_on_server' &&
+      !e.steps.some((s) => s.kind === 'build_image_local')
+    )
+      out.push('Build settings need a step that builds the image on this computer.');
   }
   return out;
 }
 
-/** The deploy secrets that build arguments name, in order, without repeats. */
+const allBuilds = (env: Pick<SetupEnv, 'app'>): Array<ServiceBuild | undefined> => [
+  env.app.build,
+  ...(env.app.alsoRebuild ?? []).map((x) => x.build),
+];
+
+/**
+ * The deploy secrets that build settings name, in order, without repeats: the build arguments' secrets first, then the
+ * secret mounts' secrets (so an environment without secret mounts lists exactly what it did before).
+ */
 export function buildSecretNames(env: Pick<SetupEnv, 'app'>): string[] {
-  const all = [env.app.build, ...(env.app.alsoRebuild ?? []).map((x) => x.build)].flatMap((b) =>
-    (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])),
-  );
-  return [...new Set(all)];
+  const builds = allBuilds(env);
+  const all = builds.flatMap((b) => (b?.args ?? []).flatMap((x) => (isSecretArg(x) ? [x.secret] : [])));
+  const mounts = builds.flatMap((b) => (b?.mounts ?? []).map((m) => m.secret));
+  return [...new Set([...all, ...mounts])];
+}
+
+/** Does any build of this environment have secret mounts? */
+export const hasBuildMounts = (env: Pick<SetupEnv, 'app'>): boolean =>
+  allBuilds(env).some((b) => !!b?.mounts?.length);
+
+/** The secret mounts of the environment, in order, one per id (the first occurrence wins): one compose secret per id. */
+export function buildMountIds(env: Pick<SetupEnv, 'app'>): BuildMount[] {
+  const out: BuildMount[] = [];
+  for (const b of allBuilds(env))
+    for (const m of b?.mounts ?? [])
+      if (!out.some((x) => x.id === m.id)) out.push({ id: m.id, secret: m.secret });
+  return out;
 }
 
 /** Does this environment use build settings (arguments, a target or other services)? Absent: the scripts are as before. */
@@ -789,6 +880,37 @@ export function parseSetupText(text: string): SetupParse {
 
 /** One line about a step, for the "Each update will" list. */
 export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'hosting'>): string {
+  if (env.hosting === 'ssh' && env.app.alsoRebuild) {
+    const names = [env.app.service, ...env.app.alsoRebuild.map((x) => x.service)]
+      .map((x) => `"${x}"`)
+      .join(', ');
+    switch (s.kind) {
+      case 'build_image_local':
+        return `Build ${names} from the approved version on this computer, each as its own image. If a build fails, nothing is switched.`;
+      case 'ship_image_ssh':
+        return 'Copy each new image to the server (skipped if it is already there).';
+      case 'push_image_registry':
+        return `Upload the new images of ${names} to the registry (${env.app.registry ?? 'registry'}), each under its own name. If an upload fails, nothing is switched.`;
+      case 'pull_image_ssh':
+        return `The server downloads the new image of each of ${names} from the registry (each skipped if it is already there). If a download fails, nothing is switched.`;
+      case 'write_override':
+        return `Switch the server to the new versions by naming every image of ${names} together in docker-compose.guildwise.yml next to your compose file (your own compose file is not edited). The images each part ran before are written next to it first, and every part goes back together if an update fails.`;
+      case 'set_image_var': {
+        const units = [{ service: env.app.service, imageVar: env.app.imageVar }, ...env.app.alsoRebuild];
+        const vars = units.flatMap((u) => (u.imageVar ? [u.imageVar] : []));
+        const ov = units.filter((u) => !u.imageVar).map((u) => `"${u.service}"`);
+        return `Switch the server to the new versions of ${names} together: only the ${vars.join(', ')} ${vars.length > 1 ? 'lines' : 'line'} of its settings file (.env) change${ov.length ? `, and ${ov.join(', ')} ${ov.length > 1 ? 'are' : 'is'} named in docker-compose.guildwise.yml next to your compose file` : ''}. The lines and images each part had before are recorded next to it first, and every part goes back together if an update fails.`;
+      }
+      case 'build_image_server':
+        return `The server builds ${names} from those files.`;
+      case 'compose_up_remote':
+        if (anyImageVar(env.app))
+          return `Restart only ${names} on the server from your own compose files, together (nothing else is stopped). If one of them does not start or is unhealthy, all of them go back.`;
+        return `Restart only ${names} on the server, together (nothing else is stopped). If one of them does not start or is unhealthy, all of them go back.`;
+      default:
+        break;
+    }
+  }
   switch (s.kind) {
     case 'db_backup':
       return `Back up the database (${s.service}) to ${s.dir}${s.keep ? `, keeping the newest ${s.keep}` : ''}. If the backup fails, nothing else happens.`;

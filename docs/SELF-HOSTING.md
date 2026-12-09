@@ -547,6 +547,11 @@ which it builds its library manifest), and the worker image gets the MP4s throug
 file sets (`additional_contexts: media: ./media`). Building the worker by hand:
 `docker build --target video-worker --build-context media=media -t aom-video-worker .`
 
+A worker running `AOM_VIDEO_ROLE=publish` (it does not render, so it cuts no clips) needs no help videos of its own when you set
+`AOM_MEDIA_URL=http://media:80` on it: it then downloads the MP4 and captions of a library post from the media service for each
+upload and deletes them afterwards (docs/VIDEO-RENDERER.md, "Help videos on the publish worker"). The bundled compose file leaves
+it unset on the worker, which renders too and reads the help videos from its own `/opt/media-videos`.
+
 **Rendering elsewhere (a remote render worker, optionally on a GPU).** If the server cannot render (Chromium and the voice need a CPU
 with AVX), or you want a GPU to encode, set `AOM_VIDEO_ROLE=publish` for the worker here and run a remote render worker on a machine
 that can. The remote worker has **no database access and no `AOM_SECRET_KEY`**: it asks your server for jobs over HTTPS with a token
@@ -574,6 +579,9 @@ except TikTok, which needs a developer app: set `AOM_TIKTOK_CLIENT_KEY` and `AOM
 `https://<your host>/api/platform/social/tiktok/callback` as its redirect URI and verify your domain in the app. TikTok pulls the
 video from `https://<your host>/api/public/video-media/...` (a signed link that lives under 2 hours), so `AOM_PUBLIC_ORIGIN` must
 be your public HTTPS address, the app must be able to read the video volume, and `AOM_SECRET_KEY` must be the same on the app and the worker.
+Instagram works the same way: Meta fetches each Reel from `https://<your host>/api/public/video-media/s/...` (a signed link for that
+one file, valid about 15 minutes and revoked when the share ends), so the public origin must be reachable from the internet. No new
+port, Caddy or CSP rule is needed.
 
 The `video` volume must be writable by the worker (uid 1000, user `node`). The app image creates `/data/video` owned by `node`, so a
 new volume is right. A volume that already exists (made by an older image) is root-owned and the worker fails with `EACCES`; fix it once:

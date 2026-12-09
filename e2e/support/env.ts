@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,22 @@ export const PG_ADMIN_URL = `postgres://aom:aom@${PG_HOSTPORT}/postgres`;
 export const DATABASE_URL = `postgres://aom:aom@${PG_HOSTPORT}/${DB_NAME}`;
 export const MAILPIT_API = process.env.AOM_MAILPIT_API ?? 'http://127.0.0.1:8025';
 export const SMTP_URL = process.env.AOM_E2E_SMTP_URL ?? 'smtp://127.0.0.1:1025';
+// Mail tag: AOM_E2E_MAIL_TAG wins (pin it to reuse a run's accounts and mail); else picked once by the first process that
+// loads this file (the Playwright main process). AOM_E2E_RUN_MAIL_TAG hands it to the workers and every child; it is
+// internal, never set it by hand. A fresh tag per run means a run never sees mail of an earlier or a concurrent run.
+if (!process.env.AOM_E2E_MAIL_TAG && !process.env.AOM_E2E_RUN_MAIL_TAG)
+  process.env.AOM_E2E_RUN_MAIL_TAG = `r${randomBytes(4).toString('hex')}`;
+export const MAIL_TAG = (
+  process.env.AOM_E2E_MAIL_TAG ||
+  process.env.AOM_E2E_RUN_MAIL_TAG ||
+  ''
+).toLowerCase();
+if (!/^[a-z0-9]{1,24}$/.test(MAIL_TAG))
+  throw new Error(`AOM_E2E_MAIL_TAG must be 1-24 of [a-z0-9] (got "${MAIL_TAG}")`);
+
+/** This run's own address for `local`: `local+<tag>@domain`. Mail to it can only be this run's (see support/mail.ts). */
+export const runEmail = (local: string, domain = 'e2e.test'): string =>
+  `${local.toLowerCase()}+${MAIL_TAG}@${domain.toLowerCase()}`;
 
 /** Port of the local TLS proxy in front of the hosted build. The harness listens on it, so it must not be a declared test service. */
 export const TLS_PORT = Number(process.env.AOM_E2E_TLS_PORT ?? 4711);
@@ -42,7 +59,7 @@ export const JOURNEY_PORTS = { registry: REG_P, ssh: SSH_P, http: HTTP_P, shop: 
 export const RESULTS_DIR = process.env.AOM_E2E_RESULTS ?? `${E2E_DIR}-results`;
 
 export const ADMIN = { email: 'admin@e2e.test', name: 'E2E Admin', password: 'admin-password-12345' };
-export const MEMBER = { email: 'member@e2e.test', name: 'E2E Member', password: 'member-password-12345' };
+export const MEMBER = { email: runEmail('member'), name: 'E2E Member', password: 'member-password-12345' };
 /** The platform administrator (created by the global setup; sets up two-factor login at first sign-in). */
 export const SUPER = {
   email: 'platform@e2e.test',
@@ -51,14 +68,14 @@ export const SUPER = {
 };
 /** Owner of an organization started from a platform invitation. */
 export const NEWORG = {
-  email: 'neworg@e2e.test',
+  email: runEmail('neworg'),
   name: 'E2E NewOrg',
   password: 'neworg-password-12345',
   org: 'Newco',
 };
 /** Owner of an organization started in Business mode from a platform invitation (platform spec). */
 export const BIZORG = {
-  email: 'bizorg@e2e.test',
+  email: runEmail('bizorg'),
   name: 'E2E BizOrg',
   password: 'bizorg-password-12345',
   org: 'Bizco',
@@ -72,7 +89,7 @@ export const BIZCARDS = {
   password: 'bizcards-password-12345',
 };
 /** A Member invited to the admin's organization by the Owner (org-members spec). */
-export const ORGMEM = { email: 'orgmem@e2e.test', name: 'E2E OrgMem', password: 'orgmem-password-12345' };
+export const ORGMEM = { email: runEmail('orgmem'), name: 'E2E OrgMem', password: 'orgmem-password-12345' };
 export const OTHER = { email: 'other@e2e.test', name: 'E2E Other', password: 'other-password-12345' };
 /** Review settings spec: a manager of its own project (kept apart from OTHER, which core-loop creates fresh). */
 export const REVMGR = { email: 'revmgr@e2e.test', name: 'E2E RevMgr', password: 'revmgr-password-12345' };
@@ -87,7 +104,11 @@ export const MIGRANT = { email: 'migrant@e2e.test', name: 'E2E Migrant', passwor
 
 /** Ranking spec: an Owner whose organization has projects to order, a personal vault to merge, and a Member who may only look. */
 export const RANKER = { email: 'ranker@e2e.test', name: 'E2E Ranker', password: 'ranker-password-12345' };
-export const RANKMEM = { email: 'rankmem@e2e.test', name: 'E2E RankMem', password: 'rankmem-password-12345' };
+export const RANKMEM = {
+  email: runEmail('rankmem'),
+  name: 'E2E RankMem',
+  password: 'rankmem-password-12345',
+};
 
 /** M6 research spec. */
 export const SCHOLAR = { email: 'scholar@e2e.test', name: 'E2E Scholar', password: 'scholar-password-12345' };
@@ -174,6 +195,8 @@ export const CIIMPORTER = {
 };
 /** CI gate spec: an owner of a two-repository project (a hosting repository with a core submodule) and a scripted CI workstation. */
 export const CIGATE = { email: 'cigate@e2e.test', name: 'E2E CiGate', password: 'cigate-password-12345' };
+/** CI full-log spec: an owner with one repository, approved CI checks and a scripted CI workstation that keeps job logs. */
+export const CIFULL = { email: 'cifull@e2e.test', name: 'E2E CiFull', password: 'cifull-password-12345' };
 /** Deploy-setup spec (v1b): an owner who adopts a throwaway Docker Compose stack through the guided wizard. */
 export const DEPLOYER = {
   email: 'deployer@e2e.test',
@@ -218,7 +241,7 @@ export const POLISHER = {
 
 /** Schedules spec (docs/design/restructure.md Part B): an owner with a runner, and a guest on one shared project. */
 export const SCHEDULER = {
-  email: 'scheduler@e2e.test',
+  email: runEmail('scheduler'),
   name: 'E2E Scheduler',
   password: 'scheduler-password-12345',
 };
@@ -305,3 +328,14 @@ export function shotPath(name: string): string {
   mkdirSync(join(RESULTS_DIR, 'screenshots'), { recursive: true });
   return join(RESULTS_DIR, 'screenshots', name);
 }
+
+/** True inside an agent session (a tester shift): the runner then refuses every local approval write. */
+export const IN_AGENT_SESSION = !!(process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID);
+
+/**
+ * Why a spec that needs a local approval on its own test runner cannot run inside a tester shift: the runner never writes its
+ * local approval settings from an agent session (apps/runner/src/policy/integrity.ts). Shared by the config and the spec.
+ */
+export const LOCAL_APPROVAL_REASON =
+  'needs a local approval on its own test runner, which the runner refuses from an agent session ' +
+  '("the local approval settings are never written from an agent session"): run outside the sandbox by DevOps';

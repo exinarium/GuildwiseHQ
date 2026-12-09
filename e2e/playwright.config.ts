@@ -1,9 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
-import { BASE_URL, DB_NAME, RESULTS_DIR } from './support/env.ts';
+import { BASE_URL, DB_NAME, LOCAL_APPROVAL_REASON, RESULTS_DIR } from './support/env.ts';
 
 /**
- * Projects that need a Docker daemon. Tester shifts have none: with AOM_E2E_NO_DOCKER=1 (script `full:shift`) they are left
- * out and named in the JSON report's metadata, and DevOps runs them (script `docker`). Nothing is skipped inside a spec.
+ * Projects that cannot run in a tester shift: Docker projects (a shift has no Docker daemon) and projects that need a local
+ * approval on their own test runner (the runner refuses that from an agent session). With AOM_E2E_NO_DOCKER=1 (script
+ * `full:shift`) they are left out and named in the JSON report's metadata, and DevOps runs them (script `docker`, or
+ * `outside-shift` for all of them).
  */
 export const DOCKER_PROJECTS = [
   'deploy-setup',
@@ -13,17 +15,22 @@ export const DOCKER_PROJECTS = [
   'journey-containers-teardown',
   'deploy-setup-journey',
 ];
+export const LOCAL_APPROVAL_PROJECTS = ['storage-vault'];
+export { LOCAL_APPROVAL_REASON };
+
 const NO_DOCKER = process.env.AOM_E2E_NO_DOCKER === '1';
 const NO_DOCKER_REASON = 'Docker is not available in tester shifts: run by DevOps';
+const OUTSIDE_SHIFT: { name: string; reason: string }[] = [
+  ...DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })),
+  ...LOCAL_APPROVAL_PROJECTS.map((name) => ({ name, reason: LOCAL_APPROVAL_REASON })),
+];
 
 // The specs share one stack (a server on the run's own port + the run's own database, see support/env.ts, + a mock-adapter runner), so they run
 // in order in a single worker: auth -> pairing -> core-loop -> desk -> chat. Build first: `pnpm e2e` does it.
 const config = defineConfig({
   metadata: {
     stack: { database: DB_NAME, baseUrl: BASE_URL },
-    ...(NO_DOCKER
-      ? { excludedProjects: DOCKER_PROJECTS.map((name) => ({ name, reason: NO_DOCKER_REASON })) }
-      : {}),
+    ...(NO_DOCKER ? { excludedProjects: OUTSIDE_SHIFT } : {}),
   },
   outputDir: `${RESULTS_DIR}/test-results`,
   testDir: './tests',
@@ -93,6 +100,8 @@ const config = defineConfig({
     // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
     // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
     { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
+    // View a CI run's full log in the browser: its own user, a scripted CI workstation that keeps job log files, one local origin.
+    { name: 'ci-full-log', testMatch: 'ci-full-log.spec.ts' },
     // Business mode: its own user and paired mock workstation (no runner process); needs only the shared stack.
     { name: 'business-mode', testMatch: 'business-mode.spec.ts', dependencies: ['auth'] },
     { name: 'industry-bundles', testMatch: 'industry-bundles.spec.ts', dependencies: ['auth'] },
@@ -102,6 +111,9 @@ const config = defineConfig({
     { name: 'business-terms', testMatch: 'business-terms.spec.ts', dependencies: ['auth'] },
     // Storage connections (Organization settings > Storage): its own user and mock runner; a local folder under the e2e dir.
     { name: 'storage', testMatch: 'storage.spec.ts', dependencies: ['auth'] },
+    // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
+    // runner refuses from an agent session, so it is left out of tester shifts (LOCAL_APPROVAL_PROJECTS). Own user and runner.
+    { name: 'storage-vault', testMatch: 'storage-vault.spec.ts', dependencies: ['auth'] },
     // Public form files straight from the browser to an https S3 stand-in (presigned PUT), and the local relay: its own
     // user and mock runner.
     { name: 'storage-direct', testMatch: 'storage-direct.spec.ts', dependencies: ['auth'] },
@@ -193,7 +205,10 @@ const config = defineConfig({
 });
 
 export default NO_DOCKER
-  ? { ...config, projects: (config.projects ?? []).filter((p) => !DOCKER_PROJECTS.includes(p.name ?? '')) }
+  ? {
+      ...config,
+      projects: (config.projects ?? []).filter((p) => !OUTSIDE_SHIFT.some((o) => o.name === p.name)),
+    }
   : config;
 
 /** The `iPhone 15` descriptor on WebKit, or on Chromium when WebKit is not installed (its Linux host libraries are optional). */

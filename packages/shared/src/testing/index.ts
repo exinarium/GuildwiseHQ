@@ -31,6 +31,8 @@ export const DESK_SUBKIND = {
   runStopTimeout: 'run_stop_timeout',
   /** A suite that failed and passed again (flaky) three times in seven days: a notice per project and suite. */
   flakySuite: 'flaky_suite',
+  /** Containers a DevOps request left behind, kept past expiry, or old and unlabelled: one item per workstation. */
+  leftoverContainers: 'leftover_containers',
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
   handoffCheckBroken: 'handoff_check_broken',
   bugReported: 'bug_reported',
@@ -243,6 +245,59 @@ export function bugDescription(input: { note: string; evidence: TestEvidence; pa
     lines.push('', 'Commands:', ...input.evidence.commands.map((c) => `- ${c}`));
   if (input.evidence.outputExcerpt.trim()) lines.push('', 'Output:', input.evidence.outputExcerpt.trim());
   return lines.join('\n');
+}
+
+/** The failure output a tester reports is cut at this many characters (the runner's `aom test fail`, the rework note). */
+export const TEST_FAIL_OUTPUT_MAX = 4000;
+/** The whole rework note that a failed test puts on the card is cut at this many characters. */
+export const TEST_REWORK_NOTE_MAX = 12000;
+
+export interface TestReworkSuite {
+  suite: string;
+  kind: string | null;
+  status: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  failures: string[];
+}
+
+/**
+ * The rework note of a card whose test failed: what the builder needs to reproduce and fix it. Carries the tester's
+ * notes, the suites that did not pass with their failing test names, the tested commit, the repro commands and the
+ * output (first TEST_FAIL_OUTPUT_MAX characters).
+ */
+export function testReworkNote(i: {
+  ref: string;
+  title: string;
+  note: string;
+  evidence: TestEvidence;
+  testedSha: string | null;
+  suites: TestReworkSuite[];
+}): string {
+  const lines: string[] = [
+    `Test failed on ${i.ref} at commit ${i.testedSha ? i.testedSha.slice(0, 12) : 'unknown'}: ${i.title}`,
+  ];
+  const note = i.note.trim();
+  if (note) lines.push('', 'Tester notes:', note);
+  const summary = i.evidence.summary.trim();
+  if (summary && summary !== note) lines.push('', `Evidence: ${summary}`);
+  const bad = i.suites.filter((s) => s.status !== 'passed');
+  if (bad.length) {
+    lines.push('', 'Suites:');
+    for (const s of bad) {
+      lines.push(
+        `- ${s.suite}${s.kind ? ` (${s.kind})` : ''}: ${s.status}, ${s.failed} failed / ${s.passed} passed / ${s.skipped} skipped`,
+      );
+      for (const f of s.failures) lines.push(`  - ${f}`);
+    }
+  }
+  if (i.evidence.commands.length)
+    lines.push('', 'Repro commands:', ...i.evidence.commands.map((c) => `- ${c}`));
+  const out = i.evidence.outputExcerpt.trim();
+  if (out)
+    lines.push('', `Output (first ${TEST_FAIL_OUTPUT_MAX} characters):`, out.slice(0, TEST_FAIL_OUTPUT_MAX));
+  return lines.join('\n').slice(0, TEST_REWORK_NOTE_MAX);
 }
 
 /** Loop breaker (docs/design/phases.md B0): failed shifts on one card within a window put the card in back-off. */

@@ -10,8 +10,10 @@ export const CONFLICT_SUBMODULE_TIMEOUT_MS = 2 * 60_000;
 
 /** What the checks before a conflict move came to: a refusal (by whom), or the go-ahead with the checks that did not run. */
 export type PreMoveResult =
-  | { refused: string; by: 'guard' | 'check' | 'other' }
-  | { refused: null; notRun: CheckNotRun[] };
+  | { refused: string; by: 'guard' | 'check' | 'other'; aborted?: undefined }
+  | { refused: null; aborted?: undefined; notRun: CheckNotRun[] }
+  /** The shift was stopped during the checks: nothing is moved, reported or classified. */
+  | { refused: null; aborted: true; notRun?: undefined };
 
 const REFUSAL_MAX = 1500;
 

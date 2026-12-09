@@ -25,6 +25,21 @@ export interface MigrateOptions {
   /** Run inside this schema (tests); defaults to the connection's search path. */
   schema?: string;
   log?: (msg: string) => void;
+  /** Called once with the first error of the migration-lock connection (default: console.error). Never rethrown. */
+  onConnectionError?: (err: Error) => void;
+}
+
+/** A standalone client for the migration lock; its idle 'error' is logged (once), the next query then rejects. */
+function lockClient(connectionString: string, opts: MigrateOptions): pg.Client {
+  const client = new pg.Client({ connectionString });
+  let reported = false;
+  client.on('error', (err: Error) => {
+    if (reported) return;
+    reported = true;
+    if (opts.onConnectionError) opts.onConnectionError(err);
+    else console.error(`postgres: migration-lock connection failed: ${err.message}`);
+  });
+  return client;
 }
 
 export function defaultMigrationsDir(): string {
@@ -58,7 +73,7 @@ async function listMigrations(opts: MigrateOptions): Promise<Array<[string, stri
 export async function migrate(connectionString: string, opts: MigrateOptions = {}): Promise<string[]> {
   const log = opts.log ?? (() => {});
   const files = await listMigrations(opts);
-  const client = new pg.Client({ connectionString });
+  const client = lockClient(connectionString, opts);
   await client.connect();
   const applied: string[] = [];
   try {
@@ -120,7 +135,7 @@ export async function withPendingMigrations<T>(
   opts: MigrateOptions = {},
 ): Promise<{ result: T; pending: string[] }> {
   const files = await listMigrations(opts);
-  const client = new pg.Client({ connectionString });
+  const client = lockClient(connectionString, opts);
   await client.connect();
   try {
     if (opts.schema) await client.query(`SET search_path TO "${opts.schema}"`);

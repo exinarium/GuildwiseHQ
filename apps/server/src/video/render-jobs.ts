@@ -1,6 +1,7 @@
 import { VIDEO_LIMITS, VIDEO_POST_LIMITS, WORKER_OUTDATED_LIKE } from '@aom/shared';
 import { videoStorageUsed } from '../commands/video-posts.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, type Row } from '../db/sql.ts';
 import { alertVideoOnce } from './sweep.ts';
 
@@ -61,7 +62,7 @@ export async function claimRender(
   }
   // one render at a time even with several render workers: the claim runs under a transaction-scoped advisory lock, so
   // two workers cannot both see "nothing is rendering" (READ COMMITTED would let them)
-  const db = await ctx.pool.connect();
+  const db = await connectHeld(ctx.pool, 'video render claim');
   try {
     await db.query('BEGIN');
     await db.query(`SELECT pg_advisory_xact_lock(hashtext('video-render-claim'))`);

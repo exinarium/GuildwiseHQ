@@ -1,9 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RunnerHost } from '../../apps/runner/src/host.ts';
 import { createLogger } from '../../apps/runner/src/log.ts';
 import { runnerPaths } from '../../apps/runner/src/paths.ts';
 import { defaultAuthority, type LocalAuthority } from '../../apps/runner/src/policy/authority.ts';
+import { registerSecret } from '../../apps/runner/src/secrets/redact.ts';
 import type { CiRunPayload } from '../../packages/shared/src/delivery/ci-run.ts';
 import { answerKey, type CiAnswers, ciRunResult, recordReceivedCiRun } from './ci-script.ts';
 
@@ -48,7 +49,27 @@ async function main(): Promise<void> {
     const deadline = Date.now() + 120_000;
     for (;;) {
       const a = readAnswers()[key];
-      if (a) return ciRunResult(p, a);
+      if (a) {
+        const result = ciRunResult(p, a);
+        if (a.secret) registerSecret(a.secret);
+        // the runner's own log file of a job: <logs>/ci/<runId>/<ix>-<slug>.log
+        a.jobs.forEach((j, ix) => {
+          if (j.log === undefined) return;
+          const slug =
+            j.name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-|-$/g, '')
+              .slice(0, 40) || 'job';
+          const dirPath = join(paths.logs, 'ci', p.runId);
+          mkdirSync(dirPath, { recursive: true });
+          const file = join(dirPath, `${ix}-${slug}.log`);
+          writeFileSync(file, j.log);
+          const job = result.jobs[ix];
+          if (job) job.logPath = file;
+        });
+        return result;
+      }
       if (Date.now() > deadline) {
         return {
           runId: p.runId,

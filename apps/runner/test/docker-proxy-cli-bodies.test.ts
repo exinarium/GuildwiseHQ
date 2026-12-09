@@ -34,7 +34,12 @@ const env = () => {
   const root = realpathSync(tmp('aom-dkc-'));
   const bind = join(root, 'scratch');
   mkdirSync(bind);
-  const gate = new DockerGate({ instance: 'inst-1', bindRoots: [bind], containerEgress: false });
+  const gate = new DockerGate({
+    instance: 'inst-1',
+    bindRoots: [bind],
+    containerEgress: false,
+    owner: { requestId: 'req-1', shiftId: 'shift-1' },
+  });
   // the networks the captured commands made (through the gate, in the outer box)
   for (const n of ['gwcap-net', 'gwcap_default']) gate.networks.add(n);
   return { gate, bind };
@@ -208,7 +213,11 @@ describe('gate-fixes-2 F5: the bodies the real docker CLI and compose send', () 
     expect(b.HostConfig.RestartPolicy).toEqual({ Name: 'no', MaximumRetryCount: 0 });
     expect(b).not.toHaveProperty('Volumes');
     expect(b).not.toHaveProperty('Domainname');
-    expect(b.Labels).toEqual({ [LABEL]: 'inst-1' });
+    expect(b.Labels).toMatchObject({
+      [LABEL]: 'inst-1',
+      'guildwise.devops.request': 'req-1',
+      'guildwise.devops.shift': 'shift-1',
+    });
     // `default` with any other network mode is still refused
     const other = bodyOf('run', 0);
     other.HostConfig.NetworkMode = 'gwcap-net';
@@ -252,7 +261,7 @@ describe('gate-fixes-2 F5: the bodies the real docker CLI and compose send', () 
       body: { Name: 'gwcap-net', Labels: { [LABEL]: 'inst-1' }, Internal: true },
     });
     const vol = gate.createVolume(bodyOf('volume-create', 0));
-    expect(vol).toEqual({ ok: true, body: { Name: 'gwcap-vol', Labels: { [LABEL]: 'inst-1' } } });
+    expect(vol).toMatchObject({ ok: true, body: { Name: 'gwcap-vol', Labels: { [LABEL]: 'inst-1' } } });
   });
 
   it('zero-drop: MaskedPaths [], ReadonlyPaths [], Devices [{}] and MemorySwappiness 0 are accepted and never forwarded', () => {
@@ -477,7 +486,12 @@ describe('gate-fixes-2 F5: a streamed answer', () => {
     const proxy = await startDockerProxy({
       socketPath,
       upstream,
-      policy: { instance: 'i', bindRoots: [], containerEgress: false },
+      policy: {
+        instance: 'i',
+        bindRoots: [],
+        containerEgress: false,
+        owner: { requestId: 'req-1', shiftId: 'shift-1' },
+      },
     });
     const status = await new Promise<number>((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('no answer headers within 2 s')), 2_000);
@@ -518,7 +532,12 @@ async function fakeDaemon() {
   const proxy = await startDockerProxy({
     socketPath,
     upstream,
-    policy: { instance: 'i', bindRoots: [], containerEgress: false },
+    policy: {
+      instance: 'i',
+      bindRoots: [],
+      containerEgress: false,
+      owner: { requestId: 'req-1', shiftId: 'shift-1' },
+    },
   });
   const call = (method: string, path: string, body?: string) =>
     new Promise<{ status: number; body: string }>((resolve) => {
@@ -553,7 +572,12 @@ describe.skipIf(process.env.GW_LIVE_DOCKER !== '1')(
       const proxy = await startDockerProxy({
         socketPath,
         upstream,
-        policy: { instance, bindRoots: [], containerEgress: false },
+        policy: {
+          instance,
+          bindRoots: [],
+          containerEgress: false,
+          owner: { requestId: 'req-1', shiftId: 'shift-1' },
+        },
         onRefuse: (r) => refused.push(r),
       });
       // async: the proxy runs in this process, so a blocking spawn would starve it

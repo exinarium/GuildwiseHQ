@@ -266,7 +266,11 @@ export async function getSetupState(
     scanProblem: scan || proposals[0] ? null : await scanProblemFor(ctx.pool, projectId, 'deploy'),
     proposal: proposals[0] ?? null,
     generator: SETUP_GENERATOR,
-    improvedAvailable: parsedSetup.success && parsedSetup.data.generator !== SETUP_GENERATOR,
+    // an older generator in the setup, or scripts that an earlier release of this generator wrote (guidedState)
+    improvedAvailable:
+      parsedSetup.success &&
+      (parsedSetup.data.generator !== SETUP_GENERATOR ||
+        ((recipe?.lint ?? []) as LintItem[]).some((l) => l.code === 'generator_outdated')),
     deliveryMode: p.delivery_mode === 'recipe' ? 'recipe' : 'instructions',
     releasesPaused: await releasesPaused(ctx.pool, projectId),
     modeHistory: await modeHistory(ctx.pool, projectId),
@@ -363,7 +367,8 @@ export function needsV2(setup: DeliverySetup): boolean {
       e.mode === 'guided' &&
       e.runtime !== 'direct' &&
       e.hosting === 'ssh' &&
-      (!e.app.imageVar || e.steps.some((x) => newKinds.has(x.kind))),
+      // several rebuilt services: the multi-service script (and a `.env` line per part) needs it too
+      (!e.app.imageVar || !!e.app.alsoRebuild || e.steps.some((x) => newKinds.has(x.kind))),
   );
 }
 
@@ -497,7 +502,7 @@ export async function previewSetup(
           level: 'warn',
           code: 'secret_not_set',
           env: env.name,
-          message: `${env.name}: a build argument uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
+          message: `${env.name}: a build setting uses the secret ${secret}, which no computer of this project holds yet: set it under Secrets before the first deploy.`,
         });
   }
   const buildCommands: Record<string, BuildCommandLine[]> = {};

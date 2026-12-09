@@ -1783,4 +1783,16 @@ describe('what the review of the code made necessary', () => {
       'An improved version of these steps is available',
     );
   });
+  it('a server build-here script from an earlier release of the same generator: improved, not edited by hand', async () => {
+    serveProject();
+    const s = savedState({ improvedAvailable: true });
+    const prod = s.current.setup.environments.find((e: { name: string }) => e.name === 'production');
+    prod.app.build = { target: 'runtime', args: [{ name: 'RUNNER_RELEASE', value: 'own-key' }] };
+    serve(s);
+    mountPage();
+    expect(await screen.findByTestId('setup-improved')).toHaveTextContent(
+      'An improved version of these steps is available',
+    );
+    expect(screen.queryByText(/edited by hand/i)).toBeNull();
+  });
 });

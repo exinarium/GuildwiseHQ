@@ -56,6 +56,7 @@ import {
   setCiSecretGrant,
 } from '../delivery/ci-checks.ts';
 import { importCiProposal } from '../delivery/ci-import.ts';
+import { ciRunLog } from '../delivery/ci-log.ts';
 import { createCiFixCard, runEnvCiNow } from '../delivery/ci-manual.ts';
 import { listCiRuns } from '../delivery/ci-runs.ts';
 import { assertTargetComputerActive } from '../delivery/computer-removed.ts';
@@ -179,6 +180,11 @@ export function deliveryRoutes(ctx: Ctx) {
       repoId: z.uuid().optional(),
       limit: z.coerce.number().int().min(1).max(50).optional(),
     });
+    const CiRunLogParamsSchema = z.object({
+      id: z.uuid(),
+      runId: z.uuid(),
+      job: z.coerce.number().int().min(0).max(19),
+    });
 
     app.get('/api/projects/:id/ci-checks', { schema: { params: IdParamsSchema } }, async (req) => {
       const s = await requireUser(ctx, req);
@@ -208,6 +214,16 @@ export function deliveryRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await loadVisibleProject(ctx.pool, s.user.id, req.params.id);
         return listCiRuns(ctx.pool, req.params.id, req.query.repoId ?? null, req.query.limit ?? 20);
+      },
+    );
+
+    /** The full masked log of one job of a CI run, read live from the workstation that ran it. Nothing is stored. */
+    app.get(
+      '/api/projects/:id/ci-runs/:runId/jobs/:job/log',
+      { schema: { params: CiRunLogParamsSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return ciRunLog(ctx, s.user, req.params.id, req.params.runId, req.params.job);
       },
     );
 

@@ -42,6 +42,7 @@ import {
   renderShiftPrompt,
   type ShiftBrief,
   type ShiftReport,
+  TEST_FAIL_OUTPUT_MAX,
 } from '@aom/shared';
 import { z } from 'zod';
 import {
@@ -2109,7 +2110,7 @@ const VERBS: Record<string, Verb> = {
           ...(scope ? { failureScope: scope } : {}),
           summary: note.slice(0, 1000),
           commands: many(p, 'command'),
-          outputExcerpt: evidence.slice(0, 4000),
+          outputExcerpt: evidence.slice(0, TEST_FAIL_OUTPUT_MAX),
           ...e2eChangeClaims(p),
         }),
       );

@@ -1,3 +1,4 @@
+import { connectHeld } from '../db/pool.ts';
 import { migrateBlogCiteCleanup } from './blog-cite-cleanup.ts';
 import { migrateBlogLaunch } from './blog-launch.ts';
 import { migrateBusinessBuiltin } from './business-builtin.ts';
@@ -6,9 +7,11 @@ import { migrateCeoAuthority, migrateCeoDecisionDedupe } from './ceo-authority.t
 import { migrateCeoBuiltin } from './ceo-builtin.ts';
 import { migrateCeoModels } from './ceo-models.ts';
 import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
+import { migrateCodeBugfixRetired } from './code-bugfix-retired.ts';
 import { migrateDelegationExplicit } from './delegation-explicit.ts';
 import { migrateDeployRemovedComputers } from './deploy-removed-computers.ts';
 import { migrateDesignHeldStatus } from './design-held-status.ts';
+import { migrateDeskAttentionRearm } from './desk-attention-rearm.ts';
 import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
@@ -55,6 +58,11 @@ export { CEO_BUILTIN_MIGRATION, type CeoBuiltinReport, migrateCeoBuiltin } from 
 export { CEO_MODELS_MIGRATION, type CeoModelsReport, migrateCeoModels } from './ceo-models.ts';
 export { CEO_WORKING_BRANCH_MIGRATION, migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 export {
+  CODE_BUGFIX_RETIRED_MIGRATION,
+  type CodeBugfixRetiredReport,
+  migrateCodeBugfixRetired,
+} from './code-bugfix-retired.ts';
+export {
   DEPLOY_REMOVED_COMPUTERS_MIGRATION,
   type DeployRemovedComputersReport,
   migrateDeployRemovedComputers,
@@ -64,6 +72,11 @@ export {
   type DesignHeldStatusReport,
   migrateDesignHeldStatus,
 } from './design-held-status.ts';
+export {
+  DESK_ATTENTION_REARM_MIGRATION,
+  type DeskAttentionRearmReport,
+  migrateDeskAttentionRearm,
+} from './desk-attention-rearm.ts';
 export {
   DESK_ATTENTION_RELEASE_MIGRATION,
   type DeskAttentionReleaseReport,
@@ -179,11 +192,14 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   { name: 'missing-devops-2026-11', run: (env) => migrateMissingDevops(env) },
   { name: 'two-factor-reseal-2026-11', run: (env) => migrateTwoFactorReseal(env) },
   { name: 'desk-attention-release-2026-12', run: (env) => migrateDeskAttentionRelease(env) },
+  // after the release: it picks only released items, the release only items that are not released.
+  { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
+  { name: 'code-bugfix-retired-2026-12', run: (env) => migrateCodeBugfixRetired(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {
   // two instances starting together (app and worker) run the migrations one after the other: the second finds them done
-  const lock = await env.pool.connect();
+  const lock = await connectHeld(env.pool, 'data-migrations');
   try {
     await lock.query(`SELECT pg_advisory_lock(hashtext('data-migrations'))`);
     for (const m of DATA_MIGRATIONS) {

@@ -41,6 +41,7 @@ import { identityFieldsFor } from './commit-as.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { effectiveCompletionAction } from './completion.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
+import { type PostMergeMerge, queuePostMergeRun } from './post-merge-suites.ts';
 import { qaOpenEvents } from './qa.ts';
 import { finalizeNext, qaAssignee } from './qa-flow.ts';
 import { affinityEvent } from './question-flow.ts';
@@ -855,6 +856,7 @@ export async function applyFinalizeResult(
 ): Promise<void> {
   const parsed = FinalizeResultSchema.safeParse(raw);
   const result: FinalizeResult | null = parsed.success ? parsed.data : null;
+  let postMerge: PostMergeMerge | null = null;
   await withAppendTx(ctx.pool, async (tx) => {
     const card = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [cardId]);
     if (!card || card.status !== 'waiting' || card.finalize_state !== 'running') return;
@@ -995,6 +997,17 @@ export async function applyFinalizeResult(
           scope,
         });
       }
+      // The full unit suites of the repository on the merged head (queued after this transaction).
+      if (action === 'merge' && card.repo_id)
+        postMerge = {
+          orgId: card.org_id,
+          projectId: card.project_id,
+          repoId: card.repo_id,
+          branch: card.base_branch ?? 'main',
+          cardId: card.id,
+          commit: result.mergeCommit ?? null,
+          workstationId,
+        };
       if (card.worktree_path)
         await enqueueRunnerCommand(tx, workstationId, 'worktree.remove', {
           repoId: card.repo_id ?? undefined,
@@ -1128,4 +1141,9 @@ export async function applyFinalizeResult(
   });
   ctx.services.dispatcher.trigger();
   await ctx.services.gateway.deliverPending(workstationId);
+  // After the finalize's own transaction and caught: queueing the post-merge unit run never fails or holds a finalize.
+  if (postMerge)
+    await queuePostMergeRun(ctx, postMerge).catch((err) =>
+      ctx.log.warn({ err, cardId }, 'post-merge unit run not queued'),
+    );
 }

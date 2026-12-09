@@ -67,6 +67,8 @@ cd apps/server && AOM_TEST_DB_URL=postgres://aom:aom@127.0.0.1:5433/aom_test_myb
 ```
 
 - The test setup creates the database when it does not exist yet, so `createdb` is optional. A run with `AOM_TEST_RUN_ID` set (the runner's handoff checks) uses its own `aom_test_<id>` database and drops it afterwards; see docs/RUNNER.md, "Test services in unit runs".
+- Without `AOM_TEST_DB_URL` and without a run id, the suite uses `aom_test_core` and creates it on first use. Only this repository's migrations ever run there.
+- Do not point the server suite at a database where the hosting extension has run its migrations, such as the shared `aom_test`. Its tables (`support_*`, `billing_*`, `email_verifications`) reference `users` and `organizations`, so a projection rebuild there would empty them: the rebuild tests refuse there, by design.
 - The full server run takes about 20 minutes. While you work, run only the files you touched, for example `npx vitest run test/<file>.test.ts`.
 - A few runner tests are timing-sensitive under load. If one fails, run it on its own before you look for a bug.
 - Before you open a pull request, run the typecheck, lint and the tests for every package you changed.

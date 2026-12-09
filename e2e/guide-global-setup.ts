@@ -16,6 +16,7 @@ import {
   DB_PINNED,
   DB_SOURCE,
   E2E_DIR,
+  MAIL_TAG,
   PG_ADMIN_URL,
   PORT,
   PORT_PINNED,
@@ -24,7 +25,7 @@ import {
 } from './support/env.ts';
 import { SUPER_DEMO } from './support/guide.ts';
 import { deleteMailFor } from './support/mail.ts';
-import { killAllRunners } from './support/runner.ts';
+import { killAllRunners, removeRunnerPolicyDirs } from './support/runner.ts';
 import { seedE2eAccounts } from './support/seed.ts';
 
 /**
@@ -102,10 +103,11 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
   mkdirSync(E2E_DIR, { recursive: true });
 
   await prepareDb();
-  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}`);
+  console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}, mail tag ${MAIL_TAG}`);
   let server: ChildProcess | undefined;
   try {
     makeToyRepo();
+    // display addresses (shown in screenshots, so untagged): origin scope, only mail that links to this run's BASE_URL
     await Promise.all(
       [
         'pieter@demo.local',
@@ -172,6 +174,7 @@ export default async function globalSetup(): Promise<(() => Promise<void>) | und
     if (keep) return undefined;
     return async () => {
       killAllRunners('SIGTERM');
+      removeRunnerPolicyDirs();
       srv.kill('SIGTERM');
       await dropOwn();
     };

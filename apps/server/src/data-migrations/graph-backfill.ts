@@ -1,5 +1,6 @@
 import { graphRepoKey, streamId } from '@aom/shared';
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, rows as selectRows } from '../db/sql.ts';
 import type { DataMigrationEnv } from './orgs.ts';
 
@@ -21,7 +22,7 @@ export async function migrateGraphBackfill(env: DataMigrationEnv): Promise<Graph
   if (env.projectGraphs === false) return null;
   const done = () => one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [GRAPH_BACKFILL_MIGRATION]);
   if (await done()) return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration graph-backfill');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await done()) return null;

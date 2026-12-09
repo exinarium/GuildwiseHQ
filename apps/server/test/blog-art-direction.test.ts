@@ -307,6 +307,25 @@ describe('the writer API', () => {
     expect(r.body.warnings).toEqual([]);
   });
 
+  it('a negation does not reach past a connector into a new person phrase', async () => {
+    // its own key: the writer key's post rate limit is shared by the other tests of this block
+    const own = (await makeKey(t, sa.cookie, ['blog:write', 'blog:read'])).secret;
+    const post = (body: unknown) =>
+      t.req('POST', '/api/v1/blog/posts', { headers: bearer(own), body: body as object });
+    for (const notes of ['no clutter and a woman at a desk', 'without shadows and two men']) {
+      const r = await post({ ...blogContent(slug()), artDirection: { ...brief, compositionNotes: notes } });
+      expect(r.status, notes).toBe(201);
+      expect(r.body.artDirectionDropped?.join(' '), notes).toMatch(/person/);
+      expect(r.body.coverImage, notes).toEqual({ defaultKey: 'ai-agents', alt: 'Abstract agents at work' });
+    }
+    for (const notes of ['no people', 'without a person', 'no logos and people', 'no shadows and people']) {
+      const r = await post({ ...blogContent(slug()), artDirection: { ...brief, compositionNotes: notes } });
+      expect(r.status, notes).toBe(201);
+      expect(r.body.artDirectionDropped, notes).toBeUndefined();
+      expect(r.body.coverImage.generated?.brief?.compositionNotes, notes).toBe(notes);
+    }
+  });
+
   it('without a brief the answer has no new field', async () => {
     const r = await post(blogContent(slug()));
     expect(r.status).toBe(201);

@@ -1,6 +1,7 @@
 import { type BlogContent, stripCiteTags } from '@aom/shared';
 import { blogStream, contentHash, contentWarnings } from '../commands/blog.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, rows as selectRows } from '../db/sql.ts';
 import type { DataMigrationEnv } from './orgs.ts';
 
@@ -32,7 +33,7 @@ export async function migrateBlogCiteCleanup(env: DataMigrationEnv): Promise<Blo
   const { pool, store, clock, log } = env;
   if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BLOG_CITE_CLEANUP_MIGRATION]))
     return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration blog-cite-cleanup');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     if (await one(pool, 'SELECT 1 FROM data_migrations WHERE name=$1', [BLOG_CITE_CLEANUP_MIGRATION]))

@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
-import { MAILPIT_API, MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
+import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
+import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
@@ -328,10 +329,7 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
     );
   }
   // No email goes out for urgent items: nothing was mailed to the member about the desk.
-  const mail = await fetch(
-    `${MAILPIT_API}/api/v1/search?query=${encodeURIComponent(`to:${MEMBER.email} subject:desk`)}`,
-  );
-  expect(((await mail.json()) as { messages?: unknown[] }).messages ?? []).toHaveLength(0);
+  expect((await runMail(MEMBER.email)).filter((m) => /desk/i.test(m.subject))).toHaveLength(0);
 });
 
 test('GWP-97: every open item has attention; waiting items say what they hold; counts.open is the waiting count', async () => {

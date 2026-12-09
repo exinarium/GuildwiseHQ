@@ -88,6 +88,8 @@ Prompt preview: `GET /api/roles/drafts/:id/preview?workflowKey&stageId` renders 
 
 ## 4. Sub-workflows
 
+> GWP-214: the internal `code-bugfix` bug-child workflow is retired. A failed test now sends the card itself back to Build as rework (code v8), so no built-in workflow creates a bug child any more. The effects `spawn_bug_child` and `resume_parent` stay in the schema only so that old stored versions still parse; the server never creates a child from them.
+
 Schema (`schema.ts`):
 ```ts
 StageSchema.kind: 'agent' | 'manual' | 'terminal' | 'subworkflow'
@@ -224,7 +226,7 @@ Order: **WP1 -> (WP2 || WP3 || WP5) -> WP4 -> WP6 -> WP7**.
 
 ## 9. Risks
 - Builder generating ids from labels: renames after approval must not change ids (frozen ids rule).
-- Copying built-ins loses special machinery (test evidence, bug children); owners may expect the same behaviour.
+- Copying built-ins loses special machinery (test evidence; the retired bug children, GWP-214: `spawn_bug_child` and `resume_parent` now only exist on old stored versions); owners may expect the same behaviour.
 - Sub-workflow fan-out cost (child cards run agents); depth and rate limits mitigate.
 - Cross-project children cross visibility boundaries (project members differ): require the creator to be a member of
   both projects.

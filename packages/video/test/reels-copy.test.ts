@@ -49,16 +49,18 @@ describe('reelsCopyArgs', () => {
 });
 
 describe('reelsCopyVideoKbps', () => {
-  it('keeps the file under 11 MB for typical short lengths', () => {
-    for (const d of [30, 49.8, 51.4, 60]) {
+  it('keeps the file under 10 MB for typical short lengths', () => {
+    expect(REELS_COPY.maxBytes).toBe(10_000_000);
+    for (const d of [30, 49.8, 51.4, 60, 90]) {
       const k = reelsCopyVideoKbps(d);
       const bytes = ((k + REELS_COPY.audioKbps) * 1000 * d * (1 + REELS_COPY.overhead)) / 8;
-      expect(bytes).toBeLessThan(REELS_COPY.maxBytes);
+      expect(bytes).toBeLessThan(10_000_000);
     }
   });
-  it('is about 1.4 Mbit/s for a 51 s short and respects the floor and the cap', () => {
-    expect(reelsCopyVideoKbps(51.4)).toBeGreaterThan(1300);
-    expect(reelsCopyVideoKbps(51.4)).toBeLessThan(1500);
+  it('is about 1.25 Mbit/s for a 51 s short and respects the floor and the cap', () => {
+    expect(reelsCopyVideoKbps(51.4)).toBeGreaterThan(1150);
+    expect(reelsCopyVideoKbps(51.4)).toBeLessThan(1350);
+    expect(reelsCopyVideoKbps(60)).toBeLessThan(1100);
     expect(reelsCopyVideoKbps(100_000)).toBe(REELS_COPY.minVideoKbps);
     expect(reelsCopyVideoKbps(1)).toBe(REELS_COPY.maxVideoKbps);
   });

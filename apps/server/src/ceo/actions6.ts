@@ -238,12 +238,28 @@ const sendToTester: ActionDef<z.infer<typeof SendToTesterP>> = {
     const base = subjectOf(parent);
     if (['done', 'cancelled'].includes(parent.status))
       return { ...base, refuse: `${parent.ref} is ${parent.status}` };
-    if (parent.stage !== 'test')
+    // GWP-214: a card whose test failed is sent back to Build; until a builder claims it and hands off, the CEO may still
+    // send it back to the tester (the failure was in the E2E spec).
+    let reworkedToBuild = false;
+    if (parent.stage === 'build') {
+      reworkedToBuild = !!(await one(
+        env.ctx.pool,
+        `SELECT 1 FROM events f WHERE f.stream_id=$1 AND f.type='TestFailed' AND f.payload->>'rework'='true'
+            AND f.seq = (SELECT max(t.seq) FROM events t WHERE t.stream_id=$1 AND t.type IN ('TestFailed','TestPassed'))
+            AND NOT EXISTS (SELECT 1 FROM events r WHERE r.stream_id=$1 AND r.type='ReviewRequested' AND r.seq > f.seq)`,
+        [streamId.card(parent.id)],
+      ));
+      if (parent.status !== 'queued' || parent.claim_id || !reworkedToBuild)
+        return {
+          ...base,
+          refuse: `${parent.ref} is at 'build' and its test failure is already being worked on: only a card that waits in Test, or was just sent back to Build with no builder at work on it, goes back to the tester`,
+        };
+    } else if (parent.stage !== 'test')
       return {
         ...base,
         refuse: `${parent.ref} is at '${parent.stage}', not in Test: only a card whose test failed goes back to the tester`,
       };
-    if (!['waiting', 'queued'].includes(parent.status) || parent.claim_id)
+    if (!reworkedToBuild && (!['waiting', 'queued'].includes(parent.status) || parent.claim_id))
       return {
         ...base,
         refuse: `${parent.ref} is ${parent.claim_id ? 'being worked on right now' : parent.status} in Test: only a card that waits or is queued in Test, with no live claim, goes back to the tester`,
@@ -278,7 +294,11 @@ const sendToTester: ActionDef<z.infer<typeof SendToTesterP>> = {
     const workstations = new Set<string>();
     await withAppendTx(env.ctx.pool, async (tx) => {
       const cur = await one(tx, 'SELECT * FROM cards WHERE id=$1 FOR UPDATE', [parent.id]);
-      if (!cur || cur.stage !== 'test' || !['waiting', 'queued'].includes(cur.status) || cur.claim_id)
+      const okStage =
+        cur?.stage === 'test'
+          ? ['waiting', 'queued'].includes(cur.status)
+          : cur?.stage === 'build' && cur.status === 'queued';
+      if (!cur || !okStage || cur.claim_id)
         throw new HttpError(409, 'not_in_test', `${parent.ref} is no longer in Test`);
       const open = await rows(
         tx,

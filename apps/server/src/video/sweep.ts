@@ -67,8 +67,15 @@ import {
   instagramCoverKey,
   readIgCover,
 } from './instagram-cover.ts';
-import { libraryCatalog } from './library.ts';
-import { signedMediaUrl } from './media-url.ts';
+import {
+  cleanupLibraryTemps,
+  LIBRARY_MARKER,
+  LibraryFetchError,
+  libraryCatalog,
+  type OpenedLibraryFile,
+  openLibraryFile,
+} from './library.ts';
+import { issueShareMediaUrl, signedMediaUrl } from './media-url.ts';
 import { uploadSlotFile } from './push.ts';
 import {
   claimRender,
@@ -561,6 +568,20 @@ async function announceLocked(ctx: Ctx, post: Row, videoId: string): Promise<voi
     }
 }
 
+/** The file of an artifact for this attempt: a library video through openLibraryFile (the media service when AOM_MEDIA_URL
+ * is set), anything else as before. */
+async function artifactFile(
+  ctx: Ctx,
+  artifacts: Record<string, unknown>,
+  key: string,
+): Promise<OpenedLibraryFile | null> {
+  const v = artifacts[key];
+  if (typeof v === 'string' && v.startsWith(LIBRARY_MARKER))
+    return openLibraryFile(ctx, v, key === 'captionsVtt' ? 'vtt' : 'mp4');
+  const p = artifactPath(ctx, artifacts, key);
+  return p ? { path: p, release: async () => {} } : null;
+}
+
 export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
   const now = ctx.clock.now();
   let post = await one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [share.post_id]);
@@ -589,116 +610,121 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
     await beatHeartbeat(ctx, 'publish', { busy: 'upload' });
 
     if (!detail.videoId) {
-      const file = artifactPath(ctx, artifacts, 'video');
-      if (!file || !existsSync(file)) {
-        // the render is done but its file has not reached this machine (a push in flight, a slow sync): wait for it until
-        // the slot is missed, then give up
-        const cutoff = post.slot_at
-          ? new Date(post.slot_at).getTime()
-          : new Date(share.created_at ?? now).getTime() + WAIT_FOR_FILE_MS;
-        if (now.getTime() < cutoff) {
-          await exec(
-            ctx.pool,
-            `UPDATE social_shares SET status='pending', error=$3, next_attempt_at=$4, updated_at=$5 WHERE post_id=$1 AND network=$2`,
-            [
-              share.post_id,
-              share.network,
-              'waiting for the video file',
-              new Date(now.getTime() + 60_000),
-              now,
-            ],
-          );
-          return;
-        }
-        throw new YouTubeError(
-          'final',
-          'the video file was not found (the video volume, or the help videos folder)',
-        );
-      }
-      // The owner may have moved or unscheduled the post between the claim and now: read it again under the slot lock
-      // (move and unschedule take it and refuse once a share is posting), and stop if it is no longer scheduled.
-      if (!detail.sessionUri) {
-        const fresh = await withLock(ctx, `video-slot:${post.format}`, () =>
-          one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [post?.id]),
-        );
-        if (!fresh || fresh.status !== 'approved')
-          return void (await skip('the video is no longer scheduled'));
-        post = fresh;
-      }
-      // YouTube publishes at the slot itself (publishAt). Fixed with the session, so a resume keeps it; before a session
-      // exists it is worked out again (a retry after a long wait may find the slot passed). Less than 15 minutes ahead
-      // (or "publish now") uploads public at once: YouTube refuses a publishAt that is not in the future by the time the
-      // upload ends.
-      if (privacy === 'public' && (detail.publishAt === undefined || !detail.sessionUri)) {
-        const slot = post.slot_at ? new Date(post.slot_at) : null;
-        detail.publishAt =
-          post.publish_mode === 'slot' && slot && slot.getTime() > now.getTime() + PUBLISH_AT_MARGIN_MS
-            ? slot.toISOString()
-            : null;
-      }
-      detail.privacy = privacy;
-      await saveDetail(ctx, share, detail);
-      const descFile = artifactPath(ctx, artifacts, 'description');
-      const description = (
-        descFile && existsSync(descFile)
-          ? readFileSync(descFile, 'utf8')
-          : libraryDescription(meta, post.ref, artifacts, Number(render.duration_s ?? 0))
-      ).replace(/[<>]/g, '');
-      const title = meta.title.replace(/[<>]/g, '').slice(0, VIDEO_LIMITS.youtube.title);
-      const spec = (sessionUri?: string) => ({
-        filePath: file,
-        snippet: {
-          title,
-          description,
-          tags: meta.tags,
-          categoryId: settings.categoryId,
-          defaultLanguage: 'en',
-          defaultAudioLanguage: 'en',
-        },
-        status: {
-          privacyStatus: (privacy === 'public' && detail.publishAt ? 'private' : privacy) as
-            | 'private'
-            | 'unlisted'
-            | 'public',
-          ...(privacy === 'public' && detail.publishAt ? { publishAt: detail.publishAt } : {}),
-          selfDeclaredMadeForKids: false as const,
-          containsSyntheticMedia: false as const,
-        },
-        ...(sessionUri ? { sessionUri } : {}),
-        onSession: async (uri: string) => {
-          detail.sessionUri = uri;
-          detail.sessionStartedAt = ctx.clock.now().toISOString();
-          await saveDetail(ctx, share, detail);
-        },
-        // a big file takes minutes: keep the heartbeat fresh between chunks
-        onProgress: () => beatHeartbeat(ctx, 'publish', { busy: 'upload' }),
-      });
-      let videoId: string;
+      const src = await artifactFile(ctx, artifacts, 'video');
       try {
-        videoId = (await call((t) => ctx.youtube.upload(t, spec(detail.sessionUri)))).videoId;
-      } catch (err) {
-        const dead = err instanceof YouTubeError && (err.status === 404 || err.status === 410);
-        if (!dead || !detail.sessionUri) throw err;
-        // The upload session is gone. Before starting over, look whether the video was uploaded after all (the last
-        // chunk may have gone through): a second upload would be a duplicate on the channel.
-        const since = new Date(Date.parse(detail.sessionStartedAt ?? now.toISOString()) - 5 * 60_000);
-        const found = await call((t) => ctx.youtube.findRecentUpload(t, title, since));
+        const file = src?.path ?? null;
+        if (!file || !existsSync(file)) {
+          // the render is done but its file has not reached this machine (a push in flight, a slow sync): wait for it until
+          // the slot is missed, then give up
+          const cutoff = post.slot_at
+            ? new Date(post.slot_at).getTime()
+            : new Date(share.created_at ?? now).getTime() + WAIT_FOR_FILE_MS;
+          if (now.getTime() < cutoff) {
+            await exec(
+              ctx.pool,
+              `UPDATE social_shares SET status='pending', error=$3, next_attempt_at=$4, updated_at=$5 WHERE post_id=$1 AND network=$2`,
+              [
+                share.post_id,
+                share.network,
+                'waiting for the video file',
+                new Date(now.getTime() + 60_000),
+                now,
+              ],
+            );
+            return;
+          }
+          throw new YouTubeError(
+            'final',
+            'the video file was not found (the video volume, or the help videos folder)',
+          );
+        }
+        // The owner may have moved or unscheduled the post between the claim and now: read it again under the slot lock
+        // (move and unschedule take it and refuse once a share is posting), and stop if it is no longer scheduled.
+        if (!detail.sessionUri) {
+          const fresh = await withLock(ctx, `video-slot:${post.format}`, () =>
+            one(ctx.pool, 'SELECT * FROM video_posts WHERE id=$1', [post?.id]),
+          );
+          if (!fresh || fresh.status !== 'approved')
+            return void (await skip('the video is no longer scheduled'));
+          post = fresh;
+        }
+        // YouTube publishes at the slot itself (publishAt). Fixed with the session, so a resume keeps it; before a session
+        // exists it is worked out again (a retry after a long wait may find the slot passed). Less than 15 minutes ahead
+        // (or "publish now") uploads public at once: YouTube refuses a publishAt that is not in the future by the time the
+        // upload ends.
+        if (privacy === 'public' && (detail.publishAt === undefined || !detail.sessionUri)) {
+          const slot = post.slot_at ? new Date(post.slot_at) : null;
+          detail.publishAt =
+            post.publish_mode === 'slot' && slot && slot.getTime() > now.getTime() + PUBLISH_AT_MARGIN_MS
+              ? slot.toISOString()
+              : null;
+        }
+        detail.privacy = privacy;
+        await saveDetail(ctx, share, detail);
+        const descFile = artifactPath(ctx, artifacts, 'description');
+        const description = (
+          descFile && existsSync(descFile)
+            ? readFileSync(descFile, 'utf8')
+            : libraryDescription(meta, post.ref, artifacts, Number(render.duration_s ?? 0))
+        ).replace(/[<>]/g, '');
+        const title = meta.title.replace(/[<>]/g, '').slice(0, VIDEO_LIMITS.youtube.title);
+        const spec = (sessionUri?: string) => ({
+          filePath: file,
+          snippet: {
+            title,
+            description,
+            tags: meta.tags,
+            categoryId: settings.categoryId,
+            defaultLanguage: 'en',
+            defaultAudioLanguage: 'en',
+          },
+          status: {
+            privacyStatus: (privacy === 'public' && detail.publishAt ? 'private' : privacy) as
+              | 'private'
+              | 'unlisted'
+              | 'public',
+            ...(privacy === 'public' && detail.publishAt ? { publishAt: detail.publishAt } : {}),
+            selfDeclaredMadeForKids: false as const,
+            containsSyntheticMedia: false as const,
+          },
+          ...(sessionUri ? { sessionUri } : {}),
+          onSession: async (uri: string) => {
+            detail.sessionUri = uri;
+            detail.sessionStartedAt = ctx.clock.now().toISOString();
+            await saveDetail(ctx, share, detail);
+          },
+          // a big file takes minutes: keep the heartbeat fresh between chunks
+          onProgress: () => beatHeartbeat(ctx, 'publish', { busy: 'upload' }),
+        });
+        let videoId: string;
+        try {
+          videoId = (await call((t) => ctx.youtube.upload(t, spec(detail.sessionUri)))).videoId;
+        } catch (err) {
+          const dead = err instanceof YouTubeError && (err.status === 404 || err.status === 410);
+          if (!dead || !detail.sessionUri) throw err;
+          // The upload session is gone. Before starting over, look whether the video was uploaded after all (the last
+          // chunk may have gone through): a second upload would be a duplicate on the channel.
+          const since = new Date(Date.parse(detail.sessionStartedAt ?? now.toISOString()) - 5 * 60_000);
+          const found = await call((t) => ctx.youtube.findRecentUpload(t, title, since));
+          delete detail.sessionUri;
+          delete detail.sessionStartedAt;
+          await saveDetail(ctx, share, detail);
+          videoId = found ?? (await call((t) => ctx.youtube.upload(t, spec()))).videoId;
+        }
+        detail.videoId = videoId;
+        detail.uploadedAt = ctx.clock.now().toISOString();
+        // an upload that resumed or ran long can end after its slot: YouTube would keep a video with a past publishAt private,
+        // so it is made public now
+        if (detail.publishAt && Date.parse(detail.publishAt) <= ctx.clock.now().getTime() + 60_000) {
+          await call((t) => ctx.youtube.makePublic(t, videoId));
+          detail.publishAt = null;
+        }
         delete detail.sessionUri;
         delete detail.sessionStartedAt;
-        await saveDetail(ctx, share, detail);
-        videoId = found ?? (await call((t) => ctx.youtube.upload(t, spec()))).videoId;
+        await saveDetail(ctx, share, detail, { external_id: videoId, url: watchUrl(videoId) });
+      } finally {
+        await src?.release();
       }
-      detail.videoId = videoId;
-      detail.uploadedAt = ctx.clock.now().toISOString();
-      // an upload that resumed or ran long can end after its slot: YouTube would keep a video with a past publishAt private,
-      // so it is made public now
-      if (detail.publishAt && Date.parse(detail.publishAt) <= ctx.clock.now().getTime() + 60_000) {
-        await call((t) => ctx.youtube.makePublic(t, videoId));
-        detail.publishAt = null;
-      }
-      delete detail.sessionUri;
-      delete detail.sessionStartedAt;
-      await saveDetail(ctx, share, detail, { external_id: videoId, url: watchUrl(videoId) });
     }
     const videoId = detail.videoId;
     const steps = detail.steps;
@@ -739,9 +765,26 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
           ctx.log.error({ err: e }, 'the thumbnail notice could not be closed'),
         );
       });
-    const vtt = artifactPath(ctx, artifacts, 'captionsVtt');
-    if (vtt && existsSync(vtt))
-      await step('captions', () => call((t) => ctx.youtube.insertCaption(t, videoId, vtt, 'en')));
+    if (!steps.captions) {
+      let cap: OpenedLibraryFile | null = null;
+      try {
+        cap = await artifactFile(ctx, artifacts, 'captionsVtt');
+      } catch (err) {
+        // the render lists captions the media service does not have: the video goes up without them (as a missing local
+        // file does); unreachable is thrown and the upload retries the step later
+        if (!(err instanceof LibraryFetchError && err.kind === 'missing')) throw err;
+        steps.captions = 'skipped';
+        warn(`captions: ${err.message}`.slice(0, 300));
+        await saveDetail(ctx, share, detail);
+      }
+      try {
+        const vtt = cap?.path;
+        if (vtt && existsSync(vtt))
+          await step('captions', () => call((t) => ctx.youtube.insertCaption(t, videoId, vtt, 'en')));
+      } finally {
+        await cap?.release();
+      }
+    }
     const playlist = settings.playlists[post.kind as 'article' | 'release' | 'tutorial'];
     if (playlist) await step('playlist', () => call((t) => ctx.youtube.addToPlaylist(t, playlist, videoId)));
 
@@ -779,7 +822,14 @@ export async function runUpload(ctx: Ctx, share: Row): Promise<void> {
     ]);
     if (locked) await announceLocked(ctx, post, videoId);
   } catch (err) {
-    const kind = err instanceof YouTubeError ? err.kind : 'retry';
+    const kind =
+      err instanceof YouTubeError
+        ? err.kind
+        : err instanceof LibraryFetchError
+          ? err.kind === 'missing'
+            ? 'final'
+            : 'retry'
+          : 'retry';
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 480);
     if (kind === 'auth') {
       // the refresh token was refused by the token endpoint: pause the channel, keep the upload waiting for the reconnect
@@ -895,12 +945,18 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
     await setShare(`detail=$4::jsonb`, [JSON.stringify(detail)]);
   };
   const fail = async (message: string, alert: boolean, rejection?: FileRejection) => {
+    // the share ended: the signed address Instagram fetched the video from is revoked
+    delete state.igMedia;
     if (rejection)
       await setShare(
         `status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1, detail=$5::jsonb`,
         [message, JSON.stringify({ ...detail, dest: state, fileRejection: rejection })],
       );
-    else await setShare(`status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1`, [message]);
+    else
+      await setShare(
+        `status='failed', error=$4, next_attempt_at=NULL, attempts=attempts+1, detail=COALESCE(detail, '{}'::jsonb) #- '{dest,igMedia}'`,
+        [message],
+      );
     await ctx.store.append([
       {
         streamId: stream,
@@ -944,6 +1000,53 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         scope: adminScope,
       },
     ]);
+  /**
+   * Makes the strict Reels copy of `src` next to it. `why` is empty when the copy was made and passed the check; otherwise
+   * it says why not, the copy file is removed and the record is `transcode_failed`.
+   */
+  const makeCopy = async (
+    src: string,
+    fp: FileRejection['artifact'],
+    original: IgFallback['original'],
+  ): Promise<{ fb: IgFallback; why: string; copyFile: string }> => {
+    const copyFile = join(dirname(src), REELS_COPY_NAME);
+    await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
+    let made: ReelsCopyResult | null = null;
+    let why = '';
+    // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
+    const beat = setInterval(() => {
+      void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
+    }, 30_000);
+    try {
+      made = await reelsCopy(src, copyFile);
+      if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
+    } catch (e) {
+      why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    } finally {
+      clearInterval(beat);
+    }
+    await beatHeartbeat(ctx, 'publish', { busy: 'post' });
+    if (made && why) await rm(copyFile, { force: true });
+    const status: IgFallback['status'] = made && !why ? 'made' : 'transcode_failed';
+    return {
+      why,
+      copyFile,
+      fb: {
+        artifact: fp,
+        file: status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
+        status,
+        at: now.toISOString(),
+        bytes: made?.bytes ?? null,
+        videoKbps: made?.videoKbps ?? null,
+        passes: made?.passes ?? 0,
+        sizeOk: made?.sizeOk ?? false,
+        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
+        warnings: made?.warnings ?? [],
+        check: made?.check ?? null,
+        original,
+      },
+    };
+  };
   // what the Instagram branch of the catch needs to know about the file that was sent
   let ig:
     | {
@@ -988,11 +1091,34 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       ig = { file, fp, rej, fb };
       if (fb?.status === 'made') {
         // Instagram refused the original: it gets the strict Reels copy, and only Instagram
-        const copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
-        if (!copy || !existsSync(copy))
-          return void (await fail('the Instagram Reels copy is gone; retry the share', false));
-        sentCopy = fb;
+        let copy = fb.file ? artifactPath(ctx, { copy: fb.file }, 'copy') : null;
+        let use = fb;
+        if (!copy || !existsSync(copy)) {
+          // the copy was removed (it is kept 14 days after a failure): make it again from the original; the original
+          // Instagram refused is never sent again
+          const again = await makeCopy(file, fp, fb.original);
+          if (again.fb.status !== 'made') {
+            // transcode_failed: the owner's retry may try once more
+            detail.igFallback = again.fb;
+            const text =
+              `the Instagram Reels copy was gone and could not be made again: ${again.why || 'the Reels copy could not be made'}`.slice(
+                0,
+                480,
+              );
+            if (rej) return void (await fail(text, true, { ...rej, error: text }));
+            await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+            return void (await fail(text, true));
+          }
+          use = again.fb;
+          detail.igFallback = use;
+          // the new copy is on record before it is sent, so the clean-up can always find it
+          await save();
+          copy = again.copyFile;
+          ctx.log.info({ postId: post.id, bytes: use.bytes }, 'made the Instagram Reels copy again');
+        }
+        sentCopy = use;
         sendFile = copy;
+        ig.fb = use;
       } else if (rej && sameArtifact(rej.artifact, fp)) {
         // the same file Instagram refused: it is never sent again, unless it meets every rule and no copy was tried yet
         if (rej.kind !== 'rejected_compliant' || fb)
@@ -1064,6 +1190,21 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         instagramCoverUrl = instagramCoverJpegUrl(ctx.config.publicOrigin, key);
       }
     }
+    // Instagram fetches the file itself: a new signed address (about 15 minutes, this file only) while the file has not been
+    // handed over yet. The grant is on record before the upload request, since Meta may fetch while it is still open.
+    let instagramVideoUrl: string | undefined;
+    if (network === 'instagram' && !state.igUploaded) {
+      const issued = await issueShareMediaUrl(
+        ctx,
+        post.id,
+        'instagram',
+        render.id,
+        sendFile ? 'copy' : 'original',
+      );
+      state.igMedia = issued.grant;
+      await save();
+      instagramVideoUrl = issued.url;
+    }
     await beatHeartbeat(ctx, 'publish', { busy: 'post' });
     const payload: DestinationPayload = {
       network,
@@ -1077,6 +1218,7 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       title: meta.title,
       ...(tiktok ? { tiktok } : {}),
       ...(instagramCoverUrl ? { instagramCoverUrl } : {}),
+      ...(instagramVideoUrl ? { instagramVideoUrl } : {}),
     };
     const out = await ctx.videoDestinations.publish(payload, {
       state,
@@ -1085,6 +1227,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       now: () => ctx.clock.now().getTime(),
     });
     delete detail.metaDiagnosis;
+    // the address is kept only while Meta may still be fetching the file (handed over, not yet published)
+    if (out.done || !state.igUploaded) delete state.igMedia;
     if (sentCopy && out.done) {
       // Instagram took the copy: the share records which file it got, and the copy is not needed any more
       if (sentCopy.file) await rm(join(ctx.config.videoDir, sentCopy.file), { force: true });
@@ -1130,6 +1274,8 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         'Meta refused the video',
       );
     } else delete detail.metaDiagnosis;
+    // the signed address stays only while Meta may still be fetching the file (a retry after the hand-over)
+    if (!(kind === 'retry' && state.igUploaded)) delete state.igMedia;
     if (kind === 'auth') {
       // not the video's fault: pause the channel, keep the share waiting for the reconnect
       await exec(ctx.pool, `UPDATE social_channels SET status='needs_reconnect' WHERE network=$1`, [network]);
@@ -1139,6 +1285,15 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
       ]);
       await alertOnce(ctx, network, message, true);
       return;
+    }
+    const igCoverSent = network === 'instagram' ? readIgCover(detail) : undefined;
+    if (kind === 'file' && diag?.stage === 'processing' && igCoverSent?.status === 'sent') {
+      // a container that failed processing while it carried the cover: the cover rule comes first (the Retry posts it
+      // without the cover), not the file fallback
+      const text = coverRefusedMessage(message);
+      detail.igCover = { ...igCoverSent, status: 'refused', error: text } satisfies IgCover;
+      await setShare(`detail=$4::jsonb`, [JSON.stringify({ ...detail, dest: state })]);
+      return void (await fail(text, true));
     }
     if (kind === 'file' && ig) {
       // the network refused this very file: the same bytes are never sent again for the same reason
@@ -1226,40 +1381,9 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         'Instagram rejected a file that meets the Reels rules; making the Reels copy',
       );
       const original = { error: message, diagnosis: diag ?? null };
-      const copyFile = join(dirname(ig.file), REELS_COPY_NAME);
-      await beatHeartbeat(ctx, 'publish', { busy: 'transcode' });
-      let made: ReelsCopyResult | null = null;
-      let why = '';
-      // an encode can take minutes (two passes at most): keep the heartbeat alive while it runs
-      const beat = setInterval(() => {
-        void beatHeartbeat(ctx, 'publish', { busy: 'transcode' }).catch(() => undefined);
-      }, 30_000);
-      try {
-        made = await reelsCopy(ig.file, copyFile);
-        if (!made.check.passed) why = made.check.failed.map((f) => f.message).join('; ');
-      } catch (e) {
-        why = (e instanceof Error ? e.message : String(e)).slice(0, 300);
-      } finally {
-        clearInterval(beat);
-      }
-      await beatHeartbeat(ctx, 'publish', { busy: 'post' });
-      const record = (status: IgFallback['status']): IgFallback => ({
-        artifact: fp,
-        file: made && status === 'made' ? relative(ctx.config.videoDir, copyFile) : null,
-        status,
-        at: now.toISOString(),
-        bytes: made?.bytes ?? null,
-        videoKbps: made?.videoKbps ?? null,
-        passes: made?.passes ?? 0,
-        sizeOk: made?.sizeOk ?? false,
-        audioVideoDeltaS: made?.audioVideoDeltaS ?? null,
-        warnings: made?.warnings ?? [],
-        check: made?.check ?? null,
-        original,
-      });
-      if (!made || why) {
-        if (made) await rm(copyFile, { force: true });
-        detail.igFallback = record('transcode_failed');
+      const { fb: made, why } = await makeCopy(ig.file, fp, original);
+      if (made.status !== 'made') {
+        detail.igFallback = made;
         const text =
           `Instagram refused the file and the Reels copy could not be made: ${why} (original: ${message})`.slice(
             0,
@@ -1268,10 +1392,10 @@ async function runDestination(ctx: Ctx, share: Row, deps: SweepDeps = {}): Promi
         return void (await fail(text, true, { ...rec, error: text }));
       }
       if (now.getTime() + 60_000 > deadline) {
-        detail.igFallback = record('made');
+        detail.igFallback = made;
         return void (await fail(`gave up 6 hours after the slot: ${message}`, true, rec));
       }
-      detail.igFallback = record('made');
+      detail.igFallback = made;
       const { dest: _dropped, ...rest } = detail;
       await setShare(`status='pending', attempts=$4, error=$5, next_attempt_at=$6, detail=$7::jsonb`, [
         (share.attempts as number) + 1,
@@ -1718,6 +1842,7 @@ export async function cleanupVideos(ctx: Ctx, opts: { force?: boolean } = {}): P
   const root = ctx.config.videoDir;
   let purged = 0;
   await cleanupPushTemps(ctx);
+  await cleanupLibraryTemps(ctx);
   const purge = async (r: Row, onlyVideo: boolean) => {
     const a = (r.artifacts ?? {}) as Record<string, unknown>;
     const keep: Record<string, unknown> = { ...a };

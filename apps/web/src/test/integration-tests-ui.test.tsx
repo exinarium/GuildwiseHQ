@@ -375,6 +375,50 @@ describe('suite results on the card', () => {
     expect(within(rows[2] as HTMLElement).queryByRole('link')).toBeNull();
   });
 
+  it('labels post-merge rows and shows a suite that could not run with its reason', () => {
+    wrap(
+      <SuiteResultsPanel
+        cardId={ID(300)}
+        testing={testing({
+          suiteResults: [
+            result({
+              id: ID(104),
+              suite: 'server',
+              kind: 'unit',
+              status: 'failed',
+              failed: 1,
+              failures: ['src/a.test.ts > adds'],
+              attachmentId: null,
+              postMerge: { runId: ID(400), outcome: 'failed' },
+            }),
+            result({
+              id: ID(105),
+              suite: 'runner',
+              kind: 'unit',
+              status: 'skipped',
+              attachmentId: null,
+              note: 'could not run: test service unreachable',
+              postMerge: { runId: ID(400), outcome: 'could_not_run' },
+            }),
+            result({ id: ID(106) }),
+          ],
+        })}
+      />,
+    );
+    const rows = screen.getAllByTestId('suite-result');
+    expect(within(rows[0] as HTMLElement).getByTestId('post-merge-label')).toHaveTextContent(
+      'after the merge',
+    );
+    expect(rows[0]).toHaveTextContent('merged head, commit abcdef0');
+    expect(within(rows[0] as HTMLElement).getByText('failed')).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText('could not run')).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByTestId('could-not-run-reason')).toHaveTextContent(
+      /^test service unreachable$/,
+    );
+    expect(within(rows[2] as HTMLElement).queryByTestId('post-merge-label')).toBeNull();
+    expect(rows[2]).toHaveTextContent('this branch, commit abcdef0');
+  });
+
   it('says how long a failed card keeps its environment', () => {
     wrap(
       <SuiteResultsPanel

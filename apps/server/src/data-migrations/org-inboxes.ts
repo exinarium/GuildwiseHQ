@@ -1,4 +1,5 @@
 import { ensureOrgInbox } from '../commands/mail-inboxes.ts';
+import { connectHeld } from '../db/pool.ts';
 import { rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { DataMigrationEnv } from './orgs.ts';
@@ -20,7 +21,7 @@ export async function migrateOrgInboxes(env: DataMigrationEnv): Promise<{ create
   const { pool, store, clock, log } = env;
   const domain = env.inboundDomain;
   if (!domain) return null;
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration org-inboxes');
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     const orgs = await rows<{ id: string }>(

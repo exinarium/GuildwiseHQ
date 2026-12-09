@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -34,6 +35,7 @@ import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { GeminiRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
 import { ProviderStore } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { harnessBwrapArgs } from '../src/sandbox/harness-sandbox.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
@@ -42,6 +44,12 @@ import { cleanupTmp, makeConfig, tmp } from './helpers.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 cleanupTmp();
+
+/** The real bubblewrap can make a box here (Linux, unprivileged user namespaces). */
+const realBwrap =
+  process.platform === 'linux' &&
+  spawnSync('bwrap', ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--', '/bin/true']).status ===
+    0;
 const ORG = '11111111-1111-4111-8111-111111111111';
 const NOW = Date.now();
 const NEW_TOKEN = 'ya29.refreshed-token-0123456789';
@@ -1267,6 +1275,66 @@ describe('overlapping sessions of one agent (per-session settings, policy and in
     await drain(s);
     await waitFor(() => sessions(w).length === 0);
     expect(ownMd(w)).toEqual([]);
+  });
+
+  it('binds the folder of all sessions read-only, before the own folder; a sibling session folder cannot be changed (real bubblewrap)', async () => {
+    const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+    const release = join(w.t, 'release');
+    w.fake.set({ lines: REAL_LINES, waitFile: release });
+    const s = await shift(w, 'shift-a', 'WAIT do the card', '# A\n');
+    await waitFor(() => w.fake.calls().length === 1);
+    const l = w.launches[0] as HarnessLaunch;
+    const root = join(geminiHomeOf(w.sb), 'aom-sessions');
+    expect(l.sandbox.writable).toEqual([geminiHomeOf(w.sb)]);
+    expect(l.sandbox.readonly).toContain(root);
+    const args = harnessBwrapArgs({
+      ...l.sandbox,
+      proxySocket: join(w.t, 'no-proxy', 'p.sock'),
+      bridgePort: 3128,
+      hiddenFromShell: [],
+    });
+    const at = (flag: string, path: string) => args.findIndex((a, i) => a === path && args[i - 2] === flag);
+    const own = l.sandbox.readonly.find((p) => dirname(p) === root) as string;
+    expect(own).toBeTruthy();
+    expect(at('--bind', geminiHomeOf(w.sb))).toBeGreaterThanOrEqual(0);
+    expect(at('--ro-bind', root)).toBeGreaterThan(at('--bind', geminiHomeOf(w.sb)));
+    expect(at('--ro-bind', own)).toBeGreaterThan(at('--ro-bind', root));
+    if (realBwrap) {
+      const sib = join(root, 'other.x');
+      mkdirSync(sib, { recursive: true });
+      const m = join(sib, 'skills.json');
+      writeFileSync(m, '{"skills":[]}');
+      const script = [
+        `cat '${m}' >/dev/null && echo READ-OK`,
+        `(echo x > '${m}') 2>/dev/null || echo WRITE-NO`,
+        `(echo x >> '${m}') 2>/dev/null || echo APPEND-NO`,
+        `rm -f '${m}' 2>/dev/null; [ -e '${m}' ] && echo RM-NO`,
+        `(echo y > '${sib}/n' && mv -f '${sib}/n' '${m}') 2>/dev/null || echo RENAME-OVER-NO`,
+        `(mkdir '${root}/forged') 2>/dev/null || echo MKDIR-NO`,
+        `(touch '${root}/new') 2>/dev/null || echo TOUCH-NO`,
+        `(echo z > '${own}/f') 2>/dev/null || echo OWN-RO`,
+      ].join('; ');
+      const res = spawnSync('bwrap', [...args, '--', '/bin/sh', '-c', script], {
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin' },
+      });
+      for (const word of [
+        'READ-OK',
+        'WRITE-NO',
+        'APPEND-NO',
+        'RM-NO',
+        'RENAME-OVER-NO',
+        'MKDIR-NO',
+        'TOUCH-NO',
+        'OWN-RO',
+      ])
+        expect(res.stdout, res.stderr).toContain(word);
+      expect(readFileSync(m, 'utf8')).toBe('{"skills":[]}');
+      expect(existsSync(join(root, 'forged'))).toBe(false);
+      expect(existsSync(join(root, 'new'))).toBe(false);
+    }
+    writeFileSync(release, '');
+    await drain(s);
   });
 
   it('the own files are read-only binds inside the writable home; the writable list is unchanged', async () => {

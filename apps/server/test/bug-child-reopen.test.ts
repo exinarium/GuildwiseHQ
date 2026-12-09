@@ -1,124 +1,110 @@
+import { randomUUID } from 'node:crypto';
+import { codeWorkflowV8, RETIRED_BUILTIN_WORKFLOW_KEYS, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { resolveWorkflow } from '../src/catalogue/loader.ts';
+import { CODE_BUGFIX_RETIRED_MIGRATION, migrateCodeBugfixRetired } from '../src/data-migrations/index.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import type { FakeRunner } from './helpers/fake-runner.ts';
-import {
-  approve,
-  cardRow,
-  DIFF_SMALL,
-  eventsOfType,
-  handoff,
-  hireTeam,
-  pipeline,
-  testFail,
-  testPass,
-} from './helpers/pipeline.ts';
-import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
+/**
+ * GWP-214: code-bugfix is retired. Its rows are deactivated by a data migration, the cards that ran on it still open and
+ * show their history, and they cannot be reopened (they share their parent's branch: reopen the parent instead).
+ */
 let w: World;
-let r: FakeRunner;
-let p: ReturnType<typeof pipeline>;
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  r = await w.connectRunner();
-  p = pipeline(w, r);
 });
 afterAll(async () => {
-  r.close();
   await w.t.close();
   await closeAdminPool();
 });
 
-const detail = (id: string) => ok<any>(w.t.req('GET', `/api/cards/${id}`, { cookie: w.owner.cookie }));
-const board = async () =>
-  (await ok<any>(w.t.req('GET', `/api/board?projectId=${w.projectId}`, { cookie: w.owner.cookie }))).columns;
+const sys = { kind: 'system', id: null } as const;
+const migrate = () =>
+  migrateCodeBugfixRetired({
+    pool: w.t.app.ctx.pool,
+    store: w.t.app.ctx.store,
+    clock: w.t.app.ctx.clock,
+    log: () => {},
+  } as never);
 
-describe('reopening a bug child', { timeout: 120_000 }, () => {
-  /** Fails the parent in Test, then cancels the bug child so the parent is queued in Test again. */
-  async function setup(title: string) {
-    await freshState();
-    await hireTeam(w, { builders: ['Bea'] });
-    const card = await w.card({ title });
-    await p.toTest('Bea', ['Rex']);
-    await p.run('Tess', testFail());
-    const child = (await q('SELECT * FROM cards WHERE parent_card_id=$1', [card.id]))[0]!;
-    await ok(
-      w.t.req('POST', `/api/cards/${child.id}/cancel`, { cookie: w.owner.cookie, body: { reason: 'no' } }),
-    );
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'queued' });
-    return { card, child };
-  }
-  const reopenChild = (id: string) =>
-    w.t.req('POST', `/api/cards/${id}/reopen`, {
+/** The old built-in `code-bugfix` row, as production still has it, active. */
+async function registerOldBugfix(orgId: string | null, extendsKey?: string) {
+  const id = randomUUID();
+  const key = extendsKey ? 'code-bugfix-variant' : 'code-bugfix';
+  const definition = {
+    ...codeWorkflowV8,
+    key,
+    version: 1,
+    ...(extendsKey ? { extends: { key: extendsKey, version: 1 } } : {}),
+  };
+  await w.t.app.ctx.store.append([
+    {
+      streamId: streamId.workflow(orgId, key),
+      event: {
+        type: 'WorkflowVersionRegistered',
+        payload: {
+          workflowVersionId: id,
+          orgId,
+          key,
+          version: 1,
+          name: 'Bug fix',
+          definition,
+          status: 'active',
+        },
+      },
+      actor: sys,
+      scope: { orgId, projectId: null, audience: orgId ? 'org' : 'system' } as never,
+    },
+  ]);
+  return id;
+}
+
+describe('the retired code-bugfix workflow', () => {
+  it('is a reserved key and is no longer registered at boot', async () => {
+    expect(RETIRED_BUILTIN_WORKFLOW_KEYS).toContain('code-bugfix');
+    expect(
+      await q(`SELECT 1 FROM workflow_versions WHERE key='code-bugfix' AND status='active'`),
+    ).toHaveLength(0);
+  });
+
+  it('the migration deactivates the built-in row and a variant of it; a second run does nothing', async () => {
+    const builtin = await registerOldBugfix(null);
+    const variant = await registerOldBugfix(w.owner.id, 'code-bugfix');
+    expect(await resolveWorkflow(w.t.app.ctx.pool, w.owner.id, 'code-bugfix')).toBeTruthy();
+    expect(await migrate()).toEqual({ deactivated: 2 });
+    const rows = await q(`SELECT id, status FROM workflow_versions WHERE id = ANY($1::uuid[])`, [
+      [builtin, variant],
+    ]);
+    expect(rows.map((r) => r.status)).toEqual(['superseded', 'superseded']);
+    expect(await resolveWorkflow(w.t.app.ctx.pool, w.owner.id, 'code-bugfix')).toBeFalsy();
+    expect(await migrate()).toBeNull();
+    expect(
+      (await q('SELECT 1 FROM data_migrations WHERE name=$1', [CODE_BUGFIX_RETIRED_MIGRATION])).length,
+    ).toBe(1);
+    // not offered by the catalogue any more
+    const list = await ok<any>(w.t.req('GET', '/api/workflows', { cookie: w.owner.cookie }));
+    expect(list.workflows.map((x: any) => x.definition.key)).not.toContain('code-bugfix');
+  });
+
+  it('a card pinned to it still opens with its history, and cannot be reopened', async () => {
+    const wfId = (await q(`SELECT id FROM workflow_versions WHERE key='code-bugfix' AND org_id IS NULL`))[0]!
+      .id;
+    const card = await w.card({ title: 'Old bug child' });
+    await q(`UPDATE cards SET workflow_version_id=$2, stage='done', status='done' WHERE id=$1`, [
+      card.id,
+      wfId,
+    ]);
+    const detail = await ok<any>(w.t.req('GET', `/api/cards/${card.id}`, { cookie: w.owner.cookie }));
+    expect(detail.card?.ref ?? detail.ref).toBe(card.ref);
+    const board = await w.t.req('GET', `/api/board?projectId=${w.projectId}`, { cookie: w.owner.cookie });
+    expect(board.status).toBe(200);
+    const re = await w.t.req('POST', `/api/cards/${card.id}/reopen`, {
       cookie: w.owner.cookie,
       body: { toStage: 'build', reason: 'it was needed' },
     });
-  const messages = async (id: string) =>
-    ((await detail(id)).thread as any[]).filter((m) => m.kind === 'system').map((m) => m.body as string);
-
-  it('puts a parent queued in Test back to waiting', async () => {
-    const { card, child } = await setup('Reopen queued');
-    await ok(reopenChild(child.id));
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
-    expect((await eventsOfType('ParentCardRewaited')).filter((e) => e.cardId === card.id)).toHaveLength(1);
-    expect((await messages(card.id)).some((m) => /waits for it again/.test(m))).toBe(true);
-  });
-
-  it('releases a claimed parent and puts it to waiting', async () => {
-    const { card, child } = await setup('Reopen claimed');
-    const start = await p.next('Tess'); // the real dispatcher claims the parent for a tester shift
-    await p.startShift(r, start);
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'claimed' });
-    await ok(reopenChild(child.id));
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting', claim_id: null });
-    const order = (
-      await q(
-        `SELECT type FROM events WHERE stream_id=$1 AND type IN ('ClaimReleased','ParentCardRewaited') ORDER BY seq DESC LIMIT 2`,
-        [`card-${card.id}`],
-      )
-    )
-      .map((x) => x.type)
-      .reverse();
-    expect(order).toEqual(['ClaimReleased', 'ParentCardRewaited']);
-    r.ended(start.shiftId, 'cancelled'); // the tester's shift is over; later tests need the runner free
-    await r.barrier();
-  });
-
-  // (a held card is a design waiting for dependencies and the release sweep frees it at once: not a stable Test state)
-  for (const status of ['blocked']) {
-    it(`never overrides a ${status} parent in Test`, async () => {
-      const { card, child } = await setup(`Reopen ${status}`);
-      await q(`UPDATE cards SET status=$2 WHERE id=$1`, [card.id, status]);
-      await ok(reopenChild(child.id));
-      expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status });
-      expect((await eventsOfType('ParentCardRewaited')).filter((e) => e.cardId === card.id)).toHaveLength(0);
-      const re = new RegExp(`is ${status} in Test, so it was left as it is`);
-      expect((await messages(card.id)).some((m) => re.test(m))).toBe(true);
-    });
-  }
-
-  it('leaves a parent that is already waiting alone', async () => {
-    const { card, child } = await setup('Reopen waiting');
-    await q(`UPDATE cards SET status='waiting' WHERE id=$1`, [card.id]);
-    await ok(reopenChild(child.id));
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'test', status: 'waiting' });
-    expect((await eventsOfType('ParentCardRewaited')).filter((e) => e.cardId === card.id)).toHaveLength(0);
-  });
-
-  it('does not touch a done parent and warns instead', async () => {
-    const { card, child } = await setup('Reopen done');
-    await q(`UPDATE cards SET stage='done', status='done' WHERE id=$1`, [card.id]);
-    await ok(reopenChild(child.id));
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'done', status: 'done' });
-    expect((await messages(card.id)).some((m) => /is done, so it was left as it is/.test(m))).toBe(true);
-    expect((await messages(child.id)).some((m) => /is done, so it was left as it is/.test(m))).toBe(true);
-  });
-
-  it('does not touch a parent that moved past Test and warns instead', async () => {
-    const { card, child } = await setup('Reopen beyond');
-    await q(`UPDATE cards SET stage='review', status='queued' WHERE id=$1`, [card.id]);
-    await ok(reopenChild(child.id));
-    expect(await cardRow(card.id)).toMatchObject({ stage: 'review', status: 'queued' });
-    expect((await messages(card.id)).some((m) => /is in review, not Test/.test(m))).toBe(true);
+    expect(re.status).toBe(409);
+    expect(re.body.error.code).toBe('retired_workflow');
+    expect(await q('SELECT status FROM cards WHERE id=$1', [card.id])).toMatchObject([{ status: 'done' }]);
   });
 });

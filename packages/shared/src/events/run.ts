@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { IntegrationSuiteSchema, IntegrationTestsSchema, SuiteStatusSchema } from '../runs/integration.ts';
 import { RunPlanSchema, RunSettingsSchema } from '../runs/plan.ts';
+import {
+  PostMergeFailingTestSchema,
+  PostMergeImageResultSchema,
+  PostMergeReasonKindSchema,
+  PostMergeSuiteResultSchema,
+} from '../runs/post-merge.ts';
 import { RunEndReasonSchema, RunPurposeSchema, RunSourceSchema } from '../runs/types.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -130,5 +136,105 @@ export const runEvents = [
   defineEvent(
     'RunEnvironmentEnded',
     z.object({ envId: Id, reason: RunEndReasonSchema, detail: z.string().max(4000).optional() }),
+  ),
+  /** A merge into a branch queued the full unit run of its repository (the first one runs at once). */
+  defineEvent(
+    'PostMergeRunQueued',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id,
+      branch: z.string().max(255),
+      cardId: Id,
+      commit: z.string().max(64).nullable(),
+      workstationHint: Id.nullable(),
+      requestedAt: z.string(),
+    }),
+  ),
+  /** Another merge landed while a run was going: folded into the one waiting run (newest card and head). */
+  defineEvent(
+    'PostMergeRunCoalesced',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      cardId: Id,
+      commit: z.string().max(64).nullable(),
+      workstationHint: Id.nullable(),
+    }),
+  ),
+  /** The waiting run was sent to a workstation as `postmerge.run`. */
+  defineEvent(
+    'PostMergeRunDispatched',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      workstationId: Id,
+      commandId: Id,
+      runBudgetMs: z.number().int().nonnegative(),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
+  /** The workstation was idle and started the run: its deadline counts from here. */
+  defineEvent(
+    'PostMergeRunStarted',
+    z.object({ runId: Id, projectId: Id, workstationId: Id, deadlineAt: z.string(), at: z.string() }),
+  ),
+  /**
+   * The runner waits for an idle workstation between steps (waiting) or starts the next step (resumed): the deadline
+   * moves, never past started + budget + queue.
+   */
+  defineEvent(
+    'PostMergeRunDeadlineMoved',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      workstationId: Id,
+      phase: z.enum(['waiting', 'resumed']),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
+  /** The run ended: its suites (done), why it did not run, or cancelled (the setting went off). */
+  defineEvent(
+    'PostMergeRunFinished',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      status: z.enum(['done', 'not_run', 'cancelled']),
+      ranCommit: z.string().max(64).nullable(),
+      reason: z.string().max(500).nullable(),
+      reasonKind: PostMergeReasonKindSchema.nullable(),
+      suites: z.array(PostMergeSuiteResultSchema).max(10),
+      images: z.array(PostMergeImageResultSchema).max(10).default([]),
+      at: z.string(),
+    }),
+  ),
+  /** A failing unit suite after a merge opened a bug card (card stream): one open card per repository and suite. */
+  defineEvent(
+    'PostMergeSuiteBugOpened',
+    z.object({
+      cardId: Id,
+      projectId: Id,
+      repoId: Id,
+      suite: z.string().max(60),
+      runId: Id,
+      commit: z.string().max(64).nullable(),
+      failing: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
+    }),
+  ),
+  /** A later post-merge run of the same suite: the failing set now, every test ever recorded, and the new ones. */
+  defineEvent(
+    'PostMergeSuiteBugUpdated',
+    z.object({
+      cardId: Id,
+      runId: Id,
+      commit: z.string().max(64).nullable(),
+      state: z.enum(['failing', 'green']),
+      failing: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
+      seen: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(500),
+      newFailures: z.array(PostMergeFailingTestSchema.pick({ file: true, name: true })).max(60),
+    }),
   ),
 ] as const;

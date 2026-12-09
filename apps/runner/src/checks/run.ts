@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   ASSISTANT_PACK_CHECK_ARGV,
@@ -19,7 +20,7 @@ import type { TestServiceDecision } from '../sandbox/test-services.ts';
 import { CHECK_BRIDGE_EXIT, CHECK_ENV_PREFIX } from '../shims.ts';
 import { assistantPackApplies, packAttribution } from './assistant-pack.ts';
 import { type Attribution, attribute, type Finding, stripAnsi } from './attribute.ts';
-import { narrowUnitRun, RELATED_SCOPE_NOTE } from './related-scope.ts';
+import { narrowUnitRun, relatedScopeNote } from './related-scope.ts';
 import { runScheduled } from './schedule.ts';
 import { failingTestFiles, failureSeen, handoffUnitRuns, type UnitRun, unitCounts } from './units.ts';
 
@@ -110,6 +111,8 @@ export interface RunChecksInput {
   cache?: Map<string, { evidence: CheckEvidence; log: string }>;
   /** Absent: every file counts as the role's own (nothing is deferred). */
   scope?: CheckScope;
+  /** The project runs the full unit suites after each merge: a narrowed run's note says so (absent: says nothing). */
+  postMergeUnits?: boolean;
 }
 
 export interface RunChecksResult {
@@ -126,6 +129,8 @@ export interface RunChecksResult {
    * conflict pre-move step reads this list.
    */
   couldNotRun: Array<{ name: string; command: string; reason: string }>;
+  /** The stop signal fired before the run finished: the result is no verdict (the conflict pre-move step drops it). */
+  aborted?: true;
 }
 
 const slug = (s: string) =>
@@ -164,6 +169,7 @@ export function capture(
   timeoutMs: number,
   signal: AbortSignal | undefined,
   spawnImpl: typeof nodeSpawn,
+  opts?: { lowPriority?: boolean },
 ): Promise<Captured> {
   return new Promise((resolveP) => {
     const chunks: Buffer[] = [];
@@ -198,6 +204,14 @@ export function capture(
         stdio: l.fdArgs ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
       });
       if (l.fdArgs) writeFdArgs(child, l.fdArgs);
+      if (opts?.lowPriority && child.pid) {
+        try {
+          // best effort: the post-merge run yields the CPU to shifts and handoff checks (children inherit it)
+          setPriority(child.pid, 10);
+        } catch {
+          // not allowed here
+        }
+      }
     } catch (err) {
       resolveP({
         output: '',
@@ -652,7 +666,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       if (!isSafeRelativeDir(suite.cwd)) return fail('error', 'the folder must stay inside the repository');
       const nar = job.narrowed;
       const noteText = nar
-        ? `${RELATED_SCOPE_NOTE} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
+        ? `${relatedScopeNote(i.postMergeUnits === true)} (related would select ${nar.wouldSelect} of ${nar.suiteFiles} test files, ran ${nar.ran})`
         : '';
       if (nar && nar.ran === 0) {
         return {
@@ -708,6 +722,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         );
       }
       if (!i.launch) return fail('error', 'this runner cannot run checks');
+      // stopped: do not spawn a process only to kill it at once
+      if (i.signal?.aborted) return fail('error', 'stopped: the shift ended while the check was running');
       let l: CheckLaunch;
       try {
         // one key per job: the tmp dir (HOME, /tmp, the service forwarders' sockets) is named after it, so runs at the same time share none
@@ -959,5 +975,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               : `${n} ${e.status}`;
   });
   const summary = bits.length ? `Checks: ${bits.join('; ')}.` : '';
-  return { evidence, blocking, refusal, summary, couldNotRun };
+  return {
+    evidence,
+    blocking,
+    refusal,
+    summary,
+    couldNotRun,
+    ...(i.signal?.aborted ? { aborted: true as const } : {}),
+  };
 }

@@ -20,7 +20,7 @@ const countWorkflowEvents = async () =>
 describe('catalogue boot', () => {
   it('registers built-in workflow and role versions exactly once', async () => {
     const before = await q('SELECT count(*)::int AS n FROM workflow_versions WHERE org_id IS NULL');
-    // code v1 to v7, code-bugfix, research, feed, the six business workflows: counted from the catalogue so the next
+    // code v1 to v8, research, feed, the six business workflows: counted from the catalogue so the next
     // built-in version does not break this test
     expect(before[0]!.n).toBe(BUILTIN_WORKFLOWS.length);
     expect((await q('SELECT count(*)::int AS n FROM role_definitions WHERE org_id IS NULL'))[0]!.n).toBe(
@@ -38,15 +38,15 @@ describe('catalogue boot', () => {
     expect(await countWorkflowEvents()).toBe(BUILTIN_WORKFLOWS.length);
   });
 
-  it('a catalogue registered before code v7 gets exactly one v7 on the next boot, and nothing on the boot after', async () => {
-    // A server from before the design gate (1.7.0): everything but code v7 is registered.
+  it('a catalogue registered before code v7 gets v7 and v8 on the next boot, and nothing on the boot after', async () => {
+    // A server from before the design gate (1.7.0): everything but code v7 and v8 is registered.
     const old = await createTestApp({ lean: true });
     try {
       const withoutV7 = BUILTIN_WORKFLOWS.filter((d) => !(d.key === 'code' && d.version >= 7)).length;
-      expect(withoutV7).toBe(BUILTIN_WORKFLOWS.length - 1);
+      expect(withoutV7).toBe(BUILTIN_WORKFLOWS.length - 2);
       expect(await countWorkflowEvents()).toBe(withoutV7);
-      // The upgrade boot registers the full catalogue: only v7 is new.
-      expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 1, roles: 0 });
+      // The upgrade boot registers the full catalogue: only v7 and v8 are new.
+      expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 2, roles: 0 });
       expect(await registerBuiltins(old.app.ctx)).toEqual({ workflows: 0, roles: 0 });
       expect(await countWorkflowEvents()).toBe(BUILTIN_WORKFLOWS.length);
       const v7 = await q(
