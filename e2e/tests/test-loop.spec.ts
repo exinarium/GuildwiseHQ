@@ -165,7 +165,7 @@ test('setup: a paired mock runner, project TST on the toy repo, a builder, a sen
   );
 });
 
-// TST-1 (holds the tester), TST-2 (feature, merge, small), TST-3 (its bug child), TST-4 (full-suite card), TST-5 (bug in Spec).
+// TST-1 (holds the tester), TST-2 (feature, merge, small; its test failure reworks it, no child), TST-3 (full-suite card), TST-4 (bug in Spec).
 test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinned desk alert; Hire tester opens a pre-filled form', async () => {
   const hold = await createCard('Holds the tester', { mock: { test: ['hang'] } });
   expect(hold).toBe('TST-1');
@@ -218,20 +218,20 @@ test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinn
   );
 });
 
-test('AC bug loop: tester fail -> linked bug card on the same branch for the original builder; parent waits, then re-enters Test and passes with evidence', async () => {
-  const parent = await waitCard('TST-2', 'waiting on its bug card', (c) => c?.status === 'waiting');
-  const child = (await card('TST-3'))!;
-  expect(child).toMatchObject({
-    card_type: 'bug',
-    origin: 'test_failure',
-    parent_card_id: parent.id,
-    worktree_card_id: parent.id,
-    original_builder_agent_id: parent.original_builder_agent_id,
-  });
-  const builder = await q<{ name: string }>('SELECT name FROM agents WHERE id=$1', [
-    child.original_builder_agent_id,
-  ]);
-  expect(builder[0]?.name).toBe('Bo');
+test('AC rework loop: tester fail -> the same card goes back to Build as rework with the evidence, no bug card; after the fix it passes Review and Test with evidence', async () => {
+  // the failure reworked TST-2 (rework_round 1); it is, or was, in Build and comes back to Test
+  const parent = await waitCard('TST-2', 'reworked after the failed test', (c) => (c?.rework_round ?? 0) >= 1);
+  expect(parent.card_type).not.toBe('bug');
+  // no child card of any kind was created
+  expect(await q(`SELECT ref FROM cards WHERE parent_card_id=$1 AND card_type='bug'`, [parent.id])).toEqual([]);
+  expect(await q(`SELECT ref FROM cards WHERE ref='TST-3' AND origin='test_failure'`)).toEqual([]);
+  const failed = await q<{ payload: { rework?: boolean; toStage?: string; bugCardId?: string } }>(
+    `SELECT payload FROM events WHERE type='TestFailed' AND payload->>'cardId'=$1`,
+    [parent.id],
+  );
+  expect(failed).toHaveLength(1);
+  expect(failed[0]?.payload).toMatchObject({ rework: true, toStage: 'build' });
+  expect(failed[0]?.payload.bugCardId).toBeUndefined();
 
   // the bottleneck alert resolved itself once the tester took the work
   await waitFor(
@@ -241,20 +241,10 @@ test('AC bug loop: tester fail -> linked bug card on the same branch for the ori
     60_000,
   );
 
-  // the board shows Test (waiting on bug) with a link to the child
-  await page.goto('/p/TST/board');
-  const tile = page.getByTestId('card-tile-TST-2');
-  await expect(tile.getByTestId('waiting-badge')).toBeVisible();
-  await expect(page.getByTestId('waiting-on-link-TST-3')).toBeVisible();
-  await page.screenshot({ path: join(paths.vaults, 'test-loop-waiting.png') });
-
-  // after the bug card passes review the parent is back in the Test queue and passes
-  await waitCard('TST-3', 'done', (c) => c?.status === 'done', 120_000);
+  // after the fix the same card passes Review and Test
   await atFinalize('TST-2');
-  const resolved = await q(`SELECT 1 FROM events WHERE type='ChildCardResolved' AND payload->>'cardId'=$1`, [
-    parent.id,
-  ]);
-  expect(resolved).toHaveLength(1);
+  const done = (await card('TST-2'))!;
+  expect(done.rework_round).toBe(1);
   const runs = await q<{ result: string; kind: string }>(
     'SELECT result, kind FROM test_runs WHERE card_id=$1 ORDER BY created_at',
     [parent.id],
@@ -263,6 +253,12 @@ test('AC bug loop: tester fail -> linked bug card on the same branch for the ori
     { result: 'failed', kind: 'feature' },
     { result: 'passed', kind: 'feature' },
   ]);
+  // the evidence of the failure is in the thread of the same card
+  const evidenceMsgs = await q(
+    `SELECT 1 FROM events WHERE type='ThreadMessagePosted' AND payload->>'cardId'=$1 AND payload->>'body' LIKE 'Test failed:%'`,
+    [parent.id],
+  );
+  expect(evidenceMsgs.length).toBeGreaterThan(0);
 
   await page.goto('/cards/TST-2');
   const evidence = page.getByTestId('evidence-panel');
@@ -270,7 +266,7 @@ test('AC bug loop: tester fail -> linked bug card on the same branch for the ori
   await expect(evidence.getByTestId('test-run')).toHaveCount(2);
   await expect(evidence.getByTestId('test-run').first()).toHaveAttribute('data-result', 'failed');
   await expect(evidence.getByTestId('test-run').last()).toHaveAttribute('data-result', 'passed');
-  await expect(page.getByTestId('child-card-link-TST-3')).toBeVisible();
+  await expect(page.getByTestId('child-card-link-TST-3')).toHaveCount(0);
   await page.screenshot({ path: join(paths.vaults, 'test-loop-evidence.png') });
 });
 
@@ -302,15 +298,22 @@ test('AC finalize merge (small): the runner merges to the working branch without
     (e) => !e,
     30_000,
   );
-  expect(git(paths.toyClone, 'branch', '--list', 'guildwise/tst-2*').trim()).toBe('');
+  await waitFor(
+    'merged branch removed',
+    async () => git(paths.toyClone, 'branch', '--list', 'guildwise/tst-2*').trim(),
+    (b) => b === '',
+    30_000,
+  ).catch((e) => {
+    throw new Error(`${e.message}\nWORKTREES:\n${git(paths.toyClone, 'worktree', 'list')}`);
+  });
 
   // a full-suite card was spawned for a tester; its (scripted) failure creates a bug card in Spec
-  const suite = (await card('TST-4'))!;
+  const suite = (await card('TST-3'))!;
   expect(suite).toMatchObject({ card_type: 'regression', origin: 'full_suite' });
   expect(suite.parent_card_id).toBe((await card('TST-2'))!.id);
   expect(suite.fields.suiteBranch).toBe('main');
-  await waitCard('TST-4', 'done', (c) => c?.status === 'done');
-  const bug = (await card('TST-5'))!;
+  await waitCard('TST-3', 'done', (c) => c?.status === 'done');
+  const bug = (await card('TST-4'))!;
   expect(bug).toMatchObject({ card_type: 'bug', stage: 'spec', status: 'draft', origin: 'full_suite' });
   const notices = await deskItems('bug_reported');
   expect(notices).toHaveLength(1);
@@ -332,7 +335,7 @@ test('AC finalize merge (small): the runner merges to the working branch without
   await expect(item).toHaveCount(0);
 });
 
-// TST-6 (large merge), TST-7 (its suite card)
+// TST-5 (large merge), TST-6 (its suite card)
 test('AC finalize merge (large): waits for the manager on the desk; approving merges; the suite card runs green', async () => {
   const ref = await createCard('A large change');
   await atFinalize(ref);
@@ -363,31 +366,30 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   expect(approvals[0]).toMatchObject({ kind: 'approval', pinned: true, status: 'open' });
   await expect(panel).toHaveAttribute('data-state', 'awaiting_approval');
 
-  // on the board the card stays in Finalize (not "Test (waiting on bug)") and says it waits for the manager
+  // on the board the card stays in Finalize  and says it waits for the manager
   await page.goto('/p/TST/board');
   const tile = page.getByTestId('column-Finalize').getByTestId(`card-tile-${ref}`);
   await expect(tile).toBeVisible();
   await expect(tile.getByTestId('waiting-badge')).toHaveText('Awaiting merge approval');
-  await expect(tile.getByTestId('waiting-on-you')).toContainText('Waiting on you: merge');
-  await expect(page.getByTestId('column-Test (waiting on bug)').getByTestId(`card-tile-${ref}`)).toHaveCount(
-    0,
+  await expect(page.getByTestId('column-Finalize').getByTestId('waiting-on-you-text')).toContainText(
+    'Waiting on you: merge',
   );
 
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: /Approve merge of TST-6/ });
+  const item = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Merge approval');
   await item.getByTestId('desk-approve').click();
   await waitCard(ref, 'done', (c) => c?.status === 'done');
   expect(originMain()).not.toBe(before);
   expect(originLog().split('\n')[0]).toMatch(/^Merge A large change/);
-  const suite = await waitCard('TST-7', 'done', (c) => c?.status === 'done');
+  const suite = await waitCard('TST-6', 'done', (c) => c?.status === 'done');
   expect(suite?.origin).toBe('full_suite');
   const runs = await q<{ result: string }>('SELECT result FROM test_runs WHERE card_id=$1', [suite!.id]);
   expect(runs).toEqual([{ result: 'passed' }]);
 });
 
-// TST-7
+// TST-6
 test('AC tester guard: a tester that edits a file outside the E2E globs gets its report rejected', async () => {
   const ref = await createCard('Tester misbehaves', { mock: { test: ['edit_outside_scope', 'ok'] } });
   const c = (await waitCard(ref, 'first tester shift ended with a violation', (x) => x?.stage === 'test'))!;
@@ -410,7 +412,7 @@ test('AC tester guard: a tester that edits a file outside the E2E globs gets its
   expect(runs.length).toBeLessThanOrEqual(1);
 });
 
-// TST-8 (hangs in test), TST-9 (waits, then conflicts)
+// TST-7 (hangs in test), TST-8 (waits, then conflicts)
 test('AC rebase conflict: changing the working branch so the card conflicts -> RebaseConflict, card in Rework, conflicted files listed, no agent resolves it', async () => {
   const hanging = await createCard('Holds the tester', { mock: { test: ['hang', 'ok'] } });
   await waitCard(
