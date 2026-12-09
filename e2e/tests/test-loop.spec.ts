@@ -220,10 +220,16 @@ test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinn
 
 test('AC rework loop: tester fail -> the same card goes back to Build as rework with the evidence, no bug card; after the fix it passes Review and Test with evidence', async () => {
   // the failure reworked TST-2 (rework_round 1); it is, or was, in Build and comes back to Test
-  const parent = await waitCard('TST-2', 'reworked after the failed test', (c) => (c?.rework_round ?? 0) >= 1);
+  const parent = await waitCard(
+    'TST-2',
+    'reworked after the failed test',
+    (c) => (c?.rework_round ?? 0) >= 1,
+  );
   expect(parent.card_type).not.toBe('bug');
   // no child card of any kind was created
-  expect(await q(`SELECT ref FROM cards WHERE parent_card_id=$1 AND card_type='bug'`, [parent.id])).toEqual([]);
+  expect(await q(`SELECT ref FROM cards WHERE parent_card_id=$1 AND card_type='bug'`, [parent.id])).toEqual(
+    [],
+  );
   expect(await q(`SELECT ref FROM cards WHERE ref='TST-3' AND origin='test_failure'`)).toEqual([]);
   const failed = await q<{ payload: { rework?: boolean; toStage?: string; bugCardId?: string } }>(
     `SELECT payload FROM events WHERE type='TestFailed' AND payload->>'cardId'=$1`,
