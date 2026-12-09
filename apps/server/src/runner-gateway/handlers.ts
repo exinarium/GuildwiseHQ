@@ -84,6 +84,7 @@ import { applyPacksReport, applyProjectCapabilitiesReport, queuePacksSync } from
 import { applyPasskeyCommandResult } from '../commands/passkeys.ts';
 import { applyBranchCheckResult } from '../commands/phases.ts';
 import { applyAppAccessCheckResult } from '../commands/post-as.ts';
+import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
 import { applyPrListResult } from '../commands/pr-only.ts';
 import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
@@ -161,7 +162,6 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { applyDeploySecretResult } from '../delivery/admin.ts';
 import { applyCiInspectResult, applyCiWriteResult } from '../delivery/ci-checks.ts';
 import { applyCiRunProgress, applyCiRunResult } from '../delivery/ci-runs.ts';
-import { applyPostMergeRunProgress, applyPostMergeRunResult } from '../commands/post-merge-suites.ts';
 import { applyConnectResult } from '../delivery/connect.ts';
 import { applyMoveResult } from '../delivery/move.ts';
 import { applyProbeResult } from '../delivery/probes.ts';

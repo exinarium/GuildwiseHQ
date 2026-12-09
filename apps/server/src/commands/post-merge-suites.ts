@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  failingTestLabel,
   LocalTestServicesSchema,
   POST_MERGE_DELIVERY_MS,
   POST_MERGE_QUEUE_MS,
@@ -12,7 +13,6 @@ import {
   type PostMergeRunsResponse,
   type PostMergeSuiteResult,
   PostMergeSuiteResultSchema,
-  failingTestLabel,
   postMergeVerdict,
   streamId,
   unitSuites,
@@ -149,7 +149,11 @@ function deliver(ctx: Ctx, wss: string[]): void {
   for (const ws of wss) void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
 }
 
-async function capableWorkstation(tx: Queryable, projectId: string, hint: string | null): Promise<string | null> {
+async function capableWorkstation(
+  tx: Queryable,
+  projectId: string,
+  hint: string | null,
+): Promise<string | null> {
   const capable = async (id: string) =>
     !!(await one(
       tx,
@@ -195,7 +199,11 @@ export async function dispatchWaiting(
   const finish = (status: 'not_run' | 'cancelled', reasonKind: PostMergeReasonKind, reason: string) =>
     appendFinished(ctx, tx, run, { status, reasonKind, reason, ranCommit: null, suites: [] });
   if (!project || project.post_merge_units === false || !repo || suites.length === 0) {
-    await finish('cancelled', 'setting_off', 'the unit suites after a merge are switched off for the project');
+    await finish(
+      'cancelled',
+      'setting_off',
+      'the unit suites after a merge are switched off for the project',
+    );
     return null;
   }
   const ws = await capableWorkstation(tx, projectId, run.workstation_id ?? null);
@@ -453,7 +461,9 @@ export async function postMergeRunOutcome(db: Queryable, runId: string): Promise
     cardId: r.card_id,
     cardIds: (r.card_ids ?? []) as string[],
     runError:
-      r.status === 'not_run' ? { reason: r.reason ?? 'it did not run', kind: r.reason_kind ?? 'runner_error' } : null,
+      r.status === 'not_run'
+        ? { reason: r.reason ?? 'it did not run', kind: r.reason_kind ?? 'runner_error' }
+        : null,
     suites: suitesOf(r.suites),
   };
 }
@@ -468,7 +478,9 @@ function suitesOf(raw: unknown): PostMergeSuiteResult[] {
 
 /** `GET /api/projects/:id/post-merge-runs`: the latest result per repository (and branch), and what runs now. */
 export async function postMergeRunsOf(db: Queryable, projectId: string): Promise<PostMergeRunsResponse> {
-  const project = await one(db, 'SELECT post_merge_units, working_branch FROM projects WHERE id=$1', [projectId]);
+  const project = await one(db, 'SELECT post_merge_units, working_branch FROM projects WHERE id=$1', [
+    projectId,
+  ]);
   const repos = await rows(
     db,
     'SELECT id, name, working_branch FROM project_repos WHERE project_id=$1 AND removed_at IS NULL ORDER BY name',
@@ -488,14 +500,18 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
   );
   const allCards = [...new Set(runs.flatMap((r) => (r.card_ids ?? []) as string[]))];
   const refs = new Map(
-    (allCards.length ? await rows(db, 'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [allCards]) : []).map(
-      (c) => [c.id as string, c.ref as string],
-    ),
+    (allCards.length
+      ? await rows(db, 'SELECT id, ref FROM cards WHERE id = ANY($1::uuid[])', [allCards])
+      : []
+    ).map((c) => [c.id as string, c.ref as string]),
   );
   const out: PostMergeRepo[] = [];
   for (const repo of repos) {
     const working = (repo.working_branch as string | null) ?? (project?.working_branch as string) ?? 'main';
-    const branches = [working, ...new Set(runs.filter((r) => r.repo_id === repo.id).map((r) => r.branch as string))];
+    const branches = [
+      working,
+      ...new Set(runs.filter((r) => r.repo_id === repo.id).map((r) => r.branch as string)),
+    ];
     for (const branch of [...new Set(branches)]) {
       const mine = runs.filter((r) => r.repo_id === repo.id && r.branch === branch);
       if (branch !== working && mine.length === 0) continue;
@@ -512,9 +528,12 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
               status: fin.status,
               verdict: postMergeVerdict(fin.status, suites),
               commit: fin.ran_commit ?? fin.commit ?? null,
-              shortCommit: fin.ran_commit || fin.commit ? String(fin.ran_commit ?? fin.commit).slice(0, 7) : null,
+              shortCommit:
+                fin.ran_commit || fin.commit ? String(fin.ran_commit ?? fin.commit).slice(0, 7) : null,
               cardRef: fin.card_ref ?? null,
-              cardRefs: ((fin.card_ids ?? []) as string[]).flatMap((id) => (refs.has(id) ? [refs.get(id)!] : [])),
+              cardRefs: ((fin.card_ids ?? []) as string[]).flatMap((id) =>
+                refs.has(id) ? [refs.get(id)!] : [],
+              ),
               workstationName: fin.workstation_name ?? null,
               finishedAt: iso(fin.finished_at),
               reason: fin.reason ?? null,

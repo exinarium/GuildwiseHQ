@@ -66,7 +66,8 @@ const setSetting = (enabled: boolean, cookie = w.owner.cookie, status = 200) =>
     status,
   );
 const project = () => ok<any>(w.t.req('GET', `/api/projects/${w.projectId}`, { cookie: w.owner.cookie }));
-const runsRows = () => q('SELECT * FROM post_merge_runs WHERE project_id=$1 ORDER BY requested_at', [w.projectId]);
+const runsRows = () =>
+  q('SELECT * FROM post_merge_runs WHERE project_id=$1 ORDER BY requested_at', [w.projectId]);
 const pmCommands = () => r.of('command').filter((f) => f.command === 'postmerge.run');
 
 beforeEach(async () => {
@@ -191,7 +192,9 @@ describe('a merge queues the post-merge unit run', () => {
       3000,
       from,
     );
-    const all = r.received.slice(from).filter((f: any) => f.type === 'command' && f.command === 'postmerge.run');
+    const all = r.received
+      .slice(from)
+      .filter((f: any) => f.type === 'command' && f.command === 'postmerge.run');
     expect(all).toHaveLength(2);
 
     // results recorded per suite, against the merged card, marked post-merge
@@ -217,7 +220,10 @@ describe('a merge queues the post-merge unit run', () => {
     const page = await postMergeRunsOf(ctx().pool, w.projectId);
     const dev = page.repos.find((x) => x.branch === 'development');
     expect(dev?.latest).toMatchObject({ verdict: 'failed', shortCommit: 'aaaa111' });
-    expect(dev?.latest?.suites[0]?.failing).toEqual(['apps/server/test/a.test.ts > x > y', 'apps/server/test/b.test.ts']);
+    expect(dev?.latest?.suites[0]?.failing).toEqual([
+      'apps/server/test/a.test.ts > x > y',
+      'apps/server/test/b.test.ts',
+    ]);
     expect(dev?.current).toMatchObject({ status: 'running', commit: 'dddd4444' });
   });
 

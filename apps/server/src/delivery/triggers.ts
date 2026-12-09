@@ -1,9 +1,9 @@
 import type { Recipe, Trigger } from '@aom/shared';
+import { sweepStalePostMergeRuns } from '../commands/post-merge-suites.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { reconcileCiHolds } from './ci-gate.ts';
 import { sweepManualChecks } from './ci-manual.ts';
-import { sweepStalePostMergeRuns } from '../commands/post-merge-suites.ts';
 import { sweepStaleCiRuns } from './ci-runs.ts';
 import { MERGE_DEBOUNCE_MS } from './debounce.ts';
 import { type EnvRepo, envRepo, requestDeployRun, sweepExpiredDeploys } from './runs.ts';

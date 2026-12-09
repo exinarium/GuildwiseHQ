@@ -29,14 +29,21 @@ const project = (over: Partial<Project> = {}): Project => ({
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 
-const repo = (name: string, latest: PostMergeRepo['latest'], current: PostMergeRepo['current'] = null): PostMergeRepo => ({
+const repo = (
+  name: string,
+  latest: PostMergeRepo['latest'],
+  current: PostMergeRepo['current'] = null,
+): PostMergeRepo => ({
   repoId: `0192f3a0-0000-7000-8000-0000000000${name === 'core' ? 'b1' : name === 'cloud' ? 'b2' : 'b3'}`,
   repoName: name,
   branch: 'development',
   latest,
   current,
 });
-const latest = (verdict: 'passed' | 'failed' | 'could_not_run', extra: Partial<NonNullable<PostMergeRepo['latest']>> = {}) => ({
+const latest = (
+  verdict: 'passed' | 'failed' | 'could_not_run',
+  extra: Partial<NonNullable<PostMergeRepo['latest']>> = {},
+) => ({
   runId: '0192f3a0-0000-7000-8000-0000000000c1',
   status: 'done' as const,
   verdict,
@@ -106,9 +113,11 @@ function renderPanel(p: Project, canChange = true) {
 describe('post-merge unit suites panel (project settings)', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {
-    fetchMock.mockReset().mockImplementation(async (url: string) =>
-      String(url).endsWith('/post-merge-runs') ? json(RUNS) : json({}),
-    );
+    fetchMock
+      .mockReset()
+      .mockImplementation(async (url: string) =>
+        String(url).endsWith('/post-merge-runs') ? json(RUNS) : json({}),
+      );
     vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => vi.unstubAllGlobals());

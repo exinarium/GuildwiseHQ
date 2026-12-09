@@ -28,7 +28,6 @@ import {
   CI_IMPORT_CAPABILITY,
   CI_RUN_CAPABILITY,
   CI_RUN_STARTED_CAPABILITY,
-  POST_MERGE_UNITS_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
   CLAUDE_MAIN_SWAP_CAPABILITY,
   COMMIT_STATUS_CAPABILITY,
@@ -73,6 +72,7 @@ import {
   PasskeyWithdrawPayloadSchema,
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
+  POST_MERGE_UNITS_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
   PR_LIST_CAPABILITY,
@@ -194,8 +194,6 @@ import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
 import { CiExecutor } from './ci/executor.ts';
-import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
-import { prepareWorktree } from './toolchain/prepare-worktree.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {
   CiSecretApprovals,
@@ -370,6 +368,7 @@ import {
   wipeAgent,
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
+import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
@@ -418,6 +417,7 @@ import {
   playwrightBrowsersPath,
   runnerChromiumStatus,
 } from './toolchain/playwright.ts';
+import { prepareWorktree } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
 import type { Platform } from './toolchain/types.ts';
@@ -4395,7 +4395,9 @@ export class Runner {
           trustLockfile: cfg.prepTrustLockfile !== false,
         });
         const bad = r.steps.find((s) => s.status === 'failed');
-        return r.ok ? { ok: true } : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
+        return r.ok
+          ? { ok: true }
+          : { ok: false, problem: bad ? `${bad.name}: ${bad.detail ?? 'failed'}` : 'failed' };
       },
       services: (declared) =>
         allowedServices(decidePostMergeServices(declared, process.platform, this.supervisor.runnerPorts())),

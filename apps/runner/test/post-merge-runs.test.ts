@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IntegrationSuite, PostMergeRunPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { PostMergeRuns, type PostMergeLaunchInput } from '../src/checks/post-merge.ts';
+import { type PostMergeLaunchInput, PostMergeRuns } from '../src/checks/post-merge.ts';
 import { relatedScopeNote } from '../src/checks/related-scope.ts';
 import { failingTests, postMergeRunId } from '../src/checks/units.ts';
 
@@ -57,7 +57,11 @@ function harness(o: { busy?: () => boolean } = {}) {
     checkLaunch: async (l) => {
       launches.push(l);
       events.push(`launch:${l.argv.join(' ')}`);
-      return { cmd: l.argv[0] as string, args: l.argv.slice(1), env: { ...process.env } as Record<string, string> };
+      return {
+        cmd: l.argv[0] as string,
+        args: l.argv.slice(1),
+        env: { ...process.env } as Record<string, string>,
+      };
     },
     services: (d) => d,
     busy: o.busy ?? (() => false),
@@ -152,7 +156,9 @@ describe('post-merge helpers', () => {
       { file: 'src/y.test.js', name: 'suite > does it' },
       { file: 'src/y.test.js', name: 'suite > other' },
     ]);
-    expect(failingTests(' FAIL  test/z.test.ts [ test/z.test.ts ]')).toEqual([{ file: 'test/z.test.ts', name: '' }]);
+    expect(failingTests(' FAIL  test/z.test.ts [ test/z.test.ts ]')).toEqual([
+      { file: 'test/z.test.ts', name: '' },
+    ]);
   });
 
   it('the narrowed-run note names the post-merge run only when the setting is on', () => {

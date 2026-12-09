@@ -2585,10 +2585,23 @@ they share one total (below).
   `vite.config.*`). Over `RELATED_SHARE_MAX` (50%) of the suite's test files, it runs only the changed test files, the
   test files that import a changed file directly, and the test files named after a changed source file (`shifts.ts` →
   `shifts.test.ts`, `x/index.ts` → `x.test.ts`), through the same handoff command. The result's summary ends with
-  "related scope too wide: ran the package's own tests; the full suite runs in Test (related would select N of M test
-  files, ran K)" and carries `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
+  "related scope too wide: ran the package's own tests; the full unit suites run after the merge (related would select N
+  of M test files, ran K)" when the project runs the unit suites after each merge (`brief.project.postMergeUnits`), and
+  without the part after the semicolon when it does not (no later run is promised). It carries
+  `narrowed: { wouldSelect, suiteFiles, ran }`. No such test file: the suite passes with the
   note and nothing runs. A failing test in the narrowed set refuses as before. At or under the share the related run is
-  unchanged. The whole unit suites run on regression and full-suite cards and in CI.
+  unchanged. The whole unit suites run after each merge (below), on regression and full-suite cards and in CI.
+- **Post-merge unit run (`postmerge.run`, `post-merge-units:1`).** After a finalize merges a card, the server sends the
+  repository's confirmed unit suites to a workstation of the project (`checks/post-merge.ts`, `PostMergeRuns`). One run
+  at a time, in a queue of its own; it never takes a shift slot and does not hold a runner restart or update. It waits
+  while the workstation is busy (handoff checks running, a CI run, every shift slot taken) and checks again before each
+  suite. It checks the merged commit out detached, installs the dependencies offline (`prepareWorktree`), then runs each
+  suite with its full `cmd` (never `handoffCmd`, never a related selection) and its own `timeoutMin`, in the check
+  sandbox with no network, the declared test services (the same per-service rules as handoff runs, without the builder
+  gate) and a per-launch `AOM_TEST_RUN_ID` (`p` + 8 of the run id + 8 of the head + 4 random hex). Its processes run at
+  niceness 10. Each suite is `passed`, `failed` (with the failing tests: file and test name) or `could_not_run` (the
+  GWP-164 split: a missing tool, a test service that did not answer, a timeout with no failure seen). Idempotent per run
+  id; a run cut by a restart answers `not_run` (`interrupted`). Logs: `<logs>/post-merge/<runId>/`, the last 20 runs.
 - **Stored and shown.** An accepted handoff carries `checks` and `checksPolicy: 2` in `shift.report`. A refusal goes to the
   server as a non-terminal comment with `checks`, `headSha` and `checksPolicy` (once per distinct refusal text in a shift):
   the card thread gets the comment with `data.handoffChecks`, and the same check erroring or timing out a second time in a

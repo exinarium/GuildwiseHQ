@@ -87,7 +87,8 @@ export const PostMergeReasonKindSchema = z.enum([
 export type PostMergeReasonKind = z.infer<typeof PostMergeReasonKindSchema>;
 
 /** `"<file> > <name>"`, or the file alone when the output named no test. */
-export const failingTestLabel = (t: PostMergeFailingTest): string => (t.name ? `${t.file} > ${t.name}` : t.file);
+export const failingTestLabel = (t: PostMergeFailingTest): string =>
+  t.name ? `${t.file} > ${t.name}` : t.file;
 
 export const PostMergeVerdictSchema = z.enum(['passed', 'failed', 'could_not_run']);
 export type PostMergeVerdict = z.infer<typeof PostMergeVerdictSchema>;

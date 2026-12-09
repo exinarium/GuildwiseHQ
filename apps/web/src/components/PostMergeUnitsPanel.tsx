@@ -113,9 +113,9 @@ export function PostMergeUnitsPanel({
         <span>Run the full unit suites after each merge</span>
       </label>
       <p className="mt-2 text-sm text-muted">
-        Every merge into a working branch runs all confirmed unit suites of that repository in full on the merged
-        commit. Merges that land during a run are folded into one more run on the newest commit. It waits while
-        the computer is busy and never holds a card.
+        Every merge into a working branch runs all confirmed unit suites of that repository in full on the
+        merged commit. Merges that land during a run are folded into one more run on the newest commit. It
+        waits while the computer is busy and never holds a card.
       </p>
       {!canChange && (
         <p className="mt-2 text-sm text-subtle" data-testid="post-merge-units-readonly">

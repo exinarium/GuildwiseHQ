@@ -238,9 +238,7 @@ export const TestSuiteResultDtoSchema = z.object({
   note: z.string().nullable(),
   createdAt: z.iso.datetime(),
   /** Set on a result of the full unit run after a merge (it has no shift). */
-  postMerge: z
-    .object({ runId: z.uuid(), outcome: z.enum(['passed', 'failed', 'could_not_run']) })
-    .optional(),
+  postMerge: z.object({ runId: z.uuid(), outcome: z.enum(['passed', 'failed', 'could_not_run']) }).optional(),
 });
 export type TestSuiteResultDto = z.infer<typeof TestSuiteResultDtoSchema>;
 

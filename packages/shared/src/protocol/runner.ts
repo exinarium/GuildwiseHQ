@@ -47,7 +47,6 @@ import {
 } from '../claude/accounts.ts';
 import { DelegationSpecSchema } from '../delegate/grants.ts';
 import { CiRunPayloadSchema } from '../delivery/ci-run.ts';
-import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   DeployConnectPayloadSchema,
   DeployKeyPayloadSchema,
@@ -155,6 +154,7 @@ import {
   ShiftEnvironmentSchema,
   UNIT_SUITES_MAX,
 } from '../runs/integration.ts';
+import { PostMergeRunPayloadSchema } from '../runs/post-merge.ts';
 import {
   RunExtendPayloadSchema,
   RunLogLinesSchema,

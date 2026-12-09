@@ -132,7 +132,15 @@ export class PostMergeRuns {
     kind: 'checkout' | 'interrupted' | 'runner_error',
     reason: string,
   ): PostMergeRunResult {
-    return { runId: p.runId, status: 'not_run', commit: null, reason: reason.slice(0, 500), reasonKind: kind, suites: [], durationMs: 0 };
+    return {
+      runId: p.runId,
+      status: 'not_run',
+      commit: null,
+      reason: reason.slice(0, 500),
+      reasonKind: kind,
+      suites: [],
+      durationMs: 0,
+    };
   }
 
   /** Waits until the workstation is idle (or the runner stops). */
@@ -179,7 +187,12 @@ export class PostMergeRuns {
           worktree: co.path,
           ...(p.projectPath ? { projectPath: p.projectPath } : {}),
           launch: (argv, key) =>
-            this.deps.checkLaunch({ key: `pm-${p.runId.slice(0, 8)}-prep-${key}`, worktree: co.path, argv, network: 'none' }),
+            this.deps.checkLaunch({
+              key: `pm-${p.runId.slice(0, 8)}-prep-${key}`,
+              worktree: co.path,
+              argv,
+              network: 'none',
+            }),
         })
         .catch((err) => ({ ok: false, problem: errText(err) }));
       const prepNote = prep.ok ? '' : `dependencies were not prepared: ${prep.problem ?? 'unknown'}; `;
@@ -190,7 +203,15 @@ export class PostMergeRuns {
         suites.push(await this.runSuite(p, co, suite, ix, logDir, prepNote));
       }
       this.pruneLogs();
-      return { runId: p.runId, status: 'done', commit: co.commit, reason: null, reasonKind: null, suites, durationMs: Math.max(0, now() - started) };
+      return {
+        runId: p.runId,
+        status: 'done',
+        commit: co.commit,
+        reason: null,
+        reasonKind: null,
+        suites,
+        durationMs: Math.max(0, now() - started),
+      };
     } finally {
       await co.cleanup().catch(() => undefined);
     }
@@ -241,7 +262,10 @@ export class PostMergeRuns {
       );
       const out = stripAnsi(cap.output);
       try {
-        writeFileSync(join(logDir, `unit-${suite.name.replace(/[^A-Za-z0-9._-]+/g, '-')}.log`), redactSecrets(out));
+        writeFileSync(
+          join(logDir, `unit-${suite.name.replace(/[^A-Za-z0-9._-]+/g, '-')}.log`),
+          redactSecrets(out),
+        );
       } catch {
         // the log is a convenience
       }
@@ -256,7 +280,14 @@ export class PostMergeRuns {
       const tail = redactSecrets(out).slice(-POST_MERGE_OUTPUT_TAIL);
       const durationMs = Math.max(0, now() - t0);
       if (env || v.noRun || v.unfinished || (v.status !== 'passed' && v.status !== 'failed'))
-        return { ...couldNot(env?.text ?? v.summary), passed, failed, skipped, outputTail: tail || null, durationMs };
+        return {
+          ...couldNot(env?.text ?? v.summary),
+          passed,
+          failed,
+          skipped,
+          outputTail: tail || null,
+          durationMs,
+        };
       if (v.status === 'passed')
         return { ...base, outcome: 'passed', reason: null, passed, failed, skipped, durationMs };
       return {
