@@ -26,6 +26,7 @@ import {
   CHECKS_POLICY_CAPABILITY,
   CI_CHECKS_CAPABILITY,
   CI_IMPORT_CAPABILITY,
+  CI_LOG_FETCH_CAPABILITY,
   CI_RUN_CAPABILITY,
   CI_RUN_STARTED_CAPABILITY,
   CLAUDE_ACCOUNTS_CAPABILITY,
@@ -192,6 +193,7 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { CiExecutor } from './ci/executor.ts';
+import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
 import {
   CiSecretApprovals,
@@ -2696,7 +2698,10 @@ export class Runner {
         // Reads CI configuration files at the tip of a working branch, read-only, for an import of CI checks
         CI_IMPORT_CAPABILITY,
         // Runs a repository's approved CI checks on a commit (`ci.run`): Linux only, bubblewrap is the only CI sandbox
-        ...(platform() === 'linux' ? [CI_RUN_CAPABILITY, CI_RUN_STARTED_CAPABILITY] : []),
+        // ...and answers `ci.log.fetch` (the full masked log of one CI job, for the browser)
+        ...(platform() === 'linux'
+          ? [CI_RUN_CAPABILITY, CI_RUN_STARTED_CAPABILITY, CI_LOG_FETCH_CAPABILITY]
+          : []),
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
@@ -3463,6 +3468,12 @@ export class Runner {
         void readCiSources({ findRepo: (n) => this.findRepo(n) }, msg)
           .then((r) => this.client.send('repo.ci.read.result', { ...r }))
           .catch(() => this.log.warn(`CI source read ${msg.requestId} could not be answered`));
+        break;
+      case 'ci.log.fetch':
+        // never log the text: it is the job's log
+        void fetchCiLog({ logsDir: this.paths.logs }, msg)
+          .then((r) => this.client.send('ci.log.fetch.result', { ...r }))
+          .catch(() => this.log.warn(`CI log fetch ${msg.requestId} could not be answered`));
         break;
       case 'relay.serve.result':
         for (const r of msg.refused)
