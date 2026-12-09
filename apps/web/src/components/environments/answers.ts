@@ -562,7 +562,7 @@ function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
     app: {
       ...env.app,
       ...(build ? { build } : {}),
-      ...(extra.length && !(a.hosting === 'ssh' && a.method === 'registry') ? { alsoRebuild: extra } : {}),
+      ...(extra.length ? { alsoRebuild: extra } : {}),
     },
   };
 }
@@ -622,10 +622,10 @@ export function tildePath(path: string, home: string | undefined): string {
 
 /**
  * A server that rebuilds several parts: they are switched together in the override file next to the compose file, so the settings
- * line (`imageVar`) is not used. (A registry cannot do this yet: its extra parts are dropped, and the settings line stays.)
+ * line (`imageVar`) is not used. This holds for every update method, the registry included.
  */
 export const sshSeveralParts = (a: Answers): boolean =>
-  a.hosting === 'ssh' && a.method !== 'registry' && (a.alsoRebuild ?? []).some((x) => x.service);
+  a.hosting === 'ssh' && (a.alsoRebuild ?? []).some((x) => x.service);
 
 /** The structured environment the answers make. Throws nothing; the server compiles and checks it. */
 /** `signedRunner`: the place takes only signed runners (needed for the copy of the signed runner release; absent: no copy). */

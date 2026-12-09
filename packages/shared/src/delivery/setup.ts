@@ -737,16 +737,10 @@ function validateBuildShape(e: Pick<SetupEnv, 'hosting' | 'steps' | 'app'>): str
   });
   if (e.hosting === 'ssh') {
     const method = updateMethodOf(e);
-    if (a.alsoRebuild) {
-      if (method === 'registry')
-        out.push(
-          'Rebuilding several parts on a server works with Build here and copy it, or Build it on the server; not yet with a registry.',
-        );
-      if (a.imageVar)
-        out.push(
-          `Several parts on a server are switched together in docker-compose.guildwise.yml next to your compose file, so the settings line ${a.imageVar} is not used: remove it from the setup, or rebuild only the app.`,
-        );
-    }
+    if (a.alsoRebuild && a.imageVar)
+      out.push(
+        `Several parts on a server are switched together in docker-compose.guildwise.yml next to your compose file, so the settings line ${a.imageVar} is not used: remove it from the setup, or rebuild only the app.`,
+      );
     const extraBuild = (a.alsoRebuild ?? []).some((x) => !!x.build);
     // build on the server: the argument values travel on the ssh connection's input, never on a command line
     if (
@@ -809,6 +803,10 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
         return `Build ${names} from the approved version on this computer, each as its own image. If a build fails, nothing is switched.`;
       case 'ship_image_ssh':
         return 'Copy each new image to the server (skipped if it is already there).';
+      case 'push_image_registry':
+        return `Upload the new images of ${names} to the registry (${env.app.registry ?? 'registry'}), each under its own name. If an upload fails, nothing is switched.`;
+      case 'pull_image_ssh':
+        return `The server downloads the new image of each of ${names} from the registry (each skipped if it is already there). If a download fails, nothing is switched.`;
       case 'write_override':
         return `Switch the server to the new versions by naming every image of ${names} together in docker-compose.guildwise.yml next to your compose file (your own compose file is not edited). The images each part ran before are written next to it first, and every part goes back together if an update fails.`;
       case 'build_image_server':

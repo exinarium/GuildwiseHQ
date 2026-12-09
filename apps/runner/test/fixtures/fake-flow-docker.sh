@@ -10,7 +10,8 @@
 # talks to its throwaway registry. FAKE_REGISTRY_MAP="127.0.0.1:5050=host.docker.internal:5050" lets a pull on the "server" reach
 # that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull, and for
 # several rebuilt services: fail-build-<service> (a compose build of that service fails), fail-load-<text> (loading an image whose
-# name contains <text> fails), exited-<service> and unhealthy-<service> (the container of that service shows "exited, code 1" or
+# name contains <text> fails), fail-push-<text> and fail-pull-<text> (pushing or pulling an image whose name contains <text>
+# fails, on the side whose state folder has the file), exited-<service> and unhealthy-<service> (the container of that service shows "exited, code 1" or
 # an unhealthy Docker health status while it runs an image whose name contains the text inside that file).
 S="${FAKE_STATE:-/var/fakedocker}"
 # a fake ssh runs the "server" side with FAKE_SIDE=remote: that side has its own state folder
@@ -146,11 +147,19 @@ case "$cmd" in
     printf %s "$name" > "$(img_file "$name")"; echo "Loaded image: $name"; exit 0 ;;
   push)
     [ -f "$(img_file "$1")" ] || { echo "An image does not exist locally with the tag: $1" >&2; exit 1; }
+    for sw in "$S"/fail-push-*; do
+      [ -f "$sw" ] || continue
+      case "$1" in *"${sw##*/fail-push-}"*) echo "denied: requested access to the resource is denied ($1)" >&2; exit 1 ;; esac
+    done
     [ -n "${FAKE_REGISTRY_FILE:-}" ] && echo "$1" >> "$FAKE_REGISTRY_FILE"
     echo "pushed $1"; exit 0 ;;
   pull)
     name=$1
     [ -f "$S/no-pull" ] && { echo "Error response from daemon: pull access denied for $name" >&2; exit 1; }
+    for sw in "$S"/fail-pull-*; do
+      [ -f "$sw" ] || continue
+      case "$name" in *"${sw##*/fail-pull-}"*) echo "Error response from daemon: pull access denied for $name" >&2; exit 1 ;; esac
+    done
     host=${name%%/*}; rest=${name#*/}; repo=${rest%:*}; tag=${rest##*:}
     to=$host
     if [ -n "${FAKE_REGISTRY_MAP:-}" ] && [ "${FAKE_REGISTRY_MAP%%=*}" = "$host" ]; then to=${FAKE_REGISTRY_MAP#*=}; fi

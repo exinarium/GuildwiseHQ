@@ -94,6 +94,7 @@ function world(): W {
     AOM_DEPLOY_DRY_RUN: '0',
     AOM_DEPLOY_HOST: 'e2e-flow',
     AOM_DEPLOY_SSH: join(bin, 'ssh'),
+    FAKE_REGISTRY_FILE: join(root, 'registry.txt'),
   };
   const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []);
   return {
@@ -109,8 +110,16 @@ function world(): W {
   };
 }
 
-const flow = (w: W, method: 'ship' | 'build_on_server' = 'ship') => {
+const REG = '192.168.1.11:5000';
+
+const flow = (
+  w: W,
+  method: 'ship' | 'build_on_server' | 'registry' = 'ship',
+  opts: { registryPush?: boolean } = {},
+) => {
   const env = sshShipEnv({
+    ...(method === 'registry' ? { registry: REG } : {}),
+    ...opts,
     name: 'live',
     label: 'Live site',
     target: 'flow5-server',
@@ -301,6 +310,124 @@ describe('several rebuilt services on a server: build on the server', () => {
     expect(w.image('demo-server')).toBe(OLD_APP);
     expect(w.image('worker')).toBe(OLD_WORKER);
     expect(lastAom(r.out)).toContain('worker');
+  });
+});
+
+describe('several rebuilt services on a server: pull from a registry', () => {
+  const regFile = (w: W) => join(w.root, 'registry.txt');
+  const nothingSwitched = (w: W) => {
+    expect(existsSync(override(w))).toBe(false);
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.cid('demo-server')).toBe('app-old-cid');
+    expect(w.cid('worker')).toBe('worker-old-cid');
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    untouched(w);
+  };
+
+  it('a real release: both images built here and pushed, the server pulls both, one override names both', () => {
+    const w = world();
+    const r = run(w, script(flow(w, 'registry')));
+    expect(r.code, r.out).toBe(0);
+    const local = w.calls('local');
+    expect(local.some((c) => c.includes(`push ${REG}/demo-server:${SHORT}`))).toBe(true);
+    expect(local.some((c) => c.includes(`push ${REG}/demo-worker:${SHORT}`))).toBe(true);
+    const server = w.calls('server');
+    expect(server.some((c) => c.includes(`pull ${REG}/demo-server:${SHORT}`))).toBe(true);
+    expect(server.some((c) => c.includes(`pull ${REG}/demo-worker:${SHORT}`))).toBe(true);
+    expect(w.image('demo-server')).toBe(`${REG}/demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`${REG}/demo-worker:${SHORT}`);
+    const ov = readFileSync(override(w), 'utf8');
+    expect(ov).toContain(`image: "${REG}/demo-server:${SHORT}"`);
+    expect(ov).toContain(`image: "${REG}/demo-worker:${SHORT}"`);
+    const rec = readFileSync(record(w), 'utf8');
+    expect(rec).toContain(`demo-server=${OLD_APP}`);
+    expect(rec).toContain(`worker=${OLD_WORKER}`);
+    expect(r.out).toContain(`uploaded (demo-server): ${REG}/demo-server:${SHORT}`);
+    expect(r.out).toContain(`uploaded (worker): ${REG}/demo-worker:${SHORT}`);
+    expect(r.out).toContain(`released: worker runs ${REG}/demo-worker:${SHORT}`);
+    expect(server.some((c) => /up -d --no-deps --no-build demo-server worker/.test(c))).toBe(true);
+    expect(local.some((c) => c.startsWith('docker save'))).toBe(false);
+    untouched(w);
+  });
+
+  it('a push that fails for the second service: nothing reaches the server, the message names the service', () => {
+    const w = world();
+    writeFileSync(join(w.local, 'fail-push-demo-worker'), '1');
+    const r = run(w, script(flow(w, 'registry')));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: could not upload');
+    expect(lastAom(r.out)).toContain('nothing was switched');
+    expect(w.calls('server').some((c) => / pull /.test(c) || c.startsWith('docker pull'))).toBe(false);
+    nothingSwitched(w);
+  });
+
+  it('a pull that fails for the second service: nothing is switched, the message names the service', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'fail-pull-demo-worker'), '1');
+    const r = run(w, script(flow(w, 'registry')));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: the server could not download');
+    expect(lastAom(r.out)).toContain('nothing was switched');
+    nothingSwitched(w);
+  });
+
+  it('a service that stays exited after the switch: both go back to their images, the override is removed', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'exited-worker'), `demo-worker:${SHORT}`);
+    const r = run(w, script(flow(w, 'registry')));
+    expect(r.code, r.out).not.toBe(0);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    expect(existsSync(override(w))).toBe(false);
+    expect(lastAom(r.out)).toContain('worker');
+    expect(r.out).toContain('rolled back demo-server worker');
+    untouched(w);
+  });
+
+  it('going back to an earlier release restores both registry images without building or pulling again', () => {
+    const w = world();
+    expect(run(w, script(flow(w, 'registry'))).code).toBe(0);
+    expect(run(w, script(flow(w, 'registry')), { AOM_DEPLOY_COMMIT: COMMIT2 }).code).toBe(0);
+    expect(w.image('worker')).toBe(`${REG}/demo-worker:${SHORT2}`);
+    const builds = w.calls('local').filter((c) => / build /.test(c)).length;
+    const pulls = w.calls('server').filter((c) => /\bpull\b/.test(c)).length;
+    const r = run(w, script(flow(w, 'registry')));
+    expect(r.code, r.out).toBe(0);
+    expect(w.image('demo-server')).toBe(`${REG}/demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`${REG}/demo-worker:${SHORT}`);
+    expect(w.calls('local').filter((c) => / build /.test(c))).toHaveLength(builds);
+    expect(w.calls('server').filter((c) => /\bpull\b/.test(c))).toHaveLength(pulls);
+    expect(readFileSync(override(w), 'utf8')).toContain(`${REG}/demo-worker:${SHORT}`);
+  });
+
+  it('CI publishes the images: nothing is built or pushed here, both are pulled and switched', () => {
+    const w = world();
+    writeFileSync(regFile(w), `${REG}/demo-server:${SHORT}\n${REG}/demo-worker:${SHORT}\n`);
+    const r = run(w, script(flow(w, 'registry', { registryPush: false })));
+    expect(r.code, r.out).toBe(0);
+    expect(w.calls('local').some((c) => / build | push /.test(` ${c} `))).toBe(false);
+    expect(w.image('demo-server')).toBe(`${REG}/demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`${REG}/demo-worker:${SHORT}`);
+  });
+
+  it('CI published only the app image: nothing is switched and the message names the other service', () => {
+    const w = world();
+    writeFileSync(regFile(w), `${REG}/demo-server:${SHORT}\n`);
+    const r = run(w, script(flow(w, 'registry', { registryPush: false })));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker');
+    nothingSwitched(w);
+  });
+
+  it('a dry run pushes nothing, pulls nothing and changes nothing', () => {
+    const w = world();
+    const r = run(w, script(flow(w, 'registry')), { AOM_DEPLOY_DRY_RUN: '1' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain(`would: upload ${REG}/demo-worker:${SHORT} (worker)`);
+    expect(w.calls('local').some((c) => / push /.test(` ${c} `))).toBe(false);
+    expect(w.calls('server').some((c) => /\bpull\b/.test(c))).toBe(false);
+    nothingSwitched(w);
   });
 });
 
