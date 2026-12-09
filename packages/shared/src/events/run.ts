@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IntegrationSuiteSchema, IntegrationTestsSchema, SuiteStatusSchema } from '../runs/integration.ts';
 import { RunPlanSchema, RunSettingsSchema } from '../runs/plan.ts';
+import { PostMergeReasonKindSchema, PostMergeSuiteResultSchema } from '../runs/post-merge.ts';
 import { RunEndReasonSchema, RunPurposeSchema, RunSourceSchema } from '../runs/types.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -130,5 +131,63 @@ export const runEvents = [
   defineEvent(
     'RunEnvironmentEnded',
     z.object({ envId: Id, reason: RunEndReasonSchema, detail: z.string().max(4000).optional() }),
+  ),
+  /** A merge into a branch queued the full unit run of its repository (the first one runs at once). */
+  defineEvent(
+    'PostMergeRunQueued',
+    z.object({
+      runId: Id,
+      orgId: Id,
+      projectId: Id,
+      repoId: Id,
+      branch: z.string().max(255),
+      cardId: Id,
+      commit: z.string().max(64).nullable(),
+      workstationHint: Id.nullable(),
+      requestedAt: z.string(),
+    }),
+  ),
+  /** Another merge landed while a run was going: folded into the one waiting run (newest card and head). */
+  defineEvent(
+    'PostMergeRunCoalesced',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      cardId: Id,
+      commit: z.string().max(64).nullable(),
+      workstationHint: Id.nullable(),
+    }),
+  ),
+  /** The waiting run was sent to a workstation as `postmerge.run`. */
+  defineEvent(
+    'PostMergeRunDispatched',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      workstationId: Id,
+      commandId: Id,
+      runBudgetMs: z.number().int().nonnegative(),
+      deadlineAt: z.string(),
+      at: z.string(),
+    }),
+  ),
+  /** The workstation was idle and started the run: its deadline counts from here. */
+  defineEvent(
+    'PostMergeRunStarted',
+    z.object({ runId: Id, projectId: Id, workstationId: Id, deadlineAt: z.string(), at: z.string() }),
+  ),
+  /** The run ended: its suites (done), why it did not run, or cancelled (the setting went off). */
+  defineEvent(
+    'PostMergeRunFinished',
+    z.object({
+      runId: Id,
+      projectId: Id,
+      status: z.enum(['done', 'not_run', 'cancelled']),
+      ranCommit: z.string().max(64).nullable(),
+      reason: z.string().max(500).nullable(),
+      reasonKind: PostMergeReasonKindSchema.nullable(),
+      suites: z.array(PostMergeSuiteResultSchema).max(10),
+      at: z.string(),
+    }),
   ),
 ] as const;

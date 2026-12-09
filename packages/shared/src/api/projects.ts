@@ -266,6 +266,8 @@ export const ProjectDtoSchema = z.object({
   ownerApprovalHighRiskChanged: z.object({ byName: z.string(), at: IsoTime }).nullable().optional(),
   /** Whether finishing a card automatically starts a full end-to-end test run card (default true). */
   fullSuiteAfterFinalize: z.boolean().optional(),
+  /** Run the full unit suites after each merge (default on). */
+  postMergeUnits: z.boolean().optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */
   regressionLoop: z.boolean().optional(),
   /** The owner's targets for reviewer precision and baseline review effort (set after the 20-PR replay). */

@@ -4,3 +4,4 @@ export * from './plan.ts';
 export * from './port-vars.ts';
 export * from './templates.ts';
 export * from './types.ts';
+export * from './post-merge.ts';

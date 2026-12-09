@@ -22,6 +22,7 @@ import {
   SetDesignGateRequestSchema,
   SetE2eAreasRequestSchema,
   SetFullSuiteRequestSchema,
+  SetPostMergeUnitsRequestSchema,
   SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
   SetMergePolicyRequestSchema,
@@ -53,6 +54,7 @@ import { setProjectDesignGate } from '../commands/design-gate.ts';
 import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands/forges.ts';
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
+import { postMergeRunsOf } from '../commands/post-merge-suites.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
 import { isSpendOwner, prReviewQueue, setPrReviewDailyCap } from '../commands/pr-review-cap.ts';
@@ -80,6 +82,7 @@ import {
   setClaudeAccount,
   setConcurrencyCap,
   setFullSuite,
+  setPostMergeUnits,
   setHighRiskApproval,
   setManualQa,
   setMergePolicy,
@@ -485,6 +488,33 @@ export function projectRoutes(ctx: Ctx) {
           req.body.enabled,
         );
         return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/post-merge-units',
+      { schema: { params: IdParamsSchema, body: SetPostMergeUnitsRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setPostMergeUnits(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.enabled,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.get(
+      '/api/projects/:id/post-merge-runs',
+      { schema: { params: IdParamsSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        // the same visibility as the project detail
+        await getProjectDetail(ctx, a.session.user.id, req.params.id);
+        return postMergeRunsOf(ctx.pool, req.params.id);
       },
     );
 

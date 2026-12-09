@@ -94,6 +94,108 @@ export const runProjectors: Record<string, Projector> = {
       ],
     );
   },
+  PostMergeRunQueued: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunQueued'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO post_merge_runs (id, org_id, project_id, repo_id, branch, card_id, card_ids, commit, status,
+          workstation_id, requested_at, event_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,ARRAY[$6]::uuid[],$7,'waiting',$8,$9,$10) ON CONFLICT (id) DO NOTHING`,
+      [
+        p.runId,
+        p.orgId,
+        p.projectId,
+        p.repoId,
+        p.branch,
+        p.cardId,
+        p.commit,
+        p.workstationHint,
+        p.requestedAt,
+        e.seq.toString(),
+      ],
+    );
+  },
+  PostMergeRunCoalesced: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunCoalesced'>).payload;
+    await exec(
+      tx,
+      `UPDATE post_merge_runs SET card_id=$2, commit=$3, workstation_id=COALESCE($4, workstation_id),
+          card_ids=array_append(card_ids, $2::uuid), event_seq=$5
+        WHERE id=$1 AND status='waiting'`,
+      [p.runId, p.cardId, p.commit, p.workstationHint, e.seq.toString()],
+    );
+  },
+  PostMergeRunDispatched: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunDispatched'>).payload;
+    await exec(
+      tx,
+      `UPDATE post_merge_runs SET status='running', workstation_id=$2, command_id=$3, run_budget_ms=$4, deadline_at=$5,
+          dispatched_at=$6, event_seq=$7
+        WHERE id=$1`,
+      [p.runId, p.workstationId, p.commandId, p.runBudgetMs, p.deadlineAt, p.at, e.seq.toString()],
+    );
+  },
+  PostMergeRunStarted: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunStarted'>).payload;
+    await exec(
+      tx,
+      `UPDATE post_merge_runs SET started_at=$2, deadline_at=$3, event_seq=$4 WHERE id=$1 AND status='running'`,
+      [p.runId, p.at, p.deadlineAt, e.seq.toString()],
+    );
+  },
+  PostMergeRunFinished: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunFinished'>).payload;
+    const run = await one(tx, 'SELECT * FROM post_merge_runs WHERE id=$1', [p.runId]);
+    if (!run) return;
+    await exec(
+      tx,
+      `UPDATE post_merge_runs SET status=$2, ran_commit=$3, reason=$4, reason_kind=$5, suites=$6::jsonb, finished_at=$7,
+          event_seq=$8
+        WHERE id=$1`,
+      [
+        p.runId,
+        p.status,
+        p.ranCommit,
+        p.reason,
+        p.reasonKind,
+        JSON.stringify(p.suites),
+        p.at,
+        e.seq.toString(),
+      ],
+    );
+    if (p.status !== 'done') return;
+    for (const s of p.suites) {
+      const failures = s.failing
+        .slice(0, 50)
+        .map((t) => (t.name ? `${t.file} > ${t.name}` : t.file).slice(0, 300));
+      if (s.outcome === 'failed' && failures.length === 0 && s.reason) failures.push(s.reason.slice(0, 300));
+      await exec(
+        tx,
+        `INSERT INTO test_suite_results (id, org_id, project_id, card_id, shift_id, agent_id, suite, kind, commit, status,
+            passed, failed, skipped, duration_ms, attempts, failures, note, post_merge_run_id, outcome, event_seq, created_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, NULL, NULL, $4, 'unit', $5, $6, $7, $8, $9, $10, 1, $11::jsonb, $12, $13,
+            $14, $15, $16)`,
+        [
+          run.org_id,
+          run.project_id,
+          run.card_id,
+          s.name,
+          p.ranCommit,
+          s.outcome === 'could_not_run' ? 'skipped' : s.outcome,
+          s.passed,
+          s.failed,
+          s.skipped,
+          s.durationMs,
+          JSON.stringify(failures),
+          s.outcome === 'could_not_run' ? `could not run: ${s.reason ?? 'unknown'}`.slice(0, 500) : null,
+          p.runId,
+          s.outcome,
+          e.seq.toString(),
+          e.createdAt,
+        ],
+      );
+    }
+  },
   RunPlanSaved: async (tx, e) => {
     const p = (e.event as EventOf<'RunPlanSaved'>).payload;
     const req = p.requestId
