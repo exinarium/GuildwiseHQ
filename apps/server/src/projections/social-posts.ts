@@ -8,8 +8,8 @@ export const socialPostProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'SocialPostSubmitted'>).payload;
     await exec(
       tx,
-      `INSERT INTO social_posts (id, kind, ref, content, title, status, origin_user_id, origin_system, review_since, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)
+      `INSERT INTO social_posts (id, kind, ref, content, title, status, origin_user_id, origin_system, review_since, created_at, updated_at, art_direction)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11)
        ON CONFLICT DO NOTHING`,
       [
         p.postId,
@@ -22,6 +22,7 @@ export const socialPostProjectors: Record<string, Projector> = {
         p.origin.system ?? null,
         p.status === 'in_review' ? e.createdAt : null,
         e.createdAt,
+        p.artDirection ? JSON.stringify(p.artDirection) : null,
       ],
     );
   },

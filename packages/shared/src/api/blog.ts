@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ArtDirectionSchema } from '../blog/art-direction.ts';
 import {
   BLOG_API_SCOPES,
   BLOG_COVER_KEYS,
@@ -447,6 +448,8 @@ export const SocialPostSchema = z.object({
   status: z.enum(SOCIAL_POST_STATUSES),
   title: z.string(),
   content: SocialPostContentSchema,
+  /** The release drafter's checked art-direction brief; absent when the post has none. */
+  artDirection: ArtDirectionSchema.optional(),
   rejectionReason: z.string().nullable(),
   /** The person's name, or "Blog writer" for the hosted drafter. */
   origin: z.string().nullable(),

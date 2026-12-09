@@ -186,6 +186,8 @@ export const blogEvents = [
       content: AnySocialPostContentSchema,
       origin: BlogOriginSchema,
       status: z.enum(['draft', 'in_review']),
+      /** The checked art-direction brief (release drafts). Absent on every older post and on video cross-posts. */
+      artDirection: ArtDirectionSchema.optional(),
     }),
   ),
   defineEvent(
