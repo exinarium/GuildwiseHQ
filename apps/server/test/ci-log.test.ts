@@ -17,7 +17,8 @@ function fakeCtx(o: { caps?: string[] | null; conn?: unknown; sendOk?: boolean }
   const ctx = {
     pool: {
       query: async () => ({
-        rows: o.caps === null ? [] : [{ capabilities: o.caps ?? [CI_RUN_CAPABILITY, CI_LOG_FETCH_CAPABILITY] }],
+        rows:
+          o.caps === null ? [] : [{ capabilities: o.caps ?? [CI_RUN_CAPABILITY, CI_LOG_FETCH_CAPABILITY] }],
       }),
     },
     services: {
@@ -88,7 +89,9 @@ describe('CiLogHub', () => {
   });
 
   it('is offline when the workstation is not connected, the send fails or it disconnects', async () => {
-    expect(await new CiLogHub(fakeCtx({ conn: null }).ctx).fetch('w1', RUN_A, 0)).toEqual({ kind: 'offline' });
+    expect(await new CiLogHub(fakeCtx({ conn: null }).ctx).fetch('w1', RUN_A, 0)).toEqual({
+      kind: 'offline',
+    });
     expect(await new CiLogHub(fakeCtx({ sendOk: false }).ctx).fetch('w1', RUN_A, 0)).toEqual({
       kind: 'offline',
     });

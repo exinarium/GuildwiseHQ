@@ -27,7 +27,13 @@ describe('fetchCiLog', () => {
   it('returns the log of the job, found from the run id and the job index', async () => {
     const { logsDir } = setup({ '0-build.log': 'one\n', '1-test.log': '## step 1 "Test"\nok\n' });
     const r = await fetchCiLog({ logsDir }, { requestId: REQ, runId: RUN, job: 1 });
-    expect(r).toEqual({ requestId: REQ, ok: true, text: '## step 1 "Test"\nok\n', totalBytes: 20, truncated: false });
+    expect(r).toEqual({
+      requestId: REQ,
+      ok: true,
+      text: '## step 1 "Test"\nok\n',
+      totalBytes: 20,
+      truncated: false,
+    });
   });
 
   it('redacts registered secrets and secret shapes, and strips ANSI codes', async () => {
