@@ -124,7 +124,7 @@ export function touchedImages(
     });
     const ignore = {
       text:
-        files.read(posix.join(src.context, '.dockerignore')) ?? files.read(`${src.dockerfile}.dockerignore`),
+        files.read(`${src.dockerfile}.dockerignore`) ?? files.read(posix.join(src.context, '.dockerignore')),
       context: src.context,
     };
     return list.some((p) => pathMatches(p, inputs, ignore));

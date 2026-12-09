@@ -202,26 +202,8 @@ export class PostMergeRuns {
     const logDir = join(this.deps.logsDir, 'post-merge', p.runId);
     try {
       mkdirSync(logDir, { recursive: true });
-      const prep = await this.deps
-        .prepare({
-          worktree: co.path,
-          ...(p.projectPath ? { projectPath: p.projectPath } : {}),
-          launch: (argv, key) =>
-            this.deps.checkLaunch({
-              key: `pm-${p.runId.slice(0, 8)}-prep-${key}`,
-              worktree: co.path,
-              argv,
-              network: 'none',
-            }),
-        })
-        .catch((err) => ({ ok: false, problem: errText(err) }));
-      const prepNote = prep.ok ? '' : `dependencies were not prepared: ${prep.problem ?? 'unknown'}; `;
-      const suites: PostMergeSuiteResult[] = [];
-      for (const [ix, suite] of p.suites.entries()) {
-        if (this.deps.signal?.aborted) break;
-        await this.waitIdle();
-        suites.push(await this.runSuite(p, co, suite, ix, logDir, prepNote));
-      }
+      // Built first, on the fresh checkout: dependencies installed by prepare and files a suite leaves
+      // behind (node_modules, venvs, dist) must not end up in the build context.
       let images: PostMergeImageResult[] = [];
       if ((p.images ?? []).length > 0 && !this.deps.signal?.aborted) {
         const docker = this.deps.docker;
@@ -243,6 +225,26 @@ export class PostMergeRuns {
               ...(this.deps.now ? { now: this.deps.now } : {}),
             })
           : [];
+      }
+      const prep = await this.deps
+        .prepare({
+          worktree: co.path,
+          ...(p.projectPath ? { projectPath: p.projectPath } : {}),
+          launch: (argv, key) =>
+            this.deps.checkLaunch({
+              key: `pm-${p.runId.slice(0, 8)}-prep-${key}`,
+              worktree: co.path,
+              argv,
+              network: 'none',
+            }),
+        })
+        .catch((err) => ({ ok: false, problem: errText(err) }));
+      const prepNote = prep.ok ? '' : `dependencies were not prepared: ${prep.problem ?? 'unknown'}; `;
+      const suites: PostMergeSuiteResult[] = [];
+      for (const [ix, suite] of p.suites.entries()) {
+        if (this.deps.signal?.aborted) break;
+        await this.waitIdle();
+        suites.push(await this.runSuite(p, co, suite, ix, logDir, prepNote));
       }
       this.pruneLogs();
       return {

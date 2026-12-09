@@ -737,12 +737,13 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         <fieldset className="flex flex-col gap-3" data-testid="post-merge-images">
           <legend className="text-sm font-medium">Images built after a merge</legend>
           <p className="text-sm text-muted">
-            After a merge that touches an image (its Dockerfile or a file it copies in), the post-merge run
-            builds it locally (no push, no tag), applies the size limit and runs the listed checks inside it,
-            then removes it. It builds only when "Branch code may use Docker" is on and the workstation allows
-            Docker. Image names must differ from suite names. One JSON list; each entry has name, repoId,
-            source (from: dockerfile with dockerfile, context, target, buildArgs, buildContexts), optional
-            paths, maxSizeMb, minFreeGb, timeoutMin and checks.
+            After a merge that touches an image (its Dockerfile, a compose build section or a file it copies
+            in), the post-merge run builds it locally (no push, no tag), applies the size limit and runs the
+            listed checks inside it, then removes it. It builds only when "Branch code may use Docker" is on
+            and the workstation allows Docker. Image names must differ from suite names. One JSON list; each
+            entry has name, repoId, source (from: dockerfile with dockerfile, context, target, buildArgs,
+            buildContexts; or from: compose with file and service), optional paths, maxSizeMb, minFreeGb,
+            timeoutMin and checks.
           </p>
           <textarea
             className="min-h-24 rounded border border-border bg-surface p-2 font-mono text-xs"

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { IntegrationSuite, PostMergeRunPayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { type PostMergeLaunchInput, PostMergeRuns } from '../src/checks/post-merge.ts';
+import type { DockerCli } from '../src/checks/post-merge-images.ts';
 import { relatedScopeNote } from '../src/checks/related-scope.ts';
 import { failingTests, postMergeRunId } from '../src/checks/units.ts';
 
@@ -36,10 +37,10 @@ const payload = (runId: string, suites: IntegrationSuite[]): PostMergeRunPayload
   testServices: [],
 });
 
-function harness(o: { busy?: () => boolean } = {}) {
+function harness(o: { busy?: () => boolean; docker?: DockerCli; events?: string[] } = {}) {
   const root = tmp('aom-pm-root-');
   const launches: PostMergeLaunchInput[] = [];
-  const events: string[] = [];
+  const events: string[] = o.events ?? [];
   let sleeps = 0;
   const runs = new PostMergeRuns({
     root,
@@ -64,6 +65,7 @@ function harness(o: { busy?: () => boolean } = {}) {
       };
     },
     services: (d) => d,
+    ...(o.docker ? { docker: o.docker, changedPaths: () => ['Dockerfile'] } : {}),
     busy: o.busy ?? (() => false),
     sleep: async () => {
       sleeps++;
@@ -119,6 +121,35 @@ describe('the post-merge unit run on the runner', () => {
     expect(server?.failing).toEqual([{ file: 'test/a.test.ts', name: 'group > breaks' }]);
     expect(tools?.outcome).toBe('could_not_run');
     expect(tools?.reason).toBeTruthy();
+  });
+
+  it('builds the images on the fresh checkout, before dependencies are prepared and before any suite runs', async () => {
+    const events: string[] = [];
+    const docker: DockerCli = {
+      run: async (argv) => {
+        events.push(`docker:${argv[0]}`);
+        return { output: '', capped: false, exitCode: 1, timedOut: false, aborted: false };
+      },
+    };
+    const h = harness({ docker, events });
+    const p = {
+      ...payload('77777777-7777-4777-8777-777777777777', [suite('s', 'exit 0')]),
+      allowDocker: true,
+      images: [
+        {
+          name: 'app image',
+          repoId: REPO,
+          source: { from: 'dockerfile', dockerfile: 'Dockerfile', context: '.' },
+          sinceSha: 'abc',
+        },
+      ],
+    } as unknown as PostMergeRunPayload;
+    await h.runs.run(p);
+    const all = h.events;
+    const firstDocker = all.findIndex((e) => e.startsWith('docker:'));
+    expect(firstDocker).toBeGreaterThanOrEqual(0);
+    expect(all.indexOf('prepare')).toBeGreaterThan(firstDocker);
+    expect(all.findIndex((e) => e.startsWith('launch:'))).toBeGreaterThan(firstDocker);
   });
 
   it('waits while the workstation is busy before it checks out or launches anything', async () => {
