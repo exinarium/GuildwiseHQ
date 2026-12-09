@@ -83,11 +83,11 @@ describe('media/Dockerfile', () => {
     expect(finalStage.join('\n')).toMatch(/LABEL org\.guildwise\.media-recipe="\$\{MEDIA_RECIPE\}"/);
   });
 
-  it('builds Caddy with Go 1.27.4 or newer, the local toolchain only and a read-only module graph', () => {
+  it('builds Caddy with Go 1.27.5 or newer, the local toolchain only and a read-only module graph', () => {
     const caddy = stage('caddy');
     const tag = /^FROM\s+golang:(\d+\.\d+\.\d+)-/.exec(caddy[0] ?? '');
     expect(tag).not.toBeNull();
-    expect(cmpVersion(`v${tag?.[1]}`, 'v1.27.4')).toBeGreaterThanOrEqual(0);
+    expect(cmpVersion(`v${tag?.[1]}`, 'v1.27.5')).toBeGreaterThanOrEqual(0);
     const env = caddy.join('\n');
     expect(env).toMatch(/GOTOOLCHAIN=local/);
     expect(env).toMatch(/GOFLAGS=-mod=readonly/);
@@ -106,7 +106,7 @@ describe('media/caddy/go.mod', () => {
   // The fix minimums from the 1.10.0 Trivy run (fixable findings) and the otel set they pull in.
   const MINIMUMS: [string, string][] = [
     ['github.com/caddyserver/caddy/v2', 'v2.11.9'],
-    ['golang.org/x/net', 'v0.62.0'],
+    ['golang.org/x/net', 'v0.64.0'],
     ['golang.org/x/crypto', 'v0.59.0'],
     ['go.opentelemetry.io/otel', 'v1.47.0'],
     ['go.opentelemetry.io/otel/sdk', 'v1.47.0'],
