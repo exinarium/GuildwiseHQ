@@ -99,10 +99,7 @@ export function trustedHistoryIn(mr: MergeRepo): TrustedHistory {
     return { code: r.exitCode, out: r.stdout };
   };
   /** The exclusions that can be read here; `strict` ones that cannot throw, the others are dropped. */
-  const readable = async (
-    not: Iterable<string>,
-    strict: (n: string) => boolean,
-  ): Promise<string[]> => {
+  const readable = async (not: Iterable<string>, strict: (n: string) => boolean): Promise<string[]> => {
     const keep: string[] = [];
     for (const n of new Set(not)) {
       if (strict(n)) {

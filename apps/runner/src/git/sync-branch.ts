@@ -6,9 +6,9 @@ import { currentBranch, git, hasCommit, hasRemote, redactOriginReason, revParse 
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { originTipStrictIn, withMergeRepo } from './merge-repo.ts';
 import { lastOriginTipSeen } from './origin-seen.ts';
-import { withTrustedHistory } from './trusted-history.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { changedFiles } from './sweep.ts';
+import { withTrustedHistory } from './trusted-history.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**

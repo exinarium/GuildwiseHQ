@@ -23,9 +23,10 @@ import {
 import { type RunnerMove, runnerChain } from '../git/branch-moves.ts';
 import { currentBranch, git, hasRemote } from '../git/git.ts';
 import { commitsWithInternalRef, describeCommits } from '../git/internal-ref.ts';
+import { trustedLocalBase } from '../git/local-only.ts';
+import { cloneRootOf } from '../git/merge-repo.ts';
 import { managedGitDir, modulesRoot, submoduleCommitOffPin } from '../git/submodule-drift.ts';
 import { type TrustedHistory, TrustedHistoryError, withTrustedHistory } from '../git/trusted-history.ts';
-import { trustedLocalBase } from '../git/local-only.ts';
 
 export interface BranchSnapshot {
   [branch: string]: string;
@@ -806,9 +807,7 @@ export async function existedAtStart(input: GuardInput, path: string): Promise<b
   const head = await headOf(input.worktree);
   try {
     return await withTrustedHistory(input.worktree, async (h) => {
-      const ex = head
-        ? await mergeExemptionsIn(h, input.startSha, head, exemptOpts(input))
-        : noExemptions();
+      const ex = head ? await mergeExemptionsIn(h, input.startSha, head, exemptOpts(input)) : noExemptions();
       const from = ex.restoreFrom.get(path) ?? input.startSha;
       return (await h.blobAt(from, path)) !== null;
     });
@@ -915,10 +914,12 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
     // GWP-174: without a remote the trusted base is the local base branch, when it is a tip this runner made or recorded
     const local =
       e2e.length > 0 && !input.baseFromOrigin && !!input.baseBranch && !(await hasRemote(input.worktree));
+    // (records of a clone without a remote are keyed by the clone's own path, not the worktree's)
+    const clone = local ? await cloneRootOf(input.worktree) : null;
     const sha = input.baseFromOrigin
       ? input.baseSha
-      : local && input.baseBranch
-        ? ((await trustedLocalBase(input.worktree, input.baseBranch)) ?? undefined)
+      : clone && input.baseBranch
+        ? ((await trustedLocalBase(clone, input.baseBranch)) ?? undefined)
         : undefined;
     const touched = await netChangedFromBase(
       input.worktree,
