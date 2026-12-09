@@ -16,7 +16,7 @@ import {
 } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, E2E_DIR, paths, ROOT } from '../support/env.ts';
+import { ADMIN, BASE_URL, E2E_DIR, paths, ROOT, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
 
@@ -830,7 +830,7 @@ test('with the runner offline the page asks only for an email; the secure link t
   await waitFor('runner offline', connected, (c) => c === false, 30_000);
 
   // the public page asks for an email address only: nothing to fill in, no grant, nothing to the bucket
-  const email = `direct-offline-${Date.now()}@client.example`;
+  const email = runEmail(`direct-offline-${Date.now()}`, 'client.example');
   await deleteMailFor(email);
   const s3Before = s3.calls.length;
   const before = delivered().length;
