@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { normalizeRemoteUrl } from '../../packages/shared/src/ids.ts';
+import { q } from './db.ts';
 import { paths } from './env.ts';
+import { runnerPolicyDir, writeOwnerPolicy } from './runner.ts';
 
 const ENV = {
   ...process.env,
@@ -66,3 +69,32 @@ export const originHas = (v: VaultFixture, path: string): boolean => {
 };
 export const originLog = (v: VaultFixture): string[] =>
   git(v.origin, 'log', '--format=%an|%s', 'main').split('\n').filter(Boolean);
+
+/** id and remote_url of the registered vaults with these remotes (throws when one is missing). */
+export async function registeredVaults(remotes: string[]): Promise<Array<{ id: string; remoteUrl: string }>> {
+  const rows = await q<{ id: string; remote_url: string }>(
+    'SELECT id, remote_url FROM vaults WHERE remote_url = ANY($1)',
+    [remotes],
+  );
+  for (const r of remotes)
+    if (!rows.some((x) => x.remote_url === r)) throw new Error(`no vault registered for ${r}`);
+  return rows.map((r) => ({ id: r.id, remoteUrl: r.remote_url }));
+}
+
+/**
+ * The owner's local yes for these git vaults on the runner of `home`, written into its own policy folder before its FIRST
+ * start (it adopts and seals the file then). Only the vault pairs: no setupDone, so every other gate keeps its default.
+ * Never from an agent session (writeOwnerPolicy refuses); refuses once that runner has started (the settings are sealed).
+ */
+export function approveVaultsBeforeStart(
+  home: string,
+  vaults: Array<{ id: string; remoteUrl: string }>,
+): void {
+  const dir = runnerPolicyDir(home);
+  if (existsSync(join(dir, 'policy.key')) || existsSync(join(home, 'keys', 'policy-sealed')))
+    throw new Error(`the runner of ${home} has started already: approve its vaults before its first start`);
+  writeOwnerPolicy(dir, {
+    version: 1,
+    vaultRemotes: vaults.map((v) => ({ vaultId: v.id, remote: normalizeRemoteUrl(v.remoteUrl) })),
+  });
+}

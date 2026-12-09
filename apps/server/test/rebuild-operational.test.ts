@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Pool } from '../src/db/pool.ts';
 import { rebuildProjections, unsavedCascadeTargets } from '../src/projections/rebuild.ts';
-import { closeAdminPool, q } from './helpers/db.ts';
+import { closeAdminPool, inRolledBackTransaction, q } from './helpers/db.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
 let w: World;
@@ -49,5 +50,32 @@ describe('projections:rebuild keeps operational data', () => {
     expect(
       await count(`SELECT count(*) n FROM cloud_workstations WHERE org_id = $1 AND name = 'vps'`, [org]),
     ).toBe(1);
+  });
+
+  it('refuses a rebuild that would empty an unsaved operational table, and empties nothing', async () => {
+    // Everything happens in one rolled-back transaction; only `db` is used inside, since the probe's foreign key holds a
+    // lock on users until the rollback.
+    await inRolledBackTransaction(async (db) => {
+      await db.query('CREATE TABLE rebuild_guard_probe (user_id uuid NOT NULL REFERENCES users(id))');
+      await db.query('INSERT INTO rebuild_guard_probe SELECT id FROM users LIMIT 1');
+      expect(await unsavedCascadeTargets(db)).toEqual(['rebuild_guard_probe']);
+      // saved by an extension: no longer a target
+      expect(
+        await unsavedCascadeTargets(db, [{ table: 'rebuild_guard_probe', restoreWhere: 'true' }]),
+      ).toEqual([]);
+      // withTx's BEGIN/COMMIT/ROLLBACK become no-ops: everything stays inside the rolled-back transaction
+      const own = new Set(['BEGIN', 'COMMIT', 'ROLLBACK']);
+      const client = {
+        query: (sql: string, p?: unknown[]) =>
+          own.has(sql) ? Promise.resolve({ rows: [], rowCount: 0 }) : db.query(sql, p),
+        release: () => undefined,
+      };
+      const pool = { connect: async () => client } as unknown as Pool;
+      await expect(rebuildProjections(pool, w.t.app.ctx.store)).rejects.toThrow(
+        /would empty operational tables that are not saved: rebuild_guard_probe /,
+      );
+      const n = await db.query<{ n: string }>('SELECT count(*) n FROM rebuild_guard_probe');
+      expect(Number(n.rows[0]?.n)).toBe(1); // nothing was truncated
+    });
   });
 });

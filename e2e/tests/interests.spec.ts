@@ -1,9 +1,23 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, INTERESTER, paths } from '../support/env.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  IN_AGENT_SESSION,
+  INTERESTER,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
-import { makeVault, originFile, originHas, type VaultFixture } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  makeVault,
+  originFile,
+  originHas,
+  registeredVaults,
+  type VaultFixture,
+} from '../support/vault.ts';
 
 // Org-level interests (docs/design/restructure.md Part D): create one, taste rules, runs through the mock scout and curator
 // (no network, no tokens), the run log, rating, "Research this", the soft agent preference, the run and delivery
@@ -11,6 +25,9 @@ import { makeVault, originFile, originHas, type VaultFixture } from '../support/
 // (best N across kinds, oldest to newest, taste.md from verdicts, curator rule proposal, dedup, nothing qualified, no
 // fabrication) live here too, because a feed is an interest now.
 test.describe.configure({ mode: 'serial' });
+// The vault is cloned only after the owner's local approval, which the runner never writes from an agent session. Outside one
+// the spec approves it in its runner's own policy folder before that runner starts. See e2e/README.md.
+test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 
 const HOME = paths.runnerHome('interests');
 let page: Page;
@@ -108,6 +125,14 @@ const sections = (text: string) => (text.match(/aom:section seed v=/g) ?? []).le
 const taste = () => (originHas(vault, `${FOLDER}/taste.md`) ? originFile(vault, `${FOLDER}/taste.md`) : '');
 
 test('setup: a paired workstation with the organization vault, and a scout, curator, researcher and checker', async () => {
+  // The vault is registered before the runner starts, so the owner's approval can name it.
+  vault = makeVault('interests', { 'README.md': '# Notes\n' });
+  const v = await api.post('/api/vaults', {
+    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
+  });
+  expect(v.status(), await v.text()).toBe(201);
+  approveVaultsBeforeStart(HOME, await registeredVaults([vault.origin]));
+
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Interest Box', HOME);
@@ -119,11 +144,6 @@ test('setup: a paired workstation with the organization vault, and a scout, cura
     30_000,
   );
   workstationId = (await (await api.get('/api/workstations')).json()).workstations[0].id;
-  vault = makeVault('interests', { 'README.md': '# Notes\n' });
-  const v = await api.post('/api/vaults', {
-    data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
-  });
-  expect(v.status(), await v.text()).toBe(201);
   await waitFor(
     'the runner cloned the vault',
     () => q<{ local_path: string | null }>('SELECT local_path FROM workstation_vaults'),

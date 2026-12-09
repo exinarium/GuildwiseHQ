@@ -3,15 +3,17 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, DEVOPS, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, DEVOPS, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 import { expandWorkstation } from '../support/ui.ts';
 import {
+  approveVaultsBeforeStart,
   makeVault,
   originFile,
   originHas,
   originLog,
   pushFromOther,
+  registeredVaults,
   type VaultFixture,
   writeVaultFile,
 } from '../support/vault.ts';
@@ -26,6 +28,8 @@ let devopsAgentId: string;
 let projectId: string;
 let repoId: string;
 let danaId: string;
+let hobId: string;
+let hobVaultId: string;
 
 const SPEC = {
   context: 'The toy project needs a feature.',
@@ -65,6 +69,31 @@ async function createCard(
   expect(res.status(), await res.text()).toBe(201);
   return (await res.json()).card.ref as string;
 }
+
+test('setup: the organization vault and the HOB project vault are registered before Dev Box starts', async () => {
+  // The runner clones a git vault only after the owner's local approval, which it never writes from an agent session. Outside
+  // one the approval is written into this runner's own policy folder before it starts, so both vaults are registered first.
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  await page.goto('/settings/vaults');
+  await page.getByRole('button', { name: 'Register a vault' }).click();
+  const form = page.getByRole('form', { name: 'Register vault' });
+  await form.getByLabel('Kind').selectOption({ label: 'Organization vault (for the whole organization)' });
+  await form.getByLabel('Git URL').fill(WORK.origin);
+  await form.getByLabel('Sync interval (seconds)').fill('2');
+  await form.getByRole('button', { name: 'Register vault' }).click();
+  await expect(page.getByTestId('vault-org')).toBeVisible();
+  const hobby = await api.post('/api/projects', {
+    data: { key: 'HOB', name: 'Hobby', vaultFolder: 'projects/hob' },
+  });
+  expect(hobby.status()).toBe(201);
+  hobId = (await hobby.json()).project.id;
+  const hobVault = await api.post('/api/vaults', {
+    data: { kind: 'project', projectId: hobId, remoteUrl: PERSONAL.origin, syncIntervalSec: 2 },
+  });
+  expect(hobVault.status(), await hobVault.text()).toBe(201);
+  hobVaultId = (await hobVault.json()).id as string;
+  approveVaultsBeforeStart(HOME, await registeredVaults([WORK.origin, PERSONAL.origin]));
+});
 
 test('AC1: pairing a workstation auto-hires exactly one DevOps engineer that cannot be fired, only reset', async () => {
   await page.goto('/workstations');
@@ -330,14 +359,8 @@ const workClone = () =>
   ).then((r) => join(HOME, 'vaults', r[0]?.id ?? 'none'));
 
 test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a conflict until resolved', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/settings/vaults');
-  await page.getByRole('button', { name: 'Register a vault' }).click();
-  const form = page.getByRole('form', { name: 'Register vault' });
-  await form.getByLabel('Kind').selectOption({ label: 'Organization vault (for the whole organization)' });
-  await form.getByLabel('Git URL').fill(WORK.origin);
-  await form.getByLabel('Sync interval (seconds)').fill('2');
-  await form.getByRole('button', { name: 'Register vault' }).click();
-  await expect(page.getByTestId('vault-org')).toBeVisible();
   const work = page.getByTestId('vault-org');
   await expect(work).toBeVisible();
   await expect(work.getByTestId('vault-ws-Dev Box')).toContainText('synced', { timeout: 30_000 });
@@ -430,6 +453,7 @@ test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a con
 });
 
 test('AC3: answering a question on the desk writes projects/<name>/decisions/<date>-<slug>.md into the organization vault, committed and pushed', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // The real M2 path: a builder asks, the manager answers on the desk, the QuestionAnswered hook writes the file.
   const ref = await createCard('Needs a decision for the vault', { build: ['question', 'ok'] });
   await page.goto('/desk');
@@ -476,6 +500,7 @@ test('AC3: answering a question on the desk writes projects/<name>/decisions/<da
 });
 
 test('AC3b: standing orders added to the ledger are appended to the vault standing-orders.md (project and global)', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const project = await api.post('/api/ledger', {
     data: {
       scope: 'standing_order',
@@ -512,16 +537,7 @@ test('AC3b: standing orders added to the ledger are appended to the vault standi
 });
 
 test("AC4: a card shift reads the organization vault's standing orders and its project's own vault, never another project's documents", async () => {
-  const hobby = await api.post('/api/projects', {
-    data: { key: 'HOB', name: 'Hobby', vaultFolder: 'projects/hob' },
-  });
-  expect(hobby.status()).toBe(201);
-  const hobId = (await hobby.json()).project.id;
-  const hobVault = await api.post('/api/vaults', {
-    data: { kind: 'project', projectId: hobId, remoteUrl: PERSONAL.origin, syncIntervalSec: 2 },
-  });
-  expect(hobVault.status(), await hobVault.text()).toBe(201);
-  const hobVaultId = (await hobVault.json()).id as string;
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // the organization vault registered in AC2 (the same lookup as workClone)
   const workVaultId = (
     await q<{ id: string }>(

@@ -38,8 +38,18 @@ const payload = (runId: string, suites: IntegrationSuite[]): PostMergeRunPayload
   testServices: [],
 });
 
-function harness(o: { busy?: () => boolean; docker?: DockerCli; events?: string[] } = {}) {
+function harness(
+  o: {
+    busy?: () => boolean;
+    docker?: DockerCli;
+    events?: string[];
+    progressSteps?: () => boolean;
+    /** Also records the progress messages in `events`, in order. */
+    trace?: true;
+  } = {},
+) {
   const root = tmp('aom-pm-root-');
+  const sent: string[] = [];
   const launches: PostMergeLaunchInput[] = [];
   const events: string[] = o.events ?? [];
   let sleeps = 0;
@@ -68,11 +78,16 @@ function harness(o: { busy?: () => boolean; docker?: DockerCli; events?: string[
     services: (d) => d,
     ...(o.docker ? { docker: o.docker, changedPaths: () => ['Dockerfile'] } : {}),
     busy: o.busy ?? (() => false),
+    send: (_type, payload) => {
+      sent.push(payload.phase);
+      if (o.trace) events.push(`progress:${payload.phase}`);
+    },
+    ...(o.progressSteps ? { progressSteps: o.progressSteps } : {}),
     sleep: async () => {
       sleeps++;
     },
   });
-  return { runs, launches, events, sleeps: () => sleeps };
+  return { runs, launches, events, sent, sleeps: () => sleeps };
 }
 
 const RUN1 = '33333333-3333-4333-8333-333333333333';
@@ -159,6 +174,105 @@ describe('the post-merge unit run on the runner', () => {
     await h.runs.run(payload('55555555-5555-4555-8555-555555555555', [suite('s', 'exit 0')]));
     expect(h.sleeps()).toBe(3);
     expect(h.events[0]).toBe('checkout');
+  });
+
+  it('the first wait (before started) sends no waiting/resumed', async () => {
+    let busyFor = 3;
+    const h = harness({ busy: () => busyFor-- > 0, progressSteps: () => true });
+    await h.runs.run(payload('88888888-8888-4888-8888-888888888881', [suite('s', 'exit 0')]));
+    expect(h.sleeps()).toBe(3);
+    expect(h.sent).toEqual(['started']);
+  });
+
+  /** Busy for `polls` busy() calls once the first suite has launched. */
+  const busyAfterFirstSuite = (events: string[], polls: number) => () => {
+    if (!events.some((e) => e.startsWith('launch:sh -c echo one')) || polls <= 0) return false;
+    polls--;
+    return true;
+  };
+  const twoSuites = (runId: string) =>
+    payload(runId, [
+      suite('one', 'echo one; echo "Tests  1 passed (1)"'),
+      suite('two', 'echo two; echo "Tests  1 passed (1)"'),
+    ]);
+
+  it('reports waiting and resumed around an idle wait between suites when the server understands it', async () => {
+    const events: string[] = [];
+    const h = harness({
+      events,
+      busy: busyAfterFirstSuite(events, 4),
+      progressSteps: () => true,
+      trace: true,
+    });
+    const r = await h.runs.run(twoSuites('88888888-8888-4888-8888-888888888882'));
+    expect(r.suites.map((s) => s.outcome)).toEqual(['passed', 'passed']);
+    expect(h.sent).toEqual(['started', 'waiting', 'resumed']);
+    expect(h.sleeps()).toBe(3);
+    const order = events.filter((e) => e.startsWith('progress:') || e.startsWith('launch:sh -c echo'));
+    expect(order).toEqual([
+      'progress:started',
+      'launch:sh -c echo one; echo "Tests  1 passed (1)"',
+      'progress:waiting',
+      'progress:resumed',
+      'launch:sh -c echo two; echo "Tests  1 passed (1)"',
+    ]);
+  });
+
+  it('still waits between suites but sends only started to a server without the feature', async () => {
+    for (const [i, progressSteps] of [undefined, () => false].entries()) {
+      const events: string[] = [];
+      const h = harness({
+        events,
+        busy: busyAfterFirstSuite(events, 4),
+        ...(progressSteps ? { progressSteps } : {}),
+      });
+      const r = await h.runs.run(twoSuites(`88888888-8888-4888-8888-88888888889${i}`));
+      expect(r.suites).toHaveLength(2);
+      expect(h.sent).toEqual(['started']);
+      expect(h.sleeps()).toBe(3);
+    }
+  });
+
+  it('sends nothing more than started on an idle workstation', async () => {
+    const h = harness({ progressSteps: () => true });
+    await h.runs.run(twoSuites('88888888-8888-4888-8888-888888888884'));
+    expect(h.sent).toEqual(['started']);
+    expect(h.sleeps()).toBe(0);
+  });
+
+  it('reports waiting and resumed around an idle wait before an image build', async () => {
+    const events: string[] = [];
+    const docker: DockerCli = {
+      run: async (argv) => {
+        events.push(`docker:${argv[0]}`);
+        return { output: '', capped: false, exitCode: 1, timedOut: false, aborted: false };
+      },
+    };
+    let polls = 2;
+    const busy = () => {
+      if (!events.includes('checkout') || events.includes('prepare') || polls <= 0) return false;
+      polls--;
+      return true;
+    };
+    const h = harness({ docker, events, busy, progressSteps: () => true, trace: true });
+    const p = {
+      ...payload('88888888-8888-4888-8888-888888888885', [suite('s', 'exit 0')]),
+      allowDocker: true,
+      images: [
+        {
+          name: 'app image',
+          repoId: REPO,
+          source: { from: 'dockerfile', dockerfile: 'Dockerfile', context: '.' },
+          sinceSha: 'abc',
+        },
+      ],
+    } as unknown as PostMergeRunPayload;
+    await h.runs.run(p);
+    expect(h.sent).toEqual(['started', 'waiting', 'resumed']);
+    const firstDocker = events.findIndex((e) => e.startsWith('docker:'));
+    expect(firstDocker).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('progress:waiting')).toBeGreaterThan(events.indexOf('checkout'));
+    expect(events.indexOf('progress:resumed')).toBeLessThan(firstDocker);
   });
 
   it('is idempotent per run id: a redelivery gets the same answer and runs nothing again', async () => {

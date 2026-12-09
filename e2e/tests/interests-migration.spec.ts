@@ -2,9 +2,26 @@ import { execFileSync } from 'node:child_process';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, DATABASE_URL, MIGRANT, paths, ROOT, SMTP_URL } from '../support/env.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  DATABASE_URL,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  MIGRANT,
+  paths,
+  ROOT,
+  SMTP_URL,
+} from '../support/env.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
-import { makeVault, originFile, originHas, type VaultFixture } from '../support/vault.ts';
+import {
+  approveVaultsBeforeStart,
+  makeVault,
+  originFile,
+  originHas,
+  registeredVaults,
+  type VaultFixture,
+} from '../support/vault.ts';
 
 // Restructure Part D: the one-off migration of feed projects to interests (`restructure-2026-10`). The spec starts from the
 // database a live installation holds before this version: a feed project with two interests that own feed schedules, an
@@ -12,6 +29,9 @@ import { makeVault, originFile, originHas, type VaultFixture } from '../support/
 // `projects/news/`. The fixture is the one of the server tests (events appended as the old code wrote them); the
 // migration then runs through its CLI, exactly as `node dist/restructure-migrate.mjs` does in the image.
 test.describe.configure({ mode: 'serial' });
+// The vault is cloned only after the owner's local approval, which the runner never writes from an agent session. Outside one
+// the spec approves it in its runner's own policy folder before that runner starts. See e2e/README.md.
+test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
 
 const HOME = paths.runnerHome('migration');
 let page: Page;
@@ -46,16 +66,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test('setup: a runner with the organization vault that still has projects/news/, then the legacy feed project', async () => {
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
-    .code as string;
-  pairRunner(BASE_URL, code, 'Migration Box', HOME);
-  startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
-  await waitFor(
-    'workstation connected',
-    async () => (await (await api.get('/api/workstations')).json()).workstations[0],
-    (w) => w?.connected === true,
-    30_000,
-  );
+  // The vault is registered before the runner starts, so the owner's approval can name it.
   vault = makeVault('migration', {
     'projects/news/feed.md':
       '# Feed\n\nRunning list, oldest first. Entries are only ever appended.\n\n- 2026-10-01 [Legacy story number 1](https://news.example.test/legacy-1) (article, News Example, published 2026-10-01): Summary of legacy story 1\n',
@@ -67,6 +78,18 @@ test('setup: a runner with the organization vault that still has projects/news/,
     data: { kind: 'org', remoteUrl: vault.origin, syncIntervalSec: 2 },
   });
   expect(v.status(), await v.text()).toBe(201);
+  approveVaultsBeforeStart(HOME, await registeredVaults([vault.origin]));
+
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
+  pairRunner(BASE_URL, code, 'Migration Box', HOME);
+  startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
+  await waitFor(
+    'workstation connected',
+    async () => (await (await api.get('/api/workstations')).json()).workstations[0],
+    (w) => w?.connected === true,
+    30_000,
+  );
   await waitFor(
     'the runner cloned the vault',
     () => q<{ local_path: string | null }>('SELECT local_path FROM workstation_vaults'),

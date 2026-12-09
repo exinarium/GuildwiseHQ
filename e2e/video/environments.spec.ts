@@ -9,14 +9,15 @@ import {
   computerPlace,
   type DemoComputer,
   demoComputer,
-  gitProjectVault,
   headCommit,
+  registerProjectVault,
   release,
   runningStack,
   saveSetup,
   stackEnv,
   stopDemoSites,
   tryApproveAndTurnOn,
+  waitProjectVaultCloned,
 } from './seed-deploy.ts';
 
 /**
@@ -46,14 +47,15 @@ test('record the environments video', async ({ browser }) => {
   // ---- seed (demo data only) ---------------------------------------------------------------------------------------
   const api = await demoApi();
   const { projectId } = await createProject(api, 'SHOP', 'Web shop');
-  const laptop = await demoComputer(api, "Alex's laptop", 'laptop');
-  const office = await demoComputer(api, 'Office PC', 'office');
+  const vaults = await registerProjectVault(api, projectId, 'shop');
+  const laptop = await demoComputer(api, "Alex's laptop", 'laptop', { vaults });
+  const office = await demoComputer(api, 'Office PC', 'office', { vaults });
   const reception = await demoComputer(api, 'Reception PC', 'reception', { noCompose: true });
   computers.push(laptop, office, reception);
   const testStack = await runningStack(laptop, { folder: 'shop-test', project: 'shop-test' });
   const liveStack = await runningStack(office, { folder: 'shop', project: 'shop' });
   await runningStack(reception, { folder: 'shop-demo', project: 'shop-demo' });
-  await gitProjectVault(api, projectId, 'shop', [laptop, office]);
+  await waitProjectVaultCloned(projectId, [laptop, office]);
   await computerPlace(api, projectId, laptop, { appUrl: `http://127.0.0.1:${testStack.port}` });
   await computerPlace(api, projectId, office, {
     appUrl: `http://127.0.0.1:${liveStack.port}`,

@@ -28,7 +28,7 @@ import {
 import { waitForMail } from '../support/mail.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 import { expandWorkstation } from '../support/ui.ts';
-import { git, makeVault } from '../support/vault.ts';
+import { approveVaultsBeforeStart, git, makeVault, registeredVaults } from '../support/vault.ts';
 import { addLocalStorage, createClientLink, createRentalForm, submitPublicForm } from '../video/seed.ts';
 
 /**
@@ -256,6 +256,33 @@ esac
 
 step('workstation A, projects, agents', async () => {
   const p = await pieter();
+  // The projects and vaults are registered before the runner starts, so the owner's approval can name the vaults.
+  for (const [key, name, workflowKey, extra] of [
+    ['WEB', 'Web shop', 'code', {}],
+    ['SHOOT', 'Shooting research', 'research', { subCategories: ['hunting', 'reloading'] }],
+  ] as const) {
+    const r = await p.post('/api/projects', { data: { key, name, workflowKey, ...extra } });
+    expect(r.status(), await r.text()).toBe(201);
+    S.ids[`project:${key}`] = (await r.json()).project.id;
+  }
+  // Manual QA is on by default: the seeded history goes straight to Done; the QA scene is made at the end
+  const noQa = await p.put(`/api/projects/${S.ids['project:WEB']}/manual-qa`, { data: { enabled: false } });
+  expect(noQa.status(), await noQa.text()).toBe(200);
+  for (const [kind, name, projectId] of [
+    ['org', 'org', undefined],
+    ['project', 'project', S.ids['project:WEB']],
+  ] as const) {
+    const origin = join(paths.vaults, name, 'origin.git');
+    const r = await p.post('/api/vaults', {
+      data: { kind, remoteUrl: origin, syncIntervalSec: 3, ...(projectId ? { projectId } : {}) },
+    });
+    expect(r.status(), await r.text()).toBe(201);
+  }
+  approveVaultsBeforeStart(
+    A,
+    await registeredVaults(['org', 'project'].map((n) => join(paths.vaults, n, 'origin.git'))),
+  );
+
   const code = (await (await p.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
   pairRunner(BASE_URL, code, "Pieter's desktop (WSL2)", A);
   addRepoRoot(paths.repoRoot, A);
@@ -271,17 +298,6 @@ step('workstation A, projects, agents', async () => {
   );
   S.ids.wsA = ws[0].id;
 
-  for (const [key, name, workflowKey, extra] of [
-    ['WEB', 'Web shop', 'code', {}],
-    ['SHOOT', 'Shooting research', 'research', { subCategories: ['hunting', 'reloading'] }],
-  ] as const) {
-    const r = await p.post('/api/projects', { data: { key, name, workflowKey, ...extra } });
-    expect(r.status(), await r.text()).toBe(201);
-    S.ids[`project:${key}`] = (await r.json()).project.id;
-  }
-  // Manual QA is on by default: the seeded history goes straight to Done; the QA scene is made at the end
-  const noQa = await p.put(`/api/projects/${S.ids['project:WEB']}/manual-qa`, { data: { enabled: false } });
-  expect(noQa.status(), await noQa.text()).toBe(200);
   const add = await p.post(`/api/projects/${S.ids['project:WEB']}/repos`, {
     data: { name: 'web', remoteUrl: paths.origin, workingBranch: 'main' },
   });
@@ -293,16 +309,6 @@ step('workstation A, projects, agents', async () => {
     (n) => n >= 1,
     30_000,
   );
-  for (const [kind, name, projectId] of [
-    ['org', 'org', undefined],
-    ['project', 'project', S.ids['project:WEB']],
-  ] as const) {
-    const origin = join(paths.vaults, name, 'origin.git');
-    const r = await p.post('/api/vaults', {
-      data: { kind, remoteUrl: origin, syncIntervalSec: 3, ...(projectId ? { projectId } : {}) },
-    });
-    expect(r.status(), await r.text()).toBe(201);
-  }
   await waitFor(
     'vaults cloned',
     () => q<any>('SELECT local_path FROM workstation_vaults'),
