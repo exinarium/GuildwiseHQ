@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import type { Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runnerPaths } from '../src/paths.ts';
@@ -8,7 +8,7 @@ import { RunManager } from '../src/runs/manager.ts';
 import { PortAllocator } from '../src/runs/ports.ts';
 import { ServiceLauncher } from '../src/runs/sandbox.ts';
 import { rewriteLoopbackPorts, substitute } from '../src/runs/text.ts';
-import { cleanupTmp, makeRepo, sh, tmp, waitUntil } from './helpers.ts';
+import { cleanupTmp, closeServer, freePorts, listenLoopback, makeRepo, sh, tmp, waitUntil } from './helpers.ts';
 
 cleanupTmp();
 
@@ -27,10 +27,10 @@ interface Sent {
   payload: Record<string, any>;
 }
 
-const rangeBase = 46000 + Math.floor(Math.random() * 1500);
-let fixedPort = rangeBase + 600;
-
-function setup(timing: Record<string, number> = {}) {
+async function setup(timing: Record<string, number> = {}) {
+  // two different ports taken just now: a one-port range to move to, and the plan default of the test
+  const [rangePort, port] = (await freePorts(2)) as [number, number];
+  const range = { from: rangePort, to: rangePort };
   const repo = makeRepo();
   writeFileSync(join(repo.clone, 'server.js'), SERVER_JS);
   sh(repo.clone, 'git', ['add', '-A']);
@@ -45,7 +45,7 @@ function setup(timing: Record<string, number> = {}) {
     log: { info() {}, warn() {}, error() {} },
     maxEnvironments: () => 3,
     launcher: new ServiceLauncher({ noScope: true }),
-    portRange: () => ({ from: rangeBase, to: rangeBase + 400 }),
+    portRange: () => range,
     timing: {
       waitMs: 8000,
       healthPollMs: 40,
@@ -71,7 +71,7 @@ function setup(timing: Record<string, number> = {}) {
       requestId: null,
       sources: [{ repoId, name: 'toy', remoteUrlNormalized: repo.remoteNormalized, branch: 'main' }],
       services: [],
-      portRange: { from: rangeBase, to: rangeBase + 400 },
+      portRange: range,
       ttlAt: new Date(Date.now() + 3600_000).toISOString(),
       allowDocker: false,
       replay: { planId: randomUUID(), version: 1, plan: plan as never, buildHash: null },
@@ -98,13 +98,13 @@ function setup(timing: Record<string, number> = {}) {
       },
     ],
   });
-  return { mgr, sent, start, planWith };
+  return { mgr, sent, start, planWith, port };
 }
 
 const mgrs: RunManager[] = [];
 const holders: Server[] = [];
 afterEach(async () => {
-  for (const h of holders.splice(0)) h.close();
+  await Promise.all(holders.splice(0).map(closeServer));
   for (const m of mgrs.splice(0)) {
     for (const id of m.liveEnvIds()) await m.stop({ envId: id, reason: 'stopped' });
     m.shutdown();
@@ -118,8 +118,8 @@ const portOf = (sent: Sent[], envId: string) => last(sent, envId)?.services[0]?.
 
 describe('ports of an environment', () => {
   it('gives two environments of the same plan different ports, each with its own variables and URLs', async () => {
-    const t = setup();
-    const wanted = rangeBase + 450;
+    const t = await setup();
+    const wanted = t.port;
     const plan = t.planWith(
       { default: wanted, envVar: 'AOM_PORT' },
       // a literal port in the health check: it must follow the allocated port
@@ -150,8 +150,8 @@ describe('ports of an environment', () => {
   }, 40000);
 
   it('queues a second environment for a fixed port, starts it after the first stopped, and never stops the first', async () => {
-    const t = setup();
-    const plan = t.planWith({ default: ++fixedPort }); // no variable: the port cannot move
+    const t = await setup();
+    const plan = t.planWith({ default: t.port }); // no variable: the port cannot move
     const a = t.start(plan, { cardRef: 'GWP-77', purpose: 'test' });
     await waitUntil(() => healthy(t.sent, a), 12000, 'the first environment');
     const b = t.start(plan, { cardRef: 'GWP-80', purpose: 'test' });
@@ -159,7 +159,7 @@ describe('ports of an environment', () => {
     await waitUntil(() => last(t.sent, b)?.state === 'queued', 12000, 'the queue');
     const q = last(t.sent, b)!;
     expect(q.activity).toBe('waiting for the environment of GWP-77 to stop');
-    expect(q.waitingFor).toMatchObject({ envId: a, label: 'GWP-77', ports: [fixedPort] });
+    expect(q.waitingFor).toMatchObject({ envId: a, label: 'GWP-77', ports: [t.port] });
     expect(t.mgr.testEnvironment(b)?.queue?.label).toBe('GWP-77');
     await new Promise((r) => setTimeout(r, 400));
     expect(healthy(t.sent, a)).toBe(true); // the holder is left alone
@@ -167,16 +167,15 @@ describe('ports of an environment', () => {
 
     await t.mgr.stop({ envId: a, reason: 'verdict' });
     await waitUntil(() => healthy(t.sent, b), 12000, 'the queued environment to start by itself');
-    expect(portOf(t.sent, b)).toBe(fixedPort);
+    expect(portOf(t.sent, b)).toBe(t.port);
     expect(last(t.sent, b)?.waitingFor).toBeUndefined();
   }, 60000);
 
   it('names a process outside the environments and gives up after the limit', async () => {
-    const t = setup({ queueExternalMs: 500 });
-    const port = ++fixedPort;
-    const holder = createServer();
+    const t = await setup({ queueExternalMs: 500 });
+    // the busy port: this test holds it itself and afterEach releases it
+    const { server: holder, port } = await listenLoopback();
     holders.push(holder);
-    await new Promise<void>((r) => holder.listen(port, '127.0.0.1', r));
     const id = t.start(t.planWith({ default: port }));
     await waitUntil(() => last(t.sent, id)?.state === 'queued', 12000, 'the queue');
     expect(last(t.sent, id)?.waitingFor).toMatchObject({ external: true, ports: [port] });
