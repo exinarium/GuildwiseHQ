@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { LocalTestServicesSchema } from '../projects/test-services.ts';
 import { IntegrationSuiteSchema, UNIT_SUITES_MAX } from './integration.ts';
+import {
+  POST_MERGE_IMAGES_MAX,
+  PostMergeImageJobSchema,
+  PostMergeImageOutcomeSchema,
+} from './post-merge-images.ts';
 
 /**
  * The full unit run after a merge: every confirmed unit suite of the merged repository, run whole (`cmd`, never
@@ -35,6 +40,10 @@ export const PostMergeRunPayloadSchema = z.object({
   commit: z.string().max(64).nullable(),
   /** The confirmed unit suites of the repository, resolved when the run was sent. */
   suites: z.array(IntegrationSuiteSchema).max(UNIT_SUITES_MAX),
+  /** The images to consider (touched since `sinceSha`); empty for an older server or a runner without the capability. */
+  images: z.array(PostMergeImageJobSchema).max(POST_MERGE_IMAGES_MAX).optional(),
+  /** projects.run_settings.allowDocker: the project side of the Docker switch. */
+  allowDocker: z.boolean().optional(),
   testServices: LocalTestServicesSchema.default([]),
   projectPath: z.string().max(300).optional(),
 });
@@ -68,6 +77,22 @@ export const PostMergeSuiteResultSchema = z.object({
 });
 export type PostMergeSuiteResult = z.infer<typeof PostMergeSuiteResultSchema>;
 
+export const PostMergeImageResultSchema = z.object({
+  name: z.string().max(60),
+  /** skipped: Docker is not allowed (never judged, never stored as a row). */
+  outcome: PostMergeImageOutcomeSchema,
+  reason: z.string().max(500).nullable(),
+  environment: z.string().max(100).nullable().optional(),
+  durationMs: z.number().int().min(0),
+  sizeBytes: z.number().int().min(0).nullable(),
+  /** Stable identities: `build`, `check <name>`, `size limit <n> MB`. */
+  failing: z.array(PostMergeFailingTestSchema).max(10),
+  outputTail: z.string().max(POST_MERGE_OUTPUT_TAIL).nullable(),
+  /** The build command line (no push, no tag). */
+  command: z.string().max(2000).nullable(),
+});
+export type PostMergeImageResult = z.infer<typeof PostMergeImageResultSchema>;
+
 export const PostMergeRunResultSchema = z.object({
   runId: z.uuid(),
   status: z.enum(['done', 'not_run']),
@@ -76,6 +101,8 @@ export const PostMergeRunResultSchema = z.object({
   reason: z.string().max(500).nullable(),
   reasonKind: z.enum(['checkout', 'interrupted', 'runner_error']).nullable(),
   suites: z.array(PostMergeSuiteResultSchema).max(UNIT_SUITES_MAX),
+  /** The images the merge touched (untouched ones are not listed). */
+  images: z.array(PostMergeImageResultSchema).max(POST_MERGE_IMAGES_MAX).default([]),
   durationMs: z.number().int().min(0),
 });
 export type PostMergeRunResult = z.infer<typeof PostMergeRunResultSchema>;
@@ -105,11 +132,26 @@ export type PostMergeVerdict = z.infer<typeof PostMergeVerdictSchema>;
 export function postMergeVerdict(
   status: 'done' | 'not_run',
   suites: Array<Pick<PostMergeSuiteResult, 'outcome'>>,
+  images: Array<Pick<PostMergeImageResult, 'outcome'>> = [],
 ): PostMergeVerdict {
-  if (suites.some((s) => s.outcome === 'failed')) return 'failed';
-  if (status === 'not_run' || suites.some((s) => s.outcome === 'could_not_run')) return 'could_not_run';
+  const all = [...suites, ...images.filter((i) => i.outcome !== 'skipped')];
+  if (all.some((s) => s.outcome === 'failed')) return 'failed';
+  if (status === 'not_run' || all.some((s) => s.outcome === 'could_not_run')) return 'could_not_run';
   return 'passed';
 }
+
+export const PostMergeRepoImageSchema = z.object({
+  name: z.string(),
+  outcome: z.enum(['passed', 'failed', 'could_not_run', 'skipped', 'not_built']),
+  reason: z.string().nullable(),
+  sizeBytes: z.number().nullable(),
+  commit: z.string().nullable(),
+  shortCommit: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  failing: z.array(z.object({ label: z.string(), known: z.string().nullable() })),
+  known: z.number(),
+});
+export type PostMergeRepoImage = z.infer<typeof PostMergeRepoImageSchema>;
 
 export const PostMergeRepoSchema = z.object({
   repoId: z.uuid(),
@@ -142,6 +184,8 @@ export const PostMergeRepoSchema = z.object({
           known: z.number(),
         }),
       ),
+      /** The newest entry of each image of the repository, possibly from an older run than the suites. */
+      images: z.array(PostMergeRepoImageSchema).optional(),
     })
     .nullable(),
   current: z

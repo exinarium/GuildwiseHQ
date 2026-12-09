@@ -73,6 +73,7 @@ import {
   PasskeyWithdrawPayloadSchema,
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
+  POST_MERGE_IMAGES_CAPABILITY,
   POST_MERGE_UNITS_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
@@ -194,6 +195,7 @@ import { CapabilityRegistry } from './capabilities/registry.ts';
 import { runnerDiagnostics } from './ceo/diagnostics.ts';
 import { ChatManager } from './chat/chat.ts';
 import { PostMergeRuns } from './checks/post-merge.ts';
+import { cleanupLeftovers, defaultDockerCli } from './checks/post-merge-images.ts';
 import { CiExecutor } from './ci/executor.ts';
 import { fetchCiLog } from './ci/log-fetch.ts';
 import { ciPostgresUp, sweepCiServices } from './ci/postgres.ts';
@@ -2045,6 +2047,11 @@ export class Runner {
       .adopt()
       .catch((err) => this.log.warn(`could not re-adopt run environments: ${String(err)}`));
     this.runs.start();
+    // images and containers a crashed post-merge image build left behind (only when Docker is allowed here)
+    if (localRunDockerOff(this.authority.policy()).length === 0)
+      void cleanupLeftovers(defaultDockerCli()).catch((err) =>
+        this.log.warn(`post-merge image cleanup failed: ${String(err)}`),
+      );
     this.vaults.start();
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
@@ -2719,6 +2726,8 @@ export class Runner {
           : []),
         // Runs the full unit suites of a repository after a merge (`postmerge.run`) in the check sandbox
         POST_MERGE_UNITS_CAPABILITY,
+        // ...and builds the images a merge touched (no push, no tag) on the runner's own Docker daemon
+        POST_MERGE_IMAGES_CAPABILITY,
         // Reads the tip of a working branch, or checks a commit, for a deploy request
         DEPLOY_COMMIT_PROBE_CAPABILITY,
         // ...and answers the submodule commits a commit pins (the CI gate checks each repository going into a deploy)
@@ -4505,6 +4514,8 @@ export class Runner {
       busy: () =>
         this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),
       send: (type, payload) => void this.client.send(type as never, payload as never),
+      docker: defaultDockerCli(),
+      localDockerOff: () => localRunDockerOff(this.authority.policy()),
       log: this.log,
     });
   }

@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import {
   failingTestLabel,
+  imageBudgetMs,
   knownFailureOf,
   knownFailuresOf,
   LocalTestServicesSchema,
   POST_MERGE_DELIVERY_MS,
+  POST_MERGE_IMAGES_CAPABILITY,
   POST_MERGE_QUEUE_MS,
   POST_MERGE_SLACK_MS,
   POST_MERGE_UNITS_CAPABILITY,
+  type PostMergeImageJob,
+  type PostMergeImageResult,
+  PostMergeImageResultSchema,
   type PostMergeReasonKind,
   type PostMergeRepo,
   type PostMergeRunPayload,
@@ -15,6 +20,7 @@ import {
   type PostMergeRunsResponse,
   type PostMergeSuiteResult,
   PostMergeSuiteResultSchema,
+  postMergeImages,
   postMergeVerdict,
   streamId,
   unitSuites,
@@ -67,6 +73,7 @@ export interface PostMergeRunOutcome {
   /** Set when the whole run did not run: `kind` tells transient ones (never_picked_up, interrupted) apart. */
   runError: { reason: string; kind: string } | null;
   suites: PostMergeSuiteResult[];
+  images: PostMergeImageResult[];
 }
 
 /**
@@ -93,7 +100,8 @@ export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<vo
       m.projectId,
     ]);
     if (!project || project.post_merge_units === false) return;
-    if (unitSuites(integrationTestsOf(project), m.repoId).length === 0) return;
+    const cfg = integrationTestsOf(project);
+    if (unitSuites(cfg, m.repoId).length === 0 && postMergeImages(cfg, m.repoId).length === 0) return;
     const waiting = await one(
       tx,
       `SELECT id FROM post_merge_runs WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='waiting'`,
@@ -157,6 +165,45 @@ function deliver(ctx: Ctx, wss: string[]): void {
   for (const ws of wss) void Promise.resolve(ctx.services.gateway.deliverPending(ws)).catch(() => undefined);
 }
 
+async function hasCapability(tx: Queryable, workstationId: string, capability: string): Promise<boolean> {
+  return !!(await one(
+    tx,
+    `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
+    [workstationId, capability],
+  ));
+}
+
+/**
+ * Where an image's change range starts: the commit of its newest evaluated build (passed or failed), else the commit of the
+ * previous finished run of the repository and branch, else null (the runner uses HEAD^1).
+ */
+export async function imageSinceSha(
+  db: Queryable,
+  projectId: string,
+  repoId: string,
+  branch: string,
+  imageName: string,
+  exceptRunId: string,
+): Promise<string | null> {
+  const evaluated = await one(
+    db,
+    `SELECT r.ran_commit FROM post_merge_runs r, jsonb_array_elements(r.images) e
+      WHERE r.project_id=$1 AND r.repo_id=$2 AND r.branch=$3 AND r.status='done' AND r.id <> $5
+        AND r.ran_commit IS NOT NULL AND lower(e->>'name') = lower($4) AND e->>'outcome' IN ('passed','failed')
+      ORDER BY r.finished_at DESC LIMIT 1`,
+    [projectId, repoId, branch, imageName, exceptRunId],
+  );
+  if (evaluated?.ran_commit) return evaluated.ran_commit as string;
+  const prev = await one(
+    db,
+    `SELECT ran_commit FROM post_merge_runs
+      WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='done' AND id <> $4 AND ran_commit IS NOT NULL
+      ORDER BY finished_at DESC LIMIT 1`,
+    [projectId, repoId, branch, exceptRunId],
+  );
+  return (prev?.ran_commit as string | undefined) ?? null;
+}
+
 async function capableWorkstation(
   tx: Queryable,
   projectId: string,
@@ -204,9 +251,15 @@ export async function dispatchWaiting(
     [repoId],
   );
   const suites = project ? unitSuites(integrationTestsOf(project), repoId) : [];
+  const confirmedImages = project ? postMergeImages(integrationTestsOf(project), repoId) : [];
   const finish = (status: 'not_run' | 'cancelled', reasonKind: PostMergeReasonKind, reason: string) =>
-    appendFinished(ctx, tx, run, { status, reasonKind, reason, ranCommit: null, suites: [] });
-  if (!project || project.post_merge_units === false || !repo || suites.length === 0) {
+    appendFinished(ctx, tx, run, { status, reasonKind, reason, ranCommit: null, suites: [], images: [] });
+  if (
+    !project ||
+    project.post_merge_units === false ||
+    !repo ||
+    (suites.length === 0 && confirmedImages.length === 0)
+  ) {
     await finish(
       'cancelled',
       'setting_off',
@@ -222,7 +275,20 @@ export async function dispatchWaiting(
     return null;
   }
   const now = ctx.clock.now();
-  const runBudgetMs = suites.reduce((n, s) => n + s.timeoutMin * 60_000, 0) + POST_MERGE_SLACK_MS;
+  // images go only to a runner that builds them; an older one gets none
+  const imageCapable = await hasCapability(tx, ws, POST_MERGE_IMAGES_CAPABILITY);
+  const images: PostMergeImageJob[] = imageCapable
+    ? await Promise.all(
+        confirmedImages.map(async (im) => ({
+          ...im,
+          sinceSha: await imageSinceSha(tx, projectId, repoId, branch, im.name, run.id),
+        })),
+      )
+    : [];
+  const runBudgetMs =
+    suites.reduce((n, s) => n + s.timeoutMin * 60_000, 0) +
+    images.reduce((n, i) => n + imageBudgetMs(i), 0) +
+    POST_MERGE_SLACK_MS;
   const deadlineAt = new Date(now.getTime() + POST_MERGE_DELIVERY_MS + POST_MERGE_QUEUE_MS + runBudgetMs);
   const payload: PostMergeRunPayload = {
     runId: run.id,
@@ -232,6 +298,8 @@ export async function dispatchWaiting(
     branch,
     commit: run.commit ?? null,
     suites,
+    images,
+    allowDocker: (project.run_settings as { allowDocker?: unknown } | null)?.allowDocker === true,
     testServices: LocalTestServicesSchema.safeParse(project.test_services).data ?? [],
     ...(repo.project_path ? { projectPath: repo.project_path as string } : {}),
   };
@@ -277,6 +345,7 @@ async function appendFinished(
     reason: string | null;
     ranCommit: string | null;
     suites: PostMergeSuiteResult[];
+    images: PostMergeImageResult[];
   },
   workstationId: string | null = null,
 ): Promise<void> {
@@ -292,6 +361,7 @@ async function appendFinished(
         reason: f.reason ? f.reason.slice(0, 500) : null,
         reasonKind: f.reasonKind,
         suites: f.suites,
+        images: f.images,
         at: ctx.clock.now().toISOString(),
       },
     },
@@ -360,6 +430,7 @@ export async function applyPostMergeRunResult(
           : "the workstation's answer could not be read",
         ranCommit: null,
         suites: [],
+        images: [],
       },
       workstationId,
     );
@@ -369,7 +440,14 @@ export async function applyPostMergeRunResult(
   await finishAndNext(
     ctx,
     run.id,
-    { status: r.status, reasonKind: r.reasonKind, reason: r.reason, ranCommit: r.commit, suites: r.suites },
+    {
+      status: r.status,
+      reasonKind: r.reasonKind,
+      reason: r.reason,
+      ranCommit: r.commit,
+      suites: r.suites,
+      images: r.images,
+    },
     workstationId,
   );
 }
@@ -437,6 +515,7 @@ export async function sweepStalePostMergeRuns(ctx: Ctx): Promise<number> {
         reason: pickedUp ? `no answer from ${computer} in time` : `${computer} never picked it up`,
         ranCommit: null,
         suites: [],
+        images: [],
       },
       null,
     );
@@ -477,7 +556,16 @@ export async function postMergeRunOutcome(db: Queryable, runId: string): Promise
         ? { reason: r.reason ?? 'it did not run', kind: r.reason_kind ?? 'runner_error' }
         : null,
     suites: suitesOf(r.suites),
+    images: imagesOf(r.images),
   };
+}
+
+export function imagesOf(raw: unknown): PostMergeImageResult[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((s) => {
+    const p = PostMergeImageResultSchema.safeParse(s);
+    return p.success ? [p.data] : [];
+  });
 }
 
 function suitesOf(raw: unknown): PostMergeSuiteResult[] {
@@ -520,6 +608,19 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
       : []
     ).map((c) => [c.id as string, c.ref as string]),
   );
+  const imageRuns = await rows(
+    db,
+    `SELECT DISTINCT ON (r.repo_id, r.branch, lower(e.value->>'name')) r.repo_id, r.branch, r.ran_commit, r.finished_at,
+            e.value AS image
+       FROM post_merge_runs r, jsonb_array_elements(r.images) e
+      WHERE r.project_id=$1 AND r.status='done'
+      ORDER BY r.repo_id, r.branch, lower(e.value->>'name'),
+               (e.value->>'outcome' = 'skipped'), r.finished_at DESC`,
+    [projectId],
+  );
+  const configured = integrationTestsOf(
+    await one(db, 'SELECT integration_tests FROM projects WHERE id=$1', [projectId]),
+  );
   const out: PostMergeRepo[] = [];
   for (const repo of repos) {
     const working = (repo.working_branch as string | null) ?? (project?.working_branch as string) ?? 'main';
@@ -533,6 +634,44 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
       const fin = mine.find((r) => r.status === 'done' || r.status === 'not_run');
       const cur = mine.find((r) => r.status === 'running') ?? mine.find((r) => r.status === 'waiting');
       const suites = fin ? suitesOf(fin.suites) : [];
+      const imageEntries = (configured.images ?? [])
+        .filter((im) => im.repoId === repo.id && im.confirmed)
+        .map((im) => {
+          const hit = imageRuns.find(
+            (x) =>
+              x.repo_id === repo.id &&
+              x.branch === branch &&
+              String(x.image?.name).toLowerCase() === im.name.toLowerCase(),
+          );
+          const r = hit ? PostMergeImageResultSchema.safeParse(hit.image) : null;
+          const known = (t: { file: string; name: string }) =>
+            knownFailureOf(knownList, repo.id, im.name, t)?.reason ?? null;
+          if (!hit || !r?.success)
+            return {
+              name: im.name,
+              outcome: 'not_built' as const,
+              reason: null,
+              sizeBytes: null,
+              commit: null,
+              shortCommit: null,
+              finishedAt: null,
+              failing: [],
+              known: 0,
+            };
+          const d = r.data;
+          const commit = (hit.ran_commit as string | null) ?? null;
+          return {
+            name: im.name,
+            outcome: d.outcome,
+            reason: d.reason,
+            sizeBytes: d.sizeBytes,
+            commit,
+            shortCommit: commit ? commit.slice(0, 7) : null,
+            finishedAt: iso(hit.finished_at),
+            failing: d.failing.slice(0, 20).map((t) => ({ label: failingTestLabel(t), known: known(t) })),
+            known: d.failing.filter((t) => known(t)).length,
+          };
+        });
       const knownOf = (s: PostMergeSuiteResult, t: { file: string; name: string }) =>
         knownFailureOf(knownList, repo.id, s.name, t)?.reason ?? null;
       // a suite that fails only in known environment-only tests counts as passed for the verdict
@@ -549,7 +688,11 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
           ? {
               runId: fin.id,
               status: fin.status,
-              verdict: postMergeVerdict(fin.status, judged),
+              verdict: postMergeVerdict(
+                fin.status,
+                judged,
+                imageEntries.flatMap((i) => (i.outcome === 'not_built' ? [] : [{ outcome: i.outcome }])),
+              ),
               commit: fin.ran_commit ?? fin.commit ?? null,
               shortCommit:
                 fin.ran_commit || fin.commit ? String(fin.ran_commit ?? fin.commit).slice(0, 7) : null,
@@ -560,6 +703,7 @@ export async function postMergeRunsOf(db: Queryable, projectId: string): Promise
               workstationName: fin.workstation_name ?? null,
               finishedAt: iso(fin.finished_at),
               reason: fin.reason ?? null,
+              images: imageEntries,
               suites: suites.map((s) => ({
                 name: s.name,
                 outcome: s.outcome,

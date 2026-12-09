@@ -10,6 +10,7 @@ import {
   knownFailureOf,
   knownFailuresOf,
   POST_MERGE_MESSAGE_MAX,
+  PostMergeImageResultSchema,
   PostMergeSuiteResultSchema,
   streamId,
   unitSuites,
@@ -58,7 +59,15 @@ export interface JudgedSuite {
   /** The command line; null when the suite is no longer configured. */
   cmd: string[] | null;
   cwd: string | null;
+  /** Absent: a unit suite. An image is judged exactly like a suite, with its own wording. */
+  kind?: 'unit' | 'image';
+  /** An image: the build command the runner used (no push, no tag). */
+  command?: string | null;
 }
+
+/** `unit suite "x"` or `image "x"`. */
+const what = (kind: 'unit' | 'image' | undefined, name: string): string =>
+  kind === 'image' ? `image "${name}"` : `unit suite "${name}"`;
 
 export interface Candidate {
   ref: string;
@@ -90,16 +99,17 @@ export function postMergeBugContext(i: {
 }): string {
   const build = (candidates: Candidate[], messages: number): string => {
     const head = [
-      `The full unit suite "${i.suite.name}" of ${i.repoName} fails on ${i.branch}${i.cardRef ? ` after the merge of ${i.cardRef}` : ''} (post-merge run ${i.runId.slice(0, 8)}${i.workstationName ? ` on ${i.workstationName}` : ''}).`,
+      `${i.suite.kind === 'image' ? `The image "${i.suite.name}"` : `The full unit suite "${i.suite.name}"`} of ${i.repoName} fails on ${i.branch}${i.cardRef ? ` after the merge of ${i.cardRef}` : ''} (post-merge run ${i.runId.slice(0, 8)}${i.workstationName ? ` on ${i.workstationName}` : ''}).`,
       '',
     ];
     const cmd = cmdLine(i.suite);
-    if (cmd) head.push(`- Command: \`${cmd}\` in \`${i.suite.cwd ?? '.'}\``);
+    if (i.suite.kind === 'image' && i.suite.command) head.push(`- Build: \`${i.suite.command}\``);
+    else if (cmd) head.push(`- Command: \`${cmd}\` in \`${i.suite.cwd ?? '.'}\``);
     head.push(`- Commit: ${i.commit ?? 'the branch tip'}`);
     head.push(
       i.green
-        ? `- Range: ${i.green.commit ?? '?'}..${i.commit ?? 'HEAD'} (since the last green post-merge run of this suite${i.green.at ? `, ${i.green.at.slice(0, 10)}` : ''})`
-        : `- Range: no earlier green post-merge run of this suite on ${i.branch}`,
+        ? `- Range: ${i.green.commit ?? '?'}..${i.commit ?? 'HEAD'} (since the last green post-merge run of this ${i.suite.kind === 'image' ? 'image' : 'suite'}${i.green.at ? `, ${i.green.at.slice(0, 10)}` : ''})`
+        : `- Range: no earlier green post-merge run of this ${i.suite.kind === 'image' ? 'image' : 'suite'} on ${i.branch}`,
     );
     const out = [...head, '', `## Failing tests (${i.failing.length})`];
     i.failing.slice(0, 50).forEach((f, n) => {
@@ -147,6 +157,7 @@ export function postMergeBugContext(i: {
 /** The comment on the open card for a later failing run (pure). */
 export function postMergeComment(i: {
   suite: string;
+  kind?: 'unit' | 'image';
   branch: string;
   cardRef: string | null;
   commit: string | null;
@@ -165,7 +176,7 @@ export function postMergeComment(i: {
     ...(xs.length > 30 ? [`- +${xs.length - 30} more`] : []),
   ];
   const out = [
-    `Post-merge run at ${sha10(i.commit)} (${i.branch}${i.cardRef ? `, after ${i.cardRef}` : ''}): unit suite "${i.suite}" still fails, ${i.failing.length} failing test${i.failing.length === 1 ? '' : 's'}.`,
+    `Post-merge run at ${sha10(i.commit)} (${i.branch}${i.cardRef ? `, after ${i.cardRef}` : ''}): ${what(i.kind, i.suite)} still fails, ${i.failing.length} failing test${i.failing.length === 1 ? '' : 's'}.`,
   ];
   if (fresh.length > 0) {
     out.push('', 'New failures (not on this card before):');
@@ -184,12 +195,13 @@ export function postMergeComment(i: {
 
 /** The comment when the suite passes again; the card stays open. */
 export const postMergeGreenComment = (i: {
+  kind?: 'unit' | 'image';
   commit: string | null;
   runId: string;
   suite: string;
   branch: string;
 }): string =>
-  `suite green again at ${sha10(i.commit)} (post-merge run ${i.runId.slice(0, 8)}, unit suite "${i.suite}", ${i.branch}). This card stays open: finish or cancel it as usual.`;
+  `suite green again at ${sha10(i.commit)} (post-merge run ${i.runId.slice(0, 8)}, ${what(i.kind, i.suite)}, ${i.branch}). This card stays open: finish or cancel it as usual.`;
 
 /** The hook of GWP-187: every suite in its own transaction; one failing suite never stops the others. */
 export async function applyPostMergeOutcome(ctx: Ctx, o: PostMergeRunOutcome): Promise<void> {
@@ -211,6 +223,25 @@ export async function applyPostMergeOutcome(ctx: Ctx, o: PostMergeRunOutcome): P
       });
     } catch (err) {
       ctx.log.warn({ err, runId: o.runId, suite: s.name }, 'post-merge suite outcome not applied');
+    }
+  }
+  for (const im of o.images ?? []) {
+    if (im.outcome === 'skipped') continue;
+    try {
+      await judgeSuite(ctx, o, {
+        name: im.name,
+        outcome: im.outcome,
+        failing: im.failing,
+        reason: im.reason,
+        environment: im.environment ?? null,
+        outputTail: im.outputTail,
+        cmd: null,
+        cwd: null,
+        kind: 'image',
+        command: im.command,
+      });
+    } catch (err) {
+      ctx.log.warn({ err, runId: o.runId, image: im.name }, 'post-merge image outcome not applied');
     }
   }
 }
@@ -299,7 +330,13 @@ export async function judgeSuite(ctx: Ctx, o: PostMergeRunOutcome, s: JudgedSuit
             open,
             { kind: 'system' },
             'system',
-            postMergeGreenComment({ commit: o.commit, runId: o.runId, suite: s.name, branch: o.branch }),
+            postMergeGreenComment({
+              kind: s.kind,
+              commit: o.commit,
+              runId: o.runId,
+              suite: s.name,
+              branch: o.branch,
+            }),
             { postMergeRunId: o.runId, commit: o.commit },
           ),
         ],
@@ -337,6 +374,7 @@ export async function judgeSuite(ctx: Ctx, o: PostMergeRunOutcome, s: JudgedSuit
             'system',
             postMergeComment({
               suite: s.name,
+              kind: s.kind,
               branch: o.branch,
               cardRef,
               commit: o.commit,
@@ -354,7 +392,7 @@ export async function judgeSuite(ctx: Ctx, o: PostMergeRunOutcome, s: JudgedSuit
     }
     const from = await one(tx, 'SELECT * FROM cards WHERE id=$1', [o.cardId]);
     if (!from) return;
-    const { green, candidates } = await postMergeRange(tx, o, s.name, knownList);
+    const { green, candidates } = await postMergeRange(tx, o, s.name, knownList, s.kind ?? 'unit');
     const context = postMergeBugContext({
       suite: s,
       repoName: o.repoName,
@@ -370,7 +408,8 @@ export async function judgeSuite(ctx: Ctx, o: PostMergeRunOutcome, s: JudgedSuit
     });
     const cmd = cmdLine(s);
     const first = failingTestLabel(effective[0] as FailingTest) || 'no test named';
-    const title = `Post-merge: unit suite "${s.name}" fails in ${o.repoName}: ${first}${effective.length > 1 ? ` (+${effective.length - 1} more)` : ''}`;
+    const isImage = s.kind === 'image';
+    const title = `Post-merge: ${what(s.kind, s.name)} ${isImage ? 'does not pass' : 'fails'} in ${o.repoName}: ${first}${effective.length > 1 ? ` (+${effective.length - 1} more)` : ''}`;
     const failingFiles = [...new Set(effective.map((f) => f.file).filter(Boolean))];
     const candidatePaths = [...new Set(candidates.flatMap((c) => c.paths))];
     const affectedAreas = [...failingFiles, ...candidatePaths.filter((p) => !failingFiles.includes(p))].slice(
@@ -391,19 +430,29 @@ export async function judgeSuite(ctx: Ctx, o: PostMergeRunOutcome, s: JudgedSuit
       riskTier: null,
       fields: {
         context,
-        requirements: `Make the unit suite "${s.name}" of ${o.repoName} green on ${o.branch}. Fix the code when it is wrong. Change a test only when it is stale against an intended change, and say in the handoff which test and which change (card or commit) it follows. Do not skip, delete or loosen a failing test to make it pass.`,
-        acceptanceCriteria: [
-          'Every failing test listed in the context passes',
-          `The whole suite "${s.name}" passes${cmd ? ` with \`${cmd}\`` : ''} on the card branch`,
-          'The handoff says, per failing test, whether the code or the test was wrong, and for a stale test which change it follows',
-        ],
+        requirements: isImage
+          ? `Make the image "${s.name}" of ${o.repoName} build and pass its checks on ${o.branch}. Fix the Dockerfile or the code it copies in. Change a check only when it is stale against an intended change, and say in the handoff which check and which change (card or commit) it follows. Do not loosen or skip a check to make it pass.`
+          : `Make the unit suite "${s.name}" of ${o.repoName} green on ${o.branch}. Fix the code when it is wrong. Change a test only when it is stale against an intended change, and say in the handoff which test and which change (card or commit) it follows. Do not skip, delete or loosen a failing test to make it pass.`,
+        acceptanceCriteria: isImage
+          ? [
+              'Every failure listed in the context is gone',
+              `The image "${s.name}" builds${s.command ? ` with \`${s.command}\`` : ''} (no push, no tag) and passes its checks and size limit on the card branch`,
+              'The handoff says, per failure, whether the code or the check was wrong, and for a stale check which change it follows',
+            ]
+          : [
+              'Every failing test listed in the context passes',
+              `The whole suite "${s.name}" passes${cmd ? ` with \`${cmd}\`` : ''} on the card branch`,
+              'The handoff says, per failing test, whether the code or the test was wrong, and for a stale test which change it follows',
+            ],
         affectedAreas:
           affectedAreas.length > 0 ? affectedAreas.join('\n') : `${o.repoName}: suite "${s.name}"`,
         constraints:
           "Keep the change to what makes the suite green. Do not add tests to the known environment-only list; that is the owner's call.",
-        testPlan: cmd
-          ? `Run the whole suite: \`${cmd}\` in \`${s.cwd ?? '.'}\` (not only the related tests).`
-          : `Run the whole unit suite "${s.name}" (not only the related tests).`,
+        testPlan: isImage
+          ? `Build the image${s.command ? ` with \`${s.command}\`` : ''} (no push, no tag) and run its checks.`
+          : cmd
+            ? `Run the whole suite: \`${cmd}\` in \`${s.cwd ?? '.'}\` (not only the related tests).`
+            : `Run the whole unit suite "${s.name}" (not only the related tests).`,
         postMergeSuite: { repoId: o.repoId, suite: s.name, runId: o.runId },
       },
     });
@@ -456,12 +505,13 @@ export async function postMergeRange(
   o: PostMergeRunOutcome,
   suite: string,
   knownList: readonly KnownEnvFailure[],
+  kind: 'unit' | 'image' = 'unit',
 ): Promise<{ green: { commit: string | null; at: string | null } | null; candidates: Candidate[] }> {
   const current = await one(db, 'SELECT requested_at FROM post_merge_runs WHERE id=$1', [o.runId]);
   const earlier = current
     ? await rows(
         db,
-        `SELECT id, ran_commit, suites, requested_at, finished_at FROM post_merge_runs
+        `SELECT id, ran_commit, suites, images, requested_at, finished_at FROM post_merge_runs
           WHERE project_id=$1 AND repo_id=$2 AND branch=$3 AND status='done' AND id <> $4 AND requested_at < $5
           ORDER BY requested_at DESC LIMIT 50`,
         [o.projectId, o.repoId, o.branch, o.runId, current.requested_at],
@@ -469,13 +519,17 @@ export async function postMergeRange(
     : [];
   let green: Row | null = null;
   for (const r of earlier) {
-    const entry = (Array.isArray(r.suites) ? r.suites : [])
-      .map((x: unknown) => PostMergeSuiteResultSchema.safeParse(x))
+    const entry = (
+      Array.isArray(kind === 'image' ? r.images : r.suites) ? (kind === 'image' ? r.images : r.suites) : []
+    )
+      .map((x: unknown) =>
+        (kind === 'image' ? PostMergeImageResultSchema : PostMergeSuiteResultSchema).safeParse(x),
+      )
       .flatMap((p: { success: boolean; data?: unknown }) => (p.success ? [p.data as never] : []))
       .find((x: { name: string }) => x.name.toLowerCase() === suite.toLowerCase()) as
       | { outcome: string; failing: Array<{ file: string; name: string }> }
       | undefined;
-    if (!entry || entry.outcome === 'could_not_run') continue;
+    if (!entry || entry.outcome === 'could_not_run' || entry.outcome === 'skipped') continue;
     const allKnown =
       entry.outcome === 'failed' &&
       entry.failing.length > 0 &&
@@ -580,11 +634,13 @@ async function couldNotRunNotice(ctx: Ctx, tx: Tx, o: PostMergeRunOutcome, s: Ju
             title: cap(
               whole
                 ? `${o.repoName}: the unit suites could not run after a merge`
-                : `${o.repoName}: unit suite "${s.name}" could not run after a merge on ${o.workstationName ?? 'a workstation'}`,
+                : s.kind === 'image'
+                  ? `${o.repoName}: image "${s.name}" could not be built after a merge on ${o.workstationName ?? 'a workstation'}`
+                  : `${o.repoName}: unit suite "${s.name}" could not run after a merge on ${o.workstationName ?? 'a workstation'}`,
               280,
             ),
             body: [
-              `The post-merge unit run could not get a result from ${whole ? 'the unit suites' : `"${s.name}"${cmd ? ` (${cmd})` : ''}`} at ${sha10(o.commit)} on ${o.branch}: ${reason}.`,
+              `The post-merge ${s.kind === 'image' ? 'image build' : 'unit run'} could not get a result from ${whole ? 'the unit suites' : `${s.kind === 'image' ? 'image ' : ''}"${s.name}"${cmd ? ` (${cmd})` : ''}`} at ${sha10(o.commit)} on ${o.branch}: ${reason}.`,
               `${s.environment ? `It needed ${s.environment}. ` : ''}This is a problem on the workstation, not in the code, so no bug card was opened.`,
               'Let DevOps fix it, or fix it yourself and say what you did. The next merge runs the suite again.',
             ].join('\n'),

@@ -1,11 +1,13 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import type { RunDockerOff } from '@aom/shared';
 import {
   type IntegrationSuite,
   type LocalTestService,
   POST_MERGE_MESSAGE_MAX,
   POST_MERGE_OUTPUT_TAIL,
+  type PostMergeImageResult,
   type PostMergeRunPayload,
   type PostMergeRunResult,
   type PostMergeSuiteResult,
@@ -14,6 +16,7 @@ import type { DetachedCheckout, detachedCheckout } from '../delivery/checkout.ts
 import { type Logger, nullLogger } from '../log.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import { stripAnsi } from './attribute.ts';
+import { type DockerCli, runImageBuilds } from './post-merge-images.ts';
 import { type CheckLaunch, capture, environmentProblem, judgeUnit } from './run.ts';
 import { failingTestFiles, failingTests, postMergeRunId, unitCounts } from './units.ts';
 
@@ -57,6 +60,12 @@ export interface PostMergeRunsDeps {
   services(declared: LocalTestService[]): LocalTestService[];
   /** True while the workstation is busy: handoff checks, a CI run, every shift slot taken. */
   busy(): boolean;
+  /** The docker CLI for the image phase (absent: images are not built). */
+  docker?: DockerCli;
+  /** The workstation side of the Docker switch. */
+  localDockerOff?: () => RunDockerOff[];
+  /** Repository-relative paths changed between `since` and `head` in the checkout; null when unknown. */
+  changedPaths?: (checkout: string, since: string | null, head: string) => string[] | null;
   /** Best effort, not acked. */
   send?(type: 'postmerge.progress', payload: { runId: string; phase: 'started' }): void;
   log?: Logger;
@@ -74,6 +83,15 @@ const defaultSleep = (ms: number) =>
     const t = setTimeout(r, ms);
     t.unref?.();
   });
+/** `git diff --name-only <since>..<head>`; since null: HEAD^1. Null when the range is unknown. */
+export function gitChangedPaths(checkout: string, since: string | null, head: string): string[] | null {
+  const r = spawnSync('git', ['diff', '--name-only', `${since ?? `${head}^1`}..${head}`], {
+    cwd: checkout,
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) return null;
+  return r.stdout.split('\n').filter(Boolean);
+}
 const isSafeRelativeDir = (p: string) => !p.startsWith('/') && !p.split(/[\\/]/).includes('..');
 
 export class PostMergeRuns {
@@ -140,6 +158,7 @@ export class PostMergeRuns {
       reason: reason.slice(0, 500),
       reasonKind: kind,
       suites: [],
+      images: [],
       durationMs: 0,
     };
   }
@@ -183,6 +202,30 @@ export class PostMergeRuns {
     const logDir = join(this.deps.logsDir, 'post-merge', p.runId);
     try {
       mkdirSync(logDir, { recursive: true });
+      // Built first, on the fresh checkout: dependencies installed by prepare and files a suite leaves
+      // behind (node_modules, venvs, dist) must not end up in the build context.
+      let images: PostMergeImageResult[] = [];
+      if ((p.images ?? []).length > 0 && !this.deps.signal?.aborted) {
+        const docker = this.deps.docker;
+        const changedPaths = this.deps.changedPaths ?? gitChangedPaths;
+        images = docker
+          ? await runImageBuilds({
+              images: p.images ?? [],
+              checkout: co.path,
+              head: co.commit,
+              runId: p.runId,
+              allowDocker: p.allowDocker === true,
+              localDockerOff: this.deps.localDockerOff ?? (() => []),
+              docker,
+              signal: this.deps.signal,
+              waitIdle: () => this.waitIdle(),
+              changed: (since) => changedPaths(co.path, since, co.commit),
+              logDir,
+              tmpRoot: join(dir, 'images'),
+              ...(this.deps.now ? { now: this.deps.now } : {}),
+            })
+          : [];
+      }
       const prep = await this.deps
         .prepare({
           worktree: co.path,
@@ -211,6 +254,7 @@ export class PostMergeRuns {
         reason: null,
         reasonKind: null,
         suites,
+        images,
         durationMs: Math.max(0, now() - started),
       };
     } finally {

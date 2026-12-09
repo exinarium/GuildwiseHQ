@@ -3,6 +3,7 @@ import { IntegrationSuiteSchema, IntegrationTestsSchema, SuiteStatusSchema } fro
 import { RunPlanSchema, RunSettingsSchema } from '../runs/plan.ts';
 import {
   PostMergeFailingTestSchema,
+  PostMergeImageResultSchema,
   PostMergeReasonKindSchema,
   PostMergeSuiteResultSchema,
 } from '../runs/post-merge.ts';
@@ -191,6 +192,7 @@ export const runEvents = [
       reason: z.string().max(500).nullable(),
       reasonKind: PostMergeReasonKindSchema.nullable(),
       suites: z.array(PostMergeSuiteResultSchema).max(10),
+      images: z.array(PostMergeImageResultSchema).max(10).default([]),
       at: z.string(),
     }),
   ),

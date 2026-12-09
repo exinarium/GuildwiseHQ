@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isSafeRelativeDir } from './plan.ts';
+import { PostMergeImageSchema } from './post-merge-images.ts';
 
 /**
  * Integration and E2E tests by the tester (docs/design/run-and-integration-tests.md section 4, backlog #59). The project
@@ -14,6 +15,10 @@ export type IntegrationMode = z.infer<typeof IntegrationModeSchema>;
 export const INTEGRATION_SUITE_KINDS = ['integration', 'e2e', 'check', 'unit'] as const;
 export const IntegrationSuiteKindSchema = z.enum(INTEGRATION_SUITE_KINDS);
 export type IntegrationSuiteKind = z.infer<typeof IntegrationSuiteKindSchema>;
+
+/** What a stored result can be: a suite kind, or an image built after a merge (never a suite kind of the settings). */
+export const INTEGRATION_RESULT_KINDS = [...INTEGRATION_SUITE_KINDS, 'image'] as const;
+export const IntegrationResultKindSchema = z.enum(INTEGRATION_RESULT_KINDS);
 
 const Cmd = z.array(z.string().max(2000)).min(1).max(100);
 
@@ -87,6 +92,8 @@ export const IntegrationTestsSchema = z.object({
   /** Local mode: which services to start (empty: all of the plan). */
   services: z.array(z.string().max(40)).max(20).default([]),
   suites: z.array(IntegrationSuiteSchema).max(30).default([]),
+  /** Images the post-merge run builds when a merge touches them (no push, no tag). */
+  images: z.array(PostMergeImageSchema).max(10).default([]),
   /** A failed card's environment is kept this long for inspection (0: stop at once). */
   keepOnFailureMin: z.number().int().min(0).max(1440).default(DEFAULT_KEEP_ON_FAILURE_MIN),
   /** A failing suite is run again this many times; a pass on a retry is reported as flaky. */
@@ -153,6 +160,18 @@ export const requiredSuites = (s: Pick<IntegrationTests, 'suites'>): Integration
 export function validateIntegrationTests(s: IntegrationTests, repoIds: readonly string[]): string[] {
   const problems: string[] = [];
   const names = new Set<string>();
+  for (const im of s.images) {
+    const key = im.name.toLowerCase();
+    if (names.has(key)) problems.push(`image "${im.name}" has the same name as another suite or image`);
+    names.add(key);
+    if (!repoIds.includes(im.repoId))
+      problems.push(`image "${im.name}": the repository is not part of the project`);
+    const cn = new Set<string>();
+    for (const c of im.checks) {
+      if (cn.has(c.name.toLowerCase())) problems.push(`image "${im.name}": check "${c.name}" appears twice`);
+      cn.add(c.name.toLowerCase());
+    }
+  }
   for (const x of s.suites) {
     const key = x.name.toLowerCase();
     if (names.has(key)) problems.push(`suite "${x.name}" appears twice`);
@@ -222,7 +241,7 @@ export type TestSuiteReport = z.infer<typeof TestSuiteReportSchema>;
 export const TestSuiteResultDtoSchema = z.object({
   id: z.uuid(),
   suite: z.string(),
-  kind: IntegrationSuiteKindSchema.nullable(),
+  kind: IntegrationResultKindSchema.nullable(),
   envMode: z.enum(['local', 'remote']).nullable(),
   /** Remote: the name of the deploy target. */
   targetName: z.string().nullable(),
