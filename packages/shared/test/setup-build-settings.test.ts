@@ -96,9 +96,9 @@ describe('build settings: the model', () => {
     );
   });
 
-  it('a server: other parts are refused; build settings need the build on this computer', () => {
+  it('a server: other parts are refused with a settings line; build settings need the build on this computer', () => {
     expect(issues(withBuild({}, { alsoRebuild: [{ service: 'w', imageName: 'w' }] })).join()).toMatch(
-      /not yet on a server/,
+      /settings line GUILDWISE_IMAGE is not used/,
     );
     expect(parseSetup(withBuild({}, { build: CLOUD.build })).ok).toBe(true);
   });

@@ -897,6 +897,30 @@ describe('Scan with DevOps for the deploy setup', () => {
   });
 });
 
+describe('a server that rebuilds several parts', () => {
+  it('the preview accepts it and shows the build command of every part', async () => {
+    const s = setup() as unknown as { environments: Array<Record<string, any>> };
+    const prod = sshShipEnv({
+      name: 'production',
+      label: 'Live site',
+      target: 'p5-prod',
+      host: 'prod',
+      composeFile: '/opt/p5/docker-compose.yml',
+      service: 'app',
+      imageName: 'p5',
+      healthUrl: 'https://p5.example.com/ready',
+      database: { service: 'postgres', dir: '/opt/p5/backups' },
+    }) as unknown as Record<string, any>;
+    prod.app = { ...prod.app, alsoRebuild: [{ service: 'worker', imageName: 'p5-worker' }] };
+    const p = await call('POST', `${base()}/delivery/setup/preview`, {
+      setup: { environments: [s.environments[0], prod] },
+    });
+    expect(p.issues).toEqual([]);
+    expect(p.ok).toBe(true);
+    expect(p.buildCommands.production.map((c: { service: string }) => c.service)).toEqual(['app', 'worker']);
+  });
+});
+
 // last: a rebuild also drops the world's directly inserted deploy targets
 describe("the project's own deploy script", () => {
   const OWN_PATH = 'deploy/p5/deploy-uat.sh';

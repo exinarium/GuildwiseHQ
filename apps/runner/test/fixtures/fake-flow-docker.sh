@@ -8,7 +8,10 @@
 # The compose files are READ (a literal `image:`, the project directory), never written. A real image whose name starts with a
 # registry host named in FAKE_REAL_REGISTRY (for example 127.0.0.1:5050) is handed to the real docker: that is how the journey
 # talks to its throwaway registry. FAKE_REGISTRY_MAP="127.0.0.1:5050=host.docker.internal:5050" lets a pull on the "server" reach
-# that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull.
+# that registry from inside the container. Failure switches (files in the state folder): fail-dump, unhealthy, no-pull, and for
+# several rebuilt services: fail-build-<service> (a compose build of that service fails), fail-load-<text> (loading an image whose
+# name contains <text> fails), exited-<service> and unhealthy-<service> (the container of that service shows "exited, code 1" or
+# an unhealthy Docker health status while it runs an image whose name contains the text inside that file).
 S="${FAKE_STATE:-/var/fakedocker}"
 # a fake ssh runs the "server" side with FAKE_SIDE=remote: that side has its own state folder
 [ "${FAKE_SIDE:-}" = remote ] && S="${FAKE_STATE_REMOTE:-$S}"
@@ -57,8 +60,8 @@ file_port() { # $1 file, $2 service: the published port of the first `- "X:Y"` u
 # which compose files and project this call named
 COMPOSE_FILES=(); PROJECT=
 parse_compose_args() {
-  while [ "${1:-}" = -p ] || [ "${1:-}" = -f ]; do
-    if [ "$1" = -p ]; then PROJECT=$2; else COMPOSE_FILES+=("$2"); fi
+  while [ "${1:-}" = -p ] || [ "${1:-}" = -f ] || [ "${1:-}" = --profile ]; do
+    if [ "$1" = -p ]; then PROJECT=$2; elif [ "$1" = -f ]; then COMPOSE_FILES+=("$2"); fi
     shift 2
   done
   REST=("$@")
@@ -99,6 +102,12 @@ case "$cmd" in
     for f in "$S"/c/*; do
       if [ -f "$f" ] && [ "$(sed -n 1p "$f")" = "$id" ]; then
         case "$fmt" in
+          # image|status|exit code|health (the State of a container)
+          *State.Status*)
+            svc=$(basename "$f"); img=$(sed -n 2p "$f"); st=running; code=0; hl=
+            [ -f "$S/exited-$svc" ] && case "$img" in *"$(cat "$S/exited-$svc")"*) st=exited; code=1 ;; esac
+            [ -f "$S/unhealthy-$svc" ] && case "$img" in *"$(cat "$S/unhealthy-$svc")"*) hl=unhealthy ;; esac
+            echo "$img|$st|$code|$hl" ;;
           # config_files|working_dir|project|environment_file (the labels `docker compose` writes)
           *Labels*)
             if [ -f "$S/labels" ]; then cat "$S/labels"
@@ -130,6 +139,10 @@ case "$cmd" in
     first=$(head -n 1); name=${first#FAKEIMAGE }
     cat > /dev/null
     [ "$name" != "$first" ] || { echo "invalid tar header" >&2; exit 1; }
+    for sw in "$S"/fail-load-*; do
+      [ -f "$sw" ] || continue
+      case "$name" in *"${sw##*/fail-load-}"*) echo "Error response from daemon: write error loading $name" >&2; exit 1 ;; esac
+    done
     printf %s "$name" > "$(img_file "$name")"; echo "Loaded image: $name"; exit 0 ;;
   push)
     [ -f "$(img_file "$1")" ] || { echo "An image does not exist locally with the tag: $1" >&2; exit 1; }
@@ -174,13 +187,17 @@ case "$cmd" in
       ps) [ "${1:-}" = -q ] && shift; svc=${1:-}; [ -f "$S/c/$svc" ] && sed -n 1p "$S/c/$svc"; exit 0 ;;
       build)
         svc=${*: -1}
+        [ -f "$S/fail-build-$svc" ] && { echo "build: the build of $svc failed" >&2; exit 1; }
         ctx=; for f in "${COMPOSE_FILES[@]}"; do c=$(file_build_ctx "$f" "$svc"); [ -n "$c" ] && ctx=$c; done
         img=$(effective_image "$svc")
         [ -n "$ctx" ] && [ -d "$ctx" ] || { echo "build: no build context for $svc" >&2; exit 1; }
         [ -n "$img" ] || { echo "build: no image name for $svc" >&2; exit 1; }
         printf %s "$img" > "$(img_file "$img")"; echo "built $img from $ctx"; exit 0 ;;
       up)
-        svc=${*: -1}
+       # every service named on the call (the arguments that are not flags), each handled as if it was called alone
+       svcs=(); for a in "$@"; do case "$a" in -*) ;; *) svcs+=("$a") ;; esac; done
+       [ "${#svcs[@]}" -gt 0 ] || svcs=("${*: -1}")
+       for svc in "${svcs[@]}"; do
         img=$(effective_image "$svc")
         build=0; for a in "$@"; do [ "$a" = --build ] && build=1; done
         if [ "$build" = 1 ]; then
@@ -198,6 +215,7 @@ case "$cmd" in
           printf '%s\n%s\n%s\n%s\n%s\n' "$(newid)" "$img" "${PROJECT:-$(basename "$(dirname "$first")")}" "$(IFS=,; echo "${COMPOSE_FILES[*]}")" "$port" > "$S/c/$svc"
         fi
         [ -n "$port" ] && serve "$port"
+       done
         exit 0 ;;
       exec)
         [ "${1:-}" = -T ] && shift

@@ -147,3 +147,54 @@ describe('EnvReview: the build command', () => {
     expect(screen.getByTestId('build-commands')).toHaveTextContent('AOM_RUNNER_RELEASE_PUBKEY=****');
   });
 });
+
+const server = (over: Partial<Answers> = {}): Answers => ({
+  ...base(),
+  hosting: 'ssh',
+  host: 'prod-box',
+  method: 'ship',
+  stackPath: '/srv/app/docker-compose.yml',
+  ...over,
+});
+const worker = [{ service: 'video-worker', imageName: '', build: { target: '', args: [] } }];
+
+describe('a server with several rebuilt parts', () => {
+  it('keeps the other parts and switches them in the override file, not the settings line', () => {
+    for (const method of ['ship', 'build_on_server'] as const) {
+      const env = buildEnv(server({ method, imageVar: 'APP_IMAGE', alsoRebuild: worker }));
+      expect(env.app.alsoRebuild?.map((x) => x.service)).toEqual(['video-worker']);
+      expect(env.app.imageVar).toBeUndefined();
+      expect(env.steps.map((s) => s.kind)).toContain('write_override');
+      expect(env.steps.map((s) => s.kind)).not.toContain('env_backup');
+    }
+  });
+
+  it('without other parts the settings line is still used; a registry drops the other parts', () => {
+    expect(buildEnv(server({ imageVar: 'APP_IMAGE' })).app.imageVar).toBe('APP_IMAGE');
+    const reg = buildEnv(
+      server({ method: 'registry', registry: 'r.example:5000', imageVar: 'APP_IMAGE', alsoRebuild: worker }),
+    );
+    expect(reg.app.alsoRebuild).toBeUndefined();
+    expect(reg.app.imageVar).toBe('APP_IMAGE');
+  });
+
+  it('shows the other parts and a hint for a server, and only a note for a registry', () => {
+    const stack = { services: [{ name: 'app' }, { name: 'postgres' }, { name: 'video-worker' }] } as never;
+    const noop = () => {};
+    const { rerender } = render(
+      <BuildSettings answers={server({ alsoRebuild: worker })} set={noop} stack={stack} />,
+    );
+    expect(screen.getByTestId('also-rebuild-video-worker')).toBeInTheDocument();
+    expect(screen.getByTestId('also-rebuild-server-hint')).toBeInTheDocument();
+    rerender(<BuildSettings answers={server({ method: 'registry' })} set={noop} stack={stack} />);
+    expect(screen.queryByTestId('also-rebuild-video-worker')).toBeNull();
+    expect(screen.getByTestId('also-rebuild-registry')).toBeInTheDocument();
+  });
+
+  it('reads the other parts back from a stored server environment', () => {
+    const env = buildEnv(server({ alsoRebuild: worker }));
+    const again = answersFromEnv(env, { production: false });
+    expect(again.alsoRebuild?.map((x) => x.service)).toEqual(['video-worker']);
+    expect(buildEnv(again).app).toEqual(env.app);
+  });
+});

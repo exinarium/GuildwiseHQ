@@ -1,0 +1,305 @@
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileSetup, sshShipEnv } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
+import { cleanupTmp, gitCommit, tmp } from './helpers.ts';
+
+cleanupTmp();
+
+/**
+ * Several rebuilt services on a server (GWP-193), run for real against the fake docker (two state folders: this computer and the
+ * server) and a fake ssh: every image is built and copied first, the running images are recorded on the server, one override file
+ * names every new image, they are restarted together, and when anything fails every service goes back to the image it ran before.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const COMMIT = 'bcd474e3c3c4ae5f1b2aa1fdd0d39f4c55b90b36';
+const SHORT = COMMIT.slice(0, 12);
+const COMMIT2 = '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a291807';
+const SHORT2 = COMMIT2.slice(0, 12);
+const OLD_APP = 'demo-server:old-app-000000';
+const OLD_WORKER = 'demo-worker:old-worker-000000';
+
+interface W {
+  root: string;
+  appDir: string;
+  checkout: string;
+  server: string;
+  local: string;
+  env: NodeJS.ProcessEnv;
+  calls: (side: 'server' | 'local') => string[];
+  cid: (svc: string) => string;
+  image: (svc: string) => string;
+}
+
+function world(): W {
+  const root = tmp('aom-many-');
+  const home = join(root, 'home');
+  const appDir = join(root, 'srv-home', 'app', 'flow');
+  const checkout = join(root, 'checkout');
+  const bin = join(root, 'bin');
+  const server = join(root, 'state-server');
+  const local = join(root, 'state-local');
+  for (const d of [
+    home,
+    appDir,
+    checkout,
+    bin,
+    server,
+    local,
+    join(server, 'c'),
+    join(server, 'images'),
+    join(local, 'images'),
+  ])
+    mkdirSync(d, { recursive: true });
+  writeFileSync(join(checkout, 'Dockerfile'), 'FROM scratch\n');
+  writeFileSync(join(checkout, 'app.js'), 'console.log(1)\n');
+  gitCommit(checkout);
+  const put = (name: string, from: string) => {
+    writeFileSync(join(bin, name), readFileSync(join(here, 'fixtures', from), 'utf8'));
+    chmodSync(join(bin, name), 0o755);
+  };
+  put('docker', 'fake-flow-docker.sh');
+  put('ssh', 'fake-ssh.sh');
+  writeFileSync(
+    join(bin, 'curl'),
+    `#!/bin/bash\nif [ -f "$FAKE_ROOT/unhealthy" ] && [ "$(sed -n 2p "$FAKE_STATE_REMOTE/c/demo-server")" = "$(cat "$FAKE_ROOT/unhealthy")" ]; then printf 500; else printf 200; fi\n`,
+  );
+  chmodSync(join(bin, 'curl'), 0o755);
+  const files = join(appDir, 'compose.yaml');
+  writeFileSync(
+    files,
+    `services:\n  demo-server:\n    image: ${OLD_APP}\n    ports:\n      - "5500:500"\n  worker:\n    image: ${OLD_WORKER}\n  postgres:\n    image: postgres:18\n`,
+  );
+  const seed = (svc: string, id: string, image: string, port = '') =>
+    writeFileSync(join(server, 'c', svc), `${id}\n${image}\ndemo-flow5-remote\n${files}\n${port}\n`);
+  seed('demo-server', 'app-old-cid', OLD_APP, '5500');
+  seed('worker', 'worker-old-cid', OLD_WORKER);
+  seed('postgres', 'db-cid-1', 'postgres:18');
+  for (const i of [OLD_APP, OLD_WORKER]) writeFileSync(join(server, 'images', i.replace(/[/:@]/g, '_')), i);
+  const env: NodeJS.ProcessEnv = {
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: home,
+    TMPDIR: root,
+    XDG_RUNTIME_DIR: root,
+    FAKE_ROOT: root,
+    FAKE_STATE: local,
+    FAKE_STATE_REMOTE: server,
+    BASH_ENV: join(here, 'fixtures', 'fake-sleep.sh'),
+    AOM_DEPLOY_COMMIT: COMMIT,
+    AOM_DEPLOY_CHECKOUT: checkout,
+    AOM_DEPLOY_APP_URL: 'http://127.0.0.1:5500',
+    AOM_DEPLOY_DRY_RUN: '0',
+    AOM_DEPLOY_HOST: 'e2e-flow',
+    AOM_DEPLOY_SSH: join(bin, 'ssh'),
+  };
+  const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []);
+  return {
+    root,
+    appDir,
+    checkout,
+    server,
+    local,
+    env,
+    calls: (side) => read(join(side === 'server' ? server : local, 'calls.log')),
+    cid: (svc) => read(join(server, 'c', svc))[0] ?? '',
+    image: (svc) => read(join(server, 'c', svc))[1] ?? '',
+  };
+}
+
+const flow = (w: W, method: 'ship' | 'build_on_server' = 'ship') => {
+  const env = sshShipEnv({
+    name: 'live',
+    label: 'Live site',
+    target: 'flow5-server',
+    host: 'e2e-flow',
+    composeFile: join(w.appDir, 'compose.yaml'),
+    composeProject: 'demo-flow5-remote',
+    service: 'demo-server',
+    imageName: 'demo-server',
+    healthUrl: 'http://127.0.0.1:5500/ready',
+    method,
+    database: { service: 'postgres', dir: join(w.appDir, 'backups') },
+  });
+  return { ...env, app: { ...env.app, alsoRebuild: [{ service: 'worker', imageName: 'demo-worker' }] } };
+};
+
+function script(env: unknown): string {
+  const c = compileSetup({ environments: [env] });
+  if (!c.ok) throw new Error(c.issues.join('; '));
+  return (c.files.find((f) => f.path === 'scripts/live.sh') as { content: string }).content;
+}
+
+function run(w: W, content: string, over: Record<string, string> = {}) {
+  const file = join(w.root, 'deploy.sh');
+  writeFileSync(file, content, { mode: 0o755 });
+  const r = spawnSync('bash', [file], { env: { ...w.env, ...over }, encoding: 'utf8', timeout: 90_000 });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+const override = (w: W) => join(w.appDir, 'docker-compose.guildwise.yml');
+const record = (w: W, short = SHORT) => join(w.appDir, `.guildwise-previous-before-${short}`);
+const lastAom = (out: string) =>
+  out
+    .split('\n')
+    .filter((l) => l.startsWith('AOM:'))
+    .pop() ?? '';
+const untouched = (w: W) => {
+  expect(w.cid('postgres')).toBe('db-cid-1');
+};
+
+describe('several rebuilt services on a server: copy from this computer', () => {
+  it('a dry run changes nothing and names every service', () => {
+    const w = world();
+    const r = run(w, script(flow(w)), { AOM_DEPLOY_DRY_RUN: '1' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('would: build worker');
+    expect(r.out).toContain('would: copy demo-worker:');
+    expect(existsSync(override(w))).toBe(false);
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.cid('worker')).toBe('worker-old-cid');
+  });
+
+  it('a real release: both images built here and copied, the old images recorded, one override names both, both restarted', () => {
+    const w = world();
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+    const ov = readFileSync(override(w), 'utf8');
+    expect(ov).toContain(`image: "demo-server:${SHORT}"`);
+    expect(ov).toContain(`image: "demo-worker:${SHORT}"`);
+    const rec = readFileSync(record(w), 'utf8');
+    expect(rec).toContain(`demo-server=${OLD_APP}`);
+    expect(rec).toContain(`worker=${OLD_WORKER}`);
+    expect(r.out).toContain(`released: demo-server runs demo-server:${SHORT}`);
+    expect(r.out).toContain(`released: worker runs demo-worker:${SHORT}`);
+    untouched(w);
+    const server = w.calls('server');
+    expect(server.some((c) => /up -d --no-deps --no-build demo-server worker/.test(c))).toBe(true);
+    expect(server.some((c) => /\b(down|rm|stop|kill)\b/.test(c))).toBe(false);
+    expect(w.calls('local').filter((c) => c.startsWith('docker save'))).toHaveLength(2);
+  });
+
+  it('a service that stays exited: both go back to their images, the override is removed, the last message names the service', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'exited-worker'), `demo-worker:${SHORT}`);
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).not.toBe(0);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    expect(existsSync(override(w))).toBe(false);
+    expect(readFileSync(record(w), 'utf8')).toContain(`worker=${OLD_WORKER}`);
+    expect(lastAom(r.out)).toContain('worker');
+    expect(r.out).toContain('rolled back demo-server worker');
+    untouched(w);
+  });
+
+  it('an unhealthy container after an earlier release: both go back through the override of the earlier release', () => {
+    const w = world();
+    expect(run(w, script(flow(w))).code).toBe(0);
+    writeFileSync(join(w.server, 'unhealthy-worker'), `demo-worker:${SHORT2}`);
+    const r = run(w, script(flow(w)), { AOM_DEPLOY_COMMIT: COMMIT2 });
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toMatch(/worker is unhealthy/);
+    const ov = readFileSync(override(w), 'utf8');
+    expect(ov).toContain(`image: "demo-server:${SHORT}"`);
+    expect(ov).toContain(`image: "demo-worker:${SHORT}"`);
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+  });
+
+  it('the site not answering puts both back', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'unhealthy'), `demo-server:${SHORT}`);
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).not.toBe(0);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    expect(lastAom(r.out)).toContain('the site did not become healthy');
+  });
+
+  it('a copy that fails stops before anything is switched and names the service', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'fail-load-demo-worker'), '1');
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: could not copy');
+    expect(existsSync(override(w))).toBe(false);
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+  });
+
+  it('a build that fails here stops before anything is copied or switched', () => {
+    const w = world();
+    writeFileSync(join(w.local, 'fail-build-worker'), '1');
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: the build failed');
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+  });
+
+  it('going back to an earlier release (a rollback from the Environments page) restores both images without building or copying again', () => {
+    const w = world();
+    expect(run(w, script(flow(w))).code).toBe(0);
+    expect(run(w, script(flow(w)), { AOM_DEPLOY_COMMIT: COMMIT2 }).code).toBe(0);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT2}`);
+    const saves = w.calls('local').filter((c) => c.startsWith('docker save')).length;
+    const builds = w.calls('local').filter((c) => / build /.test(c)).length;
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+    expect(w.calls('local').filter((c) => c.startsWith('docker save'))).toHaveLength(saves);
+    expect(w.calls('local').filter((c) => / build /.test(c))).toHaveLength(builds);
+    expect(readFileSync(override(w), 'utf8')).toContain(`demo-worker:${SHORT}`);
+  });
+
+  it('already running every new image: nothing is done', () => {
+    const w = world();
+    expect(run(w, script(flow(w))).code).toBe(0);
+    const r = run(w, script(flow(w)));
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('already deployed');
+  });
+});
+
+describe('several rebuilt services on a server: build on the server', () => {
+  it('the server builds both, one override names both, both restarted', () => {
+    const w = world();
+    const r = run(w, script(flow(w, 'build_on_server')));
+    expect(r.code, r.out).toBe(0);
+    expect(w.image('demo-server')).toBe(`demo-server:${SHORT}`);
+    expect(w.image('worker')).toBe(`demo-worker:${SHORT}`);
+    expect(readFileSync(record(w), 'utf8')).toContain(`worker=${OLD_WORKER}`);
+    expect(w.calls('server').filter((c) => / build /.test(c))).toHaveLength(2);
+    expect(w.calls('local').some((c) => c.startsWith('docker save'))).toBe(false);
+    untouched(w);
+  });
+
+  it('a build that fails on the server stops before anything is switched and names the service', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'fail-build-worker'), '1');
+    const r = run(w, script(flow(w, 'build_on_server')));
+    expect(r.code, r.out).not.toBe(0);
+    expect(lastAom(r.out)).toContain('service worker: the server could not build it');
+    expect(existsSync(override(w))).toBe(false);
+    expect(existsSync(record(w))).toBe(false);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+  });
+
+  it('a container that exits after the restart puts both back', () => {
+    const w = world();
+    writeFileSync(join(w.server, 'exited-worker'), `demo-worker:${SHORT}`);
+    const r = run(w, script(flow(w, 'build_on_server')));
+    expect(r.code, r.out).not.toBe(0);
+    expect(w.image('demo-server')).toBe(OLD_APP);
+    expect(w.image('worker')).toBe(OLD_WORKER);
+    expect(lastAom(r.out)).toContain('worker');
+  });
+});
