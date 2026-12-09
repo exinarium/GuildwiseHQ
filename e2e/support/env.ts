@@ -326,3 +326,11 @@ export function shotPath(name: string): string {
   mkdirSync(join(RESULTS_DIR, 'screenshots'), { recursive: true });
   return join(RESULTS_DIR, 'screenshots', name);
 }
+
+/**
+ * Why a spec that needs a local approval on its own test runner cannot run inside a tester shift: the runner never writes its
+ * local approval settings from an agent session (apps/runner/src/policy/integrity.ts). Shared by the config and the spec.
+ */
+export const LOCAL_APPROVAL_REASON =
+  'needs a local approval on its own test runner, which the runner refuses from an agent session ' +
+  '("the local approval settings are never written from an agent session"): run outside the sandbox by DevOps';

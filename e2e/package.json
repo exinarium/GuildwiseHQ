@@ -13,6 +13,7 @@
     "full": "playwright test",
     "full:shift": "AOM_E2E_NO_DOCKER=1 playwright test",
     "docker": "playwright test --project=deploy-setup --project=deploy-connect --project=deploy-move --project=deploy-setup-journey",
+    "outside-shift": "playwright test --project=deploy-setup --project=deploy-connect --project=deploy-move --project=deploy-setup-journey --project=storage-vault",
     "regression": "playwright test",
     "summary": "node support/summary.ts",
     "deps:cache": "bash scripts/copy-cached-deps.sh",
