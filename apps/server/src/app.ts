@@ -426,7 +426,18 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     app.log.error({ err }, 'postgres idle connection error'),
   );
   const store = new PgEventStore(pool, buildProjectors(), clock);
-  const notifier = new Notifier(config.databaseUrl, store, (err) => app.log.error({ err }, 'notifier error'));
+  const notifier = new Notifier(
+    config.databaseUrl,
+    store,
+    (err) => app.log.error({ err }, 'notifier error'),
+    undefined,
+    {
+      onStatus: (status) =>
+        status === 'lost'
+          ? app.log.warn('notifier lost its LISTEN connection; polling until it reconnects')
+          : app.log.info('notifier LISTEN connection restored'),
+    },
+  );
   const mailer = withSimulationPrefix(
     opts.mailer ??
       createMailer(config.smtpUrl, config.mailFrom, {
