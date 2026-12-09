@@ -367,7 +367,8 @@ export function needsV2(setup: DeliverySetup): boolean {
       e.mode === 'guided' &&
       e.runtime !== 'direct' &&
       e.hosting === 'ssh' &&
-      (!e.app.imageVar || e.steps.some((x) => newKinds.has(x.kind))),
+      // several rebuilt services: the multi-service script (and a `.env` line per part) needs it too
+      (!e.app.imageVar || !!e.app.alsoRebuild || e.steps.some((x) => newKinds.has(x.kind))),
   );
 }
 

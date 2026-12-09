@@ -946,6 +946,37 @@ describe('a server that rebuilds several parts', () => {
     expect(cmds[1]?.command).toContain('docker compose -p guildwise-build -f <build override> build worker');
     expect(needsV2(full as never)).toBe(true);
   });
+
+  it.each(['ship', 'build_on_server', 'registry'] as const)(
+    'the preview accepts a settings line on the app and a part (%s), and it needs a current runner',
+    async (method) => {
+      const s = setup() as unknown as { environments: Array<Record<string, any>> };
+      const prod = sshShipEnv({
+        name: 'production',
+        label: 'Live site',
+        target: 'p5-prod',
+        host: 'prod',
+        composeFile: '/opt/p5/docker-compose.yml',
+        service: 'app',
+        imageName: 'p5',
+        imageVar: 'P5_IMAGE',
+        healthUrl: 'https://p5.example.com/ready',
+        database: { service: 'postgres', dir: '/opt/p5/backups' },
+        method,
+        ...(method === 'registry' ? { registry: 'registry.example.com' } : {}),
+      }) as unknown as Record<string, any>;
+      prod.app = {
+        ...prod.app,
+        alsoRebuild: [{ service: 'worker', imageName: 'p5-worker', imageVar: 'P5_WORKER_IMAGE' }],
+      };
+      const full = { environments: [s.environments[0], prod] };
+      const p = await call('POST', `${base()}/delivery/setup/preview`, { setup: full });
+      expect(p.issues).toEqual([]);
+      expect(p.ok).toBe(true);
+      expect(prod.steps.map((x: { kind: string }) => x.kind)).toContain('set_image_var');
+      expect(needsV2(full as never)).toBe(true);
+    },
+  );
 });
 
 // last: a rebuild also drops the world's directly inserted deploy targets

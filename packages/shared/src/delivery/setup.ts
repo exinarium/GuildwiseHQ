@@ -834,10 +834,7 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
       case 'write_override':
         return `Switch the server to the new versions by naming every image of ${names} together in docker-compose.guildwise.yml next to your compose file (your own compose file is not edited). The images each part ran before are written next to it first, and every part goes back together if an update fails.`;
       case 'set_image_var': {
-        const units = [
-          { service: env.app.service, imageVar: env.app.imageVar },
-          ...env.app.alsoRebuild,
-        ];
+        const units = [{ service: env.app.service, imageVar: env.app.imageVar }, ...env.app.alsoRebuild];
         const vars = units.flatMap((u) => (u.imageVar ? [u.imageVar] : []));
         const ov = units.filter((u) => !u.imageVar).map((u) => `"${u.service}"`);
         return `Switch the server to the new versions of ${names} together: only the ${vars.join(', ')} ${vars.length > 1 ? 'lines' : 'line'} of its settings file (.env) change${ov.length ? `, and ${ov.join(', ')} ${ov.length > 1 ? 'are' : 'is'} named in docker-compose.guildwise.yml next to your compose file` : ''}. The lines and images each part had before are recorded next to it first, and every part goes back together if an update fails.`;

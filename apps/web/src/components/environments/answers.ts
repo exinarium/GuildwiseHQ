@@ -371,10 +371,36 @@ export function firstAnswering(report: ProbeReport | null | undefined, candidate
   return candidates.find((u) => ok.has(u)) ?? '';
 }
 
-/** `GUILDWISE_IMAGE` and its current value from the server's settings file, for the folder of a stack. */
-export function imageVarOf(report: ProbeReport | null | undefined, stack: Stack | undefined) {
+/**
+ * The `.env` key a compose service pins its image with: the variable its `image:` names (`${WORKER_IMAGE:-x}`), when it is one
+ * of `candidates` (the folder's `.env` keys); else ''.
+ */
+export function imageVarOfService(stack: Stack | undefined, service: string, candidates: string[]): string {
+  const image = stack?.services.find((s) => s.name === service)?.image ?? '';
+  const name = /\$\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(image)?.[1] ?? '';
+  return name && candidates.includes(name) ? name : '';
+}
+
+/** The `.env` keys of a stack's folder (its image variables first), for the per-service choice. */
+export function envKeysOf(report: ProbeReport | null | undefined, stack: Stack | undefined): string[] {
   const dir = stack ? stack.path.slice(0, stack.path.lastIndexOf('/')) : '';
   const f = report?.folders.find((x) => x.path === dir);
+  return [...new Set([...(f?.imageVars ?? []).map((x) => x.name), ...(f?.envKeys ?? [])])];
+}
+
+/**
+ * `GUILDWISE_IMAGE` and its current value from the server's settings file, for the folder of a stack. With `service`, the
+ * variable that service's `image:` names comes first (so the app does not pick another part's variable).
+ */
+export function imageVarOf(
+  report: ProbeReport | null | undefined,
+  stack: Stack | undefined,
+  service?: string,
+) {
+  const dir = stack ? stack.path.slice(0, stack.path.lastIndexOf('/')) : '';
+  const f = report?.folders.find((x) => x.path === dir);
+  const own = service ? imageVarOfService(stack, service, envKeysOf(report, stack)) : '';
+  if (own) return { name: own, value: f?.imageVars?.find((x) => x.name === own)?.value ?? '', dir };
   const iv = f?.imageVars?.[0];
   return { name: iv?.name ?? f?.envKeys?.find((k) => /IMAGE/.test(k)) ?? '', value: iv?.value ?? '', dir };
 }
@@ -505,6 +531,8 @@ export interface AlsoRebuildAnswers {
   service: string;
   imageName: string;
   build: BuildAnswers;
+  /** On a server: the `.env` key that pins its image (empty or absent: named in docker-compose.guildwise.yml). */
+  imageVar?: string;
 }
 
 export const emptyBuild = (): BuildAnswers => ({ target: '', args: [] });
@@ -544,18 +572,25 @@ export function guessExtraImage(appImage: string, service: string): string {
 }
 
 /** The app's build settings and the other services, on a Docker environment's app (only what is set). */
-function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
-  const build = buildOf(a.appBuild);
-  const extra = (a.alsoRebuild ?? [])
+/** The other rebuilt services as they are stored (only what is set; a settings line only on a server). */
+function extrasOf(a: Answers) {
+  return (a.alsoRebuild ?? [])
     .filter((x) => x.service)
     .map((x) => {
       const b = buildOf(x.build);
+      const v = a.hosting === 'ssh' ? (x.imageVar ?? '').trim() : '';
       return {
         service: x.service,
         imageName: x.imageName || guessExtraImage(a.imageName, x.service),
         ...(b ? { build: b } : {}),
+        ...(v ? { imageVar: v } : {}),
       };
     });
+}
+
+function withBuildSettings(env: SetupEnv, a: Answers): SetupEnv {
+  const build = buildOf(a.appBuild);
+  const extra = extrasOf(a);
   if (!build && !extra.length) return env;
   return {
     ...env,
@@ -621,8 +656,8 @@ export function tildePath(path: string, home: string | undefined): string {
 }
 
 /**
- * A server that rebuilds several parts: they are switched together in the override file next to the compose file, so the settings
- * line (`imageVar`) is not used. This holds for every update method, the registry included.
+ * A server that rebuilds several parts (every update method): they are switched together, each in its own `.env` line when it
+ * has one, the others in the override file next to the compose file.
  */
 export const sshSeveralParts = (a: Answers): boolean =>
   a.hosting === 'ssh' && (a.alsoRebuild ?? []).some((x) => x.service);
@@ -652,7 +687,8 @@ export function buildEnv(a: Answers, homeDir?: string, opts: { signedRunner?: bo
             ...(a.composeProject ? { composeProject: a.composeProject } : {}),
             service: a.appService,
             imageName: a.imageName,
-            ...(a.imageVar && !sshSeveralParts(a) ? { imageVar: a.imageVar } : {}),
+            ...(a.imageVar ? { imageVar: a.imageVar } : {}),
+            envSwitch: !!a.imageVar || extrasOf(a).some((x) => !!x.imageVar),
             method: a.method,
             ...(a.method === 'registry' && a.registry ? { registry: a.registry } : {}),
             ...(a.healthUrl ? { healthUrl: a.healthUrl } : {}),
@@ -877,6 +913,7 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
             service: x.service,
             imageName: x.imageName,
             build: buildAnswersOf(x.build),
+            ...(x.imageVar ? { imageVar: x.imageVar } : {}),
           })),
         }
       : {}),

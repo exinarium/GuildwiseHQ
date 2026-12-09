@@ -146,6 +146,7 @@ export function EnvironmentCard({
     env.mode === 'guided' &&
     !nativeOf(env) &&
     !!env.app.imageVar &&
+    !env.app.alsoRebuild &&
     !!target &&
     target.role === 'active' &&
     target.kind === 'remote_ssh' &&
@@ -683,9 +684,11 @@ export function EnvironmentCard({
             env.hosting === 'ssh' && !canMove
               ? nativeOf(env)
                 ? 'An app that runs without Docker cannot be moved to another server with its data yet.'
-                : !env.app.imageVar
-                  ? 'Moving needs the app version to be set in the .env file on the server. Yours is named in an extra file next to the compose file, so it cannot be moved this way yet.'
-                  : null
+                : env.app.alsoRebuild
+                  ? 'Moving an environment that rebuilds several parts to another server is not available yet.'
+                  : !env.app.imageVar
+                    ? 'Moving needs the app version to be set in the .env file on the server. Yours is named in an extra file next to the compose file, so it cannot be moved this way yet.'
+                    : null
               : null
           }
           onMove={

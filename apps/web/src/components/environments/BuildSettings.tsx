@@ -13,6 +13,7 @@ import {
   type BuildArgAnswer,
   emptyBuild,
   guessExtraImage,
+  imageVarOfService,
   releaseCopyUnavailable,
   type Stack,
   sshSeveralParts,
@@ -183,6 +184,20 @@ function BuildEditor({
   );
 }
 
+/** The same rule as the save: two parts may not name their version in the same `.env` line. */
+export function lineClash(answers: Answers, name: string): string | undefined {
+  const own = (answers.alsoRebuild ?? []).find((x) => x.service === name)?.imageVar?.trim();
+  if (!own) return undefined;
+  const before = [
+    ...(answers.imageVar ? [{ service: answers.appService, v: answers.imageVar }] : []),
+    ...(answers.alsoRebuild ?? []).map((x) => ({ service: x.service, v: x.imageVar?.trim() ?? '' })),
+  ];
+  const first = before.find((x) => x.v === own);
+  return first && first.service !== name
+    ? `"${name}" uses the settings line ${own}, which "${first.service}" already uses`
+    : undefined;
+}
+
 /**
  * Build settings of a Docker app: the app's build target and arguments, and the other parts of the compose file that are
  * rebuilt from the approved version with it. Nothing set: the app is built as before.
@@ -192,12 +207,15 @@ export function BuildSettings({
   set,
   stack,
   signedRunner = false,
+  imageVars = [],
 }: {
   answers: Answers;
   set: (p: Partial<Answers>) => void;
   stack: Stack | undefined;
   /** The environment's place takes only signed runners. */
   signedRunner?: boolean;
+  /** The `.env` keys a part's version can be named in (on a server). */
+  imageVars?: string[];
 }) {
   const server = answers.hosting === 'ssh';
   const appBuild = answers.appBuild ?? emptyBuild();
@@ -218,9 +236,8 @@ export function BuildSettings({
             <span className="text-sm font-medium text-fg">Also rebuild from the approved version</span>
             {sshSeveralParts(answers) && (
               <p className="text-sm text-fg-muted" data-testid="also-rebuild-server-hint">
-                On a server, the new versions of all parts are named together in docker-compose.guildwise.yml
-                next to your compose file
-                {answers.imageVar ? `, so the settings line ${answers.imageVar} is no longer changed` : ''}.
+                On a server, all parts switch together: a part with a settings line changes only that line of
+                .env; the others are named in docker-compose.guildwise.yml next to your compose file.
               </p>
             )}
             {others.map((name) => {
@@ -241,6 +258,7 @@ export function BuildSettings({
                                   service: name,
                                   imageName: guessExtraImage(answers.imageName, name),
                                   build: emptyBuild(),
+                                  ...(server ? { imageVar: imageVarOfService(stack, name, imageVars) } : {}),
                                 },
                               ]
                             : extra.filter((x) => x.service !== name),
@@ -270,6 +288,26 @@ export function BuildSettings({
                         <p className="text-sm text-fg-muted" data-testid={`also-rebuild-ref-${name}`}>
                           {`Uploaded and downloaded as ${answers.registry || '<registry>'}/${picked.imageName}:<version>`}
                         </p>
+                      )}
+                      {server && (
+                        <Select
+                          label={`How is the version of ${name} named on the server?`}
+                          value={picked.imageVar ?? ''}
+                          onChange={(e) =>
+                            setExtra(
+                              extra.map((x) => (x.service === name ? { ...x, imageVar: e.target.value } : x)),
+                            )
+                          }
+                          error={lineClash(answers, name)}
+                          data-testid={`also-rebuild-${name}-imagevar`}
+                        >
+                          <option value="">In docker-compose.guildwise.yml next to the compose file</option>
+                          {[...new Set([picked.imageVar ?? '', ...imageVars].filter(Boolean))].map((k) => (
+                            <option key={k} value={k}>
+                              The setting {k} in the .env file
+                            </option>
+                          ))}
+                        </Select>
                       )}
                       <BuildEditor
                         value={picked.build}

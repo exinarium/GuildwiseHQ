@@ -300,7 +300,7 @@ export function EnvironmentDialog({
 
   const pickStack = (st: Stack) => {
     const app = guessAppService(st);
-    const iv = imageVarOf(report, st);
+    const iv = imageVarOf(report, st, app);
     const image = server && iv.value ? parseImageRef(iv.value).name : '';
     const healthy = healthyUrls(report);
     setStack(st);

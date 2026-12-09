@@ -962,20 +962,20 @@ function remoteState(env: SetupEnv): string[] {
           'done',
         ]
       : extra.length
-      ? [
-          '# the other rebuilt services: each must be in the compose file; what each one runs now',
-          `shift ${p ? 5 : 4}`,
-          'i=2',
-          'for s in "$@"; do',
-          `  { cd "$dir" && { ${dcf} --profile '*' config --services 2>/dev/null || ${dcf} config --services; }; } | grep -x -- "$s" >/dev/null || { echo "AOM: the compose file has no service called $s" >&2; exit 25; }`,
-          `  rid=$(cd "$dir" && ${dcf} ps -q "$s" 2>/dev/null | head -n 1) || rid=`,
-          '  rimg=',
-          `  if [ -n "$rid" ]; then rimg=$(docker inspect --format '{{.Config.Image}}' "$rid" 2>/dev/null) || rimg=; fi`,
-          `  printf 'running_%s=%s\\n' "$i" "$rimg"`,
-          '  i=$((i + 1))',
-          'done',
-        ]
-      : []),
+        ? [
+            '# the other rebuilt services: each must be in the compose file; what each one runs now',
+            `shift ${p ? 5 : 4}`,
+            'i=2',
+            'for s in "$@"; do',
+            `  { cd "$dir" && { ${dcf} --profile '*' config --services 2>/dev/null || ${dcf} config --services; }; } | grep -x -- "$s" >/dev/null || { echo "AOM: the compose file has no service called $s" >&2; exit 25; }`,
+            `  rid=$(cd "$dir" && ${dcf} ps -q "$s" 2>/dev/null | head -n 1) || rid=`,
+            '  rimg=',
+            `  if [ -n "$rid" ]; then rimg=$(docker inspect --format '{{.Config.Image}}' "$rid" 2>/dev/null) || rimg=; fi`,
+            `  printf 'running_%s=%s\\n' "$i" "$rimg"`,
+            '  i=$((i + 1))',
+            'done',
+          ]
+        : []),
     'AOM_REMOTE',
     ')" || die "could not look at the server"',
     `CURRENT_IMAGE="$(printf '%s\\n' "$STATE" | sed -n 's/^image=//p' | head -n 1)"`,
@@ -1461,20 +1461,20 @@ function sshGuardMany(env: SetupEnv): string[] {
     ...(sshEnvMany(env)
       ? envGuardBody(env, units, back, names)
       : env.rollback
-      ? [
-          '    local BACK=() PAIRS=()',
-          ...back,
-          '    if [ "${#BACK[@]}" -gt 0 ]; then',
-          sh`      say "putting the previous versions back: @{BACK[*]}"`,
-          sh`      if rollback_override_many "@{PAIRS[@]}" && compose_up_remote_many 0 "@{BACK[@]}"; then`,
-          sh`        if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi`,
-          '      else',
-          sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. The images they ran before are listed in $APP_DIR/.guildwise-previous-before-$SHORT; put them back by hand (the image lines in ${OVERRIDE_NAME} in $APP_DIR)."`,
-          '      fi',
-          '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
-          '    fi',
-        ]
-      : [`    say ${shq(`automatic rollback is switched off; ${names} may be running the new version`)}`]),
+        ? [
+            '    local BACK=() PAIRS=()',
+            ...back,
+            '    if [ "${#BACK[@]}" -gt 0 ]; then',
+            sh`      say "putting the previous versions back: @{BACK[*]}"`,
+            sh`      if rollback_override_many "@{PAIRS[@]}" && compose_up_remote_many 0 "@{BACK[@]}"; then`,
+            sh`        if wait_healthy 60; then say "rolled back @{BACK[*]}"; else say "still not healthy after going back"; fi`,
+            '      else',
+            sh`        say "ROLLBACK FAILED: @{BACK[*]} may still be running the new version. The images they ran before are listed in $APP_DIR/.guildwise-previous-before-$SHORT; put them back by hand (the image lines in ${OVERRIDE_NAME} in $APP_DIR)."`,
+            '      fi',
+            '      [ -z "$BACKUP_FILE" ] || say "the database was NOT rolled back; the backup made before this update is $BACKUP_FILE"',
+            '    fi',
+          ]
+        : [`    say ${shq(`automatic rollback is switched off; ${names} may be running the new version`)}`]),
     '  fi',
     '  if [ "$rc" -eq 0 ] && [ "$SWITCHED" = 1 ] && [ "$FINISHED" != 1 ]; then rc=1; fi',
     '  [ -z "$FAIL_MSG" ] || printf \'AOM: %s\\n\' "$FAIL_MSG" >&2',

@@ -92,12 +92,16 @@ describe('several rebuilt services with their own settings lines: validation', (
   it('the override step with a line, and the .env step with none, are refused', () => {
     const wrong = env('ship', undefined, MIXED, { envSwitch: false });
     expect(issues(wrong).join()).toMatch(/override file step does not belong here/);
-    const none = env('ship', undefined, [{ service: 'worker', imageName: 'demo-worker' }], { envSwitch: true });
+    const none = env('ship', undefined, [{ service: 'worker', imageName: 'demo-worker' }], {
+      envSwitch: true,
+    });
     expect(issues(none).join()).toMatch(/the step that edits .env does not belong here/);
   });
 
   it.each(['worker-image', '', 'lower'])('a bad name (%j) is refused, naming the service', (v) => {
-    const out = issues(env('ship', undefined, [{ service: 'worker', imageName: 'demo-worker', imageVar: v }]));
+    const out = issues(
+      env('ship', undefined, [{ service: 'worker', imageName: 'demo-worker', imageVar: v }]),
+    );
     expect(out.filter((x) => x.includes('"worker"'))).toHaveLength(1);
     expect(out.join()).toMatch(/"worker": the settings line .* is not a valid name/);
   });
