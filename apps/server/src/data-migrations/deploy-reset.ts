@@ -1,5 +1,6 @@
 import { streamId } from '@aom/shared';
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { connectHeld } from '../db/pool.ts';
 import { type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -178,7 +179,7 @@ export async function planDeployResetReadOnly(
   pool: DataMigrationEnv['pool'],
   opts: { orgId?: string } = {},
 ): Promise<ResetPlan> {
-  const client = await pool.connect();
+  const client = await connectHeld(pool, 'deploy-reset plan');
   try {
     await client.query('BEGIN READ ONLY');
     return await planDeployReset(client, opts);

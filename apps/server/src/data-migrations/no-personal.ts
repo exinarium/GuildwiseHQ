@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { interestVaultDir, normalizeRemoteUrl, projectVaultFolder, streamId } from '@aom/shared';
 import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { chooseVaultWriteTarget } from '../commands/vaults.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -425,7 +426,7 @@ export async function migrateNoPersonal(
   const plan = await planNoPersonal(pool);
   if (opts.dryRun || !(await hasSnapshot(pool))) return { dryRun: true, plan, orgs: [] };
 
-  const lock = await pool.connect();
+  const lock = await connectHeld(pool, 'data-migration no-personal');
   const reports: NoPersonalOrgReport[] = [];
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);

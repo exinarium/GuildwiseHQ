@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { connectHeld } from './pool.ts';
 import type { Queryable } from './sql.ts';
 
 export type Tx = pg.PoolClient & Queryable;
@@ -18,7 +19,7 @@ export function afterCommit(tx: Tx, fn: () => unknown): void {
 }
 
 export async function withTx<T>(pool: pg.Pool, fn: (tx: Tx) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+  const client = await connectHeld(pool, 'withTx');
   const after: Array<() => unknown> = [];
   pendingAfterCommit.set(client, after);
   try {

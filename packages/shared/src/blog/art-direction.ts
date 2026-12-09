@@ -202,6 +202,46 @@ const PHRASES: Array<{ category: ArtDirectionCategory; words: string[]; term: st
 
 const CONNECTORS = new Set(['or', 'and', 'nor', 'any', 'either', 'neither']);
 const FILLER = new Set(['a', 'an', 'the', 'of', 'in', 'to']);
+const ARTICLES = new Set(['a', 'an', 'the']);
+const NUMBER_WORDS = new Set([
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+  'twenty',
+  'thirty',
+  'forty',
+  'fifty',
+  'sixty',
+  'seventy',
+  'eighty',
+  'ninety',
+  'hundred',
+  'hundreds',
+  'thousand',
+  'thousands',
+  'dozen',
+  'dozens',
+]);
+/** A token that opens a fresh, positive noun phrase: an article, a number word or digits. */
+function opensNewPhrase(t: string | undefined): boolean {
+  return t !== undefined && (ARTICLES.has(t) || NUMBER_WORDS.has(t) || /^\d+$/.test(t));
+}
 const FILTER_WORDS = new Set(PHRASES.flatMap((p) => p.words).filter((w) => !FILLER.has(w)));
 
 /**
@@ -211,7 +251,9 @@ const FILTER_WORDS = new Set(PHRASES.flatMap((p) => p.words).filter((w) => !FILL
  *   woman" asks for the woman);
  * - past an earlier term only when no plain word sits between the term and the nearest connector or comma before it
  *   ("no text and a woman", "no text with a child" ask for the person; the "overlays" in "no text overlays or logos"
- *   belongs to the earlier item and does not stop the list).
+ *   belongs to the earlier item and does not stop the list);
+ * - past a connector when the term's own phrase opens with an article or a number ("no clutter and a woman", "without
+ *   shadows and two men" ask for the person).
  */
 function negated(tokens: string[], start: number, end: number): boolean {
   const next = tokens[end];
@@ -233,6 +275,7 @@ function negated(tokens: string[], start: number, end: number): boolean {
       continue;
     }
     if (CONNECTORS.has(t)) {
+      if (ownPhrase && i + 1 < start && opensNewPhrase(tokens[i + 1])) return false;
       ownPhrase = false;
       continue;
     }

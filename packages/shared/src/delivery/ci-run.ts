@@ -12,6 +12,12 @@ import { SECRET_NAME } from './recipe.ts';
 export const CI_RUN_CAPABILITY = 'ci-run:1';
 /** Announced with `ci-run:1` by a runner that reports `ci.progress started` when a CI run leaves its CI queue. */
 export const CI_RUN_STARTED_CAPABILITY = 'ci-run-started:1';
+/** Announced with `ci-run:1` by a runner that answers `ci.log.fetch` (the full masked log of one job of a CI run). */
+export const CI_LOG_FETCH_CAPABILITY = 'ci-log-fetch:1';
+/** The most of a job log sent to the browser: its end, after masking (UTF-8 bytes). */
+export const CI_LOG_FETCH_MAX_BYTES = 1_048_576;
+/** How long the server waits for a workstation to answer `ci.log.fetch`. */
+export const CI_LOG_FETCH_TIMEOUT_MS = 15_000;
 /** A job without `timeoutMin`. */
 export const CI_JOB_TIMEOUT_MIN_DEFAULT = 30;
 export const CI_LOG_TAIL_LINES = 200;

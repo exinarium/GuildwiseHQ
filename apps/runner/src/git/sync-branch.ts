@@ -2,10 +2,13 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isSafeGitRef, maskSecrets, REPO_SYNC_REASON_MESSAGE_MAX, type RepoSyncReason } from '@aom/shared';
 import { displayDir, maskHomeIn } from '../home-path.ts';
-import { currentBranch, git, hasRemote, revParse } from './git.ts';
+import { currentBranch, git, hasCommit, hasRemote, redactOriginReason, revParse } from './git.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
+import { originTipStrictIn, withMergeRepo } from './merge-repo.ts';
+import { lastOriginTipSeen } from './origin-seen.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { changedFiles } from './sweep.ts';
+import { withTrustedHistory } from './trusted-history.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**
@@ -146,15 +149,45 @@ export async function syncWorkingBranchUnlocked(input: SyncInput): Promise<SyncR
     );
 
   let fetchError: string | undefined;
-  if (input.fetch !== false) {
-    const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
-    const a = input.auth && url ? await input.auth(url) : { args: [] as string[], env: {} };
+  const url = (await git(repoPath, ['remote', 'get-url', 'origin'])).stdout.trim();
+  const a = input.auth && url ? await input.auth(url) : { args: [] as string[], env: {} };
+  const fetchWb = async (): Promise<void> => {
     const f = await git(repoPath, [...a.args, 'fetch', '--no-tags', 'origin', '--', wb], { env: a.env });
     if (f.exitCode !== 0)
       fetchError = `git fetch failed: ${first(f.stderr) || first(f.stdout) || 'git failed'}`;
-  }
+  };
+  if (input.fetch !== false) await fetchWb();
   let local = await revParse(repoPath, `refs/heads/${wb}`);
-  const remote = await revParse(repoPath, `refs/remotes/origin/${wb}`);
+  // GWP-174: origin's tip from ls-remote in the runner's private repository (noted in origin-seen), never the clone's
+  // refs/remotes/origin/<wb>, which a session can point anywhere
+  let remote: string | null;
+  try {
+    remote = await withMergeRepo(repoPath, (mr) => originTipStrictIn(mr, wb, a));
+  } catch (err) {
+    const why = redactOriginReason(
+      first(String((err as { result?: { stderr?: string } }).result?.stderr ?? '')) ||
+        first(err instanceof Error ? err.message : String(err)),
+    );
+    // origin cannot be asked now: the tip the runner itself last learned from origin stands in (never the clone's refs)
+    const last = await lastOriginTipSeen(repoPath, wb);
+    if (!last || !(await hasCommit(repoPath, last)))
+      return early(
+        withCheckout,
+        'error',
+        'fetch-failed',
+        `could not read origin's ${wb}: ${why}`,
+        fetchError ?? `could not read origin's ${wb}: ${why}`,
+      );
+    fetchError ??= `could not read origin's ${wb}: ${why}`;
+    remote = last;
+  }
+  if (remote && !(await hasCommit(repoPath, remote))) {
+    if (input.fetch === false) await fetchWb();
+    if (!(await hasCommit(repoPath, remote))) {
+      const d = `origin's ${wb} (${remote.slice(0, 10)}) is not in this clone after the fetch${fetchError ? `: ${fetchError}` : ''}`;
+      return early(withCheckout, 'error', 'fetch-failed', d, d);
+    }
+  }
   if (!remote)
     return fetchError
       ? early(
@@ -195,10 +228,20 @@ export async function syncWorkingBranchUnlocked(input: SyncInput): Promise<SyncR
       );
   }
 
-  const counts = await git(repoPath, ['rev-list', '--left-right', '--count', `${local}...${remote}`]);
-  const [aheadN, behindN] = counts.stdout.trim().split(/\s+/).map(Number);
-  let ahead = aheadN ?? 0;
-  let behind = behindN ?? 0;
+  // ahead/behind read in the private repository (the clone's object store is session-writable)
+  const localTip = local;
+  const remoteTip = remote;
+  let counted: [number, number];
+  try {
+    counted = await withTrustedHistory(repoPath, async (h) => [
+      (await h.only(localTip, [remoteTip], undefined, { strictNot: true })).length,
+      (await h.only(remoteTip, [localTip], undefined, { strictNot: true })).length,
+    ]);
+  } catch (err) {
+    const d = `${wb} could not be compared with origin in the runner's private repository: ${err instanceof Error ? err.message : String(err)}`;
+    return early(withCheckout, 'error', 'sync-failed', `${d}; nothing was changed`, d);
+  }
+  let [ahead, behind] = counted;
   const dirty = (await changedFiles(repoPath)).length > 0;
   /** Every result from here on; `why` is required for anything but `updated`. */
   const out = (

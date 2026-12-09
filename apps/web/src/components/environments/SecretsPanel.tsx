@@ -1,4 +1,4 @@
-import type { DeliverySettingsResponse } from '@aom/shared';
+import { type DeliverySettingsResponse, reservedBuildArgReason } from '@aom/shared';
 import { useState } from 'react';
 import { useSetDeploySecret } from '../../api/queries/delivery.ts';
 import { useProjectWorkstations } from '../../api/queries/phases.ts';
@@ -38,6 +38,8 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
       )}
       {names.map((n) => {
         const h = held(n);
+        // every secret is exported to the deploy script under its own name: a reserved one is never set
+        const reserved = reservedBuildArgReason(n);
         return (
           <div key={n} className="mt-2 flex flex-wrap items-end gap-2">
             <div className="min-w-48 flex-1">
@@ -48,15 +50,22 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
                 value={values[n] ?? ''}
                 placeholder={h ? 'set: type to replace' : 'not set on this workstation'}
                 hint={h ? `Set ${formatDateTime(h.setAt)}` : undefined}
+                error={
+                  reserved
+                    ? `The secret ${n} cannot be used: ${reserved}. Rename it in the environment's setup.`
+                    : undefined
+                }
+                disabled={!!reserved}
                 data-testid={`deploy-secret-${n}`}
                 onChange={(e) => setValues((c) => ({ ...c, [n]: e.target.value }))}
               />
             </div>
             <Button
-              disabled={!values[n] || !target || !canSealHere()}
+              disabled={!!reserved || !values[n] || !target || !canSealHere()}
               loading={set.isPending}
               data-testid={`deploy-secret-save-${n}`}
               onClick={() =>
+                !reserved &&
                 set.mutate(
                   { workstationId: target, name: n, value: values[n] ?? '' },
                   {

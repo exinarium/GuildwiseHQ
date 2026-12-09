@@ -916,7 +916,7 @@ Change it on Approvals on this computer, "What this computer allows": **Switch t
 - the runner's code folders (`repoRoots` of the runner config) added to "The most DevOps may get" (ceiling folders), each checked as the Approvals page checks a folder; a refused folder is left out and the block says why;
 - dependency installs without asking for exactly the project repositories the server offered at that moment (`dependencyInstallRepos` in `policy.json`, keyed by the normalized remote). Install scripts still follow line 5.
 
-Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard.
+Typing `I accept the Standard profile` exactly accepts all of it at once. Enter, or anything else, is Strict and writes nothing (the policy stays as in 1.10.x). After the block the usual screen follows, with a new line 0 (Standard / Strict); every line can still be narrowed there, for example a helper set back to No. Typing `0` on the screen asks the sentence again under Strict, or offers "keep Standard / Strict" under Standard. Choosing Strict there sets the rows the sentence turned on (the DevOps helpers and line 7) back to what they showed before, unless you changed them by hand after the sentence, and says which rows it set back.
 
 There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
 
@@ -2750,6 +2750,13 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
 - The job's database password is masked in its logs and result while the job runs, and dropped from the mask list
   when the job ends (what was written stays masked).
 - Logs: `<data dir>/logs/ci/<runId>/<n>-<job>.log`, masked; the last 50 runs are kept.
+- Full log in the browser: the server sends `ci.log.fetch { requestId, runId, job, deadlineMs }` (live, not acked) to
+  the workstation that ran the run; the runner announces `ci-log-fetch:1` with `ci-run:1` and the server refuses an
+  older runner up front ("needs an update"). The runner finds the file only from the run id and the job index (it lists
+  `logs/ci/<runId>/` and takes the regular file named `<n>-<slug>.log`; symlinks are not followed, no path is ever taken
+  from the message), masks it like the tail (secrets redacted, ANSI codes stripped) and answers
+  `ci.log.fetch.result` with at most the last 1 MiB, the file's total size and `truncated`. A cut log starts on a line
+  boundary. Once the run's logs are pruned it answers `not_found`. The server stores nothing; it waits 15 s.
 - Secrets: a job gets one only with the server grant, a stored value (`deploy.secret.set`) and a local yes for exactly
   this CI checks version: the held kind `ci.secret_release` (passkey-approvable). Any change of the CI checks asks again.
   A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it

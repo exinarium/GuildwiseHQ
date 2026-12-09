@@ -69,6 +69,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { hashtagPools } from '../blog/hashtag-pools.ts';
 import { loadReleases } from '../blog/releases.ts';
 import type { Ctx } from '../context.ts';
+import { connectHeld } from '../db/pool.ts';
 import { exec, iso, one, type Row, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
@@ -735,7 +736,7 @@ const metaOf = (script: VideoScript, privacy?: VideoPostMeta['privacy']): VideoP
 });
 
 export async function withLock<T>(ctx: Ctx, key: string, fn: () => Promise<T>): Promise<T> {
-  const lock = await ctx.pool.connect();
+  const lock = await connectHeld(ctx.pool, 'video-posts withLock');
   try {
     await lock.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
     return await fn();

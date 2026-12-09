@@ -5,6 +5,7 @@ import {
   DELIVERY_DIR,
   type DeliveryRecipeDto,
   DeliverySetupSchema,
+  earlierScriptsOf,
   type LintItem,
   lintHasErrors,
   lintRecipe,
@@ -218,17 +219,34 @@ export function guidedState(
   // hand edit (a hand edit cannot be told apart from the difference between compilers, so none is reported).
   if (parsed.data.generator !== SETUP_GENERATOR)
     return { setup: parsed.data, handEdited: [], outdated: true };
-  const compiled = compileSetup(parsed.data);
+  // the reserved-name check is for saving; what is on disk is classified whatever its names
+  const compiled = compileSetup(parsed.data, { skipNameChecks: true });
   if (!compiled.ok) return { setup: parsed.data, handEdited: [], outdated: false };
   const handEdited: string[] = [];
-  for (const e of parsed.data.environments) {
+  let older = false;
+  for (const e of compiled.setup.environments) {
     if (e.mode !== 'guided') continue;
     const path = `scripts/${e.name}.sh`;
     const want = compiled.files.find((f) => f.path === path);
     const have = files.find((f) => f.path === path);
-    if (!want || !have || sha256Hex(want.content) !== have.sha256) handEdited.push(e.name);
+    if (want && have && sha256Hex(want.content) === have.sha256) continue;
+    // what an earlier release of this same generator wrote is "an improved version is available" too, not a hand edit
+    if (have && earlierScriptsOf(compiled.setup, e).some((x) => sha256Hex(x) === have.sha256)) {
+      older = true;
+      continue;
+    }
+    handEdited.push(e.name);
   }
-  return { setup: parsed.data, handEdited, outdated: false };
+  return { setup: parsed.data, handEdited, outdated: older };
+}
+
+/** Does the stored row class the scripts as `guided` does (the same hand-edited environments, and older or not)? */
+function sameClassification(cur: Row, guided: { handEdited: string[]; outdated: boolean }): boolean {
+  const stored = new Set((cur.hand_edited ?? []) as string[]);
+  const sameHandEdited =
+    stored.size === guided.handEdited.length && guided.handEdited.every((e) => stored.has(e));
+  const storedOlder = ((cur.lint ?? []) as LintItem[]).some((l) => l.code === 'generator_outdated');
+  return sameHandEdited && storedOlder === guided.outdated;
 }
 
 /** What the workstation found in `delivery/`: recorded as an observation, with a drift event when it is not what was approved. */
@@ -245,14 +263,19 @@ export async function observeRecipe(
   const vault = await projectVault(ctx.pool, projectId);
   if (!project || !vault) return { recorded: false };
   const cur = await loadRecipeRow(ctx.pool, projectId);
+  const guided = inspected.present
+    ? guidedState((inspected as { setup?: unknown }).setup, inspected.files)
+    : { setup: null, handEdited: [], outdated: false };
   // The same content again changes nothing: a vault sync asks often, and a commit that touched other files of the vault leaves
   // the hash of `delivery/` as it was (the approval is pinned to the commit that was observed when its hash first appeared).
-  if (
-    cur &&
+  // Only when this server now classes the scripts differently (hand-edited, or made by an earlier generator) is the same
+  // content recorded again, with the commit it was first seen at, so a stored row follows the classification.
+  const sameContent =
+    !!cur &&
     cur.observed_hash === (inspected.present ? inspected.hash : null) &&
-    cur.present === inspected.present
-  )
-    return { recorded: false, status: cur.status };
+    cur.present === inspected.present;
+  const reclassified = sameContent && !!cur && !sameClassification(cur, guided);
+  if (sameContent && !reclassified) return { recorded: false, status: cur?.status };
   // files that an operator reset away are not brought back by the vault still holding them
   if (
     inspected.present &&
@@ -262,9 +285,6 @@ export async function observeRecipe(
   )
     return { recorded: false, status: cur.status };
   const recipe = (inspected.present ? inspected.recipe : null) as Recipe | null;
-  const guided = inspected.present
-    ? guidedState((inspected as { setup?: unknown }).setup, inspected.files)
-    : { setup: null, handEdited: [], outdated: false };
   const lint = await serverLint(
     ctx.pool,
     project.org_id,
@@ -291,7 +311,8 @@ export async function observeRecipe(
     });
   const recipeId = cur?.id ?? randomUUID();
   const scope = projectScope(project.org_id, projectId);
-  const drifted = !!cur?.approved_hash && inspected.present && cur.approved_hash !== inspected.hash;
+  const drifted =
+    !reclassified && !!cur?.approved_hash && inspected.present && cur.approved_hash !== inspected.hash;
   const events: AppendInput[] = [
     {
       streamId: streamId.project(projectId),
@@ -303,7 +324,7 @@ export async function observeRecipe(
           projectId,
           vaultId: vault.vaultId,
           path: `${vault.folder}/${DELIVERY_DIR}`,
-          vaultCommit: inspected.vaultCommit,
+          vaultCommit: reclassified ? (cur?.observed_commit ?? inspected.vaultCommit) : inspected.vaultCommit,
           hash: inspected.hash,
           present: inspected.present,
           recipe,
@@ -338,6 +359,8 @@ export async function observeRecipe(
       : []),
   ];
   await ctx.store.append(events);
+  // nothing new to approve when only the classification changed
+  if (reclassified) return { recorded: true, status: cur?.status };
   const status = !inspected.present
     ? 'absent'
     : drifted

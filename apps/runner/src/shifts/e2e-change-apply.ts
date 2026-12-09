@@ -74,7 +74,7 @@ export async function routeRefusedE2eEdit(input: E2eRouteInput): Promise<E2eRout
   if (problem) return { routed: false, reason: `cannot record the entry: ${problem}` };
 
   const restored = await restoreOwnPaths(guard, refused);
-  if (!restored) return { routed: false, reason: 'HEAD left the shift history' };
+  if (!restored) return { routed: false, reason: 'HEAD left the shift history, or it could not be read' };
   if (restored.kept.length > 0)
     return { routed: false, reason: `not the shift's own change: ${restored.kept.join(', ')}` };
 

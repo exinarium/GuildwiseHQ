@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -213,6 +213,64 @@ describe('setup: the Standard block (A12.4)', () => {
     writePolicy(policyPath(m.home), m.policy());
     await runSetup(m.deps(prompter('')), opts());
     expect(readFileSync(policyPath(m.home), 'utf8')).toBe(before);
+  });
+});
+
+describe('setup: item 0 narrowed back to Strict after the sentence', () => {
+  const after = (out: string[], line: string) => out.slice(out.indexOf(line) + 1);
+
+  it('saves Strict with the helper and item 7 at their defaults, and says which rows were reset', async () => {
+    const m = machine();
+    await runSetup(m.deps(prompter(STANDARD_ACCEPT_PHRASE, ['0'], '2')), opts());
+    const p = m.policy();
+    expect(p.devops.agents).toEqual({});
+    expect('devopsInstall' in p).toBe(false);
+    expect('trustProfile' in p).toBe(false);
+    expect('dependencyInstallRepos' in p).toBe(false);
+    const line = 'Strict: rows 1a, 7 were set back to their defaults.';
+    expect(m.out).toContain(line);
+    const screen = after(m.out, line);
+    expect(screen.some((l) => / 1a .*\bNo$/.test(l))).toBe(true);
+    expect(screen.some((l) => / 7 .*As set on the website$/.test(l))).toBe(true);
+    // same as a fresh Strict setup
+    const b = machine();
+    await runSetup(b.deps(prompter('')), opts());
+    expect(strip(p)).toEqual(strip(b.policy()));
+  });
+
+  it('a helper confirmed by hand after the sentence is kept; only item 7 is reset', async () => {
+    const m = machine();
+    await runSetup(m.deps(prompter(STANDARD_ACCEPT_PHRASE, ['1a', '0'], '2')), opts());
+    const p = m.policy();
+    expect(p.devops.agents).toEqual({ [ORG_A]: AGENT_A });
+    expect('devopsInstall' in p).toBe(false);
+    expect('trustProfile' in p).toBe(false);
+    expect(m.out).toContain('Strict: row 7 was set back to its default.');
+  });
+
+  it('choosing Standard again with the sentence pre-sets both rows again', async () => {
+    const m = machine();
+    await runSetup(m.deps(prompter(STANDARD_ACCEPT_PHRASE, ['0', '0'], '2')), opts());
+    const p = m.policy();
+    expect(p.trustProfile).toBe('standard');
+    expect(p.devops.agents).toEqual({ [ORG_A]: AGENT_A });
+    expect(p.devopsInstall).toBe(true);
+    expect(p.dependencyInstallRepos).toEqual({ [WEBSITE]: true });
+  });
+
+  it('writes nothing before save', async () => {
+    const m = machine();
+    const file = policyPath(m.home);
+    const seen: boolean[] = [];
+    const p = prompter(STANDARD_ACCEPT_PHRASE, ['0'], '2');
+    const text = p.text.bind(p);
+    p.text = async (q, def) => {
+      if (/Press Enter to accept/.test(q)) seen.push(existsSync(file));
+      return text(q, def);
+    };
+    await runSetup(m.deps(p), opts());
+    expect(seen).toEqual([false, false]);
+    expect(m.policy().devops.agents).toEqual({});
   });
 });
 

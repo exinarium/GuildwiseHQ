@@ -2834,9 +2834,13 @@ export class ShiftSupervisor {
           );
         if (r.skipped) {
           holdCommit = await uncommittedOutOfScope(input);
+          const why =
+            r.skipped.reason === 'history_unreadable'
+              ? `The out-of-scope discard was skipped: the shift's commits could not be read in the runner's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
+              : `The out-of-scope discard was skipped: HEAD moved from ${r.skipped.from.slice(0, 8)} to ${r.skipped.to.slice(0, 8)} ` +
+                `outside this shift's commits (a reset, rebase or rewrite of ${s.worktree.branchName}). Nothing was reverted.`;
           const text =
-            `The out-of-scope discard was skipped: HEAD moved from ${r.skipped.from.slice(0, 8)} to ${r.skipped.to.slice(0, 8)} ` +
-            `outside this shift's commits (a reset, rebase or rewrite of ${s.worktree.branchName}). Nothing was reverted.` +
+            why +
             (holdCommit.length > 0
               ? ` These out-of-scope files were left uncommitted: ${holdCommit.slice(0, 10).join(', ')}.`
               : '');

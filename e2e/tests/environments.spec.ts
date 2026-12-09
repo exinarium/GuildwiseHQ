@@ -534,6 +534,18 @@ test.describe('Environments: user journeys (mocked world)', () => {
     await expect(settings).not.toContainText('RUNNER_RELEASE cannot be used');
   });
 
+  test('18c. a server build-here script from an earlier release shows as an improved version, not edited by hand', async ({
+    browser,
+  }) => {
+    test.skip(!MSW, 'needs the mocked world');
+    const page = await openAs(browser, { scenario: 'improved-build' });
+    await goEnv(page);
+    await expect(tid(page, 'setup-improved')).toContainText(
+      'An improved version of these steps is available',
+    );
+    await expect(page.getByText('Edited by hand')).toHaveCount(0);
+  });
+
   test('10. card test copies: the Test copies card says where they run and what is running; without start steps it says so', async ({
     browser,
   }) => {

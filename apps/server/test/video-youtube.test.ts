@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import type { VideoScript } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
-import { publishPost, submitPost } from '../src/commands/blog.ts';
+import { blogStreamVersion, publishPost, submitPost } from '../src/commands/blog.ts';
 import { recordComposedCover, setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
 import { socialTick } from '../src/commands/social.ts';
 import {
@@ -490,6 +490,7 @@ describe('review and upload', () => {
       coverImages([200, 10, 10]),
       { backgroundKey: bp?.content.coverImage.generated.assetKey, title: bp?.title },
       {},
+      await blogStreamVersion(t.app.ctx.pool, bp?.id),
     );
     const p = await approved('article', 'long', gen.slug);
     expect('youtubeThumbnailUrl' in p).toBe(false);

@@ -314,6 +314,21 @@ export interface CiRunDto {
   durationMs: number | null;
 }
 
+/** The full masked log of one job of a CI run, read live from the workstation that ran it. Nothing is stored. */
+export interface CiRunLogDto {
+  runId: string;
+  job: number;
+  jobName: string;
+  /** Masked; the end of the log when `truncated`. */
+  text: string;
+  /** Size of the log on the workstation (bytes). */
+  totalBytes: number;
+  /** Bytes in `text` (UTF-8). */
+  shownBytes: number;
+  truncated: boolean;
+  computer: string | null;
+}
+
 export const RunCiRequestSchema = z.object({
   /** A full sha (absent: the head of the repository's working branch). */
   commit: z.string().regex(FULL_SHA).optional(),

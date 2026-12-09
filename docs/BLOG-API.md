@@ -473,8 +473,8 @@ Super admin routes (session cookie, platform accounts only):
 
 `GET /api/v1/social/shares` rows carry `source` (`blog` or `social`) and either `slug` (blog) or `ref` (the version).
 
-**For a hosting business's drafter** (exported from the server, no route): `submitSocialPost(ctx, { kind, ref, content },
-origin, status)` in `commands/social-posts.ts` (idempotent per release; `origin` `{ system: 'blog-writer' }`, `status`
+**For a hosting business's drafter** (exported from the server, no route): `submitSocialPost(ctx, { kind, ref, content, artDirection? },
+origin, status)` in `commands/social-posts.ts` (idempotent per release; the optional `artDirection` follows the rule of "Picture brief": a bad brief never fails the post and is reported in the result's `artDirectionDropped`, a good one is stored and returned on the post as `artDirection`, and it does not change the release cover; `origin` `{ system: 'blog-writer' }`, `status`
 `'in_review'`), `newestUnannouncedRelease(ctx, maxAgeDays)`, `loadReleases(ctx)` and `getRelease(version)` in
 `blog/releases.ts`. The web app has a `ReleaseDrafter` extension slot (`{ version, onDone }`), shown next to "Write by hand"
 in Platform > Blog > Releases. The blog writer setting `releasePosts` (default on) tells a drafter whether to draft for each

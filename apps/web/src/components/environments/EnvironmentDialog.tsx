@@ -396,9 +396,14 @@ export function EnvironmentDialog({
         : null,
     [answers.role, answers.name, baseSetup],
   );
+  // one value for the release-copy checkbox and the environment that is saved, so what is shown is what is saved
+  const signedRunner =
+    s.targets.find((t) => t.name.toLowerCase() === answers.targetName.toLowerCase())?.signing?.required ===
+    true;
   const env = useMemo(
-    () => buildEnv({ ...answers, hosting, workstationId: wsId, testEnv: testEnvName }, homeDir),
-    [answers, hosting, wsId, testEnvName, homeDir],
+    () =>
+      buildEnv({ ...answers, hosting, workstationId: wsId, testEnv: testEnvName }, homeDir, { signedRunner }),
+    [answers, hosting, wsId, testEnvName, homeDir, signedRunner],
   );
   const proposed = useMemo(() => withEnv(baseSetup, env), [baseSetup, env]);
   const changes = useMemo(
@@ -832,10 +837,7 @@ export function EnvironmentDialog({
           ) : (
             <DockerDetails
               projectId={projectId}
-              signedRunner={
-                s.targets.find((t) => t.name.toLowerCase() === answers.targetName.toLowerCase())?.signing
-                  ?.required === true
-              }
+              signedRunner={signedRunner}
               answers={answers}
               set={set}
               stack={chosenStack}

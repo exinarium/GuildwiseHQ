@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Generated blog covers are on. The image model is pinned to Stable Diffusion XL base 1.0 at revision `462165984030d82259a11f4367a4eed129e94a7b`. On the devbox the first image job downloads about 7 GB into `/data/guildwise-render/image-weights`, verifies every file by its SHA-256, and keeps the files across restarts and upgrades. Nothing to do: the download happens once, and a file that does not match its digest is refused.
+
 ## [1.11.0] - 2026-12-08
 
 ### Security
