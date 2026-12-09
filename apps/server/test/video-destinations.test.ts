@@ -1023,7 +1023,11 @@ describe('errors', () => {
       const s = await share(p.id, 'instagram');
       expect(s?.status).toBe('sent');
       expect(copy.calls).toBe(2);
-      expect(igFiles().slice(1).every((x) => /\/instagram-reels\.mp4$/.test(x as string))).toBe(true);
+      expect(
+        igFiles()
+          .slice(1)
+          .every((x) => /\/instagram-reels\.mp4$/.test(x as string)),
+      ).toBe(true);
       expect(igFiles()).toHaveLength(3);
       expect(s?.detail?.igFallback).toMatchObject({ status: 'accepted', file: null });
     });

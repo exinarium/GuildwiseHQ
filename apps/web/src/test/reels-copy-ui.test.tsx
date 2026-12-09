@@ -38,7 +38,9 @@ describe('Reels copy UI', () => {
     );
   });
   it('a share that failed after the copy was made can be retried; an accepted copy still needs a re-render', () => {
-    expect(needsRerender(share({ fileRejection: 'rejected_compliant', reelsCopy: copy('made') }))).toBe(false);
+    expect(needsRerender(share({ fileRejection: 'rejected_compliant', reelsCopy: copy('made') }))).toBe(
+      false,
+    );
     expect(needsRerender(share({ fileRejection: 'rejected_compliant', reelsCopy: copy('accepted') }))).toBe(
       true,
     );
