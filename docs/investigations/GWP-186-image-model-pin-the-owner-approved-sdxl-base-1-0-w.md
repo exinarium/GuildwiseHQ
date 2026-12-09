@@ -1,8 +1,13 @@
 # GWP-186: Pin the owner-approved SDXL base 1.0 weights
 
-Status: design written. **The pin table is not filled in yet.** huggingface.co is not reachable from the design sandbox,
-so none of the values below have been read. The table must be filled from Hugging Face and approved by the owner before
-anything is pinned (see "Gate" below).
+Status: design written, **pin table filled in** (see "Pin table"). The values were collected from huggingface.co by the
+owner with the "Value collection" commands below and posted in the card thread on 2026-12-09. They are copied into the
+table unchanged and checked for internal consistency (see "Checks on the posted values"). The table goes to the owner as
+a blocking design approval. Nothing is pinned before the owner approves this exact table on the Desk (see "Gate").
+
+Update 2026-12-09 (third resume): the owner ran the collection (read-only API plus the small files hashed locally,
+huggingface.co only) and posted `REV=462165984030d82259a11f4367a4eed129e94a7b` and 18 rows of path, bytes and SHA-256.
+The DevOps request was closed as no longer needed. The history below is kept for the record.
 
 Update 2026-12-09: option B was chosen (DevOps runs the "Value collection" commands outside the sandbox, huggingface.co
 only, and posts the raw output in the card thread). Opening huggingface.co in the design sandbox (option A) was ruled
@@ -156,34 +161,55 @@ Checks before the table goes for approval:
 
 Model: `stabilityai/stable-diffusion-xl-base-1.0`, fp16 diffusers layout.
 
-**Revision:** `<40-hex commit: NOT YET COLLECTED>`
+**Revision:** `462165984030d82259a11f4367a4eed129e94a7b`
 
 | # | Path | Bytes | SHA-256 | Source |
 | --- | --- | --- | --- | --- |
-| 1 | `model_index.json` | — | — | local hash |
-| 2 | `scheduler/scheduler_config.json` | — | — | local hash |
-| 3 | `text_encoder/config.json` | — | — | local hash |
-| 4 | `text_encoder/model.fp16.safetensors` | — | — | LFS oid |
-| 5 | `text_encoder_2/config.json` | — | — | local hash |
-| 6 | `text_encoder_2/model.fp16.safetensors` | — | — | LFS oid |
-| 7 | `tokenizer/vocab.json` | — | — | local hash (or LFS oid if the API reports one) |
-| 8 | `tokenizer/merges.txt` | — | — | local hash (or LFS oid) |
-| 9 | `tokenizer/special_tokens_map.json` | — | — | local hash |
-| 10 | `tokenizer/tokenizer_config.json` | — | — | local hash |
-| 11 | `tokenizer_2/vocab.json` | — | — | local hash (or LFS oid) |
-| 12 | `tokenizer_2/merges.txt` | — | — | local hash (or LFS oid) |
-| 13 | `tokenizer_2/special_tokens_map.json` | — | — | local hash |
-| 14 | `tokenizer_2/tokenizer_config.json` | — | — | local hash |
-| 15 | `unet/config.json` | — | — | local hash |
-| 16 | `unet/diffusion_pytorch_model.fp16.safetensors` | — | — | LFS oid |
-| 17 | `vae/config.json` | — | — | local hash |
-| 18 | `vae/diffusion_pytorch_model.fp16.safetensors` | — | — | LFS oid |
+| 1 | `model_index.json` | 609 | `6d7b93508390ab91ac5bfbe4aeb4dc2d83f7bb1b05fb069d714b5b0c75f70d44` | local hash |
+| 2 | `scheduler/scheduler_config.json` | 479 | `af3e45a949aff8b8341ab8b811429ec03fee857a700a1d9477363e4fff9666e2` | local hash |
+| 3 | `text_encoder/config.json` | 565 | `39b8b2e4b1949e36969caa425b6c81c68bace99198dd9078ce05d16ad401fe7f` | local hash |
+| 4 | `text_encoder/model.fp16.safetensors` | 246144152 | `660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd` | LFS oid |
+| 5 | `text_encoder_2/config.json` | 575 | `a892d1c3a69a7e9247a24de2bc1d5891e3109a54696e53be20093af671072c34` | local hash |
+| 6 | `text_encoder_2/model.fp16.safetensors` | 1389382176 | `ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4` | LFS oid |
+| 7 | `tokenizer/vocab.json` | 1059962 | `e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349` | local hash |
+| 8 | `tokenizer/merges.txt` | 524619 | `9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a` | local hash |
+| 9 | `tokenizer/special_tokens_map.json` | 472 | `c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac` | local hash |
+| 10 | `tokenizer/tokenizer_config.json` | 737 | `19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563` | local hash |
+| 11 | `tokenizer_2/vocab.json` | 1059962 | `e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349` | local hash |
+| 12 | `tokenizer_2/merges.txt` | 524619 | `9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a` | local hash |
+| 13 | `tokenizer_2/special_tokens_map.json` | 460 | `f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6` | local hash |
+| 14 | `tokenizer_2/tokenizer_config.json` | 725 | `c9d23941f76a41cbd50eda9290f57be7828f0a7a677939e9ef181f7e12bd1bdf` | local hash |
+| 15 | `unet/config.json` | 1680 | `30ebc70750223e59006f7f2b4e1e6c102570aa19a9c4ae3e1fbe7591332dbae6` | local hash |
+| 16 | `unet/diffusion_pytorch_model.fp16.safetensors` | 5135149760 | `83e012a805b84c7ca28e5646747c90a243c65c8ba4f070e2d7ddc9d74661e139` | LFS oid |
+| 17 | `vae/config.json` | 642 | `0b331c8ac22ded5f9997a144a575c1d113d6169aff262c353f39015bd24a6264` | local hash |
+| 18 | `vae/diffusion_pytorch_model.fp16.safetensors` | 167335342 | `bcb60880a46b63dea58e9bc591abe15f8350bde47b405f9c38f4be70c6161e68` | LFS oid |
 
-Every URL is `https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/<revision>/<path>`.
+Every URL is `https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/<path>`.
+
+`imageModelVersion()` after the pin: `sdxl-base-1.0+462165984030`.
+
+### Checks on the posted values
+
+The owner's collection reported: 18 paths, all files; LFS sizes match; local sizes match the API; safetensors total
+6,938,011,430 bytes. Checked again on the copied table, without any network access:
+
+- The revision is 40 lowercase hex. All 18 digests are 64 lowercase hex. All 18 sizes are positive integers.
+- The path set is exactly the 18 paths of the `IMAGE_MODEL` comment, with no extra and none missing. Every path ends in
+  `.json`, `.txt` or `.safetensors`.
+- The four safetensors sizes add up to 246,144,152 + 1,389,382,176 + 5,135,149,760 + 167,335,342 = 6,938,011,430 bytes
+  (about 6.9 GB, the card's "about 7 GB"). With the 14 small files the download is 6,941,187,536 bytes.
+- `tokenizer/` and `tokenizer_2/` share the same `vocab.json` and `merges.txt` (same size and digest). That is expected:
+  both SDXL text encoders use the same CLIP BPE vocabulary. Their `special_tokens_map.json` and
+  `tokenizer_config.json` differ (the second tokenizer uses a different pad token), which is also expected.
+- Every value fits `pinProblems()` as written: no row would be refused by its format.
+
+These checks cannot prove the values are what Hugging Face serves. Only the collection from huggingface.co does that,
+and the digest check in `ensureWeights()` refuses any file that does not match at download time.
 
 ## Gate
 
-1. The table above is filled in from Hugging Face only (option A or B).
+1. The table above is filled in from Hugging Face only. Done: collected by the owner from huggingface.co and posted in
+   the card thread on 2026-12-09.
 2. The filled table is raised to the owner as a blocking design approval. The owner approves that exact table on the
    Desk, quoting or naming the revision.
 3. Only then does the card go to build. The builder copies the approved values character for character. Any value that
