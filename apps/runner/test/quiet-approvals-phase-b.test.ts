@@ -141,7 +141,12 @@ describe('R4-B2: the Docker gatekeeper', () => {
     const root = realpathSync(tmp('aom-dk-'));
     const scratch = join(root, 'agents', 'a', 'devops', 'r1');
     mkdirSync(join(scratch, 'sub'), { recursive: true });
-    const gate = new DockerGate({ instance: 'inst-1', bindRoots: [scratch], containerEgress: false });
+    const gate = new DockerGate({
+      instance: 'inst-1',
+      bindRoots: [scratch],
+      containerEgress: false,
+      owner: { requestId: 'req-1', shiftId: 'shift-1' },
+    });
     gate.networks.add('gw-net');
     return { root, scratch, gate };
   };
@@ -185,7 +190,12 @@ describe('R4-B2: the Docker gatekeeper', () => {
 
   it('a bind root swapped for a link to elsewhere is refused (the daemon resolves paths itself)', () => {
     const { gate, root } = env();
-    const g2 = new DockerGate({ instance: 'i', bindRoots: [join(root, 'link')], containerEgress: false });
+    const g2 = new DockerGate({
+      instance: 'i',
+      bindRoots: [join(root, 'link')],
+      containerEgress: false,
+      owner: { requestId: 'req-1', shiftId: 'shift-1' },
+    });
     symlinkSync('/etc', join(root, 'link'));
     expect(g2.createContainer({ Image: 'x', HostConfig: { Binds: [`${join(root, 'link')}:/w`] } }).ok).toBe(
       false,
@@ -197,7 +207,12 @@ describe('R4-B2: the Docker gatekeeper', () => {
     const { gate } = env();
     const n = gate.createNetwork({ Name: 'tests', Internal: false });
     expect(n.ok && (n.body as { Internal: boolean }).Internal).toBe(true);
-    const open = new DockerGate({ instance: 'i', bindRoots: [], containerEgress: true }).createNetwork({
+    const open = new DockerGate({
+      instance: 'i',
+      bindRoots: [],
+      containerEgress: true,
+      owner: { requestId: 'req-1', shiftId: 'shift-1' },
+    }).createNetwork({
       Name: 't',
       Internal: false,
     });
@@ -244,7 +259,13 @@ describe('R4-B2: the Docker gatekeeper', () => {
     const proxy = await startDockerProxy({
       socketPath,
       upstream,
-      policy: { instance: 'inst-1', bindRoots: [], containerEgress: false },
+      policy: {
+        instance: 'inst-1',
+        bindRoots: [],
+        containerEgress: false,
+        owner: { requestId: 'req-1', shiftId: 'shift-1' },
+        now: () => Date.parse('2026-01-01T00:00:00Z'),
+      },
     });
     const call = (method: string, path: string, body?: string, headers: Record<string, string> = {}) =>
       new Promise<number>((resolve) => {
@@ -272,7 +293,13 @@ describe('R4-B2: the Docker gatekeeper', () => {
     expect(seen.at(-1)?.body).toBe(
       JSON.stringify({
         Image: 'redis',
-        Labels: { a: 'b', [LABEL]: 'inst-1' },
+        Labels: {
+          a: 'b',
+          [LABEL]: 'inst-1',
+          'guildwise.devops.request': 'req-1',
+          'guildwise.devops.shift': 'shift-1',
+          'guildwise.devops.created': '2026-01-01T00:00:00.000Z',
+        },
         // no network named: the gatekeeper's own internal network (made first), never the default bridge
         HostConfig: { NetworkMode: proxy.gate.defaultNetworkName },
       }),
@@ -570,7 +597,13 @@ describe('Rework 1 (REVIEW B1): the gatekeeper holes, one test each', () => {
     const proxy = await startDockerProxy({
       socketPath,
       upstream,
-      policy: { instance: 'i', bindRoots: [], roBindRoots: [card], containerEgress: false },
+      policy: {
+        instance: 'i',
+        bindRoots: [],
+        roBindRoots: [card],
+        containerEgress: false,
+        owner: { requestId: 'req-1', shiftId: 'shift-1' },
+      },
     });
     const call = (method: string, path: string, body?: unknown) =>
       new Promise<number>((resolve) => {

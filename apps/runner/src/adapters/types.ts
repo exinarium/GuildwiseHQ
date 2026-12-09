@@ -190,7 +190,12 @@ export interface ShiftStartInput {
    * quiet-approvals phase B (R4-B2): Docker for an outer-box session, through the gatekeeper only: the real daemon socket
    * (never in the box), this runner's label, and whether test containers may reach the internet (the local ceiling).
    */
-  dockerGate?: { upstream: string; instance: string; containerEgress: boolean };
+  dockerGate?: {
+    upstream: string;
+    instance: string;
+    containerEgress: boolean;
+    owner?: { requestId: string; shiftId: string; cardRef?: string };
+  };
   /** Rework 1 (REVIEW S3): the outer box's way out besides the model and the registries (git remotes, deploy targets). */
   outerEgress?: { hosts: string[]; endpoints: string[]; privateEndpoints: string[] };
   /**

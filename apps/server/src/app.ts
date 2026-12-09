@@ -45,6 +45,7 @@ import { registerBudgetHook } from './commands/budgets.ts';
 import { registerDecisionHook } from './commands/decisions.ts';
 import { registerDefinitionHook } from './commands/designer.ts';
 import { registerDevopsMembershipHook } from './commands/devops.ts';
+import { createDevopsClosedReactor } from './commands/devops-closed.ts';
 import { registerDevopsQuestionHook } from './commands/devops-routing.ts';
 import { createFormsOfflineService } from './commands/forms-offline.ts';
 import { registerProviderCapHook } from './commands/org-provider-keys.ts';
@@ -474,6 +475,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   store.intercept(createCostStampInterceptor());
   // Backlog items linked to a card drop when it finishes (and are unlinked when it is cancelled), whichever path ended it.
   store.react(createBacklogLinkReactor(ctx));
+  store.react(createDevopsClosedReactor(ctx));
   app.decorate('ctx', ctx);
   app.decorateRequest('auth', null);
 
