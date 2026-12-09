@@ -7,7 +7,6 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, E2E_DIR, paths } from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
-import { git, makeVault } from '../support/vault.ts';
 
 // Storage connections (Organization settings > Storage): an Owner adds a local folder on their own workstation, connects
 // it, tests it, renames and removes it. The folder path is sealed in the browser for the workstation and the runner keeps
@@ -426,43 +425,6 @@ test('S3: the store is back, rename and remove the connection; the sealed keys l
   await expect(row).toContainText('Archive bucket');
   await removeConnection(s3Id);
   await stopS3();
-});
-
-// ------------------------------------------------------------------------------------------------ vault folder
-
-test('vault: a folder in the organization vault connects, tests without leaving a commit, and is removed', async () => {
-  const fixture = makeVault('storage', { 'README.md': 'storage vault\n' });
-  const reg = await api.post('/api/vaults', {
-    data: { kind: 'org', name: 'Firm vault', remoteUrl: fixture.origin, syncIntervalSec: 2 },
-  });
-  expect(reg.status(), await reg.text()).toBe(201);
-  const vaultId = (await q<{ id: string }>('SELECT id FROM vaults WHERE remote_url=$1', [fixture.origin]))[0]
-    ?.id as string;
-  const clone = join(HOME, 'vaults', vaultId);
-  await waitFor(
-    'the vault is cloned on the workstation',
-    async () => existsSync(join(clone, 'README.md')),
-    (b) => b,
-    60_000,
-  );
-  const head = git(fixture.origin, 'rev-parse', 'main').trim();
-
-  const id = await addConnection('vault', 'Firm vault documents');
-  const dialog = page.getByTestId('storage-connect-dialog');
-  await dialog.getByLabel('Vault', { exact: true }).selectOption({ label: 'Firm vault' });
-  await dialog.getByLabel('Folder inside the vault').fill('client-documents');
-  await page.getByTestId('storage-seal-connect').click();
-  await expect(dialog).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByTestId(`storage-state-${id}`)).toHaveText('Connected', { timeout: 20_000 });
-
-  expect((await runTest(id)).state).toBe('done');
-  await expect(page.getByTestId('storage-test-ok')).toHaveText('Test passed.');
-  // the probe file is gone and was never committed or pushed
-  const probeDir = join(clone, 'client-documents');
-  expect(existsSync(probeDir) ? readdirSync(probeDir) : []).toEqual([]);
-  expect(git(fixture.origin, 'rev-parse', 'main').trim()).toBe(head);
-
-  await removeConnection(id);
 });
 
 // ------------------------------------------------------------------------------------------------ OAuth kinds

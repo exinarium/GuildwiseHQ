@@ -44,13 +44,13 @@ anyone: when a check fails, step 10 says whom to ask for what.
    go to step 10. `--no-hosted` skips the hosted build and TLS proxy checks.
 6. **Full suite**, in one Bash call (the harness's own listeners live only in that call):
    `aom-env --timeout 40 -- sh -c 'pnpm -C e2e full:shift; pnpm -C e2e summary'`.
-   `full:shift` sets `AOM_E2E_NO_DOCKER=1`, which leaves the Docker projects out and lists them in the report as
-   "not run here". Baseline outside the sandbox at `caa6a44f`: 154 passed, 5 failed, 19 skipped, 201 did not run, 13.2 min
+   `full:shift` sets `AOM_E2E_NO_DOCKER=1`, which leaves the Docker projects and `storage-vault` out and lists them
+   in the report as "not run here". Baseline outside the sandbox at `caa6a44f`: 154 passed, 5 failed, 19 skipped, 201 did not run, 13.2 min
    (that includes the Docker projects).
-   - **6a. Docker projects.** `aom devops "run pnpm -C e2e docker outside the sandbox at <commit> and send me the pnpm -C e2e summary output"`.
+   - **6a. Projects outside the sandbox.** (Docker projects and `storage-vault`.) `aom devops "run pnpm -C e2e outside-shift outside the sandbox at <commit> and send me the pnpm -C e2e summary output"`.
      Record DevOps's counts as a separate line in your report. Do not wait for the answer; finish the rest first.
 7. **Regression subset:** `aom-env --timeout 20 -- pnpm -C e2e regression -- --project=<name> [--project=<name>]`. Dependencies
-   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project goes to DevOps (6a).
+   of a project run automatically; `pnpm -C e2e regression -- --list` shows the names. A Docker project or `storage-vault` goes to DevOps (6a).
 8. **Results and logs.** `$AOM_E2E_RESULTS/results.json` (counts), `$AOM_E2E_RESULTS/test-results/` (traces, screenshots),
    `$AOM_E2E_RESULTS/screenshots/`, `$AOM_E2E_RESULTS/report/` (HTML; in a shift `$PLAYWRIGHT_HTML_OUTPUT_DIR` wins and
    lies inside `$AOM_E2E_DIR`, which the next run deletes). Server log `$AOM_E2E_DIR/server.log`, runner logs
@@ -59,6 +59,13 @@ anyone: when a check fails, step 10 says whom to ask for what.
    failed titles, the did-not-run count per project and the "not run here" lines. Paste it with DevOps's Docker result.
    Known failures that also occur outside the sandbox (ceo-chat "Archive all", devops AC4, release-docs-prep AC2/AC9,
    business-card-types Software view) are reported as failures. Never skip or change a spec to make a run green.
+   - **Storage vault test in a tester shift.** `storage-vault.spec.ts` (the vault folder of Storage connections) needs its
+     test runner to clone a new organization vault. That needs the owner's local approval, which the runner never writes
+     from an agent session; in a shift its log shows `could not hold the command for a local approval: the local approval
+     settings are never written from an agent session`. Option chosen: leave the project out (`full:shift`, "not run here"
+     with that reason) and skip it with the same reason on a direct run with `AOM_SHIFT_TOKEN`/`AOM_SHIFT_ID` set; DevOps runs
+     it with `outside-shift`. Outside a shift the spec writes the approval into its own runner's policy folder
+     (`$AOM_E2E_DIR/runner-storage-vault-policy`) before the first start, never into `~/.config/aom-runner`.
 10. **When a preflight line is `NOT READY`:**
 
     | Line | Ask | For |

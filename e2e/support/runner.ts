@@ -1,5 +1,14 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { E2E_DIR, paths, ROOT } from './env.ts';
@@ -27,7 +36,13 @@ function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.Pro
   };
 }
 
-export function pairRunner(server: string, code: string, name: string, home = paths.runnerData): string {
+export function pairRunner(
+  server: string,
+  code: string,
+  name: string,
+  home = paths.runnerData,
+  extraEnv: Record<string, string> = {},
+): string {
   return execFileSync(
     'node',
     [
@@ -43,8 +58,19 @@ export function pairRunner(server: string, code: string, name: string, home = pa
       '--data-dir',
       home,
     ],
-    { env: runnerEnv(home), encoding: 'utf8' },
+    { env: runnerEnv(home, extraEnv), encoding: 'utf8' },
   );
+}
+
+/**
+ * The owner's local approval for a test runner, written into that runner's own policy folder before its first start (the runner
+ * adopts and seals the file then). Never from an agent session: it refuses, like the runner's own guard, and clears no variable.
+ */
+export function writeOwnerPolicy(dir: string, policy: Record<string, unknown>): void {
+  if (process.env.AOM_SHIFT_TOKEN || process.env.AOM_SHIFT_ID)
+    throw new Error('the local approval settings are never written from an agent session');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, 'policy.json'), `${JSON.stringify(policy)}\n`, { mode: 0o600 });
 }
 
 export function addRepoRoot(dir: string, home = paths.runnerData): void {
