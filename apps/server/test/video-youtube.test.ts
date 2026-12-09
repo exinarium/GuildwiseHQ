@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { VideoScript } from '@aom/shared';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
 import { blogStreamVersion, publishPost, submitPost } from '../src/commands/blog.ts';
 import { recordComposedCover, setGeneratedCover, storeCoverAsset } from '../src/commands/blog-cover.ts';
@@ -23,8 +33,10 @@ import { withTx } from '../src/db/tx.ts';
 import { PLATFORM_TEAM_KEY } from '../src/platform-team/settings.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { videoPostProjectors } from '../src/projections/video-posts.ts';
+import { cleanupLibraryTemps } from '../src/video/library.ts';
+import { signedMediaUrl } from '../src/video/media-url.ts';
 import { cleanupVideos, type RenderFn, renderNext, runUpload, videoTick } from '../src/video/sweep.ts';
-import { THUMBNAIL_NOTICE, thumbnailNoticeKey } from '../src/video/thumbnail.ts';
+import { crossPostThumbnail, THUMBNAIL_NOTICE, thumbnailNoticeKey } from '../src/video/thumbnail.ts';
 import {
   type UploadSpec,
   type YouTubeChannelInfo,
@@ -54,6 +66,9 @@ class FakeYouTube implements YouTubeClient {
   thumbs: string[] = [];
   thumbFiles: string[] = [];
   captions: string[] = [];
+  /** What the uploaded and caption files held at call time (a library file from the media service is gone afterwards). */
+  uploadBodies: string[] = [];
+  captionBodies: string[] = [];
   playlist: Array<[string, string]> = [];
   channel: YouTubeChannelInfo = { id: 'UC123', title: 'Guildwise HQ', verified: true };
   tokenError: YouTubeError | null = null;
@@ -81,6 +96,7 @@ class FakeYouTube implements YouTubeClient {
     if (e) throw e;
     if (this.uploadError) throw this.uploadError;
     this.uploads.push(spec);
+    this.uploadBodies.push(readFileSync(spec.filePath, 'utf8'));
     await spec.onSession?.('https://upload.test/session');
     if (this.progressAdvanceMs) t.clock.advance(this.progressAdvanceMs);
     await spec.onProgress?.();
@@ -96,9 +112,10 @@ class FakeYouTube implements YouTubeClient {
     this.thumbs.push(id);
     this.thumbFiles.push(file);
   }
-  async insertCaption(_t: string, id: string) {
+  async insertCaption(_t: string, id: string, file: string) {
     this.calls.push('caption');
     this.captions.push(id);
+    this.captionBodies.push(readFileSync(file, 'utf8'));
   }
   async addToPlaylist(_t: string, pl: string, id: string) {
     this.calls.push('playlist');
@@ -120,6 +137,8 @@ class FakeYouTube implements YouTubeClient {
     this.thumbs = [];
     this.thumbFiles = [];
     this.captions = [];
+    this.uploadBodies = [];
+    this.captionBodies = [];
     this.playlist = [];
     this.tokenError = null;
     this.uploadError = null;
@@ -1358,6 +1377,214 @@ describe('library: the app has no MP4s, the worker has the media folder', () => 
     await q('DELETE FROM video_renders WHERE post_id=$1', [p?.id]);
     await tick();
     expect((await post(p?.id)).render).toMatchObject({ status: 'rendered', library: true });
+  });
+});
+
+describe('library: the publish worker fetches help videos from the media service (AOM_MEDIA_URL)', () => {
+  const MP4 = 'media service mp4 bytes '.repeat(50);
+  const VTT = 'WEBVTT\n\n00:00.000 --> 00:02.000\nFrom the media service\n';
+  let appDir: string;
+  let stub: Server;
+  let stubUrl: string;
+  const seen: string[] = [];
+  /** What the stub answers per path: a body, a status, or 'cut' (half the declared length, then the socket dies). */
+  let answers: Record<string, string | number | 'cut'> = {};
+  const setMediaUrl = (u: string | undefined) => {
+    (t.app.ctx.config as { mediaUrl: string | undefined }).mediaUrl = u;
+  };
+  const tmpFiles = () => {
+    try {
+      return readdirSync(join(videoDir, '.library-tmp'));
+    } catch {
+      return [];
+    }
+  };
+  const shareRow = async (postId: string) =>
+    (await q(`SELECT * FROM social_shares WHERE post_id=$1 AND network='youtube'`, [postId]))[0];
+  /** Import the help video, approve it, and let the worker tick once. */
+  const importAndTick = async () => {
+    await clean();
+    const r = await ok(api('POST', '/api/platform/video/library/import', {}));
+    const p = r.posts[0];
+    await ok(api('POST', `/api/platform/video/posts/${p.id}/approve`));
+    await tick();
+    return p as { id: string };
+  };
+
+  beforeAll(async () => {
+    appDir = mkdtempSync(join(tmpdir(), 'lib-media-'));
+    writeFileSync(
+      join(appDir, 'video-library.json'),
+      JSON.stringify({
+        videos: [
+          {
+            slug: 'agents',
+            title: 'Your agents',
+            duration: 80,
+            vtt: true,
+            chapters: [{ t: 0, title: 'Start' }],
+          },
+        ],
+      }),
+    );
+    process.env.AOM_VIDEO_LIBRARY_MANIFEST = join(appDir, 'video-library.json');
+    // no help videos on this worker at all
+    process.env.AOM_MEDIA_VIDEOS_DIR = join(appDir, 'no-media-here');
+    stub = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      const a = answers[req.url ?? ''];
+      if (a === 'cut') {
+        res.writeHead(200, { 'content-length': String(MP4.length) });
+        res.write(MP4.slice(0, MP4.length / 2), () => res.socket?.destroy());
+        return;
+      }
+      if (typeof a === 'string') {
+        res.writeHead(200, { 'content-length': String(Buffer.byteLength(a)) });
+        res.end(a);
+        return;
+      }
+      res.writeHead(typeof a === 'number' ? a : 404);
+      res.end('not here');
+    });
+    await new Promise<void>((done) => stub.listen(0, '127.0.0.1', done));
+    stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    setMediaUrl(undefined);
+    delete process.env.AOM_VIDEO_LIBRARY_MANIFEST;
+    delete process.env.AOM_MEDIA_VIDEOS_DIR;
+    rmSync(appDir, { recursive: true, force: true });
+    await new Promise<void>((done) => stub.close(() => done()));
+  });
+  beforeEach(() => {
+    seen.length = 0;
+    answers = { '/videos/agents.mp4': MP4, '/videos/agents.vtt': VTT };
+    setMediaUrl(stubUrl);
+  });
+  afterEach(() => setMediaUrl(undefined));
+
+  it('uploads the MP4 and the captions fetched from the media service, and leaves no temporary file', async () => {
+    const p = await importAndTick();
+    expect((await post(p.id)).upload.status).toBe('sent');
+    expect(yt.uploadBodies).toEqual([MP4]);
+    expect(yt.captionBodies).toEqual([VTT]);
+    expect(yt.uploads[0]?.filePath).toContain(join(videoDir, '.library-tmp'));
+    expect(seen).toEqual(['GET /videos/agents.mp4', 'GET /videos/agents.vtt']);
+    expect(tmpFiles()).toEqual([]);
+  });
+
+  it('keeps a path prefix of AOM_MEDIA_URL', async () => {
+    answers = { '/media/videos/agents.mp4': MP4, '/media/videos/agents.vtt': VTT };
+    setMediaUrl(`${stubUrl}/media/`);
+    const p = await importAndTick();
+    expect((await post(p.id)).upload.status).toBe('sent');
+    expect(seen).toEqual(['GET /media/videos/agents.mp4', 'GET /media/videos/agents.vtt']);
+  });
+
+  it('a 404 fails the upload for good, naming the slug and the media service', async () => {
+    delete answers['/videos/agents.mp4'];
+    const p = await importAndTick();
+    const s = await shareRow(p.id);
+    expect(s?.status).toBe('failed');
+    expect(s?.error).toContain('"agents"');
+    expect(s?.error).toContain('media service');
+    expect(s?.error).not.toContain(stubUrl);
+    const ev = await q(
+      `SELECT payload FROM events WHERE type='SocialShareFailed' AND payload->>'postId'=$1`,
+      [p.id],
+    );
+    expect(ev[0]?.payload).toMatchObject({ network: 'youtube', final: true });
+    expect(yt.calls).not.toContain('upload');
+    expect(tmpFiles()).toEqual([]);
+  });
+
+  it('an unreachable media service is retried with the usual back-off', async () => {
+    setMediaUrl('http://127.0.0.1:1');
+    const p = await importAndTick();
+    const s = await shareRow(p.id);
+    expect(s?.status).toBe('pending');
+    expect(s?.attempts).toBe(1);
+    expect(s?.next_attempt_at).not.toBeNull();
+    expect(s?.error).toContain('"agents"');
+    expect(s?.error).toContain('media service (AOM_MEDIA_URL)');
+    expect(yt.calls).not.toContain('upload');
+    expect(tmpFiles()).toEqual([]);
+  });
+
+  it('a server error from the media service is retried too', async () => {
+    answers['/videos/agents.mp4'] = 503;
+    const p = await importAndTick();
+    const s = await shareRow(p.id);
+    expect(s?.status).toBe('pending');
+    expect(s?.error).toContain('HTTP 503');
+  });
+
+  it('a download cut short is retried and leaves no partial file', async () => {
+    answers['/videos/agents.mp4'] = 'cut';
+    const p = await importAndTick();
+    const s = await shareRow(p.id);
+    expect(s?.status).toBe('pending');
+    expect(s?.error).toContain('"agents"');
+    expect(yt.calls).not.toContain('upload');
+    expect(tmpFiles()).toEqual([]);
+  });
+
+  it('captions the media service does not have are skipped with a warning; the video goes up', async () => {
+    delete answers['/videos/agents.vtt'];
+    const p = await importAndTick();
+    const s = await shareRow(p.id);
+    expect(s?.status).toBe('sent');
+    expect(s?.detail.steps.captions).toBe('skipped');
+    expect(s?.detail.warnings.join(' ')).toContain('"agents"');
+    expect(yt.calls).not.toContain('caption');
+    expect(tmpFiles()).toEqual([]);
+  });
+
+  it('captions the media service cannot provide retry only the captions step', async () => {
+    answers['/videos/agents.vtt'] = 500;
+    const p = await importAndTick();
+    let s = await shareRow(p.id);
+    expect(s?.status).toBe('pending');
+    expect(s?.detail.videoId).toBeTruthy();
+    expect(tmpFiles()).toEqual([]);
+    answers['/videos/agents.vtt'] = VTT;
+    await q(`UPDATE social_shares SET next_attempt_at=now() - interval '1 minute' WHERE post_id=$1`, [p.id]);
+    seen.length = 0;
+    await tick();
+    s = await shareRow(p.id);
+    expect(s?.status).toBe('sent');
+    expect(yt.uploads).toHaveLength(1);
+    expect(yt.captionBodies).toEqual([VTT]);
+    expect(seen).toEqual(['GET /videos/agents.vtt']);
+  });
+
+  it('removes leftovers older than six hours and keeps fresh ones', async () => {
+    const dir = join(videoDir, '.library-tmp');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'old.mp4.part'), 'x');
+    writeFileSync(join(dir, 'fresh.mp4'), 'x');
+    const old = (t.app.ctx.clock.now().getTime() - 7 * 3_600_000) / 1000;
+    utimesSync(join(dir, 'old.mp4.part'), old, old);
+    expect(await cleanupLibraryTemps(t.app.ctx)).toBe(1);
+    expect(readdirSync(dir)).toEqual(['fresh.mp4']);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('the cross-post thumbnail, other destinations and the signed media URL never fetch a library file', async () => {
+    await clean();
+    const r = await ok(api('POST', '/api/platform/video/library/import', {}));
+    const p = r.posts[0];
+    expect(await crossPostThumbnail(t.app.ctx, p.id)).toBeUndefined();
+    const ig = await api('POST', `/api/platform/video/posts/${p.id}/schedule`, {
+      destinations: ['instagram'],
+    });
+    expect(ig.status).toBe(400);
+    expect(JSON.stringify(ig.body)).toContain('long videos go to YouTube only');
+    await ok(api('POST', `/api/platform/video/posts/${p.id}/approve`));
+    const render = (await q('SELECT id FROM video_renders WHERE post_id=$1', [p.id]))[0];
+    const url = new URL(await signedMediaUrl(t.app.ctx, render?.id));
+    expect((await t.req('GET', url.pathname)).status).toBe(404);
+    expect(seen).toEqual([]);
   });
 });
 

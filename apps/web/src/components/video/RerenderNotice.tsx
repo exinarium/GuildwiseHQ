@@ -8,10 +8,10 @@ export const needsRerender = (
 ): boolean =>
   s?.status === 'failed' &&
   (s.fileRejection === 'needs_rerender' ||
-    // a file that meets the rules and has no Reels copy tried yet can be retried as it is (the retry makes the copy)
+    // a file that meets the rules can be retried while its Reels copy was not refused (the retry makes or sends the copy)
     (s.fileRejection === 'rejected_compliant' &&
       !!s.reelsCopy &&
-      s.reelsCopy.status !== 'transcode_failed') ||
+      (s.reelsCopy.status === 'refused' || s.reelsCopy.status === 'accepted')) ||
     s.fileRejection === 'check_failed');
 
 /**
@@ -86,7 +86,11 @@ export function ReelsCopyLine({ share }: { share: VideoShare }) {
     <div className="mt-1 text-xs" data-testid="reels-copy-line">
       {c.status === 'accepted'
         ? `Instagram got the Reels copy${size ? ` (${size})` : ''}`
-        : 'Sending a Reels copy to Instagram'}
+        : share.status === 'failed'
+          ? c.downloadable
+            ? 'A Reels copy is ready; Retry sends it to Instagram'
+            : 'Retry makes the Reels copy again and sends it to Instagram'
+          : 'Sending a Reels copy to Instagram'}
     </div>
   );
 }

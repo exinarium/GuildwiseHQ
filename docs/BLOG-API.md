@@ -590,7 +590,10 @@ renders a new revision and retries only that destination once the new file exist
 `POST /shares/instagram/retry` answers `409 needs_rerender` while the file is unchanged. After the re-render the new file is checked
 before it is sent. If the file meets every rule and Instagram still refuses it, one extra attempt follows after 5 minutes (logged); a
 second refusal fails the destination for good with an alert. Other destinations are not affected. The rendered MP4 is written
-without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render.
+without edit lists (`-use_editlist 0`, `+faststart`), so only files rendered before that need the re-render. A share that failed
+after the strict Reels copy was made (the deadline, a non-file error, a refused cover) can be retried with Retry: the copy is sent,
+and the worker makes it again first if it was removed; the refused original is never sent again. Only a copy that Instagram refused
+too (or a file that fails the rules) answers `409 needs_rerender`.
 
 **Render again and retry (any failed destination).** `POST /api/platform/video/posts/:id/shares/:network/rerender` (super admin, like
 the other retries) starts a new render of an approved post (a new revision, a new file) and retries only that failed destination with
@@ -743,7 +746,8 @@ image has no MP4s (they live in the media image and in the video worker's `/opt/
 from a small manifest generated at build from `media/videos/*.json` (`dist/video-library.json`, see
 `scripts/build-library-manifest.mjs`; `AOM_VIDEO_LIBRARY_MANIFEST` points at another one, and a checkout with `media/videos` is
 read directly). The render row stores the marker `lib:<slug>` and the WORKER resolves it to the recorded MP4 and VTT in its
-own media folder (`AOM_MEDIA_VIDEOS_DIR`); the review page plays it from the media service (`/videos/<slug>.mp4`). Script
+own media folder (`AOM_MEDIA_VIDEOS_DIR`) or, with `AOM_MEDIA_URL` set on the publish worker, downloads them from the media
+service for the upload (docs/VIDEO-RENDERER.md, "Help videos on the publish worker"); the review page plays it from the media service (`/videos/<slug>.mp4`). Script
 validation of clip scenes uses the same catalog; a server with no catalog at all refuses a script with clips
 (`409 no_media_catalog`). Cleanup never touches these files.
 

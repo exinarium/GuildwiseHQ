@@ -268,7 +268,44 @@ export const HygieneRepoResultSchema = z.object({
 });
 export type HygieneRepoResult = z.infer<typeof HygieneRepoResultSchema>;
 
-export const HygieneReportSchema = z.object({ repos: z.array(HygieneRepoResultSchema) });
+/** Containers on the shared daemon that hygiene found (and the ones it removed through the request teardown). */
+export const HygieneContainersSchema = z.object({
+  skipped: z.string().max(300).optional(),
+  removed: z
+    .array(
+      z.object({
+        id: z.string().max(80),
+        name: z.string().max(200),
+        image: z.string().max(300),
+        requestId: z.string().max(80).optional(),
+        reason: z.string().max(300),
+      }),
+    )
+    .max(100)
+    .default([]),
+  findings: z
+    .array(
+      z.object({
+        id: z.string().max(80),
+        name: z.string().max(200),
+        image: z.string().max(300),
+        createdAt: z.iso.datetime(),
+        state: z.string().max(40),
+        ports: z.array(z.string().max(60)).max(20),
+        labels: z.record(z.string(), z.string().max(300)),
+        why: z.enum(['unlabelled', 'request_ended', 'keep_expired']),
+        detail: z.string().max(300),
+      }),
+    )
+    .max(100)
+    .default([]),
+});
+export type HygieneContainers = z.infer<typeof HygieneContainersSchema>;
+
+export const HygieneReportSchema = z.object({
+  repos: z.array(HygieneRepoResultSchema),
+  containers: HygieneContainersSchema.optional(),
+});
 export type HygieneReport = z.infer<typeof HygieneReportSchema>;
 
 /** The request text a hygiene run shows on its thread and to the DevOps engineer. */

@@ -10,6 +10,7 @@ import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 import { migrateDelegationExplicit } from './delegation-explicit.ts';
 import { migrateDeployRemovedComputers } from './deploy-removed-computers.ts';
 import { migrateDesignHeldStatus } from './design-held-status.ts';
+import { migrateDeskAttentionRearm } from './desk-attention-rearm.ts';
 import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
@@ -65,6 +66,11 @@ export {
   type DesignHeldStatusReport,
   migrateDesignHeldStatus,
 } from './design-held-status.ts';
+export {
+  DESK_ATTENTION_REARM_MIGRATION,
+  type DeskAttentionRearmReport,
+  migrateDeskAttentionRearm,
+} from './desk-attention-rearm.ts';
 export {
   DESK_ATTENTION_RELEASE_MIGRATION,
   type DeskAttentionReleaseReport,
@@ -180,6 +186,8 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   { name: 'missing-devops-2026-11', run: (env) => migrateMissingDevops(env) },
   { name: 'two-factor-reseal-2026-11', run: (env) => migrateTwoFactorReseal(env) },
   { name: 'desk-attention-release-2026-12', run: (env) => migrateDeskAttentionRelease(env) },
+  // after the release: it picks only released items, the release only items that are not released.
+  { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {

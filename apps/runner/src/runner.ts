@@ -214,6 +214,7 @@ import { DeployMover } from './delivery/move.ts';
 import { DeployPreparer } from './delivery/prepare.ts';
 import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
+import { expireKeptContainers, teardownRequest } from './devops/containers.ts';
 import {
   installCacheRoot,
   runDependencyChange,
@@ -1269,6 +1270,12 @@ export class Runner {
         };
       },
       dockerUnavailable: () => this.dockerUnavailableReason(),
+      heldRequestIds: () =>
+        this.approvals
+          .list()
+          .filter((r) => r.kind === 'devops.task')
+          .map((r) => (r.replay.body as { devops?: { requestId?: string } } | undefined)?.devops?.requestId)
+          .filter((x): x is string => typeof x === 'string'),
       windowPort: () => this.windowState?.port,
       capabilities: this.capabilities,
       onProjectCapabilities: (projectId, r) => {
@@ -1293,6 +1300,7 @@ export class Runner {
       delegateUsage: () => this.serverFeatures.has(DELEGATE_GRANTS_FEATURE),
       onRunnerRestart: (shiftId, reason) => this.restartAfterReply.request(shiftId, reason),
       onShiftEnded: (shiftId, frameId) => this.restartAfterReply.turnFinished(shiftId, frameId),
+      onDevopsShiftGone: (requestId) => this.runPendingClose(requestId),
       findRepo: (norm) => this.findRepo(norm),
       findLocal: (k) => this.findLocal(k),
       graph: () => this.graph,
@@ -2935,6 +2943,7 @@ export class Runner {
     if (this.devopsSweeping) return this.devopsSweeping;
     const run = (async (): Promise<DevopsSweepResult> => {
       try {
+        await this.expireKept();
         const persisted = new Set(this.supervisor.persistedAgentIds());
         const r = await sweepDevopsFolders(this.paths, {
           inUse: (id) => this.devopsAgentInUse(id, persisted),
@@ -2952,6 +2961,87 @@ export class Runner {
     })();
     this.devopsSweeping = run;
     return run;
+  }
+
+  private containerTarget(): { api: ReturnType<typeof dockerApi>; instance: string } | null {
+    const p = this.authority.policy();
+    const socket = daemonSocket(p, process.getuid?.() ?? null);
+    if (!socket || !p.ceiling.docker) return null;
+    return {
+      api: dockerApi(socket),
+      instance: createHash('sha256').update(this.paths.root).digest('hex').slice(0, 16),
+    };
+  }
+
+  private keepTimer: NodeJS.Timeout | null = null;
+
+  /** GWP-183: removes kept containers past their expiry (read from the labels, so a restart changes nothing), then arms a timer for the next one. */
+  private async expireKept(): Promise<void> {
+    const t = this.containerTarget();
+    if (!t) return;
+    try {
+      const now = this.opts.devopsSweepNow ?? Date.now;
+      const r = await expireKeptContainers(t.api, { instance: t.instance, now, log: this.log });
+      if (this.keepTimer) clearTimeout(this.keepTimer);
+      this.keepTimer = null;
+      if (r.nextExpiry !== undefined) {
+        const wait = Math.max(1000, Math.min(r.nextExpiry - Date.now(), DEVOPS_SWEEP_INTERVAL_MS));
+        this.keepTimer = setTimeout(() => void this.expireKept(), wait);
+        this.keepTimer.unref();
+      }
+    } catch (err) {
+      this.log.warn(`kept container expiry failed: ${String(err)}`);
+    }
+  }
+
+  /**
+   * GWP-183 `devops.closed`: the request reached a terminal status. Its containers are stopped and removed (a valid
+   * keep stays until its expiry). Skipped when a later attempt or a live shift of the request runs here.
+   */
+  private pendingClose = new Map<
+    string,
+    { requestId: string; attempt: number; status: 'done' | 'failed' | 'cancelled' }
+  >();
+
+  /** GWP-183: a DevOps shift ended; a close that waited for it runs now (a later attempt still skips it). */
+  private runPendingClose(requestId: string): void {
+    const p = this.pendingClose.get(requestId);
+    if (!p) return;
+    void this.closeDevopsRequest(p).catch((err) =>
+      this.log.warn(`closed-request teardown failed: ${String(err)}`),
+    );
+  }
+
+  private async closeDevopsRequest(p: {
+    requestId: string;
+    attempt: number;
+    status: 'done' | 'failed' | 'cancelled';
+  }): Promise<Record<string, unknown>> {
+    const started = this.startedAttempts.get(p.requestId);
+    if (started !== undefined && started > p.attempt) return { skipped: 'a later attempt runs' };
+    // the shift that reported is still winding down: tear down when it has left (see runPendingClose)
+    if (this.supervisor.devopsShiftOfRequest(p.requestId)) {
+      this.pendingClose.set(p.requestId, p);
+      while (this.pendingClose.size > 1000)
+        this.pendingClose.delete(this.pendingClose.keys().next().value as string);
+      return { deferred: 'a shift of the request is still ending' };
+    }
+    this.pendingClose.delete(p.requestId);
+    const t = this.containerTarget();
+    if (!t) return { skipped: 'no Docker' };
+    const r = await teardownRequest(t.api, {
+      instance: t.instance,
+      requestId: p.requestId,
+      reason: `request ${p.status}`,
+      now: this.opts.devopsSweepNow ?? Date.now,
+      log: this.log,
+    });
+    void this.expireKept();
+    return {
+      removed: r.removed.map((x) => ({ name: x.name, reason: x.reason })),
+      kept: r.kept.map((k) => ({ name: k.name, until: k.until, reason: k.reason })),
+      failed: r.failed.map((x) => ({ name: x.name, error: x.error ?? '' })),
+    };
   }
 
   /** GWP-158: an agent whose DevOps folders the sweep leaves alone. */
@@ -5500,6 +5590,8 @@ export class Runner {
         // awaits the same run (one model session) and answers under its own command id.
         const p = CommandPayloadSchemas['pr_review.run'].parse(payload);
         done(true, await this.prReviews.run(p));
+      } else if (command === 'devops.closed') {
+        done(true, await this.closeDevopsRequest(CommandPayloadSchemas['devops.closed'].parse(payload)));
       } else if (command === 'devops.cancel') {
         done(true, this.cancelDevopsRequest(CommandPayloadSchemas['devops.cancel'].parse(payload)));
       } else if (command === 'pr_review.cancel') {

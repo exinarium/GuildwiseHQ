@@ -1,11 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { normalizeRemoteUrl } from '@aom/shared';
 import { afterAll } from 'vitest';
 import { type RunnerConfig, RunnerConfigSchema } from '../src/config.ts';
+import { isPortFree } from '../src/runs/ports.ts';
 
 const dirs: string[] = [];
 
@@ -95,6 +97,46 @@ export const waitUntil = async (
     await new Promise((r) => setTimeout(r, 25));
   }
 };
+
+/** A server listening on 127.0.0.1 on a port the system chose (port 0, read back). The caller closes it. */
+export function listenLoopback(): Promise<{ server: Server; port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const a = server.address();
+      if (a && typeof a === 'object') resolve({ server, port: a.port });
+      else server.close(() => reject(new Error('the loopback listener has no port')));
+    });
+  });
+}
+
+/** Closes `server` and resolves once it no longer listens (also when it was never listening). */
+export const closeServer = (server: Server): Promise<void> =>
+  new Promise((resolve) => server.close(() => resolve()));
+
+/**
+ * `count` different loopback ports that were free on IPv4 and IPv6 a moment ago. All probes stay open until every
+ * port is known, so the ports differ; each one is then checked the way the RunManager checks a port before use.
+ */
+export async function freePorts(count: number): Promise<number[]> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const open: Array<{ server: Server; port: number }> = [];
+    try {
+      for (let i = 0; i < count; i++) open.push(await listenLoopback());
+    } finally {
+      await Promise.all(open.map((o) => closeServer(o.server)));
+    }
+    const ports = open.map((o) => o.port);
+    let ok = true;
+    for (const p of ports) if (!(await isPortFree(p))) ok = false;
+    if (ok) return ports;
+  }
+  throw new Error(`no ${count} free loopback ports`);
+}
+
+/** One loopback port that was free on IPv4 and IPv6 a moment ago. */
+export const freePort = async (): Promise<number> => (await freePorts(1))[0] as number;
 
 /** Make `dir` a git repository with one commit of everything in it. Same files, author and dates always give the same commit id. */
 export function gitCommit(dir: string): void {

@@ -1529,6 +1529,8 @@ export const RunnerCommandNameSchema = z.enum([
   'pr_review.run',
   'pr_review.cancel',
   'devops.cancel',
+  /** A DevOps request reached a terminal status: stop and remove the containers it started. */
+  'devops.closed',
   'pr_review.post',
   'pr_review.notice',
   'release.ship',
@@ -1668,6 +1670,11 @@ export const CommandPayloadSchemas = {
   'repo.list_merged_prs': RepoListMergedPrsPayloadSchema,
   'pr_review.run': PrReviewRunPayloadSchema,
   'pr_review.cancel': PrReviewCancelPayloadSchema,
+  'devops.closed': z.object({
+    requestId: z.uuid(),
+    attempt: z.number().int().min(1),
+    status: z.enum(['done', 'failed', 'cancelled']),
+  }),
   /** A DevOps request was cancelled (web app or terminal deny): drop its hold, stop its shift, refuse later starts of that attempt. */
   'devops.cancel': z.object({
     requestId: z.uuid(),

@@ -33,6 +33,15 @@ import { underRoot } from './folder-check.ts';
  */
 
 export const LABEL = 'guildwise.runner';
+export const REQUEST_LABEL = 'guildwise.devops.request';
+export const SHIFT_LABEL = 'guildwise.devops.shift';
+export const CARD_LABEL = 'guildwise.devops.card';
+export const CREATED_LABEL = 'guildwise.devops.created';
+export const KEEP_UNTIL_LABEL = 'guildwise.keep.until';
+export const KEEP_REASON_LABEL = 'guildwise.keep.reason';
+export const KEEP_REJECTED_LABEL = 'guildwise.keep.rejected';
+/** No keep-forever: a keep expires at most this long after the container is created. */
+export const DEVOPS_KEEP_MAX_MS = 14 * 24 * 3_600_000;
 export const API_FLOOR = [1, 40] as const;
 
 export interface DockerProxyPolicy {
@@ -43,6 +52,10 @@ export interface DockerProxyPolicy {
   roBindRoots?: string[];
   /** The local ceiling's `containerEgress`: may a proxy-made network reach the internet? */
   containerEgress: boolean;
+  /** The DevOps request that owns every container this gate makes; without it a container create is refused. */
+  owner?: { requestId: string; shiftId: string; cardRef?: string };
+  /** The clock, for tests. */
+  now?: () => number;
 }
 
 export type Verdict =
@@ -183,10 +196,52 @@ const consoleSize = (v: unknown, where: string): unknown =>
   (Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n >= 0 && n < 65536))
     ? plain(v, where)
     : no(`${where} is two integers`);
-const labelsOf = (v: unknown, instance: string): Obj => ({
-  ...map(v, 'Labels', (x, k) => str(x, `Labels.${k}`)),
-  [LABEL]: instance,
-});
+/** Why a keep is not valid, or null (and the normalised expiry) when it is. */
+export function checkKeep(
+  until: string | undefined,
+  reason: string | undefined,
+  now: number,
+): { ok: true; until: string; reason: string } | { ok: false; why: string } {
+  const r = reason?.trim() ?? '';
+  if (!r) return { ok: false, why: 'no reason' };
+  if (r.length > 200) return { ok: false, why: 'reason longer than 200 characters' };
+  if (!until?.trim()) return { ok: false, why: 'no expiry' };
+  const t = Date.parse(until);
+  if (Number.isNaN(t)) return { ok: false, why: 'expiry is not a date' };
+  if (t <= now) return { ok: false, why: 'expiry in the past' };
+  if (t > now + DEVOPS_KEEP_MAX_MS) return { ok: false, why: 'expiry more than 14 days away' };
+  return { ok: true, until: new Date(t).toISOString(), reason: r };
+}
+
+/**
+ * The shift's labels with every `guildwise.*` key dropped (except the two keep keys, which are checked), then the
+ * runner's own keys last so they always win.
+ */
+const labelsOf = (
+  v: unknown,
+  instance: string,
+  owner?: DockerProxyPolicy['owner'],
+  now: number = Date.now(),
+  withKeep = false,
+): Obj => {
+  const given = map(v, 'Labels', (x, k) => str(x, `Labels.${k}`)) as Record<string, string>;
+  const out: Obj = Object.fromEntries(Object.entries(given).filter(([k]) => !k.startsWith('guildwise.')));
+  if (withKeep && (given[KEEP_UNTIL_LABEL] !== undefined || given[KEEP_REASON_LABEL] !== undefined)) {
+    const k = checkKeep(given[KEEP_UNTIL_LABEL], given[KEEP_REASON_LABEL], now);
+    if (k.ok) {
+      out[KEEP_UNTIL_LABEL] = k.until;
+      out[KEEP_REASON_LABEL] = k.reason;
+    } else out[KEEP_REJECTED_LABEL] = k.why;
+  }
+  out[LABEL] = instance;
+  if (owner) {
+    out[REQUEST_LABEL] = owner.requestId;
+    out[SHIFT_LABEL] = owner.shiftId;
+    if (owner.cardRef) out[CARD_LABEL] = owner.cardRef;
+    out[CREATED_LABEL] = new Date(now).toISOString();
+  }
+  return out;
+};
 const VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 const CREATE_KEYS = [
@@ -319,6 +374,8 @@ export class DockerGate {
     return checked(() => {
       const b = only(body, CREATE_KEYS, 'body');
       if (typeof b.Image !== 'string' || !b.Image) no('an image is needed');
+      if (!this.p.owner)
+        no('a container from a DevOps shift needs its request labels; this session has none');
       const host = only(b.HostConfig, HOST_KEYS, 'HostConfig', HOST_DEFAULTS);
       const mode = host.NetworkMode;
       const defaultNetwork = mode === undefined || mode === '' || mode === 'default';
@@ -378,7 +435,11 @@ export class DockerGate {
       return {
         ok: true,
         body: JSON.parse(
-          JSON.stringify({ ...rest, HostConfig: hostOut, Labels: labelsOf(b.Labels, this.p.instance) }),
+          JSON.stringify({
+            ...rest,
+            HostConfig: hostOut,
+            Labels: labelsOf(b.Labels, this.p.instance, this.p.owner, (this.p.now ?? Date.now)(), true),
+          }),
         ),
         ...(volumes.length ? { volumes } : {}),
         ...(defaultNetwork ? { defaultNetwork: true } : {}),
@@ -536,7 +597,7 @@ export class DockerGate {
         ok: true,
         body: {
           Name: b.Name,
-          Labels: labelsOf(b.Labels, this.p.instance),
+          Labels: labelsOf(b.Labels, this.p.instance, this.p.owner, (this.p.now ?? Date.now)()),
           Internal: this.p.containerEgress ? b.Internal === true : true,
         },
       };
@@ -551,7 +612,7 @@ export class DockerGate {
         ok: true,
         body: {
           ...(b.Name !== undefined ? { Name: str(b.Name, 'body.Name') } : {}),
-          Labels: labelsOf(b.Labels, this.p.instance),
+          Labels: labelsOf(b.Labels, this.p.instance, this.p.owner, (this.p.now ?? Date.now)()),
         },
       };
     });
