@@ -255,8 +255,11 @@ the style words are always kept whole within the model's 77-token limit, and the
 redistributed.
 
 **Weight cache.** Each weight file has a pinned URL and an owner-approved SHA-256 in
-`packages/video/src/image-weights.ts` (safetensors, JSON and text only). Until the pins are approved the list is empty
-and image jobs stay off with one log line. The worker downloads the files once, before it claims any job, into
+`packages/video/src/image-weights.ts` (safetensors, JSON and text only). The pinned model is Stable Diffusion XL base
+1.0 (`stabilityai/stable-diffusion-xl-base-1.0`, fp16 variant) at revision `462165984030d82259a11f4367a4eed129e94a7b`
+(18 files); changing any value needs the owner's approval again. On the devbox the first image job downloads about 7 GB
+into `/data/guildwise-render/image-weights`, verifies every file by its SHA-256, and keeps the files across restarts and
+upgrades. If a pin were empty or malformed, image jobs would stay off with one log line. The worker downloads the files once, before it claims any job, into
 `<AOM_IMAGE_WEIGHTS_DIR>/sdxl-base-1.0/<revision>/` (no credentials are sent), checks each against its digest, and
 checks every file again before every load. A file that does not match is refused: deleted after a download, or moved to
 `<AOM_IMAGE_WEIGHTS_DIR>/quarantine/` before a load, and never loaded. Weights are never in an image or the repository.

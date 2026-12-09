@@ -165,3 +165,51 @@ describe('verify before every load', () => {
     expect(readFileSync(join(dir, 'quarantine', reportedFileName(pins.files[1]!.path)))).toEqual(tampered);
   });
 });
+
+describe('the pinned SDXL base 1.0 model', () => {
+  const PATHS = [
+    'model_index.json',
+    'scheduler/scheduler_config.json',
+    'text_encoder/config.json',
+    'text_encoder/model.fp16.safetensors',
+    'text_encoder_2/config.json',
+    'text_encoder_2/model.fp16.safetensors',
+    'tokenizer/vocab.json',
+    'tokenizer/merges.txt',
+    'tokenizer/special_tokens_map.json',
+    'tokenizer/tokenizer_config.json',
+    'tokenizer_2/vocab.json',
+    'tokenizer_2/merges.txt',
+    'tokenizer_2/special_tokens_map.json',
+    'tokenizer_2/tokenizer_config.json',
+    'unet/config.json',
+    'unet/diffusion_pytorch_model.fp16.safetensors',
+    'vae/config.json',
+    'vae/diffusion_pytorch_model.fp16.safetensors',
+  ];
+
+  it('has no pin problems and image jobs may turn on', () => {
+    expect(pinProblems(IMAGE_MODEL)).toEqual([]);
+    expect(imagePinsReady()).toBe(true);
+    expect(IMAGE_MODEL.revision).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('lists exactly the 18 files of the diffusers fp16 layout', () => {
+    expect(IMAGE_MODEL.files.map((f) => f.path).sort()).toEqual([...PATHS].sort());
+  });
+
+  it('pins every file at the revision, with a digest and a size', () => {
+    for (const f of IMAGE_MODEL.files) {
+      expect(f.url).toBe(
+        `https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/${IMAGE_MODEL.revision}/${f.path}`,
+      );
+      expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(Number.isInteger(f.bytes) && f.bytes > 0).toBe(true);
+      expect(f.path).toMatch(/\.(safetensors|json|txt)$/);
+    }
+  });
+
+  it('reports the model version from the revision', () => {
+    expect(imageModelVersion()).toBe(`sdxl-base-1.0+${IMAGE_MODEL.revision.slice(0, 12)}`);
+  });
+});
