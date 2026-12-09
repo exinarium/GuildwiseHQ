@@ -266,7 +266,11 @@ export async function getSetupState(
     scanProblem: scan || proposals[0] ? null : await scanProblemFor(ctx.pool, projectId, 'deploy'),
     proposal: proposals[0] ?? null,
     generator: SETUP_GENERATOR,
-    improvedAvailable: parsedSetup.success && parsedSetup.data.generator !== SETUP_GENERATOR,
+    // an older generator in the setup, or scripts that an earlier release of this generator wrote (guidedState)
+    improvedAvailable:
+      parsedSetup.success &&
+      (parsedSetup.data.generator !== SETUP_GENERATOR ||
+        ((recipe?.lint ?? []) as LintItem[]).some((l) => l.code === 'generator_outdated')),
     deliveryMode: p.delivery_mode === 'recipe' ? 'recipe' : 'instructions',
     releasesPaused: await releasesPaused(ctx.pool, projectId),
     modeHistory: await modeHistory(ctx.pool, projectId),
