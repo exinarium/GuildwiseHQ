@@ -1059,6 +1059,11 @@ export class ShiftSupervisor {
     return this.active.size;
   }
 
+  /** A shift's handoff checks are running right now (the post-merge unit run waits for them). */
+  checksBusy(): boolean {
+    return [...this.active.values()].some((a) => a.checksRunning === true);
+  }
+
   /** GWP-34: a card-style shift slot is free (a held re-check starts only then; it never asks the server for one). */
   hasFreeSlot(): boolean {
     const holders = [...this.active.values()].filter((a) => takesShiftSlot(a.msg.kind));
@@ -1661,7 +1666,7 @@ export class ShiftSupervisor {
   }
 
   /** Ports the runner itself owns (its local HTTP port and every port of a run environment): never opened to a sandbox. */
-  private runnerPorts(): Set<number> {
+  runnerPorts(): Set<number> {
     let ipcPort: number | undefined;
     try {
       ipcPort = Number(new URL(this.deps.ipc.url).port) || undefined;
@@ -5207,6 +5212,7 @@ export class ShiftSupervisor {
             logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
             signal: abort.signal,
             cache: s.checkCache,
+            postMergeUnits: s.msg.brief.project.postMergeUnits === true,
             ...(this.deps.checksBudgetMs ? { budgetMs: this.deps.checksBudgetMs } : {}),
             concurrency,
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),

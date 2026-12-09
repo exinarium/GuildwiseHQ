@@ -211,6 +211,7 @@ describe('runHandoffChecks with test services', () => {
       units: [unit(script)],
       changedPaths: ['apps/server/test/a.test.ts'],
       headSha: 'abcdef1234567890',
+      postMergeUnits: true,
       launch,
     });
 
@@ -230,7 +231,7 @@ describe('runHandoffChecks with test services', () => {
       kind: 'unit',
       status: 'passed',
       summary:
-        "passed: 4 tests in 1 file; related scope too wide: ran the package's own tests; the full suite runs in Test (related would select 1 of 1 test files, ran 1)",
+        "passed: 4 tests in 1 file; related scope too wide: ran the package's own tests; the full unit suites run after the merge (related would select 1 of 1 test files, ran 1)",
     });
     expect(r.blocking).toEqual([]);
   });
@@ -269,7 +270,7 @@ describe('runHandoffChecks with test services', () => {
       introduced: ['FAIL apps/server/test/a.test.ts'],
     });
     expect(r.evidence[1]?.summary).toBe(
-      "1 test file failing (1 failed, 3 passed of 4 tests in 1 file); related scope too wide: ran the package's own tests; the full suite runs in Test (related would select 1 of 1 test files, ran 1)",
+      "1 test file failing (1 failed, 3 passed of 4 tests in 1 file); related scope too wide: ran the package's own tests; the full unit suites run after the merge (related would select 1 of 1 test files, ran 1)",
     );
     expect(r.evidence[1]?.environment).toBeUndefined();
   });
