@@ -13,8 +13,11 @@ import { checkReelsFile, ffmpegInfo, parseStreamInfo } from './reels.ts';
  * is cut to the video length with `-t`.
  */
 export const REELS_COPY = {
-  /** "Under 11 MB" (decimal: stricter than MiB; the largest accepted file was 11.1 MB). */
-  maxBytes: 11_000_000,
+  /**
+   * Under 10 MB (decimal: stricter than MiB). Instagram processed files above about 11 MB unreliably (Dec 2026), so the
+   * copy aims under 10 MB: the video bitrate is capped for the clip's length.
+   */
+  maxBytes: 10_000_000,
   /** Aim at 90 % of the limit so single-pass ABR overshoot stays under it. */
   budget: 0.9,
   /** MP4 container overhead. */

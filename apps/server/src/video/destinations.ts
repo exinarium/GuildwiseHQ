@@ -82,6 +82,11 @@ export interface DestinationPayload {
    * Short whose article has one; without it the container request is exactly the plain Reels request.
    */
   instagramCoverUrl?: string;
+  /**
+   * Instagram: the signed address (valid about 15 minutes) Meta fetches the Reel from (`file_url`). Only set while the
+   * file still has to be handed to Meta; no file bytes are ever sent to Instagram.
+   */
+  instagramVideoUrl?: string;
 }
 
 export interface DestinationIO {
@@ -229,23 +234,31 @@ const RUPLOAD = 'https://rupload.facebook.com';
 
 // ---- Meta: chunked resumable upload and diagnosis
 
-/** One constant for both Meta upload paths (Instagram ig-api-upload, Facebook video-upload). */
+/**
+ * Chunk size of Facebook's resumable video-upload. Instagram does not take chunks (it treats the first one as the whole
+ * file), so Instagram has Meta fetch the file from a signed address instead (`file_url`).
+ */
 export const META_CHUNK = 4 * 1024 * 1024;
 /** Resumes from Meta's reported offset allowed per chunk before the upload is given up. */
 export const META_RESUMES_PER_CHUNK = 3;
 const DIAGNOSIS_BODY_MAX = 8000;
 
-/** Removes the token, `access_token=...` and `OAuth`/`Bearer` values from any text Meta sent back. */
-function redact(t: string, token: string): string {
-  return (token ? t.split(token).join('[redacted]') : t)
+/**
+ * Removes the token (and any other secret passed, such as the signed video address), `access_token=...` and
+ * `OAuth`/`Bearer` values from any text Meta sent back.
+ */
+function redact(t: string, ...secrets: Array<string | undefined>): string {
+  let out = t;
+  for (const s of secrets) if (s) out = out.split(s).join('[redacted]');
+  return out
     .replace(/(access_token=)[^&"'\s]+/gi, '$1[redacted]')
     .replace(/\b(OAuth|Bearer)\s+[A-Za-z0-9._\-|]+/g, '$1 [redacted]');
 }
-function redactDeep(v: unknown, token: string): unknown {
-  if (typeof v === 'string') return redact(v, token);
-  if (Array.isArray(v)) return v.map((x) => redactDeep(x, token));
+function redactDeep(v: unknown, secrets: Array<string | undefined>): unknown {
+  if (typeof v === 'string') return redact(v, ...secrets);
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, secrets));
   if (v && typeof v === 'object')
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, token)]));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, secrets)]));
   return v;
 }
 function parseObj(text: string): Record<string, unknown> | null {
@@ -294,11 +307,12 @@ async function fbBytesReported(id: string, token: string): Promise<number | null
 function metaDiagnosis(
   stage: MetaDiagnosis['stage'],
   r: Res | null,
-  token: string,
+  secret: string | Array<string | undefined>,
   containerId: string | null,
   st: ContainerStatus | null,
   at: string,
 ): MetaDiagnosis {
+  const secrets = Array.isArray(secret) ? secret : [secret];
   const body = r ? parseObj(r.body) : null;
   const dbg =
     body?.debug_info && typeof body.debug_info === 'object'
@@ -313,7 +327,7 @@ function metaDiagnosis(
     if (!message) message = innerMsg ?? dm;
     else if (innerMsg) message = innerMsg;
   }
-  const red = (t: string | null | undefined) => (t ? redact(t, token) : null);
+  const red = (t: string | null | undefined) => (t ? redact(t, ...secrets) : null);
   return {
     at,
     stage,
@@ -321,9 +335,9 @@ function metaDiagnosis(
     errorType: red(str(dbg?.type) ?? str(err?.type)),
     errorCode: num(err?.code),
     message: red(message),
-    debugInfo: dbg ? (redactDeep(dbg, token) as Record<string, unknown>) : null,
+    debugInfo: dbg ? (redactDeep(dbg, secrets) as Record<string, unknown>) : null,
     fbtraceId: red(str(err?.fbtrace_id) ?? r?.headers.get('x-fb-trace-id') ?? null),
-    body: r ? redact(r.body, token).slice(0, DIAGNOSIS_BODY_MAX) : null,
+    body: r ? redact(r.body, ...secrets).slice(0, DIAGNOSIS_BODY_MAX) : null,
     container: containerId
       ? { id: containerId, statusCode: red(st?.statusCode), status: red(st?.status) }
       : null,
@@ -505,17 +519,28 @@ async function postToFacebook(
 export const IG_PROCESSING_ATTEMPTS = 4;
 
 /**
- * Instagram's own way of failing: the resumable upload answers `400 {"debug_info":{"type":"ProcessingFailedError"}}` (no
- * `error.code`): that is the file being refused, kind `file`, never sent again unchanged. The container call sometimes answers Graph error 100 "Unsupported post request. Object with ID ...
+ * Instagram's own way of failing: the hosted-file upload answers `400 {"debug_info":{"type":"ProcessingFailedError"}}` (no
+ * `error.code`): that is the file being refused, kind `file`, never sent again unchanged (unless the message says Meta
+ * could not fetch it: `retry`, `ig_fetch_failed`). The container call sometimes answers Graph error 100 "Unsupported post request. Object with ID ...
  * does not exist" for an account id that works the rest of the time; Graph also flags some errors `is_transient`. These come
  * before any file is sent, so they are retried (bounded by `IG_PROCESSING_ATTEMPTS`). Everything else keeps the general rules: the token and permissions are `auth`, other refusals
  * (invalid media by spec included) stay `final`.
  */
-function instagramError(r: Res, what: string, token = ''): DestinationError {
+function instagramError(r: Res, what: string, ...secrets: Array<string | undefined>): DestinationError {
   const e = instagramErrorRaw(r, what);
-  if (token) e.message = redact(e.message, token);
+  e.message = redact(e.message, ...secrets);
   return e;
 }
+
+/**
+ * Meta could not get our file (the hosted-file fetch), as opposed to Meta refusing the file: subcodes 2207052 (could not
+ * be fetched), 2207003 (download timed out), 2207020 (media expired) or the same in words. Retried with a new container
+ * and a new address; never the file fallback.
+ */
+export const igFetchFailed = (t: string): boolean =>
+  /\b2207052\b|\b2207003\b|\b2207020\b|could not be fetched|(?:download|fetch)\w*\s+(?:has\s+)?(?:failed|timed out)/i.test(
+    t,
+  );
 function instagramErrorRaw(r: Res, what: string): DestinationError {
   let body: {
     debug_info?: { type?: string; message?: string };
@@ -528,6 +553,8 @@ function instagramErrorRaw(r: Res, what: string): DestinationError {
   }
   const processing = (msg: string, code: string) =>
     new DestinationError('retry', msg, code, IG_PROCESSING_ATTEMPTS);
+  if (body?.debug_info?.type === 'ProcessingFailedError' && igFetchFailed(body.debug_info.message ?? ''))
+    return processing(`${what}: HTTP ${r.status}: ${r.body.slice(0, 300)}`, 'ig_fetch_failed');
   if (body?.debug_info?.type === 'ProcessingFailedError')
     return new DestinationError(
       'file',
@@ -562,11 +589,17 @@ function instagramContainerForm(p: DestinationPayload, token: string): URLSearch
 async function postToInstagram(
   p: DestinationPayload,
   io: DestinationIO,
-  chunk: number,
 ): Promise<DestinationOutcome> {
   const s = io.state;
   const token = p.credentials;
+  const secrets = [token, p.instagramVideoUrl];
   const at = () => new Date(io.now()).toISOString();
+  if (s.igOffset !== undefined) {
+    // left mid-upload by the chunked upload of 1.11.0: that container holds a partial file and is never used again
+    if (!s.igUploaded) delete s.igContainer;
+    delete s.igOffset;
+    await io.save();
+  }
   if (!str(s.igContainer)) {
     const r = await http(`${GRAPH}/${encodeURIComponent(p.accountId)}/media`, {
       method: 'POST',
@@ -585,39 +618,36 @@ async function postToInstagram(
   }
   const container = s.igContainer as string;
   if (!s.igUploaded) {
-    const buf = await readFile(p.filePath);
+    // Meta's hosted-file upload: one POST with the `file_url` header, no body and no offset; Meta fetches the file itself
+    const videoUrl = p.instagramVideoUrl;
+    if (!videoUrl)
+      throw new DestinationError('final', 'Instagram upload: no address for Meta to fetch the video from');
     // nothing was published: the next attempt starts with a new container instead of uploading into this one again.
     // The container's status is read before it is dropped.
     const refuse = async (err: DestinationError, r: Res | null): Promise<never> => {
       const st = await igContainerStatus(container, token);
-      err.diagnosis = metaDiagnosis('upload', r, token, container, st, at());
+      err.diagnosis = metaDiagnosis('upload', r, secrets, container, st, at());
       delete s.igContainer;
       delete s.igUploaded;
-      delete s.igOffset;
       await io.save();
       throw err;
     };
+    let r: Res;
     try {
-      await ruploadChunked({
-        url: `${RUPLOAD}/ig-api-upload/${GRAPH_VERSION}/${container}`,
-        token,
-        buf,
-        chunk,
-        startAt: typeof s.igOffset === 'number' ? s.igOffset : 0,
-        reported: async () => (await igContainerStatus(container, token))?.bytes ?? null,
-        onProgress: async (offset) => {
-          s.igOffset = offset;
-          await io.save();
-        },
-        fail: (r) => refuse(instagramError(r, 'Instagram upload', token), r),
-        what: 'Instagram upload',
-      });
+      r = await http(
+        `${RUPLOAD}/ig-api-upload/${GRAPH_VERSION}/${container}`,
+        { method: 'POST', headers: { authorization: `OAuth ${token}`, file_url: videoUrl } },
+        UPLOAD_TIMEOUT,
+      );
     } catch (err) {
-      if (err instanceof DestinationError && err.code === 'upload_offset' && !err.diagnosis)
-        await refuse(err, null);
+      // a lost answer: never POST into this container again, the next attempt makes a new one
+      delete s.igContainer;
+      await io.save();
+      if (err instanceof DestinationError) err.message = redact(err.message, ...secrets);
       throw err;
     }
-    delete s.igOffset;
+    if (r.status >= 300 || parseObj(r.body)?.success === false)
+      return refuse(instagramError(r, 'Instagram upload', ...secrets), r);
     s.igUploaded = true;
     await io.save();
   }
@@ -637,14 +667,19 @@ async function postToInstagram(
         delete s.igContainer;
         delete s.igUploaded;
         await io.save();
-        const err = new DestinationError(
-          'final',
-          redact(`Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(), token),
-        );
+        const msg = redact(`Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(), ...secrets);
+        // EXPIRED: not published within 24 h, not the file's fault. ERROR: Meta could not fetch the file (retried with a
+        // new container and a new address) or refused it (kind `file`: the smaller Reels copy is tried once)
+        const err =
+          code === 'EXPIRED'
+            ? new DestinationError('final', msg)
+            : igFetchFailed(j.status ?? '')
+              ? new DestinationError('retry', msg, 'ig_fetch_failed', IG_PROCESSING_ATTEMPTS)
+              : new DestinationError('file', msg, 'ig_container_error');
         err.diagnosis = metaDiagnosis(
           'processing',
           r,
-          token,
+          secrets,
           container,
           { statusCode: code, status: j.status },
           at(),
@@ -1334,7 +1369,7 @@ export function createVideoDestinationClient(opts: { metaChunkBytes?: number } =
         case 'facebook':
           return postToFacebook(p, io, chunk);
         case 'instagram':
-          return postToInstagram(p, io, chunk);
+          return postToInstagram(p, io);
         case 'x':
           return postToX(p, io);
         case 'linkedin':
