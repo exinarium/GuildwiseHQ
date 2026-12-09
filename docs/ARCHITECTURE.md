@@ -182,7 +182,7 @@ Decision: projections update synchronously in the append transaction. A command'
 
 ### 3.4 Subscriptions
 
-`notifier.ts` holds one dedicated `pg.Client` with `LISTEN aom_events`. On each notification (and every 5 s as a safety poll) it reads `readAll(lastSeq, 500)` and fans out to in-process subscribers in order: browser gateway, runner gateway, dispatcher trigger, scheduler trigger. `lastSeq` starts at `max(seq)` on boot. v1 runs a single server instance; the design still works with two instances for browser fan-out because everything goes through NOTIFY (runner connections would need sticky routing; out of scope).
+`notifier.ts` holds one dedicated `pg.Client` with `LISTEN aom_events`. On each notification (and every 5 s as a safety poll) it reads `readAll(lastSeq, 500)` and fans out to in-process subscribers in order: browser gateway, runner gateway, dispatcher trigger, scheduler trigger. `lastSeq` starts at `max(seq)` on boot. v1 runs a single server instance; the design still works with two instances for browser fan-out because everything goes through NOTIFY (runner connections would need sticky routing; out of scope). If the LISTEN connection is lost (error or end), the notifier opens a fresh one and LISTENs again with a bounded back-off (250 ms doubling to 5 s), logs the loss and the recovery once each and drains once after reconnecting; the 5 s poll keeps delivering meanwhile and `lastSeq` is never reset, so nothing is lost or delivered twice.
 
 ### 3.5 Append-only enforcement
 
