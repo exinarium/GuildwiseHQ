@@ -4,6 +4,12 @@ Status: design written. **The pin table is not filled in yet.** huggingface.co i
 so none of the values below have been read. The table must be filled from Hugging Face and approved by the owner before
 anything is pinned (see "Gate" below).
 
+Update 2026-12-09: option B was chosen (DevOps runs the "Value collection" commands outside the sandbox, huggingface.co
+only, and posts the raw output in the card thread). Opening huggingface.co in the design sandbox (option A) was ruled
+out, and merging without pins was ruled out for this card. The card was resumed before any DevOps output was posted,
+so the table is still empty and the card waits for that output. It does not go to build until the table is filled and
+the owner has approved it.
+
 ## Question
 
 Release 1.11.0 is live, but generated covers are still off. The render worker logs
@@ -80,6 +86,19 @@ cannot hash files locally and may garble 64-hex strings, so it is not an accepta
 
 **Recommendation: B**, because it has worked before and needs no sandbox change. Choose A if huggingface.co will be
 allowed for design and review shifts anyway. In both cases the approval gate stays the same.
+
+**Decided: B.** A is not used for this card.
+
+Expected format of the posted output (plain text, copied unchanged from the terminal):
+
+```
+REV=<40 hex>
+<path>\t<bytes>\t<sha256>\t<source: "lfs oid" or "local sha256sum">\thttps://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/<REV>/<path>
+... one line per file, 18 lines
+```
+
+plus the raw `paths-info.json` (or at least the `jq` TSV from step 2), so the sizes from the API and the local
+`wc -c` can be compared.
 
 ## Value collection (exact procedure, huggingface.co only)
 
