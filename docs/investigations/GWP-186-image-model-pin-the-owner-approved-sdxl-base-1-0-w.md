@@ -1,6 +1,10 @@
 # GWP-186: Pin the owner-approved SDXL base 1.0 weights
 
-Status: design written, **pin table filled in** (see "Pin table"). The values were collected from huggingface.co by the
+Status: **APPROVED.** On 2026-12-09 the owner approved this exact table on the Desk: "Approve this exact table
+(revision 462165984030d82259a11f4367a4eed129e94a7b and the 18 rows); build may pin it". Build may now pin the values in
+"Pin table", copied character for character.
+
+Earlier status: design written, **pin table filled in** (see "Pin table"). The values were collected from huggingface.co by the
 owner with the "Value collection" commands below and posted in the card thread on 2026-12-09. They are copied into the
 table unchanged and checked for internal consistency (see "Checks on the posted values"). The table goes to the owner as
 a blocking design approval. Nothing is pinned before the owner approves this exact table on the Desk (see "Gate").
@@ -211,7 +215,8 @@ and the digest check in `ensureWeights()` refuses any file that does not match a
 1. The table above is filled in from Hugging Face only. Done: collected by the owner from huggingface.co and posted in
    the card thread on 2026-12-09.
 2. The filled table is raised to the owner as a blocking design approval. The owner approves that exact table on the
-   Desk, quoting or naming the revision.
+   Desk, quoting or naming the revision. Done: approved by the owner on 2026-12-09, naming revision
+   462165984030d82259a11f4367a4eed129e94a7b and the 18 rows.
 3. Only then does the card go to build. The builder copies the approved values character for character. Any value that
    differs from the approved table (a moved commit, a size that does not match) sends the table back for approval. The
    builder never fetches or changes a value itself.
@@ -227,8 +232,8 @@ and changes no behaviour):
 
 ```ts
 const SDXL_REPO = 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0';
-/** Owner-approved on <date> (GWP-186). */
-const SDXL_REVISION = '<approved 40-hex>';
+/** Approved by the owner on 2026-12-09. */
+const SDXL_REVISION = '462165984030d82259a11f4367a4eed129e94a7b';
 const sdxl = (path: string, bytes: number, sha256: string): WeightPin => ({
   path,
   url: `${SDXL_REPO}/resolve/${SDXL_REVISION}/${path}`,
@@ -238,7 +243,7 @@ const sdxl = (path: string, bytes: number, sha256: string): WeightPin => ({
 
 /**
  * huggingface.co/stabilityai/stable-diffusion-xl-base-1.0, the fp16 variant (diffusers layout), pinned at
- * <revision>. The revision, sizes and SHA-256 values were approved by the owner; they come from Hugging Face only
+ * 462165984030d82259a11f4367a4eed129e94a7b. The revision, sizes and SHA-256 values were approved by the owner; they come from Hugging Face only
  * (LFS oid for the safetensors files, a download at the commit hashed locally for the JSON and text files). A new
  * revision or any changed value needs a new approval. Only safetensors, JSON and text: never .bin, .ckpt or .pt.
  * (keep the existing file list line from the current comment)
