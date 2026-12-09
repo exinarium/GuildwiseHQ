@@ -126,9 +126,10 @@ describe('PgEventStore', () => {
   describe('subscribe', () => {
     let store: PgEventStore;
     let notifier: Notifier;
+    const errors: unknown[] = [];
     beforeAll(async () => {
       store = new PgEventStore(pool, {}, createClock());
-      notifier = new Notifier(TEST_DB_URL, store);
+      notifier = new Notifier(TEST_DB_URL, store, (e) => errors.push(e));
     });
 
     it('delivers committed events in seq order exactly once under 20 concurrent appenders (1000 events)', async () => {
@@ -145,6 +146,8 @@ describe('PgEventStore', () => {
       );
       await notifier.flush();
       await notifier.stop();
+      expect(errors).toEqual([]);
+      expect(notifier.cursor).toBe(await store.maxSeq());
       expect(seen).toHaveLength(1000);
       expect(new Set(seen).size).toBe(1000);
       for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThan(seen[i - 1]!);

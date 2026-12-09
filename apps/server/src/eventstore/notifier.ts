@@ -15,6 +15,9 @@ export interface NotifierOptions {
   onStatus?: (status: 'lost' | 'reconnected') => void;
 }
 
+/** How long stop() waits for a reconnect attempt that is still in flight before it destroys that connection. */
+export const STOP_ATTEMPT_TIMEOUT_MS = 2000;
+
 export class Notifier {
   private client: pg.Client | null = null;
   private pending: pg.Client | null = null;
@@ -77,6 +80,10 @@ export class Notifier {
     this.pending = client;
     try {
       await client.connect();
+      if (this.stopped) {
+        client.end().catch(() => {});
+        return;
+      }
       await client.query('LISTEN aom_events');
       const res = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
       if (this.stopped || this.pending !== client) {
@@ -182,8 +189,32 @@ export class Notifier {
     if (this.timer) clearInterval(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    if (this.pending) this.pending.end().catch(() => {});
-    if (this.attempt) await this.attempt.catch(() => {});
+    const pending = this.pending;
+    if (pending) pending.end().catch(() => {});
+    const attempt = this.attempt;
+    if (attempt) {
+      let timer: NodeJS.Timeout | undefined;
+      const timedOut = await Promise.race([
+        attempt.then(
+          () => false,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), STOP_ATTEMPT_TIMEOUT_MS);
+          timer.unref();
+        }),
+      ]);
+      clearTimeout(timer);
+      if (timedOut) {
+        // pg 8.23 never settles connect() after end() mid-handshake; only a stream error does.
+        const stuck = this.pending ?? pending;
+        (
+          stuck as unknown as { connection?: { stream?: { destroy(err?: Error): void } } } | null
+        )?.connection?.stream?.destroy(new Error('notifier stopped'));
+        this.pending = null;
+        this.attempt = null;
+      }
+    }
     await this.idle.catch(() => {});
     const client = this.client;
     this.client = null;

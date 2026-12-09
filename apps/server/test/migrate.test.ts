@@ -2,7 +2,7 @@ import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { planRestructure } from '../src/data-migrations/index.ts';
 import {
   defaultMigrationsDir,
@@ -10,6 +10,7 @@ import {
   migrate,
   withPendingMigrations,
 } from '../src/db/migrate.ts';
+import { MIGRATION_LOCK_ID } from '../src/db/tx.ts';
 import { TEST_DB_URL } from './helpers/db.ts';
 
 const SCHEMA = 'mig_test';
@@ -103,6 +104,64 @@ describe('migrate', () => {
     expect(rows.map((r) => r.version)).toEqual(['0001_ok.sql']);
     const b = await client.query(`SELECT 1 FROM pg_tables WHERE schemaname=$1 AND tablename='b'`, [SCHEMA]);
     expect(b.rowCount).toBe(0);
+  });
+});
+
+describe('migration-lock connection errors', () => {
+  const killAfterConnect = () => {
+    const real = pg.Client.prototype.connect as unknown as (...a: unknown[]) => Promise<void>;
+    return vi.spyOn(pg.Client.prototype, 'connect').mockImplementation(async function (
+      this: pg.Client,
+      ...args: unknown[]
+    ) {
+      const listeners = this.listenerCount('error');
+      seenListeners.push(listeners);
+      await real.apply(this, args);
+      const pid = (this as unknown as { processID: number }).processID;
+      await client.query('SELECT pg_terminate_backend($1)', [pid]);
+      await new Promise((r) => setTimeout(r, 100));
+    } as never);
+  };
+  const seenListeners: number[] = [];
+
+  it('migrate logs a terminated lock connection once and still rejects', async () => {
+    seenListeners.length = 0;
+    const spy = killAfterConnect();
+    const errors: Error[] = [];
+    try {
+      await expect(
+        migrate(TEST_DB_URL, { schema: SCHEMA, onConnectionError: (e) => errors.push(e) }),
+      ).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seenListeners.every((n) => n >= 1)).toBe(true);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('withPendingMigrations logs a terminated lock connection and still rejects', async () => {
+    seenListeners.length = 0;
+    const spy = killAfterConnect();
+    const errors: Error[] = [];
+    try {
+      await expect(
+        withPendingMigrations(TEST_DB_URL, async () => 1, {
+          schema: SCHEMA,
+          onConnectionError: (e) => errors.push(e),
+        }),
+      ).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seenListeners.every((n) => n >= 1)).toBe(true);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('releases the lock after a normal run', async () => {
+    await migrate(TEST_DB_URL, { schema: SCHEMA });
+    const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS got', [MIGRATION_LOCK_ID]);
+    expect(rows[0].got).toBe(true);
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
   });
 });
 
