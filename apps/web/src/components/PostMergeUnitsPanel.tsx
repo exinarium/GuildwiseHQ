@@ -1,0 +1,135 @@
+import type { PostMergeRepo, ProjectDetailResponse } from '@aom/shared';
+import { usePostMergeRuns, useSetPostMergeUnits } from '../api/queries/projects.ts';
+import { Badge, ErrorBox, Panel } from './ui.tsx';
+
+/** One repository's latest post-merge result: green, red with the failing tests, could not run, or not run yet. */
+export function PostMergeRepoLine({ repo }: { repo: PostMergeRepo }) {
+  const l = repo.latest;
+  const testId = `post-merge-repo-${repo.repoName}`;
+  return (
+    <li className="py-2 text-sm" data-testid={testId}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-fg">{repo.repoName}</span>
+        <span className="text-subtle">{repo.branch}</span>
+        {!l && (
+          <Badge tone="neutral">
+            <span data-testid={`${testId}-verdict`}>Not run yet</span>
+          </Badge>
+        )}
+        {l?.verdict === 'passed' && (
+          <Badge tone="success">
+            <span data-testid={`${testId}-verdict`}>Green</span>
+          </Badge>
+        )}
+        {l?.verdict === 'failed' && (
+          <Badge tone="danger">
+            <span data-testid={`${testId}-verdict`}>Red</span>
+          </Badge>
+        )}
+        {l?.verdict === 'could_not_run' && (
+          <Badge tone="warning">
+            <span data-testid={`${testId}-verdict`}>Could not run</span>
+          </Badge>
+        )}
+        {l && (
+          <span className="text-muted">
+            at {l.shortCommit ?? 'the branch tip'}
+            {l.cardRef ? ` after ${l.cardRef}` : ''}
+          </span>
+        )}
+        {repo.current && (
+          <span className="text-muted" data-testid={`${testId}-current`}>
+            {repo.current.status === 'running' ? 'running now' : 'another run is waiting'}
+          </span>
+        )}
+      </div>
+      {l?.verdict === 'could_not_run' && (
+        <p className="mt-1 text-muted">
+          {l.reason ??
+            l.suites
+              .filter((s) => s.outcome === 'could_not_run')
+              .map((s) => `${s.name}: ${s.reason ?? 'could not run'}`)
+              .join('; ')}
+        </p>
+      )}
+      {l?.verdict === 'failed' && (
+        <ul className="mt-1 list-disc pl-5 text-muted">
+          {l.suites
+            .filter((s) => s.outcome === 'failed')
+            .map((s) => (
+              <li key={s.name}>
+                <span className="text-fg">{s.name}</span>: {s.failed} failed
+                {s.failing.length > 0 && (
+                  <ul className="list-disc pl-5" data-testid={`${testId}-failing`}>
+                    {s.failing.map((f) => (
+                      <li key={f} className="break-all font-mono text-xs">
+                        {f}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/**
+ * "Run the full unit suites after each merge": every merge into a branch runs all confirmed unit suites of that
+ * repository in full on the merged commit, and the latest result per repository. On by default; the project Owner and
+ * organization Owners/Admins change it. Separate from the full E2E suite setting.
+ */
+export function PostMergeUnitsPanel({
+  projectId,
+  project,
+  canChange,
+}: {
+  projectId: string;
+  project: ProjectDetailResponse['project'];
+  canChange: boolean;
+}) {
+  const set = useSetPostMergeUnits(projectId);
+  const runs = usePostMergeRuns(projectId);
+  const on = project.postMergeUnits ?? true;
+  return (
+    <Panel>
+      <h2 className="mb-3 flex items-center gap-2 text-lg font-semibold text-fg">
+        Unit suites after each merge
+        <Badge tone={on ? 'brand' : 'neutral'}>
+          <span data-testid="post-merge-units-state">{on ? 'On' : 'Off'}</span>
+        </Badge>
+      </h2>
+      <label className="flex items-start gap-2 text-sm text-fg">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={on}
+          disabled={!canChange || set.isPending}
+          data-testid="post-merge-units-toggle"
+          onChange={(e) => set.mutate(e.target.checked)}
+        />
+        <span>Run the full unit suites after each merge</span>
+      </label>
+      <p className="mt-2 text-sm text-muted">
+        Every merge into a working branch runs all confirmed unit suites of that repository in full on the merged
+        commit. Merges that land during a run are folded into one more run on the newest commit. It waits while
+        the computer is busy and never holds a card.
+      </p>
+      {!canChange && (
+        <p className="mt-2 text-sm text-subtle" data-testid="post-merge-units-readonly">
+          Only the project Owner and the organization's Owners and Admins can change this setting.
+        </p>
+      )}
+      <ErrorBox error={set.error} />
+      {runs.data && runs.data.repos.length > 0 && (
+        <ul className="mt-3 divide-y divide-line border-t border-line">
+          {runs.data.repos.map((r) => (
+            <PostMergeRepoLine key={`${r.repoId}:${r.branch}`} repo={r} />
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}

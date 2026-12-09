@@ -13,6 +13,7 @@ import { ConvertPanel } from '../components/ConvertPanel.tsx';
 import { DesignGatePanel } from '../components/DesignGatePanel.tsx';
 import { EnvironmentsPointer } from '../components/environments/Pointer.tsx';
 import { FullSuitePanel } from '../components/FullSuitePanel.tsx';
+import { PostMergeUnitsPanel } from '../components/PostMergeUnitsPanel.tsx';
 import { GraphStatusPanel } from '../components/GraphStatusPanel.tsx';
 import { ManualQaPanel } from '../components/ManualQaPanel.tsx';
 import { McpServersPanel } from '../components/McpServersPanel.tsx';
@@ -534,6 +535,15 @@ export function ProjectSettings() {
             project={project}
             canChange={project.myRole === 'owner' || canConvert}
             repos={activeRepos}
+          />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="post-merge-units" className="scroll-mt-20">
+          <PostMergeUnitsPanel
+            projectId={id}
+            project={project}
+            canChange={project.myRole === 'owner' || canConvert}
           />
         </div>
       )}

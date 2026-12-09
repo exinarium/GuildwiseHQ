@@ -7,6 +7,7 @@ import {
   type CreateProjectRequest,
   type LocalTestService,
   type PatchProjectRequest,
+  type PostMergeRunsResponse,
   ProjectClaudeAccountsViewSchema,
   type ProjectDetailResponse,
   ProjectDetailResponseSchema,
@@ -202,6 +203,27 @@ export function useSetFullSuite(id: string) {
       qc.invalidateQueries({ queryKey: ['project', id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
     },
+  });
+}
+
+/** "Run the full unit suites after each merge" switch. */
+export function useSetPostMergeUnits(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => put(`/projects/${id}/post-merge-units`, { enabled }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['project', id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+/** The latest post-merge unit run per repository (refetched gently while one runs or waits). */
+export function usePostMergeRuns(id: string) {
+  return useQuery({
+    queryKey: ['project', id, 'post-merge-runs'],
+    queryFn: () => get<PostMergeRunsResponse>(`/projects/${id}/post-merge-runs`),
+    refetchInterval: (q) => (q.state.data?.repos.some((r) => r.current) ? 30_000 : false),
   });
 }
 
