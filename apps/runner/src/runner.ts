@@ -74,6 +74,7 @@ import {
   POST_AS_CAPABILITY,
   POST_AS_V2_CAPABILITY,
   POST_MERGE_IMAGES_CAPABILITY,
+  POST_MERGE_PROGRESS_FEATURE,
   POST_MERGE_UNITS_CAPABILITY,
   type PostAsPlan,
   PostAsPlanSchema,
@@ -4514,6 +4515,7 @@ export class Runner {
       busy: () =>
         this.supervisor.checksBusy() || this.ciExec.inFlight() > 0 || !this.supervisor.hasFreeSlot(),
       send: (type, payload) => void this.client.send(type as never, payload as never),
+      progressSteps: () => this.serverFeatures.has(POST_MERGE_PROGRESS_FEATURE),
       docker: defaultDockerCli(),
       localDockerOff: () => localRunDockerOff(this.authority.policy()),
       log: this.log,

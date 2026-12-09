@@ -2486,10 +2486,14 @@ export const DeployProgressSchema = msg('deploy.progress', {
  * answer is the durable `command.result` of `ci.run`.
  */
 export const CiProgressSchema = msg('ci.progress', { runId: z.uuid(), phase: z.enum(['started']) });
-/** A post-merge unit run waited for an idle workstation and starts now. Best effort, not acked. */
+/**
+ * A post-merge unit run waited for an idle workstation and starts now (`started`), or, after it started, an idle wait
+ * between steps begins (`waiting`) or ends (`resumed`; only to a server announcing `post-merge-progress:2`). Best effort,
+ * not acked.
+ */
 export const PostMergeProgressSchema = msg('postmerge.progress', {
   runId: z.uuid(),
-  phase: z.enum(['started']),
+  phase: z.enum(['started', 'waiting', 'resumed']),
 });
 export const VaultConflictSchema = msg('vault.conflict', { vaultId: z.string(), files: z.array(z.string()) });
 /** 1.10.0 (R18-S, R22): the items held for a local approval right now (replaces the previous list; not acked). */

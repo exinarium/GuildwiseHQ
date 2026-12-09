@@ -143,6 +143,14 @@ export const runProjectors: Record<string, Projector> = {
       [p.runId, p.at, p.deadlineAt, e.seq.toString()],
     );
   },
+  PostMergeRunDeadlineMoved: async (tx, e) => {
+    const p = (e.event as EventOf<'PostMergeRunDeadlineMoved'>).payload;
+    await exec(
+      tx,
+      `UPDATE post_merge_runs SET deadline_at=$2, event_seq=$3 WHERE id=$1 AND status='running'`,
+      [p.runId, p.deadlineAt, e.seq.toString()],
+    );
+  },
   PostMergeRunFinished: async (tx, e) => {
     const p = (e.event as EventOf<'PostMergeRunFinished'>).payload;
     const run = await one(tx, 'SELECT * FROM post_merge_runs WHERE id=$1', [p.runId]);

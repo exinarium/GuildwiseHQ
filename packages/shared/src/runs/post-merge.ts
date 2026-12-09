@@ -17,8 +17,13 @@ import {
 export const POST_MERGE_UNITS_CAPABILITY = 'post-merge-units:1';
 /** How long a `postmerge.run` waits to be picked up. */
 export const POST_MERGE_DELIVERY_MS = 60 * 60_000;
-/** How long a picked-up run may wait for an idle workstation before it starts. */
+/**
+ * How long a picked-up run may wait for an idle workstation before it starts; also the total idle wait allowed between
+ * steps after it started (the deadline never moves past `started_at + run_budget_ms + POST_MERGE_QUEUE_MS`).
+ */
 export const POST_MERGE_QUEUE_MS = 6 * 60 * 60_000;
+/** Announced in `welcome.features` by servers that accept the `waiting`/`resumed` phases of `postmerge.progress`. */
+export const POST_MERGE_PROGRESS_FEATURE = 'post-merge-progress:2';
 /** Checkout and the offline install on top of the suites' own limits. */
 export const POST_MERGE_SLACK_MS = 15 * 60_000;
 /** The most failing tests kept per suite. */
