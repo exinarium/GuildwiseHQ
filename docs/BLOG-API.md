@@ -743,7 +743,8 @@ image has no MP4s (they live in the media image and in the video worker's `/opt/
 from a small manifest generated at build from `media/videos/*.json` (`dist/video-library.json`, see
 `scripts/build-library-manifest.mjs`; `AOM_VIDEO_LIBRARY_MANIFEST` points at another one, and a checkout with `media/videos` is
 read directly). The render row stores the marker `lib:<slug>` and the WORKER resolves it to the recorded MP4 and VTT in its
-own media folder (`AOM_MEDIA_VIDEOS_DIR`); the review page plays it from the media service (`/videos/<slug>.mp4`). Script
+own media folder (`AOM_MEDIA_VIDEOS_DIR`) or, with `AOM_MEDIA_URL` set on the publish worker, downloads them from the media
+service for the upload (docs/VIDEO-RENDERER.md, "Help videos on the publish worker"); the review page plays it from the media service (`/videos/<slug>.mp4`). Script
 validation of clip scenes uses the same catalog; a server with no catalog at all refuses a script with clips
 (`409 no_media_catalog`). Cleanup never touches these files.
 

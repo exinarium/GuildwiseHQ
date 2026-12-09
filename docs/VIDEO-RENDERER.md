@@ -75,7 +75,8 @@ overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, 
 
 The voice and a static ffmpeg: `e2e/video/setup-voice.sh` (installs into `~/.cache/aom-video`, `AOM_VIDEO_HOME`).
 Playwright's Chromium (`playwright install chromium`, or `AOM_CHROMIUM_PATH`). Fonts: Liberation Sans or Inter on the
-machine. `AOM_FFMPEG` picks another ffmpeg, `AOM_MEDIA_VIDEOS_DIR` another folder of help videos, `--silent` renders with
+machine. `AOM_FFMPEG` picks another ffmpeg, `AOM_MEDIA_VIDEOS_DIR` another folder of help videos (for the clips, and for library posts when `AOM_MEDIA_URL` is
+unset, see "Help videos on the publish worker"), `--silent` renders with
 silent placeholder audio when the voice is missing (smoke tests only).
 
 `checkReelsFile(file)` (`packages/video/src/reels.ts`) checks a rendered MP4 against Instagram's Reels rules with that ffmpeg (no ffprobe needed); the publish sweep runs it after Instagram refuses a file.
@@ -94,6 +95,24 @@ The video worker (`node dist/video-worker.mjs --loop`) has two halves, picked wi
 version" below) and `serverVersion`; `worker` stays as the combined view (running only when both are).
 
 Use it when the machine that publishes cannot render (for example a VPS without AVX): run `AOM_VIDEO_ROLE=publish` there and render on a machine that can, with the remote render worker below. The renderer never needs the database.
+
+### Help videos on the publish worker
+
+A library post (a recorded help video, artifact marker `lib:<slug>`) is uploaded by the publish half. Where it takes the files
+from depends on `AOM_MEDIA_URL`:
+
+| `AOM_MEDIA_URL` (publish role) | Where `<slug>.mp4` and `<slug>.vtt` come from |
+| --- | --- |
+| unset (default) | the local folder `AOM_MEDIA_VIDEOS_DIR` (`/opt/media-videos` in the image), as before |
+| set (for example `http://media:80`) | the media service: `<AOM_MEDIA_URL>/videos/<slug>.mp4` and `.vtt`, no authentication |
+
+With it set, the worker downloads the files for each upload attempt into `AOM_VIDEO_DIR/.library-tmp` and deletes them once the
+upload (or the captions step) is done; the daily cleanup removes leftovers older than 6 hours (a worker that died mid-download).
+A local folder is not used even when it exists. A 404 for the MP4 fails the upload for good with a message naming the slug and
+the media service (Retry tries again, for example after the media image is updated); an unreachable media service, an error
+status or a cut download is retried with the usual upload back-off. Captions the media service does not have are skipped with a
+warning. The render role still needs the help videos locally (the clips are cut from them), so only a worker running
+`AOM_VIDEO_ROLE=publish` can do without them.
 
 ## Remote render worker (render job API)
 
