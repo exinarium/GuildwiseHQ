@@ -199,7 +199,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'CI results',
-        text: 'The last CI run per repository: each job passed or failed, how long it took, the step that failed and the end of its log. Secrets are masked.',
+        text: 'The last CI run per repository: each job passed or failed, how long it took, the step that failed and the end of its log. Secrets are masked. View full log opens the whole masked log, read live from the computer that ran it.',
       },
       {
         name: 'Blocked: CI failing',
