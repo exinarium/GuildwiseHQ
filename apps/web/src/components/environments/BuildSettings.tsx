@@ -1,5 +1,6 @@
 import {
   BuildArgNameSchema,
+  BuildSecretIdSchema,
   BuildTargetSchema,
   CheckoutSubdirSchema,
   DEFAULT_RELEASE_DEST,
@@ -96,6 +97,26 @@ function BuildEditor({
 }) {
   const setArg = (i: number, p: Partial<BuildArgAnswer>) =>
     onChange({ ...value, args: value.args.map((a, j) => (j === i ? { ...a, ...p } : a)) });
+  const isMount = (a: BuildArgAnswer) => a.kind === 'mount';
+  /** A name used in another row: twice of the same kind, or both a build argument and a secret mount. */
+  const duplicateError = (a: BuildArgAnswer, i: number): string | undefined => {
+    if (!a.name) return undefined;
+    const other = value.args.find((b, j) => j !== i && b.name === a.name);
+    if (!other) return undefined;
+    return isMount(other) === isMount(a)
+      ? 'used twice'
+      : 'both a build argument and a secret mount: give it one kind only';
+  };
+  const nameError = (a: BuildArgAnswer, i: number): string | undefined =>
+    (isMount(a)
+      ? errorOf(
+          !a.name || BuildSecretIdSchema.safeParse(a.name).success,
+          'letters, digits and . _ - only, starting with a letter or digit',
+        )
+      : errorOf(!a.name || BuildArgNameSchema.safeParse(a.name).success, 'letters, digits and _ only')) ??
+    reservedError(a.name) ??
+    duplicateError(a, i);
+  const fromSecret = (a: BuildArgAnswer) => a.kind === 'secret' || a.kind === 'mount';
   return (
     <div className="flex flex-col gap-2" data-testid={testId}>
       <TextInput
@@ -115,60 +136,70 @@ function BuildEditor({
       <span className="text-sm font-medium text-fg">Build arguments</span>
       {value.args.map((a, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity of their own while they are typed
-        <div key={i} className="flex flex-wrap items-end gap-2" data-testid={`${testId}-arg`}>
-          <TextInput
-            label="Name"
-            value={a.name}
-            placeholder="RUNNER_RELEASE"
-            autoCapitalize="none"
-            spellCheck={false}
-            error={
-              errorOf(
-                !a.name || BuildArgNameSchema.safeParse(a.name).success,
-                'letters, digits and _ only',
-              ) ?? reservedError(a.name)
-            }
-            onChange={(e) => setArg(i, { name: e.target.value.trim() })}
-            data-testid={`${testId}-arg-name`}
-          />
-          <Select
-            label="Kind"
-            value={a.kind}
-            onChange={(e) => setArg(i, { kind: e.target.value as BuildArgAnswer['kind'], value: '' })}
-            data-testid={`${testId}-arg-kind`}
-          >
-            <option value="text">Text</option>
-            <option value="secret">Secret</option>
-          </Select>
-          <TextInput
-            label={a.kind === 'secret' ? 'Secret name' : 'Value'}
-            value={a.value}
-            placeholder={a.kind === 'secret' ? 'UAT_RUNNER_PUBKEY' : 'own-key'}
-            autoCapitalize="none"
-            spellCheck={false}
-            error={
-              a.kind === 'secret'
-                ? (errorOf(!a.value || SECRET_RE.test(a.value), 'UPPER_SNAKE_CASE') ?? reservedError(a.value))
-                : errorOf(!/[\r\n]/.test(a.value), 'one line')
-            }
-            onChange={(e) =>
-              setArg(i, { value: a.kind === 'secret' ? e.target.value.trim() : e.target.value })
-            }
-            data-testid={`${testId}-arg-value`}
-          />
-          <Button
-            size="sm"
-            onClick={() => onChange({ ...value, args: value.args.filter((_, j) => j !== i) })}
-            data-testid={`${testId}-arg-remove`}
-          >
-            Remove
-          </Button>
+        <div key={i} className="flex flex-col gap-1" data-testid={`${testId}-arg`}>
+          <div className="flex flex-wrap items-end gap-2">
+            <TextInput
+              label="Name"
+              value={a.name}
+              placeholder={isMount(a) ? 'NPM_TOKEN' : 'RUNNER_RELEASE'}
+              autoCapitalize="none"
+              spellCheck={false}
+              error={nameError(a, i)}
+              onChange={(e) => setArg(i, { name: e.target.value.trim() })}
+              data-testid={`${testId}-arg-name`}
+            />
+            <Select
+              label="Kind"
+              value={a.kind}
+              onChange={(e) => setArg(i, { kind: e.target.value as BuildArgAnswer['kind'], value: '' })}
+              data-testid={`${testId}-arg-kind`}
+            >
+              <option value="text">Text</option>
+              <option value="secret">Secret, build argument (visible in image history)</option>
+              <option value="mount">Secret mount (not stored in the image)</option>
+            </Select>
+            <TextInput
+              label={fromSecret(a) ? 'Secret name' : 'Value'}
+              value={a.value}
+              placeholder={fromSecret(a) ? 'UAT_RUNNER_PUBKEY' : 'own-key'}
+              autoCapitalize="none"
+              spellCheck={false}
+              error={
+                fromSecret(a)
+                  ? (errorOf(!a.value || SECRET_RE.test(a.value), 'UPPER_SNAKE_CASE') ??
+                    reservedError(a.value))
+                  : errorOf(!/[\r\n]/.test(a.value), 'one line')
+              }
+              onChange={(e) => setArg(i, { value: fromSecret(a) ? e.target.value.trim() : e.target.value })}
+              data-testid={`${testId}-arg-value`}
+            />
+            <Button
+              size="sm"
+              onClick={() => onChange({ ...value, args: value.args.filter((_, j) => j !== i) })}
+              data-testid={`${testId}-arg-remove`}
+            >
+              Remove
+            </Button>
+          </div>
+          {a.kind === 'secret' && (
+            <p className="text-sm text-fg-muted" data-testid={`${testId}-arg-secret-warning`}>
+              Docker keeps build argument values in the image history and the BuildKit build history. For a
+              value that must stay secret from anyone who can read the image, choose Secret mount.
+            </p>
+          )}
         </div>
       ))}
-      {value.args.some((a) => a.kind === 'secret') && (
+      {value.args.some(fromSecret) && (
         <p className="text-sm text-fg-muted">
           A secret is stored only by its name. Set its value under Secrets after saving: the computer that
           deploys fills it in, and it shows as **** in the preview, the dry run and the deploy log.
+        </p>
+      )}
+      {value.args.some(isMount) && (
+        <p className="text-sm text-fg-muted" data-testid={`${testId}-mount-hint`}>
+          Use a secret mount in your Dockerfile as <code>RUN --mount=type=secret,id=&lt;name&gt; …</code>; the
+          value is at /run/secrets/&lt;name&gt; during that step only. It needs BuildKit (the default on
+          current Docker).
         </p>
       )}
       <div>
@@ -177,7 +208,7 @@ function BuildEditor({
           onClick={() => onChange({ ...value, args: [...value.args, { name: '', kind: 'text', value: '' }] })}
           data-testid={`${testId}-arg-add`}
         >
-          Add a build argument
+          Add a build argument or secret
         </Button>
       </div>
     </div>

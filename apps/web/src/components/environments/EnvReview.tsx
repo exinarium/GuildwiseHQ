@@ -1,4 +1,10 @@
-import { blockersFor, type OwnScriptPreview, type planChanges, type SetupPreviewDto } from '@aom/shared';
+import {
+  type BuildCommandLineDto,
+  blockersFor,
+  type OwnScriptPreview,
+  type planChanges,
+  type SetupPreviewDto,
+} from '@aom/shared';
 import { FoundChanges } from '../delivery/setup/FoundChanges.tsx';
 import { Button, Callout, ErrorBox, Spinner } from '../ui.tsx';
 import { type Answers, plainLint, restartWords, whenText } from './answers.ts';
@@ -113,6 +119,7 @@ export function EnvReview({
               </pre>
             </div>
           )}
+          <SecretMountsBlock lines={preview.buildCommands?.[answers.name] ?? []} />
           {preview.ownScripts?.[answers.name] && (
             <OwnScriptPreviewBlock preview={preview.ownScripts[answers.name] as OwnScriptPreview} />
           )}
@@ -234,6 +241,30 @@ export function EnvReview({
 }
 
 /** "Your own script": what each update runs, with the variable names (secrets as NAME=****; values never reach here). */
+/** The Dockerfile line of each secret mount, and what the build needs for it (nothing when there are none). */
+export function SecretMountsBlock({ lines }: { lines: BuildCommandLineDto[] }) {
+  const mounts = lines.flatMap((l) => (l.mounts ?? []).map((m) => ({ ...m, service: l.service })));
+  if (!mounts.length) return null;
+  return (
+    <div className="rounded-control border border-line p-3 text-sm" data-testid="build-secret-mounts">
+      <p className="font-medium text-fg">Your Dockerfile</p>
+      <p className="text-fg-muted">
+        Each secret mount reaches the build only as a BuildKit secret: its value is not stored in the image or
+        its history. Add this line where the value is needed (your Dockerfile is not changed for you):
+      </p>
+      <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs">
+        {mounts.map((m) => `# ${m.service}, from secret ${m.secret}\n${m.dockerfileLine}`).join('\n')}
+      </pre>
+      <p className="mt-1 text-fg-muted" data-testid="build-secret-mounts-buildkit">
+        This needs BuildKit, which current Docker uses by default (docker buildx; older Docker needs
+        DOCKER_BUILDKIT=1), and Docker Compose with build secrets. Without them the update stops before
+        anything is changed. Start the Dockerfile with # syntax=docker/dockerfile:1 if your Docker is older
+        than 23.
+      </p>
+    </div>
+  );
+}
+
 export function OwnScriptPreviewBlock({ preview }: { preview: OwnScriptPreview }) {
   return (
     <div className="rounded-control border border-line p-3 text-sm" data-testid="own-script-preview">
