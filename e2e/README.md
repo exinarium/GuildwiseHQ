@@ -108,7 +108,29 @@ Every run gets a database and a port of its own, so two runs on one workstation 
 - **Log.** The setup prints `e2e stack: database <name> (<source>), server <url>` and the summary prints `stack: <database> on <url>`.
 - Two runs from one worktree at once, without a run id, share the name: pin `AOM_E2E_DB` for the second.
 
+## Mail of a run
+
+Concurrent runs share one Mailpit (`AOM_MAILPIT_API` / `AOM_E2E_SMTP_URL`; in a tester shift the shared Mailpit from
+`test-services.env`), so every run has a mail tag of its own and the mail helpers act only on that run's messages.
+
+- **Tag.** `AOM_E2E_MAIL_TAG` if set (1-24 of `[a-z0-9]`; pin it to reuse a pinned database's accounts). Otherwise random,
+  picked once per run. The setup prints it on the stack line: `e2e stack: ..., mail tag <tag>`.
+- **Addresses.** `runEmail('<name>')` from `support/env.ts` gives the run's address `<name>+<tag>@e2e.test`
+  (`runEmail('<name>', 'client.example')` for another domain). `MEMBER`, `ORGMEM`, `NEWORG`, `BIZORG`, `RANKMEM`,
+  `SCHEDULER` and the combined run's `person()` use it. Any address a spec sends mail to must come from `runEmail`.
+- **Helpers.** `waitForMail`, `waitForMailMatching`, `runMail` (this run's mail now, for "nothing was mailed" checks) and
+  `deleteMailFor` in `support/mail.ts`:
+  - a tagged address: only messages to exactly that address;
+  - an `@e2e.test` address without the run tag: refused (`... is shared between runs: use runEmail('<name>')`);
+  - any other address (display addresses such as `@demo.local`, which guide screenshots and videos show and so carry no
+    tag): only messages that link to this run's `BASE_URL`. Mail without such a link is never returned or deleted.
+- **Deleting.** `deleteMailFor` deletes the run's own messages by their IDs. No helper deletes all mail or all mail for a
+  shared address, and specs never call the Mailpit API directly.
+- **Why a tag.** A Mailpit per run cannot work in a tester shift (one shared Mailpit, no containers), and a test-only
+  mail header would change the production sender. A plus tag needs neither.
+
 ## Unit tests of the harness
 
-`pnpm -C e2e test:unit` (node:test): seeding, test-services declaration, TLS proxy, preflight, summary, journey containers
-and the Docker switch in `playwright.config.ts`.
+`pnpm -C e2e test:unit` (node:test): seeding, test-services declaration, TLS proxy, preflight, summary, journey containers,
+the mail helpers (two runs on a fake Mailpit; `AOM_E2E_MAIL_LIVE=1` adds a check against the real Mailpit) and the Docker
+switch in `playwright.config.ts`.

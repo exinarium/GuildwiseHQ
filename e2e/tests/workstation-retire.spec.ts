@@ -1,7 +1,7 @@
 import { type APIRequestContext, expect, type Page, request, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths } from '../support/env.ts';
+import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { pairRunner } from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
@@ -13,10 +13,10 @@ import { stepUp } from '../support/step-up.ts';
 test.describe.configure({ mode: 'serial' });
 
 const RETIRER = { email: 'retirer@e2e.test', name: 'E2E Retirer', password: 'retirer-password-12345' };
-const RETADMIN = { email: 'retadmin@e2e.test', name: 'E2E RetAdmin', password: 'retadmin-password-12345' };
-const RETMEM = { email: 'retmem@e2e.test', name: 'E2E RetMem', password: 'retmem-password-12345' };
+const RETADMIN = { email: runEmail('retadmin'), name: 'E2E RetAdmin', password: 'retadmin-password-12345' };
+const RETMEM = { email: runEmail('retmem'), name: 'E2E RetMem', password: 'retmem-password-12345' };
 /** Owner of a second organization that shares the Retirer's machine. */
-const RETOTHER = { email: 'retother@e2e.test', name: 'E2E RetOther', password: 'retother-password-12345' };
+const RETOTHER = { email: runEmail('retother'), name: 'E2E RetOther', password: 'retother-password-12345' };
 
 let page: Page;
 let api: APIRequestContext;
