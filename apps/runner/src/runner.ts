@@ -2052,6 +2052,13 @@ export class Runner {
       void cleanupLeftovers(defaultDockerCli()).catch((err) =>
         this.log.warn(`post-merge image cleanup failed: ${String(err)}`),
       );
+    // checkouts of post-merge runs a restart cut (a run expired on the server is never redelivered)
+    void this.postMerge
+      .sweepLeftCheckouts()
+      .then((n) => {
+        if (n > 0) this.log.info(`post-merge sweep: removed ${n} checkout(s) a restart left behind`);
+      })
+      .catch((err) => this.log.warn(`post-merge checkout sweep failed: ${String(err)}`));
     this.vaults.start();
     // what the organization vault clone already holds is known before the first sync of this process finishes
     for (const id of this.vaults.configured()) this.indexCapabilities(id);
