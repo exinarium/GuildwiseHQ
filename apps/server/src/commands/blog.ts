@@ -3,6 +3,7 @@ import {
   BLOG_AUTHOR,
   BLOG_LIMITS,
   type BlogComposedCover,
+  type BlogCompositionStatus,
   type BlogContent,
   type BlogOriginKind,
   type BlogPost,
@@ -200,7 +201,11 @@ export const contentHash = (c: BlogContent): string => sha256Hex(`${c.title}\n${
 
 // ---- reading
 
-const SELECT_POST = `SELECT p.*, k.name AS key_name, u.display_name AS user_name FROM blog_posts p
+const SELECT_POST = `SELECT p.*, k.name AS key_name, u.display_name AS user_name,
+  (SELECT jsonb_build_object('title', c.title, 'background_key', c.background_key, 'status', c.status,
+          'error', c.error, 'not_before', c.not_before)
+     FROM composition_jobs c WHERE c.post_id = p.id) AS composition_job
+  FROM blog_posts p
   LEFT JOIN blog_api_keys k ON k.id = p.origin_key_id LEFT JOIN users u ON u.id = p.origin_user_id`;
 
 async function sharesOf(ctx: Ctx, postIds: string[]): Promise<Map<string, BlogShare[]>> {
@@ -262,6 +267,32 @@ export function needsComposition(r: Row): boolean {
   if (!g?.assetKey || r.status === 'rejected') return false;
   const c = r.cover_composed as BlogComposedCover | null | undefined;
   return !c || c.title !== r.title || c.backgroundKey !== g.assetKey;
+}
+
+/**
+ * Where the branded image of a post row stands (needs the `composition_job` column of SELECT_POST). Queued: it needs
+ * one and no row of its current title and background is running or has failed (a new title or background is queued at
+ * once). Failed: the 3rd try in a row failed; it shows until it is claimed again, so "Try again" is offered.
+ */
+export function compositionStatus(r: Row): BlogCompositionStatus {
+  if (currentComposed(r)) return { state: 'composed', error: null, retryAt: null };
+  if (!needsComposition(r)) return { state: 'none', error: null, retryAt: null };
+  const j = r.composition_job as
+    | {
+        title: string;
+        background_key: string;
+        status: string;
+        error: string | null;
+        not_before: string | null;
+      }
+    | null
+    | undefined;
+  const bg = (r.content as BlogContent).coverImage?.generated?.assetKey;
+  if (!j || j.title !== r.title || j.background_key !== bg)
+    return { state: 'queued', error: null, retryAt: null };
+  if (j.status === 'running') return { state: 'running', error: null, retryAt: null };
+  if (j.status === 'failed') return { state: 'failed', error: j.error ?? null, retryAt: iso(j.not_before) };
+  return { state: 'queued', error: j.status === 'retry' ? (j.error ?? null) : null, retryAt: null };
 }
 
 /**
@@ -327,6 +358,7 @@ export function postDto(r: Row, settings: BlogSettings, shares: BlogShare[] = []
     composedCover: currentComposed(r),
     squareImageUrl: squareImageUrl('', coverRefOf(r)),
     composedPending: needsComposition(r),
+    composition: compositionStatus(r),
   };
 }
 

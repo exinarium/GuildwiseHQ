@@ -75,6 +75,7 @@ import { pendingVideoPosts } from '../commands/video-posts.ts';
 import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import { badRequest } from '../errors.ts';
+import { retryComposition } from '../video/composition-jobs.ts';
 import { typed } from './util.ts';
 
 /** Super admin routes of the blog, the agent API keys and the social channels (404 for everyone else). */
@@ -126,6 +127,16 @@ export function blogPlatformRoutes(ctx: Ctx) {
       await requireSuperAdmin(ctx, req);
       return blogCoverState(ctx, req.params.id);
     });
+    // "Try again" for the branded picture: forgets the composition backoff, so a render worker takes it next.
+    app.post(
+      '/api/platform/blog/posts/:id/cover/compose/retry',
+      { schema: { params: IdParamsSchema } },
+      async (req) => {
+        await requireSuperAdmin(ctx, req);
+        await retryComposition(ctx, req.params.id);
+        return getPost(ctx, 'id', req.params.id);
+      },
+    );
     app.post(
       '/api/platform/blog/posts/:id/cover/choose',
       { schema: { params: IdParamsSchema, body: ChooseCoverRequestSchema } },

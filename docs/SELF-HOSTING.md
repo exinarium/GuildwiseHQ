@@ -570,6 +570,11 @@ of its own, gets only the script it must render and short-lived signed upload li
    worker a day. `AOM_VIDEO_GPU=off` forces the CPU, `AOM_VIDEO_GPU=require` makes the worker stop when NVENC does not work.
 4. Revoke the worker on the same card to cut it off at once.
 
+The remote worker also makes the branded blog covers (the headline and brand mark over a generated background) as composition
+jobs. A reverse proxy in front of your server must let the composition uploads (`PUT /api/render/composition-uploads/...`, one PNG
+of up to 5 MB each) through; other `/api/render/` requests stay small. With the default `AOM_VIDEO_ROLE=all` the worker on the server
+composes them itself, as before. See docs/VIDEO-RENDERER.md, "Composition jobs".
+
 The worker on the server (`AOM_VIDEO_ROLE=all`, the default, which renders and publishes) stays CPU-only. `AOM_VIDEO_PUSH_URL` (the
 old database-connected remote worker) is no longer supported: the video worker refuses to start with it. See docs/VIDEO-RENDERER.md.
 

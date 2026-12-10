@@ -16,6 +16,7 @@ import {
 import { HashtagPoolInputSchema, HashtagPoolsSchema } from '../blog/hashtags.ts';
 import {
   BlogComposedCoverSchema,
+  BlogCompositionStatusSchema,
   BlogContentSchema,
   BlogGeneratedCoverSchema,
   BlogSlugSchema,
@@ -101,6 +102,8 @@ export const BlogPostSchema = BlogContentSchema.extend({
   squareImageUrl: z.string().nullable().optional(),
   /** A branded image is expected but not made yet. */
   composedPending: z.boolean().optional(),
+  /** Where the branded image stands (queued, running, failed with its reason, composed); platform views only. */
+  composition: BlogCompositionStatusSchema.optional(),
 });
 export type BlogPost = z.infer<typeof BlogPostSchema>;
 
