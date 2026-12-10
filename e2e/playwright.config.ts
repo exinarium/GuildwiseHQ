@@ -161,6 +161,8 @@ const config = defineConfig({
     { name: 'blog-composition-jobs', testMatch: 'blog-composition-jobs.spec.ts', dependencies: ['auth'] },
     // The branded picture's states on the platform post page: its own platform administrator.
     { name: 'blog-composition-states', testMatch: 'blog-composition-states.spec.ts', dependencies: ['auth'] },
+    // The platform post editor keeps unsaved edits on a refetch: its own platform administrator.
+    { name: 'blog-post-refetch', testMatch: 'blog-post-refetch.spec.ts', dependencies: ['auth'] },
     // The cover picker of the platform blog editor: its own platform administrator.
     { name: 'blog-cover-picker', testMatch: 'blog-cover-picker.spec.ts', dependencies: ['auth'] },
     // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
