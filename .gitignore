@@ -11,3 +11,5 @@ playwright-report/
 docs/guide/raw/
 media/videos/manifest.json
 dist-landing/
+
+__pycache__/

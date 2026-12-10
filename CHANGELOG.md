@@ -7,6 +7,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 ### Fixed
 
 - Generated covers use the GPU again: the image-model jail now allows local (AF_UNIX) sockets, which the CUDA driver needs. Network access stays blocked. Nothing to do.
+- Generated covers no longer fail on loading the image model: the VAE tiling call now matches the locked diffusers 0.43.0 (`pipe.vae.enable_tiling()`). Nothing to do.
 
 ## [1.12.0] - 2026-12-10
 
