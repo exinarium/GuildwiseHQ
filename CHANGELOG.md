@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- Generated covers use the GPU again: the image-model jail now allows local (AF_UNIX) sockets, which the CUDA driver needs. Network access stays blocked. Nothing to do.
+
 ## [1.12.0] - 2026-12-10
 
 ### Security
