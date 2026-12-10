@@ -99,7 +99,7 @@ class Model:
         )
         pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True)
         pipe.to('cuda')
-        pipe.enable_vae_tiling()
+        pipe.vae.enable_tiling()
         self.pipe = pipe
         return {'event': 'loaded', 'seconds': round(time.time() - t0, 1), 'vram': vram(torch)}
 
