@@ -911,6 +911,17 @@ baseDescribe('two-source (--mirror)', () => {
     for (const b of [nf, big, slow]) expect(b.twoSource?.sources.every((s) => !s.sha256)).toBe(true);
   });
 
+  it('an over-size chunked file leaves no quarantine folder behind, however fast the call returns', async () => {
+    // the mirror answers without a length, so the size limit is hit while the file is being written: the call must not
+    // return (and remove its folder) before that file stream has closed
+    const a = `${base()}/two/same/x.zip`;
+    for (let i = 0; i < 25; i++) {
+      const big = failed(await two({ url: a, mirror: `${mirror()}/two/big/x.zip` }, { maxBytes: 1000 }));
+      expect(big.reason).toMatch(/size limit/);
+      expect(existsSync(quarantineRoot) ? readdirSync(quarantineRoot) : []).toEqual([]);
+    }
+  });
+
   it('refuses when a redirect makes both downloads end on one host', async () => {
     const b = failed(await two({ url: `${base()}/two/redir/x.zip`, mirror: `${mirror()}/two/same/x.zip` }));
     expect(b).toMatchObject({ status: 'refused', exitCode: 5 });
