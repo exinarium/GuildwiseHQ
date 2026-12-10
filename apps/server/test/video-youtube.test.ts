@@ -2180,7 +2180,9 @@ describe('scheduling: slots, render timing, destinations', () => {
     expect(done.destinationOptions).toEqual({ tiktok });
     const moved = await ok(
       api('POST', `/api/platform/video/posts/${s1.id}/move`, {
-        slotAt: (await slots('short')).slots.find((x: { free: boolean }) => x.free).at,
+        slotAt: (await slots('short')).slots.find(
+          (x: { at: string; free: boolean }) => x.free && Date.parse(x.at) > Date.now() + 4 * H,
+        ).at,
       }),
     );
     expect(moved.destinationOptions).toEqual({ tiktok }); // a move keeps them
