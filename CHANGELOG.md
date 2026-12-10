@@ -4,6 +4,10 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-10
+
+Renderer hotfixes, already running in production as the DevBox renderer image `guildwise-cloud-video-worker:1.12.0-jail2`. The runner is unchanged (still 1.12.0, no new signature).
+
 ### Fixed
 
 - Generated covers use the GPU again: the image-model jail now allows local (AF_UNIX) sockets, which the CUDA driver needs. Network access stays blocked. Nothing to do.
