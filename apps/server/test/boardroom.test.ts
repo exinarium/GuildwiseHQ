@@ -1084,7 +1084,11 @@ describe('a seat that is gone', () => {
       cast: [{ kind: 'agent', refId: agentId }, ...CAST.slice(0, 4)],
       roundCap: 3,
     });
-    for (let i = 0; i < CAST.length; i++) await finish(await nextStart(st.threadId, role('speaker')));
+    // The last speaker may not open the next round: the agent answers round 1 first, so the Chair's pick below keeps it
+    // first whatever order the five seats were dispatched in (four at once, then the fifth).
+    const round1 = await allSeats(st.threadId);
+    const isAgent = (s: any) => s.session.speaker.kind === 'agent';
+    for (const s of [...round1.filter(isAgent), ...round1.filter((s) => !isAgent(s))]) await finish(s);
     const chair = await nextStart(st.threadId, role('chair'));
     await q(`UPDATE agents SET status='retired' WHERE id=$1`, [agentId]);
     const agentSlug = st.cast.find((c: any) => c.refId === agentId).slug;

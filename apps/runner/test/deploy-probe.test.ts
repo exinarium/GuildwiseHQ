@@ -221,6 +221,8 @@ describe('deploy.probe: local Docker', () => {
       {
         env: fake.env,
         home: root,
+        // only this temp folder, never the compose files and backups of the host's own /opt and /srv
+        hintRoots: [root],
         fetchImpl: (async (u: string) => {
           statusAt.push(u);
           return new Response('ok', { status: 200 });

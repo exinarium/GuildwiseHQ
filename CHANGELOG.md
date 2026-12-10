@@ -4,6 +4,19 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-10
+
+### Added
+
+- Branded blog covers on the remote render worker: the headline and brand mark over a generated background are now made as composition jobs that the render worker claims, renders and uploads through the render job API (claim, lease, complete, fail, with backoff and stale-job recovery). With the default `AOM_VIDEO_ROLE=all` the worker on the server composes them itself, as before. Operator note: an additive migration (3047) runs at start, and a reverse proxy in front of the server must allow the composition uploads (`PUT /api/render/composition-uploads/<job>/<file>`, one PNG of up to 5 MB each); for the hosted edge, apply the cloud nginx change first. See `docs/VIDEO-RENDERER.md`, "Composition jobs".
+- The platform blog post page shows the branded picture's queued, running and failed states, with **Try again** on a failed one.
+
+### Fixed
+
+- The blog post editor keeps unsaved edits when the post is read again, and shows a notice with the option to load the latest version.
+- The runner's pinned download waits for the download file to close before it reports a failure.
+- CI test flakes: the deploy probe and launcher tests no longer depend on the host they run on, and the boardroom test waits for the retired agent's round-1 answer before round 2.
+
 ## [1.12.1] - 2026-12-10
 
 Renderer hotfixes, already running in production as the DevBox renderer image `guildwise-cloud-video-worker:1.12.0-jail2`. The runner is unchanged (still 1.12.0, no new signature).

@@ -1,5 +1,5 @@
 import { BLOG_COVER_KEYS, BLOG_TAGS, type BlogPost, type SocialCaptions } from '@aom/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { errorMessage } from '../../api/client.ts';
 import {
@@ -7,6 +7,7 @@ import {
   usePlatformPost,
   usePublishPost,
   useRejectPost,
+  useRetryComposition,
   useSharePost,
   useUnpublishPost,
 } from '../../api/queries/blog.ts';
@@ -30,31 +31,19 @@ import {
   useToast,
 } from '../../components/ui.tsx';
 import { formatDateTime } from '../../lib/time.ts';
+import {
+  cleanSocial,
+  formFromPost,
+  isFormDirty,
+  mergeForm,
+  type PostForm,
+  sourcesToText,
+  textToSources,
+} from './blogPostForm.ts';
 import { statusLabel } from './PlatformBlog.tsx';
 import { ArticleEditor } from './PlatformBlogArticle.tsx';
 
-const sourcesToText = (p: BlogPost) => p.sources.map((s) => `${s.title} | ${s.url}`).join('\n');
-const textToSources = (t: string) =>
-  t
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const i = l.lastIndexOf('|');
-      return i > 0 ? { title: l.slice(0, i).trim(), url: l.slice(i + 1).trim() } : { title: l, url: l };
-    });
-
-/** Empty captions and empty hashtag lists are left out of the saved post. */
-export function cleanSocial(c: SocialCaptions): SocialCaptions {
-  const hashtags = Object.fromEntries(Object.entries(c.hashtags ?? {}).filter(([, v]) => v?.length));
-  return {
-    ...(c.facebookText ? { facebookText: c.facebookText } : {}),
-    ...(c.linkedinText ? { linkedinText: c.linkedinText } : {}),
-    ...(c.xText ? { xText: c.xText } : {}),
-    ...(c.blueskyText ? { blueskyText: c.blueskyText } : {}),
-    ...(Object.keys(hashtags).length ? { hashtags } : {}),
-  };
-}
+export { cleanSocial } from './blogPostForm.ts';
 
 /** `/platform/blog/:id`: preview exactly as it will render, edit, publish or reject with a reason, unpublish, share status. */
 export function PlatformBlogPost() {
@@ -78,6 +67,7 @@ function Editor({ post }: { post: BlogPost }) {
   const reject = useRejectPost(post.id);
   const unpublish = useUnpublishPost(post.id);
   const share = useSharePost(post.id);
+  const retryCompose = useRetryComposition(post.id);
   const toast = useToast();
   const [title, setTitle] = useState(post.title);
   const [summary, setSummary] = useState(post.summary);
@@ -92,21 +82,70 @@ function Editor({ post }: { post: BlogPost }) {
   const [social, setSocial] = useState<SocialCaptions>(post.social);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
-  // the server's copy changed (after a save or an action): show it
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the form when the stored revision changes
+  const formNow: PostForm = {
+    title,
+    summary,
+    body,
+    tags,
+    cover,
+    alt,
+    sources,
+    metaTitle,
+    metaDesc,
+    noindex,
+    social,
+  };
+  const formRef = useRef(formNow);
+  formRef.current = formNow;
+  const applyForm = (f: PostForm) => {
+    setTitle(f.title);
+    setSummary(f.summary);
+    setBody(f.body);
+    setTags(f.tags);
+    setCover(f.cover);
+    setAlt(f.alt);
+    setSources(f.sources);
+    setMetaTitle(f.metaTitle);
+    setMetaDesc(f.metaDesc);
+    setNoindex(f.noindex);
+    setSocial(f.social);
+  };
+  // the server copy the form was last synced with
+  const syncedRef = useRef({ version: post.updatedAt, form: formFromPost(post) });
+  // while a save is in flight: what was sent, and the revision the server answered with
+  const savingRef = useRef<{ sent: PostForm; savedVersion?: string } | null>(null);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  // The server's copy changed (a save, an action, a composed cover, a refetch on focus or reconnect).
+  // Fields the writer has not touched follow it; fields with unsaved edits keep them, and a notice says so.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: merge when the stored revision changes
   useEffect(() => {
-    setTitle(post.title);
-    setSummary(post.summary);
-    setBody(post.bodyMarkdown);
-    setTags(post.tags);
-    setCover(post.coverImage.defaultKey);
-    setAlt(post.coverImage.alt);
-    setSources(sourcesToText(post));
-    setMetaTitle(post.seo.metaTitle ?? '');
-    setMetaDesc(post.seo.metaDescription ?? '');
-    setNoindex(!!post.seo.noindex);
-    setSocial(post.social);
+    const prev = syncedRef.current;
+    if (prev.version === post.updatedAt) return;
+    const next = formFromPost(post);
+    const cur = formRef.current;
+    syncedRef.current = { version: post.updatedAt, form: next };
+    const saving = savingRef.current;
+    if (saving) {
+      // the echo of the writer's own save: saved fields take the stored value, text typed since stays
+      applyForm(mergeForm(cur, saving.sent, next).form);
+      setChangedElsewhere(false);
+      if (saving.savedVersion === post.updatedAt) savingRef.current = null;
+      return;
+    }
+    if (!isFormDirty(cur, prev.form)) {
+      applyForm(next);
+      setChangedElsewhere(false);
+      return;
+    }
+    applyForm(mergeForm(cur, prev.form, next).form);
+    setChangedElsewhere(true);
   }, [post.updatedAt]);
+  const loadLatest = () => {
+    const latest = formFromPost(post);
+    applyForm(latest);
+    syncedRef.current = { version: post.updatedAt, form: latest };
+    setChangedElsewhere(false);
+  };
 
   const coverState = useCoverState('blog', post.id);
   const choose = useChooseCover('blog', post.id);
@@ -114,18 +153,8 @@ function Editor({ post }: { post: BlogPost }) {
   const stock = useStockCover('blog', post.id);
   const picker = hasCoverPicker(coverState.data) ? coverState.data : null;
   const [altError, setAltError] = useState<string | undefined>();
-  const dirty =
-    title !== post.title ||
-    summary !== post.summary ||
-    body !== post.bodyMarkdown ||
-    JSON.stringify(tags) !== JSON.stringify(post.tags) ||
-    (!picker && cover !== post.coverImage.defaultKey) ||
-    alt !== post.coverImage.alt ||
-    sources !== sourcesToText(post) ||
-    metaTitle !== (post.seo.metaTitle ?? '') ||
-    metaDesc !== (post.seo.metaDescription ?? '') ||
-    noindex !== !!post.seo.noindex ||
-    JSON.stringify(cleanSocial(social)) !== JSON.stringify(cleanSocial(post.social));
+  // with the picker the stock key is the server's, so it never makes the form dirty
+  const dirty = isFormDirty(formNow, formFromPost(post), picker ? ['cover'] : []);
   /** Alt text is required: false (and the message, focus on the field) when it is too short. */
   const altOk = (value: string) => {
     if (value.trim().length >= ALT_MIN) {
@@ -138,29 +167,43 @@ function Editor({ post }: { post: BlogPost }) {
   };
   const coverError = choose.error ?? regenerate.error ?? stock.error;
 
-  const save = () =>
-    altOk(alt) &&
+  const save = () => {
+    if (!altOk(alt)) return;
+    const sent = formRef.current;
+    savingRef.current = { sent };
     edit.mutate(
       {
-        title,
-        summary,
-        bodyMarkdown: body,
-        tags,
+        title: sent.title,
+        summary: sent.summary,
+        bodyMarkdown: sent.body,
+        tags: sent.tags,
         // with the picker, the stock key is the server's (a save never undoes a stock switch)
         coverImage: {
-          defaultKey: (picker ? picker.stockKey : cover) as (typeof BLOG_COVER_KEYS)[number],
-          alt,
+          defaultKey: (picker ? picker.stockKey : sent.cover) as (typeof BLOG_COVER_KEYS)[number],
+          alt: sent.alt,
         },
-        sources: textToSources(sources),
+        sources: textToSources(sent.sources),
         seo: {
-          ...(metaTitle ? { metaTitle } : {}),
-          ...(metaDesc ? { metaDescription: metaDesc } : {}),
-          ...(noindex ? { noindex: true } : {}),
+          ...(sent.metaTitle ? { metaTitle: sent.metaTitle } : {}),
+          ...(sent.metaDesc ? { metaDescription: sent.metaDesc } : {}),
+          ...(sent.noindex ? { noindex: true } : {}),
         },
-        social: cleanSocial(social),
+        social: cleanSocial(sent.social),
       },
-      { onSuccess: () => toast.success('Saved') },
+      {
+        onSuccess: (saved) => {
+          toast.success('Saved');
+          setChangedElsewhere(false);
+          // the refetch already brought this revision (and merged it), or the effect clears it when it comes
+          if (syncedRef.current.version === saved.updatedAt) savingRef.current = null;
+          else if (savingRef.current) savingRef.current.savedVersion = saved.updatedAt;
+        },
+        onError: () => {
+          savingRef.current = null;
+        },
+      },
     );
+  };
   const canPublish = ['in_review', 'draft', 'unpublished'].includes(post.status);
   const anyError = edit.error ?? publish.error ?? reject.error ?? unpublish.error ?? share.error;
 
@@ -255,13 +298,39 @@ function Editor({ post }: { post: BlogPost }) {
       )}
       {post.coverImages?.length ? (
         <div className="mb-5">
-          <NetworkImages post={post} />
+          <NetworkImages
+            post={post}
+            onRetry={() => retryCompose.mutate()}
+            retrying={retryCompose.isPending}
+            retryError={retryCompose.error}
+          />
         </div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Edit">
           <div className="flex flex-col gap-3">
+            {changedElsewhere && dirty && (
+              <Callout
+                tone="info"
+                role="status"
+                title="This post changed while you were editing"
+                data-testid="blog-updated-elsewhere"
+                actions={
+                  <>
+                    <Button size="sm" onClick={loadLatest} data-testid="blog-load-latest">
+                      Load the latest
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setChangedElsewhere(false)}>
+                      Keep editing
+                    </Button>
+                  </>
+                }
+              >
+                Your unsaved changes are kept. Load the latest to drop them and show the saved version. Saving
+                keeps your version of the fields you changed.
+              </Callout>
+            )}
             <TextInput
               label="Title"
               value={title}

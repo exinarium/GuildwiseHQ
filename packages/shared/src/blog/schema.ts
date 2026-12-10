@@ -137,6 +137,23 @@ export const BlogComposedCoverSchema = z.object({
 });
 export type BlogComposedCover = z.infer<typeof BlogComposedCoverSchema>;
 
+/**
+ * Where the branded image of a post stands. none: nothing to compose (no generated background, or rejected); queued:
+ * waits for a render worker; running: a worker is composing it; failed: three tries failed in a row, tried again by
+ * itself at `retryAt` or at once with "Try again"; composed: made for the current title and background.
+ */
+export const BLOG_COMPOSITION_STATES = ['none', 'queued', 'running', 'failed', 'composed'] as const;
+export type BlogCompositionState = (typeof BLOG_COMPOSITION_STATES)[number];
+
+export const BlogCompositionStatusSchema = z.object({
+  state: z.enum(BLOG_COMPOSITION_STATES),
+  /** failed: why the last try failed; queued after a failed try: the last error. One line, at most 480 characters. */
+  error: z.string().nullable(),
+  /** failed: when it is tried again by itself. */
+  retryAt: z.iso.datetime().nullable(),
+});
+export type BlogCompositionStatus = z.infer<typeof BlogCompositionStatusSchema>;
+
 export const BlogContentSchema = z.object({
   slug: BlogSlugSchema,
   title: z.string().min(BLOG_LIMITS.titleMin).max(BLOG_LIMITS.titleMax),

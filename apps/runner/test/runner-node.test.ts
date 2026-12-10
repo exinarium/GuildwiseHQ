@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { runnerNode } from '../src/shims.ts';
@@ -54,8 +54,11 @@ describe('the release launcher (scripts/package-runner.sh) runs the pinned Node 
       encoding: 'utf8',
       env: { PATH: `${join(d, 'bin')}:/usr/bin:/bin` },
     });
-    // this machine's user is not a runner user: the top-level pinned Node if installed, else PATH's
-    const pinned = '/usr/local/lib/guildwise/node/bin/node';
+    // the pinned Node the launcher picks for this machine's user (an instance user has its own), if installed, else PATH's
+    const user = userInfo().username;
+    const pinned = user.startsWith('guildwise-runner-')
+      ? `/usr/local/lib/guildwise/${user.slice('guildwise-runner-'.length)}/node/bin/node`
+      : '/usr/local/lib/guildwise/node/bin/node';
     expect(r.stdout.trim(), r.stderr).toBe(existsSync(pinned) ? `NODE=${pinned}` : 'NODE=PATH-NODE');
     expect(launcher).toContain('guildwise-runner-*) PINNED="/usr/local/lib/guildwise/');
     expect(launcher).toContain('exec "$NODE" "$HERE/dist/aom-runner.mjs" "$@"');

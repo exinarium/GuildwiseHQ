@@ -148,7 +148,7 @@ afterAll(async () => {
   await t.close();
   await closeAdminPool();
 });
-beforeEach(() => resetComposeBackoff());
+beforeEach(() => resetComposeBackoff(t.app.ctx));
 
 describe('recording the branded image', () => {
   it('shows it as hero, og:image, twitter:image and in link cards; replay reproduces it', async () => {
