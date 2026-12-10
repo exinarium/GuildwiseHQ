@@ -11,7 +11,11 @@ import { freshTotp } from '../support/totp.ts';
 test.describe.configure({ mode: 'serial' });
 
 const RUN = randomBytes(3).toString('hex');
-const ADMIN = { email: `compstate-${RUN}@e2e.test`, name: 'E2E Composition', password: 'compstate-password-12345' };
+const ADMIN = {
+  email: `compstate-${RUN}@e2e.test`,
+  name: 'E2E Composition',
+  password: 'compstate-password-12345',
+};
 const sha = (b: string) => createHash('sha256').update(b).digest('hex');
 const BG = sha(`e2e-state-bg-${RUN}`);
 const postIds: string[] = [];
@@ -65,7 +69,9 @@ test.beforeAll(async () => {
     },
   );
   platform = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: { Origin: BASE_URL } });
-  const login = await platform.post('/api/auth/login', { data: { email: ADMIN.email, password: ADMIN.password } });
+  const login = await platform.post('/api/auth/login', {
+    data: { email: ADMIN.email, password: ADMIN.password },
+  });
   expect(login.ok(), await login.text()).toBeTruthy();
   const setup = await platform.post('/api/auth/2fa/setup', { data: { password: ADMIN.password } });
   const { secret } = (await setup.json()) as { secret: string };
