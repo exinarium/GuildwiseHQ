@@ -21,7 +21,8 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 function claimBody(o: { sha256?: string } = {}) {
   const uploadUrls: Record<string, string> = {};
   for (const s of BLOG_COVER_SIZES)
-    uploadUrls[`composed-${s}.png`] = `/api/render/composition-uploads/${JOB}/composed-${s}.png?attempt=1&exp=1&sig=s`;
+    uploadUrls[`composed-${s}.png`] =
+      `/api/render/composition-uploads/${JOB}/composed-${s}.png?attempt=1&exp=1&sig=s`;
   return {
     jobId: JOB,
     attempt: 1,
@@ -170,9 +171,9 @@ describe('composition worker', () => {
     const seen = { calls: 0, bg: [] as Buffer[] };
     expect((await worker(api, fakeCompose(seen)).tick()).outcome).toBe('failed');
     expect(seen.calls).toBe(0);
-    expect((api.calls.find((c) => c.url.endsWith('/fail'))?.body as { message: string }).message).toMatch(
-      /sha256/,
-    );
+    expect(
+      (api.calls.find((c) => c.url.endsWith('/fail'))?.body as { message?: string } | undefined)?.message,
+    ).toMatch(/sha256/);
   });
 
   it('a heartbeat 409 while rendering: lost, nothing uploaded, nothing reported', async () => {
@@ -215,9 +216,9 @@ describe('composition worker', () => {
       },
     );
     expect((await w.tick()).outcome).toBe('failed');
-    expect((api.calls.find((c) => c.url.endsWith('/fail'))?.body as { message: string }).message).toMatch(
-      /HTTP 413/,
-    );
+    expect(
+      (api.calls.find((c) => c.url.endsWith('/fail'))?.body as { message?: string } | undefined)?.message,
+    ).toMatch(/HTTP 413/);
   });
 
   it('idle, outdated and a refused token wait as the image loop does', async () => {
@@ -227,7 +228,9 @@ describe('composition worker', () => {
     });
     const outdated = fakeApi([], {
       '/claim': () =>
-        new Response(JSON.stringify({ error: { code: 'worker_outdated', message: 'update' } }), { status: 409 }),
+        new Response(JSON.stringify({ error: { code: 'worker_outdated', message: 'update' } }), {
+          status: 409,
+        }),
     });
     expect((await worker(outdated, fakeCompose({ calls: 0, bg: [] })).tick()).outcome).toBe('outdated');
     const refused = fakeApi([], { '/claim': () => new Response('{}', { status: 401 }) });

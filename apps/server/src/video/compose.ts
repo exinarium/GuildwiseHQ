@@ -14,7 +14,12 @@ import {
   failCompositionJob,
   type HeldComposition,
 } from './composition-jobs.ts';
-import { type ComposeFn, defaultCompose, readComposedFiles, renderComposedFiles } from './composition-render.ts';
+import {
+  type ComposeFn,
+  defaultCompose,
+  readComposedFiles,
+  renderComposedFiles,
+} from './composition-render.ts';
 
 /**
  * The in-process compose step of a render role that has a browser and the database: the same composition job as the
@@ -22,8 +27,8 @@ import { type ComposeFn, defaultCompose, readComposedFiles, renderComposedFiles 
  * `completeCompositionJob` (recordComposedCover with the claimed stream version). Stock-only posts are never composed.
  */
 
-export type { ComposeFn };
 export { COMPOSE_CANDIDATES_SQL, COMPOSED_KICKER } from './composition-jobs.ts';
+export type { ComposeFn };
 
 /** Forgets every composition row, so the backoff starts again (tests). Without a ctx it does nothing. */
 export async function resetComposeBackoff(ctx?: Ctx): Promise<void> {

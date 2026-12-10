@@ -105,7 +105,7 @@ export const BlogPostSchema = BlogContentSchema.extend({
   /** Where the branded image stands (queued, running, failed with its reason, composed); platform views only. */
   composition: BlogCompositionStatusSchema.optional(),
 });
-export type BlogPost =z.infer<typeof BlogPostSchema>;
+export type BlogPost = z.infer<typeof BlogPostSchema>;
 
 /** A published post as the public pages and Help show it. */
 export const PublicBlogPostSchema = BlogContentSchema.pick({

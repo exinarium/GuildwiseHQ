@@ -242,13 +242,9 @@ export async function expireCompositionLeases(ctx: Ctx): Promise<number> {
   );
   let n = 0;
   for (const r of due) {
-    const out = await endCompositionAttempt(
-      ctx,
-      { jobId: r.job_id, attempt: r.attempt },
-      null,
-      'timed out',
-      { checkWorker: false },
-    );
+    const out = await endCompositionAttempt(ctx, { jobId: r.job_id, attempt: r.attempt }, null, 'timed out', {
+      checkWorker: false,
+    });
     if (out) n++;
   }
   return n;
@@ -344,13 +340,9 @@ export async function completeCompositionJob(
       );
       return 'stale';
     }
-    await endCompositionAttempt(
-      ctx,
-      held,
-      workerId,
-      `the images were refused: ${(err as Error).message}`,
-      { checkWorker: true },
-    );
+    await endCompositionAttempt(ctx, held, workerId, `the images were refused: ${(err as Error).message}`, {
+      checkWorker: true,
+    });
     throw err;
   }
   await exec(

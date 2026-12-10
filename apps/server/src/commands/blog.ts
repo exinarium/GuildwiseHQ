@@ -278,11 +278,18 @@ export function compositionStatus(r: Row): BlogCompositionStatus {
   if (currentComposed(r)) return { state: 'composed', error: null, retryAt: null };
   if (!needsComposition(r)) return { state: 'none', error: null, retryAt: null };
   const j = r.composition_job as
-    | { title: string; background_key: string; status: string; error: string | null; not_before: string | null }
+    | {
+        title: string;
+        background_key: string;
+        status: string;
+        error: string | null;
+        not_before: string | null;
+      }
     | null
     | undefined;
   const bg = (r.content as BlogContent).coverImage?.generated?.assetKey;
-  if (!j || j.title !== r.title || j.background_key !== bg) return { state: 'queued', error: null, retryAt: null };
+  if (!j || j.title !== r.title || j.background_key !== bg)
+    return { state: 'queued', error: null, retryAt: null };
   if (j.status === 'running') return { state: 'running', error: null, retryAt: null };
   if (j.status === 'failed') return { state: 'failed', error: j.error ?? null, retryAt: iso(j.not_before) };
   return { state: 'queued', error: j.status === 'retry' ? (j.error ?? null) : null, retryAt: null };

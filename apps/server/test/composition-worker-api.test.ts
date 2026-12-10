@@ -35,7 +35,11 @@ async function addWorker(name: string): Promise<string> {
 function fakeCompose(seen: Array<{ headline: string; kicker: string; bg: Buffer }> = []): ComposeFn {
   return async (input, outDir) => {
     const { readFile } = await import('node:fs/promises');
-    seen.push({ headline: input.headline, kicker: input.kicker, bg: await readFile(input.background as string) });
+    seen.push({
+      headline: input.headline,
+      kicker: input.kicker,
+      bg: await readFile(input.background as string),
+    });
     const imgs = coverImages([200, 10, 10]);
     const files = {
       hero: join(outDir, 'composed-1200x630.png'),
@@ -128,7 +132,11 @@ describe('composition worker against the composition job API', () => {
     const w = new CompositionWorker(
       new WorkerApi(base, token, '2.0.0'),
       { outRoot: scratch },
-      { compose: fakeCompose(seen), push: { sleep: async () => {}, backoffMs: [0] }, log: (l) => lines.push(l) },
+      {
+        compose: fakeCompose(seen),
+        push: { sleep: async () => {}, backoffMs: [0] },
+        log: (l) => lines.push(l),
+      },
     );
     expect((await w.tick()).outcome).toBe('done');
     expect(seen).toHaveLength(1); // one compose call: one browser launch for the three sizes
@@ -201,15 +209,21 @@ describe('composition worker against the composition job API', () => {
 describe('the composition job routes', () => {
   it('claim: 401 without a token, 409 worker_outdated for an old worker, 204 when idle', async () => {
     const token = await addWorker('devbox');
-    expect((await call(null, 'POST', '/api/render/composition-jobs/claim', { version: '2.0.0' })).status).toBe(
-      401,
+    expect(
+      (await call(null, 'POST', '/api/render/composition-jobs/claim', { version: '2.0.0' })).status,
+    ).toBe(401);
+    const old = await call(
+      token,
+      'POST',
+      '/api/render/composition-jobs/claim',
+      { version: '1.0.0' },
+      '1.0.0',
     );
-    const old = await call(token, 'POST', '/api/render/composition-jobs/claim', { version: '1.0.0' }, '1.0.0');
     expect(old.status).toBe(409);
     expect(((await old.json()) as { error: { code: string } }).error.code).toBe('worker_outdated');
-    expect((await call(token, 'POST', '/api/render/composition-jobs/claim', { version: '2.0.0' })).status).toBe(
-      204,
-    );
+    expect(
+      (await call(token, 'POST', '/api/render/composition-jobs/claim', { version: '2.0.0' })).status,
+    ).toBe(204);
   });
 
   it('claim body, background link, uploads under their own prefix, complete and its checks', async () => {
@@ -240,7 +254,9 @@ describe('the composition job routes', () => {
     expect(sha(bgBytes)).toBe(job.input.background.sha256);
     expect((await call(null, 'GET', job.input.background.url)).status).toBe(401);
     expect((await call(other, 'GET', job.input.background.url)).status).toBe(409);
-    expect((await call(token, 'GET', job.input.background.url.replace(/sig=[^&]+/, 'sig=x'))).status).toBe(403);
+    expect((await call(token, 'GET', job.input.background.url.replace(/sig=[^&]+/, 'sig=x'))).status).toBe(
+      403,
+    );
 
     // uploads
     const imgs = coverImages([1, 2, 3]);
@@ -254,8 +270,13 @@ describe('the composition job routes', () => {
     expect(((await again.json()) as { repeated?: boolean }).repeated).toBe(true);
     // a link for another name is refused
     expect(
-      (await put(token, heroUrl.replace('composed-1200x630.png', 'composed-1080x1080.png'), imgs['1080x1080']))
-        .status,
+      (
+        await put(
+          token,
+          heroUrl.replace('composed-1200x630.png', 'composed-1080x1080.png'),
+          imgs['1080x1080'],
+        )
+      ).status,
     ).toBe(403);
 
     const files = {
@@ -268,14 +289,15 @@ describe('the composition job routes', () => {
     // the square and video were not uploaded yet
     expect((await complete({ attempt: 1, files })).status).toBe(400);
     expect(
-      (await complete({ attempt: 1, files: { 'composed-1200x630.png': files['composed-1200x630.png'] } })).status,
+      (await complete({ attempt: 1, files: { 'composed-1200x630.png': files['composed-1200x630.png'] } }))
+        .status,
     ).toBe(400);
-    expect((await put(token, job.uploadUrls['composed-1080x1080.png'] as string, imgs['1080x1080'])).status).toBe(
-      200,
-    );
-    expect((await put(token, job.uploadUrls['composed-1280x720.png'] as string, imgs['1280x720'])).status).toBe(
-      200,
-    );
+    expect(
+      (await put(token, job.uploadUrls['composed-1080x1080.png'] as string, imgs['1080x1080'])).status,
+    ).toBe(200);
+    expect(
+      (await put(token, job.uploadUrls['composed-1280x720.png'] as string, imgs['1280x720'])).status,
+    ).toBe(200);
     expect((await complete({ attempt: 1, files }, other)).status).toBe(409);
     const done = await complete({ attempt: 1, files });
     expect(done.status).toBe(200);
@@ -283,7 +305,8 @@ describe('the composition job routes', () => {
     expect((await getPost(t.app.ctx, 'id', post.id)).composedCover?.title).toBe(post.title);
     // finished: heartbeat and fail answer lease_lost
     expect(
-      (await call(token, 'POST', `/api/render/composition-jobs/${job.jobId}/heartbeat`, { attempt: 1 })).status,
+      (await call(token, 'POST', `/api/render/composition-jobs/${job.jobId}/heartbeat`, { attempt: 1 }))
+        .status,
     ).toBe(409);
   });
 
@@ -291,7 +314,9 @@ describe('the composition job routes', () => {
     const token = await addWorker('devbox');
     await withBackground();
     const job = await claimJob(token);
-    const hb = await call(token, 'POST', `/api/render/composition-jobs/${job.jobId}/heartbeat`, { attempt: 1 });
+    const hb = await call(token, 'POST', `/api/render/composition-jobs/${job.jobId}/heartbeat`, {
+      attempt: 1,
+    });
     expect(hb.status).toBe(200);
     expect(((await hb.json()) as { leaseUntil: string }).leaseUntil).toMatch(/^\d{4}-/);
     const fail = await call(token, 'POST', `/api/render/composition-jobs/${job.jobId}/fail`, {

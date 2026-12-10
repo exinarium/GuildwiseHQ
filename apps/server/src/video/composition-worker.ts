@@ -48,7 +48,8 @@ export interface CompositionWorkerDeps {
 /** Reads a response body, refusing more than `max` bytes. */
 async function readCapped(res: Response, max: number): Promise<Buffer> {
   const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > max) throw new Error(`the background is larger than ${max} bytes`);
+  if (Number.isFinite(declared) && declared > max)
+    throw new Error(`the background is larger than ${max} bytes`);
   if (!res.body) return Buffer.alloc(0);
   const parts: Buffer[] = [];
   let total = 0;

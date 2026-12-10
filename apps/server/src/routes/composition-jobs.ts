@@ -55,7 +55,8 @@ import { typed } from './util.ts';
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 export const compositionUploadPath = (jobId: string, name: string) =>
   `${COMPOSITION_UPLOAD_PREFIX}${jobId}/${encodeURIComponent(name)}`;
-export const compositionBackgroundPath = (jobId: string) => `/api/render/composition-jobs/${jobId}/background`;
+export const compositionBackgroundPath = (jobId: string) =>
+  `/api/render/composition-jobs/${jobId}/background`;
 /** Signed-link names: the prefixes keep them apart from video and image links. */
 const uploadLinkName = (file: string) => `compose:${file}`;
 const BACKGROUND_LINK = 'compose-bg';

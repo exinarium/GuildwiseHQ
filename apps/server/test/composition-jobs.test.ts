@@ -40,7 +40,11 @@ function fakeCompose(seen: string[] = [], colour = 11): ComposeFn {
   return async (input, outDir) => {
     seen.push(input.headline);
     const imgs = coverImages([colour, 20, 30]);
-    const files = { hero: join(outDir, 'h.png'), square: join(outDir, 's.png'), video: join(outDir, 'v.png') };
+    const files = {
+      hero: join(outDir, 'h.png'),
+      square: join(outDir, 's.png'),
+      video: join(outDir, 'v.png'),
+    };
     await writeFile(files.hero, imgs['1200x630']);
     await writeFile(files.square, imgs['1080x1080']);
     await writeFile(files.video, imgs['1280x720']);
@@ -52,7 +56,12 @@ async function withBackground(publish = true) {
   const { post } = await submitPost(t.app.ctx, blogContent(slug()), { userId: sa.id }, 'draft');
   if (publish) await publishPost(t.app.ctx, post.id, { userId: sa.id });
   const bg = await storeCoverAsset(t.app.ctx, coverImages([(n * 7) % 250, 60, 90]));
-  await setGeneratedCover(t.app.ctx, post.id, { assetKey: bg, prompt: 'A quiet harbour', style: 'brand' }, {});
+  await setGeneratedCover(
+    t.app.ctx,
+    post.id,
+    { assetKey: bg, prompt: 'A quiet harbour', style: 'brand' },
+    {},
+  );
   return { post: await getPost(t.app.ctx, 'id', post.id), bg };
 }
 
@@ -146,9 +155,9 @@ describe('claiming a composition job', () => {
     const held = { jobId: c?.row.job_id, attempt: 1 };
     t.clock.advance(60_000);
     const until = await extendCompositionLease(t.app.ctx, held, worker);
-    expect(Math.abs((until?.getTime() ?? 0) - (t.app.ctx.clock.now().getTime() + COMPOSITION_JOB_LEASE_MS))).toBeLessThan(
-      1_000,
-    );
+    expect(
+      Math.abs((until?.getTime() ?? 0) - (t.app.ctx.clock.now().getTime() + COMPOSITION_JOB_LEASE_MS)),
+    ).toBeLessThan(1_000);
     expect(await extendCompositionLease(t.app.ctx, held, randomUUID())).toBeNull();
     expect(await extendCompositionLease(t.app.ctx, { ...held, attempt: 2 }, worker)).toBeNull();
     // beat until the hard cap: then refused
@@ -234,7 +243,9 @@ describe('completing a composition job', () => {
     expect(p.composedCover).toMatchObject({ backgroundKey: bg, title: post.title });
     const key = p.composedCover?.assetKey;
     expect(
-      (await q('SELECT size FROM blog_cover_assets WHERE asset_key=$1 ORDER BY size', [key])).map((r) => r.size),
+      (await q('SELECT size FROM blog_cover_assets WHERE asset_key=$1 ORDER BY size', [key])).map(
+        (r) => r.size,
+      ),
     ).toEqual(['1080x1080', '1200x630', '1280x720']);
     expect(p.composition).toEqual({ state: 'composed', error: null, retryAt: null });
     expect(await rowOf(post.id)).toMatchObject({ status: 'done', tries: 0 });
@@ -359,9 +370,9 @@ describe('compositionStatus', () => {
       'none',
     );
     expect(compositionStatus({ ...base, status: 'rejected' }).state).toBe('none');
-    expect(compositionStatus({ ...base, cover_composed: { assetKey: G, backgroundKey: G, title: 'T' } })).toEqual(
-      { state: 'composed', error: null, retryAt: null },
-    );
+    expect(
+      compositionStatus({ ...base, cover_composed: { assetKey: G, backgroundKey: G, title: 'T' } }),
+    ).toEqual({ state: 'composed', error: null, retryAt: null });
     expect(compositionStatus(base).state).toBe('queued');
     expect(compositionStatus({ ...base, composition_job: job({ status: 'running' }) }).state).toBe('running');
     expect(compositionStatus({ ...base, composition_job: job({ status: 'stale' }) }).state).toBe('queued');
@@ -378,7 +389,8 @@ describe('compositionStatus', () => {
     ).toEqual({ state: 'failed', error: 'e', retryAt: '2026-12-10T11:00:00.000Z' });
     // a failed row of an old title: the new title is queued
     expect(
-      compositionStatus({ ...base, composition_job: job({ status: 'failed', title: 'Old', error: 'e' }) }).state,
+      compositionStatus({ ...base, composition_job: job({ status: 'failed', title: 'Old', error: 'e' }) })
+        .state,
     ).toBe('queued');
   });
 });
