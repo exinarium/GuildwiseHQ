@@ -23,9 +23,7 @@ describe.skipIf(!hasPython)('network jail (seccomp)', () => {
   });
 
   it('inside the jail AF_UNIX works (libcuda needs it)', () => {
-    const r = run(
-      `import socket\nsocket.socket(socket.AF_UNIX).close()\nsocket.socketpair()\nprint('open')`,
-    );
+    const r = run(`import socket\nsocket.socket(socket.AF_UNIX).close()\nsocket.socketpair()\nprint('open')`);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout.trim()).toBe('open');
   });
