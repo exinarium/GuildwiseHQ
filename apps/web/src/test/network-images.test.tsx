@@ -1,6 +1,6 @@
 import type { BlogPost } from '@aom/shared';
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { NetworkImages } from '../components/blog/NetworkImages.tsx';
 
 const K = 'ab'.repeat(32);
@@ -63,9 +63,94 @@ describe('NetworkImages', () => {
     expect(within(screen.getByTestId('network-images-instagram')).queryByRole('img')).toBeNull();
   });
 
-  it('says when the branded picture is being made', () => {
-    render(<NetworkImages post={post({ coverImages: stockImages, composedPending: true })} />);
+  const comp = (
+    state: NonNullable<BlogPost['composition']>['state'],
+    over: Partial<NonNullable<BlogPost['composition']>> = {},
+  ): BlogPost['composition'] => ({ state, error: null, retryAt: null, ...over });
+
+  it.each(['queued', 'running'] as const)('says the branded picture is being made while %s', (state) => {
+    render(
+      <NetworkImages
+        post={post({ coverImages: stockImages, composition: comp(state) })}
+        onRetry={() => {}}
+      />,
+    );
     expect(screen.getByTestId('network-images-pending').textContent).toContain('being made');
+    expect(screen.queryByTestId('network-images-failed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('failed: says so with the reason and the automatic retry time, and "Try again" calls onRetry', () => {
+    const onRetry = vi.fn();
+    const retryAt = '2026-12-10T10:30:00.000Z';
+    render(
+      <NetworkImages
+        post={post({
+          coverImages: stockImages,
+          composition: comp('failed', { error: 'browser launch failed', retryAt }),
+        })}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.queryByTestId('network-images-pending')).toBeNull();
+    const failed = screen.getByTestId('network-images-failed');
+    expect(failed.textContent).toContain('The branded picture could not be made.');
+    const reason = within(failed).getByText('Reason: browser launch failed');
+    expect(reason.getAttribute('title')).toBe('browser launch failed');
+    const time = new Date(retryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(failed.textContent).toContain(`It is tried again by itself at ${time}.`);
+    fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('failed without a reason: the heading and the button, no reason line; disabled while retrying', () => {
+    render(
+      <NetworkImages
+        post={post({ coverImages: stockImages, composition: comp('failed') })}
+        onRetry={() => {}}
+        retrying
+        retryError={new Error('The post has nothing to compose.')}
+      />,
+    );
+    const failed = screen.getByTestId('network-images-failed');
+    expect(failed.textContent).not.toContain('Reason:');
+    expect(failed.textContent).not.toContain('tried again by itself');
+    expect((within(failed).getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(within(failed).getByRole('alert').textContent).toContain('nothing to compose');
+  });
+
+  it('composed: the branded picture, no progress line', () => {
+    render(<NetworkImages post={post({ coverImages: composedImages, composition: comp('composed') })} />);
+    expect(within(screen.getByTestId('network-images-blog')).getByText('Branded picture')).toBeTruthy();
+    expect(screen.queryByTestId('network-images-pending')).toBeNull();
+    expect(screen.queryByTestId('network-images-failed')).toBeNull();
+  });
+
+  it('stock-only (none) or no state: no progress at all, even with the old composedPending flag on', () => {
+    for (const composition of [comp('none'), undefined]) {
+      const { unmount } = render(
+        <NetworkImages
+          post={post({ coverImages: stockImages, composedPending: true, composition })}
+          onRetry={() => {}}
+        />,
+      );
+      expect(screen.queryByTestId('network-images-pending')).toBeNull();
+      expect(screen.queryByTestId('network-images-failed')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('after a title or background change: being made again, and the old branded picture is gone', () => {
+    const { rerender } = render(
+      <NetworkImages post={post({ coverImages: composedImages, composition: comp('composed') })} />,
+    );
+    expect(within(screen.getByTestId('network-images-blog')).getByText('Branded picture')).toBeTruthy();
+    rerender(<NetworkImages post={post({ coverImages: stockImages, composition: comp('queued') })} />);
+    expect(screen.getByTestId('network-images-pending').textContent).toContain('being made');
+    expect(screen.queryAllByText('Branded picture')).toHaveLength(0);
   });
 
   it('shows nothing for a post without the list (older server)', () => {

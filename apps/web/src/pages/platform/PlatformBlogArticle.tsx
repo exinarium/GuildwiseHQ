@@ -16,6 +16,7 @@ import { useMe } from '../../api/queries/auth.ts';
 import {
   useCreateManualPost,
   usePublishPost,
+  useRetryComposition,
   useUnpublishPost,
   useUpdateManualPost,
   useUploadBlogImage,
@@ -112,6 +113,7 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
   const publish = usePublishPost(post?.id ?? '');
   const unpublish = useUnpublishPost(post?.id ?? '');
   const uploadImage = useUploadBlogImage(post?.id ?? '');
+  const retryCompose = useRetryComposition(post?.id ?? '');
 
   const myName = me.data?.user?.displayName ?? '';
   const [title, setTitle] = useState(post?.title ?? '');
@@ -494,7 +496,12 @@ export function ArticleEditor({ post }: { post?: BlogPost | undefined }) {
       <ErrorBox error={anyError} />
       {post?.coverImages?.length ? (
         <div className="mb-5">
-          <NetworkImages post={post} />
+          <NetworkImages
+            post={post}
+            onRetry={() => retryCompose.mutate()}
+            retrying={retryCompose.isPending}
+            retryError={retryCompose.error}
+          />
         </div>
       ) : null}
       <Tabs

@@ -32,6 +32,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { del, get, patch, post, put, qs, upload } from '../client.ts';
+import { COVER_POLL_MS } from './cover.ts';
 
 // ---- Help > Blog (any signed-in person)
 
@@ -101,13 +102,32 @@ export function useBlogSummary() {
   });
 }
 
+/** Read the post again while its branded picture is queued or being made (never otherwise). */
+export const compositionPending = (p?: BlogPost) =>
+  p?.composition?.state === 'queued' || p?.composition?.state === 'running';
+
 export function usePlatformPost(id: string | undefined) {
   return useQuery({
     queryKey: ['platform', 'blog', 'post', id],
     enabled: !!id,
     queryFn: () => get(`/platform/blog/posts/${id}`, BlogPostSchema),
+    refetchInterval: (q) => (compositionPending(q.state.data) ? COVER_POLL_MS : false),
   });
 }
+
+/** "Try again" for the branded picture: the server forgets the backoff and answers the post (queued again). */
+export const useRetryComposition = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => post(`/platform/blog/posts/${id}/cover/compose/retry`, undefined, BlogPostSchema),
+    onSuccess: (p) => {
+      qc.setQueryData(['platform', 'blog', 'post', id], p);
+      return qc.invalidateQueries({ queryKey: ['platform', 'blog'] });
+    },
+    // e.g. 409 nothing_to_compose: read the post again to show its real state
+    onError: () => qc.invalidateQueries({ queryKey: ['platform', 'blog', 'post', id] }),
+  });
+};
 
 function useBlogMutation<V, R = unknown>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();

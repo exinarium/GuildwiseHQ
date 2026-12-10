@@ -7,6 +7,7 @@ import {
   usePlatformPost,
   usePublishPost,
   useRejectPost,
+  useRetryComposition,
   useSharePost,
   useUnpublishPost,
 } from '../../api/queries/blog.ts';
@@ -78,6 +79,7 @@ function Editor({ post }: { post: BlogPost }) {
   const reject = useRejectPost(post.id);
   const unpublish = useUnpublishPost(post.id);
   const share = useSharePost(post.id);
+  const retryCompose = useRetryComposition(post.id);
   const toast = useToast();
   const [title, setTitle] = useState(post.title);
   const [summary, setSummary] = useState(post.summary);
@@ -255,7 +257,12 @@ function Editor({ post }: { post: BlogPost }) {
       )}
       {post.coverImages?.length ? (
         <div className="mb-5">
-          <NetworkImages post={post} />
+          <NetworkImages
+            post={post}
+            onRetry={() => retryCompose.mutate()}
+            retrying={retryCompose.isPending}
+            retryError={retryCompose.error}
+          />
         </div>
       ) : null}
 

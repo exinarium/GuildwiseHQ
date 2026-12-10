@@ -1,5 +1,5 @@
 import type { BlogPost, NetworkImage } from '@aom/shared';
-import { Panel } from '../ui.tsx';
+import { Button, ErrorBox, Panel } from '../ui.tsx';
 
 const SOURCE_LABEL: Record<NetworkImage['source'], string> = {
   composed: 'Branded picture',
@@ -31,21 +31,62 @@ function Picture({
   );
 }
 
-/** Which picture goes to which network, shown before the owner approves a post. */
-export function NetworkImages({ post }: { post: BlogPost }) {
+const retryTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Which picture goes to which network, shown before the owner approves a post. The branded picture's progress comes
+ * from the server (`post.composition`): being made while queued or running, a failed block with "Try again", nothing
+ * otherwise.
+ */
+export function NetworkImages({
+  post,
+  onRetry,
+  retrying,
+  retryError,
+}: {
+  post: BlogPost;
+  onRetry?: () => void;
+  retrying?: boolean;
+  retryError?: unknown;
+}) {
   const list = post.coverImages;
   if (!list?.length) return null;
   const by = (t: NetworkImage['target']) => list.find((i) => i.target === t);
   const blog = by('blog');
   const youtube = by('youtube');
   const alt = post.coverImage.alt;
+  const comp = post.composition;
   return (
     <Panel title="Pictures per network">
       <div className="flex flex-col gap-4 text-sm" data-testid="network-images">
-        {post.composedPending && (
+        {(comp?.state === 'queued' || comp?.state === 'running') && (
           <p className="text-muted" data-testid="network-images-pending">
             The branded picture is being made. Until then the picture below is used.
           </p>
+        )}
+        {comp?.state === 'failed' && (
+          <div role="status" className="flex flex-col gap-1" data-testid="network-images-failed">
+            <p className="text-fg">
+              The branded picture could not be made. Until then the picture below is used.
+            </p>
+            {comp.error && (
+              <p className="truncate text-muted" title={comp.error}>
+                Reason: {comp.error}
+              </p>
+            )}
+            {comp.retryAt && (
+              <p className="text-muted">It is tried again by itself at {retryTime(comp.retryAt)}.</p>
+            )}
+            {onRetry && (
+              <div>
+                <Button size="sm" onClick={onRetry} disabled={retrying}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            <ErrorBox error={retryError} />
+          </div>
         )}
         {blog && (
           <section data-testid="network-images-blog">
