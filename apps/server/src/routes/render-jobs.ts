@@ -55,7 +55,6 @@ import {
   workerByToken,
 } from '../video/render-workers.ts';
 import { thumbnailBackgroundFor } from '../video/thumbnail.ts';
-import { compositionJobRoutes } from './composition-jobs.ts';
 import { imageJobRoutes } from './image-jobs.ts';
 import { typed } from './util.ts';
 
@@ -417,7 +416,5 @@ export function renderJobRoutes(ctx: Ctx, opts: { measureDuration?: MeasureDurat
 
     // the image job queue (generated cover backgrounds): same worker tokens and limits, a queue of its own
     await fastify.register(imageJobRoutes(ctx, { worker }));
-    // composition jobs (branded blog covers): same worker tokens and limits; uploads under their own prefix
-    await fastify.register(compositionJobRoutes(ctx, { worker }));
   };
 }
