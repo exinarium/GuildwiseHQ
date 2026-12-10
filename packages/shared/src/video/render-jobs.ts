@@ -248,3 +248,79 @@ export const IMAGE_DESK_SUBKIND = {
   failing: 'image_jobs_failing',
   weightsRefused: 'image_weights_refused',
 } as const;
+
+// ---- Composition jobs (branded blog covers): the headline, kicker and brand mark over a post's generated background,
+// made by a render worker with a browser. One row per post (the claim, the lease and the backoff). Routes:
+// `apps/server/src/routes/composition-jobs.ts`; the database side: `apps/server/src/video/composition-jobs.ts`.
+
+/** A claim holds a composition job this long; every heartbeat extends it (never past COMPOSITION_JOB_ATTEMPT_MAX_MS). */
+export const COMPOSITION_JOB_LEASE_MS = 2 * 60_000;
+/** The worker heartbeats this often while it composes (4 beats per lease). */
+export const COMPOSITION_HEARTBEAT_MS = 30_000;
+/** Hard limit of one attempt, from its claim: after this, heartbeats are refused and the attempt times out. */
+export const COMPOSITION_JOB_ATTEMPT_MAX_MS = 6 * 60_000;
+/** The background link and the upload links of one claim are valid this long. */
+export const COMPOSITION_URL_TTL_MS = 10 * 60_000;
+/** Failed tries in a row for one title and background before composition waits COMPOSITION_BACKOFF_MS. */
+export const COMPOSITION_MAX_TRIES = 3;
+/** The wait after COMPOSITION_MAX_TRIES failures in a row. */
+export const COMPOSITION_BACKOFF_MS = 3_600_000;
+/** Every composition upload lives under this path, and nothing else does (the edge gives it a larger body limit). */
+export const COMPOSITION_UPLOAD_PREFIX = '/api/render/composition-uploads/';
+/** A composed file: composed-<size>.png, one per cover size. */
+export const COMPOSITION_FILE_RE = /^composed-(1200x630|1080x1080|1280x720)\.png$/;
+/** The file name of one composed size. */
+export const compositionFileName = (size: string) => `composed-${size}.png`;
+
+export const CompositionClaimRequestSchema = z.object({
+  /** The worker's application version (an outdated worker gets 409 worker_outdated, as for video and images). */
+  version: z.string().max(60).nullable(),
+});
+export type CompositionClaimRequest = z.infer<typeof CompositionClaimRequestSchema>;
+
+export const CompositionJobInputSchema = z.object({
+  /** The post title, in full. */
+  headline: z.string().min(1).max(200),
+  /** The line above the headline ('New article'). */
+  kicker: z.string().min(1).max(60),
+  /** The post's event stream version at claim time (informational: the server records with its own copy). */
+  streamVersion: z.number().int().min(0),
+  background: z.object({
+    /** Server-relative signed GET link of the 1280x720 background, bound to this job and attempt. */
+    url: z.string().startsWith('/'),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    bytes: z.number().int().min(1).max(BLOG_COVER_ASSET.maxBytes),
+  }),
+  /** The PNG sizes to upload (BLOG_COVER_SIZES). */
+  sizes: z.array(z.string()),
+});
+export type CompositionJobInput = z.infer<typeof CompositionJobInputSchema>;
+
+export const CompositionClaimResponseSchema = z.object({
+  jobId: z.uuid(),
+  attempt: z.number().int().min(1),
+  leaseUntil: z.iso.datetime(),
+  heartbeatMs: z.number().int(),
+  input: CompositionJobInputSchema,
+  /** Server-relative signed upload link per file name (composed-1200x630.png ...). */
+  uploadUrls: z.record(z.string(), z.string().startsWith('/')),
+});
+export type CompositionClaimResponse = z.infer<typeof CompositionClaimResponseSchema>;
+
+export const CompositionHeartbeatRequestSchema = z.object({ attempt: z.number().int().min(1) });
+export type CompositionHeartbeatRequest = z.infer<typeof CompositionHeartbeatRequestSchema>;
+
+export const CompositionCompleteRequestSchema = z.object({
+  attempt: z.number().int().min(1),
+  files: z.record(
+    z.string(),
+    z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().min(1) }),
+  ),
+});
+export type CompositionCompleteRequest = z.infer<typeof CompositionCompleteRequestSchema>;
+
+export const CompositionFailRequestSchema = z.object({
+  attempt: z.number().int().min(1),
+  message: z.string().max(480),
+});
+export type CompositionFailRequest = z.infer<typeof CompositionFailRequestSchema>;

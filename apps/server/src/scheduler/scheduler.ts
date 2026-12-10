@@ -40,6 +40,7 @@ import { syncPlatformTeamDesignation } from '../platform-team/settings.ts';
 import { kickFormUploadCleanup } from '../public-forms/cleanup.ts';
 import { mailRunnerReinstallNotices } from '../runner-gateway/signed-sweep.ts';
 import { prunePersonaChats } from '../sessions/persona-chat.ts';
+import { compositionJobWatch } from '../video/composition-jobs.ts';
 import { imageJobWatch } from '../video/image-jobs.ts';
 import { videoWatch } from '../video/sweep.ts';
 
@@ -247,6 +248,10 @@ export class Scheduler {
     await videoWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'video watch failed'));
     // image jobs: lease timeouts, unclaimed jobs expire, staged files are pruned (DB only)
     await imageJobWatch(this.ctx).catch((err) => this.ctx.log.error({ err }, 'image job watch failed'));
+    // composition jobs (branded covers): lease timeouts, staged files are pruned (DB only)
+    await compositionJobWatch(this.ctx).catch((err) =>
+      this.ctx.log.error({ err }, 'composition job watch failed'),
+    );
   }
 
   /** The interests' run schedules, then their delivery schedules (digests to the desk within the quiet cap). */
