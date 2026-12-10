@@ -289,6 +289,9 @@ describe('GWP-158: the runner sweeps devops/ at start and every hour', () => {
       info(...a);
     };
     await waitUntil(() => !existsSync(old), 10_000, 'start-up sweep');
+    // the old folder is gone while that sweep may still be walking on to the young one: let it end (an idle runner
+    // starts a fresh sweep that finds nothing) before the young clone ages, so no sweep counts both
+    await h.runner.sweepDevops();
     expect(existsSync(join(young, 'clone', '.git', 'pack'))).toBe(true);
     // a clone that gets old while the runner runs goes on a later sweep, the folder stays
     age(young, Date.now() - 30 * HOUR);
