@@ -283,8 +283,8 @@ upgrades. If a pin were empty or malformed, image jobs would stay off with one l
 checks every file again before every load. A file that does not match is refused: deleted after a download, or moved to
 `<AOM_IMAGE_WEIGHTS_DIR>/quarantine/` before a load, and never loaded. Weights are never in an image or the repository.
 
-**No network.** The model runs in a child process under `net-jail.py`: a seccomp filter makes every `socket()` (and
-`io_uring_setup`) fail, the jail checks that it holds, and only then starts the model. The child gets an allow-listed
+**No network.** The model runs in a child process under `net-jail.py`: a seccomp filter makes every `socket()` except
+AF_UNIX (local sockets, which libcuda needs for the GPU) and `io_uring_setup` fail, so every other family is refused. The jail checks that it holds, and only then starts the model. The child gets an allow-listed
 environment with the offline switches and no tokens. If the filter cannot be installed (an unknown CPU type, a kernel
 without seccomp), picture jobs stay off ("image jobs off: no network isolation") and are checked again after 6 hours;
 they never run with network.

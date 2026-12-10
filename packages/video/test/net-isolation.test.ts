@@ -22,8 +22,16 @@ describe.skipIf(!hasPython)('network jail (seccomp)', () => {
     expect(spawnSync(PY, ['-c', 'import socket; socket.socket().close()']).status).toBe(0);
   });
 
-  it('inside the jail every socket family fails with EPERM', () => {
-    for (const fam of ['AF_INET', 'AF_INET6', 'AF_UNIX']) {
+  it('inside the jail AF_UNIX works (libcuda needs it)', () => {
+    const r = run(
+      `import socket\nsocket.socket(socket.AF_UNIX).close()\nsocket.socketpair()\nprint('open')`,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe('open');
+  });
+
+  it('inside the jail every network socket family fails with EPERM', () => {
+    for (const fam of ['AF_INET', 'AF_INET6', 'AF_NETLINK', 'AF_PACKET']) {
       const r = run(
         `import socket\ntry:\n  socket.socket(socket.${fam})\n  print('open')\nexcept PermissionError:\n  print('blocked')`,
       );

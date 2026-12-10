@@ -1,9 +1,11 @@
-"""Runs a command with no network: a seccomp filter makes socket() and io_uring_setup() fail with EPERM.
+"""Runs a command with no network: a seccomp filter makes socket() (except AF_UNIX) and io_uring_setup() fail with EPERM.
 
 Usage: python net-jail.py -- <program> [args...]
 
-The filter is installed on this process, probed (opening an AF_INET, AF_INET6 or AF_UNIX socket must fail), and then
-the command is exec'd. The filter survives exec and is inherited by every thread and child. Standard library only.
+The filter is installed on this process, probed (opening an AF_INET or AF_INET6 socket must fail, an AF_UNIX
+socket must work), and then the command is exec'd. The filter survives exec and is inherited by every thread and child.
+Standard library only. AF_UNIX is allowed because libcuda opens local sockets: without it torch.cuda.is_available() is False. Network isolation is unchanged: an AF_UNIX socket cannot
+leave the machine, and every other family (AF_INET, AF_INET6, AF_NETLINK, AF_PACKET ...) still fails with EPERM.
 If anything fails, it writes {"error":"isolation_unavailable","reason":...} to stderr and exits 97: the command never
 runs without the filter.
 """
@@ -31,6 +33,8 @@ SECCOMP_RET_KILL_PROCESS = 0x80000000
 SECCOMP_RET_ERRNO = 0x00050000
 SECCOMP_RET_ALLOW = 0x7FFF0000
 EPERM = 1
+AF_UNIX = 1
+ARGS0_LOW = 16  # seccomp_data.args[0], low 32 bits (little endian): the socket() family
 X32_SYSCALL_BIT = 0x40000000
 
 BPF_LD_W_ABS = 0x20
@@ -56,9 +60,11 @@ def program(audit_arch, nr_socket, nr_io_uring, has_x32):
     if has_x32:
         prog += [(BPF_JGE_K, 0, 1, X32_SYSCALL_BIT), (BPF_RET_K, 0, 0, errno)]
     prog += [
-        (BPF_JEQ_K, 0, 1, nr_socket),
-        (BPF_RET_K, 0, 0, errno),
         (BPF_JEQ_K, 0, 1, nr_io_uring),
+        (BPF_RET_K, 0, 0, errno),
+        (BPF_JEQ_K, 0, 3, nr_socket),  # socket(): allow only AF_UNIX
+        (BPF_LD_W_ABS, 0, 0, ARGS0_LOW),
+        (BPF_JEQ_K, 1, 0, AF_UNIX),
         (BPF_RET_K, 0, 0, errno),
         (BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW),
     ]
@@ -88,7 +94,7 @@ def install():
 
 
 def probe():
-    for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+    for family in (socket.AF_INET, socket.AF_INET6):
         try:
             s = socket.socket(family, socket.SOCK_STREAM)
         except PermissionError:
@@ -97,6 +103,10 @@ def probe():
             refuse('socket probe failed unexpectedly: %s' % e.__class__.__name__)
         s.close()
         refuse('socket probe succeeded: the filter does not hold')
+    try:
+        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()
+    except OSError as e:
+        refuse('AF_UNIX probe failed: %s' % e.__class__.__name__)
 
 
 def main(argv):
