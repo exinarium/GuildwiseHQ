@@ -112,9 +112,9 @@ test('a claim needs a valid worker token and a compatible version', async () => 
     baseURL: BASE_URL,
     extraHTTPHeaders: { authorization: `Bearer aomv_${randomBytes(32).toString('base64url')}` },
   });
-  expect((await bad.post('/api/render/composition-jobs/claim', { data: { version: '999.0.0' } })).status()).toBe(
-    401,
-  );
+  expect(
+    (await bad.post('/api/render/composition-jobs/claim', { data: { version: '999.0.0' } })).status(),
+  ).toBe(401);
   const old = await w.post('/api/render/composition-jobs/claim', { data: { version: '0.0.1' } });
   expect(old.status()).toBe(409);
   expect((await old.json()).error.code).toBe('worker_outdated');
@@ -149,14 +149,18 @@ test('claim, upload under the composition prefix and complete store the branded 
   expect(c.input.background.url.startsWith('/api/render/composition-jobs/')).toBe(true);
 
   // the post is running and not offered twice
-  const running = await q<{ status: string }>('SELECT status FROM composition_jobs WHERE post_id = $1', [post.id]);
+  const running = await q<{ status: string }>('SELECT status FROM composition_jobs WHERE post_id = $1', [
+    post.id,
+  ]);
   expect(running[0]?.status).toBe('running');
 
   const bg = await w.get(c.input.background.url);
   expect(bg.status()).toBe(200);
   expect(sha(await bg.body())).toBe(c.input.background.sha256);
 
-  const hb = await w.post(`/api/render/composition-jobs/${c.jobId}/heartbeat`, { data: { attempt: c.attempt } });
+  const hb = await w.post(`/api/render/composition-jobs/${c.jobId}/heartbeat`, {
+    data: { attempt: c.attempt },
+  });
   expect(hb.status()).toBe(200);
 
   const files: Record<string, { sha256: string; size: number }> = {};
@@ -183,9 +187,10 @@ test('claim, upload under the composition prefix and complete store the branded 
   );
   expect(row?.cover_composed.title).toBe(post.title);
   expect(row?.cover_composed.backgroundKey).toBe(BG);
-  const sizes = await q<{ size: string }>('SELECT size FROM blog_cover_assets WHERE asset_key = $1 ORDER BY size', [
-    row?.cover_composed.assetKey,
-  ]);
+  const sizes = await q<{ size: string }>(
+    'SELECT size FROM blog_cover_assets WHERE asset_key = $1 ORDER BY size',
+    [row?.cover_composed.assetKey],
+  );
   expect(sizes.map((s) => s.size).sort()).toEqual([...SIZES].sort());
   const og = await (await request.newContext({ baseURL: BASE_URL })).get(`/blog/e2e-comp-ok-${tag}`);
   expect(og.status()).toBe(200);
