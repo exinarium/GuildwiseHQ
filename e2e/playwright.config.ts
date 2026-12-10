@@ -158,6 +158,7 @@ const config = defineConfig({
     // The optional art-direction brief (writer API, platform editor, video drafts): its own platform administrator.
     { name: 'blog-art-direction', testMatch: 'blog-art-direction.spec.ts', dependencies: ['auth'] },
     { name: 'blog-composed-cover', testMatch: 'blog-composed-cover.spec.ts', dependencies: ['auth'] },
+    { name: 'blog-composition-jobs', testMatch: 'blog-composition-jobs.spec.ts', dependencies: ['auth'] },
     // The cover picker of the platform blog editor: its own platform administrator.
     { name: 'blog-cover-picker', testMatch: 'blog-cover-picker.spec.ts', dependencies: ['auth'] },
     // 'Suggest a picture' brief of a hand-written article: its own platform administrator.
