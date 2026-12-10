@@ -67,66 +67,9 @@ overlay: the Guildwise mark, the kicker and the headline on a dark scrim panel, 
   database; the remote worker gets `options.thumbnailBackground` (`path`, `sha256`, `bytes`) in its job input and
   downloads that public cover path from its own server without its token, checking the size and the hash. Any problem
   gives the plain thumbnail; the render never fails because of it.
-- The branded images of blog posts are made as **composition jobs** (below). Those images are for the blog page,
-  `og:image`, link cards and the Instagram square; a video's YouTube thumbnail is always its own render thumbnail (above).
-
-### Composition jobs (branded blog covers)
-
-A blog post with a generated background (not rejected, and no branded image of its current title and background) is
-composed by whoever has a browser:
-
-- the **remote render worker** (`video-worker --remote`), through the render job API. This is the production layout: a
-  publish-only worker on the VPS (`AOM_VIDEO_ROLE=publish`, the slim image without a browser) plus the render worker on
-  the DevBox;
-- the **in-process render role** (`AOM_VIDEO_ROLE=render` or `all`) when it has a browser and the database: one post per
-  pass, as before.
-
-Both take the same job (`apps/server/src/video/composition-jobs.ts`): one candidate rule (`COMPOSE_CANDIDATES_SQL` plus
-`needsComposition`), one claim (advisory lock `composition-job-claim`, a post that is running is never claimed twice),
-one recording (`recordComposedCover` with the post's event stream version taken at claim time) and one backoff. Stock-only
-posts are never composed. The table `composition_jobs` holds one row per post (operational, like `image_jobs`; not a
-projection) with the current attempt, its lease and the backoff; staged uploads wait in `composition_job_files`.
-
-- **Lease.** A claim holds the job for 2 minutes; the worker heartbeats every 30 s, never past 6 minutes from the claim.
-  A lease that runs out counts as a failed try and the post can be claimed again.
-- **Backoff.** Tries 1 and 2 of a title and background run again at once; the 3rd failure in a row waits an hour. A new
-  title or background starts again from 0.
-- **Stale.** When the title, the background or anything else in the post changed between claim and complete,
-  `recordComposedCover` answers `stale_cover`. That is not a failure: the job closes as `stale`, the images are not used,
-  no try is counted, and the post is claimed again with its new version.
-- **Plain fallback refused.** `renderComposition` quietly uses the plain background when it cannot read the file; a
-  composition job refuses that result as a failed try (`the background picture could not be read`).
-- **State.** The post API has `composition: { state, error, retryAt }`: `none`, `queued` (waits for a worker), `running`,
-  `failed` (three tries failed; `error` says why, `retryAt` when it tries again by itself) or `composed`. `composedPending`
-  is unchanged. `POST /api/platform/blog/posts/:id/cover/compose/retry` ("Try again") forgets the backoff so the next claim
-  takes the post (409 `nothing_to_compose` when there is nothing to compose).
-- With no render worker online and no in-process browser, a post stays `queued`. The Video page shows the render worker
-  as offline.
-
-The worker side (`apps/server/src/video/composition-worker.ts`, the DB-free `composition-render.ts`) runs as the third
-loop of the remote worker, beside the video and image loops. It loads no model and never takes the host GPU lock. Per
-job it downloads the background through its signed link (bearer token and version header too; size and sha256 checked),
-renders the three sizes with one `renderComposition` call (one browser launch), checks every PNG (exact size, at most
-5 MB), uploads the three files and completes. On any error it calls `fail` with the reason.
-
-| Route | Does |
-| --- | --- |
-| `POST /api/render/composition-jobs/claim {version}` | 204, or the job: headline, kicker (`New article`), stream version, the signed background link with its sha256 and size, and three signed upload links |
-| `GET /api/render/composition-jobs/:id/background?attempt&exp&sig` | the 1280x720 background (bearer, signature and a live lease) |
-| `POST /api/render/composition-jobs/:id/heartbeat {attempt}` | extends the lease, or 409 `lease_lost` |
-| `PUT /api/render/composition-uploads/:id/composed-<size>.png?attempt&exp&sig` | one PNG (bearer, signed link, `x-content-sha256`, at most 5 MB) |
-| `POST /api/render/composition-jobs/:id/complete {attempt, files}` | `{status: 'done'}` or `{status: 'stale'}` (200 both) |
-| `POST /api/render/composition-jobs/:id/fail {attempt, message}` | `{status: 'retry'}` or `{status: 'failed'}` |
-
-Worker auth, the version check (`409 worker_outdated`), the rate limit and the worker log are the image job ones.
-`:id` is the job id of one claim; every claim gets a new one, and links of an earlier claim are refused.
-
-**Edge (operator note).** The uploads, and only they, live under `/api/render/composition-uploads/`. A composed PNG over a
-photo-like background is often larger than 1 MB, and the production nginx edge allows 1 MB on `/api/render/`. The VPS
-nginx file needs a location for this prefix with `client_max_body_size 6m` (the same allowance as the image job uploads).
-Until it is deployed, larger uploads get HTTP 413: the worker reports `fail` with `push of composed-1200x630.png refused:
-HTTP 413`, and after three tries the post shows *failed* with that reason. Once the edge is updated, "Try again" recovers
-it.
+- The worker's render role also composes the blog posts that have a generated cover (`apps/server/src/video/compose.ts`),
+  one per pass, and composes again after a title or picture change. Those images are for the blog page, `og:image` and
+  link cards; a video's YouTube thumbnail is always its own render thumbnail (above).
 
 ## Needs
 

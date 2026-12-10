@@ -1,82 +1,116 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { COMPOSITION_HEARTBEAT_MS } from '@aom/shared';
-import { readCoverAsset } from '../commands/blog-cover.ts';
+import type { BlogContent } from '@aom/shared';
+import type { ComposedImages, CompositionInput } from '@aom/video';
+import { needsComposition } from '../commands/blog.ts';
+import { type CoverImages, readCoverAsset, recordComposedCover } from '../commands/blog-cover.ts';
 import type { Ctx } from '../context.ts';
-import { exec } from '../db/sql.ts';
+import { rows } from '../db/sql.ts';
 import { HttpError } from '../errors.ts';
-import {
-  COMPOSED_KICKER,
-  claimCompositionJob,
-  completeCompositionJob,
-  extendCompositionLease,
-  failCompositionJob,
-  type HeldComposition,
-} from './composition-jobs.ts';
-import {
-  type ComposeFn,
-  defaultCompose,
-  readComposedFiles,
-  renderComposedFiles,
-} from './composition-render.ts';
 
 /**
- * The in-process compose step of a render role that has a browser and the database: the same composition job as the
- * remote render worker (composition-jobs.ts), claimed with no worker id, rendered here and recorded through the same
- * `completeCompositionJob` (recordComposedCover with the claimed stream version). Stock-only posts are never composed.
+ * The branded (composed) images of blog posts, made by the video worker's render role (the only process with a
+ * browser): a post with a generated background and no composed image of its current title and background is composed
+ * (`renderComposition` of @aom/video) and recorded (`recordComposedCover`). Stock-only posts are never composed.
  */
 
-export { COMPOSE_CANDIDATES_SQL, COMPOSED_KICKER } from './composition-jobs.ts';
-export type { ComposeFn };
+export type ComposeFn = (input: CompositionInput, outDir: string) => Promise<ComposedImages>;
 
-/** Forgets every composition row, so the backoff starts again (tests). Without a ctx it does nothing. */
-export async function resetComposeBackoff(ctx?: Ctx): Promise<void> {
-  if (ctx) await exec(ctx.pool, 'DELETE FROM composition_jobs');
+const defaultCompose: ComposeFn = async (input, outDir) => {
+  const { renderComposition } = await import('@aom/video');
+  return renderComposition(input, outDir);
+};
+
+/** The kicker of a blog post's branded image. */
+export const COMPOSED_KICKER = 'New article';
+
+/**
+ * Candidates in the database: the same rule as `needsComposition` (which stays the single source in code; a test checks
+ * that both agree), oldest change first.
+ */
+export const COMPOSE_CANDIDATES_SQL = `SELECT p.*,
+    (SELECT COALESCE(max(e.stream_version), 0)::int FROM events e WHERE e.stream_id = 'blog-' || p.id::text) AS stream_version
+  FROM blog_posts p
+  WHERE content->'coverImage'->'generated'->>'assetKey' IS NOT NULL
+    AND status <> 'rejected'
+    AND (cover_composed IS NULL
+      OR cover_composed->>'title' IS DISTINCT FROM title
+      OR cover_composed->>'backgroundKey' IS DISTINCT FROM content->'coverImage'->'generated'->>'assetKey')
+  ORDER BY p.updated_at, p.id`;
+
+const MAX_TRIES = 3;
+const BACKOFF_MS = 3_600_000;
+/** In-process backoff per post, title and background: a few tries, then wait an hour (a restart tries again). */
+const failures = new Map<string, { tries: number; nextAt: number }>();
+const failureKey = (id: string, title: string, bg: string) => `${id}|${title}|${bg}`;
+
+/** Forgets the backoff (tests). */
+export function resetComposeBackoff(): void {
+  failures.clear();
 }
 
-const oneLine = (err: unknown) =>
-  (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 480);
+function rememberFailure(key: string, now: number): void {
+  const f = failures.get(key) ?? { tries: 0, nextAt: 0 };
+  f.tries += 1;
+  f.nextAt = f.tries >= MAX_TRIES ? now + BACKOFF_MS : now;
+  if (f.tries >= MAX_TRIES) f.tries = 0;
+  failures.set(key, f);
+}
 
 /** Composes the next post that needs it. Returns true when one was handled (made, stale or failed). */
 export async function composeNext(ctx: Ctx, deps: { compose?: ComposeFn } = {}): Promise<boolean> {
-  const c = await claimCompositionJob(ctx, { workerId: null, urlExp: null });
-  if (!c) return false;
-  const held: HeldComposition = { jobId: c.row.job_id, attempt: c.row.attempt };
-  const postId = c.row.post_id as string;
-  const beat = setInterval(
-    () => void extendCompositionLease(ctx, held, null).catch(() => {}),
-    COMPOSITION_HEARTBEAT_MS,
-  );
+  const now = ctx.clock.now().getTime();
+  const candidates = await rows(ctx.pool, `${COMPOSE_CANDIDATES_SQL} LIMIT 50`);
+  const r = candidates.find((c) => {
+    if (!needsComposition(c)) return false;
+    const g = (c.content as BlogContent).coverImage.generated;
+    const f = failures.get(failureKey(c.id, c.title, g?.assetKey ?? ''));
+    return !f || f.nextAt <= now;
+  });
+  if (!r) return false;
+  const g = (r.content as BlogContent).coverImage.generated;
+  // needsComposition guarantees a picture; a cover that is only a brief is never a background
+  if (!g?.assetKey) return false;
+  const assetKey = g.assetKey;
+  const key = failureKey(r.id, r.title, assetKey);
   const dir = await mkdtemp(join(tmpdir(), 'compose-'));
-  let completing = false;
   try {
-    const bg = await readCoverAsset(ctx, c.row.background_key, '1280x720');
+    const bg = await readCoverAsset(ctx, assetKey, '1280x720');
     if (!bg) {
-      // no picture to brand: never make a plain one
-      await failCompositionJob(ctx, held, null, 'the background picture is not stored');
+      // no picture to brand: do not make a plain one, try again later
+      rememberFailure(key, now);
+      ctx.log.warn({ postId: r.id }, 'composition: the background picture is not stored');
       return true;
     }
     const bgFile = join(dir, 'background.png');
     await writeFile(bgFile, bg);
-    const out = await renderComposedFiles(
-      deps.compose ?? defaultCompose,
-      { headline: c.row.title, kicker: COMPOSED_KICKER, background: bgFile },
+    const out = await (deps.compose ?? defaultCompose)(
+      { headline: r.title, kicker: COMPOSED_KICKER, background: bgFile },
       dir,
     );
     if (out.blockedRequests)
-      ctx.log.warn({ postId, blocked: out.blockedRequests }, 'composition: requests refused');
-    const images = await readComposedFiles(out.files);
-    completing = true;
-    // 'stale' (the post changed meanwhile) is not a failure: it is claimed again with the new title or picture
-    await completeCompositionJob(ctx, held, null, images);
+      ctx.log.warn({ postId: r.id, blocked: out.blockedRequests }, 'composition: requests refused');
+    const images: CoverImages = {
+      '1200x630': await readFile(out.files.hero),
+      '1080x1080': await readFile(out.files.square),
+      '1280x720': await readFile(out.files.video),
+    };
+    await recordComposedCover(
+      ctx,
+      r.id,
+      images,
+      { backgroundKey: assetKey, title: r.title },
+      {},
+      r.stream_version,
+    );
+    failures.delete(key);
   } catch (err) {
-    // complete already counted a refusal of the images as a failed try
-    if (!completing && !(err instanceof HttpError && err.code === 'stale_cover'))
-      await failCompositionJob(ctx, held, null, oneLine(err)).catch(() => {});
-    ctx.log.warn({ err, postId }, 'composition failed');
+    // changed meanwhile (title, picture or any revision): picked up again on the next pass with the new title or picture
+    if (err instanceof HttpError && err.code === 'stale_cover') return true;
+    rememberFailure(key, now);
+    ctx.log.warn({ err, postId: r.id }, 'composition failed');
   } finally {
-    clearInterval(beat);
     await rm(dir, { recursive: true, force: true });
   }
   return true;

@@ -24,7 +24,6 @@ import {
 } from '@aom/video';
 import { appVersion } from '../app-version.ts';
 import { parseEncodeThreads } from '../config.ts';
-import { CompositionWorker } from './composition-worker.ts';
 import { ImageWorker, imageWorkerConfig } from './image-worker.ts';
 import { type PushDeps, pushArtifacts, sha256File } from './push-client.ts';
 import { type ApiBody, HttpFailure, MAX_BACKOFF_MS, WorkerApi } from './worker-api.ts';
@@ -490,24 +489,19 @@ export async function runRemoteWorker(
     });
     image = new ImageWorker(api, host, { ...imageCfg, outRoot: cfg.videoDir });
   }
-  // branded blog covers: the remote image has the browser; no model and no GPU lock
-  const composition = new CompositionWorker(new WorkerApi(cfg.serverUrl, cfg.token, appVersion()), {
-    outRoot: cfg.videoDir,
-  });
   let stopping = false;
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stopping = true));
-  await runWorkerLoops(worker, image, () => stopping, composition);
+  await runWorkerLoops(worker, image, () => stopping);
 }
 
 /**
- * Runs the video loop, the image loop and the composition loop side by side. The image side's start (isolation check,
- * weight download) happens inside its own branch, so video renders are claimed from the first moment.
+ * Runs the video loop and the image loop side by side. The image side's start (isolation check, weight download)
+ * happens inside its own branch, so video renders are claimed from the first moment.
  */
 export async function runWorkerLoops(
   video: Pick<RemoteWorker, 'loop'>,
   image: Pick<ImageWorker, 'run'> | null,
   stopping: () => boolean,
-  composition?: Pick<CompositionWorker, 'loop'> | null,
 ): Promise<void> {
-  await Promise.all([video.loop(stopping), image?.run(stopping), composition?.loop(stopping)]);
+  await Promise.all([video.loop(stopping), image?.run(stopping)]);
 }

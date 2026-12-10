@@ -22,9 +22,6 @@ const EXEMPT_PREFIXES = [
   '/api/render/jobs/',
   // Its image job part (generated cover backgrounds): the same worker token, no cookie and no Origin.
   '/api/render/image-jobs/',
-  // Its composition job part (branded blog covers) and the composition uploads: the same worker token, no cookie.
-  '/api/render/composition-jobs/',
-  '/api/render/composition-uploads/',
 ];
 
 const PUBLIC_FORMS_PREFIX = '/api/public/forms/';
@@ -99,8 +96,7 @@ export function checkContentType(req: FastifyRequest, formPostPaths: ReadonlySet
     /^\/api\/public\/forms\/[^/]+\/submissions\/[^/]+\/parts\/\d+$/.test(path) ||
     path.startsWith('/api/runner/uploads/') ||
     path.startsWith('/api/worker/video/') ||
-    /^\/api\/render\/image-jobs\/[^/]+\/files\/[^/]+$/.test(path) ||
-    /^\/api\/render\/composition-uploads\/[^/]+\/[^/]+$/.test(path)
+    /^\/api\/render\/image-jobs\/[^/]+\/files\/[^/]+$/.test(path)
   )
     return;
   const ct = req.headers['content-type'];
