@@ -368,6 +368,15 @@ export async function proxiedDownload(
         out,
       );
     } catch (err) {
+      // pipeline rejects as soon as one stream fails, which can be before the file stream has opened and closed (it opens
+      // with `wx` on its own schedule); wait for it, so the file is not created in the quarantine after it was removed.
+      await new Promise<void>((done) => {
+        if (out.closed) done();
+        else {
+          out.once('close', () => done());
+          out.destroy();
+        }
+      });
       if (over)
         throw new PinnedFetchError(
           'download',
