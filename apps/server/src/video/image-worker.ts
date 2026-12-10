@@ -1,7 +1,6 @@
-import { mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import {
-  BLOG_COVER_ASSET,
   BLOG_COVER_SIZES,
   IMAGE_CANDIDATE_FILE_RE,
   type ImageClaimResponse,
@@ -21,6 +20,7 @@ import {
   WeightsNotPinned,
   WeightsRefused,
 } from '@aom/video';
+import { checkPng, InvalidOutput } from './composition-render.ts';
 import { type PushDeps, pushArtifacts, sha256File } from './push-client.ts';
 import { HttpFailure, MAX_BACKOFF_MS, type WorkerApi } from './worker-api.ts';
 
@@ -87,6 +87,9 @@ export type ImageTickOutcome =
   | 'outdated'
   | 'refused';
 
+/** Checks one PNG (shared with the composition worker). */
+export { checkPng };
+
 export interface ImageWorkerDeps {
   ensureWeights?: (dir: string) => Promise<void>;
   checkIsolation?: (python: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -94,23 +97,6 @@ export interface ImageWorkerDeps {
   sleep?: (ms: number) => Promise<void>;
   log?: (l: string) => void;
   now?: () => number;
-}
-
-const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-class InvalidOutput extends Error {}
-
-/** Checks one PNG: signature, IHDR, exact size, at most the cover asset limit. Throws InvalidOutput. */
-export async function checkPng(path: string, name: string, size: string): Promise<void> {
-  const st = await stat(path).catch(() => null);
-  if (!st) throw new InvalidOutput(`${name}: missing`);
-  if (st.size > BLOG_COVER_ASSET.maxBytes) throw new InvalidOutput(`${name}: larger than 5 MB`);
-  const head = (await readFile(path)).subarray(0, 24);
-  if (head.length < 24 || !head.subarray(0, 8).equals(PNG_SIG) || head.toString('latin1', 12, 16) !== 'IHDR')
-    throw new InvalidOutput(`${name}: not a PNG`);
-  const [w, h] = size.split('x').map(Number);
-  if (head.readUInt32BE(16) !== w || head.readUInt32BE(20) !== h)
-    throw new InvalidOutput(`${name}: not ${size}`);
 }
 
 export class ImageWorker {
