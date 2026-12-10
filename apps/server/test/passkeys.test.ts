@@ -324,7 +324,21 @@ describe('approvals: the held list and the relay of an assertion', () => {
       items: [item('recipe-2', 'recipe.write', recipe), item('deploy-2', 'deploy.commit_redeploy', redeploy)],
     });
     await r.barrier();
-    const eventsBefore = (await q(`SELECT count(*)::int AS n FROM events`))[0]?.n;
+    // The report is applied after the frame is handled: syncWorkstationHolds (runner-gateway handlers, approvalsHeld) runs
+    // unawaited and writes Desk events (this report's 2 created, the previous test's 3 resolved). Wait for it to settle
+    // before taking the mark, so those late writes are not mistaken for something the relay wrote.
+    await until(async () => {
+      const open = await q(
+        `SELECT hold_id FROM workstation_holds WHERE workstation_id=$1 AND closed_at IS NULL ORDER BY hold_id`,
+        [w.workstationId],
+      );
+      return open.map((x) => x.hold_id).join() === 'deploy-2,recipe-2';
+    });
+    // Workstation and passkey events are user-scoped (org and project NULL, user_id = the owner); Desk and card events
+    // carry the world's org or project. Any event of this world after the mark would be the relay writing something.
+    const mine = `SELECT type FROM events WHERE seq > $1 AND (project_id = $2 OR org_id = $3 OR user_id = $4)`;
+    const orgId = (await q(`SELECT org_id FROM projects WHERE id = $1`, [w.projectId]))[0]?.org_id;
+    const maxSeq = (await q(`SELECT coalesce(max(seq), 0)::bigint AS m FROM events`))[0]?.m;
 
     for (const [id, block] of [
       ['recipe-2', recipe],
@@ -343,7 +357,7 @@ describe('approvals: the held list and the relay of an assertion', () => {
       expect(cmd.payload).toEqual({ itemId: id, ...assertion });
     }
     // relayed is not approved: no event, both items still held until the runner itself reports otherwise
-    expect((await q(`SELECT count(*)::int AS n FROM events`))[0]?.n).toBe(eventsBefore);
+    expect(await q(mine, [maxSeq, w.projectId, orgId, w.owner.id])).toEqual([]);
     const view = await ok<any>(w.t.req('GET', `${base()}/approvals`, as()));
     expect(view.items.map((i: any) => i.id).sort()).toEqual(['deploy-2', 'recipe-2']);
     expect(view.relays.map((x: any) => x.status)).toEqual(['sent', 'sent']);
