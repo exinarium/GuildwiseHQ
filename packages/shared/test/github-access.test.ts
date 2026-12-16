@@ -69,12 +69,22 @@ describe('GitHub sign-in payloads hold no credential', () => {
 });
 
 describe('gh pin', () => {
-  it('every digest is either a real sha256 or empty (not pinned: nothing is downloaded)', () => {
+  it('every pinned platform has a real 64-hex sha256, so each one has a download', () => {
     for (const p of GH_PLATFORMS) {
       const f = GH_CLI_PIN.files[p];
       expect(f.file).toContain(GH_CLI_PIN.version);
-      expect(f.sha256 === '' || isPinnedDigest(f.sha256)).toBe(true);
+      expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(isPinnedDigest(f.sha256)).toBe(true);
     }
+    expect(ghAsset('linux', 'x64')?.file).toBe('gh_2.107.0_linux_amd64.tar.gz');
+    expect(ghAsset('linux', 'arm64')?.file).toBe('gh_2.107.0_linux_arm64.tar.gz');
+    expect(ghAsset('darwin', 'x64')?.file).toBe('gh_2.107.0_macOS_amd64.zip');
+    expect(ghAsset('darwin', 'arm64')?.file).toBe('gh_2.107.0_macOS_arm64.zip');
+  });
+
+  it('the four digests are distinct', () => {
+    const digests = GH_PLATFORMS.map((p) => GH_CLI_PIN.files[p].sha256);
+    expect(new Set(digests).size).toBe(GH_PLATFORMS.length);
   });
 
   it('an empty or malformed digest gives no asset', () => {

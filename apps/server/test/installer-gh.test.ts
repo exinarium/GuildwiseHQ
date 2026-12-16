@@ -57,6 +57,8 @@ describe('rendered installers bring the pinned gh', () => {
   it('the default pin is the shared one; a digest that is not pinned renders empty', () => {
     const sh = renderBash('linux', base);
     expect(sh).toContain(`GH_VERSION='${GH_CLI_PIN.version}'`);
+    expect(sh).toContain(`GH_SHA256_LINUX_X64='${GH_CLI_PIN.files['linux-x64'].sha256}'`);
+    expect(sh).toMatch(/GH_SHA256_LINUX_X64='[0-9a-f]{64}'/);
     const bad: GhPin = {
       ...PINNED,
       files: { ...PINNED.files, 'linux-x64': { file: 'x.tar.gz', sha256: 'nope' } },
