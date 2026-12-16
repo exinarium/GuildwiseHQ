@@ -3242,6 +3242,8 @@ export class Runner {
   private async ensureEnv(payload: EnvEnsurePayload, opts: EnsureEnvOpts = {}) {
     // R18-S: Docker only where granted locally, whatever the server's access says
     const p = localEnvEnsure(this.authority.policy(), payload);
+    // the organization's tool policy as last sent, so `aom toolchain ensure` from a shift follows it too
+    if (p.toolPolicy && p.orgId) this.orgToolPolicies.set(p.orgId, p.toolPolicy);
     // tool-pin-lib B3: one env.ensure at a time on this computer (the folders are shared); a queued one says so (N2)
     return withEnsureLock(
       () => this.ensureEnvLocked(p, opts, ensureEnvironment),
@@ -4949,6 +4951,9 @@ export class Runner {
     );
   }
 
+  /** The organization tool policy of each organization, as last sent with an environment preparation. */
+  private readonly orgToolPolicies = new Map<string, NonNullable<EnvEnsurePayload['toolPolicy']>>();
+
   private async toolchainEnsure(
     msg: Extract<ServerToRunner, { type: 'shift.start' }>,
     tool: string,
@@ -4996,6 +5001,10 @@ export class Runner {
           projectId: msg.brief?.project?.id ?? '00000000-0000-4000-8000-000000000000',
           repos,
           access: { allowInstall: true, allowDocker: false, sudo: false, allowedPaths: [] },
+          // the same organization policy as an environment preparation: the manager decides, so this cannot bypass it
+          ...(msg.orgId && this.orgToolPolicies.has(msg.orgId)
+            ? { orgId: msg.orgId, toolPolicy: this.orgToolPolicies.get(msg.orgId) }
+            : {}),
         }),
         {
           toolsOnly: true,
@@ -6084,6 +6093,10 @@ export class Runner {
       } else if (command === 'tool.install' || command === 'tool.decline') {
         const { requestId } = CommandPayloadSchemas[command].parse(payload);
         done(true, this.toolAnswer(command, requestId));
+      } else if (command === 'tool.retry') {
+        const { toolId, projectId } = CommandPayloadSchemas['tool.retry'].parse(payload);
+        const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+        done(true, { ok: tm.retry(toolId, projectId) });
       } else if (command === 'toolchain.remove') {
         const { name } = CommandPayloadSchemas['toolchain.remove'].parse(payload);
         const removed = this.toolchains.remove(name);

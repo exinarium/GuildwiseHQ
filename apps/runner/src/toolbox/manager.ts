@@ -260,6 +260,11 @@ export class ToolManager {
     return { id: req.id, status: 'declined', requestId };
   }
 
+  /** The owner asks again for a declined tool: the old decline is forgotten, the next check raises a fresh request. */
+  retry(id: string, projectId: string): boolean {
+    return this.d.store.clearDeclined(id, projectId) > 0;
+  }
+
   private async install(
     entry: TrustedTool,
     ctx: EnsureCtx,

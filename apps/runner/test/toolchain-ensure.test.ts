@@ -879,6 +879,14 @@ describe('the tool manager decides tool installs (organization policy)', () => {
     expect(raised).toEqual(['node']);
   });
 
+  it('the ask policy on Balanced: the trusted tool still waits for one Desk answer', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'ask');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual(['node']);
+    expect(r.state).toBe('needs_access');
+  });
+
   it('never: nothing installed, no request, and the reason is plain', async () => {
     const { installer, deps, payload, raised } = withManager('balanced', 'never');
     const r = await ensureEnvironment(payload(access()), deps);

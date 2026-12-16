@@ -241,6 +241,18 @@ describe('ToolManager', () => {
     expect(s.raised).toHaveLength(1);
   });
 
+  it('a retry forgets the decline, so the next check asks again with a fresh request', async () => {
+    const s = setup(GOOD, 'strict');
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    s.mgr.decline(held.requestId);
+    expect(s.mgr.retry('demo', 'p1')).toBe(true);
+    expect(s.mgr.retry('demo', 'p1')).toBe(false);
+    const [again] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(again?.status).toBe('held');
+    expect(s.raised).toHaveLength(2);
+  });
+
   it('never refuses and raises nothing', async () => {
     const s = setup(GOOD);
     const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('never'));

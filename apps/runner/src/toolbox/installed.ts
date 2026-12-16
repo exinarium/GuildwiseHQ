@@ -108,6 +108,17 @@ export class InstalledStore {
     return this.doc.requests.find((r) => r.id === id && r.projectId === projectId && r.state === 'declined');
   }
 
+  /** Drops the declined requests of this tool and project, so the next check may ask again. Returns how many. */
+  clearDeclined(id: string, projectId: string): number {
+    const before = this.doc.requests.length;
+    this.doc.requests = this.doc.requests.filter(
+      (r) => !(r.id === id && r.projectId === projectId && r.state === 'declined'),
+    );
+    const n = before - this.doc.requests.length;
+    if (n > 0) this.save();
+    return n;
+  }
+
   addRequest(r: ToolRequestRecord): void {
     this.doc.requests.push(r);
     if (this.doc.requests.length > MAX_REQUESTS)
