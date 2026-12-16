@@ -88,6 +88,7 @@ import {
   PR_REVIEW_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
+  PROJECT_PLAN_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_KEYS_BOUND_CAPABILITY,
   PROVIDER_KEYS_CAPABILITY,
@@ -372,6 +373,7 @@ import { RepoAccessUpdater } from './repo/access.ts';
 import { RepoCloner } from './repo/clone.ts';
 import { RepoCreator } from './repo/create.ts';
 import { RestartAfterReply } from './restart-after-reply.ts';
+import { PlanRuns } from './plan/plan.ts';
 import { PrReviewCommands, sweepPrReviewAgents } from './review/pr-review-commands.ts';
 import { sweepReviewRuns } from './review/reviewer-sandbox.ts';
 import { FileReviewerTokenStore, reviewerTokenFact } from './review/reviewer-tokens.ts';
@@ -671,6 +673,8 @@ export class Runner {
   readonly reviewerTokens: FileReviewerTokenStore;
   /** `pr_review.run` / `pr_review.post`: the first reviewer of a PR-only repository. */
   private readonly prReviews: PrReviewCommands;
+  /** `project.plan`: Ada drafts a project plan on this computer. */
+  private readonly plans: PlanRuns;
   private readonly packCredentials: PackCredentialStore;
   /** Test accounts for deploy targets (docs/design/run-and-integration-tests.md D11): ciphertext only on disk. */
   readonly targetSecrets: TargetSecrets;
@@ -1045,6 +1049,7 @@ export class Runner {
         },
         { codex: this.codexAccounts, gemini: this.geminiAccounts },
       );
+    this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
       adapters: this.adapters,
@@ -2840,6 +2845,7 @@ export class Runner {
         PR_LIST_CAPABILITY,
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
+        PROJECT_PLAN_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
         PR_NOTICE_CAPABILITY,
         REPLAY_CAPABILITY,
@@ -5954,6 +5960,11 @@ export class Runner {
             forgeEnv: this.scopeFor(p.postAs).forgeEnv,
           }),
         );
+      } else if (command === 'project.plan') {
+        // Ada drafts a project plan: always answers ok with a plan, a question or a failure (never part of a plan).
+        done(true, await this.plans.run(payload));
+      } else if (command === 'project.plan.cancel') {
+        done(true, this.plans.cancel(payload));
       } else if (command === 'pr_review.run') {
         // The run never posts: it answers with its findings, a timeout or a failure. A resent command for a live run
         // awaits the same run (one model session) and answers under its own command id.
