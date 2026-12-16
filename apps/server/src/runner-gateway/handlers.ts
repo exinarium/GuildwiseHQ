@@ -129,6 +129,7 @@ import {
 } from '../commands/storage-connections.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
+import { applyPreflightReport } from '../commands/preflight.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';
@@ -372,6 +373,9 @@ export class RunnerHandlers {
         return;
       case 'toolchains.report':
         await applyToolchainsReport(this.ctx, conn.workstationId, msg);
+        return;
+      case 'preflight.report':
+        await applyPreflightReport(this.ctx, conn.workstationId, msg);
         return;
       case 'shift.accepted':
         await markShiftAccepted(this.ctx, ws, msg.shiftId);

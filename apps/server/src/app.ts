@@ -80,6 +80,7 @@ import { publicFormRoutes } from './public-forms/routes.ts';
 import { registerPushNotifier } from './push/notifier.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { agentUxRoutes } from './routes/agent-ux.ts';
+import { healthRoutes } from './routes/health.ts';
 import { agentRoutes } from './routes/agents.ts';
 import { approvalRoutes } from './routes/approval.ts';
 import { assistantRoutes } from './routes/assistant.ts';
@@ -669,6 +670,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(journeyWaitRoutes(ctx));
   await app.register(formsOfflineRoutes(ctx));
   await app.register(agentUxRoutes(ctx));
+  await app.register(healthRoutes(ctx));
   await app.register(delegationRoutes(ctx));
   await app.register(governanceRoutes(ctx));
   await app.register(packRoutes(ctx));
