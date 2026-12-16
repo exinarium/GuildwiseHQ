@@ -5,6 +5,7 @@ import {
   type ProjectPlanPayload,
 } from '@aom/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -165,6 +166,20 @@ describe('project plan draft', () => {
     // nothing in the draft looks like a sign-in
     const [d] = await qa('SELECT * FROM project_plan_drafts WHERE org_id=$1', [orgId]);
     expect(JSON.stringify(d)).not.toMatch(/token|password|secret|sk-|ghp_|postgres:\/\//i);
+  });
+
+  it('keeps the draft and its edits over a projection rebuild', async () => {
+    const cmd = await startDraft();
+    await answer(cmd, { outcome: 'plan', requestId: cmd.payload.requestId, plan: planFor(cmd.payload) });
+    const ready = (await owner('GET', '/api/project-plan')).body;
+    const saved = await owner('PUT', '/api/project-plan', {
+      version: ready.version,
+      plan: { ...ready.plan, name: 'Pawsome Rebuilt' },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store, w.t.clock.now());
+    const after = await owner('GET', '/api/project-plan');
+    expect(after.body).toMatchObject({ state: 'ready', plan: { name: 'Pawsome Rebuilt' } });
   });
 
   it('throws the draft away: the row is deleted and the request cancelled', async () => {
