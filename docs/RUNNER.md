@@ -2026,6 +2026,33 @@ The first reviewer runs as two server commands (announced as `pr-review:1`):
   and the run then answers `cancelled` without a checkout or a model session. A runner that can do this announces
   `pr-review-pair:1`; the server starts a two-reviewer round only on such a workstation.
 
+### Drafting a project plan (`project.plan`, capability `project-plan:1`)
+
+When a user describes a new project in one sentence (web `/new`), the server sends `project.plan` to the user's computer.
+Ada (the organization's chief of staff, role `ceo`) drafts the plan **on the runner**, with her runtime and model and the
+AI sign-in of this computer. The server never calls a model for this.
+
+- Code: `apps/runner/src/plan/` (`plan.ts` runs it, `instructions.ts` holds the prompt, `mock-plans.ts` the scripted
+  answers). Payload and result types: `packages/shared/src/projects/plan-run.ts`; the plan type and its rules:
+  `packages/shared/src/projects/plan.ts`.
+- One read-only chat session in a fresh, empty working folder in Ada's sandbox (no repository, no IPC, no shift or git
+  token), with a 4-minute limit. The account gate is checked first (`signed_out`, `usage_limit`, `runtime_unavailable`).
+- The model writes JSON after `===PLAN-JSON===`: only the parts that need judgement (name, key, the stack pick with
+  exactly two alternatives, the crew, repository kind, first cards), or `{kind: 'question'}` with one question that
+  starts with "I need to know". The runner checks it with `AdaPlanAnswerSchema`, then fills in the facts with
+  `completePlan` (tools from the stack catalogue, the computer, a free key). Anything that does not pass becomes
+  `failed/bad_output`, never a part of a plan.
+- The answer is one `command.result ok:true` with `{outcome: 'plan' | 'question' | 'failed', requestId, ...}`. Runner-side
+  problems are a `failed` outcome with a code, not `ok:false`. A command sent again for a live run awaits the same run.
+- `project.plan.cancel {requestId}` stops a live run (the user threw the draft away or changed the sentence).
+- The server checks the payload with `ProjectPlanPayloadSchema` on the runner side and the result with
+  `ProjectPlanRunResultSchema` plus the plan rules on the server side, and ignores a result whose `requestId` is not the
+  draft's current one.
+- **Mock runtime:** a message carrying `<!--project-plan-->` gets a scripted answer: a booking site (Next.js, Product
+  crew), a phone app (Expo), a research digest (no code, Solo crew), a fixed plan for each starting point, and for a vague
+  sentence the question "I need to know who will use it and what they should be able to do." Test hooks: a sentence with
+  `[mock:bad-plan]` answers JSON that fails the schema; `[mock:slow]` waits `AOM_MOCK_STEP_MS` x 3.
+
 - `pr_review.notice` (announced as `pr-notice:1`) tells the author of a pull request that is over the size budget to split it. It
   looks for a review that already holds the notice marker (`<!-- size-check:<noticeId> -->`), then posts one body-only `COMMENT`
   review with the same comment-only token (Pull requests: read and write). It never uses `gh`. `repo.list_prs` also asks `gh pr list`

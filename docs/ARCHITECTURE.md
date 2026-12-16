@@ -589,6 +589,29 @@ CREATE TABLE runner_inbox (                     -- idempotency for runner->serve
 );
 ```
 
+### 4.1b `project_plan_drafts` (2.0 B4, migration 3049)
+
+The plan Ada drafted from one sentence, with the user's edits, until "Start the project". An operational table, not a
+projection. One open draft per user per organization (`UNIQUE (org_id, user_id) WHERE state <> 'started'`).
+
+`id, org_id, user_id, version` (bumped on every change; edits carry it, a stale one is 409 `plan_changed`), `state`
+(`drafting | question | ready | failed | started`), `phase` (`sent | received` while drafting; `received` once the queue
+has delivered the command on the computer's live connection), `source` (jsonb: a sentence or a starting point),
+`exchanges` (jsonb: Ada's questions and the answers, at most 5), `question`, `plan` (jsonb, `ProjectPlanSchema`),
+`failure`, `workstation_id`, `request_id` (the current request; a result for another one is ignored), `command_id`,
+`attempt`, `sent_at` (a draft in `drafting` for more than 6 minutes becomes `failed/timeout` when read), `project_id`,
+`created_at, updated_at`.
+
+No column holds a git, AI or database sign-in. Text is checked for secrets on the way in (422 `plan_secret`) and the
+plan's schemas are strict. Throwing the draft away **deletes** the row and cancels the command; the queue row's payload
+is blanked once answered or cancelled, so the sentence does not stay in `runner_commands`. A started draft is kept as the
+hand-over record for the project bootstrap.
+
+Routes (`apps/server/src/routes/project-plan.ts`) are on the **active organization** (the `x-aom-org` header), like
+`/api/projects`: `GET|POST|PUT|DELETE /api/project-plan`, `POST /api/project-plan/{answer,retry,redraft,start}`. Only
+`startFromPlan` calls `createProject`; nothing else in the flow creates a project, repository, agent or card. The server
+files of this flow import no model or provider code (`apps/server/test/project-plan-no-model.test.ts`).
+
 ### 4.2 Later-milestone tables (columns fixed here; DDL written in the milestone)
 
 | Table | Milestone | Columns |
@@ -1704,6 +1727,15 @@ Presence: server marks `connected=true` + `WorkstationConnected` on `welcome`, `
 ### 11.3 Runner command queue
 
 `runner_commands` gives durable delivery to offline runners (`agent.wipe` after a firing, `worktree.remove` after finalize, `vault.write` after an answer, `finalize.execute`, `outbound.post`, `worktrees.sweep` with each repository hygiene run, `integration.run` for an issue poll of a schedule). Delivered on connect and immediately if connected; marked `done` on `command.result ok`; retried with backoff (max 10 attempts, then `failed` + desk escalation). Command handlers on the runner must be idempotent (wiping a missing dir is success; writing an identical vault file is success).
+
+`project.plan` (capability `project-plan:1`) drafts a project plan with Ada's model on the user's computer, and
+`project.plan.cancel` stops it (see RUNNER.md, "Drafting a project plan"). The server queues it only for a computer that
+is online and announces the capability: otherwise the draft fails at once as `offline` or `outdated`, and a computer that
+disconnects fails its waiting drafts as `offline`. The request is delivered after the draft's transaction commits. The
+result is applied by `applyPlanResult` (`commands/project-plan.ts`): parsed with `ProjectPlanRunResultSchema`, the key
+checked against the organization again, and any failure becomes `failed/bad_output`. The payload and result schemas
+live in `packages/shared/src/projects/plan-run.ts` and are not in `CommandPayloadSchemas`, because the plan type reads
+the crews, which read the agent API types, which read the protocol (an import cycle); each side parses them itself.
 
 ---
 
