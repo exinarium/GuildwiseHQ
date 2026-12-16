@@ -87,9 +87,16 @@ describe('item 7: DevOps helpers may install tools (UAT 1.10.0 finding 3)', () =
     const c = choices(policy({}));
     expect(c.devopsInstall).toBe(false);
     expect(renderScreen(c).join('\n')).toMatch(
-      // REVIEW S4: not chosen here, so the website's switch decides; the screen says so instead of a "No"
-      / 7 {2}DevOps helpers may install the tools projects need \(runner's own folder\) \.+ As set on the website/,
+      // rows 7 and 8 are one row; a Strict computer (the default) asks for every tool
+      / 7 {2}Tools your projects need \(checked and pinned, in the agents' private space\) \.+ Asks you each time/,
     );
+    expect(renderScreen({ ...c, trustProfile: 'standard' }).join('\n')).toMatch(
+      / 7 {2}Tools your projects need .+ Trusted list without asking/,
+    );
+    // toolInstall alone never shows the trusted list on Strict
+    expect(renderScreen({ ...c, toolInstall: true }).join('\n')).toMatch(/ 7 {2}.+ Asks you each time/);
+    expect(renderScreen(c).join('\n')).toContain('Your organization chooses the rest in Settings, Tools.');
+    expect(renderScreen(c).join('\n')).not.toMatch(/ 8 {2}DevOps may download/);
     const next = policy({});
     applyChoices(c, next);
     expect(next.devopsInstall).toBeUndefined();
@@ -102,9 +109,9 @@ describe('item 7: DevOps helpers may install tools (UAT 1.10.0 finding 3)', () =
     applyChoices(c, next);
     expect(next.devopsInstall).toBe(true);
     expect(choices(next).devopsInstall).toBe(true);
-    expect(renderScreen(choices(next)).join('\n')).toMatch(/ 7 .*\.+ Yes/);
     const no = policy({});
     applyChoices(applyEdit(choices(policy({})), '7', false), no);
-    expect(renderScreen(choices(no)).join('\n')).toMatch(/ 7 .*\.+ No$/m);
+    expect(no.devopsInstall).toBe(false);
+    expect(choices(no).devopsInstall).toBe(false);
   });
 });
