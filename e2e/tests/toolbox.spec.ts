@@ -336,10 +336,8 @@ test('the Desk shows the tool item (on the list: recommendation, Routine) and Ap
   await expect(item).toContainText('From the trusted list');
   const tool = item.getByTestId('desk-tool');
   await expect(tool).toBeVisible();
-  // what the item shows comes from the Desk API's data: soft, so the answer below is still checked when it is missing
-  await expect
-    .soft(tool.getByTestId('desk-tool-recommendation'), 'an on-list tool carries the recommendation')
-    .toContainText('Ada recommends: approve', { timeout: 5_000 });
+  // what the item shows comes from the Desk API's data (onList, needsPasskey)
+  await expect(tool.getByTestId('desk-tool-recommendation')).toContainText('Ada recommends: approve');
   await expect(tool.getByTestId('desk-tool-level')).toContainText('Routine');
   // the project's environment is checked again so the work goes on with the tool in place
   const ensure = await nextEnsure(() => tool.getByRole('button', { name: 'Approve' }).click());
@@ -381,13 +379,21 @@ test('a request that needs the passkey cannot be approved from the web (button o
   expect(item?.status).toBe('open');
   await page.goto(`/desk#desk-item-${item?.id}`);
   const card = page.getByTestId(`desk-item-${item?.id}`);
-  // soft, so the server's own refusal below is still checked when the item shows the wrong level
-  await expect
-    .soft(card.getByTestId('desk-tool-level'), 'a passkey request says so')
-    .toContainText('Needs your passkey', { timeout: 5_000 });
-  await expect
-    .soft(card.getByRole('button', { name: 'Approve' }), 'a passkey request cannot be approved here')
-    .toBeDisabled({ timeout: 5_000 });
+  await expect(card.getByTestId('desk-tool-level')).toContainText('Needs your passkey');
+  await expect(card.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  // the Desk API carries the tool facts the item needs, never the request id or any download detail
+  const list = (await (await api.get('/api/desk')).json()) as {
+    items: { id: string; data?: Record<string, unknown> }[];
+  };
+  const dto = list.items.find((i) => i.id === item?.id);
+  expect(dto?.data).toMatchObject({
+    toolId: 'go',
+    toolLabel: 'Go 1.25',
+    toolVersion: '1.25.5',
+    onList: true,
+    needsPasskey: true,
+  });
+  for (const k of ['requestId', 'url', 'sha256', 'path']) expect(dto?.data).not.toHaveProperty(k);
   const res = await api.post(`/api/desk/${item?.id}/resolve`, { data: { resolution: 'approved' } });
   expect(res.status(), await res.text()).toBe(409);
   expect((await res.json()).code ?? (await res.text())).toMatch(/needs_passkey/);
