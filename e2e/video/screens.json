@@ -344,6 +344,7 @@
     }
   },
   "planned": {
+    "tools": { "title": "Tools", "pages": ["apps/web/src/pages/SettingsTools.tsx"] },
     "home": {
       "title": "Home",
       "pages": ["apps/web/src/pages/Home.tsx", "apps/web/src/components/home/**"]

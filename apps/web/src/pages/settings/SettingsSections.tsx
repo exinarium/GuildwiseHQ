@@ -63,15 +63,6 @@ export function SettingsCode() {
   );
 }
 
-/** s-07 */
-export function SettingsTools() {
-  return (
-    <Frame title={S.toolsTitle} sub={S.toolsSub}>
-      <Today text={S.toolsBody} to="/workstations" label={S.openComputers} />
-    </Frame>
-  );
-}
-
 /** s-08 */
 export function SettingsDevices() {
   return (

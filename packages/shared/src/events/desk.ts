@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { defineEvent, Id, Note } from './define.ts';
 import { ChainLevel as ChainLevelSchema } from './intake.ts';
 
-export const DeskItemKind = z.enum(['question', 'approval', 'escalation', 'alert', 'rating']);
+export const DeskItemKind = z.enum(['question', 'approval', 'escalation', 'alert', 'rating', 'tool']);
 export type DeskItemKind = z.infer<typeof DeskItemKind>;
 
 export const DeskItemStatus = z.enum(['open', 'answered', 'dismissed', 'superseded']);
@@ -110,7 +110,7 @@ export const deskEvents = [
     'DeskItemCreated',
     z.object({
       deskItemId: Id,
-      kind: z.enum(['approval', 'escalation', 'alert', 'rating']),
+      kind: z.enum(['approval', 'escalation', 'alert', 'rating', 'tool']),
       subkind: z.string().optional(),
       title: z.string().min(1),
       body: z.string().default(''),

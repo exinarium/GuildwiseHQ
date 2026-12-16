@@ -167,6 +167,15 @@ export const DeskItemDtoSchema = z.object({
       key: z.string().optional(),
       /** A `playbook_input_needed` notice: the guided session that waits for the owner's answers. */
       threadId: z.uuid().optional(),
+      /** A `tool` item (install a tool on a computer): what is asked and whether it is on the trusted list. */
+      toolId: z.string().max(80).optional(),
+      toolLabel: z.string().max(80).optional(),
+      toolVersion: z.string().max(40).optional(),
+      toolSizeBytes: z.number().int().optional(),
+      onList: z.boolean().optional(),
+      needsPasskey: z.boolean().optional(),
+      toolWhy: z.string().max(300).optional(),
+      agentName: z.string().max(120).optional(),
       /** `ceo_permission` items ("authorize this execution"): what the runtime wants to run, and until when it waits. */
       askId: z.string().optional(),
       turnId: z.string().optional(),

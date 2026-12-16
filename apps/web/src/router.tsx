@@ -75,6 +75,7 @@ import { Releases } from './pages/Releases.tsx';
 import { ResearchTab } from './pages/ResearchTab.tsx';
 import { ResetPassword } from './pages/ResetPassword.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { SettingsTools } from './pages/SettingsTools.tsx';
 import { SettingsComputers } from './pages/settings/SettingsComputers.tsx';
 import { SettingsLayout } from './pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from './pages/settings/SettingsOverview.tsx';
@@ -84,7 +85,6 @@ import {
   SettingsDevices,
   SettingsMore,
   SettingsOrg,
-  SettingsTools,
 } from './pages/settings/SettingsSections.tsx';
 import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';

@@ -53,12 +53,7 @@ export const SECTION_WORDS = {
   codeSub: 'Where your repositories live and how your team reaches them.',
   codeBody: 'Sign in once. No keys to make.',
   codeConnect: 'Connect GitHub',
-  // s-07
-  toolsTitle: 'Tools',
-  toolsSub:
-    'What is installed for your agents, and who may install more. You do not install anything yourself.',
-  // not drawn (s-07 draws "Nothing yet. Tools are installed when a project needs them, …" for the empty list only)
-  toolsBody: 'Tools are installed when a project needs them, inside the agents’ private space.',
+  // s-07 is the Tools page (pages/SettingsTools.tsx, its own words)
   // s-08
   devicesTitle: 'Phones and watches',
   devicesSub: 'Where decisions reach you, and what each device may decide.',

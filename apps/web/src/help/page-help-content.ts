@@ -1282,6 +1282,26 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'ledger-and-vaults#vaults',
   },
+  '/settings/tools': {
+    title: 'Tools',
+    intro:
+      'What is installed for your agents on each computer, and who may install more. Tools are installed inside the agents’ private space, not on your own account. You do not install anything yourself.',
+    controls: [
+      {
+        name: 'When an agent needs a tool',
+        text: 'Install from the trusted list and ask for anything else (recommended), always ask, or never install. Owners and Admins change it; a computer set to Strict asks for every tool whatever you choose here.',
+      },
+      {
+        name: 'Waiting for you',
+        text: 'A tool an agent asked for. Decide opens the request on your Desk.',
+      },
+      {
+        name: 'Installed on a computer',
+        text: 'Each tool with its version and the projects that use it. A tool that did not download says why and what to do.',
+      },
+    ],
+    article: 'tools',
+  },
   '/settings/capabilities': {
     title: 'Capabilities',
     intro:
