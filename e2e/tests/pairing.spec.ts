@@ -15,7 +15,9 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
   await page.getByLabel('Email').fill(MEMBER.email);
   await page.getByLabel('Password').fill(MEMBER.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('link', { name: 'Workstations' }).click();
+  // no project yet and setup open: the first stop is the setup hub (bare frame), so open the shell screen directly
+  await expect(page).toHaveURL(/\/start$/);
+  await page.goto('/workstations');
 
   await page
     .getByRole('button', { name: /pair with a code/i })
