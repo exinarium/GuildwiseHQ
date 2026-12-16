@@ -46,6 +46,7 @@ describe('the tour steps', () => {
       'workstations',
       'releases',
       'integrations',
+      'tools',
       'metrics',
       'costs',
       'interests',

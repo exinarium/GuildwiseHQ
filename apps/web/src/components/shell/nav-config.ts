@@ -29,6 +29,7 @@ import {
   Users,
   Vault,
   Workflow,
+  Wrench,
 } from 'lucide-react';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 
@@ -216,6 +217,9 @@ export function buildNav(opts: {
           match: (p) => p.startsWith('/integrations') || WORKSTATION_INTEGRATIONS.test(p),
           testId: 'nav-integrations',
         },
+        ...(canManage
+          ? [{ id: 'tools', label: 'Tools', to: '/settings/tools', icon: Wrench, testId: 'nav-tools' }]
+          : []),
         { id: 'metrics', label: 'Metrics', to: '/metrics', icon: ChartColumn },
         ...(canManage
           ? [{ id: 'costs', label: 'Costs', to: '/costs', icon: Coins, testId: 'nav-costs' }]

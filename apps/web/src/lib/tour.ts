@@ -139,6 +139,11 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     body: 'Sign in Claude (one tile per account), connect git hosts and Jira, and add MCP servers, per workstation.',
     more: 'integrations#connect',
   },
+  tools: {
+    title: 'Tools',
+    body: 'What is installed for your agents on each computer, and who may install more: the trusted list, always ask, or never. Only Owners and Admins see this page.',
+    more: 'tools#who-may-install',
+  },
   metrics: {
     title: 'Metrics',
     body: 'How the work flows: throughput, time blocked on you, bounce rate per builder, bugs escaped past test, durations and queue depth per column. Pick a project and a range of 7 to 90 days.',
@@ -202,6 +207,7 @@ const SIDEBAR_ORDER = [
   'workstations',
   'releases',
   'integrations',
+  'tools',
   'metrics',
   'costs',
   'interests',

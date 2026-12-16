@@ -174,3 +174,19 @@ describe('the Desk tool item', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
   });
 });
+
+describe('the Tools sidebar entry', () => {
+  it('is in the Organization section for Owners and Admins only', async () => {
+    const { buildNav } = await import('../components/shell/nav-config.ts');
+    const ids = (canManage: boolean) =>
+      buildNav({ projectKey: null, canManage })
+        .sections.flatMap((s) => s.items)
+        .map((i) => i.id);
+    expect(ids(true)).toContain('tools');
+    expect(ids(false)).not.toContain('tools');
+    const entry = buildNav({ projectKey: null, canManage: true })
+      .sections.flatMap((s) => s.items)
+      .find((i) => i.id === 'tools');
+    expect(entry).toMatchObject({ label: 'Tools', to: '/settings/tools' });
+  });
+});
