@@ -58,7 +58,7 @@ export const HUB_LINKS: Record<SetupHubStepId, string> = {
   ai: '/integrations?focus=claude-code',
   code: '/integrations?focus=github',
   project: '/projects?new=1',
-  devices: '/settings#notifications',
+  devices: '/settings/devices',
 };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
