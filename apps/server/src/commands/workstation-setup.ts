@@ -19,6 +19,7 @@ import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { orgToolPolicy, runnerHasToolManager } from './tools.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor, userScope } from './common.ts';
@@ -340,6 +341,10 @@ export async function environmentRequestEvents(
     })),
     access,
     ...(tester ? { testerRole: true } : {}),
+    // The organization's tool policy travels with the request, only to a runner that has the tool manager.
+    ...((await runnerHasToolManager(tx, workstationId))
+      ? { toolPolicy: await orgToolPolicy(tx, project.org_id), orgId: project.org_id }
+      : {}),
   });
   return [
     {

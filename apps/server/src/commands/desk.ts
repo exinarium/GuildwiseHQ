@@ -34,6 +34,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
+import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
@@ -441,6 +442,20 @@ async function closeLockedItemIn(
   // server can ask, never choose").
   if (item.subkind === DESK_SUBKIND.workstationLocalStep) {
     // notice-only: nothing else happens in this transaction
+  } else if (item.kind === 'tool') {
+    // The server decides nothing about what may be installed: it relays the answer, the runner checks it again.
+    const d = (item.data ?? {}) as { workstationId?: string; requestId?: string; needsPasskey?: boolean };
+    if (resolution === 'approved' && d.needsPasskey)
+      throw conflict('needs_passkey', 'This tool needs your passkey; approve it with the passkey sheet.');
+    if (d.workstationId && d.requestId && (resolution === 'approved' || resolution === 'rejected')) {
+      await enqueueRunnerCommand(
+        tx,
+        d.workstationId,
+        resolution === 'approved' ? 'tool.install' : 'tool.decline',
+        { requestId: d.requestId },
+      );
+      after.workstationToDeliver = d.workstationId;
+    }
   } else if (item.kind === 'approval' && item.subkind === 'devops') {
     // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
     if (resolution === 'acknowledged')

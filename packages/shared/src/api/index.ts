@@ -55,6 +55,7 @@ export * from './sessions.ts';
 export * from './setup.ts';
 export * from './shifts.ts';
 export * from './testing.ts';
+export * from './tools.ts';
 export * from './threads.ts';
 export * from './value.ts';
 export * from './vaults.ts';
