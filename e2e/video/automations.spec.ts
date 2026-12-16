@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/automations.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -73,17 +73,16 @@ test('record the automations video', async ({ browser }) => {
   );
 
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
-  const nav = page.getByRole('navigation', { name: 'Main' });
 
-  // ---- the walk-through: starts on the Desk, opens Automations from the sidebar -------------------------------------
+  // ---- the walk-through: starts on the Desk, opens Automations from Settings -------------------------------------
   await page.goto('/desk');
-  await expect(nav.getByRole('link', { name: 'Automations', exact: true })).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   const existing = page.getByTestId(`schedule-${EXISTING}`);
   await narrate('c1-a', async () => {
-    await click(page, nav.getByRole('link', { name: 'Automations', exact: true }));
+    await openFromSettings(page, 'schedules');
     await expect(existing).toBeVisible();
     const when = existing.getByTestId('schedule-when');
     const box = await when.boundingBox();

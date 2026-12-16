@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { storagePath } from '../support/api.ts';
 import { ADMIN, MEMBER } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
+import { openFromSettings } from '../support/ui.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -23,7 +24,7 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Organization', exact: true }).click();
+  await openFromSettings(page, 'organization');
   await page.getByRole('tab', { name: 'Members' }).click();
   await page.getByTestId('invite-member').click();
   await page.getByRole('dialog').getByLabel('Email').fill(MEMBER.email);

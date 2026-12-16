@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Releases in the sidebar. Waiting for you lists the versions that are ready for a site.',
+        text: 'Open Releases from Settings, under More pages. Waiting for you lists the versions that are ready for a site.',
       },
       { id: 'c1-b', text: 'Release puts the version on the site, with the setup the Owner approved.' },
       { id: 'c1-c', text: 'Not now takes a version off the list. Nothing changes on that site.' },

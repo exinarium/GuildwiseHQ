@@ -1210,6 +1210,78 @@ Checks prerequisites and connectivity:
 - Repos found under repoRoots
 - Server is reachable
 
+After those lines it adds five checks: `disk space`, `code hosting`, `AI account`, `approval passkey` and, on Windows
+and WSL only, `virtualization`. The lines it printed before stay exactly as they were (same text, same order); the new
+lines follow them in the same `ok    ` / `warn  ` / `FAIL  ` format. Exit code 1 when any line is `FAIL`.
+
+### `doctor --json`
+
+```sh
+guildwise-runner doctor --json [--data-dir <path>]
+```
+
+Prints one JSON document on stdout and nothing else (anything a check logs goes to stderr). The exit code is the same as
+in text mode. The setup screens, the desktop app and the Settings health page read this list.
+
+```json
+{
+  "version": 1,
+  "checks": [
+    { "id": "node", "title": "Node.js", "detail": "v22.11.0", "state": "ok" },
+    { "id": "ai-runtime-sign-in", "title": "AI account", "detail": "Claude is not signed in.", "state": "needs_you", "fixId": "sign-in-ai" }
+  ]
+}
+```
+
+The record type is `PreflightCheck` in `@aom/shared` (`packages/shared/src/preflight`), the document `PreflightReport`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<check-id>` or `<check-id>:<instance>` (kebab-case; the instance names a test service, repository, pairing, ...). Unique within one run: a repeat gets `-2`, `-3`, ... The check ids never change. |
+| `title` | Short name, in the words of the screens. |
+| `detail` | One or two plain sentences. Never a token, key, password or file content (every detail is passed through the secret redaction). |
+| `state` | `ok`, `running`, `needs_you`, `failed` or `waiting`. |
+| `fixId` | The fix the UI can offer; absent when there is none. |
+
+States and their text lines: `ok` prints `ok`, `failed` prints `FAIL` (and sets exit code 1), `needs_you`, `waiting`
+and `running` print `warn`. `waiting` means no answer could be had (a check timed out or a host could not be reached):
+check again. Doctor never emits `running`; it is for live consumers. A check line that printed `warn` before is
+`needs_you`, one that printed `FAIL` is `failed`.
+
+Check ids: `node`, `git`, `config`, `upload-scanner`, `pdf-renderer`, `pdf-renderer-old-folder`, `server-connection`,
+`claude-cli`, `sandbox`, `sandbox-windows-steps` (the seven `windows` lines are one record), `test-service:<project>-<name>`,
+`test-services`, `handoff-check:<project>-<name>`, `handoff-check-socat`, `test-service-shm:<project>-<name>`,
+`docker-cli`, `pinned-fetch`, `yt-dlp`, `yt-dlp-unused:<n>`, `docker-daemon`, `devops-box`, `docker-server-stack`,
+`sealing-key`, `repos`, `repo-broken:<path>`, `server-ca`, `server-health`, `pairing-config:<id>`,
+`pairing-server:<id>`, and the new `free-disk`, `git-host-sign-in`, `ai-runtime-sign-in`, `approval-passkey`,
+`virtualization`.
+
+Fix ids: `install-pdf-renderer`, `install-wsl2`, `install-yt-dlp`, `free-disk-space`, `connect-code-hosting`,
+`add-ssh-key`, `sign-in-ai`, `install-ai-runtime`, `create-approval-passkey`, `trust-approval-passkey`,
+`turn-on-virtualization`, `turn-on-windows-feature`, `upgrade-to-wsl2`.
+
+The new checks (all run on this computer; none sends a credential anywhere):
+
+- **`free-disk`** (`disk space`): free space on the volume of the runner's data folder. `failed` below 1 GB (no
+  shift starts then), `needs_you` below 10 GB, else `ok`. 5 s timeout.
+- **`git-host-sign-in`** (`code hosting`): the git hosts the runner uses (its clones' remotes, saved tokens, SSH
+  settings, connected logins). `ok` when each is connected (gh/glab/az login or a token) or SSH works for it; a runner
+  set up the old way with SSH keys is `ok` (a live `ssh -T git@<host>` when no SSH check was recorded). Not connected:
+  `needs_you` with `connect-code-hosting`, or `add-ssh-key` when the host refused or found no SSH key. A changed SSH host
+  key is `failed`; an unreachable host `waiting`. 30 s timeout.
+- **`ai-runtime-sign-in`** (`AI account`): Claude, and Codex and Gemini when configured, through the Integrations
+  page status (no model call, the token is never read). Not signed in or expired: `needs_you` with `sign-in-ai`; no
+  runtime installed: `install-ai-runtime`. 20 s timeout.
+- **`approval-passkey`** (`approval passkey`): a passkey trusted for this workstation in the policy. None:
+  `needs_you` with `create-approval-passkey`, or `trust-approval-passkey` when an offered one waits for
+  `guildwise-runner passkey trust`. 5 s timeout.
+- **`virtualization`** (`virtualization`, Windows and WSL only): WSL 2 is `ok`, WSL 1 `needs_you`
+  (`upgrade-to-wsl2`). On native Windows: hypervisor and WSL present is `ok`; virtualization switched off in the
+  firmware is `needs_you` (`turn-on-virtualization`), the Windows feature missing `turn-on-windows-feature`. 20 s timeout.
+
+A new check that does not answer in time is `waiting` and prints `warn`, never `FAIL`, so a slow network cannot fail an
+installer run.
+
 ## Environment variables
 
 The runner respects these environment variables:
@@ -4352,6 +4424,30 @@ one place each (`claude-code.ts`, `mcp.ts`, `github.ts`) and a version bump shou
 ### Journey webhook calls
 
 The runner command `journey.webhook.call` (`apps/runner/src/outbound-delivery/journey-webhook.ts`) sends the outbound call of a journey `webhook_call` step. Header values and signing secrets are not in the journey: the step names a credential and the runner reads it from the sealed file `secrets/webhooks.json` on the workstation. The server never holds them. The call has a timeout, follows no redirects and answers the status and a short error to the server, never the response body. There is no screen yet that writes `secrets/webhooks.json`.
+
+### AI sign-in from the app (no terminal)
+
+The **Sign in to your AI** page drives these runner paths. None of them opens, copies, links or writes the logged-in user's
+`~/.claude` or `~/.codex`:
+
+- **Found sign-ins.** In `current` runner-user mode the runner runs `claude auth status --json` and `codex login status` as
+  the user (login variables removed) and reports provider, e-mail and plan on the main account's status (`found`). In
+  `dedicated` mode it reads `<data>/found-sign-ins.json`, written by a process of the logged-in user (the terminal installer
+  now, the Guildwise app later): a JSON list of `{provider: "claude-code"|"codex", label?, plan?, checkedAt, source}`. The
+  file is untrusted: at most 4 KB and 4 entries, labels of at most 120 printable characters, entries older than 30 days
+  dropped, other fields ignored.
+- **The runner's own main sign-in.** `dedicated`: Claude `claude auth login --claudeai` in the runner user's own home (its
+  `~/.claude`); Codex `codex login --device-auth` in the runner's `~/.codex`. `current`: Claude `claude setup-token` (the
+  token goes to `secrets/claude.json`); Codex logs in to the runner-owned folder `<data>/accounts/codex-main` (owner marker),
+  saved as `runtimes.codex.loginDir`. Before a Codex login the runner writes `cli_auth_credentials_store = "file"` into that
+  folder's `config.toml`, only in a folder it owns. The status names the method (`signInMethod`).
+- **Install** (`integration.install`, Claude Code or Codex, main account only): `npm install -g --prefix ~/.local <package>`
+  with the npm next to the runner's own Node, as the runner user, 10-minute limit, one at a time. Codex is pinned to the
+  version the runner was verified with; Claude Code is installed unpinned, as the terminal installer does. Never under the
+  toolchains root. Afterwards `runtimes.<runtime>.bin` points at the new program and Codex is registered at once (no
+  restart). The status of a missing runtime says `installable`.
+- **Codex API key** (`api_key`): `codex login --with-api-key` in the runner's own Codex folder, the key on stdin only. Only
+  the last 4 characters (`keyEnding`) leave the runner; Claude API keys report the same.
 
 ## Credentials and secrets
 

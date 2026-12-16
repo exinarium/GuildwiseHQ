@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pool, waitFor } from '../support/db.ts';
 import { paths } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/intake.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -73,17 +73,16 @@ test('record the intake video', async ({ browser }) => {
   expect(projectId).toBeTruthy();
 
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
-  const nav = page.getByRole('navigation', { name: 'Main' });
 
-  // ---- the walk-through: starts on the Desk, opens Intake from the sidebar -----------------------------------------
+  // ---- the walk-through: starts on the Desk, opens Intake from Settings -----------------------------------------
   await page.goto('/desk');
-  await expect(nav.getByRole('link', { name: 'Intake', exact: true })).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   const form = page.getByRole('form', { name: 'Start an intake' });
   await narrate('c1-a', async () => {
-    await click(page, nav.getByRole('link', { name: 'Intake', exact: true }));
+    await openFromSettings(page, 'intake');
     await expect(form).toBeVisible();
     await type(page, form.getByLabel('Ticket or need'), 'SUP-240');
     await expect(page.getByTestId('intake-source')).toContainText('SUP-240');
@@ -119,7 +118,7 @@ test('record the intake video', async ({ browser }) => {
   await chapter(3);
   const batch = page.getByRole('form', { name: 'Start a batch intake' });
   await narrate('c3-a', async () => {
-    await click(page, nav.getByRole('link', { name: 'Intake', exact: true }));
+    await openFromSettings(page, 'intake');
     await click(page, page.getByRole('tab', { name: 'Batch' }));
     await expect(batch).toBeVisible();
     const box = batch.getByLabel('Tickets, one per line');
@@ -136,7 +135,7 @@ test('record the intake video', async ({ browser }) => {
     await pause(2500);
   });
   await narrate('outro-1', async () => {
-    await click(page, nav.getByRole('link', { name: 'Intake', exact: true }));
+    await openFromSettings(page, 'intake');
     await expect(page.getByTestId('intake-list')).toContainText('SUP-240');
     const list = page.getByTestId('intake-list');
     const box = await list.boundingBox();

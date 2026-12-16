@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/ledger.ts';
 import { createProject, demoApi } from './seed.ts';
@@ -111,12 +111,12 @@ test('record the ledger video', async ({ browser }) => {
   const entries = page.getByTestId('ledger-entry');
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-ledger')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-ledger'));
+    await openFromSettings(page, 'ledger');
     await expect(entries).toHaveCount(11);
     await pause(600);
     await type(page, page.getByLabel('Search', { exact: true }), 'cookies');

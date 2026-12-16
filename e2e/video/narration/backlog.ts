@@ -13,7 +13,7 @@ export const CHAPTERS: NarratedChapter[] = [
     title: 'Open the backlog and add ideas',
     banner: 'Add ideas quickly',
     cues: [
-      { id: 'c1-a', text: 'Open Backlog in the sidebar. Each project keeps its own list.' },
+      { id: 'c1-a', text: 'Open Backlog from Settings, under More pages. Each project keeps its own list.' },
       {
         id: 'c1-b',
         text: 'To add an idea, type a title and press Enter. It lands at the top, with normal priority.',

@@ -1602,6 +1602,23 @@ Each runtime and provider has one **main account** and any number of **named acc
 - **Remove** deletes a named account and the login or key stored for it. The main account's login belongs to the machine and is removed in a terminal.
 - **Make main** swaps a named account with the main account. Nothing is lost, and doing it again undoes it. For Claude Code it swaps the sign-in of `~/.claude` with the named account's folder (plugin sign-ins and settings stay), and needs an idle workstation, both accounts signed in, a main account on the machine login, and runner 0.1.60 or newer.
 
+**Connecting AI from the app (no terminal).** **Add an AI account** on the AI runtime section opens **Sign in to your AI**
+(`/start/ai`):
+
+- **Found on this computer** with **Use this**: Claude Code or Codex is already signed in for you on the computer. The runner
+  starts the provider's own sign-in for itself and the provider's page asks for one **Authorize** click; your own files are
+  never copied or changed. On a computer with a separate runner user, the terminal installer (later the Guildwise app) tells
+  the runner what it found.
+- **Sign in** for Claude, ChatGPT (Codex) or Gemini: the provider's page opens and the screen waits until the runner confirms.
+  Codex shows a code to enter there; Claude may ask for the code its page shows.
+- A missing Claude Code or Codex is **installed** by the runner for itself first; a failed install shows the reason and
+  **Try again**.
+- **An API key** (Anthropic or OpenAI) is sealed in the browser and kept only on the computer; the screen shows
+  **Key ending** and the last four characters.
+
+A cancelled or expired sign-in shows why, with **Try again**. The terminal installer, `claude auth login`, `codex login` and the
+tile buttons keep working as before.
+
 **Choosing the account for a project.** The project's settings page has **Accounts for other providers** (and the Claude account
 panel from 4.24a). For each provider you can pick a named account, the main account, or, for an API provider, **the
 organization's key**. The same rules as for Claude apply: the checkbox "If this account is out, use the workstation's main

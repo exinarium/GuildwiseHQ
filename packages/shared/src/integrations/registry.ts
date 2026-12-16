@@ -202,6 +202,21 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         ],
         warning: 'Device-code sign-in must be allowed in your ChatGPT security settings.',
       },
+      {
+        id: 'api_key',
+        label: 'OpenAI API key',
+        flow: 'fields',
+        fields: [{ ...tokenField('API key'), key: 'apiKey', placeholder: 'sk-...' }],
+        steps: [
+          {
+            text: 'Create a key in the OpenAI platform.',
+            link: { href: 'https://platform.openai.com/api-keys', label: 'OpenAI platform, API keys' },
+          },
+          {
+            text: 'Paste it here. The workstation signs Codex in with it (codex login --with-api-key); the key stays on that machine.',
+          },
+        ],
+      },
     ],
     help: {
       summary:
@@ -742,7 +757,6 @@ export function checkIntegrationRequest(
   const method = integrationMethod(kind, methodId);
   if (!method) return 'unknown method';
   if (method.phase) return 'this method is not available yet';
-  if (methodId === 'claude_login' && instance === '') return 'sign in needs an account key';
   if (method.flow !== flow) return `this method is not a ${flow} method`;
   return null;
 }

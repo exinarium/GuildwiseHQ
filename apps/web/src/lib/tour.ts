@@ -39,6 +39,16 @@ export interface TourStep {
 
 /** The sidebar entries of the app, in order, with what each is for. `nav` is the entry's id in nav-config. */
 const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> = {
+  home: {
+    title: 'Home',
+    body: 'Where you start: it opens the board of the project you worked on last, or the Projects page when there is none yet.',
+    more: 'getting-started#the-sidebar',
+  },
+  health: {
+    title: 'Is everything working?',
+    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the Get started list. Computers, under Settings, is where you add one: click Add a workstation and the wizard sets it up.',
+    more: 'getting-started#the-sidebar',
+  },
   board: {
     title: 'Board',
     body: 'Every card of the current project, in columns that follow its workflow (for example Spec, In progress, Review, Done). Cards move by themselves as agents work: open one to see the plan, the transcript and what it cost. Use New card to hand out work.',
@@ -80,13 +90,13 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'boardroom#start',
   },
   forms: {
-    title: 'Forms',
+    title: 'Apps & forms',
     body: 'Design the forms your clients fill in. Drag fields from the palette onto the page (or tap or press Enter to add one), set what each field needs, add your company logo and check the result in the live preview. Every save is a new version and the earlier ones stay readable.',
     more: 'forms#build-a-form',
   },
   projects: {
     title: 'Projects and phases',
-    body: 'Each project has its own board, repositories and settings, and the Projects page puts them in priority order: drag a project up to have your agents serve it first (the Owner and Admins can; everyone sees the order). Inside a project, phases group cards into a milestone: when the last card of a phase is done, you approve the follow-ups (such as a deploy and a regression run) and they run in order.',
+    body: 'Each project has its own board, backlog, repositories and settings, and the Projects page puts them in priority order: drag a project up to have your agents serve it first (the Owner and Admins can; everyone sees the order). Inside a project, phases group cards into a milestone: when the last card of a phase is done, you approve the follow-ups (such as a deploy and a regression run) and they run in order.',
     more: 'projects#ranking',
   },
   interests: {
@@ -105,8 +115,8 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'automations-and-integrations#triggers',
   },
   agents: {
-    title: 'Agents',
-    body: 'Your team. Hire an agent by role and seniority, choose which projects it may work on (its allow-list) and what it should focus on. Each one has a face, a track record and a cost.',
+    title: 'Team',
+    body: 'Your team of agents. Hire an agent by role and seniority, choose which projects it may work on (its allow-list) and what it should focus on. Each one has a face, a track record and a cost.',
     more: 'agents#hiring',
   },
   'org-chart': {
@@ -171,7 +181,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   settings: {
     title: 'Settings',
-    body: 'Your own account: your picture, your time zone, Notifications, the Monday briefing, your two-factor login, the weekly blog digest and expert mode for code changes (off by default, so you never need git). The time of the daily report is set on the CEO’s Reporting & alerts tab.',
+    body: 'Every page that is not in the main menu, under More pages: Computers, Releases, the Ledger, Help and the rest. Search (Ctrl K) finds them too. And your own account: your picture, your time zone, Notifications, the Monday briefing, your two-factor login, the weekly blog digest and expert mode for code changes (off by default, so you never need git). The time of the daily report is set on the CEO’s Reporting & alerts tab.',
     more: 'getting-started#your-settings',
   },
   organization: {
@@ -182,36 +192,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
 };
 
 /** The tour walks the sidebar top to bottom. Entries the user does not have are filtered out by `navIds`. */
-const SIDEBAR_ORDER = [
-  'board',
-  'backlog',
-  'environments',
-  'research',
-  'desk',
-  'intake',
-  'discovery',
-  'boardroom',
-  'schedules',
-  'forms',
-  'journeys',
-  'projects',
-  'agents',
-  'org-chart',
-  'ceo',
-  'org',
-  'workstations',
-  'releases',
-  'integrations',
-  'metrics',
-  'costs',
-  'interests',
-  'ledger',
-  'documents',
-  'vaults',
-  'capabilities',
-  'settings',
-  'organization',
-];
+const SIDEBAR_ORDER = ['home', 'desk', 'projects', 'agents', 'journeys', 'forms', 'health', 'settings'];
 
 const navStep = (nav: keyof typeof NAV_STEPS & string): TourStep => {
   const s = NAV_STEPS[nav] as { title: string; body: string; more?: string };
@@ -261,17 +242,17 @@ const ASK_DEVOPS: TourStep = {
 
 const HELP: TourStep = {
   id: 'help',
-  target: 'nav-help',
+  target: 'nav-settings',
   drawer: true,
   title: 'Help centre',
-  body: 'A short training video, searchable articles, a glossary of the terms used here, the Blog, what is new, this tour again, and a way to write to us, with My requests to follow your messages. Small ? buttons next to the harder controls open the matching article.',
+  body: 'Help is under Settings and in search. A short training video, searchable articles, a glossary of the terms used here, the Blog, what is new, this tour again, and a way to write to us, with My requests to follow your messages. Small ? buttons next to the harder controls open the matching article.',
   more: 'getting-started#the-sidebar',
 };
 
 const DONE: TourStep = {
   id: 'done',
   title: 'You are set',
-  body: 'That is the tour. While your organization is being set up, the Get started button at the bottom of the sidebar lists what is left (project, repository, workstation, team, business analyst) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
+  body: 'That is the tour. While your organization is being set up, the health line at the bottom of the sidebar says Setup not finished: click it for the Get started list, which lists what is left (project, repository, workstation, team, business analyst) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
 };
 
 const PLATFORM_STEPS: TourStep[] = [
@@ -390,7 +371,7 @@ export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] 
           ...WELCOME,
           body: 'You have been invited to work on someone else’s project. This tour takes a minute and lights up the parts of the screen you will use. You can skip it now and replay it any time from Help.',
         },
-        ...only('board', 'desk', 'workstations', 'interests', 'settings'),
+        ...only('home', 'desk', 'projects', 'health', 'settings'),
         ...common,
         DONE,
       ];
