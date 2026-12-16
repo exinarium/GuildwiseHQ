@@ -17,6 +17,7 @@
     "**/*.test.*"
   ],
   "exclude": [
+    "apps/web/src/pages/SettingsTools.tsx",
     "apps/web/src/pages/Login.tsx",
     "apps/web/src/pages/ForgotPassword.tsx",
     "apps/web/src/pages/ResetPassword.tsx",

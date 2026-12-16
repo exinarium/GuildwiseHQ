@@ -29,7 +29,6 @@ import {
   Users,
   Vault,
   Workflow,
-  Wrench,
 } from 'lucide-react';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 
@@ -234,7 +233,6 @@ export function buildNav(opts: {
       icon: Building2,
       testId: 'nav-organization',
     },
-    { id: 'tools', label: 'Tools', to: '/settings/tools', icon: Wrench, testId: 'nav-tools' },
     { id: 'help', label: 'Help', to: '/help', icon: LifeBuoy, testId: 'nav-help' },
   ];
   return { sections, footer };
