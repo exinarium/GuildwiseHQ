@@ -1,0 +1,14 @@
+{
+  "name": "@aom/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Guildwise desktop app: installs and manages the runner on this computer",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@aom/shared": "workspace:*"
+  }
+}

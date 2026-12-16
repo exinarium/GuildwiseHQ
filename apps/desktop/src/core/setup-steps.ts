@@ -1,0 +1,142 @@
+import {
+  type FixResult,
+  groupChecks,
+  type PreflightCheck,
+  type PreflightReport,
+  type PreflightStepId,
+  type ResolvedFix,
+} from '@aom/shared';
+import type { OsKind } from './elevate.ts';
+import { canFix } from './fix-plan.ts';
+import { stepTitle, WORDS } from './words.ts';
+
+/** What a line shows: A2's states plus the app's own "not checked yet" (before the first report). */
+export type LineState = 'ok' | 'running' | 'needs_you' | 'failed' | 'waiting' | 'not_checked';
+
+export interface LineCallout {
+  title: string;
+  body?: string;
+}
+
+export interface CheckLine {
+  id: string;
+  title: string;
+  detail: string;
+  state: LineState;
+  /** Accessible name of the icon: the state in words. */
+  stateLabel: string;
+  button?: 'fix' | 'try-again' | 'try-again-admin';
+  callout?: LineCallout;
+}
+
+export interface StepLine extends CheckLine {
+  step: PreflightStepId;
+  open: boolean;
+  checks: CheckLine[];
+}
+
+export interface SetupView {
+  steps: StepLine[];
+  more: CheckLine[];
+  moreOpen: boolean;
+  fixAll: boolean;
+  connected: boolean;
+}
+
+/** The app's own memory of the last Fix: what failed and what the prompt refused. */
+export interface FixMemory {
+  results: Record<string, FixResult>;
+  refused: string[];
+  inFlight: string[];
+}
+
+export const STATE_LABELS: Record<LineState, string> = {
+  ok: 'ok',
+  running: 'running',
+  needs_you: 'needs you',
+  failed: 'failed',
+  waiting: 'waiting',
+  not_checked: 'not checked yet',
+};
+
+const ORDER: LineState[] = ['failed', 'needs_you', 'running', 'not_checked', 'waiting', 'ok'];
+const worst = (states: LineState[]): LineState =>
+  states.length ? (ORDER.find((s) => states.includes(s)) ?? 'ok') : 'waiting';
+
+function line(check: PreflightCheck, fixes: Record<string, ResolvedFix>, memory: FixMemory): CheckLine {
+  const fixId = check.fixId;
+  const base: CheckLine = {
+    id: check.id,
+    title: check.title,
+    detail: check.detail,
+    state: check.state,
+    stateLabel: STATE_LABELS[check.state],
+  };
+  if (fixId && memory.inFlight.includes(fixId))
+    return { ...base, state: 'running', stateLabel: STATE_LABELS.running };
+  if (check.state === 'ok') return base;
+  if (fixId && memory.refused.includes(fixId))
+    return {
+      ...base,
+      state: 'failed',
+      stateLabel: STATE_LABELS.failed,
+      button: 'try-again-admin',
+      callout: { title: WORDS.refusedTitle, body: WORDS.refusedBody },
+    };
+  const failedFix = fixId ? memory.results[fixId] : undefined;
+  if (failedFix && !failedFix.ok)
+    return {
+      ...base,
+      state: 'failed',
+      stateLabel: STATE_LABELS.failed,
+      button: 'try-again',
+      callout: { title: failedFix.detail },
+    };
+  return canFix(check, fixes) ? { ...base, button: 'fix' } : base;
+}
+
+const notChecked = (id: string, title: string): CheckLine => ({
+  id,
+  title,
+  detail: WORDS.notChecked,
+  state: 'not_checked',
+  stateLabel: STATE_LABELS.not_checked,
+});
+
+/** A2's report (or none yet) → the six drawn steps plus "More checks". */
+export function setupView(
+  report: PreflightReport | null,
+  fixes: Record<string, ResolvedFix>,
+  os: OsKind,
+  memory: FixMemory = { results: {}, refused: [], inFlight: [] },
+  organization?: string,
+): SetupView {
+  const grouped = groupChecks(report?.checks ?? []);
+  const steps: StepLine[] = grouped.steps.map(({ id, checks }) => {
+    const title = stepTitle(id, os, organization);
+    if (!report) return { ...notChecked(`step:${id}`, title), step: id, open: false, checks: [] };
+    const lines = checks.map((c) => line(c, fixes, memory));
+    const state = worst(lines.map((l) => l.state));
+    const bad = lines.find((l) => l.state !== 'ok' && l.state !== 'waiting');
+    return {
+      id: `step:${id}`,
+      title,
+      detail: bad?.detail ?? '',
+      state,
+      stateLabel: STATE_LABELS[state],
+      step: id,
+      open: !!bad,
+      checks: lines,
+    };
+  });
+  const more = grouped.more.map((c) => line(c, fixes, memory));
+  const all = [...steps.flatMap((s) => s.checks), ...more];
+  return {
+    steps,
+    more,
+    moreOpen: more.some((l) => l.state !== 'ok'),
+    fixAll: all.some((l) => l.button === 'fix' || l.button === 'try-again' || l.button === 'try-again-admin'),
+    connected:
+      !!report && steps.every((s) => s.state === 'ok' || (s.step === 'safety' && s.state === 'waiting')),
+  };
+}

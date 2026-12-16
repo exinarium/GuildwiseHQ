@@ -1215,6 +1215,11 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Labelled moves.** Every time the runner moves a branch (a card rebase, a merge of main, a hygiene fast-forward or rebase, a conflict-resolution fast-forward), the reflog entry reads `guildwise runner: <why> (<from> -> <to>)` and the runner logs `runner moved <branch> in <local path>: <from> -> <to> (<why>)` at INFO. Each card shift also logs its head and base at the start, and the tip recorded at the shift end.
 - **NOT PUSHED on the Desk.** When repository hygiene does not push a working-branch tip because the runner did not make or record it (a commit made while an agent session was running), the finding also goes on the Desk: one alert per repository, branch and commit, never repeated for the same commit (even after you acknowledge it). It closes on its own when a later hygiene run really checks the push and that commit is no longer the unpushed tip. An offline run, or one that waits while a card shift runs, leaves it open. If the commit is yours, push it yourself.
 
+### Fixes and the desktop app's API
+
+- **`guildwise-runner fix <id...> [--json]`** runs the fixes from the shared fix registry (`PREFLIGHT_FIXES` in `@aom/shared`) that the runner's own account runs: `install-pdf-renderer` and `install-yt-dlp`. Each prints one result; `--json` prints `{"version":1,"results":[{"id","ok","detail"}]}`. An id that is not a runner fix is refused (exit 64) and nothing runs. Fixes marked `admin` run as root through `guildwise-admin fix`; `manual` ones have no Fix button.
+- **App API.** When `<data dir>/app-link.json` exists (`{version, tokenSha256, operator, port, createdAt}`, made by `guildwise-admin app-link`), the runner serves `/app/v1/` on `127.0.0.1:<port>` (47700-47799) for the desktop app: `GET status`, `GET checks` (the doctor's records plus each named fix resolved as `{runAs, available}`), `POST fix {ids}` (runner fixes only; answers a `jobId`), `GET jobs/<id>`, and `POST pair {server, code, name?}`. Every request needs `Host: 127.0.0.1:<port>` exactly, no `Origin` header, and `Authorization: Bearer <token>`; the body is at most 16 KB and 120 requests a minute. The token and pairing codes are never logged.
+
 ## Troubleshooting
 
 ```sh

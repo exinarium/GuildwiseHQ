@@ -1,0 +1,309 @@
+import type { PreflightCheck, PreflightReport, ResolvedFix } from '@aom/shared';
+import { describe, expect, it, vi } from 'vitest';
+import { elevate, elevatedCommand, elevationOutcome } from '../src/core/elevate.ts';
+import { canFix, parseAdminResults, planFixes, runPlan } from '../src/core/fix-plan.ts';
+import { parseLaunchctlPrint, parseSystemctlShow, settleConnecting } from '../src/core/service.ts';
+import { setupView } from '../src/core/setup-steps.ts';
+import { trayModel } from '../src/core/tray-model.ts';
+import { connectedWords, WORDS } from '../src/core/words.ts';
+
+const rec = (id: string, state: PreflightCheck['state'], fixId?: string): PreflightCheck => ({
+  id,
+  title: id,
+  detail: `${id} says ${state}`,
+  state,
+  ...(fixId ? { fixId } : {}),
+});
+const report = (...checks: PreflightCheck[]): PreflightReport => ({ version: 1, checks });
+const FIXES: Record<string, ResolvedFix> = {
+  'userns-bwrap': { runAs: 'admin', available: true },
+  'set-up-docker': { runAs: 'admin', available: true },
+  'install-wsl2': { runAs: 'admin', available: true },
+  'install-pdf-renderer': { runAs: 'runner', available: true },
+  'install-yt-dlp': { runAs: 'runner', available: true },
+  'sign-in-ai': { runAs: 'manual', available: false },
+};
+
+describe('setup view', () => {
+  it('shows every step as not checked yet before the first report', () => {
+    const v = setupView(null, {}, 'linux');
+    expect(v.steps).toHaveLength(6);
+    for (const s of v.steps) expect(s).toMatchObject({ state: 'not_checked', detail: WORDS.notChecked });
+    expect(v.steps[0]?.title).toBe('Check this computer');
+    expect(setupView(null, {}, 'win32').steps[0]?.title).toBe('Check this PC');
+    expect(v.fixAll).toBe(false);
+  });
+
+  it('shows Fix only on failing or needs-you lines whose fix is available', () => {
+    const v = setupView(
+      report(
+        rec('node', 'ok'),
+        rec('sandbox', 'failed', 'userns-bwrap'),
+        rec('pdf-renderer', 'needs_you', 'install-pdf-renderer'),
+        rec('claude-cli', 'failed', 'sign-in-ai'),
+        rec('yt-dlp', 'running', 'install-yt-dlp'),
+        rec('git', 'failed'),
+      ),
+      FIXES,
+      'linux',
+    );
+    const all = [...v.steps.flatMap((s) => s.checks), ...v.more];
+    const by = (id: string) => all.find((l) => l.id === id);
+    expect(by('sandbox')?.button).toBe('fix');
+    expect(by('pdf-renderer')?.button).toBe('fix');
+    expect(by('claude-cli')?.button).toBeUndefined();
+    expect(by('yt-dlp')?.button).toBeUndefined();
+    expect(by('git')?.button).toBeUndefined();
+    expect(by('node')?.stateLabel).toBe('ok');
+    expect(v.fixAll).toBe(true);
+    expect(v.moreOpen).toBe(true);
+  });
+
+  it('gives a step its worst member state and opens it', () => {
+    const v = setupView(
+      report(rec('node', 'ok'), rec('git', 'failed'), rec('server-ca', 'ok')),
+      FIXES,
+      'darwin',
+    );
+    const computer = v.steps.find((s) => s.step === 'computer');
+    expect(computer).toMatchObject({ state: 'failed', open: true, detail: 'git says failed' });
+    expect(v.steps.find((s) => s.step === 'connected')?.state).toBe('ok');
+    expect(v.steps.find((s) => s.step === 'safety')?.state).toBe('waiting');
+    expect(v.connected).toBe(false);
+  });
+
+  it('maps a refused prompt and a failed fix to the drawn failed states', () => {
+    const v = setupView(
+      report(rec('sandbox', 'failed', 'userns-bwrap'), rec('pdf-renderer', 'failed', 'install-pdf-renderer')),
+      FIXES,
+      'linux',
+      {
+        refused: ['userns-bwrap'],
+        results: {
+          'install-pdf-renderer': { id: 'install-pdf-renderer', ok: false, detail: 'No space left.' },
+        },
+        inFlight: [],
+      },
+    );
+    const all = [...v.steps.flatMap((s) => s.checks), ...v.more];
+    expect(all.find((l) => l.id === 'sandbox')).toMatchObject({
+      state: 'failed',
+      button: 'try-again-admin',
+      callout: {
+        title: 'Administrator rights were not given.',
+        body: 'Nothing that needed them was changed.',
+      },
+    });
+    expect(all.find((l) => l.id === 'pdf-renderer')).toMatchObject({
+      button: 'try-again',
+      callout: { title: 'No space left.' },
+    });
+  });
+
+  it('shows lines with a fix in flight as running', () => {
+    const v = setupView(report(rec('sandbox', 'failed', 'userns-bwrap')), FIXES, 'linux', {
+      refused: [],
+      results: {},
+      inFlight: ['userns-bwrap'],
+    });
+    expect(v.steps.find((s) => s.step === 'private-space')?.state).toBe('running');
+  });
+
+  it('is connected when every step is ok and the safety step waits', () => {
+    const v = setupView(
+      report(
+        rec('node', 'ok'),
+        rec('virtualization', 'ok'),
+        rec('sandbox', 'ok'),
+        rec('approval-passkey', 'ok'),
+        rec('server-connection', 'ok'),
+      ),
+      FIXES,
+      'linux',
+    );
+    expect(v.connected).toBe(true);
+    expect(connectedWords('darwin', 'Mac').body).toContain('menu bar');
+    expect(connectedWords('linux', 'box').title).toBe('box is connected');
+  });
+});
+
+describe('fix plan: one elevation per Fix or Fix all', () => {
+  const checks = [
+    rec('sandbox', 'failed', 'userns-bwrap'),
+    rec('devops-box', 'failed', 'userns-bwrap'),
+    rec('docker-daemon', 'needs_you', 'set-up-docker'),
+    rec('virtualization', 'failed', 'install-wsl2'),
+    rec('pdf-renderer', 'failed', 'install-pdf-renderer'),
+    rec('yt-dlp', 'needs_you', 'install-yt-dlp'),
+    rec('claude-cli', 'failed', 'sign-in-ai'),
+    rec('node', 'ok', 'install-pdf-renderer'),
+  ];
+
+  it('splits Fix all into one admin batch and the runner fixes, dropping manual ones', () => {
+    expect(planFixes(checks, FIXES, 'all')).toEqual({
+      admin: ['userns-bwrap', 'set-up-docker', 'install-wsl2'],
+      runner: ['install-pdf-renderer', 'install-yt-dlp'],
+    });
+    expect(planFixes(checks, FIXES, 'docker-daemon')).toEqual({ admin: ['set-up-docker'], runner: [] });
+    expect(planFixes(checks, FIXES, 'claude-cli')).toEqual({ admin: [], runner: [] });
+    expect(canFix(rec('x', 'ok', 'install-yt-dlp'), FIXES)).toBe(false);
+  });
+
+  it('runs three admin fixes behind exactly one elevation and the runner fixes apart', async () => {
+    const elevateSpy = vi.fn(async () => ({
+      ok: true as const,
+      stdout: [
+        JSON.stringify({ id: 'userns-bwrap', ok: true, detail: 'Done.' }),
+        JSON.stringify({ id: 'set-up-docker', ok: false, detail: 'Docker did not start.' }),
+        JSON.stringify({ id: 'install-wsl2', ok: true, detail: 'Done.' }),
+      ].join('\n'),
+    }));
+    const runnerFix = vi.fn(async (ids: string[]) => ids.map((id) => ({ id, ok: true, detail: 'Done.' })));
+    const out = await runPlan(planFixes(checks, FIXES, 'all'), {
+      elevate: elevateSpy,
+      adminTool: '/usr/local/lib/guildwise/guildwise-admin',
+      runnerFix,
+    });
+    expect(elevateSpy).toHaveBeenCalledTimes(1);
+    expect(elevateSpy).toHaveBeenCalledWith({
+      file: '/usr/local/lib/guildwise/guildwise-admin',
+      args: ['fix', 'userns-bwrap', 'set-up-docker', 'install-wsl2', '--json'],
+    });
+    expect(runnerFix).toHaveBeenCalledWith(['install-pdf-renderer', 'install-yt-dlp']);
+    expect(out.refused).toEqual([]);
+    expect(out.results.find((r) => r.id === 'set-up-docker')).toEqual({
+      id: 'set-up-docker',
+      ok: false,
+      detail: 'Docker did not start.',
+    });
+  });
+
+  it('a refused prompt runs no admin fix, still runs the runner fixes, and never asks again', async () => {
+    const elevateSpy = vi.fn(async () => ({ ok: false as const, reason: 'refused' as const, detail: '' }));
+    const runnerFix = vi.fn(async (ids: string[]) => ids.map((id) => ({ id, ok: true, detail: 'Done.' })));
+    const out = await runPlan(planFixes(checks, FIXES, 'all'), {
+      elevate: elevateSpy,
+      adminTool: '/a',
+      runnerFix,
+    });
+    expect(elevateSpy).toHaveBeenCalledTimes(1);
+    expect(out.refused).toEqual(['userns-bwrap', 'set-up-docker', 'install-wsl2']);
+    expect(out.results.map((r) => r.id)).toEqual(['install-pdf-renderer', 'install-yt-dlp']);
+  });
+
+  it('reports an admin fix that did not answer as failed', () => {
+    expect(
+      parseAdminResults('noise\n{"id":"userns-bwrap","ok":true,"detail":"Done."}', [
+        'userns-bwrap',
+        'set-up-docker',
+      ]),
+    ).toEqual([
+      { id: 'userns-bwrap', ok: true, detail: 'Done.' },
+      { id: 'set-up-docker', ok: false, detail: 'The fix did not report back.' },
+    ]);
+  });
+});
+
+describe('elevate', () => {
+  const cmd = { file: '/usr/local/lib/guildwise/guildwise-admin', args: ['fix', 'userns-bwrap', '--json'] };
+
+  it('builds one pkexec process on Linux with no shell', () => {
+    expect(elevatedCommand('linux', cmd, 'x')).toEqual({ file: 'pkexec', args: [cmd.file, ...cmd.args] });
+  });
+
+  it('quotes for do shell script on macOS, quotes and all', () => {
+    const c = elevatedCommand('darwin', { file: '/Apps/It\'s "here"/tool', args: ['a b'] }, 'Prompt');
+    expect(c.file).toBe('/usr/bin/osascript');
+    expect(c.args.at(-2)).toBe(`'/Apps/It'\\''s "here"/tool' 'a b'`);
+    expect(c.args.at(-1)).toBe('Prompt');
+  });
+
+  it('runs through Start-Process -Verb RunAs on Windows', () => {
+    const c = elevatedCommand('win32', { file: 'C:\\Temp\\windows.ps1', args: ["it's"] }, '');
+    expect(c.file).toBe('powershell.exe');
+    expect(c.args.at(-1)).toContain("-FilePath 'C:\\Temp\\windows.ps1' -ArgumentList 'it''s' -Verb RunAs");
+    expect(() => elevatedCommand('linux', { file: 'relative', args: [] }, '')).toThrow();
+  });
+
+  it('maps a dismissed or refused prompt to refused and anything else to failed', async () => {
+    expect(elevationOutcome('linux', { exitCode: 126, stdout: '', stderr: '' })).toMatchObject({
+      reason: 'refused',
+    });
+    expect(elevationOutcome('linux', { exitCode: 127, stdout: '', stderr: '' })).toMatchObject({
+      reason: 'refused',
+    });
+    expect(
+      elevationOutcome('darwin', {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'execution error: User canceled. (-128)',
+      }),
+    ).toMatchObject({ reason: 'refused' });
+    expect(
+      elevationOutcome('win32', {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'The operation was canceled by the user.',
+      }),
+    ).toMatchObject({ reason: 'refused' });
+    expect(elevationOutcome('linux', { exitCode: 1, stdout: '', stderr: 'trace\nbroke' })).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: 'broke',
+    });
+    const spawn = vi.fn(async () => ({ exitCode: 0, stdout: 'out', stderr: '' }));
+    expect(await elevate('linux', spawn, cmd, 'p')).toEqual({ ok: true, stdout: 'out' });
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('service state', () => {
+  it('reads systemctl show', () => {
+    const show = (a: string, sub = 'running', status = '0', result = 'success', load = 'loaded') =>
+      `LoadState=${load}\nActiveState=${a}\nSubState=${sub}\nResult=${result}\nExecMainStatus=${status}\n`;
+    expect(parseSystemctlShow(show('active'), true)).toEqual({ state: 'running' });
+    expect(parseSystemctlShow(show('active'), false)).toEqual({ state: 'connecting' });
+    expect(parseSystemctlShow(show('inactive', 'dead'), false)).toEqual({ state: 'stopped' });
+    expect(parseSystemctlShow(show('failed', 'failed', '1', 'exit-code'), false)).toEqual({
+      state: 'failed',
+    });
+    expect(parseSystemctlShow(show('inactive', 'dead', '78', 'exit-code'), false)).toEqual({
+      state: 'failed',
+      startupRefused: true,
+    });
+    expect(parseSystemctlShow(show('activating', 'auto-restart', '1'), false)).toEqual({ state: 'failed' });
+    expect(parseSystemctlShow(show('inactive', 'dead', '0', 'success', 'not-found'), false)).toEqual({
+      state: 'not-installed',
+    });
+    expect(settleConnecting({ state: 'connecting' }, 31_000)).toEqual({ state: 'failed' });
+  });
+
+  it('reads launchctl print', () => {
+    expect(parseLaunchctlPrint('\tstate = running\n', 0, true)).toEqual({ state: 'running' });
+    expect(parseLaunchctlPrint('\tstate = not running\n\tlast exit code = 0\n', 0, false)).toEqual({
+      state: 'stopped',
+    });
+    expect(parseLaunchctlPrint('\tstate = not running\n\tlast exit code = 78\n', 0, false)).toEqual({
+      state: 'failed',
+      startupRefused: true,
+    });
+    expect(parseLaunchctlPrint('Could not find service', 113, false)).toEqual({ state: 'not-installed' });
+  });
+});
+
+describe('tray', () => {
+  it('offers Stop while running and Start otherwise; Open and Quit always', () => {
+    const running = trayModel({ state: 'running' });
+    expect(running.items.map((i) => i.action).filter(Boolean)).toEqual(['open', 'stop', 'quit']);
+    expect(running.tooltip).toBe('Guildwise: Guildwise is running');
+    for (const state of ['stopped', 'failed'] as const)
+      expect(
+        trayModel({ state })
+          .items.map((i) => i.action)
+          .filter(Boolean),
+      ).toEqual(['open', 'start', 'quit']);
+    const none = trayModel({ state: 'not-installed' });
+    expect(none.items.find((i) => i.action === 'start')?.enabled).toBe(false);
+    expect(none.items.find((i) => i.action === 'quit')?.enabled).toBe(true);
+  });
+});

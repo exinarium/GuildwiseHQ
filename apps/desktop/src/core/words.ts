@@ -1,0 +1,68 @@
+import type { PreflightStepId } from '@aom/shared';
+import type { OsKind } from './elevate.ts';
+
+/**
+ * Every string the desktop app shows. Drawn words are as written on the boards; the ones marked `undrawn` are proposed
+ * and wait for confirmation.
+ */
+export const WORDS = {
+  windowTitle: 'Guildwise setup',
+  notChecked: 'Not checked yet.', // undrawn
+  setUp: 'Set up this computer', // undrawn
+  fix: 'Fix',
+  fixAll: 'Fix all', // undrawn
+  tryAgain: 'Try again',
+  tryAgainAdmin: 'Try again as administrator',
+  refusedTitle: 'Administrator rights were not given.', // undrawn
+  refusedBody: 'Nothing that needed them was changed.', // undrawn
+  moreChecks: 'More checks', // undrawn
+  serverAddress: 'Server address', // undrawn
+  pairingCode: 'Pairing code',
+  connect: 'Connect', // undrawn
+  running: 'Guildwise is running', // undrawn
+  stopped: 'Guildwise is stopped', // undrawn
+  failed: 'Guildwise could not start.', // undrawn
+  notInstalled: 'Guildwise is not set up yet.', // undrawn
+  failedStartup: 'It stopped itself at start-up because a check failed. Open the list below.', // undrawn
+  failedOther: 'It stopped with an error.', // undrawn
+  start: 'Start',
+  stop: 'Stop',
+  restart: 'Restart',
+  open: 'Open',
+  quit: 'Quit',
+  online: 'Online',
+  fixPromptMac: 'Enter your password once, to fix what this computer needs.', // undrawn
+  installPromptMac: "Enter your password once, to create the agents' separate account.",
+  installNoteWindows: 'Asked once. Used to turn on one Windows feature and nothing else.',
+} as const;
+
+/** The six drawn step titles per system (fr-04, fr-11, prototype). */
+export function stepTitle(step: PreflightStepId, os: OsKind, organization?: string): string {
+  switch (step) {
+    case 'computer':
+      return os === 'win32' ? 'Check this PC' : 'Check this computer';
+    case 'separation':
+      return os === 'win32'
+        ? 'Turn on the Windows feature that keeps agents separate'
+        : os === 'darwin'
+          ? 'Create a separate account for the agents'
+          : 'Install the sandbox and a separate account for the agents';
+    case 'private-space':
+      return "Build the agents' private space";
+    case 'safety':
+      return 'Choose how careful to be';
+    case 'passkey':
+      return 'Create your approval passkey';
+    case 'connected':
+      return `Connect to ${organization ?? 'your organization'}`;
+  }
+}
+
+/** fr-08: the connected screen. */
+export function connectedWords(os: OsKind, computer: string): { title: string; body: string } {
+  const where = os === 'darwin' ? 'menu bar' : 'system tray';
+  return {
+    title: `${computer} is connected`,
+    body: `Six checks passed. The app sits in your ${where} and keeps itself up to date.`,
+  };
+}
