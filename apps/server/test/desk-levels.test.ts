@@ -20,6 +20,7 @@ import {
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { BUDGET_DESK } from '../src/commands/budgets.ts';
+import { PROVIDER_CAP_DESK } from '../src/commands/org-provider-keys.ts';
 import { dismissOnlyCloses, levelOf, toDeskDto } from '../src/queries/desk.ts';
 
 const SRC = join(import.meta.dirname, '../src');
@@ -42,16 +43,24 @@ function knownSubkinds(): Set<string> {
       for (const v of Object.values(value)) if (typeof v === 'string') out.add(v);
   }
   for (const v of Object.values(BUDGET_DESK)) out.add(v);
+  for (const v of Object.values(PROVIDER_CAP_DESK)) out.add(v);
+  for (const file of sourceFiles(SRC))
+    for (const s of subkindsInSource(readFileSync(file, 'utf8'))) out.add(s);
+  return out;
+}
+
+/** Sub-kind literals in server source, including the string values of `*_DESK` / `*SUBKIND*` maps. */
+function subkindsInSource(text: string): string[] {
+  const out: string[] = [];
   const patterns = [
     /subkind:\s*'([a-z_]+)'/g,
     /subkind\s*(?:=|===)\s*'([a-z_]+)'/g,
     /_SUBKIND\s*=\s*'([a-z_]+)'/g,
   ];
-  for (const file of sourceFiles(SRC)) {
-    const text = readFileSync(file, 'utf8');
-    for (const re of patterns)
-      for (const m of text.matchAll(re)) if (m[1] && m[1] !== 'string') out.add(m[1]);
-  }
+  for (const re of patterns) for (const m of text.matchAll(re)) if (m[1] && m[1] !== 'string') out.push(m[1]);
+  const maps = /const\s+\w*(?:_DESK|SUBKIND)\w*\s*(?::[^=]+)?=\s*\{([^}]*)\}/g;
+  for (const m of text.matchAll(maps))
+    for (const v of (m[1] ?? '').matchAll(/:\s*'([a-z_]+)'/g)) if (v[1]) out.push(v[1]);
   return out;
 }
 
@@ -81,6 +90,11 @@ describe('Desk levels: completeness', () => {
   it('lists every sub-kind the server creates in the table', () => {
     const missing = [...knownSubkinds()].filter((s) => !Object.hasOwn(DESK_SUBKIND_LEVEL, s));
     expect(missing).toEqual([]);
+  });
+
+  it('the source scan picks up the string values of server-side sub-kind maps', () => {
+    const src = "export const NEW_THING_DESK = { a: 'new_thing_a', b: 'new_thing_b' } as const;";
+    expect(subkindsInSource(src)).toEqual(['new_thing_a', 'new_thing_b']);
   });
 
   it('has a sentence for every reason and every table row', () => {
@@ -156,6 +170,9 @@ describe('Desk levels: passkey', () => {
   it('a workstation hold', () => passkey(rowFacts('question', DESK_SUBKIND.workstationHold), 'grant'));
   it('a budget pause', () => passkey(rowFacts('alert', BUDGET_DESK.paused), 'spending'));
   it('a budget warning', () => passkey(rowFacts('alert', BUDGET_DESK.warning), 'spending'));
+  it('an organization key cap pause', () => passkey(rowFacts('alert', PROVIDER_CAP_DESK.paused), 'spending'));
+  it('an organization key cap warning', () =>
+    passkey(rowFacts('alert', PROVIDER_CAP_DESK.warning), 'spending'));
   it('a deletion', () => passkey(rowFacts('alert', DESK_SUBKIND.leftoverContainers), 'deletion'));
   it('a tool install not on the trusted list', () => {
     passkey(facts('tool', 'off_list', { onList: false }), 'untrusted_tool');

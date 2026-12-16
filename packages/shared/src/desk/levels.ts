@@ -247,6 +247,8 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   // ---- spending
   budget_warning: 'spending', // BUDGET_DESK.warning (server)
   budget_paused: 'spending', // BUDGET_DESK.paused (server)
+  provider_cap_warning: 'spending', // PROVIDER_CAP_DESK.warning (server)
+  provider_cap_paused: 'spending', // PROVIDER_CAP_DESK.paused (server)
   [SIZE_EXCEPTION_SUBKIND]: 'spending',
 
   // ---- deletion
