@@ -12,7 +12,7 @@ import { IsoTime } from './common.ts';
 /** One request or sign-in session of the Integrations page (`integration_requests`). Never holds a secret. */
 export const IntegrationRequestDtoSchema = z.object({
   id: z.string(),
-  op: z.enum(['connect', 'session', 'test', 'remove']),
+  op: z.enum(['connect', 'session', 'test', 'remove', 'install']),
   kind: IntegrationKindIdSchema,
   instance: z.string(),
   method: z.string().nullable(),

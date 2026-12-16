@@ -38,6 +38,7 @@ import { Forms } from './pages/Forms.tsx';
 import { Help, PlatformHelp } from './pages/Help.tsx';
 import { IntakeNew, IntakeView } from './pages/Intake.tsx';
 import { BatchView } from './pages/IntakeBatch.tsx';
+import { AiSignIn } from './pages/ai-signin/AiSignIn.tsx';
 import { Integrations, IntegrationsIndex } from './pages/Integrations.tsx';
 import { InterestDetail } from './pages/InterestDetail.tsx';
 import { Interests } from './pages/Interests.tsx';
@@ -171,6 +172,7 @@ export const routes = [
       { path: '/workstations/:id/integrations', element: <Integrations /> },
       { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
+      { path: '/start/ai', element: <AiSignIn /> },
       { path: '/settings', element: <Settings /> },
       { path: '/settings/vaults', element: <Vaults /> },
       { path: '/settings/capabilities', element: <Capabilities /> },
