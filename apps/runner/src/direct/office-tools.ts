@@ -5,7 +5,7 @@ import { redact } from '../secrets/redact.ts';
 import { buildToolSet, callRpc, capToolResult, type IpcTarget, resultText, ToolRefused } from './tools.ts';
 
 /**
- * The tools of an office shift (office work only): read the card, comment, report the outcome, plus the skill and ledger reads
+ * The tools of an office shift (office work only): read the card, comment, ask a non-blocking question, report the outcome, plus the skill and ledger reads
  * every turn has. Each is exactly what the `aom` CLI sends over the runner's IPC with the shift's token, so the runner's handler
  * and the server's permission check decide what is allowed. There is no file, shell, git, repository or DevOps tool, by
  * construction: the model cannot ask for one.
@@ -13,6 +13,7 @@ import { buildToolSet, callRpc, capToolResult, type IpcTarget, resultText, ToolR
 export const OFFICE_SHIFT_TOOL_NAMES = [
   'card_show',
   'comment',
+  'question',
   'report',
   'skill_show',
   'skill_list',
@@ -61,10 +62,34 @@ export function officeShiftTools(ipc: IpcTarget, onReported: () => void, signal?
       inputSchema: z.object({ note: z.string().min(1).max(20_000) }),
       execute: async ({ note }) => sendReport(ipc, { kind: 'comment', note } as ShiftReport, signal),
     }),
+    question: tool({
+      description:
+        'Ask the manager a question without ending the shift (what `aom question --non-blocking` sends). Keep working; the answer comes on the card thread.',
+      inputSchema: z.object({
+        text: z.string().min(1).max(20_000),
+        options: z.array(z.string().min(1).max(500)).max(10).default([]),
+        doing: z.string().max(2_000).default(''),
+      }),
+      execute: async ({ text, options, doing }) =>
+        sendReport(
+          ipc,
+          {
+            kind: 'question',
+            text,
+            options,
+            doing,
+            blocking: false,
+            force: false,
+            wait: false,
+            converts: false,
+          } as ShiftReport,
+          signal,
+        ),
+    }),
     [OFFICE_REPORT_TOOL]: tool({
       description:
         'End the shift with one of the allowed outcomes of this stage (its id, as the instructions list them) and the note. The full text of the work goes in the note.',
-      inputSchema: z.object({ outcomeId: z.string().min(1).max(64), note: z.string().min(1).max(100_000) }),
+      inputSchema: z.object({ outcomeId: z.string().min(1).max(64), note: z.string().min(1).max(20_000) }),
       execute: async ({ outcomeId, note }) => {
         const msg = await sendReport(
           ipc,

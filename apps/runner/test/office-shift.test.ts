@@ -109,9 +109,35 @@ describe('office shift on the model-only runtime', () => {
     const names = ((model.doStreamCalls[0]?.tools ?? []) as Array<{ name: string }>)
       .map((t) => t.name)
       .sort();
-    expect(names).toEqual(['card_show', 'comment', 'ledger_search', 'report', 'skill_list', 'skill_show']);
+    expect(names).toEqual([
+      'card_show',
+      'comment',
+      'ledger_search',
+      'question',
+      'report',
+      'skill_list',
+      'skill_show',
+    ]);
     // no file, shell, git or repository tool by construction
     expect(names.some((n) => /shell|bash|edit|write|read_file|git|repo(?!rt)|exec/.test(n))).toBe(false);
+  });
+
+  it('asks a non-blocking question and keeps working', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        toolStep('question', { text: 'Which tone?', options: ['formal', 'casual'] }),
+        toolStep('report', { outcomeId: 'handoff', note: 'Done in a formal tone.' }),
+        textStep('Done.'),
+      ],
+    });
+    const r = await rig(model);
+    const evs = await collect(await r.adapter.start(r.input()));
+    expect(exitOf(evs)).toMatchObject({ code: 0 });
+    expect(r.reports).toHaveLength(2);
+    expect(r.reports[0]).toMatchObject({
+      report: { kind: 'question', text: 'Which tone?', blocking: false },
+    });
+    expect(r.reports[1]).toMatchObject({ report: { kind: 'outcome', outcomeId: 'handoff' } });
   });
 
   it('exits 1 when the model ends without reporting, so the card is never left stuck', async () => {

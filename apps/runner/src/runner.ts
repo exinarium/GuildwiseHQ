@@ -5014,12 +5014,19 @@ export class Runner {
     }
   }
 
-  /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
-  /** Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the server. */
+  /**
+   * Office work only: the local AI key page's calls (null in full mode). The key is sealed here and never sent to the
+   * server; once it is stored the runtimes are reported at once (names and models only), so the server sees the model-only
+   * runtime available without waiting for a reconnect (office mode runs no periodic rescan).
+   */
   officeWindow(): import('./window/server.ts').OfficeWindowDeps | null {
     if (this.opts.config.mode !== 'office') return null;
     return {
-      enterKey: (input) => enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input),
+      enterKey: async (input) => {
+        const answer = await enterOfficeKey({ store: this.providers, publicKey: this.keys.publicKey }, input);
+        if (answer.state === 'ok') await this.reportRuntimes();
+        return answer;
+      },
       state: () => ({
         pc: hostname(),
         connected: this.client.isReady,
@@ -5029,6 +5036,7 @@ export class Runner {
     };
   }
 
+  /** The DevOps requests waiting for a switch of this workstation (Approvals on this computer). */
   blockedDevops(): import('./window/server.ts').BlockedDevops[] {
     const now = Date.now();
     for (const [k, b] of this.blocked) if (now - Date.parse(b.at) > 24 * 3_600_000) this.blocked.delete(k);

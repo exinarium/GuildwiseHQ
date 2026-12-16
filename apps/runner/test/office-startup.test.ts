@@ -1,5 +1,5 @@
 import { OFFICE_ONLY_CAPABILITY } from '@aom/shared';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { OFFICE_REFUSED_COMMANDS, officeCommandRefusal } from '../src/runner.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, makeRepo } from './helpers.ts';
@@ -77,6 +77,29 @@ describe('office work only: start-up', () => {
     server.send('command', { commandId: 'run-1', command: 'run.start', payload: {} });
     const run = await server.waitFor('command.result', (m) => m.commandId === 'run-1');
     expect(run.error).toMatch(/^office_only_workstation/);
+  });
+
+  it('reports the model-only runtime available as soon as a key is entered on the PC, and never sends the key', async () => {
+    const office = await startHarness({}, {}, makeRepo(), { mode: 'office', officeReason: 'no_admin' });
+    const KEY = 'sk-ant-office-test-0123456789abcdef';
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    try {
+      const before = office.server.of('runtimes.report').length;
+      const window = office.runner.officeWindow();
+      expect(window).not.toBeNull();
+      const answer = await window?.enterKey({ provider: 'anthropic', key: KEY });
+      expect(answer?.state).toBe('ok');
+      const report = await office.server.waitFor('runtimes.report', () =>
+        office.server.of('runtimes.report').length > before,
+      );
+      const direct = report.runtimes.find((r) => r.id === 'direct-model');
+      expect(direct?.available).not.toBe(false);
+      expect(direct?.providers?.map((p) => p.id)).toContain('anthropic');
+      expect(JSON.stringify(office.server.received)).not.toContain(KEY);
+    } finally {
+      vi.unstubAllGlobals();
+      await office.stop();
+    }
   });
 
   it('starts the code work in full mode (the contrast)', async () => {
