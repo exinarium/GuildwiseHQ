@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { GH_CLI_PIN, type GhPin, ghAsset, ghAssetUrl } from '@aom/shared';
+import type { AccessRead } from './github-access.ts';
 import {
   createUserInstaller,
   type UserInstallDeps,
@@ -122,7 +123,7 @@ export async function ensurePrivateGh(
     : { ok: false, detail: `gh was installed but ${p.bin} is missing` };
 }
 
-/** The doctor's GitHub line (until the doctor's typed checks land). */
+/** The doctor's GitHub sentence (the code hosting check uses it through `privateGitHubDoctorState`). */
 export function privateGhDoctorLine(s: {
   mode: 'private' | 'legacy';
   installed: boolean;
@@ -138,4 +139,62 @@ export function privateGhDoctorLine(s: {
   if (s.expired) return { ok: false, text: 'GitHub: sign-in expired' };
   if (!s.signedIn) return { ok: false, text: 'GitHub: not signed in' };
   return { ok: true, text: `GitHub · ${s.login ?? 'signed in'}` };
+}
+
+/** Runs the private gh (doctor); exit code and combined output. */
+export type GhRun = (bin: string, args: string[], env: Record<string, string>) => Promise<{ exitCode: number; output: string }>;
+
+/**
+ * The doctor's GitHub state: private mode when `<dataDir>/github-access.json` has a github.com record, else legacy (the
+ * system gh, checked the old way).
+ */
+export async function githubDoctorLine(
+  dataDir: string,
+  run: GhRun,
+  o: { mode: 'private' | 'legacy'; connected: boolean; login?: string; systemGh?: string },
+): Promise<{ ok: boolean; text: string }> {
+  const host = 'github.com';
+  if (o.mode === 'legacy') {
+    const r = await run(o.systemGh ?? 'gh', ['auth', 'status', '--hostname', host], { ...process.env } as Record<
+      string,
+      string
+    >).catch(() => ({ exitCode: 127, output: '' }));
+    return privateGhDoctorLine({ mode: 'legacy', installed: r.exitCode !== 127, signedIn: r.exitCode === 0 });
+  }
+  const p = privateGhPaths(dataDir);
+  if (!existsSync(p.bin)) return privateGhDoctorLine({ mode: 'private', installed: false, signedIn: false });
+  if (!o.connected) return privateGhDoctorLine({ mode: 'private', installed: true, signedIn: false });
+  const r = await run(p.bin, ['auth', 'status', '--hostname', host], privateGhEnv(p.configDir)).catch(() => ({
+    exitCode: 1,
+    output: '',
+  }));
+  const expired = r.exitCode !== 0 && /invalid|expired|token .*(no longer|revoked)|re-?authenticate/i.test(r.output);
+  return privateGhDoctorLine({
+    mode: 'private',
+    installed: true,
+    signedIn: r.exitCode === 0,
+    expired,
+    ...(o.login ? { login: o.login } : {}),
+  });
+}
+
+/**
+ * The code hosting check's view of github.com signed in through the runner's own gh: null while there is no access record
+ * for github.com (the old way decides, unchanged). An unreadable record fails closed.
+ */
+export async function privateGitHubDoctorState(
+  dataDir: string,
+  run: GhRun,
+  read: AccessRead,
+): Promise<{ ok: boolean; detail: string } | null> {
+  if (read.kind === 'none') return null;
+  const h = read.kind === 'ok' ? read.access.hosts['github.com'] : undefined;
+  if (read.kind === 'ok' && !h) return null;
+  const line = await githubDoctorLine(dataDir, run, {
+    mode: 'private',
+    connected: !!h?.connected,
+    ...(h?.account ? { login: h.account.login } : {}),
+  });
+  if (line.ok) return { ok: true, detail: `GitHub connected${h?.account ? ` as ${h.account.login}` : ''}.` };
+  return { ok: false, detail: `${line.text}.` };
 }

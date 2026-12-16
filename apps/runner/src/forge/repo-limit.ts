@@ -169,6 +169,14 @@ export function boundAccess(): AccessRead {
   return bound ? bound.store.read() : { kind: 'none' };
 }
 
+/** The "Commit as" kept for a connected host (from the GitHub profile or set by the user); null when none. */
+export function boundCommitAs(host = 'github.com', read: AccessRead = boundAccess()): { name: string; email: string } | null {
+  if (read.kind !== 'ok') return null;
+  const h = read.access.hosts[normHost(host)];
+  if (!h?.connected || !h.commitAs) return null;
+  return { name: h.commitAs.name, email: h.commitAs.email };
+}
+
 /** Records a repository Guildwise created (no-op in legacy mode). */
 export function noteCreated(host: string, repo: RepoId): void {
   if (bound) recordCreated(bound.store, host, repo);
