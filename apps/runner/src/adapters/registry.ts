@@ -32,6 +32,11 @@ export function buildAdapters(
   loginAccounts?: { codex?: LoginAccountRegistry; gemini?: LoginAccountRegistry },
 ): Map<string, RuntimeAdapter> {
   const adapters = new Map<string, RuntimeAdapter>();
+  // Office work only: the model-only runtime and nothing else, so no coding CLI, sandbox, file or shell tool can be built.
+  if (config.mode === 'office') {
+    if (direct) adapters.set('direct-model', directAdapter(paths, direct));
+    return adapters;
+  }
   adapters.set(
     'claude-code',
     new ClaudeCodeAdapter(config.runtimes['claude-code'], paths, {
@@ -91,15 +96,18 @@ export function buildAdapters(
       ),
     );
   }
-  if (direct)
-    adapters.set(
-      'direct-model',
-      new DirectModelAdapter({
-        store: direct.store,
-        root: paths.root,
-        ...(direct.options ? { options: direct.options } : {}),
-        ...(direct.onModelsChanged ? { onModelsChanged: direct.onModelsChanged } : {}),
-      }),
-    );
+  if (direct) adapters.set('direct-model', directAdapter(paths, direct));
   return adapters;
+}
+
+function directAdapter(
+  paths: RunnerPaths,
+  direct: { store: ProviderStore; options?: Partial<DirectModelOptions>; onModelsChanged?: () => void },
+): DirectModelAdapter {
+  return new DirectModelAdapter({
+    store: direct.store,
+    root: paths.root,
+    ...(direct.options ? { options: direct.options } : {}),
+    ...(direct.onModelsChanged ? { onModelsChanged: direct.onModelsChanged } : {}),
+  });
 }

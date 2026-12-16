@@ -1,4 +1,11 @@
-import { type RunnerPairResponse, RunnerPairResponseSchema } from '@aom/shared';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  type OfficeReason,
+  OfficeReasonSchema,
+  type RunnerPairResponse,
+  RunnerPairResponseSchema,
+} from '@aom/shared';
+import { z } from 'zod';
 import { loadConfig } from './config.ts';
 import {
   type AddPairingResult,
@@ -27,6 +34,29 @@ export class RelinkRefusedError extends Error {
   }
 }
 
+/** The pair request's office fields (`mode`, `officeReason`); nothing for a full pairing, so older servers see no change. */
+export function officePairFields(office?: { reason?: OfficeReason }): {
+  mode?: 'office';
+  officeReason?: OfficeReason;
+} {
+  return office ? { mode: 'office', ...(office.reason ? { officeReason: office.reason } : {}) } : {};
+}
+
+/** Reads `--office` and `--office-reason` of `pair`: undefined for a full pairing; a reason without `--office` is refused. */
+export function parseOfficeFlags(o: {
+  office?: boolean;
+  officeReason?: string;
+}): { reason?: OfficeReason } | undefined {
+  if (!o.office) {
+    if (o.officeReason) throw new Error('--office-reason needs --office');
+    return undefined;
+  }
+  if (o.officeReason === undefined) return {};
+  const r = OfficeReasonSchema.safeParse(o.officeReason);
+  if (!r.success) throw new Error(`--office-reason must be one of ${OfficeReasonSchema.options.join(', ')}`);
+  return { reason: r.data };
+}
+
 /** What a new workstation means, in the words the installer and the CLI show before asking. */
 export const NEW_WORKSTATION_CONSEQUENCES =
   "A NEW workstation is created: it gets its own new DevOps engineer with every DevOps switch off, and this computer's DevOps grant has to be given again. The old workstation stops working on this computer; when you unlink it on the Workstations page its DevOps engineer is retired.";
@@ -40,6 +70,14 @@ export interface PairInput {
   mock?: boolean;
   newWorkstation?: boolean;
   fetch?: typeof fetch;
+  /** Office work only: told to the server in the body and written to the config. */
+  office?: { reason?: OfficeReason };
+  /**
+   * A pairing proof handed over from outside this data directory (`pair --previous-file`): the Windows installer's upgrade
+   * from office work only passes the native runner's workstation so the Linux runner re-links that SAME workstation. Used
+   * only when this data directory proves no workstation of its own; the file is deleted once read.
+   */
+  previousFile?: string;
 }
 
 export interface PairOutput {
@@ -56,6 +94,63 @@ export function previousPairing(root: string, server: string, name: string): Pai
   return mine.find((p) => p.label === name) ?? (mine.length === 1 ? mine[0] : undefined);
 }
 
+/** A pairing proof file: the server it belongs to and the workstation the token proves (never logged, never printed). */
+export const PairingProofSchema = z.object({
+  serverUrl: z.string().min(1),
+  workstationId: z.string().min(1),
+  runnerToken: z.string().min(1),
+});
+export type PairingProof = z.infer<typeof PairingProofSchema>;
+
+/**
+ * Writes the proof of this data directory's pairing with `server` (the one `previousPairing` picks) to `out`, readable by
+ * this user only, for another runner on the same computer to re-link that workstation (`pair --previous-file`). Returns
+ * false, writing nothing, when there is no usable pairing with that server.
+ */
+export function exportPairingProof(root: string, server: string, name: string, out: string): boolean {
+  const prev = previousPairing(root, server, name);
+  if (!prev || prev.disabled) return false;
+  let c: ReturnType<typeof loadConfig>;
+  try {
+    c = loadConfig(entryConfigPath(root, prev));
+  } catch {
+    return false;
+  }
+  if (!c.runnerToken) return false;
+  const proof: PairingProof = {
+    serverUrl: normalizeServerUrl(server),
+    workstationId: c.workstationId,
+    runnerToken: c.runnerToken,
+  };
+  writeFileSync(out, JSON.stringify(proof), { mode: 0o600 });
+  chmodSync(out, 0o600);
+  return true;
+}
+
+/**
+ * Reads and deletes a pairing proof file. A proof for another server, or one that does not parse, proves nothing (this
+ * pairs as new, as without one); the file is removed in every case, so the token does not stay on disk.
+ */
+export function readPairingProof(
+  file: string,
+  server: string,
+): { workstationId: string; runnerToken: string } | undefined {
+  if (!existsSync(file)) return undefined;
+  try {
+    const p = PairingProofSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    if (!p.success || normalizeServerUrl(p.data.serverUrl) !== normalizeServerUrl(server)) return undefined;
+    return { workstationId: p.data.workstationId, runnerToken: p.data.runnerToken };
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // the installer deletes it too
+    }
+  }
+}
+
 export async function pairWithServer(input: PairInput): Promise<PairOutput> {
   const prev = previousPairing(input.root, input.server, input.name);
   let previous: { workstationId: string; runnerToken: string } | undefined;
@@ -67,11 +162,15 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
       // an unreadable config proves nothing: this pairs as new (the server asks nothing then)
     }
   }
+  // the proof handed over is read (and deleted) in every case; this data directory's own pairing wins over it
+  const handed = input.previousFile ? readPairingProof(input.previousFile, input.server) : undefined;
+  if (!previous && handed) previous = handed;
   const res = await (input.fetch ?? fetch)(new URL('/api/runner/pair', input.server).toString(), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       ...input.body,
+      ...officePairFields(input.office),
       ...(previous ? { previous } : {}),
       ...(input.newWorkstation ? { newWorkstation: true } : {}),
     }),
@@ -102,6 +201,9 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
     workstationId: paired.workstationId,
     runnerToken: paired.runnerToken,
     mock: !!input.mock,
+    ...(input.office
+      ? { mode: 'office' as const, ...(input.office.reason ? { officeReason: input.office.reason } : {}) }
+      : {}),
   });
   return { paired, added, ...(prev ? { previous: prev } : {}) };
 }

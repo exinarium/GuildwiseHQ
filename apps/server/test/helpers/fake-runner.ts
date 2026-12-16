@@ -35,6 +35,8 @@ export interface HelloOptions {
   /** 1.10.3: the build the runner reports (sha8 of its tgz, manifest stamp). */
   build?: { sha8: string; stamp?: number };
   startupRefused?: string;
+  /** The platform the runner reports (default `linux`). */
+  platform?: string;
 }
 
 /**
@@ -155,7 +157,7 @@ export class FakeRunner {
     return this.send('hello', {
       runnerVersion: o.runnerVersion ?? '0.0.0-test',
       protocol: 1,
-      platform: 'linux',
+      platform: o.platform ?? 'linux',
       hostname: 'fake-host',
       runtimes: o.runtimes ?? [
         { id: 'mock', version: '1', available: true, capabilities: ['shell', 'edit', 'web'] },

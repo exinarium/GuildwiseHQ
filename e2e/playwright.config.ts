@@ -81,6 +81,7 @@ const config = defineConfig({
     // Boardroom (phase C): its own user and runner; needs only the shared stack.
     { name: 'boardroom', testMatch: 'boardroom.spec.ts', dependencies: ['auth'] },
     { name: 'hr', testMatch: 'hr.spec.ts', dependencies: ['intake'] },
+    { name: 'office-only', testMatch: 'office-only.spec.ts', dependencies: ['auth'] },
     { name: 'workability', testMatch: 'workability.spec.ts', dependencies: ['intake'] },
     { name: 'sandbox', testMatch: 'sandbox.spec.ts', dependencies: ['intake'] },
     // Sandbox leftovers in a main clone, swept at runner start-up: its own user, runner (mock) and clone of the toy repo.

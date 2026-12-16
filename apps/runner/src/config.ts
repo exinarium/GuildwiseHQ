@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import {
   CI_POSTGRES_VERSIONS,
   ClaudeAccountKeySchema,
+  OfficeReasonSchema,
   ProviderAccountKeySchema,
   RelayKindSchema,
 } from '@aom/shared';
@@ -287,6 +288,13 @@ export const RunnerConfigSchema = z.object({
     .optional(),
   /** CI runs at once on this computer (they never take shift slots). */
   maxConcurrentCiRuns: z.number().int().min(1).max(8).default(2),
+  /**
+   * `office`: office work only (native Windows with no Linux feature). Only the API-key, model-only runtime runs: no coding
+   * CLI, no sandbox, no repositories, no files and no shell. Setup writes it; rerunning setup in full mode sets `full` again.
+   */
+  mode: z.enum(['full', 'office']).default('full'),
+  /** Why this PC cannot run the Linux feature (office mode only); shown on the workstations screen. */
+  officeReason: OfficeReasonSchema.optional(),
   serverUrl: z.string().min(1),
   workstationId: z.string().min(1),
   runnerToken: z.string().min(1),

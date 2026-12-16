@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseMinisignPublicKey } from '@aom/shared';
 import { BRAND_NAME } from './brand.ts';
+import { type OfficeNodePins, usableOfficeNode } from './office-node.ts';
 
 /**
  * The workstation installers.
@@ -148,6 +149,11 @@ export interface WindowsParams extends InstallerParams {
   scriptUrl: string;
   /** URL of the Linux installer the script runs inside Ubuntu. */
   linuxScriptUrl: string;
+  /**
+   * Office work only (no WSL): the pinned Node zip per CPU. Absent or null for a CPU: the option is listed as not available
+   * on this server yet.
+   */
+  officeNode?: OfficeNodePins | null;
 }
 
 export function renderPowerShell(p: WindowsParams): string {
@@ -160,6 +166,17 @@ export function renderPowerShell(p: WindowsParams): string {
     `$LinuxScriptUrl = ${psq(p.linuxScriptUrl)}`,
     `$DefaultName = ${psq(cleanName(p.workstationName))}`,
     `$RequireSignedRunners = ${p.requireSignedRunners ? '$true' : '$false'}`,
+    // office work only: the native runner pairs with this code and checks the release manifest with this key
+    `$PairingCode = ${psq(p.pairingCode)}`,
+    `$ReleasePubkey = ${psq(pubkeyLine(p.releasePubkey))}`,
+    ...(['x64', 'arm64'] as const).flatMap((arch) => {
+      const pin = usableOfficeNode(p.officeNode?.[arch]);
+      const Arch = arch === 'x64' ? 'X64' : 'Arm64';
+      return [
+        `$OfficeNode${Arch}Url = ${psq(pin?.url ?? '')}`,
+        `$OfficeNode${Arch}Sha256 = ${psq(pin?.sha256 ?? '')}`,
+      ];
+    }),
     '',
   ].join('\n')}\n${template('windows.ps1')}`.replace(/\r?\n/g, '\r\n');
 }
