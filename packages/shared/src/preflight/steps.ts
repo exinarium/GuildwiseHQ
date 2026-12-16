@@ -13,7 +13,7 @@ export const SETUP_STEPS = [
   { id: 'connected', checks: ['server-connection', 'server-health', 'server-ca'] },
 ] as const satisfies readonly { id: string; checks: readonly string[] }[];
 
-export type SetupStepId = (typeof SETUP_STEPS)[number]['id'];
+export type PreflightStepId = (typeof SETUP_STEPS)[number]['id'];
 
 /** The check id of a record id (`repo-broken:web` → `repo-broken`). */
 export function checkIdOf(recordId: string): string {
@@ -22,16 +22,16 @@ export function checkIdOf(recordId: string): string {
 }
 
 export interface GroupedChecks {
-  steps: { id: SetupStepId; checks: PreflightCheck[] }[];
+  steps: { id: PreflightStepId; checks: PreflightCheck[] }[];
   /** Every record no step names, in report order. */
   more: PreflightCheck[];
 }
 
 /** Group a report's records under the drawn steps; nothing is dropped and nothing is copied. */
 export function groupChecks(checks: readonly PreflightCheck[]): GroupedChecks {
-  const owner = new Map<string, SetupStepId>();
+  const owner = new Map<string, PreflightStepId>();
   for (const step of SETUP_STEPS) for (const id of step.checks) owner.set(id, step.id);
-  const steps = SETUP_STEPS.map((s) => ({ id: s.id as SetupStepId, checks: [] as PreflightCheck[] }));
+  const steps = SETUP_STEPS.map((s) => ({ id: s.id as PreflightStepId, checks: [] as PreflightCheck[] }));
   const more: PreflightCheck[] = [];
   for (const check of checks) {
     const stepId = owner.get(checkIdOf(check.id));
