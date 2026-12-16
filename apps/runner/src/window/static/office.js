@@ -32,7 +32,10 @@
     for (let i = 0; i < 60; i++) {
       const s = await call('/api/office/state').catch(() => null);
       if (s?.connected && s.keyStored) {
-        show(`${s.pc} is connected for office work only. Go back to the browser tab with Guildwise: Meet your office agent.`, false);
+        show(
+          `${s.pc} is connected for office work only. Go back to the browser tab with Guildwise: Meet your office agent.`,
+          false,
+        );
         return;
       }
       await new Promise((r) => setTimeout(r, 2000));
@@ -48,7 +51,11 @@
     show('Checking your key…', false);
     let r;
     try {
-      r = await call('/api/office/key', { provider: provider.value, key, baseUrl: $('base-url').value || undefined });
+      r = await call('/api/office/key', {
+        provider: provider.value,
+        key,
+        baseUrl: $('base-url').value || undefined,
+      });
     } catch {
       r = { state: 'failed', message: 'This PC did not connect.' };
     }

@@ -41,9 +41,14 @@ describe('office key page on 127.0.0.1', () => {
   it('refuses the calls without the token or with another one', async () => {
     const { e, enterKey } = await officeEnv();
     expect((await http(e.port, '/api/office/state')).status).toBe(401);
-    const r = await post(e.port, '/api/office/key', { provider: 'anthropic', key: 'good' }, {
-      authorization: 'Bearer wrong-token',
-    });
+    const r = await post(
+      e.port,
+      '/api/office/key',
+      { provider: 'anthropic', key: 'good' },
+      {
+        authorization: 'Bearer wrong-token',
+      },
+    );
     expect(r.status).toBe(401);
     expect(enterKey).not.toHaveBeenCalled();
   });
@@ -61,10 +66,15 @@ describe('office key page on 127.0.0.1', () => {
 
   it('refuses a cross-site POST even with the token', async () => {
     const { e, token } = await officeEnv();
-    const r = await post(e.port, '/api/office/key', { provider: 'anthropic', key: 'good' }, {
-      authorization: `Bearer ${token}`,
-      origin: 'https://evil.example.com',
-    });
+    const r = await post(
+      e.port,
+      '/api/office/key',
+      { provider: 'anthropic', key: 'good' },
+      {
+        authorization: `Bearer ${token}`,
+        origin: 'https://evil.example.com',
+      },
+    );
     expect(r.status).toBe(403);
   });
 
@@ -72,6 +82,8 @@ describe('office key page on 127.0.0.1', () => {
     const e = await makeEnv();
     open.push(await startApprovalsWindow(e.deps));
     expect(existsSync(join(e.dir, 'office-token'))).toBe(false);
-    expect((await http(e.port, '/api/office/state', { headers: { authorization: 'Bearer x' } })).status).toBe(404);
+    expect((await http(e.port, '/api/office/state', { headers: { authorization: 'Bearer x' } })).status).toBe(
+      404,
+    );
   });
 });

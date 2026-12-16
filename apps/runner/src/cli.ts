@@ -421,7 +421,9 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
                 office: {
                   enterKey: async (input) => {
                     const o = officeRunner(hostRef);
-                    return o ? o.enterKey(input) : { state: 'failed' as const, message: 'This PC did not connect.' };
+                    return o
+                      ? o.enterKey(input)
+                      : { state: 'failed' as const, message: 'This PC did not connect.' };
                   },
                   state: () =>
                     officeRunner(hostRef)?.state() ?? {
@@ -1682,7 +1684,10 @@ export function buildProgram(): Command {
       '--office',
       'office work only (Windows without the Linux feature): business agents on an AI API key, no files, no shell, no code work',
     )
-    .option('--office-reason <reason>', 'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed')
+    .option(
+      '--office-reason <reason>',
+      'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed',
+    )
     .option(...dataDirOpt)
     .action(pair);
   program

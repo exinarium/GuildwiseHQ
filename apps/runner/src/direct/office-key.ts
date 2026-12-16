@@ -38,7 +38,10 @@ function listRequest(
         init: { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } },
       };
     case 'openai':
-      return { url: 'https://api.openai.com/v1/models', init: { headers: { authorization: `Bearer ${key}` } } };
+      return {
+        url: 'https://api.openai.com/v1/models',
+        init: { headers: { authorization: `Bearer ${key}` } },
+      };
     case 'google':
       return {
         url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
@@ -66,10 +69,13 @@ export async function checkProviderKey(
     await res.body?.cancel().catch(() => undefined);
     if (res.status === 401 || res.status === 403 || res.status === 400)
       return { state: 'rejected', message: `${label} refused this key.` };
-    if (!res.ok) return { state: 'failed', message: `${label} answered HTTP ${res.status}. Try again in a moment.` };
+    if (!res.ok)
+      return { state: 'failed', message: `${label} answered HTTP ${res.status}. Try again in a moment.` };
     return { state: 'ok', provider, models: (directProvider(provider)?.models ?? []).map((m) => m.id) };
   } catch (err) {
-    const why = redact(err instanceof Error ? err.message : String(err)).split(key).join('[key]');
+    const why = redact(err instanceof Error ? err.message : String(err))
+      .split(key)
+      .join('[key]');
     return { state: 'failed', message: `Cannot reach ${label}: ${why}`.slice(0, 200) };
   }
 }
@@ -96,7 +102,8 @@ export async function enterOfficeKey(
   if (key.length > 8000) return { state: 'rejected', message: 'That is not an API key.' };
   if (provider === 'openai-compatible' && !input.baseUrl?.trim())
     return { state: 'failed', message: 'Enter the endpoint (base URL).' };
-  if (!deps.publicKey.publicKey) return { state: 'failed', message: 'This runner cannot seal keys: update it.' };
+  if (!deps.publicKey.publicKey)
+    return { state: 'failed', message: 'This runner cannot seal keys: update it.' };
   // known before the first await, so no log line written while the check runs can carry it
   registerSecret(key);
   const checked = await checkProviderKey(provider, key, {

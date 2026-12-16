@@ -10,7 +10,14 @@ import { buildToolSet, callRpc, capToolResult, type IpcTarget, resultText, ToolR
  * and the server's permission check decide what is allowed. There is no file, shell, git, repository or DevOps tool, by
  * construction: the model cannot ask for one.
  */
-export const OFFICE_SHIFT_TOOL_NAMES = ['card_show', 'comment', 'report', 'skill_show', 'skill_list', 'ledger_search'];
+export const OFFICE_SHIFT_TOOL_NAMES = [
+  'card_show',
+  'comment',
+  'report',
+  'skill_show',
+  'skill_list',
+  'ledger_search',
+];
 
 /** The name of the tool that ends the shift; a shift that never calls it exits 1. */
 export const OFFICE_REPORT_TOOL = 'report';
@@ -35,7 +42,9 @@ async function sendReport(ipc: IpcTarget, rep: ShiftReport, signal?: AbortSignal
     // empty body
   }
   if (res.status !== 200 || !body.accepted)
-    throw new ToolRefused(redact(body.message ?? body.error ?? `the report was rejected (HTTP ${res.status})`));
+    throw new ToolRefused(
+      redact(body.message ?? body.error ?? `the report was rejected (HTTP ${res.status})`),
+    );
   return body.message ?? 'Recorded.';
 }
 
@@ -57,7 +66,11 @@ export function officeShiftTools(ipc: IpcTarget, onReported: () => void, signal?
         'End the shift with one of the allowed outcomes of this stage (its id, as the instructions list them) and the note. The full text of the work goes in the note.',
       inputSchema: z.object({ outcomeId: z.string().min(1).max(64), note: z.string().min(1).max(100_000) }),
       execute: async ({ outcomeId, note }) => {
-        const msg = await sendReport(ipc, { kind: 'outcome', outcomeId, note, data: {} } as ShiftReport, signal);
+        const msg = await sendReport(
+          ipc,
+          { kind: 'outcome', outcomeId, note, data: {} } as ShiftReport,
+          signal,
+        );
         onReported();
         return msg;
       },

@@ -48,10 +48,13 @@ describe('office key check', () => {
 describe('enterOfficeKey', () => {
   it('stores the checked key sealed with the runner key, as the workstation own key', async () => {
     const { dir, keys, store } = rig();
-    const r = await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: answer(200) }, {
-      provider: 'anthropic',
-      key: KEY,
-    });
+    const r = await enterOfficeKey(
+      { store, publicKey: keys.publicKey, fetch: answer(200) },
+      {
+        provider: 'anthropic',
+        key: KEY,
+      },
+    );
     expect(r.state).toBe('ok');
     expect(store.get('anthropic')?.apiKey).toBe(KEY);
     expect(store.sourceOf('anthropic')).toBe('workstation');
@@ -59,15 +62,20 @@ describe('enterOfficeKey', () => {
     const files = readdirSync(join(dir, 'secrets')).map((f) => readFileSync(join(dir, 'secrets', f), 'utf8'));
     expect(files.join('\n')).not.toContain(KEY);
     // what the runner reports to the server about its keys carries no key
-    expect(JSON.stringify([store.reportKeys(), store.reportConfigured(), store.reportBackends()])).not.toContain(KEY);
+    expect(
+      JSON.stringify([store.reportKeys(), store.reportConfigured(), store.reportBackends()]),
+    ).not.toContain(KEY);
   });
 
   it('stores nothing when the provider refuses the key, so retry starts clean', async () => {
     const { keys, store } = rig();
-    const r = await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: answer(401) }, {
-      provider: 'anthropic',
-      key: KEY,
-    });
+    const r = await enterOfficeKey(
+      { store, publicKey: keys.publicKey, fetch: answer(401) },
+      {
+        provider: 'anthropic',
+        key: KEY,
+      },
+    );
     expect(r.state).toBe('rejected');
     expect(store.get('anthropic')).toBeUndefined();
   });
@@ -77,9 +85,10 @@ describe('enterOfficeKey', () => {
     const f = vi.fn(async () => {
       throw new Error('offline');
     });
-    expect((await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: f }, { provider: 'openai', key: KEY })).state).toBe(
-      'failed',
-    );
+    expect(
+      (await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: f }, { provider: 'openai', key: KEY }))
+        .state,
+    ).toBe('failed');
     expect(store.get('openai')).toBeUndefined();
   });
 
@@ -97,11 +106,17 @@ describe('enterOfficeKey', () => {
   it('refuses an unknown provider and an empty key without calling out', async () => {
     const { keys, store } = rig();
     const f = answer(200);
-    expect((await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: f }, { provider: 'mock', key: KEY })).state).toBe(
-      'failed',
-    );
     expect(
-      (await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: f }, { provider: 'openai', key: '  ' })).state,
+      (await enterOfficeKey({ store, publicKey: keys.publicKey, fetch: f }, { provider: 'mock', key: KEY }))
+        .state,
+    ).toBe('failed');
+    expect(
+      (
+        await enterOfficeKey(
+          { store, publicKey: keys.publicKey, fetch: f },
+          { provider: 'openai', key: '  ' },
+        )
+      ).state,
     ).toBe('rejected');
     expect(f).not.toHaveBeenCalled();
   });

@@ -41,15 +41,17 @@ export function officePairFields(office?: { reason?: OfficeReason }): {
 }
 
 /** Reads `--office` and `--office-reason` of `pair`: undefined for a full pairing; a reason without `--office` is refused. */
-export function parseOfficeFlags(o: { office?: boolean; officeReason?: string }): { reason?: OfficeReason } | undefined {
+export function parseOfficeFlags(o: {
+  office?: boolean;
+  officeReason?: string;
+}): { reason?: OfficeReason } | undefined {
   if (!o.office) {
     if (o.officeReason) throw new Error('--office-reason needs --office');
     return undefined;
   }
   if (o.officeReason === undefined) return {};
   const r = OfficeReasonSchema.safeParse(o.officeReason);
-  if (!r.success)
-    throw new Error(`--office-reason must be one of ${OfficeReasonSchema.options.join(', ')}`);
+  if (!r.success) throw new Error(`--office-reason must be one of ${OfficeReasonSchema.options.join(', ')}`);
   return { reason: r.data };
 }
 
@@ -131,7 +133,9 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
     workstationId: paired.workstationId,
     runnerToken: paired.runnerToken,
     mock: !!input.mock,
-    ...(input.office ? { mode: 'office' as const, ...(input.office.reason ? { officeReason: input.office.reason } : {}) } : {}),
+    ...(input.office
+      ? { mode: 'office' as const, ...(input.office.reason ? { officeReason: input.office.reason } : {}) }
+      : {}),
   });
   return { paired, added, ...(prev ? { previous: prev } : {}) };
 }

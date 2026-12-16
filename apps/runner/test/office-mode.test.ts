@@ -85,9 +85,13 @@ describe('office work only: shift guard', () => {
     expect(officeShiftRefusal('office', base)).toBeNull();
   });
   it('refuses code, DevOps and other runtimes with the office explanation', () => {
-    expect(officeShiftRefusal('office', { ...base, worktree: { repoId: 'r' } })).toMatch(/^office_only_workstation/);
+    expect(officeShiftRefusal('office', { ...base, worktree: { repoId: 'r' } })).toMatch(
+      /^office_only_workstation/,
+    );
     expect(officeShiftRefusal('office', { ...base, kind: 'devops' })).toMatch(/Linux feature/);
-    expect(officeShiftRefusal('office', { ...base, agent: { runtime: 'claude-code', isDevops: false } })).not.toBeNull();
+    expect(
+      officeShiftRefusal('office', { ...base, agent: { runtime: 'claude-code', isDevops: false } }),
+    ).not.toBeNull();
   });
   it('never refuses in full mode', () => {
     expect(officeShiftRefusal('full', { ...base, worktree: { repoId: 'r' } })).toBeNull();

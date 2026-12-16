@@ -106,7 +106,9 @@ describe('office shift on the model-only runtime', () => {
     expect(exitOf(evs)).toMatchObject({ code: 0 });
     expect(r.reports).toHaveLength(1);
     expect(JSON.stringify(r.reports[0])).toContain('"outcomeId":"handoff"');
-    const names = ((model.doStreamCalls[0]?.tools ?? []) as Array<{ name: string }>).map((t) => t.name).sort();
+    const names = ((model.doStreamCalls[0]?.tools ?? []) as Array<{ name: string }>)
+      .map((t) => t.name)
+      .sort();
     expect(names).toEqual(['card_show', 'comment', 'ledger_search', 'report', 'skill_list', 'skill_show']);
     // no file, shell, git or repository tool by construction
     expect(names.some((n) => /shell|bash|edit|write|read_file|git|repo(?!rt)|exec/.test(n))).toBe(false);

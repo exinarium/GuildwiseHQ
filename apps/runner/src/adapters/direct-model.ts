@@ -14,8 +14,8 @@ import { withPromptCaching } from '../direct/cache.ts';
 import { guardedFetch, type Resolver } from '../direct/guarded-fetch.ts';
 import { ChatHistory, type HistoryMessage } from '../direct/history.ts';
 import { defaultModelFactory, type FetchLike, type ModelFactory, ModelLister } from '../direct/models.ts';
-import type { ProviderStore } from '../direct/store.ts';
 import { officeShiftTools } from '../direct/office-tools.ts';
+import type { ProviderStore } from '../direct/store.ts';
 import { buildToolSet, summarizeCall } from '../direct/tools.ts';
 import type { Logger } from '../log.ts';
 import { nullLogger } from '../log.ts';
@@ -227,7 +227,9 @@ export class DirectModelAdapter implements RuntimeAdapter {
     const ipcUrl = input.env?.AOM_IPC_URL;
     const ipcToken = input.env?.AOM_SHIFT_TOKEN;
     if (!ipcUrl || !ipcToken || !input.prompt)
-      throw new Error('the direct-model runtime has no shell or edit tools: it cannot work cards without the runner IPC');
+      throw new Error(
+        'the direct-model runtime has no shell or edit tools: it cannot work cards without the runner IPC',
+      );
     let reported = false;
     return this.run({
       agentModel: input.agent.model,

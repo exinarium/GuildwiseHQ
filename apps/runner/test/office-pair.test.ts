@@ -45,7 +45,10 @@ describe('pair --office', () => {
   it('a full pairing sends no office fields and ends an earlier office mode (the upgrade path)', async () => {
     const root = tmp('aom-office-');
     const server = await FakeServer.start({
-      pairResponse: () => ({ status: 200, body: { workstationId: WS, runnerToken: 'aomr_y', relinked: true } }),
+      pairResponse: () => ({
+        status: 200,
+        body: { workstationId: WS, runnerToken: 'aomr_y', relinked: true },
+      }),
     });
     try {
       addPairing(root, {

@@ -421,7 +421,8 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     // ---- office work only: the key page's calls, with the one-time token the installer opened the page with
     if (path === '/api/office/key' || path === '/api/office/state') {
       if (!deps.office || !officeToken) return send(res, 404, { error: 'not found' });
-      if (!tokenMatches(bearer(req), officeToken)) return send(res, 401, { error: 'open the page from the setup link' });
+      if (!tokenMatches(bearer(req), officeToken))
+        return send(res, 401, { error: 'open the page from the setup link' });
       if (method === 'GET' && path === '/api/office/state') return send(res, 200, deps.office.state());
       if (method === 'POST' && path === '/api/office/key') {
         const body = await jsonBody(req, res);
