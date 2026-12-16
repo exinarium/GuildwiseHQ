@@ -23,7 +23,7 @@ export type CommitAs = z.infer<typeof CommitAsSchema>;
 export const SetCommitAsRequestSchema = z.object({ commitAs: CommitAsSchema.nullable() });
 export type SetCommitAsRequest = z.infer<typeof SetCommitAsRequestSchema>;
 
-export const COMMIT_IDENTITY_SOURCES = ['project', 'repo', 'global', 'system', 'app'] as const;
+export const COMMIT_IDENTITY_SOURCES = ['project', 'repo', 'global', 'system', 'app', 'github'] as const;
 export const CommitIdentitySourceSchema = z.enum(COMMIT_IDENTITY_SOURCES);
 export type CommitIdentitySource = z.infer<typeof CommitIdentitySourceSchema>;
 
@@ -42,6 +42,7 @@ export const COMMIT_IDENTITY_SOURCE_LABEL: Record<CommitIdentitySource, string> 
   global: "the workstation's global git config",
   system: "the workstation's system git config",
   app: "the project's selected app",
+  github: 'the GitHub profile on this computer',
 };
 
 /** The message when no identity is set anywhere; names the three places to set it. */
