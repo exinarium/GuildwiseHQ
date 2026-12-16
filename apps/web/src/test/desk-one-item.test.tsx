@@ -53,7 +53,11 @@ function show(path: string, state: { open: DeskItemDto[] | Fail }) {
     [
       'GET /api/desk?',
       (c) =>
-        c.url.includes('status=closed') ? list([]) : state.open instanceof Fail ? state.open : list(state.open),
+        c.url.includes('status=closed')
+          ? list([])
+          : state.open instanceof Fail
+            ? state.open
+            : list(state.open),
     ],
   ]);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -156,7 +160,9 @@ describe('the Desk: list and one item', () => {
     expect(within(first).queryByTestId('desk-no-recommendation')).toBeNull();
     await user.click(screen.getByRole('button', { name: DESK_WORDS.next }));
     const second = await screen.findByTestId(`desk-item-${U(2)}`);
-    expect(within(second).getByTestId('desk-no-recommendation')).toHaveTextContent(DESK_WORDS.noRecommendation);
+    expect(within(second).getByTestId('desk-no-recommendation')).toHaveTextContent(
+      DESK_WORDS.noRecommendation,
+    );
     expect(within(second).queryByTestId('ceo-recommendation')).toBeNull();
   });
 

@@ -5,7 +5,7 @@ keywords: [desk, question, approval, blocking, standing order, ledger]
 order: 8
 ---
 
-The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). Items are split into two sections: **Waiting on you** first, then **For your information**. The header counts both ("2 waiting on you · 5 for your information"), and the filters apply to both sections.
+The **desk** is where every question and approval reaches you. Cards that wait on a question do not move forward until you answer. The **Desk** page shows every item waiting for you, with filters (**All**, **Blocking**, **Questions**, **Approvals**, **Notices**, **Handled by CEO**, **CEO decisions** and **Snoozed**) and a sort order (Priority, Oldest, Newest). The list shows one row per item (who asks, the question, the project, its age and its level), split into **Waiting on you** first, then **For your information**. The list header says how many wait ("2 waiting"), and the filters apply to both sections. On a computer the open item shows next to the list, one at a time; **Previous** and **Next** move through the list, and after you act on an item the next one opens. On a phone the list comes first; tap a row to open the item on its own page, and **All** takes you back. **History** lists what you decided, with the device each decision was made on.
 
 ## Desk items {#desk-items}
 
@@ -57,7 +57,7 @@ Only people who may answer see the form; on a card with the default policy only 
 
 **Mark all as read** in the For your information header dismisses every item that section shows (within the active filter) in one click. The message says how many ("3 items marked as read") and **Undo** brings them all back. It never touches a Waiting on you item: the server checks each one again. Items whose Dismiss would decide something, such as a stopped release (Dismiss abandons it), a mapping question or a DevOps question (Dismiss refuses the request), keep their own buttons and stay.
 
-Dismissed items stay under **Answered and closed**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
+Dismissed items stay in **History**, marked **Dismissed**, with **Restore**. Restore puts the item back in the section it belongs in now. If the same thing happens again after you dismissed it, a new item shows on the desk.
 
 ## Waiting on a workstation {#workstation-holds}
 

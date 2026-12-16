@@ -107,8 +107,8 @@ import {
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
-import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { currentEndpoint } from '../lib/push.ts';
+import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 import { DESK_WORDS } from './desk/words.ts';
@@ -461,7 +461,9 @@ export function Desk() {
                   </h3>
                   {sections.waiting.length === 0 ? (
                     <p className="px-1 text-sm text-muted" data-testid="desk-waiting-empty">
-                      {filterKey === 'all' ? 'Nothing is waiting on you' : 'No waiting items match this filter'}
+                      {filterKey === 'all'
+                        ? 'Nothing is waiting on you'
+                        : 'No waiting items match this filter'}
                     </p>
                   ) : (
                     <ol className="flex flex-col gap-1" aria-label="Waiting on you items">
@@ -473,7 +475,10 @@ export function Desk() {
               {showSections && sections.fyi.length > 0 && (
                 <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
                   <div className="mb-1 flex items-center gap-2 px-1">
-                    <h3 id="desk-fyi-heading" className="flex items-center gap-2 text-xs font-semibold text-muted">
+                    <h3
+                      id="desk-fyi-heading"
+                      className="flex items-center gap-2 text-xs font-semibold text-muted"
+                    >
                       For your information
                       <span
                         className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
@@ -562,7 +567,9 @@ function ClosedByCeo({ items }: { items: DeskItemDto[] }) {
               <Panel padding="compact">
                 <p className="text-base font-medium text-fg">{i.title}</p>
                 <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
-                  <span data-testid="desk-closed-status">{i.status === 'dismissed' ? 'Dismissed' : i.status}</span>
+                  <span data-testid="desk-closed-status">
+                    {i.status === 'dismissed' ? 'Dismissed' : i.status}
+                  </span>
                   <AgentAnsweredBy item={i} />
                   <span>· {formatDateTime(i.answeredAt)}</span>
                 </p>
@@ -715,7 +722,11 @@ export function DeskListRow({
       className={cx(
         'flex min-h-14 w-full items-center gap-3 rounded-control border-l-[3px] p-2 text-left hover:bg-sunken active:bg-sunken',
         selected && 'bg-brand-soft hover:bg-brand-soft',
-        item.urgent ? 'border-l-danger-fill' : isWaiting(item) ? 'border-l-warning-fill' : 'border-l-transparent',
+        item.urgent
+          ? 'border-l-danger-fill'
+          : isWaiting(item)
+            ? 'border-l-warning-fill'
+            : 'border-l-transparent',
       )}
     >
       <AskerFace item={item} size={32} />
