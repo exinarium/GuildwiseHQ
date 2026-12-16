@@ -1,6 +1,15 @@
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GH_CLI_PIN, type GhPin } from '@aom/shared';
@@ -48,7 +57,10 @@ describe('rendered installers bring the pinned gh', () => {
   it('the default pin is the shared one; a digest that is not pinned renders empty', () => {
     const sh = renderBash('linux', base);
     expect(sh).toContain(`GH_VERSION='${GH_CLI_PIN.version}'`);
-    const bad: GhPin = { ...PINNED, files: { ...PINNED.files, 'linux-x64': { file: 'x.tar.gz', sha256: 'nope' } } };
+    const bad: GhPin = {
+      ...PINNED,
+      files: { ...PINNED.files, 'linux-x64': { file: 'x.tar.gz', sha256: 'nope' } },
+    };
     expect(renderBash('linux', { ...base, gh: bad })).toContain("GH_SHA256_LINUX_X64=''");
   });
 

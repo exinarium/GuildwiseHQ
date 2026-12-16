@@ -156,6 +156,7 @@ export class GitHubForge implements Forge {
         `credential.https://${this.host}.helper=`,
         '-c',
         `credential.https://${this.host}.helper=${privateGhFor(this.host)?.helper ?? `!${this.bin} auth git-credential`}`,
+        ...(privateGhFor(this.host) ? ['-c', `credential.https://${this.host}.useHttpPath=true`] : []),
       ],
       env: {},
     };

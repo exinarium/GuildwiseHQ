@@ -55,12 +55,16 @@ describe('GitHub sign-in payloads hold no credential', () => {
 
   it('github.access is a runner command and checks owner and repository names', () => {
     expect(CommandPayloadSchemas['github.access']).toBe(GitHubAccessPayloadSchema);
-    expect(GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'chosen', repos: ['sam/app'] } }).success).toBe(
-      true,
+    expect(
+      GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'chosen', repos: ['sam/app'] } }).success,
+    ).toBe(true);
+    expect(GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'chosen', repos: ['../x'] } }).success).toBe(
+      false,
     );
-    expect(GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'chosen', repos: ['../x'] } }).success).toBe(false);
     expect(GitHubAccessPayloadSchema.safeParse({ defaultOwner: 'a b' }).success).toBe(false);
-    expect(GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'everything', repos: [] } }).success).toBe(false);
+    expect(GitHubAccessPayloadSchema.safeParse({ limit: { mode: 'everything', repos: [] } }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -79,7 +83,12 @@ describe('gh pin', () => {
       files: { ...GH_CLI_PIN.files, 'linux-x64': { file: 'gh.tar.gz', sha256: 'abc' } },
     };
     expect(ghAsset('linux', 'x64', pin)).toBeNull();
-    expect(ghAsset('linux', 'x64', { ...pin, files: { ...pin.files, 'linux-x64': { file: 'g', sha256: 'f'.repeat(64) } } })).toEqual({
+    expect(
+      ghAsset('linux', 'x64', {
+        ...pin,
+        files: { ...pin.files, 'linux-x64': { file: 'g', sha256: 'f'.repeat(64) } },
+      }),
+    ).toEqual({
       file: 'g',
       sha256: 'f'.repeat(64),
     });

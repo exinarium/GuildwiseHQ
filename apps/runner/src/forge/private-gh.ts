@@ -76,9 +76,22 @@ export function ghLogoutArgs(host: string): string[] {
  * The git credential helper value for a private host: the private gh with its own config. Shell-quoted for git's `!`
  * form. Never `gh auth setup-git` (that writes the user's git config).
  */
-export function privateCredentialHelper(p: PrivateGhPaths): string {
+export function privateCredentialHelper(p: PrivateGhPaths, runner?: string[]): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  // with the runner's own command: `guildwise-runner git-credential` checks the limit first, then asks the private gh
+  if (runner?.length)
+    return `!${[...runner, 'git-credential', '--data-dir', dirname(dirname(p.configDir))].map(q).join(' ')}`;
   return `!GH_CONFIG_DIR=${q(p.configDir)} GH_TOKEN= GITHUB_TOKEN= ${q(p.bin)} auth git-credential`;
+}
+
+/** Parses git's credential request (`key=value` lines). */
+export function parseCredentialRequest(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const i = line.indexOf('=');
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).replace(/\r$/, '');
+  }
+  return out;
 }
 
 /** The install plan of the pinned gh: verified archive, nothing linked. Null when this platform has no pinned digest. */
@@ -142,7 +155,11 @@ export function privateGhDoctorLine(s: {
 }
 
 /** Runs the private gh (doctor); exit code and combined output. */
-export type GhRun = (bin: string, args: string[], env: Record<string, string>) => Promise<{ exitCode: number; output: string }>;
+export type GhRun = (
+  bin: string,
+  args: string[],
+  env: Record<string, string>,
+) => Promise<{ exitCode: number; output: string }>;
 
 /**
  * The doctor's GitHub state: private mode when `<dataDir>/github-access.json` has a github.com record, else legacy (the
@@ -155,10 +172,9 @@ export async function githubDoctorLine(
 ): Promise<{ ok: boolean; text: string }> {
   const host = 'github.com';
   if (o.mode === 'legacy') {
-    const r = await run(o.systemGh ?? 'gh', ['auth', 'status', '--hostname', host], { ...process.env } as Record<
-      string,
-      string
-    >).catch(() => ({ exitCode: 127, output: '' }));
+    const r = await run(o.systemGh ?? 'gh', ['auth', 'status', '--hostname', host], {
+      ...process.env,
+    } as Record<string, string>).catch(() => ({ exitCode: 127, output: '' }));
     return privateGhDoctorLine({ mode: 'legacy', installed: r.exitCode !== 127, signedIn: r.exitCode === 0 });
   }
   const p = privateGhPaths(dataDir);
@@ -168,7 +184,8 @@ export async function githubDoctorLine(
     exitCode: 1,
     output: '',
   }));
-  const expired = r.exitCode !== 0 && /invalid|expired|token .*(no longer|revoked)|re-?authenticate/i.test(r.output);
+  const expired =
+    r.exitCode !== 0 && /invalid|expired|token .*(no longer|revoked)|re-?authenticate/i.test(r.output);
   return privateGhDoctorLine({
     mode: 'private',
     installed: true,

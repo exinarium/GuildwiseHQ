@@ -54,7 +54,11 @@ describe('Commit as from the GitHub profile (lowest level)', () => {
     execFileSync('git', ['-C', d, 'config', 'user.name', 'Repo Person']);
     execFileSync('git', ['-C', d, 'config', 'user.email', 'repo@example.test']);
     setGitHubIdentity(() => PROFILE);
-    expect(await resolveCommitIdentity(d)).toEqual({ name: 'Repo Person', email: 'repo@example.test', source: 'repo' });
+    expect(await resolveCommitIdentity(d)).toEqual({
+      name: 'Repo Person',
+      email: 'repo@example.test',
+      source: 'repo',
+    });
   });
 
   it('never overrides the project setting', async () => {
@@ -106,8 +110,12 @@ describe('doctor GitHub line', () => {
 
   it('is red "not signed in" before sign-in and after disconnect', async () => {
     const d = withGh();
-    expect((await githubDoctorLine(d, ok, { mode: 'private', connected: false })).text).toContain('not signed in');
-    expect((await githubDoctorLine(d, out, { mode: 'private', connected: true })).text).toContain('not signed in');
+    expect((await githubDoctorLine(d, ok, { mode: 'private', connected: false })).text).toContain(
+      'not signed in',
+    );
+    expect((await githubDoctorLine(d, out, { mode: 'private', connected: true })).text).toContain(
+      'not signed in',
+    );
   });
 
   it('is red "sign-in expired" for an invalid token', async () => {
@@ -163,21 +171,30 @@ describe('github.access changes (limit and default owner)', () => {
 
   it('refuses an owner outside the sign-in and any change while not connected', () => {
     const store = signedIn();
-    expect(applyAccessChange(store, 'github.com', { defaultOwner: 'someone-else' })).toMatchObject({ ok: false });
+    expect(applyAccessChange(store, 'github.com', { defaultOwner: 'someone-else' })).toMatchObject({
+      ok: false,
+    });
     recordDisconnect(store, 'github.com');
     expect(applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] } })).toEqual({
       ok: false,
       error: 'GitHub is not connected on this computer.',
     });
-    expect(applyAccessChange(memoryAccessStore(), 'github.com', { limit: { mode: 'all', repos: [] } }).ok).toBe(false);
+    expect(
+      applyAccessChange(memoryAccessStore(), 'github.com', { limit: { mode: 'all', repos: [] } }).ok,
+    ).toBe(false);
   });
 
   it('narrowing is not widening', () => {
     expect(widensLimit({ mode: 'all', repos: [] }, { mode: 'created', repos: [] })).toBe(false);
-    expect(widensLimit({ mode: 'chosen', repos: [{ fullName: 'a/b' }] }, { mode: 'chosen', repos: [{ fullName: 'A/B' }] })).toBe(
-      false,
+    expect(
+      widensLimit(
+        { mode: 'chosen', repos: [{ fullName: 'a/b' }] },
+        { mode: 'chosen', repos: [{ fullName: 'A/B' }] },
+      ),
+    ).toBe(false);
+    expect(widensLimit({ mode: 'chosen', repos: [] }, { mode: 'chosen', repos: [{ fullName: 'a/c' }] })).toBe(
+      true,
     );
-    expect(widensLimit({ mode: 'chosen', repos: [] }, { mode: 'chosen', repos: [{ fullName: 'a/c' }] })).toBe(true);
   });
 
   it('no record means no facts (legacy mode)', () => {

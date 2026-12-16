@@ -25,8 +25,8 @@ import {
 } from '../src/forge/repo-limit.ts';
 import type { ForgeEnv } from '../src/forge/types.ts';
 import { pushFrom } from '../src/git/merge-repo.ts';
-import { RepoCloner } from '../src/repo/clone.ts';
 import { ghFailReason, ghFailWords, parseGhDeviceWithFailures } from '../src/integrations/github.ts';
+import { RepoCloner } from '../src/repo/clone.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
 
 /** An executor that fails the test when anything is spawned: a refusal must come before the network. */
@@ -309,11 +309,20 @@ describe('entry points refuse before any network call (clone, push, create × ea
       else bind(mode, { connected: false });
       const dir = mkdtempSync(join(tmpdir(), 'limit-push-'));
       execFileSync('git', ['init', '-q', '--bare', dir]);
-      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', OUTSIDE[mode] ?? 'https://github.com/sam/made-here.git']);
+      execFileSync('git', [
+        '-C',
+        dir,
+        'remote',
+        'add',
+        'origin',
+        OUTSIDE[mode] ?? 'https://github.com/sam/made-here.git',
+      ]);
       const auth = vi.fn(async () => ({ args: [], env: {} }));
       const r = await pushFrom({ path: dir, clone: dir }, 'a'.repeat(40), 'refs/heads/main', { auth });
       expect(r.exitCode).toBe(1);
-      expect(r.stderr).toContain(OUTSIDE[mode] ? 'acme/secret is outside where the team may work' : 'not connected');
+      expect(r.stderr).toContain(
+        OUTSIDE[mode] ? 'acme/secret is outside where the team may work' : 'not connected',
+      );
       expect(auth).not.toHaveBeenCalled();
       rmSync(dir, { recursive: true, force: true });
     });

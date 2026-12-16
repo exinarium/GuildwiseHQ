@@ -106,6 +106,11 @@ export async function requestGitHubAccess(
     [workstationId, user.id],
   );
   if (!w) throw notFound('workstation not found');
-  await enqueueRunnerCommand(ctx.pool, workstationId, 'github.access', body as unknown as Record<string, unknown>);
+  await enqueueRunnerCommand(
+    ctx.pool,
+    workstationId,
+    'github.access',
+    body as unknown as Record<string, unknown>,
+  );
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }

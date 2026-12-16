@@ -51,7 +51,10 @@ function ghLines(pin: GhPin): string[] {
   for (const k of GH_PLATFORMS) {
     const f = pin.files[k];
     const v = k.toUpperCase().replace('-', '_');
-    lines.push(`GH_FILE_${v}=${shq(f.file)}`, `GH_SHA256_${v}=${shq(isPinnedDigest(f.sha256) ? f.sha256 : '')}`);
+    lines.push(
+      `GH_FILE_${v}=${shq(f.file)}`,
+      `GH_SHA256_${v}=${shq(isPinnedDigest(f.sha256) ? f.sha256 : '')}`,
+    );
   }
   return lines;
 }

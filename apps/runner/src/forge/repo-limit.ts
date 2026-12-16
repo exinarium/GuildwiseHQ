@@ -157,11 +157,19 @@ export type RepoLimitCheck = (op: RepoOp, target: RepoTarget) => LimitVerdict;
  * The runner's record, bound once at start (`bindRepoLimit`). Unbound (tests of other code, tools that do not start a
  * runner) means no record: legacy mode.
  */
-let bound: { store: AccessStore; computer?: string; gh?: PrivateGhPaths } | null = null;
+let bound: { store: AccessStore; computer?: string; gh?: PrivateGhPaths; runner?: string[] } | null = null;
 
 /** Binds the runner's record, its name and its private gh (at start). `null` unbinds (tests). */
-export function bindRepoLimit(store: AccessStore | null, computer?: string, gh?: PrivateGhPaths): void {
-  bound = store ? { store, ...(computer ? { computer } : {}), ...(gh ? { gh } : {}) } : null;
+export function bindRepoLimit(
+  store: AccessStore | null,
+  computer?: string,
+  gh?: PrivateGhPaths,
+  /** The runner's own command: clones then get `guildwise-runner git-credential`, which checks the limit first. */
+  runner?: string[],
+): void {
+  bound = store
+    ? { store, ...(computer ? { computer } : {}), ...(gh ? { gh } : {}), ...(runner ? { runner } : {}) }
+    : null;
 }
 
 /** The bound record (none when unbound). */
@@ -170,7 +178,10 @@ export function boundAccess(): AccessRead {
 }
 
 /** The "Commit as" kept for a connected host (from the GitHub profile or set by the user); null when none. */
-export function boundCommitAs(host = 'github.com', read: AccessRead = boundAccess()): { name: string; email: string } | null {
+export function boundCommitAs(
+  host = 'github.com',
+  read: AccessRead = boundAccess(),
+): { name: string; email: string } | null {
   if (read.kind !== 'ok') return null;
   const h = read.access.hosts[normHost(host)];
   if (!h?.connected || !h.commitAs) return null;
@@ -196,7 +207,7 @@ export function privateGhFor(
   return {
     bin: bound.gh.bin,
     env: privateGhEnv(bound.gh.configDir),
-    helper: privateCredentialHelper(bound.gh),
+    helper: privateCredentialHelper(bound.gh, bound.runner),
   };
 }
 

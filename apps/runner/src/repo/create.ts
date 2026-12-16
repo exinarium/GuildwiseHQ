@@ -248,6 +248,7 @@ export class RepoCreator {
             `credential.https://${host}.helper=`,
             '-c',
             `credential.https://${host}.helper=${this.helperFor(host)}`,
+            ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
           ];
 
     if (existsSync(target)) {
@@ -264,6 +265,8 @@ export class RepoCreator {
       // Later pushes (the finalize step) run plain git in this clone: keep gh's login for https there too.
       if (!useSsh && host)
         await this.git(target, ['config', `credential.https://${host}.helper`, this.helperFor(host)]);
+      if (!useSsh && host && privateGhFor(host))
+        await this.git(target, ['config', `credential.https://${host}.useHttpPath`, 'true']);
     }
 
     const published = await this.git(target, [...auth, 'ls-remote', '--heads', 'origin', p.branch]);

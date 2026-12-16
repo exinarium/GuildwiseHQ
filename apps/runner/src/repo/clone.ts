@@ -109,6 +109,8 @@ export class RepoCloner {
         `credential.https://${host}.helper=`,
         '-c',
         `credential.https://${host}.helper=${privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`}`,
+        // the limit check of the runner's helper needs the repository path
+        ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
       ],
       env: {},
     };
@@ -295,6 +297,8 @@ export class RepoCloner {
           ],
           target,
         );
+        if (privateGhFor(host))
+          await this.git(['config', `credential.https://${host}.useHttpPath`, 'true'], target);
       }
       if (isSshRemote(remoteUrl)) {
         const ssh = this.deps.forge?.().ssh;

@@ -46,7 +46,8 @@ beforeEach(() => {
       const method = init.method ?? 'GET';
       calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (url.endsWith(`/integrations/requests/${SID}`)) return json(session);
-      if (method === 'POST' && url.endsWith('/integrations/sessions')) return json({ id: SID, state: 'starting' }, 202);
+      if (method === 'POST' && url.endsWith('/integrations/sessions'))
+        return json({ id: SID, state: 'starting' }, 202);
       if (method === 'POST') return json({ id: 'x', state: 'pending' }, 202);
       return json({});
     }),
@@ -68,7 +69,9 @@ const wrap = (c?: GitConnection) =>
 describe('GitHubConnect', () => {
   it('not connected → code shown → approved → connected, without a reload', async () => {
     wrap();
-    expect(screen.getByTestId('github-empty')).toHaveTextContent('Approve in your browser. Takes about 20 seconds.');
+    expect(screen.getByTestId('github-empty')).toHaveTextContent(
+      'Approve in your browser. Takes about 20 seconds.',
+    );
     await userEvent.click(screen.getByTestId('github-connect'));
     const begin = calls.find((c) => c.method === 'POST' && c.url.endsWith('/integrations/sessions'));
     expect(begin?.body).toEqual({ kind: 'github', instance: 'github.com', method: 'device' });
@@ -86,7 +89,14 @@ describe('GitHubConnect', () => {
     );
     session = sessionReq({
       state: 'connected',
-      status: { kind: 'github', instance: 'github.com', state: 'connected', account: 'sam-okafor', checkedAt: NOW, scope: 'machine' },
+      status: {
+        kind: 'github',
+        instance: 'github.com',
+        state: 'connected',
+        account: 'sam-okafor',
+        checkedAt: NOW,
+        scope: 'machine',
+      },
     });
     expect(await screen.findByTestId('github-connected', {}, { timeout: 3000 })).toHaveTextContent(
       'GitHub is connected',
@@ -108,7 +118,8 @@ describe('GitHubConnect', () => {
     wrap();
     session = sessionReq({
       state: 'failed',
-      error: 'GitHub was not authorized. Nothing was connected. If that was a mistake, try again and choose Authorize.',
+      error:
+        'GitHub was not authorized. Nothing was connected. If that was a mistake, try again and choose Authorize.',
     });
     await userEvent.click(screen.getByTestId('github-connect'));
     const box = await screen.findByTestId('github-failed', {}, { timeout: 3000 });
@@ -118,7 +129,13 @@ describe('GitHubConnect', () => {
   });
 
   it('connected shows Disconnect, which removes the sign-in on the computer', async () => {
-    wrap({ provider: 'github', host: 'github.com', state: 'connected', account: 'sam-okafor', checkedAt: NOW });
+    wrap({
+      provider: 'github',
+      host: 'github.com',
+      state: 'connected',
+      account: 'sam-okafor',
+      checkedAt: NOW,
+    });
     await userEvent.click(screen.getByTestId('github-disconnect'));
     await waitFor(() => {
       const r = calls.find((c) => c.url.endsWith('/integrations/remove'));
@@ -130,7 +147,12 @@ describe('GitHubConnect', () => {
 describe('failed states', () => {
   it.each([
     ['expired', '', 'expired', 'Get a new code'],
-    ['failed', 'The code ran out before it was approved. Codes last a few minutes.', 'expired', 'Get a new code'],
+    [
+      'failed',
+      'The code ran out before it was approved. Codes last a few minutes.',
+      'expired',
+      'Get a new code',
+    ],
     ['cancelled', '', 'cancelled', 'Connect GitHub'],
     ['failed', "GitHub's sign-in tool is not on Sam’s PC yet.", 'gh_missing', 'Install it and try again'],
     ['failed', 'Sam’s PC could not reach GitHub. Check that it is online.', 'network', 'Try again'],

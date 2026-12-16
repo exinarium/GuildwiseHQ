@@ -407,7 +407,7 @@ import {
   ShiftSupervisor,
   type SupervisorDeps,
 } from './shifts/supervisor.ts';
-import { writeShims } from './shims.ts';
+import { selfCommand, writeShims } from './shims.ts';
 import { insideRoot, type PrepareExec, prepareRelease, RELEASE_PREP_DIR } from './signing/release-prepare.ts';
 import {
   ArtefactIndex,
@@ -860,7 +860,12 @@ export class Runner {
     // D1: the runner's private merge repositories (the only place it merges and pushes from)
     setMergeRepoRoot(join(this.paths.root, MERGE_REPO_DIR));
     // GWP-247: where the team may work on GitHub (kept on this computer) and the runner's own gh
-    bindRepoLimit(fileAccessStore(this.paths.root), hostname(), privateGhPaths(this.paths.root));
+    bindRepoLimit(
+      fileAccessStore(this.paths.root),
+      hostname(),
+      privateGhPaths(this.paths.root),
+      process.env.VITEST ? undefined : selfCommand('aom-runner'),
+    );
     setGitHubIdentity(() => boundCommitAs());
     // the merge repository's ssh command (lazy: forgeEnv is assigned further down)
     setMergeRepoSsh(() => this.forgeEnv.ssh);

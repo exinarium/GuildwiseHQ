@@ -239,7 +239,10 @@ export function applyAccessChange(
     change.defaultOwner &&
     !(h.owners ?? []).some((o) => o.toLowerCase() === change.defaultOwner?.toLowerCase())
   )
-    return { ok: false, error: `${change.defaultOwner} is not an account or organisation this sign-in can see.` };
+    return {
+      ok: false,
+      error: `${change.defaultOwner} is not an account or organisation this sign-in can see.`,
+    };
   let widened = false;
   const entry = updateHost(store, host, (cur) => {
     const limit: RepoLimit | undefined = change.limit

@@ -43,8 +43,8 @@ export function GitHubAccessCard({
       <fieldset>
         <legend className="font-medium text-fg">Where may the team work?</legend>
         <p className="mb-2 text-xs text-muted">
-          Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team touch. You
-          can change it any time.
+          Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team
+          touch. You can change it any time.
         </p>
         {GITHUB_LIMIT_MODES.map((m) => (
           <label key={m} className="flex items-start gap-2 py-1">
