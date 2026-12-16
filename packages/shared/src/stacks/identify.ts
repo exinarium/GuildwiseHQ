@@ -49,10 +49,11 @@ function dependencyNames(manifest: string, text: string): string[] {
     return [];
   }
   if (manifest === 'pyproject.toml') {
-    const m = /^\s*dependencies\s*=\s*\[([\s\S]*?)\]/m.exec(text);
+    // the array ends at the first `]` outside a quoted string ("uvicorn[standard]" has one inside)
+    const m = /^\s*dependencies\s*=\s*\[((?:"[^"\n]*"|'[^'\n]*'|[^\]"'])*)\]/m.exec(text);
     if (!m) return [];
-    return [...(m[1] ?? '').matchAll(/["']\s*([A-Za-z0-9][A-Za-z0-9._-]*)/g)].map((x) =>
-      normName(x[1] ?? ''),
+    return [...(m[1] ?? '').matchAll(/"\s*([A-Za-z0-9][A-Za-z0-9._-]*)|'\s*([A-Za-z0-9][A-Za-z0-9._-]*)/g)].map(
+      (x) => normName(x[1] ?? x[2] ?? ''),
     );
   }
   if (manifest === 'Gemfile')

@@ -132,6 +132,14 @@ describe('matchStarters', () => {
     expect(matchStarters(view(FIXTURES[id]))).toEqual([id]);
   });
 
+  it('reads pyproject dependencies after one with extras', () => {
+    const files = {
+      'manage.py': '',
+      'pyproject.toml': '[project]\ndependencies = [\n  "uvicorn[standard]>=0.3",\n  "Django==6.1.4",\n]\n',
+    };
+    expect(matchStarters(view(files))).toEqual(['django']);
+  });
+
   it('does not identify a repository with only a readme', () => {
     expect(matchStarters(view({ 'README.md': '# hi' }))).toEqual([]);
   });
