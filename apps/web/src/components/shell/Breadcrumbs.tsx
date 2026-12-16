@@ -63,6 +63,7 @@ export function crumbsFor(
         { label: 'Settings' },
       ],
     ],
+    ['/team', () => [{ label: 'Team' }]],
     ['/agents', () => [{ label: 'Team' }]],
     ['/hr', () => [{ label: 'Team' }]],
     ['/org/ceo', () => [{ label: 'Organization' }, { label: 'CEO' }]],

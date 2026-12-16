@@ -35,6 +35,8 @@
           "name": "Agents",
           "files": [
             "apps/web/src/pages/Agents.tsx",
+            "apps/web/src/pages/Team.tsx",
+            "apps/web/src/components/team/**",
             "apps/web/src/components/agents/**",
             "apps/web/src/components/hr/**"
           ]

@@ -90,6 +90,7 @@ const config = defineConfig({
     { name: 'outbox', testMatch: 'outbox.spec.ts', dependencies: ['intake'] },
     { name: 'public-analytics', testMatch: 'public-analytics.spec.ts' },
     { name: 'crews', testMatch: 'crews.spec.ts', dependencies: ['auth'] },
+    { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'org-designer', testMatch: 'org-designer.spec.ts', dependencies: ['intake'] },
     { name: 'phases', testMatch: 'phases.spec.ts', dependencies: ['intake'] },

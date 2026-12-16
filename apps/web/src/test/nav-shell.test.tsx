@@ -95,6 +95,7 @@ describe('the navigation model', () => {
     ['/p/P/backlog', 'projects'],
     ['/cards/P-1', 'projects'],
     ['/agents', 'agents'],
+    ['/team', 'agents'],
     ['/hr', 'agents'],
     ['/journeys/x', 'journeys'],
     ['/forms/x', 'forms'],
@@ -268,7 +269,7 @@ describe('the health line', () => {
     await waitFor(() => expect(state()).toBe('failed'));
     expect(screen.getByTestId('health-line')).toHaveTextContent('Could not check');
     expect(screen.getByTestId('health-line')).toHaveAttribute('href', '/settings');
-    expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute('href', '/agents');
+    expect(screen.getByRole('link', { name: 'Team' })).toHaveAttribute('href', '/team');
   });
 
   it('counts offline computers and holds as things to check, and links to Computers', async () => {
