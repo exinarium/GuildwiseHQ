@@ -26,21 +26,20 @@ State at 10:10 SAST, after the owner's second upload (the first check, at 08:00,
 | `files/gw2-boards-2-new-project.pdf` (stub) | GW2-boards-2-new-project.pdf | `docs/design/v2/GW2-boards-2-new-project.pdf` | `6644d33b711dcc77dfdd568eb41c36a228b552774027dfda5d8ed80975a84f9f` |
 | `files/gw2-boards-3-working-day.pdf` (stub) | GW2-boards-3-working-day.pdf | `docs/design/v2/GW2-boards-3-working-day.pdf` | `445fec4b87c6754062e0337201ed64b4c150d764967a5464f50ea296c00e4fb2` |
 | `files/gw2-boards-4-settings.pdf` (stub) | GW2-boards-4-settings.pdf | `docs/design/v2/GW2-boards-4-settings.pdf` | `63f8b0d9a1ea0bc5da274050ef3e1d2b2d794eb12bcb5f2bc762a9ef4d0a873b` |
-| **not in the vault** | GW2-boards-5-phone-and-watch.pdf | `docs/design/v2/GW2-boards-5-phone-and-watch.pdf` | (missing) |
+| `files/gw2-boards-5-phone-and-watch.pdf` (stub, arrived 10:10:59) | GW2-boards-5-phone-and-watch.pdf | `docs/design/v2/GW2-boards-5-phone-and-watch.pdf` | `718f8b5fa1d60c9bd59f9b7cc47104ef9d2d5f62b8fd1ee4da45b2f4daa83acf` |
 | `files/gw2-boards-png.zip` (stub `gw2-boards-png.md`) | GW2-boards-png.zip | `docs/design/v2/GW2-boards-png.zip` | `6490c5e03af500cdb60d3726ba43f30a27a7d72499ee023fd51e92085da45845` |
 | `files/gw2-prototype-source.zip` (stub `gw2-prototype-source.md`) | GW2-prototype-source.zip | `docs/design/v2/GW2-prototype-source.zip` | `d211a69ee76643d3ef8929bb250136a83a904fdc50804413994d2e801c5fd18f` |
 | `files/gw2-prototype.html` (stub `gw2-prototype.md`) | GW2-prototype.html | `docs/design/v2/GW2-prototype.html` | `dc2378793f3f4b32687ebe34ae623f98a742fa0405bcadfea9e34c9dc28b5f86` |
 | `files/gw2-round1-boards-corrected.zip` (stub `gw2-round1-boards-corrected.md`) | GW2-round1-boards-corrected.zip | `docs/design/v2/GW2-round1-boards-corrected.zip` | `7638314a9a67733300795a34061b7f08108ce20fd5ca98630b2136c26c6f134c` |
 
-That is **14 of the 15** files. `GW2-boards-5-phone-and-watch.pdf` (named in GW2-02-SCREENS, three times) has no
-stub and no binary. The requirements say to stop and ask the owner when a file is missing, so the build waits for
-it.
+That is **all 15** files (rechecked 10:12 SAST, after the owner's third upload). The fifth PDF also exists in the
+organization vault (`org/docs/files/`) with the same SHA-256; the source for the copy is the project vault only.
 
 **These checksums are a snapshot, not the reference.** Between the two checks the vault re-approved the five
 `gw2-01`..`gw2-05` documents and added `tags: ["gw2"]` to their front matter, which changed their bytes. The
 builder takes the checksums from the vault at copy time and compares those with the repo copies.
 
-Contents checked without unpacking: the four PDFs are PDF 1.4 with 8 pages each. `GW2-boards-png.zip` holds the 81
+Contents checked without unpacking: the five PDFs are PDF 1.4 with 8 pages each. `GW2-boards-png.zip` holds the 81
 round-2 boards as PNGs (`fr-` first run, `np-` new project, `w-` working day, `s-` settings, `p-` phone, `wt-` watch,
 `d-` devices). `GW2-prototype-source.zip` holds the prototype source (`src/*.js.txt`, `src/app.css`,
 `src/icons.json`, `build.py.txt`, `tools/e2e.js.txt` the click-through test, `tools/shots.js.txt` the board
@@ -87,8 +86,8 @@ is wanted. No other `http(s)://`, `fetch`, `XMLHttpRequest`, `@import` or extern
 - No Prettier, markdownlint, cspell, Husky or lint-staged in `package.json`; no pre-commit hook is configured.
 - `.gitattributes` has only `/CHANGELOG.md merge=union`; `core.autocrlf` is `false` here. Git stores the files as
   they are. Git detects the PDFs and zips as binary by their content (NUL bytes), so no `binary` attribute is needed.
-- No Git LFS in the repository; the files are committed as normal git files (about 18 MB for the
-  14 files present, plus the fifth PDF; this is accepted by the constraints).
+- No Git LFS in the repository; the files are committed as normal git files (about 19 MB for the
+  15 files; this is accepted by the constraints).
 - CI (`.github/workflows/ci.yml`) runs typecheck, `pnpm lint`, unit tests and `pnpm audit`. None reads `docs/`.
   Gitleaks uses default rules; the design files contain no credentials (the sample data is fictional names).
 
@@ -106,7 +105,7 @@ design files are not edited.
 | Option | Verdict |
 | --- | --- |
 | A. Copy the present files now, add the rest later | Rejected: the requirements say to stop and ask when a file is missing; a partial set would also break the "15 files and nothing else" criterion. |
-| B. Wait until all 15 are in the vault, then copy them in one change | **Chosen.** The owner chose this on 2026-12-16 ("I will upload the 7 missing files; build after they are in the vault"). Six arrived; `GW2-boards-5-phone-and-watch.pdf` is still outstanding. |
+| B. Wait until all 15 are in the vault, then copy them in one change | **Chosen.** The owner chose this on 2026-12-16 ("I will upload the 7 missing files; build after they are in the vault"). All 7 have arrived; the set is complete. |
 | C. Rebuild the PDFs from the prototype or the zip | Rejected: recreating owner files is forbidden. |
 | Strip the vault front matter from the Markdown files | Rejected: a rewrite, and the checksums would no longer match the vault. |
 | Unpack the zips into `boards/` to match the paths in GW2-04 | Rejected: unpacking is forbidden. |
@@ -129,7 +128,7 @@ docs/design/v2/
   GW2-boards-2-new-project.pdf
   GW2-boards-3-working-day.pdf
   GW2-boards-4-settings.pdf
-  GW2-boards-5-phone-and-watch.pdf   (not in the vault at 10:10; wait for it)
+  GW2-boards-5-phone-and-watch.pdf
   GW2-boards-png.zip
   GW2-prototype-source.zip
   GW2-prototype.html
@@ -207,10 +206,10 @@ Short, plain, no front matter. Sections:
 
 ## Risks
 
-- **Missing file (blocking)**: `GW2-boards-5-phone-and-watch.pdf` is not in the vault. The build cannot finish
-  until the owner uploads it.
+- **Set completeness**: all 15 were in the project vault at 10:12. If any is gone or renamed at build time, stop
+  and ask the owner.
 - **The vault copies can change** (a re-approval rewrites the front matter). Copy and checksum in the same step,
   and if the vault changes after the copy, copy again rather than editing.
-- Repository size grows by the zips and PDFs (about 18 MB plus the fifth PDF). Accepted by the constraints (no LFS).
+- Repository size grows by the zips and PDFs (about 19 MB). Accepted by the constraints (no LFS).
 - The headless offline check needs a browser; if none is available where this is built, it is left for the
   test step, and that is said plainly in the handoff.
