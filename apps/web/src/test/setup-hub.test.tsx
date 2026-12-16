@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { holdTourAt } from '../api/queries/setup.ts';
 import { FinishSetupCardView } from '../components/setup/FinishSetupCard.tsx';
 import { doneLine, failedLine, waitingLine } from '../components/setup/hubCopy.ts';
 import { SetupHub as SetupHubPage } from '../pages/SetupHub.tsx';
@@ -289,5 +290,21 @@ describe('landing', () => {
     for (const streamId of ['workstation-1', 'project-1', 'agent-1', 'org-1']) {
       expect(keysForEvent({ type: 'X', streamId, projectId: null })).toContainEqual(['setup-checklist']);
     }
+  });
+});
+
+describe('holdTourAt (first-login tour on `/`)', () => {
+  const landing = { hub: { landOnStart: true } };
+  const staying = { hub: { landOnStart: false } };
+  it('waits on `/` while the setup loads and while a new organization is about to go to /start', () => {
+    expect(holdTourAt('/', { isPending: true })).toBe(true);
+    expect(holdTourAt('/', { isPending: false, data: landing })).toBe(true);
+  });
+  it('lets the tour open on Home (`/`) of a set-up organization and anywhere else', () => {
+    expect(holdTourAt('/', { isPending: false, data: staying })).toBe(false);
+    expect(holdTourAt('/', { isPending: false, data: { hub: null } })).toBe(false);
+    expect(holdTourAt('/', { isPending: false })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: true })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: false, data: landing })).toBe(false);
   });
 });

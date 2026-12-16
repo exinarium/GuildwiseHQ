@@ -24,3 +24,17 @@ export function useSetupChecklist(enabled = true, opts: { live?: boolean } = {})
       : { staleTime: 15_000, refetchInterval: 60_000 }),
   });
 }
+
+/**
+ * Whether the first-login tour must wait on this address: `/` is Home for a set-up organization but sends a new one
+ * on to the bare setup hub, so the tour waits there until that is decided (the setup is loaded) and while the
+ * organization is about to leave for `/start`. Anywhere else, and on Home once it stays, the tour may open.
+ */
+export function holdTourAt(
+  pathname: string,
+  setup: { isPending: boolean; data?: { hub: { landOnStart: boolean } | null } },
+): boolean {
+  if (pathname !== '/') return false;
+  if (setup.isPending && !setup.data) return true;
+  return !!setup.data?.hub?.landOnStart;
+}

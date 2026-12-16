@@ -9,6 +9,7 @@ import { useCard } from '../../api/queries/cards.ts';
 import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { useDesk } from '../../api/queries/desk.ts';
+import { holdTourAt, useSetupChecklist } from '../../api/queries/setup.ts';
 import { useRelayOfflineNotice } from '../../api/queries/relay.ts';
 import { BRAND } from '../../brand.ts';
 import { useContact } from '../../extension/contact.tsx';
@@ -108,6 +109,7 @@ function Shell({ name, live }: { name: string; live: string }) {
   const isDesktop = useIsDesktop();
   const isTabletUp = useIsTabletUp();
   const { pathname, search } = useLocation();
+  const setup = useSetupChecklist();
   const [pref, setPref] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);
   const [chat, setChat] = useState(false);
@@ -266,7 +268,7 @@ function Shell({ name, live }: { name: string; live: string }) {
       mobile={!isTabletUp}
       onDrawer={setDrawer}
       onActive={setTourOn}
-      hold={pathname === '/'}
+      hold={holdTourAt(pathname, setup)}
     >
       <Tooltip.Provider delayDuration={300} skipDelayDuration={100}>
         <a
