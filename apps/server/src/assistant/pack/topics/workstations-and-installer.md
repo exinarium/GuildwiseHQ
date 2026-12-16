@@ -5,6 +5,7 @@ What a workstation is, the Add a workstation wizard, installing by hand, Claude 
 - Claude sign-in: The installer asks how agents should use Claude:
 - Installing by hand: Only needed when the guided setup is not an option:
 - Health checks: While the installer runs, this page lists the health checks as they finish: Node, git, Claude, the sandbox, Docker, yt-dlp, your repositories and server connectivity. Each shows ok, warn or fail. A fail means something is missing or broken and the line says what.…
+- The Guildwise app: The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
 - Shifts at once: Open a workstation and set Shifts at once: the runner's own value, a number or Unlimited. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
 - Shared package caches: Agents of one workstation share its package caches (NuGet, npm, pnpm, pip, Gradle, Maven, Go), kept in the runner's data folder, so each package is downloaded once. Packages already restored in your own NuGet folder are reused too, read-only.…
 - Agent toolchains: Agents use the tools found under your home (several .NET SDKs, Node, Go, Python, Java) and any the DevOps engineer registers. The Workstations page lists them; you can remove a registered one. A tool you want agents to have, such as .NET 10, is installed by asking DevOps.
