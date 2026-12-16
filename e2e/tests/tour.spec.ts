@@ -45,6 +45,11 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
   await page.getByLabel('Password').fill(TOURIST.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
 
+  // the tourist's organization has no project and setup is open: sign-in ends on the setup hub
+  await expect(page).toHaveURL(/\/start$/);
+  // the hub is a bare frame: no tour there; the tour opens on the first screen with the shell
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.goto('/desk');
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
   await expect(page.getByTestId('tour-title')).toHaveText('Watch the 3-minute getting-started video');
@@ -82,7 +87,7 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
 
   // ... and not on a new device (a fresh browser context)
   const other = await signedIn(browser);
-  await other.goto('/');
+  await other.goto('/desk');
   await expect(other.getByTestId('user-menu')).toBeVisible();
   await expect(other.getByTestId('tour')).toHaveCount(0);
   await other.context().close();
@@ -93,7 +98,7 @@ test('an interrupted tour does not pop up again on the next login; Escape closes
 }) => {
   await setTour('in_progress', 3);
   const page = await signedIn(browser);
-  await page.goto('/');
+  await page.goto('/desk');
   await expect(page.getByTestId('palette-button')).toBeVisible();
   await expect(page.getByTestId('tour')).toHaveCount(0);
   await page.goto('/help');
@@ -224,7 +229,7 @@ test('a ? hint explains a control and links to its article', async ({ browser })
 test('on a phone the tour opens the menu for the sidebar steps', async ({ browser }) => {
   await setTour('new');
   const page = await signedIn(browser, { mobile: true });
-  await page.goto('/');
+  await page.goto('/desk');
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
   await page.getByTestId('tour-next').click();

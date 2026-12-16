@@ -44,6 +44,7 @@ vi.mock('../api/queries/desk.ts', () => ({ useDesk: () => state.desk }));
 vi.mock('../api/queries/home.ts', () => ({ useHomeSummary: () => state.summary }));
 vi.mock('../api/queries/projects.ts', () => ({ useProjects: () => state.projects }));
 vi.mock('../hooks/useIsMobile.ts', () => ({ useIsMobile: () => state.mobile }));
+vi.mock('../components/setup/FinishSetupCard.tsx', () => ({ FinishSetupCard: () => null }));
 vi.mock('../components/Face.tsx', () => ({
   AgentAvatar: ({ name }: { name: string }) => <span>{name[0]}</span>,
 }));

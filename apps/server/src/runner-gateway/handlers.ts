@@ -329,7 +329,7 @@ export class RunnerHandlers {
         ]);
         return;
       case 'git.report':
-        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens);
+        await applyGitReport(this.ctx, conn.workstationId, msg.connections, msg.statusTokens, conn.userId);
         return;
       case 'integrations.report':
         await applyIntegrationsReport(this.ctx, conn.workstationId, msg);

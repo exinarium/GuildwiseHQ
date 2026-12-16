@@ -85,6 +85,20 @@ const toStep = (s: Row): InstallerStep => ({
   at: String(s.at),
 });
 
+/** The progress window for reports, also how long the setup hub follows an install. */
+export const INSTALLER_PROGRESS_WINDOW_MS = PROGRESS_WINDOW_MS;
+
+/** Where an installer session stands, from its row and how many doctor lines it reported. Pure. */
+export function installerSessionState(s: Row, doctorLines: number, now: Date): InstallerState {
+  const paired = !!(s.used_at || s.paired_at);
+  if (s.finished_at) return 'done';
+  if (paired && doctorLines > 0) return 'checking';
+  if (paired) return 'paired';
+  if (s.started_at) return 'running';
+  if (new Date(s.expires_at) <= now) return 'expired';
+  return 'waiting';
+}
+
 /** Where an install stands, for the wizard (owner only). */
 export async function installerStatus(ctx: Ctx, userId: string, id: string): Promise<InstallerStatus> {
   const s = await one(
@@ -102,14 +116,7 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     .filter((x) => x.step.startsWith('doctor:'))
     .map((x) => ({ ...x, step: x.step.slice(7) }));
   const steps = all.filter((x) => !x.step.startsWith('doctor:'));
-  const paired = !!(s.used_at || s.paired_at);
-  const now = ctx.clock.now();
-  let state: InstallerState = 'waiting';
-  if (s.finished_at) state = 'done';
-  else if (paired && doctor.length > 0) state = 'checking';
-  else if (paired) state = 'paired';
-  else if (s.started_at) state = 'running';
-  else if (new Date(s.expires_at) <= now) state = 'expired';
+  const state = installerSessionState(s, doctor.length, ctx.clock.now());
   return {
     id: s.id,
     os: s.os,

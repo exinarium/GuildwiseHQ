@@ -102,7 +102,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
     case 'shift':
       return [['card'], ['agents'], ['board'], ['hr'], ['metrics'], ['workstations'], ['home']];
     case 'agent':
-      return [['agents'], ['board'], ['card'], ['hr'], ['roles'], ['home']];
+      return [['agents'], ['board'], ['card'], ['hr'], ['roles'], ['home'], ['setup-checklist']];
     case 'role':
     case 'workflow':
     case 'departments':
@@ -117,6 +117,8 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['card'],
         ['relay'],
         ['storage'],
+        // pairing, connect, AI and code sign-ins: the setup hub's steps
+        ['setup-checklist'],
         ['home'],
       ];
     case 'form':
@@ -163,6 +165,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['phases'],
         ['interests'],
         ['digest'],
+        ['setup-checklist'],
         ['home'],
       ];
     case 'org':
@@ -183,6 +186,7 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         ['roles'],
         ['reporting'],
         ['platform'],
+        ['setup-checklist'],
       ];
     case 'user':
     case 'invitation':
