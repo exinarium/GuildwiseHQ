@@ -1,4 +1,5 @@
 import {
+  AnswerSettingUpdateSchema,
   type PushConfig,
   type PushPayload,
   PushPreferencesSchema,
@@ -11,6 +12,7 @@ import { requireOrg, requireUser } from '../auth/guards.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, rows } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
+import { answerSettingFor, saveAnswerSetting } from '../push/answer-setting.ts';
 import { loadPreferences, savePreferences } from '../push/prefs.ts';
 import { addSubscription, badgeCountFor, deviceLabel, sendToUser } from '../push/sender.ts';
 import { typed } from './util.ts';
@@ -89,6 +91,16 @@ export function pushRoutes(ctx: Ctx) {
     app.put('/api/push/preferences', { schema: { body: PushPreferencesUpdateSchema } }, async (req) => {
       const a = await requireOrg(ctx, req);
       return PushPreferencesSchema.parse(await savePreferences(ctx, a.session.user.id, a.orgId, req.body));
+    });
+
+    // "Answer from notifications": per person, every device; on by default once a phone is added.
+    app.get('/api/push/answer-setting', async (req) => {
+      const s = await requireUser(ctx, req);
+      return answerSettingFor(ctx, s.user.id);
+    });
+    app.put('/api/push/answer-setting', { schema: { body: AnswerSettingUpdateSchema } }, async (req) => {
+      const s = await requireUser(ctx, req);
+      return saveAnswerSetting(ctx, s.user.id, req.body.enabled);
     });
 
     app.post('/api/push/test', async (req) => {

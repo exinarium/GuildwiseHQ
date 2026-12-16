@@ -38,7 +38,7 @@ test('the bottom tab bar replaces the sidebar and reaches Home, Projects, Desk, 
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByTestId('tab-projects')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('tab-team').click();
-  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page).toHaveURL(/\/team$/);
   await expect(page.getByTestId('tab-team')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('tab-desk').click();
   await expect(page).toHaveURL(/\/desk$/);

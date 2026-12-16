@@ -379,9 +379,17 @@ export function toDeskDto(
       r.subkind === CI_BLOCKED_SUBKIND ||
       r.subkind === 'video_manual_post' ||
       r.kind === 'tool' ||
+      r.subkind === 'ceo_recommendation' ||
       JOURNEY_DESK_SUBKINDS.has(r.subkind))
       ? {
           data: {
+            // Ada's proposal: which action it is (the Team page picks the hires), nothing of its parameters
+            ...(r.subkind === 'ceo_recommendation'
+              ? {
+                  ...(typeof r.data.class === 'string' ? { actionClass: r.data.class.slice(0, 60) } : {}),
+                  ...(typeof r.data.action === 'string' ? { action: r.data.action.slice(0, 60) } : {}),
+                }
+              : {}),
             // A release waiting for its signature: what the Desk needs to open the release sheet
             ...(r.subkind === RELEASE_SIGNATURE_SUBKIND
               ? {
