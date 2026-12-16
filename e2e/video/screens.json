@@ -348,5 +348,10 @@
       ]
     }
   },
-  "planned": {}
+  "planned": {
+    "home": {
+      "title": "Home",
+      "pages": ["apps/web/src/pages/Home.tsx", "apps/web/src/components/home/**"]
+    }
+  }
 }

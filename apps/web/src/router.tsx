@@ -1,6 +1,6 @@
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router';
 import { useInterests } from './api/queries/interests.ts';
-import { useProjects } from './api/queries/projects.ts';
 import { useSetupChecklist } from './api/queries/setup.ts';
 import { DevOnly } from './components/DevOnly.tsx';
 import { RequireAuth } from './components/Layout.tsx';
@@ -11,7 +11,6 @@ import { PullRequests } from './components/pull-requests/PullRequestsPage.tsx';
 import { RouteError } from './components/RouteError.tsx';
 import { PageSkeleton } from './components/ui.tsx';
 import { ext } from './extension/index.ts';
-import { getLastProjectKey } from './lib/lastProject.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
@@ -87,17 +86,13 @@ import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 import { Workstations } from './pages/Workstations.tsx';
 
 /**
- * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else to their last board, or
- * the projects page.
+ * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
  */
-export function RootRedirect() {
-  const projects = useProjects();
+export function RootRedirect({ children }: { children?: ReactNode }) {
   const setup = useSetupChecklist();
-  if (projects.isPending || setup.isPending) return <PageSkeleton label="Loading" />;
+  if (setup.isPending) return <PageSkeleton label="Loading" />;
   if (setup.data?.hub?.landOnStart) return <Navigate to="/start" replace />;
-  const last = getLastProjectKey();
-  const key = projects.data?.find((p) => p.key === last)?.key ?? projects.data?.[0]?.key;
-  return <Navigate to={key ? `/p/${key}/board` : '/projects'} replace />;
+  return <>{children ?? <Home />}</>;
 }
 
 /**
@@ -136,7 +131,7 @@ export const routes = [
     errorElement: <RouteError />,
     children: [
       { path: '/', element: <RootRedirect /> },
-      { path: '/home', element: <Home /> },
+      { path: '/home', element: <Navigate to="/" replace /> },
       ...(ext.gatePath ? [{ path: ext.gatePath, element: null }] : []),
       ...(ext.appRoutes ?? []),
       { path: '/p/:projectKey/board', element: <Board /> },

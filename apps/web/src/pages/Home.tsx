@@ -1,64 +1,113 @@
-import { Link } from 'react-router';
+import { useLocation } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
+import { useDesk } from '../api/queries/desk.ts';
+import { useHomeSummary } from '../api/queries/home.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { SectionBoundary, SectionFailed, SectionLoading } from '../components/home/SectionState.tsx';
+import {
+  CurrentProjectHero,
+  Greeting,
+  HomeEmpty,
+  HomeProjects,
+  HomeStats,
+  LiveNow,
+  NeedsYouBanner,
+} from '../components/home/sections.tsx';
 import { FinishSetupCard } from '../components/setup/FinishSetupCard.tsx';
-import { ButtonLink, EmptyState, ListSkeleton } from '../components/ui.tsx';
-import { useCanManageOrg } from '../lib/orgRole.ts';
-import { usePageTitle } from '../lib/usePageTitle.ts';
+import { pickCurrentProject } from '../components/shell/useCurrentProject.ts';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 
-export function greeting(now: Date): string {
-  const h = now.getHours();
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-}
-
-/** `/home` (board w-01): the day's greeting, the "Finish setting up" card while setup is open, and the projects. */
+/**
+ * Home (GW2-01-SPEC s5.11, boards w-01 to w-03 and p-01): does anything need me, and is the team working? Each section
+ * reads its own query and shows its own waiting and failed state, so one failure never blanks the page.
+ */
 export function Home() {
-  usePageTitle('Home');
   const me = useMe();
-  const projects = useProjects();
-  const manager = useCanManageOrg();
-  const now = new Date();
-  const first = (me.data?.user.displayName ?? '').trim().split(/\s+/)[0] ?? '';
-  const date = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  const list = projects.data ?? [];
-  return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-subtle uppercase">{date}</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-fg">
-          {greeting(now)}
-          {first ? `, ${first}` : ''}
-        </h1>
+  const desk = useDesk();
+  const summary = useHomeSummary();
+  const {
+    project,
+    projects,
+    isPending: projectsPending,
+    projectsQuery,
+  } = useHomeProjects(me.data?.activeOrg?.id ?? null, me.isPending);
+  const phone = useIsMobile();
+  const hasProject = projects.length > 0;
+
+  const banner = desk.isPending ? (
+    <SectionLoading label="Needs you" rows={1} />
+  ) : desk.isError ? (
+    <SectionFailed what="your Desk" onRetry={() => void desk.refetch()} />
+  ) : (
+    <NeedsYouBanner count={desk.data.counts.open} items={desk.data.items} hasProject={hasProject} />
+  );
+
+  const stats = summary.isPending ? (
+    <SectionLoading label="Stats" rows={4} />
+  ) : summary.isError ? (
+    <SectionFailed what="the stats" onRetry={() => void summary.refetch()} />
+  ) : (
+    <HomeStats summary={summary.data} />
+  );
+
+  const live = summary.isPending ? (
+    <SectionLoading label="Live now" />
+  ) : summary.isError ? (
+    <SectionFailed what="Live now" onRetry={() => void summary.refetch()} />
+  ) : (
+    <LiveNow live={summary.data.live} working={summary.data.agents.working} />
+  );
+
+  let body = null;
+  if (projectsPending) body = null;
+  else if (projectsQuery.isError)
+    body = <SectionFailed what="your projects" onRetry={() => void projectsQuery.refetch()} />;
+  else if (!hasProject || !project)
+    body = (
+      <SectionBoundary what="Home">
+        <HomeEmpty />
+      </SectionBoundary>
+    );
+  else
+    body = (
+      <div className={phone ? 'flex flex-col gap-4' : 'grid grid-cols-2 gap-4'} data-testid="home-grid">
+        <SectionBoundary what="the current project">
+          <CurrentProjectHero
+            project={project}
+            progress={summary.data?.projects.find((p) => p.projectId === project.id)}
+          />
+        </SectionBoundary>
+        <SectionBoundary what="the stats">{stats}</SectionBoundary>
+        <SectionBoundary what="your projects">
+          <HomeProjects projects={projects} progress={summary.data?.projects} desk={desk.data?.items ?? []} />
+        </SectionBoundary>
+        <SectionBoundary what="Live now">{live}</SectionBoundary>
       </div>
+    );
+
+  return (
+    <div className="mx-auto flex max-w-5xl flex-col gap-4 p-4" data-testid="home">
+      <Greeting name={me.data?.user.displayName} now={new Date()} />
       <FinishSetupCard />
-      {projects.isPending ? (
-        <ListSkeleton />
-      ) : list.length === 0 ? (
-        <EmptyState
-          title="Your organization is empty, for now"
-          description="Tell Ada what you want to build. She plans it, hires the team and gets a first version running on your computer."
-          action={
-            manager ? (
-              <ButtonLink to="/projects?new=1" variant="primary">
-                Start your first project
-              </ButtonLink>
-            ) : undefined
-          }
-        />
-      ) : (
-        <ul
-          className="divide-y divide-line rounded-card border border-line bg-surface"
-          data-testid="home-projects"
-        >
-          {list.map((p) => (
-            <li key={p.id}>
-              <Link to={`/p/${p.key}/board`} className="block px-4 py-3 text-fg hover:bg-sunken">
-                {p.name}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+      <SectionBoundary what="your Desk">{banner}</SectionBoundary>
+      {body}
     </div>
   );
+}
+
+/**
+ * The active organization's own projects (as on the Projects page; projects shared from another organization and
+ * projects of the user's other organizations are not this organization's), and the current one among them by D1's
+ * rule (URL, last project, first). Waits for the signed-in user so it never shows another organization's project.
+ */
+function useHomeProjects(activeOrgId: string | null, mePending: boolean) {
+  const { pathname } = useLocation();
+  const projectsQuery = useProjects();
+  const projects = activeOrgId ? (projectsQuery.data ?? []).filter((p) => p.orgId === activeOrgId) : [];
+  return {
+    project: pickCurrentProject(projects, pathname),
+    projects,
+    isPending: projectsQuery.isPending || mePending,
+    projectsQuery,
+  };
 }

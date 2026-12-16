@@ -281,8 +281,8 @@ describe('landing', () => {
 
   it('leaves an organization that is set up where it was', async () => {
     mockFetch(allDone);
-    renderAt('/', <RootRedirect />);
-    expect(await screen.findByText('projects page')).toBeInTheDocument();
+    renderAt('/', <RootRedirect>{<p>home page</p>}</RootRedirect>);
+    expect(await screen.findByText('home page')).toBeInTheDocument();
   });
 
   it('live events refresh the setup for workstation, project, agent and org changes', () => {
