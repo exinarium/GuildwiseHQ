@@ -2,8 +2,14 @@ import type { AppChecks, AppStatus, PreflightCheck, ResolvedFix } from '@aom/sha
 import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, appLinkPath, parseAppLink } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
-import type { Elevated } from '../src/core/elevate.ts';
-import { installCommand, installLines, installerUrl, parseProgress, progressName } from '../src/core/installer.ts';
+import type { Command, Elevated } from '../src/core/elevate.ts';
+import {
+  installCommand,
+  installerUrl,
+  installLines,
+  parseProgress,
+  progressName,
+} from '../src/core/installer.ts';
 import { codePairing, codeRoute, normalizePairInput, pickPairing } from '../src/core/pairing.ts';
 import { WORDS } from '../src/core/words.ts';
 
@@ -46,10 +52,20 @@ const passing = (): AppChecks => ({
   fixes: FIXES,
 });
 
-function setup(o: { elevate?: Elevated; after?: AppChecks; runnerFix?: () => Promise<{ id: string; ok: boolean; detail: string }[]> } = {}) {
+function setup(
+  o: {
+    elevate?: Elevated;
+    after?: AppChecks;
+    runnerFix?: () => Promise<{ id: string; ok: boolean; detail: string }[]>;
+  } = {},
+) {
   let checks = failing();
-  const elevate = vi.fn(async () => o.elevate ?? { ok: true as const, stdout: '' });
-  const fix = vi.fn(o.runnerFix ?? (async (ids: string[]) => ids.map((id) => ({ id, ok: true, detail: 'done' }))));
+  const elevate = vi.fn(
+    async (_cmd: Command, _prompt: string): Promise<Elevated> => o.elevate ?? { ok: true, stdout: '' },
+  );
+  const fix = vi.fn(
+    o.runnerFix ?? (async (ids: string[]) => ids.map((id) => ({ id, ok: true, detail: 'done' }))),
+  );
   const api = {
     status: vi.fn(async () => STATUS),
     checks: vi.fn(async () => checks),
@@ -81,11 +97,12 @@ describe('controller: Fix and Fix all', () => {
     const t = setup();
     await t.c.refresh();
     expect(t.c.get().view.fixAll).toBe(true);
-    t.elevate.mockImplementationOnce(async () => {
+    t.elevate.mockImplementationOnce(async (): Promise<Elevated> => {
       t.afterFix(passing());
       return {
         ok: true,
-        stdout: '{"id":"userns-bwrap","ok":true,"detail":"x"}\n{"id":"set-up-docker","ok":true,"detail":"y"}\n',
+        stdout:
+          '{"id":"userns-bwrap","ok":true,"detail":"x"}\n{"id":"set-up-docker","ok":true,"detail":"y"}\n',
       };
     });
     await t.c.fix('all');
@@ -115,7 +132,9 @@ describe('controller: Fix and Fix all', () => {
   });
 
   it('a fix that failed shows its own reason and Try again', async () => {
-    const t = setup({ runnerFix: async () => [{ id: 'install-pdf-renderer', ok: false, detail: 'No network.' }] });
+    const t = setup({
+      runnerFix: async () => [{ id: 'install-pdf-renderer', ok: false, detail: 'No network.' }],
+    });
     await t.c.refresh();
     await t.c.fix('pdf-renderer');
     expect(t.elevate).not.toHaveBeenCalled();
@@ -130,7 +149,7 @@ describe('controller: Fix and Fix all', () => {
     await t.c.refresh();
     await t.c.fix('docker-daemon');
     expect(t.elevate).toHaveBeenCalledTimes(1);
-    expect(t.elevate.mock.calls[0]?.[0].args).toEqual(['fix', 'set-up-docker', '--json']);
+    expect(t.elevate.mock.calls[0]?.[0]?.args).toEqual(['fix', 'set-up-docker', '--json']);
     expect(t.api.fix).not.toHaveBeenCalled();
   });
 });
@@ -142,7 +161,10 @@ describe('controller: runner, install and pairing', () => {
     await t.c.refresh();
     expect(t.c.get().phase).toBe('not-installed');
     await t.c.pair('https://gw.example', ' abc123 ');
-    expect(t.deps.prepareInstall).toHaveBeenCalledWith({ server: 'https://gw.example', pairingCode: 'ABC123' });
+    expect(t.deps.prepareInstall).toHaveBeenCalledWith({
+      server: 'https://gw.example',
+      pairingCode: 'ABC123',
+    });
     expect(t.elevate).toHaveBeenCalledTimes(1);
     expect(t.elevate.mock.calls[0]?.[1]).toBe(WORDS.installPromptMac);
     expect(t.c.get().phase).toBe('ready');
@@ -161,7 +183,7 @@ describe('controller: runner, install and pairing', () => {
   it('Start/Stop/Restart: one elevated guildwise-admin service <verb> each; a failure shows the failed callout', async () => {
     const t = setup({ elevate: { ok: false, reason: 'failed', detail: 'Job failed.' } });
     await t.c.service('restart');
-    expect(t.elevate.mock.calls[0]?.[0].args).toEqual(['service', 'restart']);
+    expect(t.elevate.mock.calls[0]?.[0]?.args).toEqual(['service', 'restart']);
     expect(t.c.get().banner).toEqual({ title: WORDS.failed, body: 'Job failed.', retry: 'service' });
   });
 
@@ -174,7 +196,13 @@ describe('controller: runner, install and pairing', () => {
     (s.deps.readService as ReturnType<typeof vi.fn>).mockResolvedValue({ state: 'stopped' });
     await s.c.refresh();
     await s.c.pair('https://gw.example', 'abc123');
-    expect(s.elevate.mock.calls[0]?.[0].args).toEqual(['pair', '--server', 'https://gw.example', '--code', 'ABC123']);
+    expect(s.elevate.mock.calls[0]?.[0]?.args).toEqual([
+      'pair',
+      '--server',
+      'https://gw.example',
+      '--code',
+      'ABC123',
+    ]);
   });
 
   it('a code that cannot be one is refused before anything runs', async () => {
@@ -192,7 +220,10 @@ describe('controller: runner, install and pairing', () => {
 
 describe('pairing', () => {
   it('normalizes the code and the server address', () => {
-    expect(normalizePairInput(' https://gw.example/ ', ' ab12cd ')).toEqual({ server: 'https://gw.example', code: 'AB12CD' });
+    expect(normalizePairInput(' https://gw.example/ ', ' ab12cd ')).toEqual({
+      server: 'https://gw.example',
+      code: 'AB12CD',
+    });
     expect(normalizePairInput('ftp://x', 'AB12CD')).toBeNull();
     expect(normalizePairInput('https://x', 'AB')).toBeNull();
   });
@@ -203,7 +234,11 @@ describe('pairing', () => {
     expect(codeRoute('other')).toBe('admin');
     const code = codePairing(async () => ({ ok: true, detail: '' }));
     expect((await pickPairing([code]))?.kind).toBe('code');
-    const link = { kind: 'link' as const, available: async () => true, pair: async () => ({ ok: true, detail: '' }) };
+    const link = {
+      kind: 'link' as const,
+      available: async () => true,
+      pair: async () => ({ ok: true, detail: '' }),
+    };
     expect((await pickPairing([code, link]))?.kind).toBe('link');
   });
 });
@@ -211,11 +246,29 @@ describe('pairing', () => {
 describe('installer', () => {
   it('builds the app-mode command and URL per system', () => {
     expect(installerUrl('https://gw.example/', 'darwin')).toBe('https://gw.example/install/app/macos.sh');
-    expect(installCommand('linux', { script: '/tmp/a/linux.sh', forUser: 'alice', progress: 'p'.repeat(24), pairingCode: 'ABC123' })).toEqual({
+    expect(
+      installCommand('linux', {
+        script: '/tmp/a/linux.sh',
+        forUser: 'alice',
+        progress: 'p'.repeat(24),
+        pairingCode: 'ABC123',
+      }),
+    ).toEqual({
       file: '/bin/bash',
-      args: ['/tmp/a/linux.sh', '--app', '--for-user', 'alice', '--progress-file', 'p'.repeat(24), '--pairing-code', 'ABC123'],
+      args: [
+        '/tmp/a/linux.sh',
+        '--app',
+        '--for-user',
+        'alice',
+        '--progress-file',
+        'p'.repeat(24),
+        '--pairing-code',
+        'ABC123',
+      ],
     });
-    expect(installCommand('win32', { script: 'C:\\t\\windows.ps1', forUser: 'a', progress: 'x' }).file).toBe('powershell.exe');
+    expect(installCommand('win32', { script: 'C:\\t\\windows.ps1', forUser: 'a', progress: 'x' }).file).toBe(
+      'powershell.exe',
+    );
   });
 
   it('progress names use only a-z0-9 and are 24 long', () => {
@@ -224,11 +277,20 @@ describe('installer', () => {
   });
 
   it('moves the six lines as the installer reports; partial lines are skipped', () => {
-    const recs = parseProgress('{"step":"user","status":"ok","detail":""}\n{"step":"docker","status":"running"}\n{"step":"pa');
+    const recs = parseProgress(
+      '{"step":"user","status":"ok","detail":""}\n{"step":"docker","status":"running"}\n{"step":"pa',
+    );
     expect(recs).toHaveLength(2);
-    expect(installLines(recs)).toMatchObject({ computer: 'waiting', separation: 'ok', 'private-space': 'running' });
-    expect(installLines(parseProgress('{"step":"sandbox","status":"failed","detail":"x"}\n{"step":"sandbox","status":"ok"}')))
-      .toMatchObject({ 'private-space': 'failed' });
+    expect(installLines(recs)).toMatchObject({
+      computer: 'waiting',
+      separation: 'ok',
+      'private-space': 'running',
+    });
+    expect(
+      installLines(
+        parseProgress('{"step":"sandbox","status":"failed","detail":"x"}\n{"step":"sandbox","status":"ok"}'),
+      ),
+    ).toMatchObject({ 'private-space': 'failed' });
   });
 });
 
@@ -239,7 +301,9 @@ describe('app API client', () => {
     expect(parseAppLink(JSON.stringify(link))).toEqual(link);
     expect(parseAppLink('{"version":1}')).toBeNull();
     expect(appLinkPath('linux', '/home/a')).toBe('/home/a/.config/guildwise/app-link.json');
-    expect(appLinkPath('darwin', '/Users/a', 'two')).toBe('/Users/a/Library/Application Support/Guildwise/app-link-two.json');
+    expect(appLinkPath('darwin', '/Users/a', 'two')).toBe(
+      '/Users/a/Library/Application Support/Guildwise/app-link-two.json',
+    );
   });
 
   it('sends the bearer token to 127.0.0.1 only and polls a fix job until done', async () => {
@@ -247,7 +311,8 @@ describe('app API client', () => {
     let polls = 0;
     const fetch = vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
       calls.push({ url, auth: init.headers.authorization });
-      if (url.endsWith('/fix')) return { status: 202, json: async () => ({ jobId: '11111111-1111-1111-1111-111111111111' }) };
+      if (url.endsWith('/fix'))
+        return { status: 202, json: async () => ({ jobId: '11111111-1111-1111-1111-111111111111' }) };
       polls++;
       return {
         status: 200,

@@ -41,7 +41,10 @@ describe('guildwise-admin fix (the administrator half of the one fix registry)',
     const profile = readFileSync(join(f.root, '/etc/apparmor.d/guildwise-runner-bwrap'), 'utf8');
     expect(profile).toContain('profile guildwise-runner-bwrap /usr/bin/bwrap');
     expect(profile).toContain('userns,');
-    expect(f.calls).toContainEqual({ cmd: 'apparmor_parser', args: ['-r', '/etc/apparmor.d/guildwise-runner-bwrap'] });
+    expect(f.calls).toContainEqual({
+      cmd: 'apparmor_parser',
+      args: ['-r', '/etc/apparmor.d/guildwise-runner-bwrap'],
+    });
     expect(parseResults(f.out)).toEqual([{ id: 'userns-bwrap', ok: true, detail: expect.any(String) }]);
   });
 
@@ -77,7 +80,14 @@ describe('guildwise-admin fix (the administrator half of the one fix registry)',
     await admin.main(['fix', '--needed'], f.sys);
     expect(f.calls[f.calls.findIndex((c) => c.cmd === 'runuser')]).toEqual({
       cmd: 'runuser',
-      args: ['-u', 'guildwise-runner', '--', '/home/guildwise-runner/.local/bin/guildwise-runner', 'doctor', '--json'],
+      args: [
+        '-u',
+        'guildwise-runner',
+        '--',
+        '/home/guildwise-runner/.local/bin/guildwise-runner',
+        'doctor',
+        '--json',
+      ],
     });
     expect(parseResults(f.out).map((r) => r.id)).toEqual(['userns-bwrap']);
   });
@@ -88,7 +98,10 @@ describe('guildwise-admin fix (the administrator half of the one fix registry)',
     const name = 'abcdef0123456789abcd';
     await admin.main(['fix', 'set-up-docker', '--progress-file', name], f.sys);
     const file = join(f.root, admin.PROGRESS_DIR, `${name}.jsonl`);
-    const lines = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const lines = readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
     expect(lines[0]).toEqual({ step: 'set-up-docker', status: 'running', detail: '' });
     expect(statSync(file).mode & 0o777).toBe(0o644);
     // never reused: a second batch with the same name is refused (O_EXCL)
@@ -125,7 +138,9 @@ describe('guildwise-admin app-link', () => {
     const f = machine();
     expect(await admin.main(['app-link', '--for-user', 'alice', '--port', '47712'], f.sys)).toBe(0);
     const runner = JSON.parse(readFileSync(join(f.root, RUNNER.home, '.aom-runner/app-link.json'), 'utf8'));
-    const person = JSON.parse(readFileSync(join(f.root, ALICE.home, '.config/guildwise/app-link.json'), 'utf8'));
+    const person = JSON.parse(
+      readFileSync(join(f.root, ALICE.home, '.config/guildwise/app-link.json'), 'utf8'),
+    );
     expect(person).toMatchObject({ version: 1, port: 47712, instance: null });
     expect(runner).toMatchObject({ version: 1, port: 47712, operator: 'alice' });
     expect(runner.tokenSha256).toBe(createHash('sha256').update(person.token).digest('hex'));
@@ -157,7 +172,9 @@ describe('guildwise-admin app-link', () => {
       },
     });
     await admin.main(['app-link', '--for-user', 'alice', '--port', '47700'], f.sys);
-    expect(existsSync(join(f.root, ALICE.home, 'Library/Application Support/Guildwise/app-link.json'))).toBe(true);
+    expect(existsSync(join(f.root, ALICE.home, 'Library/Application Support/Guildwise/app-link.json'))).toBe(
+      true,
+    );
   });
 
   it('refuses a symlinked link folder, root as the person and a port out of range', async () => {
@@ -175,7 +192,9 @@ describe('guildwise-admin app-link', () => {
     const f = machine();
     (f.sys as unknown as { portFree: (p: number) => Promise<boolean> }).portFree = async (p) => p === 47703;
     await admin.main(['app-link', '--for-user', 'alice'], f.sys);
-    const person = JSON.parse(readFileSync(join(f.root, ALICE.home, '.config/guildwise/app-link.json'), 'utf8'));
+    const person = JSON.parse(
+      readFileSync(join(f.root, ALICE.home, '.config/guildwise/app-link.json'), 'utf8'),
+    );
     expect(person.port).toBe(47703);
   });
 });
@@ -211,7 +230,9 @@ describe('guildwise-admin pair', () => {
   });
 
   it('a failed pairing exits non-zero without the code', async () => {
-    const f = machine({ handle: (c) => (c.cmd === 'runuser' ? { code: 1, stdout: '', stderr: 'ABC123 bad' } : undefined) });
+    const f = machine({
+      handle: (c) => (c.cmd === 'runuser' ? { code: 1, stdout: '', stderr: 'ABC123 bad' } : undefined),
+    });
     expect(await admin.main(['pair', '--server', 'https://gw.example', '--code', 'ABC123'], f.sys)).toBe(1);
     expect(f.err.join('\n')).not.toContain('ABC123');
   });

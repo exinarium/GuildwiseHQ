@@ -1941,11 +1941,13 @@ const PROGRESS_NAME_RE = /^[a-z0-9]{16,40}$/;
  */
 function openProgress(sys, name) {
   if (name === undefined) return () => {};
-  if (!PROGRESS_NAME_RE.test(String(name))) throw new AdminError('--progress-file must be 16-40 of a-z and 0-9', 64);
+  if (!PROGRESS_NAME_RE.test(String(name)))
+    throw new AdminError('--progress-file must be 16-40 of a-z and 0-9', 64);
   if (sys.dryRun) return (rec) => note(sys, `would report progress ${JSON.stringify(rec)}`);
   const dir = P(sys, PROGRESS_DIR);
   const st = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (st && (!st.isDirectory() || st.isSymbolicLink())) throw new AdminError(`${PROGRESS_DIR} is not a directory`);
+  if (st && (!st.isDirectory() || st.isSymbolicLink()))
+    throw new AdminError(`${PROGRESS_DIR} is not a directory`);
   if (!st) {
     fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o755 });
     fs.mkdirSync(dir, { mode: 0o755 });
@@ -2070,7 +2072,8 @@ function serviceControl(sys, verb, opts = {}) {
     const target = `system/${L.launchdLabel}`;
     if (verb === 'stop') mustRun(sys, 'launchctl', ['bootout', target], { allowFail: true });
     else {
-      if (verb === 'start') mustRun(sys, 'launchctl', ['bootstrap', 'system', L.launchdPlist], { allowFail: true });
+      if (verb === 'start')
+        mustRun(sys, 'launchctl', ['bootstrap', 'system', L.launchdPlist], { allowFail: true });
       mustRun(sys, 'launchctl', ['kickstart', '-k', target]);
     }
   } else mustRun(sys, 'systemctl', [verb, L.service]);
@@ -2257,7 +2260,8 @@ async function main(argv, sys = realSystem()) {
       if (o.needed && ids.length) throw new AdminError('give fix ids or --needed, not both', 64);
       const results = o.needed ? adminFixNeeded(sys, { L, progress }) : adminFix(sys, ids, { L, progress });
       return results.every((r) => r.ok) ? 0 : 1;
-    } else if (cmd === 'app-link') await appLink(sys, { L, forUser: o['for-user'], port: o.port, dataDir: o['data-dir'] });
+    } else if (cmd === 'app-link')
+      await appLink(sys, { L, forUser: o['for-user'], port: o.port, dataDir: o['data-dir'] });
     else if (cmd === 'pair') adminPair(sys, { L, server: o.server, code: o.code });
     else if (cmd === 'docker' && sub)
       dockerSet(sys, sub, {

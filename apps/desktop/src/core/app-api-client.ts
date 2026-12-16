@@ -33,7 +33,10 @@ export function parseAppLink(text: string): AppLinkFile | null {
   }
 }
 
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
+export type Fetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{ status: number; json(): Promise<unknown> }>;
 
 export class AppApiError extends Error {
   constructor(
@@ -65,7 +68,8 @@ export class AppApiClient {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: ctrl.signal,
       });
-      if (res.status < 200 || res.status >= 300) throw new AppApiError(`the runner answered ${res.status}`, res.status);
+      if (res.status < 200 || res.status >= 300)
+        throw new AppApiError(`the runner answered ${res.status}`, res.status);
       return schema.parse(await res.json());
     } finally {
       clearTimeout(timer);
@@ -80,7 +84,11 @@ export class AppApiClient {
     return this.call('GET', 'checks', AppChecksSchema);
   }
 
-  async fix(ids: string[], pollMs = 1000, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<FixResult[]> {
+  async fix(
+    ids: string[],
+    pollMs = 1000,
+    sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+  ): Promise<FixResult[]> {
     const { jobId } = await this.call('POST', 'fix', z.object({ jobId: z.string().max(60) }), { ids });
     for (;;) {
       const job: FixJob = await this.call('GET', `jobs/${encodeURIComponent(jobId)}`, FixJobSchema);

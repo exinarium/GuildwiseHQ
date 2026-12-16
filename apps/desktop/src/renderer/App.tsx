@@ -1,0 +1,222 @@
+import { useEffect, useState } from 'react';
+import type { ControllerState } from '../core/controller.ts';
+import type { OsKind } from '../core/elevate.ts';
+import type { CheckLine, StepLine } from '../core/setup-steps.ts';
+import { stateWords } from '../core/tray-model.ts';
+import { connectedWords, WORDS } from '../core/words.ts';
+
+export interface Bridge {
+  getState(): Promise<{ state: ControllerState; os: OsKind; defaultServer: string }>;
+  subscribe(fn: (s: ControllerState) => void): () => void;
+  fix(selection: string): Promise<void>;
+  runner(verb: 'start' | 'stop' | 'restart'): Promise<void>;
+  install(server: string, code?: string): Promise<void>;
+  pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
+}
+
+const ICON: Record<CheckLine['state'], string> = {
+  ok: '✓',
+  running: '…',
+  needs_you: '→',
+  failed: '✗',
+  waiting: '',
+  not_checked: '',
+};
+
+export function Line({ line, onFix }: { line: CheckLine; onFix: (id: string) => void }) {
+  return (
+    <li className={`line line-${line.state}`}>
+      <span className="icon" role="img" aria-label={line.stateLabel}>
+        {ICON[line.state]}
+      </span>
+      <div className="text">
+        <div className="title">{line.title}</div>
+        {line.detail && <div className="detail">{line.detail}</div>}
+        {line.callout && (
+          <div className="callout" role="alert">
+            <strong>{line.callout.title}</strong> {line.callout.body}
+          </div>
+        )}
+      </div>
+      {line.button && (
+        <button type="button" onClick={() => onFix(line.id)}>
+          {line.button === 'fix'
+            ? WORDS.fix
+            : line.button === 'try-again'
+              ? WORDS.tryAgain
+              : WORDS.tryAgainAdmin}
+        </button>
+      )}
+    </li>
+  );
+}
+
+export function Step({ step, onFix }: { step: StepLine; onFix: (id: string) => void }) {
+  return (
+    <li className={`step line-${step.state}`}>
+      <details open={step.open}>
+        <summary>
+          <span className="icon" role="img" aria-label={step.stateLabel}>
+            {ICON[step.state]}
+          </span>
+          <span className="title">{step.title}</span>
+          {step.detail && <span className="detail">{step.detail}</span>}
+        </summary>
+        <ul>
+          {step.checks.map((c) => (
+            <Line key={c.id} line={c} onFix={onFix} />
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+/** "Server address", "Pairing code", "Connect"; the slot above it is where link pairing goes. */
+export function PairPanel({
+  defaultServer,
+  submitLabel,
+  onSubmit,
+}: {
+  defaultServer: string;
+  submitLabel: string;
+  onSubmit: (server: string, code: string) => void;
+}) {
+  const [server, setServer] = useState(defaultServer);
+  const [code, setCode] = useState('');
+  return (
+    <form
+      className="pair"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(server, code);
+      }}
+    >
+      <LinkPairingSlot />
+      <label>
+        {WORDS.serverAddress}
+        <input value={server} onChange={(e) => setServer(e.target.value)} />
+      </label>
+      <label>
+        {WORDS.pairingCode}
+        <input value={code} autoComplete="off" onChange={(e) => setCode(e.target.value)} />
+      </label>
+      <button type="submit" className="primary">
+        {submitLabel}
+      </button>
+    </form>
+  );
+}
+
+/** Pairing by download link registers itself here; until then it renders nothing. */
+export function LinkPairingSlot() {
+  return null;
+}
+
+export function SetupWindow({
+  state,
+  os,
+  defaultServer,
+  bridge,
+}: {
+  state: ControllerState;
+  os: OsKind;
+  defaultServer: string;
+  bridge: Bridge;
+}) {
+  const { view, phase, banner, status } = state;
+  const fix = (id: string) => void bridge.fix(id);
+  if (view.connected && status && phase === 'ready') {
+    const w = connectedWords(os, status.computerName);
+    return (
+      <main>
+        <h1>{w.title}</h1>
+        <p>{w.body}</p>
+        {status.organizations.some((o) => o.connected) && <p className="online">{WORDS.online}</p>}
+        <RunnerBar state={state} bridge={bridge} />
+      </main>
+    );
+  }
+  return (
+    <main>
+      <header>
+        <h1>{WORDS.windowTitle}</h1>
+        {view.fixAll && !state.busy && (
+          <button type="button" onClick={() => void bridge.fix('all')}>
+            {WORDS.fixAll}
+          </button>
+        )}
+      </header>
+      {banner && (
+        <div className="callout" role="alert">
+          <strong>{banner.title}</strong> {banner.body}
+        </div>
+      )}
+      {os === 'win32' && phase === 'installing' && <p className="note">{WORDS.installNoteWindows}</p>}
+      <ul className="steps">
+        {view.steps.map((s) => (
+          <Step key={s.id} step={s} onFix={fix} />
+        ))}
+      </ul>
+      {view.more.length > 0 && (
+        <details open={view.moreOpen}>
+          <summary>{WORDS.moreChecks}</summary>
+          <ul>
+            {view.more.map((c) => (
+              <Line key={c.id} line={c} onFix={fix} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {phase === 'not-installed' ? (
+        <PairPanel
+          defaultServer={defaultServer}
+          submitLabel={banner?.retry === 'install' ? WORDS.tryAgainAdmin : WORDS.setUp}
+          onSubmit={(server, code) => void bridge.install(server, code || undefined)}
+        />
+      ) : (
+        <>
+          {!status?.paired && phase === 'ready' && (
+            <PairPanel
+              defaultServer={defaultServer}
+              submitLabel={WORDS.connect}
+              onSubmit={(s, c) => void bridge.pair(s, c)}
+            />
+          )}
+          <RunnerBar state={state} bridge={bridge} />
+        </>
+      )}
+    </main>
+  );
+}
+
+export function RunnerBar({ state, bridge }: { state: ControllerState; bridge: Bridge }) {
+  const s = state.service;
+  const runs = s.state === 'running' || s.state === 'connecting';
+  return (
+    <footer className={`runner runner-${s.state}`}>
+      <span>{stateWords(s)}</span>
+      {s.state === 'failed' && (
+        <span className="detail">{s.startupRefused ? WORDS.failedStartup : WORDS.failedOther}</span>
+      )}
+      <button type="button" disabled={state.busy} onClick={() => void bridge.runner(runs ? 'stop' : 'start')}>
+        {runs ? WORDS.stop : WORDS.start}
+      </button>
+      <button type="button" disabled={state.busy} onClick={() => void bridge.runner('restart')}>
+        {WORDS.restart}
+      </button>
+    </footer>
+  );
+}
+
+export function App({ bridge }: { bridge: Bridge }) {
+  const [boot, setBoot] = useState<{ state: ControllerState; os: OsKind; defaultServer: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    void bridge.getState().then(setBoot);
+    return bridge.subscribe((state) => setBoot((b) => (b ? { ...b, state } : b)));
+  }, [bridge]);
+  if (!boot) return null;
+  return <SetupWindow state={boot.state} os={boot.os} defaultServer={boot.defaultServer} bridge={bridge} />;
+}

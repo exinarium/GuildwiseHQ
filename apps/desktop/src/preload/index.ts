@@ -1,0 +1,20 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+/** The renderer's only door to the app: a few typed calls, no Node, no Electron. */
+const api = {
+  getState: () => ipcRenderer.invoke('state'),
+  subscribe(fn: (state: unknown) => void): () => void {
+    const h = (_e: unknown, s: unknown) => fn(s);
+    ipcRenderer.on('state', h);
+    return () => ipcRenderer.removeListener('state', h);
+  },
+  fix: (selection: string) => ipcRenderer.invoke('fix', selection),
+  runner: (verb: 'start' | 'stop' | 'restart') => ipcRenderer.invoke('runner', verb),
+  install: (server: string, code?: string) => ipcRenderer.invoke('install', server, code),
+  pair: (server: string, code: string) => ipcRenderer.invoke('pair', server, code),
+  refresh: () => ipcRenderer.invoke('refresh'),
+};
+
+contextBridge.exposeInMainWorld('guildwise', api);
+
+export type GuildwiseBridge = typeof api;

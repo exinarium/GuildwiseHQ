@@ -154,6 +154,42 @@ jobs:
           AOM_SKIP_DOTNET_SANDBOX: '1'
         run: pnpm --filter @aom/runner test
 
+  desktop:
+    # Unsigned development packages of the desktop app on each system (signing and updates come later).
+    name: Desktop app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm (version from packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js from .nvmrc
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm --filter @aom/desktop test
+
+      - name: Build and package (unsigned)
+        run: |
+          pnpm --filter @aom/desktop build
+          pnpm --filter @aom/desktop package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
   server:
     name: Server tests (Postgres 18)
     runs-on: ubuntu-24.04
