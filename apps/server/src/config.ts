@@ -127,6 +127,7 @@ const EnvSchema = z.object({
   AOM_MAX_SHIFTS_PER_WORKSTATION: z.coerce.number().int().min(0).max(100000).default(16),
   /** Where the packaged runner (`aom-runner-<version>.tgz`, `pnpm package:runner`) is served from. */
   AOM_RUNNER_RELEASE_DIR: z.string().optional(),
+  AOM_DESKTOP_RELEASE_DIR: z.string().optional(),
   /** The support address new Contact us requests are emailed to, until the super admin sets one in the platform settings. */
   AOM_SUPPORT_EMAIL: z.string().optional(),
   /** From address of the support mails to the customer (acknowledgement, replies), e.g. `Guildwise HQ Support <support@guildwisehq.com>`. Unset: AOM_MAIL_FROM. */
@@ -409,6 +410,8 @@ export interface Config {
   webhookAllowPrivate: boolean;
   /** Directory holding the runner release tarballs; undefined: the usual places are tried. */
   runnerReleaseDir: string | undefined;
+  /** Directory holding the desktop app's `latest.json` and files; undefined: `desktop/` in the runner release directory. */
+  desktopReleaseDir?: string | undefined;
   /** Fallback support address (the platform setting wins). */
   supportEmail: string | undefined;
   /** From address for support mails to customers; undefined: the normal `mailFrom`. */
@@ -667,6 +670,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     maxShiftsPerWorkstation: e.AOM_MAX_SHIFTS_PER_WORKSTATION,
     webhookAllowPrivate: e.AOM_WEBHOOK_ALLOW_PRIVATE,
     runnerReleaseDir: e.AOM_RUNNER_RELEASE_DIR || undefined,
+    desktopReleaseDir: e.AOM_DESKTOP_RELEASE_DIR || undefined,
     supportEmail: e.AOM_SUPPORT_EMAIL || undefined,
     supportFrom: e.AOM_SUPPORT_FROM?.trim() || undefined,
     inbound: {

@@ -79,6 +79,12 @@ export const InstallerStatusSchema = z.object({
   steps: z.array(InstallerStepSchema),
   /** `aom-runner doctor` lines, as they came in. */
   doctor: z.array(InstallerStepSchema),
+  /** `script`: the terminal installer; `desktop`: a desktop app download that pairs by its link. */
+  channel: z.enum(['script', 'desktop']).default('script'),
+  /** When the desktop app was downloaded through the link (desktop only). */
+  downloadedAt: IsoTime.nullable().default(null),
+  /** The workstation this session paired is connected right now. */
+  workstationConnected: z.boolean().default(false),
 });
 export type InstallerStatus = z.infer<typeof InstallerStatusSchema>;
 

@@ -45,7 +45,7 @@ export async function createInstallerSession(
   // Starting over (another system, a new command) retires the earlier unused sessions and their codes.
   const prior = await ctx.pool.query(
     `SELECT i.id, i.pairing_code_id FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id
-      WHERE i.user_id=$1 AND c.used_at IS NULL AND c.expires_at > $2`,
+      WHERE i.user_id=$1 AND i.channel='script' AND c.used_at IS NULL AND c.expires_at > $2`,
     [user.id, now],
   );
   const code = await createPairingCode(ctx, user, {
@@ -103,10 +103,12 @@ export function installerSessionState(s: Row, doctorLines: number, now: Date): I
 export async function installerStatus(ctx: Ctx, userId: string, id: string): Promise<InstallerStatus> {
   const s = await one(
     ctx.pool,
-    `SELECT i.*, c.used_at, c.workstation_id, w.name AS workstation_name
+    `SELECT i.*, COALESCE(c.used_at, f.used_at) AS used_at, COALESCE(c.workstation_id, f.workstation_id) AS workstation_id,
+            w.name AS workstation_name, (w.connected AND w.status = 'active') AS workstation_connected
        FROM installer_sessions i
        LEFT JOIN pairing_codes c ON c.id = i.pairing_code_id
-       LEFT JOIN workstations w ON w.id = c.workstation_id
+       LEFT JOIN pairing_codes f ON f.id = i.fallback_code_id
+       LEFT JOIN workstations w ON w.id = COALESCE(c.workstation_id, f.workstation_id)
       WHERE i.id=$1 AND i.user_id=$2`,
     [id, userId],
   );
@@ -127,6 +129,9 @@ export async function installerStatus(ctx: Ctx, userId: string, id: string): Pro
     workstationName: s.workstation_name ?? null,
     steps,
     doctor,
+    channel: s.channel === 'desktop' ? 'desktop' : 'script',
+    downloadedAt: iso(s.downloaded_at ?? null),
+    workstationConnected: s.workstation_connected === true,
   };
 }
 
@@ -142,7 +147,7 @@ export async function installerScript(
     `SELECT i.id, i.workstation_name, i.expires_at, i.created_at, c.expires_at AS code_expires_at, c.id AS code_id,
             COALESCE(u.git_expert, false) AS expert
        FROM installer_sessions i JOIN pairing_codes c ON c.id = i.pairing_code_id JOIN users u ON u.id = i.user_id
-      WHERE i.token_hash=$1 AND i.expires_at > $2`,
+      WHERE i.token_hash=$1 AND i.channel='script' AND i.expires_at > $2`,
     [sha256Hex(token), now],
   );
   if (!s) return null;
@@ -233,7 +238,7 @@ async function mintCode(ctx: Ctx, codeId: string, expiresAt: Date): Promise<stri
   const code = generatePairingCode();
   const n = await exec(
     ctx.pool,
-    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND used_at IS NULL`,
+    `UPDATE pairing_codes SET code_hash=$2, expires_at=$3, attempts=0 WHERE id=$1 AND kind='code' AND used_at IS NULL`,
     [codeId, sha256Hex(normalizePairingCode(code)), expiresAt],
   );
   return n > 0 ? code : 'USED-CODE';

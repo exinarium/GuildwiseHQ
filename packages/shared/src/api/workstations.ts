@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PairingLinkTokenSchema } from './desktop-link.ts';
 import { RightsReportSchema } from '../devops/environment.ts';
 import { DevOpsAccessSchema } from '../events/devops.ts';
 import { ConnectableForgeSchema, GitConnectionSchema, RepoRefSchema } from '../forge/index.ts';
@@ -311,7 +312,10 @@ export const PAIRING_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4
 
 /** `POST /api/runner/pair` (unauthenticated). */
 export const RunnerPairRequestSchema = z.object({
-  code: z.string().min(1),
+  /** A typed pairing code. Exactly one of `code` and `linkToken` (checked by the server). */
+  code: z.string().min(1).optional(),
+  /** A desktop app download link's one-time token (`gwpl_…`). */
+  linkToken: PairingLinkTokenSchema.optional(),
   name: z.string().min(1).max(80),
   platform: z.string(),
   hostname: z.string(),

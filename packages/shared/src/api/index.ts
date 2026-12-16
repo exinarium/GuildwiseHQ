@@ -26,6 +26,7 @@ export * from './digest.ts';
 export * from './graph.ts';
 export * from './home.ts';
 export * from './hr.ts';
+export * from './desktop-link.ts';
 export * from './installer.ts';
 export * from './intake.ts';
 export * from './integrations.ts';
