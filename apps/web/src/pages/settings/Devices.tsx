@@ -14,6 +14,7 @@ import {
 import {
   Badge,
   Button,
+  ButtonLink,
   cx,
   ErrorBox,
   PageHeader,
@@ -61,7 +62,16 @@ export function Devices() {
   const list = devices.data?.devices ?? [];
   return (
     <div className="mx-auto max-w-3xl" data-testid="devices-page">
-      <PageHeader title={W.title} sub={W.sub} back={{ to: '/settings', label: 'Settings' }} />
+      <PageHeader
+        title={W.title}
+        sub={W.sub}
+        back={{ to: '/settings', label: 'Settings' }}
+        actions={
+          <ButtonLink to="/start/devices" variant="primary" data-testid="devices-add">
+            {W.addDevice}
+          </ButtonLink>
+        }
+      />
       {devices.isPending ? (
         <PageSkeleton label="Loading your devices" panels={2} />
       ) : devices.isError ? (
@@ -153,6 +163,11 @@ function EmptyRows() {
           <Icon aria-hidden="true" className="size-5 shrink-0 text-muted" />
           <p className="flex-1 text-base text-fg">{label}</p>
           <span className="text-sm text-muted">{W.notAdded}</span>
+          {label !== W.kinds.computer && (
+            <ButtonLink size="sm" variant="secondary" to="/start/devices">
+              {W.add}
+            </ButtonLink>
+          )}
         </li>
       ))}
     </ul>

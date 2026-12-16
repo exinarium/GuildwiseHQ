@@ -29,6 +29,27 @@ export const DEVICE_WORDS = {
   never:
     'Never from the wrist: code merges, releases to your live site, new access for an agent, secrets, spending, deleting. Saying no never needs a passkey.',
   kinds: { computer: 'Computer', phone: 'Phone', watch: 'Watch' },
+  addDevice: 'Add a device',
+  add: 'Add',
+  // d-01..d-03
+  setupTitle: 'Decide from your phone and your wrist',
+  setupSub: 'The team stops only when a decision is yours. Answer it wherever you are and they carry on.',
+  scanTitle: '1. Scan with your phone',
+  scanHint: 'Opens Guildwise, signs you in with your passkey and offers “Add to Home Screen”. Then allow notifications.',
+  connected: (name: string) => `${name} is connected.`,
+  watchTitle: '2. Approve from your watch',
+  watchHint:
+    'Routine decisions get Approve and Not now buttons on your wrist. Anything that changes your main code, your live site or what the team can reach shows “Open on phone” and asks for your passkey.',
+  wearOs: 'Wear OS and Galaxy Watch',
+  wearOsHint: 'Buttons on your wrist, straight from your Android phone. Nothing to install.',
+  turnOn: 'Turn on',
+  on: 'On',
+  appleWatch: 'Apple Watch',
+  appleWatchHint: 'Shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.',
+  appleWatchChip: 'Shows, tap to open',
+  skip: 'Skip for now',
+  testWrist: 'Send a test to my wrist',
+  done: 'Done',
 
   // Not drawn: pending owner confirmation.
   mayDecideNothing: 'No passkey · Nothing: just tell me',
@@ -44,4 +65,14 @@ export const DEVICE_WORDS = {
   testFailed: 'The test could not be delivered. Remove the device and add it again.',
   from: 'From',
   to: 'To',
+  usePasskey: 'Use passkey',
+  allowHint: 'Then allow notifications.',
+  allowNotifications: 'Allow notifications',
+  installApp: 'Add to Home Screen',
+  iosInstall: 'To get notifications on iPhone, tap Share, then “Add to Home Screen”, and open Guildwise from there.',
+  codeFailed: 'This code has expired or was already used. Show a new code on your computer.',
+  newCode: 'Show a new code',
+  passkeyCancelled: 'The passkey prompt was cancelled or timed out.',
+  signInPasskey: 'Sign in with a passkey',
+  codeLabel: 'Code to scan with your phone',
 } as const;
