@@ -174,6 +174,9 @@ export const DeskItemDtoSchema = z.object({
       toolVersion: z.string().max(40).optional(),
       toolSizeBytes: z.number().int().optional(),
       onList: z.boolean().optional(),
+      /** A `ceo_recommendation` item: the action class and name of what Ada proposes ('agent.hire', 'hire'). */
+      actionClass: z.string().max(60).optional(),
+      action: z.string().max(60).optional(),
       needsPasskey: z.boolean().optional(),
       toolWhy: z.string().max(300).optional(),
       agentName: z.string().max(120).optional(),

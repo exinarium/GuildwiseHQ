@@ -6,11 +6,14 @@ import {
   DeskItemParamsSchema,
   DeskPasskeyChallengeRequestSchema,
   DeskQuerySchema,
+  DirectAnswerRequestSchema,
   DismissDeskItemRequestSchema,
   MarkDeskItemsReadResponseSchema,
+  NotNowRequestSchema,
   ResolveDeskItemRequestSchema,
   RestoreDeskItemsResponseSchema,
   STEP_UP_APPROVALS,
+  UndoAnswerRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -39,6 +42,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
 import { applyDeskAction, previewDeskAction } from '../push/desk-actions.ts';
+import { applyDirectAnswer, notNow, undoDirectAnswer } from '../push/direct-answers.ts';
 import { getDeskDto, listDesk } from '../queries/desk.ts';
 import { typed } from './util.ts';
 
@@ -126,6 +130,39 @@ export function deskRoutes(ctx: Ctx) {
       return applyDeskAction(ctx, s.user, req.params.token);
     });
 
+    // C2: a notification button on a routine item, from the service worker (no page opens). Needs the session of the
+    // token's person; the server alone decides the item is routine. The answer is held for the undo window.
+    app.post(
+      '/api/m/desk/:token/direct',
+      { schema: { params: TokenParams, body: DirectAnswerRequestSchema } },
+      async (req, reply) => {
+        void reply.header('cache-control', 'no-store');
+        const s = await requireUser(ctx, req);
+        return applyDirectAnswer(ctx, s.user, req.params.token, {
+          endpoint: req.body.endpoint,
+          userAgent: req.headers['user-agent'],
+        });
+      },
+    );
+    app.post(
+      '/api/m/desk/undo/:token',
+      { schema: { params: TokenParams, body: UndoAnswerRequestSchema } },
+      async (req, reply) => {
+        void reply.header('cache-control', 'no-store');
+        const s = await requireUser(ctx, req);
+        return undoDirectAnswer(ctx, s.user, req.params.token);
+      },
+    );
+    // Not now never needs a passkey or a fresh sign-in: it changes nothing, it is only recorded.
+    app.post('/api/m/desk/not-now', { schema: { body: NotNowRequestSchema } }, async (req, reply) => {
+      void reply.header('cache-control', 'no-store');
+      const s = await requireUser(ctx, req);
+      return notNow(ctx, s.user, req.body.deskItemId, {
+        endpoint: req.body.endpoint,
+        userAgent: req.headers['user-agent'],
+      });
+    });
+
     // Mark all as read (and the one-click Dismiss of an FYI item): the ids shown; the server skips what is waiting.
     app.post(
       '/api/desk/mark-read',
@@ -172,7 +209,7 @@ export function deskRoutes(ctx: Ctx) {
             ? await verifyDeskPasskeyAssertion(ctx, s.user, item as Row, req.body.passkey)
             : undefined;
         try {
-          await resolveDeskItem(ctx, s.user, req.params.id, req.body, proof);
+          await resolveDeskItem(ctx, s.user, req.params.id, req.body, {}, proof);
         } catch (err) {
           // the refusal of a passkey approval is audited with the item, the person and the reason
           const reason = refusalReasonOf(err);

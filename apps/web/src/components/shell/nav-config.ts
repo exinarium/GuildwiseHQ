@@ -337,11 +337,11 @@ export function buildNav(opts: NavOptions): {
         {
           id: 'agents',
           label: 'Team',
-          to: '/agents',
+          to: '/team',
           icon: Users,
           testId: 'nav-team',
           aliases: ['Agents', 'HR'],
-          match: (p) => p === '/agents' || p.startsWith('/agents/') || p === '/hr',
+          match: (p) => p === '/team' || p === '/agents' || p.startsWith('/agents/') || p === '/hr',
         },
       ],
     },
