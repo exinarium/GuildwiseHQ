@@ -42,6 +42,8 @@ export interface EnsureCtx {
 export type ToolOutcome =
   | { id: string; status: 'reused' | 'installed'; version: string }
   | { id: string; status: 'held'; requestId: string }
+  /** An off-list tool the owner approved: the caller installs it with the tool's own checksum-verified resolver. */
+  | { id: string; status: 'approved'; requestId: string }
   | { id: string; status: 'declined'; requestId: string }
   | { id: string; status: 'refused'; reason: 'policy_never' }
   | {
@@ -131,23 +133,28 @@ export class ToolManager {
     const decision = decide(level, ctx.policy, onList);
     if (decision === 'refuse') return { id: need.id, status: 'refused', reason: 'policy_never' };
     if (!entry) {
+      const ok = this.d.store.approvedFor(need.id, ctx.projectId);
+      if (ok) return { id: need.id, status: 'approved', requestId: ok.requestId };
+      const declined = this.d.store.declinedFor(need.id, ctx.projectId);
+      if (declined) return { id: need.id, status: 'declined', requestId: declined.requestId };
       // An off-list tool has no pinned file: it can only be asked for, never installed by the manager.
       return decision === 'ask'
         ? this.ask(need, ctx, need.id, version, 0, false, level)
         : this.notAllowed(need.id);
     }
-    if (!trustedFileFor(entry, this.d.platform, this.d.arch)) {
-      return {
-        id: need.id,
-        status: 'failed',
-        code: 'unsupported',
-        detail: trustedUnsupported(entry, this.d.platform, this.d.arch),
-      };
+    const file = trustedFileFor(entry, this.d.platform, this.d.arch);
+    const approvedReq = this.d.store.approvedFor(need.id, ctx.projectId);
+    if (approvedReq && approvedReq.version === entry.version) {
+      // No pinned file for this platform: the tool's own checksum-verified resolver installs it, as before the list.
+      return file
+        ? this.install(entry, ctx, 'approved', approvedReq.requestId)
+        : { id: need.id, status: 'approved', requestId: approvedReq.requestId };
     }
-    if (decision === 'ask') {
-      const file = trustedFileFor(entry, this.d.platform, this.d.arch);
-      return this.ask(need, ctx, entry.label, entry.version, file?.sizeBytes ?? 0, true, level);
-    }
+    const declinedReq = this.d.store.declinedFor(need.id, ctx.projectId);
+    if (declinedReq && declinedReq.version === entry.version)
+      return { id: need.id, status: 'declined', requestId: declinedReq.requestId };
+    if (decision === 'ask') return this.ask(need, ctx, entry.label, entry.version, file?.sizeBytes ?? 0, true, level);
+    if (!file) return { id: need.id, status: 'approved', requestId: '' };
     return this.install(entry, ctx, 'trusted', null);
   }
 
@@ -205,12 +212,13 @@ export class ToolManager {
     if (req.state !== 'waiting')
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: `The request is ${req.state}.` };
     const entry = trustedEntry(req.id, req.version, this.d.list);
-    if (!entry) {
-      this.d.store.setRequest(requestId, { state: 'failed', failure: { code: 'not_allowed' } });
-      return this.notAllowed(req.id);
-    }
     if (via === 'relay' && !relayAllowed(this.d.level(), req.onList)) {
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: 'This answer needs your passkey.' };
+    }
+    if (!entry) {
+      // Off the list: nothing is pinned here. The owner's yes lets the tool's own resolver run on the next check.
+      this.d.store.setRequest(requestId, { state: 'approved' });
+      return { id: req.id, status: 'approved', requestId };
     }
     return this.install(
       entry,
@@ -218,6 +226,30 @@ export class ToolManager {
       'approved',
       requestId,
     );
+  }
+
+  /** An off-list tool installed by its own resolver after approval: records it and closes the request. */
+  noteInstalled(id: string, label: string, version: string, path: string, projectId: string): void {
+    const now = (this.d.now ?? (() => new Date().toISOString()))();
+    const req = this.d.store.approvedFor(id, projectId);
+    this.d.store.record({ id, label, version, path, source: req ? 'approved' : 'trusted' }, projectId, now);
+    if (req) this.d.store.setRequest(req.requestId, { state: 'installed' });
+  }
+
+  /**
+   * The owner's yes for a request the runner raised itself: it is checked and marked approved; the install itself runs
+   * in the next environment check (`ensure`), inside the same guards as every other install. Same checks as `approve`.
+   */
+  accept(requestId: string, via: 'relay' | 'passkey' | 'local'): ToolOutcome {
+    const req = this.d.store.request(requestId);
+    if (!req) return { id: '', status: 'failed', code: 'not_allowed', detail: 'Unknown request.' };
+    if (req.state !== 'waiting')
+      return { id: req.id, status: 'failed', code: 'not_allowed', detail: `The request is ${req.state}.` };
+    if (via === 'relay' && !relayAllowed(this.d.level(), req.onList)) {
+      return { id: req.id, status: 'failed', code: 'not_allowed', detail: 'This answer needs your passkey.' };
+    }
+    this.d.store.setRequest(requestId, { state: 'approved' });
+    return { id: req.id, status: 'approved', requestId };
   }
 
   decline(requestId: string): ToolOutcome | null {

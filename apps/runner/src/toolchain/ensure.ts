@@ -53,6 +53,7 @@ import {
   type UserInstallPlan,
   type UserInstallResolver,
 } from './user-install.ts';
+import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { versionAtLeast } from './version.ts';
 
 export { versionAtLeast };
@@ -151,6 +152,11 @@ export interface EnsureDeps {
    * user install runs, and each tool says so. Default true.
    */
   allowInstalls?: boolean;
+  /**
+   * The tool manager and what it needs to decide (the organization's policy and the project). Absent (an older server
+   * sent no policy, or no manager): a tool is installed exactly as before.
+   */
+  toolManager?: { manager: ToolManager; ctx: EnsureCtx };
   /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
   userInstallBlocked?: () => string | null;
   /**
@@ -1150,7 +1156,36 @@ async function ensureTool(
   // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
   if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
-  if (!access.allowInstall)
+  // The tool manager decides who may install this tool (organization policy, capped by this computer's own level).
+  let approvedOffList = false;
+  if (deps.toolManager && resolver) {
+    const tm = deps.toolManager;
+    const out = (await tm.manager.ensure([{ id: spec.id }], tm.ctx))[0];
+    if (out?.status === 'held')
+      return { ...base, status: 'needs_access', detail: `Waiting for your answer on the Desk: install ${spec.name}` };
+    if (out?.status === 'declined')
+      return { ...base, status: 'needs_access', detail: `You said no to installing ${spec.name} on the Desk.` };
+    if (out?.status === 'refused')
+      return {
+        ...base,
+        status: 'failed',
+        detail: "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
+      };
+    if (out?.status === 'failed') return { ...base, status: 'failed', detail: out.detail };
+    if (out?.status === 'installed' || out?.status === 'reused') {
+      const done = await probe(spec, params, deps);
+      return done.ok
+        ? {
+            ...base,
+            status: out.status === 'installed' ? 'installed' : 'ok',
+            ...(done.version ? { version: done.version } : {}),
+          }
+        : { ...base, status: 'failed', detail: done.output || 'still not found after installing' };
+    }
+    approvedOffList = out?.status === 'approved';
+  }
+
+ if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
       `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
@@ -1225,6 +1260,14 @@ async function ensureTool(
   const after = await probe(spec, params, deps);
   if (after.ok) {
     log(`${spec.name}: installed${after.version ? ` ${after.version}` : ''}`);
+    if (approvedOffList && deps.toolManager)
+      deps.toolManager.manager.noteInstalled(
+        spec.id,
+        spec.name,
+        after.version ?? '',
+        rootOf(deps),
+        deps.toolManager.ctx.projectId,
+      );
     return {
       ...base,
       status: 'installed',

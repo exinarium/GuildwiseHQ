@@ -164,8 +164,10 @@ describe('ToolManager', () => {
     expect(s.downloads).toEqual([]);
     if (r?.status !== 'held') throw new Error('expected held');
     const done = await s.mgr.approve(r.requestId, 'relay');
-    expect(done).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    // an off-list tool is only marked approved: the tool's own checksum-verified resolver installs it later
+    expect(done).toMatchObject({ status: 'approved' });
     expect(s.mgr.list()).toEqual([]);
+    expect(s.downloads).toEqual([]);
   });
 
   it('declines a request and ignores unknown or repeated answers', async () => {
@@ -185,7 +187,8 @@ describe('ToolManager', () => {
   it('says unsupported when the list has no file for this platform', async () => {
     const s = setup(GOOD, 'balanced', 'arm64');
     const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
-    expect(r).toMatchObject({ status: 'failed', code: 'unsupported', detail: 'No build for this platform.' });
+    // nothing is pinned here: the manager downloads nothing itself and hands the tool to its own resolver
+    expect(r).toMatchObject({ status: 'approved', requestId: '' });
     expect(s.downloads).toEqual([]);
   });
 
@@ -201,7 +204,48 @@ describe('ToolManager', () => {
       raise: async () => {},
     });
     const [r] = await real.ensure([{ id: 'node', version: '22.23.5' }], ctx('trusted'));
-    expect(r?.status === 'installed' || r?.status === 'failed').toBe(true);
+    expect(r?.status).toBe('approved');
     expect(r?.status).not.toBe('installed');
+  });
+
+  it('accept marks a Strict request approved; the next check installs at the pinned version', async () => {
+    const s = setup(GOOD, 'strict');
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    expect(s.raised).toHaveLength(1);
+    expect(s.downloads).toEqual([]);
+    expect(s.mgr.accept(held.requestId, 'relay')).toMatchObject({ status: 'approved' });
+    expect(s.downloads).toEqual([]);
+    const [done] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(done).toEqual({ id: 'demo', status: 'installed', version: '1.2.3' });
+    expect(s.raised).toHaveLength(1);
+  });
+
+  it('accept refuses an unknown request, a repeated answer and a relay that needs the passkey', async () => {
+    const s = setup(GOOD, 'strict');
+    expect(s.mgr.accept('nope', 'relay')).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    const [held] = await s.mgr.ensure([{ id: 'other', version: '9.9.9' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    expect(s.mgr.accept(held.requestId, 'relay')).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    expect(s.mgr.accept(held.requestId, 'passkey')).toMatchObject({ status: 'approved' });
+    expect(s.mgr.accept(held.requestId, 'passkey')).toMatchObject({ status: 'failed' });
+  });
+
+  it('a declined request is not asked again and says so', async () => {
+    const s = setup(GOOD, 'strict');
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    s.mgr.decline(held.requestId);
+    const [again] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    expect(again).toMatchObject({ status: 'declined' });
+    expect(s.raised).toHaveLength(1);
+  });
+
+  it('never refuses and raises nothing', async () => {
+    const s = setup(GOOD);
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('never'));
+    expect(r).toEqual({ id: 'demo', status: 'refused', reason: 'policy_never' });
+    expect(s.raised).toEqual([]);
+    expect(s.downloads).toEqual([]);
   });
 });

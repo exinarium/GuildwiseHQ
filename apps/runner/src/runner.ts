@@ -119,6 +119,7 @@ import {
   type RuntimeInfo,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
+  TOOL_MANAGER_CAPABILITY,
   SESSION_VERBS_CAPABILITY,
   SETUP_SCAN_CAPABILITY,
   type ServerToRunner,
@@ -356,6 +357,8 @@ import { readSetupOffers, recordSetupOffer, writeOffers } from './policy/setup-o
 import type { StartupDecision } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
 import { depsAllowedFor, profileOf, toolDownloadsAllowed } from './policy/trust-profile.ts';
+import { InstalledStore } from './toolbox/installed.ts';
+import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
 import { forbiddenReadPath } from './read-repos.ts';
 import { RelayDispatcher } from './relay/dispatch.ts';
 import { FileRelaySink, genericHandler } from './relay/generic.ts';
@@ -440,6 +443,7 @@ import {
   createUserInstaller,
   installerExecutor,
   toolchainsRoot,
+  type UserInstaller,
 } from './toolchain/user-install.ts';
 import { VaultManager } from './vaults/manager.ts';
 import { RUNNER_VERSION } from './version.ts';
@@ -2857,6 +2861,8 @@ export class Runner {
         MENTION_WORK_CAPABILITY,
         // Runs the turns of discovery and boardroom sessions (`chat.start.session`) and indexes the capability registry.
         SESSION_TURNS_CAPABILITY,
+        // The tool manager: trusted list, organization policy and one Desk request per tool (`tool.request`, `tools.report`).
+        TOOL_MANAGER_CAPABILITY,
         // A session turn may call the `aom session ...` verbs (the facilitator's questions, notes, proposals and drafts).
         SESSION_VERBS_CAPABILITY,
         // A boardroom turn may call the `aom board ...` verbs (whiteboard notes, the Chair's speaker choice, the minutes).
@@ -3330,9 +3336,17 @@ export class Runner {
       ),
       guard: { roots: allGuarded(g), before, exclude: Object.values(g.exclude ?? {}).flat() },
     });
+    const toolManager =
+      p.toolPolicy && p.orgId
+        ? {
+            manager: this.toolManager(userInstaller, tcRoot),
+            ctx: { projectId: p.projectId, orgId: p.orgId, policy: p.toolPolicy },
+          }
+        : null;
     try {
       return await run(p, {
         exec,
+        ...(toolManager ? { toolManager } : {}),
         ...(opts.approvedActions ? { approvedActions: opts.approvedActions } : {}),
         ...(opts.toolDownloadsOk ? { toolDownloadsOk: true } : {}),
         ...(depsExec ? { depsExec } : {}),
@@ -3397,6 +3411,51 @@ export class Runner {
       this.treePins.clearMemo();
       for (const r of roots) this.treePins.status(r);
     }
+  }
+
+  /** What this computer decides for tool installs: Strict, a setup that is not finished, or Balanced (= Standard). */
+  private toolLevel(): ComputerLevel {
+    const policy = this.authority.policy();
+    if (setupPending(policy)) return 'setup';
+    return profileOf(policy) === 'strict' ? 'strict' : 'balanced';
+  }
+
+  /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
+  private toolManager(installer: UserInstaller, root: string): ToolManager {
+    return new ToolManager({
+      store: new InstalledStore(join(this.paths.root, 'tools.json')),
+      installer,
+      root,
+      platform: this.platform(),
+      arch: process.arch,
+      level: () => this.toolLevel(),
+      raise: async (req) => {
+        this.client.send('tool.request', {
+          requestId: req.requestId,
+          projectId: req.ctx.projectId,
+          orgId: req.ctx.orgId,
+          ...(req.ctx.cardId ? { cardId: req.ctx.cardId } : {}),
+          ...(req.ctx.agentId ? { agentId: req.ctx.agentId } : {}),
+          ...(req.ctx.shiftId ? { shiftId: req.ctx.shiftId } : {}),
+          toolId: req.need.id,
+          label: req.label.slice(0, 80),
+          version: req.version.slice(0, 40),
+          sizeBytes: req.sizeBytes,
+          onList: req.onList,
+          needsPasskey: req.needsPasskey,
+          ...(req.need.why ? { why: req.need.why.slice(0, 300) } : {}),
+        });
+      },
+      log: (l) => this.log.info(l),
+    });
+  }
+
+  /** `tool.install` / `tool.decline` from the Desk: only a request this runner raised itself is accepted. */
+  private toolAnswer(command: 'tool.install' | 'tool.decline', requestId: string): { ok: boolean; detail?: string } {
+    const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
+    if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
+    const out = tm.accept(requestId, 'relay');
+    return out.status === 'approved' ? { ok: true } : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
   }
 
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
@@ -3782,17 +3841,19 @@ export class Runner {
     if (command === 'env.ensure') {
       // the split for Standard with a folder outside the code folder: the checksum-verified downloads (inside the
       // profile, and independent of the folders) run first; only the rest waits. Strict is unchanged.
-      if (
+      const standardSplit =
         profileOf(policy) === 'standard' &&
         !setupPending(policy) &&
-        outsidePaths(policy, payload, this.freshConfig().repoRoots).length
-      ) {
-        const repos = EnvEnsurePayloadSchema.safeParse(payload);
+        outsidePaths(policy, payload, this.freshConfig().repoRoots).length > 0;
+      const repos = EnvEnsurePayloadSchema.safeParse(payload);
+      // With the organization's tool policy the tool manager decides every tool install first (installs the trusted
+      // ones on Balanced, asks on the Desk for the rest, one item per tool); only the rest of the plan is held.
+      if (standardSplit || (repos.success && repos.data.toolPolicy && repos.data.orgId)) {
         void this.ensureToolsOnly(
           commandId,
           payload,
           repos.success ? depsAllowedFor(policy, repos.data.repos) : [],
-          d,
+          standardSplit ? d : undefined,
         );
         return;
       }
@@ -3937,6 +3998,7 @@ export class Runner {
           : p.access.allowedPaths.map((path) => ({ path, line: `write to ${path}` })),
         ...(opts.ranFirst ? { ranFirst: true } : {}),
         ...(planError ? { planError } : {}),
+        ...(p.toolPolicy && p.orgId ? { toolsByManager: true } : {}),
       });
       this.holdOrAnswer(commandId, {
         decision: held.decision,
@@ -6014,6 +6076,9 @@ export class Runner {
         done(true, await this.listForgeRepos(CommandPayloadSchemas['forge.repos'].parse(payload)));
       } else if (command === 'org.folder') {
         done(true, await this.applyOrgFolder(CommandPayloadSchemas['org.folder'].parse(payload)));
+      } else if (command === 'tool.install' || command === 'tool.decline') {
+        const { requestId } = CommandPayloadSchemas[command].parse(payload);
+        done(true, this.toolAnswer(command, requestId));
       } else if (command === 'toolchain.remove') {
         const { name } = CommandPayloadSchemas['toolchain.remove'].parse(payload);
         const removed = this.toolchains.remove(name);

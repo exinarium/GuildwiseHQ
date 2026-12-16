@@ -294,7 +294,7 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed',
+  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
@@ -318,6 +318,7 @@ export async function environmentRequestEvents(
   if (
     current?.state === 'preparing' &&
     reason !== 'manual' &&
+    reason !== 'tool_approved' &&
     Date.now() - new Date(current.updated_at).getTime() < PREPARE_STALE_MS
   )
     return [];

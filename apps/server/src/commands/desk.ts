@@ -35,6 +35,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { environmentRequestEvents } from './workstation-setup.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
@@ -455,6 +456,11 @@ async function closeLockedItemIn(
         { requestId: d.requestId },
       );
       after.workstationToDeliver = d.workstationId;
+      // the environment check runs again, so the project goes on with the tool in place
+      if (resolution === 'approved' && item.project_id) {
+        const events = await environmentRequestEvents(ctx, tx, item.project_id, d.workstationId, 'tool_approved');
+        if (events.length) await ctx.store.append(events, { tx });
+      }
     }
   } else if (item.kind === 'approval' && item.subkind === 'devops') {
     // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.

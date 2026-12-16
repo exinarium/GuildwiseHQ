@@ -18,6 +18,8 @@ import {
   type UserInstallResult,
 } from '../src/toolchain/user-install.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
+import { InstalledStore } from '../src/toolbox/installed.ts';
+import { type ComputerLevel, ToolManager, type ToolPolicy } from '../src/toolbox/manager.ts';
 
 cleanupTmp();
 
@@ -835,3 +837,64 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     expect(thrown).toMatchObject({ status: 'failed', detail: 'boom' });
   });
 });
+
+describe('the tool manager decides tool installs (organization policy)', () => {
+  const withManager = (level: ComputerLevel, policy: ToolPolicy) => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    const raised: string[] = [];
+    const manager = new ToolManager({
+      store: new InstalledStore(join(tmp('tools-state-'), 'tools.json')),
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => level,
+      raise: async (r) => {
+        raised.push(r.need.id);
+      },
+    });
+    const deps = { ...t.deps, toolManager: { manager, ctx: { projectId: PROJECT, orgId: PROJECT, policy } } };
+    return { ...t, deps, raised };
+  };
+
+  it('Balanced and the trusted list: Node.js installs with no question and no Desk request', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'trusted');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('ready');
+    expect(installer.calls).toEqual(['node']);
+    expect(raised).toEqual([]);
+  });
+
+  it('Strict: one Desk request for Node.js, nothing installed, and the project says it is waiting', async () => {
+    const { installer, deps, payload, raised } = withManager('strict', 'trusted');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual(['node']);
+    expect(r.state).toBe('needs_access');
+    expect(r.tools[0]?.detail).toContain('Waiting for your answer on the Desk');
+    // a second check does not raise a second item
+    await ensureEnvironment(payload(access()), deps);
+    expect(raised).toEqual(['node']);
+  });
+
+  it('never: nothing installed, no request, and the reason is plain', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'never');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual([]);
+    expect(r.tools[0]?.status).toBe('failed');
+    expect(r.tools[0]?.detail).toContain('Never install');
+  });
+
+  it('without a policy the install runs as before', async () => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    const r = await ensureEnvironment(t.payload(access()), t.deps);
+    expect(r.state).toBe('ready');
+    expect(t.installer.calls).toEqual(['node']);
+  });
+});
+

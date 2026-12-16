@@ -99,6 +99,15 @@ export class InstalledStore {
     );
   }
 
+  /** An approved request for an off-list tool that has not been installed yet. */
+  approvedFor(id: string, projectId: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find((r) => r.id === id && r.projectId === projectId && r.state === 'approved');
+  }
+
+  declinedFor(id: string, projectId: string): ToolRequestRecord | undefined {
+    return this.doc.requests.find((r) => r.id === id && r.projectId === projectId && r.state === 'declined');
+  }
+
   addRequest(r: ToolRequestRecord): void {
     this.doc.requests.push(r);
     if (this.doc.requests.length > MAX_REQUESTS)
