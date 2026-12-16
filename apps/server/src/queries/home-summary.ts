@@ -206,10 +206,7 @@ async function liveBlock(
     });
 }
 
-async function projectsBlock(
-  db: Queryable,
-  projectIds: string[],
-): Promise<HomeSummary['projects']> {
+async function projectsBlock(db: Queryable, projectIds: string[]): Promise<HomeSummary['projects']> {
   if (projectIds.length === 0) return [];
   const [phases, totals] = await Promise.all([
     rows(
@@ -309,9 +306,7 @@ async function aiPlanBlock(
 export function earliestReset(runtimes: RuntimeInfo[], now: Date): string | null {
   const times = runtimes.flatMap((r) => [
     ...(r.usage === 'limited' && r.limitedUntil ? [r.limitedUntil] : []),
-    ...(r.accounts ?? []).flatMap((a) =>
-      a.usage === 'limited' && a.limitedUntil ? [a.limitedUntil] : [],
-    ),
+    ...(r.accounts ?? []).flatMap((a) => (a.usage === 'limited' && a.limitedUntil ? [a.limitedUntil] : [])),
   ]);
   const future = times
     .map((t) => new Date(t))

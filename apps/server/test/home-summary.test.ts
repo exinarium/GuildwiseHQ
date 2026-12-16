@@ -71,8 +71,7 @@ describe('GET /api/home', () => {
 
     await runShift(grace.id, null, 'chat');
     const until = new Date(Date.now() + 3_600_000).toISOString();
-    const before = (await q('SELECT runtimes FROM workstations WHERE id=$1', [w.workstationId]))[0]
-      ?.runtimes;
+    const before = (await q('SELECT runtimes FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runtimes;
     await q('UPDATE workstations SET runtimes=$2 WHERE id=$1', [
       w.workstationId,
       JSON.stringify([{ id: 'mock', available: false, usage: 'limited', limitedUntil: until }]),
