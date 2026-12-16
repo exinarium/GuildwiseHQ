@@ -224,14 +224,12 @@ export function HomeProjects({
   );
 }
 
-export function LiveNow({ live }: { live: HomeSummary['live'] }) {
+export function LiveNow({ live, working }: { live: HomeSummary['live']; working: number }) {
   return (
     <section aria-label="Live now" data-testid="home-live" className={card}>
       <div className="mb-2 flex items-center justify-between">
         <h2 className="font-semibold">Live now</h2>
-        {live.length > 0 && (
-          <span className="rounded-full bg-sunken px-2 py-0.5 text-xs">{live.length} working</span>
-        )}
+        {working > 0 && <span className="rounded-full bg-sunken px-2 py-0.5 text-xs">{working} working</span>}
       </div>
       {live.length === 0 ? (
         <p className="text-sm text-muted">{HOME_WORDS.nobodyWorkingLive}</p>

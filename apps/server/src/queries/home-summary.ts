@@ -180,30 +180,28 @@ async function liveBlock(
        LEFT JOIN cards c ON c.id = s.card_id
        LEFT JOIN projects p ON p.id = c.project_id
       WHERE s.status <> 'ended' AND ${orgAgentVisibleSql('a', '$2', '$1::uuid')}
+        AND (s.card_id IS NOT NULL OR $4::boolean)
       ORDER BY s.started_at DESC, s.id
-      LIMIT 50`,
-    [v.orgId, v.userId, projectIds],
+      LIMIT 10`,
+    [v.orgId, v.userId, projectIds, manager],
   );
-  return list
-    .filter((s) => (s.card_id ? true : manager))
-    .slice(0, 10)
-    .map((s) => {
-      const card =
-        s.card_id && s.member === true
-          ? { id: s.card_id, ref: s.card_ref, title: s.card_title, projectKey: s.project_key }
-          : null;
-      return {
-        shiftId: s.id,
-        agentId: s.agent_id,
-        agentName: s.agent_name,
-        avatarSeed: s.avatar_seed ?? s.agent_id,
-        avatarStyle: s.avatar_style ?? 'notionists',
-        kind: s.kind,
-        card,
-        stage: card ? (s.stage ?? s.card_stage ?? null) : null,
-        startedAt: iso(s.started_at) as string,
-      };
-    });
+  return list.map((s) => {
+    const card =
+      s.card_id && s.member === true
+        ? { id: s.card_id, ref: s.card_ref, title: s.card_title, projectKey: s.project_key }
+        : null;
+    return {
+      shiftId: s.id,
+      agentId: s.agent_id,
+      agentName: s.agent_name,
+      avatarSeed: s.avatar_seed ?? s.agent_id,
+      avatarStyle: s.avatar_style ?? 'notionists',
+      kind: s.kind,
+      card,
+      stage: card ? (s.stage ?? s.card_stage ?? null) : null,
+      startedAt: iso(s.started_at) as string,
+    };
+  });
 }
 
 async function projectsBlock(db: Queryable, projectIds: string[]): Promise<HomeSummary['projects']> {

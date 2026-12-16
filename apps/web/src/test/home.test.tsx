@@ -29,25 +29,26 @@ const state: { desk: Q; summary: Q; projects: Q; mobile: boolean } = {
   mobile: false,
 };
 
+const ORG = '0192f3a0-0000-7000-8000-00000000aaaa';
+const OTHER_ORG = '0192f3a0-0000-7000-8000-00000000bbbb';
 vi.mock('../api/queries/auth.ts', () => ({
-  useMe: () => ({ data: { user: { displayName: 'Sam Rivers' } } }),
+  useMe: () => ({
+    data: {
+      user: { displayName: 'Sam Rivers' },
+      activeOrg: { id: '0192f3a0-0000-7000-8000-00000000aaaa', role: 'owner' },
+    },
+    isPending: false,
+  }),
 }));
 vi.mock('../api/queries/desk.ts', () => ({ useDesk: () => state.desk }));
 vi.mock('../api/queries/home.ts', () => ({ useHomeSummary: () => state.summary }));
 vi.mock('../api/queries/projects.ts', () => ({ useProjects: () => state.projects }));
-vi.mock('../components/shell/useCurrentProject.ts', () => ({
-  useCurrentProject: () => ({
-    project: state.projects.data?.[0] ?? null,
-    projects: state.projects.data ?? [],
-    isPending: state.projects.isPending,
-  }),
-}));
 vi.mock('../hooks/useIsMobile.ts', () => ({ useIsMobile: () => state.mobile }));
 vi.mock('../components/Face.tsx', () => ({
   AgentAvatar: ({ name }: { name: string }) => <span>{name[0]}</span>,
 }));
 
-const project = (n: number, key: string, name: string) => ({ id: U(n), key, name });
+const project = (n: number, key: string, name: string, orgId = ORG) => ({ id: U(n), key, name, orgId });
 const deskOf = (items: any[]) => ({
   items,
   counts: { open: items.length, blocking: 0, urgent: 0 },
@@ -129,6 +130,23 @@ describe('Home', () => {
     expect(screen.queryByText('Nothing needs you.')).toBeNull();
   });
 
+  it('empty organization with projects elsewhere: still w-01, no other organization project shows', () => {
+    state.projects = q([project(7, 'OTH', 'Other org project', OTHER_ORG)]);
+    state.summary = q({ ...busy, projects: [] });
+    show();
+    expect(screen.getByTestId('home-empty')).toBeInTheDocument();
+    expect(screen.queryByText(/Other org project/i)).toBeNull();
+    expect(screen.queryByTestId('home-projects')).toBeNull();
+  });
+
+  it('lists only the active organization projects and picks the current one among them', () => {
+    state.projects = q([project(7, 'OTH', 'Shared elsewhere', OTHER_ORG), project(1, 'GWP', 'Guildwise')]);
+    show();
+    expect(screen.queryByText(/Shared elsewhere/i)).toBeNull();
+    expect(within(screen.getByTestId('home-projects')).getByText('Guildwise')).toBeInTheDocument();
+    expect(screen.getAllByText(/Guildwise/i).length).toBeGreaterThan(1);
+  });
+
   it('waits for the project list before choosing the empty or project layout', () => {
     state.projects = pending();
     show();
@@ -182,7 +200,7 @@ describe('Home', () => {
     expect(screen.getByText('Phase 3 · Checkout')).toBeInTheDocument();
     expect(within(screen.getByTestId('home-projects')).getByText('3 questions')).toBeInTheDocument();
     const live = screen.getByTestId('home-live');
-    expect(within(live).getByText('1 working')).toBeInTheDocument();
+    expect(within(live).getByText('5 working')).toBeInTheDocument();
     expect(within(live).getByText('Checkout page')).toBeInTheDocument();
     expect(within(live).getByText('GWP-212 · Grace builds')).toBeInTheDocument();
     // drawn order: banner, hero, stats, projects, live now

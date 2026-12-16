@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
 import { useDesk } from '../api/queries/desk.ts';
 import { useHomeSummary } from '../api/queries/home.ts';
@@ -12,7 +13,7 @@ import {
   LiveNow,
   NeedsYouBanner,
 } from '../components/home/sections.tsx';
-import { useCurrentProject } from '../components/shell/useCurrentProject.ts';
+import { pickCurrentProject } from '../components/shell/useCurrentProject.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 
 /**
@@ -23,7 +24,12 @@ export function Home() {
   const me = useMe();
   const desk = useDesk();
   const summary = useHomeSummary();
-  const { project, projects, isPending: projectsPending, projectsQuery } = useHomeProjects();
+  const {
+    project,
+    projects,
+    isPending: projectsPending,
+    projectsQuery,
+  } = useHomeProjects(me.data?.activeOrg?.id ?? null, me.isPending);
   const phone = useIsMobile();
   const hasProject = projects.length > 0;
 
@@ -48,7 +54,7 @@ export function Home() {
   ) : summary.isError ? (
     <SectionFailed what="Live now" onRetry={() => void summary.refetch()} />
   ) : (
-    <LiveNow live={summary.data.live} />
+    <LiveNow live={summary.data.live} working={summary.data.agents.working} />
   );
 
   let body = null;
@@ -87,8 +93,19 @@ export function Home() {
   );
 }
 
-/** The current project (D1's rule) and the project list query it reads (one cache entry). */
-function useHomeProjects() {
-  const current = useCurrentProject();
-  return { ...current, projectsQuery: useProjects() };
+/**
+ * The active organization's own projects (as on the Projects page; projects shared from another organization and
+ * projects of the user's other organizations are not this organization's), and the current one among them by D1's
+ * rule (URL, last project, first). Waits for the signed-in user so it never shows another organization's project.
+ */
+function useHomeProjects(activeOrgId: string | null, mePending: boolean) {
+  const { pathname } = useLocation();
+  const projectsQuery = useProjects();
+  const projects = activeOrgId ? (projectsQuery.data ?? []).filter((p) => p.orgId === activeOrgId) : [];
+  return {
+    project: pickCurrentProject(projects, pathname),
+    projects,
+    isPending: projectsQuery.isPending || mePending,
+    projectsQuery,
+  };
 }

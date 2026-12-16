@@ -123,6 +123,22 @@ describe('GET /api/home', () => {
     expect(owner.live).toHaveLength(2);
   });
 
+  it('Live now keeps a member card shift when many newer project-less shifts run, and lists at most 10', async () => {
+    await freshState();
+    const grace = await w.hire('Grace', 'builder', 'senior');
+    await runShift(grace.id, (await w.card()).id, 'card', "now() - interval '1 hour'");
+    for (let i = 0; i < 11; i++) {
+      const a = await w.hire(`Chat${i}`, 'reviewer', 'senior');
+      await runShift(a.id, null, 'chat');
+    }
+    const mine = await home(member.cookie);
+    expect(mine.live).toHaveLength(1);
+    expect(mine.live[0]).toMatchObject({ agentName: 'Grace', kind: 'card' });
+    const owner = await home();
+    expect(owner.live).toHaveLength(10);
+    expect(owner.agents.working).toBe(12);
+  });
+
   it('a user of another organization gets nothing of this one', async () => {
     const stranger = await w.t.userSession(uniqueEmail('stranger'));
     const r = await w.t.req('GET', '/api/home', {
