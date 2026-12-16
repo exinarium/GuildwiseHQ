@@ -111,6 +111,9 @@ const config = defineConfig({
     { name: 'business-terms', testMatch: 'business-terms.spec.ts', dependencies: ['auth'] },
     // Storage connections (Organization settings > Storage): its own user and mock runner; a local folder under the e2e dir.
     { name: 'storage', testMatch: 'storage.spec.ts', dependencies: ['auth'] },
+    // Tool manager (trusted list, tool policy, Desk 'tool' items, Settings > Tools): its own owner and a scripted computer
+    // that speaks the runner protocol (no runner process, nothing installed).
+    { name: 'toolbox', testMatch: 'toolbox.spec.ts', dependencies: ['auth'] },
     // "Sign in to your AI" (/start/ai): the runner's answers are played at the API edge.
     { name: 'ai-signin', testMatch: 'ai-signin.spec.ts', dependencies: ['auth'] },
     // The vault folder of Storage connections: needs the owner's local approval for a new vault on its own test runner, which the
