@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { type ActorScope, assertAppTransport } from '../forge/app-actor.ts';
+import { ghAuthArgs, ghCredentialHelper } from '../forge/git-auth.ts';
 import { forgeOfKind } from '../forge/index.ts';
 import { noteCreated, privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
 import type { ForgeEnv } from '../forge/types.ts';
@@ -121,7 +122,7 @@ export class RepoCreator {
 
   /** git's credential helper for a host: the private gh's when the host has a record, else the system gh's. */
   private helperFor(host: string): string {
-    return privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`;
+    return ghCredentialHelper(host, this.deps.ghBin);
   }
 
   private git(cwd: string, args: string[], env: Record<string, string> = {}) {
@@ -240,16 +241,7 @@ export class RepoCreator {
     // A repository the project posts to as an app is pushed with the app's token, over https only (fail closed).
     const actor = this.deps.scopeFor?.(p.postAs).actorFor(remoteUrl) ?? null;
     assertAppTransport(actor, remoteUrl);
-    const auth =
-      useSsh || !host
-        ? []
-        : [
-            '-c',
-            `credential.https://${host}.helper=`,
-            '-c',
-            `credential.https://${host}.helper=${this.helperFor(host)}`,
-            ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
-          ];
+    const auth = useSsh || !host ? [] : ghAuthArgs(host, this.deps.ghBin);
 
     if (existsSync(target)) {
       const origin = await this.git(target, ['remote', 'get-url', 'origin']);

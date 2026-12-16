@@ -256,6 +256,11 @@ describe('buildSetupHub', () => {
     });
   });
 
+  it('code kept on a computer marks the code step done on that computer', () => {
+    const hub = buildSetupHub(facts({ localCodeOn: 'Office laptop' }), viewer);
+    expect(step(hub, 'code')).toMatchObject({ state: 'done', values: { computerName: 'Office laptop' } });
+  });
+
   it('the AI e-mail and git account go only to the owner of the computer', () => {
     const hub = buildSetupHub(
       facts({ computers: [computer({ runtimes: [claude], gitConnections: [github] })] }),

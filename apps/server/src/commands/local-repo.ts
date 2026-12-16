@@ -426,7 +426,7 @@ export async function promoteWaitingMoves(ctx: Ctx, workstationId: string): Prom
   await withAppendTx(ctx.pool, async (tx) => {
     const waiting = await rows(
       tx,
-      `SELECT id, status, project_id, org_id FROM repo_moves m JOIN projects p ON p.id = m.project_id
+      `SELECT m.id, m.status, m.project_id, p.org_id FROM repo_moves m JOIN projects p ON p.id = m.project_id
         WHERE m.workstation_id=$1 AND m.status IN ('waiting_for_host','waiting_for_team')`,
       [workstationId],
     );

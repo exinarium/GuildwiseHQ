@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   normalizeRemoteUrl,
@@ -7,6 +7,7 @@ import {
   repoNameError,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { ghAuthArgs, ghAuthConfig } from '../forge/git-auth.ts';
 import { noteCreated, privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
@@ -79,10 +80,6 @@ export class RepoMover {
     if (r.failed && (r as { code?: string }).code === 'ENOENT')
       throw new Error('gh is not installed on this computer');
     return r;
-  }
-
-  private helperFor(host: string): string {
-    return privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`;
   }
 
   /** The reason a git command failed, in the host's own words (first useful line, no credentials). */
@@ -203,15 +200,7 @@ export class RepoMover {
     const proto = String((await this.gh(['config', 'get', 'git_protocol', '-h', host])).stdout).trim();
     const useSsh = proto === 'ssh' && !!sshUrl;
     const remoteUrl = useSsh ? (sshUrl as string) : url.endsWith('.git') ? url : `${url}.git`;
-    const auth = useSsh
-      ? []
-      : [
-          '-c',
-          `credential.https://${host}.helper=`,
-          '-c',
-          `credential.https://${host}.helper=${this.helperFor(host)}`,
-          ...(privateGhFor(host) ? ['-c', `credential.https://${host}.useHttpPath=true`] : []),
-        ];
+    const auth = useSsh ? [] : ghAuthArgs(host, this.deps.ghBin);
 
     // 3. push everything, never forced
     const pushLimit = repoLimit('push', remoteUrl);
@@ -239,7 +228,8 @@ export class RepoMover {
     ]);
     const extra: string[] = [];
     for (const [ref, sha] of cloneHeads) {
-      if (!ref.startsWith(`refs/heads/${p.branchPrefix}`) || bareHeads.get(ref) === sha) continue;
+      if (!p.branchPrefix || !ref.startsWith(`refs/heads/${p.branchPrefix}`) || bareHeads.get(ref) === sha)
+        continue;
       const r = await this.git(clone, [...auth, 'push', '--no-verify', remoteUrl, `${ref}:${ref}`]);
       if (r.exitCode !== 0) return { ok: false, step: 'push', error: this.reason(r) };
       extra.push(ref);
@@ -261,11 +251,9 @@ export class RepoMover {
     // 5. switch origin (every card worktree shares this config); undo on any failure
     const set = await this.git(clone, ['remote', 'set-url', 'origin', remoteUrl]);
     if (set.exitCode !== 0) return { ok: false, step: 'switch', error: this.reason(set) };
-    if (!useSsh) {
-      await this.git(clone, ['config', `credential.https://${host}.helper`, this.helperFor(host)]);
-      if (privateGhFor(host))
-        await this.git(clone, ['config', `credential.https://${host}.useHttpPath`, 'true']);
-    }
+    if (!useSsh)
+      for (const [key, value] of ghAuthConfig(host, this.deps.ghBin))
+        await this.git(clone, ['config', key, value]);
     const fetch = await this.git(clone, [...auth, 'fetch', 'origin']);
     if (fetch.exitCode !== 0) {
       await this.git(clone, ['remote', 'set-url', 'origin', bare]);
@@ -294,7 +282,6 @@ export class RepoMover {
       },
     };
     mkdirSync(this.deps.dir, { recursive: true });
-    if (!existsSync(this.deps.dir)) return result;
     writeFileSync(this.file(p.moveId), `${JSON.stringify(result)}\n`);
     return result;
   }
