@@ -434,7 +434,11 @@ export async function hireAgentIn(
     req.runtime === undefined && simulated
       ? { ...roleDef.definition.defaultModel, runtime: 'mock' as const, model: 'mock' }
       : officeHire
-        ? { ...roleDef.definition.defaultModel, runtime: DIRECT_RUNTIME, model: officeDefaultModel(ws.runtimes) ?? '' }
+        ? {
+            ...roleDef.definition.defaultModel,
+            runtime: DIRECT_RUNTIME,
+            model: officeDefaultModel(ws.runtimes) ?? '',
+          }
         : roleDef.definition.defaultModel;
   const unsandboxedAck = await sandboxGate(
     ctx,

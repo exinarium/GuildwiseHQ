@@ -99,7 +99,7 @@ describe('office-only workstations', () => {
     expect(hired.status).toBe(201);
   });
 
-  it('hires a business role with no runtime named on the PC key\'s first model, as a provider:model id', async () => {
+  it("hires a business role with no runtime named on the PC key's first model, as a provider:model id", async () => {
     const { t, owner } = w;
     const p = await pairOffice('win32-x64', 'Office PC 3');
     const noKey = await t.req('POST', '/api/agents', {
@@ -116,7 +116,12 @@ describe('office-only workstations', () => {
           id: 'direct-model',
           available: true,
           providers: [
-            { id: 'openai', label: 'OpenAI', models: [{ id: 'gpt-5-mini', label: 'GPT-5 mini' }], problem: 'rejected' },
+            {
+              id: 'openai',
+              label: 'OpenAI',
+              models: [{ id: 'gpt-5-mini', label: 'GPT-5 mini' }],
+              problem: 'rejected',
+            },
             { id: 'anthropic', label: 'Anthropic', models: [{ id: 'claude-haiku-5-5', label: 'Haiku' }] },
           ],
         },
@@ -150,7 +155,11 @@ describe('office-only workstations', () => {
     expect(officeDefaultModel([{ id: 'direct-model', available: true, providers: [] }])).toBeUndefined();
     expect(
       officeDefaultModel([
-        { id: 'direct-model', available: true, providers: [{ id: 'anthropic', label: 'A', models: [{ id: 'm1', label: 'M1' }] }] },
+        {
+          id: 'direct-model',
+          available: true,
+          providers: [{ id: 'anthropic', label: 'A', models: [{ id: 'm1', label: 'M1' }] }],
+        },
       ]),
     ).toBe('anthropic:m1');
   });

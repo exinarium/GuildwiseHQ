@@ -89,8 +89,9 @@ describe('office work only: start-up', () => {
       expect(window).not.toBeNull();
       const answer = await window?.enterKey({ provider: 'anthropic', key: KEY });
       expect(answer?.state).toBe('ok');
-      const report = await office.server.waitFor('runtimes.report', () =>
-        office.server.of('runtimes.report').length > before,
+      const report = await office.server.waitFor(
+        'runtimes.report',
+        () => office.server.of('runtimes.report').length > before,
       );
       const direct = report.runtimes.find((r) => r.id === 'direct-model');
       expect(direct?.available).not.toBe(false);
