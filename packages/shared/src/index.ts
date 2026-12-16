@@ -19,6 +19,7 @@ export * from './crews/index.ts';
 export * from './definitions/index.ts';
 export * from './delegate/index.ts';
 export * from './delivery/index.ts';
+export * from './desk/devices.ts';
 export * from './desk/levels.ts';
 export * from './devops/environment-problem.ts';
 export * from './devops/index.ts';

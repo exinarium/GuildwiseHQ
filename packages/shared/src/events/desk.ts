@@ -24,6 +24,10 @@ export const DeskActorSchema = z.object({
 });
 export type DeskActor = z.infer<typeof DeskActorSchema>;
 
+/** Coarse class of where a person made a Desk decision. Never a user-agent, IP or fingerprint. */
+export const DeskDecisionDevice = z.enum(['computer', 'phone', 'watch', 'one_tap_link', 'passkey', 'computer_itself']);
+export type DeskDecisionDevice = z.infer<typeof DeskDecisionDevice>;
+
 export const DeskResolution = z.enum(['approved', 'rejected', 'acknowledged', 'dismissed']);
 export type DeskResolution = z.infer<typeof DeskResolution>;
 
@@ -99,6 +103,8 @@ export const deskEvents = [
          * the blocked cards are not returned to the queue. Absent on every older event, which keeps its meaning.
          */
         keepBlockedUntil: z.string().min(1).max(500).optional(),
+        /** Additive: where a person answered (absent on older events and on agent or system answers). */
+        device: DeskDecisionDevice.optional(),
       })
       // The manager's answers always carry their ledger entry id (an agent's in the chain may predate it).
       .refine((p) => p.answeredBy.kind !== 'user' || p.ledgerEntryId !== undefined, {
@@ -163,6 +169,8 @@ export const deskEvents = [
       scope: z.enum(['once', 'always']).optional(),
       /** Dismissed as read (Dismiss on an FYI item, Mark all as read): the item may be restored. */
       read: z.literal(true).optional(),
+      /** Additive: where a person made the decision (absent on older events and on system closes). */
+      device: DeskDecisionDevice.optional(),
     }),
   ),
   /** A dismissed-as-read item put back on the Desk (Restore, Undo). */
