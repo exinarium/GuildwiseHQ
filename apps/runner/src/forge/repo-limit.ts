@@ -1,5 +1,17 @@
 import { parseRemote } from '@aom/shared';
-import { type AccessRead, type HostAccess, type LimitMode, normHost, sameRepo } from './github-access.ts';
+import {
+  type AccessRead,
+  type AccessStore,
+  type HostAccess,
+  type LimitMode,
+  normHost,
+  type RepoId,
+  recordCreated,
+  sameRepo,
+} from './github-access.ts';
+import { type PrivateGhPaths, privateCredentialHelper, privateGhEnv } from './private-gh.ts';
+
+export type { LimitMode } from './github-access.ts';
 
 /**
  * The one decision on where the team may work on GitHub. Pure: the record plus the target, no network. Fails closed:
@@ -123,3 +135,75 @@ export function assertGitHubRepo(read: AccessRead, op: RepoOp, target: RepoTarge
 
 /** The repo-limit check bound to a store (what the clone, create and push code receive). */
 export type RepoLimitCheck = (op: RepoOp, target: RepoTarget) => LimitVerdict;
+
+/**
+ * The runner's record, bound once at start (`bindRepoLimit`). Unbound (tests of other code, tools that do not start a
+ * runner) means no record: legacy mode.
+ */
+let bound: { store: AccessStore; computer?: string; gh?: PrivateGhPaths } | null = null;
+
+/** Binds the runner's record, its name and its private gh (at start). `null` unbinds (tests). */
+export function bindRepoLimit(store: AccessStore | null, computer?: string, gh?: PrivateGhPaths): void {
+  bound = store ? { store, ...(computer ? { computer } : {}), ...(gh ? { gh } : {}) } : null;
+}
+
+/** The bound record (none when unbound). */
+export function boundAccess(): AccessRead {
+  return bound ? bound.store.read() : { kind: 'none' };
+}
+
+/** Records a repository Guildwise created (no-op in legacy mode). */
+export function noteCreated(host: string, repo: RepoId): void {
+  if (bound) recordCreated(bound.store, host, repo);
+}
+
+/**
+ * Which gh serves a host: the private gh (binary, environment, credential helper) when the host has a record, else
+ * null (legacy: the system gh, exactly as before). An unreadable record still means the private gh: never fall back.
+ */
+export function privateGhFor(
+  host: string,
+): { bin: string; env: Record<string, string>; helper: string } | null {
+  if (!bound?.gh) return null;
+  const r = bound.store.read();
+  if (r.kind === 'none') return null;
+  if (r.kind === 'ok' && !r.access.hosts[normHost(host)]) return null;
+  return {
+    bin: bound.gh.bin,
+    env: privateGhEnv(bound.gh.configDir),
+    helper: privateCredentialHelper(bound.gh),
+  };
+}
+
+/**
+ * The full name a GitHub create uses: `owner/name` as given, else the default owner of the host. In legacy mode a bare
+ * name is returned unchanged (the name check then asks for `owner/repo`, as before).
+ */
+export function resolveCreateName(
+  name: string,
+  host = 'github.com',
+  read: AccessRead = boundAccess(),
+): { ok: true; name: string } | { ok: false; message: string } {
+  if (name.includes('/')) return { ok: true, name };
+  if (read.kind !== 'ok') return { ok: true, name };
+  const entry = read.access.hosts[normHost(host)];
+  if (!entry) return { ok: true, name };
+  if (!entry.defaultOwner)
+    return { ok: false, message: 'Pick where new repositories are created in Settings > Code hosting.' };
+  return { ok: true, name: `${entry.defaultOwner}/${name}` };
+}
+
+/** The check against the bound record. */
+export function repoLimit(op: RepoOp, target: RepoTarget, o: CheckOptions = {}): LimitVerdict {
+  if (!bound) return { ok: true, legacy: true };
+  return checkGitHubRepo(bound.store.read(), op, target, {
+    ...(bound.computer ? { computer: bound.computer } : {}),
+    ...o,
+  });
+}
+
+/** Throws {@link RepoLimitError} when the bound record refuses the operation. */
+export function assertLimit(op: RepoOp, target: RepoTarget): void {
+  const v = repoLimit(op, target);
+  if (!v.ok) throw new RepoLimitError(v.message, v.code);
+}

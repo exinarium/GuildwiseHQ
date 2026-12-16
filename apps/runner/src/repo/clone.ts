@@ -12,6 +12,7 @@ import {
 } from '@aom/shared';
 import { devopsWrittenFolderOf, devopsWrittenRoot, releaseAbsentGrantFolder } from '../box/grant-record.ts';
 import { forgeForUrl } from '../forge/index.ts';
+import { privateGhFor, repoLimit } from '../forge/repo-limit.ts';
 import { defaultMethodFor, sshGitAuth } from '../forge/ssh.ts';
 import type { ForgeEnv, GitAuth } from '../forge/types.ts';
 import { emptyRepoDetail, repoStartState } from '../git/empty-repo.ts';
@@ -107,7 +108,7 @@ export class RepoCloner {
         '-c',
         `credential.https://${host}.helper=`,
         '-c',
-        `credential.https://${host}.helper=!${this.deps.ghBin ?? 'gh'} auth git-credential`,
+        `credential.https://${host}.helper=${privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`}`,
       ],
       env: {},
     };
@@ -218,6 +219,10 @@ export class RepoCloner {
       };
     }
 
+    // where the team may work on GitHub: refused before the probe reaches the network
+    const limit = repoLimit('clone', p.remoteUrl);
+    if (!limit.ok) return { ok: false, state: 'failed', error: limit.message };
+
     const rootDir = this.deps.repoRoots()[0];
     if (!rootDir)
       return {
@@ -283,7 +288,11 @@ export class RepoCloner {
         const host = new URL(remoteUrl).host;
         // Later fetches and pushes in this clone keep using gh's login (token-based hosts pass theirs per command).
         await this.git(
-          ['config', `credential.https://${host}.helper`, `!${this.deps.ghBin ?? 'gh'} auth git-credential`],
+          [
+            'config',
+            `credential.https://${host}.helper`,
+            privateGhFor(host)?.helper ?? `!${this.deps.ghBin ?? 'gh'} auth git-credential`,
+          ],
           target,
         );
       }

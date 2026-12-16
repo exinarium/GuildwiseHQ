@@ -4,6 +4,8 @@ import { AppIdentityError, appIdentityWire, inContext } from '../git/identity.ts
 import { githubApiBase } from '../review/review-poster.ts';
 import { APP_GIT_MARKER } from './app-repos.ts';
 import { errText, ForgeUnavailableError, isHttps, tokenHelperEnv } from './http.ts';
+import { STRIPPED_GH_ENV } from './private-gh.ts';
+import { assertLimit, noteCreated, privateGhFor } from './repo-limit.ts';
 import type {
   BranchRules,
   ChangeState,
@@ -70,7 +72,16 @@ export class GitHubForge implements Forge {
   ) {}
 
   private get bin(): string {
-    return this.env.ghBin ?? 'gh';
+    return privateGhFor(this.host)?.bin ?? this.env.ghBin ?? 'gh';
+  }
+
+  /** The private gh's environment (its own config; inherited tokens blanked), or nothing in legacy mode. */
+  private get ownEnv(): Record<string, string> {
+    const own = privateGhFor(this.host);
+    if (!own) return {};
+    const env: Record<string, string> = { GH_CONFIG_DIR: own.env.GH_CONFIG_DIR as string };
+    for (const k of STRIPPED_GH_ENV) if (k !== 'GH_CONFIG_DIR') env[k] = '';
+    return env;
   }
 
   /** The app this repository posts as, if the payload's scope selected one. */
@@ -83,6 +94,8 @@ export class GitHubForge implements Forge {
    * (GH_TOKEN, GH_ENTERPRISE_TOKEN on GitHub Enterprise); when it cannot be had, `AppIdentityError` and gh is not run.
    */
   private async gh(args: string[], input?: string, repo?: string) {
+    // where the team may work on GitHub: a call about a repository outside the limit never runs
+    if (repo) assertLimit('api', { host: this.host, fullName: repo });
     const actor = this.actor(repo);
     let tokenEnv: Record<string, string> = {};
     if (actor) {
@@ -93,6 +106,7 @@ export class GitHubForge implements Forge {
       timeoutMs: 120_000,
       ...(input === undefined ? {} : { input }),
       env: {
+        ...this.ownEnv,
         GH_PROMPT_DISABLED: '1',
         NO_COLOR: '1',
         ...(this.host !== 'github.com' ? { GH_HOST: this.host } : {}),
@@ -122,6 +136,7 @@ export class GitHubForge implements Forge {
   }
 
   async gitAuth(url: string): Promise<GitAuth> {
+    assertLimit('fetch', url);
     if (!isHttps(url)) return { args: [], env: {} };
     const actor = this.actor(fullNameOf(url));
     if (actor) {
@@ -140,7 +155,7 @@ export class GitHubForge implements Forge {
         '-c',
         `credential.https://${this.host}.helper=`,
         '-c',
-        `credential.https://${this.host}.helper=!${this.bin} auth git-credential`,
+        `credential.https://${this.host}.helper=${privateGhFor(this.host)?.helper ?? `!${this.bin} auth git-credential`}`,
       ],
       env: {},
     };
@@ -167,6 +182,7 @@ export class GitHubForge implements Forge {
   }
 
   async createRepo(r: CreateRepoInput): Promise<RepoRef> {
+    assertLimit('create', { host: this.host, fullName: r.fullName });
     const args = ['repo', 'create', r.fullName, r.private ? '--private' : '--public'];
     if (r.description) args.push('--description', r.description);
     const made = await this.gh(args);
@@ -177,7 +193,9 @@ export class GitHubForge implements Forge {
       throw new Error(
         `${r.fullName} was created but could not be read back: ${v.stderr.trim().slice(0, 200)}`,
       );
-    return this.toRef(JSON.parse(v.stdout) as GhRepo);
+    const made2 = JSON.parse(v.stdout) as GhRepo;
+    noteCreated(this.host, { fullName: made2.nameWithOwner });
+    return this.toRef(made2);
   }
 
   async defaultBranch(repo: RemoteRepo): Promise<string | null> {
