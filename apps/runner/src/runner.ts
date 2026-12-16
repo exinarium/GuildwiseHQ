@@ -66,6 +66,7 @@ import {
   type McpAuthState,
   MENTION_WORK_CAPABILITY,
   normalizeRemoteUrl,
+  OFFICE_ONLY_CAPABILITY,
   PACK_AUTHORING_CAPABILITY,
   PACK_CREDENTIALS_BOUND_CAPABILITY,
   PACK_SCRIPT_GATE_CAPABILITY,
@@ -2771,7 +2772,9 @@ export class Runner {
       // Run a branch needs process groups and /proc or ps: not on native Windows. Test environments for cards (`runs:3`) are
       // for real testers: the mock runtime (CI, demos) runs no tests, so its cards keep the plain test step.
       capabilities: [
-        ...(platform() === 'win32'
+        // Office work only: no run environments, and the server is told this computer takes no code work.
+        ...(this.opts.config.mode === 'office' ? [OFFICE_ONLY_CAPABILITY] : []),
+        ...(platform() === 'win32' || this.opts.config.mode === 'office'
           ? []
           : this.opts.config.runtimes.mock?.enabled
             ? ['runs:1', 'runs:2']
