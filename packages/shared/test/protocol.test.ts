@@ -93,6 +93,12 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     state: 'awaiting_user',
     prompt: { url: 'https://github.com/login/device', urlHost: 'github.com', userCode: 'ABCD-1234' },
   },
+  'preflight.report': {
+    ...env('preflight.report'),
+    version: 1,
+    checkedAt: '2026-12-16T10:00:00.000Z',
+    checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
+  },
   'toolchains.report': {
     ...env('toolchains.report'),
     toolchains: [
