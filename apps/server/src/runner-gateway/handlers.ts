@@ -91,6 +91,7 @@ import { applyMergedPrList } from '../commands/pr-replays.ts';
 import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-review-runs.ts';
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
+import { applyPreflightReport } from '../commands/preflight.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
 import { questionStatus } from '../commands/question-flow.ts';
@@ -129,7 +130,6 @@ import {
 } from '../commands/storage-connections.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
-import { applyPreflightReport } from '../commands/preflight.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';

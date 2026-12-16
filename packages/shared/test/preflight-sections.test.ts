@@ -65,6 +65,8 @@ describe('preflight protocol', () => {
   });
 
   it('parses an empty organization health response', () => {
-    expect(OrgHealthResponseSchema.parse({ computers: [], devices: { phones: 0, watches: 0 } }).computers).toEqual([]);
+    expect(
+      OrgHealthResponseSchema.parse({ computers: [], devices: { phones: 0, watches: 0 } }).computers,
+    ).toEqual([]);
   });
 });

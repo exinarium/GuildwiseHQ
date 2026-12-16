@@ -18,11 +18,7 @@ export const OFFLINE_WAITING_MS = 5 * 60_000;
 
 const iso = (d: Date | string | null): string | null => (d ? new Date(d).toISOString() : null);
 
-export function checkStateOf(
-  requestedAt: Date | null,
-  checkedAt: Date | null,
-  now: Date,
-): HealthCheckState {
+export function checkStateOf(requestedAt: Date | null, checkedAt: Date | null, now: Date): HealthCheckState {
   if (!requestedAt) return 'idle';
   const req = new Date(requestedAt).getTime();
   if (checkedAt && new Date(checkedAt).getTime() >= req) return 'idle';
@@ -84,7 +80,9 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
       lastSeenAt: iso(w.last_seen_at),
       runnerVersion: w.runner_version ?? null,
       preflight:
-        checks && w.preflight_checked_at ? { checkedAt: iso(w.preflight_checked_at) as string, checks } : null,
+        checks && w.preflight_checked_at
+          ? { checkedAt: iso(w.preflight_checked_at) as string, checks }
+          : null,
       preflightSupport: w.preflight_cap ? 'yes' : w.has_caps ? 'unsupported' : 'unknown',
       check: {
         state: checkStateOf(w.preflight_requested_at, w.preflight_checked_at, now),
@@ -120,7 +118,9 @@ async function waitingOn(ctx: Ctx, orgId: string, wsId: string, full: boolean): 
     [wsId, orgId],
   );
   const orgProjects = new Set(
-    (await rows<{ id: string }>(ctx.pool, 'SELECT id FROM projects WHERE org_id=$1', [orgId])).map((p) => p.id),
+    (await rows<{ id: string }>(ctx.pool, 'SELECT id FROM projects WHERE org_id=$1', [orgId])).map(
+      (p) => p.id,
+    ),
   );
   const { places } = await placesOfComputer(ctx.pool, wsId);
   return {

@@ -85,7 +85,7 @@ export function HealthLine({
         {body}
       </button>
     ) : (
-      <Link to={health.state === 'check' ? '/workstations' : '/settings'} onClick={onNavigate} {...common}>
+      <Link to="/settings" onClick={onNavigate} {...common}>
         {body}
       </Link>
     );

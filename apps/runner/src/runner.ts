@@ -86,6 +86,7 @@ import {
   PR_NOTICE_CAPABILITY,
   PR_REVIEW_CAPABILITY,
   PR_REVIEW_PAIR_CAPABILITY,
+  PREFLIGHT_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_KEYS_BOUND_CAPABILITY,
@@ -113,7 +114,6 @@ import {
   type RepoReport,
   RUN_STATUS_ACK_FEATURE,
   RUN_USAGE_FEATURE,
-  PREFLIGHT_CAPABILITY,
   RUNNER_PIN_CAPABILITY,
   RUNNER_UPDATE_CHECK_CAPABILITY,
   type RunnerCommandName,
@@ -241,6 +241,9 @@ import { boxRefusal, type DevopsMode, OUTSIDE_HINT, type RecheckFacts } from './
 import { verifyRights } from './devops/rights.ts';
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import { PreflightReporter } from './doctor/reporter.ts';
+import { buildReport, evaluateDoctor } from './doctor/run.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
 import { JiraCredentialStore, jiraFile, resolveJira } from './external/jira-store.ts';
@@ -388,9 +391,6 @@ import {
 } from './sandbox/sandbox.ts';
 import { sweepAgentScratch } from './sandbox/scratch.ts';
 import { allowedServices, decidePostMergeServices } from './sandbox/test-services.ts';
-import { realDoctorProbes } from './doctor/probes.ts';
-import { PreflightReporter } from './doctor/reporter.ts';
-import { buildReport, evaluateDoctor } from './doctor/run.ts';
 import { DeploySecrets } from './secrets/deploy.ts';
 import { RunnerKeys } from './secrets/keys.ts';
 import { TargetSecrets } from './secrets/targets.ts';
@@ -848,7 +848,9 @@ export class Runner {
     this.paths = runnerPaths(opts.dataDir);
     this.preflight = new PreflightReporter({
       evaluate: async () =>
-        buildReport(await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] }))),
+        buildReport(
+          await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] })),
+        ),
       send: (report) => this.client.send('preflight.report', report),
       log: this.log,
     });

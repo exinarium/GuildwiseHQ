@@ -9,8 +9,7 @@ import { createWorld, ok, until, type World } from './helpers/world.ts';
 /** Settings "Is everything working?": GET /api/org/health, POST /api/org/health/check and the preflight.report message. */
 let w: World;
 let r: FakeRunner | undefined;
-const health = async (cookie = w.owner.cookie) =>
-  ok<any>(w.t.req('GET', '/api/org/health', { cookie }));
+const health = async (cookie = w.owner.cookie) => ok<any>(w.t.req('GET', '/api/org/health', { cookie }));
 const mine = async () => (await health()).computers.find((c: any) => c.id === w.workstationId);
 
 beforeAll(async () => {
@@ -54,7 +53,13 @@ describe('organization health', () => {
       checkedAt: w.t.clock.now().toISOString(),
       checks: [
         { id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' },
-        { id: 'git-host-sign-in', title: 'Code hosting', detail: 'Not connected.', state: 'needs_you', fixId: 'connect-code-hosting' },
+        {
+          id: 'git-host-sign-in',
+          title: 'Code hosting',
+          detail: 'Not connected.',
+          state: 'needs_you',
+          fixId: 'connect-code-hosting',
+        },
       ],
     });
     await until(async () => (await mine())?.preflight !== null, 3000, 'report stored');
@@ -86,14 +91,21 @@ describe('organization health', () => {
       new Date(w.t.clock.now().getTime() - 2 * 86_400_000),
     ]);
     const c = await mine();
-    expect(c.waiting).toMatchObject({ agents: expect.any(Array), cards: expect.any(Array), places: expect.any(Array) });
+    expect(c.waiting).toMatchObject({
+      agents: expect.any(Array),
+      cards: expect.any(Array),
+      places: expect.any(Array),
+    });
     // the last report stays readable while the computer is away
     expect(c.preflight.checks).toHaveLength(2);
   });
 
   it('never shows another organization the computer', async () => {
     const other = await w.t.userSession(uniqueEmail('stranger'));
-    await ok(w.t.req('POST', '/api/projects', { cookie: other.cookie, body: { key: 'OTH', name: 'Other' } }), 201);
+    await ok(
+      w.t.req('POST', '/api/projects', { cookie: other.cookie, body: { key: 'OTH', name: 'Other' } }),
+      201,
+    );
     const res = await health(other.cookie);
     expect(res.computers.find((c: any) => c.id === w.workstationId)).toBeUndefined();
   });

@@ -1,4 +1,4 @@
-import { PreflightReportMsgSchema, PROTOCOL_VERSION } from '@aom/shared';
+import { PROTOCOL_VERSION, PreflightReportMsgSchema } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PREFLIGHT_FIRST_DELAY_MS,
@@ -8,7 +8,10 @@ import {
 import { buildReport, renderJson } from '../src/doctor/run.ts';
 import type { Evaluated } from '../src/doctor/types.ts';
 
-const report = { version: 1 as const, checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' as const }] };
+const report = {
+  version: 1 as const,
+  checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' as const }],
+};
 
 describe('preflight reporter', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -16,7 +19,11 @@ describe('preflight reporter', () => {
 
   it('sends the first report a minute after welcome, then every six hours', async () => {
     const send = vi.fn();
-    const r = new PreflightReporter({ evaluate: async () => report, send, now: () => new Date('2026-12-16T10:00:00Z') });
+    const r = new PreflightReporter({
+      evaluate: async () => report,
+      send,
+      now: () => new Date('2026-12-16T10:00:00Z'),
+    });
     r.schedule();
     await vi.advanceTimersByTimeAsync(PREFLIGHT_FIRST_DELAY_MS - 1);
     expect(send).not.toHaveBeenCalled();
@@ -43,7 +50,11 @@ describe('preflight reporter', () => {
 
   it('never throws when the checks fail', async () => {
     const warn = vi.fn();
-    const r = new PreflightReporter({ evaluate: async () => Promise.reject(new Error('boom')), send: vi.fn(), log: { warn } });
+    const r = new PreflightReporter({
+      evaluate: async () => Promise.reject(new Error('boom')),
+      send: vi.fn(),
+      log: { warn },
+    });
     expect(await r.runOnce()).toBe(false);
     expect(warn).toHaveBeenCalled();
   });
@@ -52,7 +63,12 @@ describe('preflight reporter', () => {
 describe('the report sent to the server', () => {
   const evals = [
     {
-      record: { id: 'git-host-sign-in', title: 'Code hosting', detail: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 refused', state: 'needs_you' },
+      record: {
+        id: 'git-host-sign-in',
+        title: 'Code hosting',
+        detail: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789 refused',
+        state: 'needs_you',
+      },
       lines: [],
     },
   ] as unknown as Evaluated[];
@@ -61,7 +77,14 @@ describe('the report sent to the server', () => {
     const built = buildReport(evals);
     expect(renderJson(evals)).toBe(`${JSON.stringify(built, null, 2)}\n`);
     expect(built.checks[0]?.detail).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
-    const msg = { v: PROTOCOL_VERSION, id: 'm', ts: '2026-12-16T10:00:00.000Z', type: 'preflight.report', ...built, checkedAt: '2026-12-16T10:00:00.000Z' };
+    const msg = {
+      v: PROTOCOL_VERSION,
+      id: 'm',
+      ts: '2026-12-16T10:00:00.000Z',
+      type: 'preflight.report',
+      ...built,
+      checkedAt: '2026-12-16T10:00:00.000Z',
+    };
     expect(PreflightReportMsgSchema.safeParse(msg).success).toBe(true);
   });
 });

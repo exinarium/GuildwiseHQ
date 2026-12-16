@@ -77,7 +77,7 @@ export function backTargetFor(
   if (pathname.startsWith('/chat/') || pathname.startsWith('/ceo-chat')) return '/desk';
   if (pathname.startsWith('/intake/')) return '/intake';
   if (pathname.startsWith('/help/')) return '/help';
-  if (pathname === '/settings/org' || pathname === '/settings/vaults') return '/settings';
+  if (pathname.startsWith('/settings/')) return '/settings';
   if (pathname.startsWith('/interests/')) return '/interests';
   if (pathname.startsWith('/workstations/')) return '/workstations';
   return null;

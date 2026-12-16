@@ -66,7 +66,10 @@ export async function requestPreflightCheck(ctx: Ctx, who: Who): Promise<OrgHeal
   let requested = 0;
   let skipped = 0;
   for (const w of list) {
-    if (w.requested_at && now.getTime() - new Date(w.requested_at).getTime() < PREFLIGHT_CHECK_MIN_INTERVAL_MS) {
+    if (
+      w.requested_at &&
+      now.getTime() - new Date(w.requested_at).getTime() < PREFLIGHT_CHECK_MIN_INTERVAL_MS
+    ) {
       skipped += 1;
       continue;
     }
