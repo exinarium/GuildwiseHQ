@@ -117,7 +117,8 @@ describe('resolvePostAsRepo (the single resolver)', () => {
 
 describe('commit identity source', () => {
   it("'app' is appended; old values still parse", () => {
-    expect(COMMIT_IDENTITY_SOURCES).toEqual(['project', 'repo', 'global', 'system', 'app']);
+    // 'github' (the GitHub profile, lowest level) is appended after 'app'
+    expect(COMMIT_IDENTITY_SOURCES).toEqual(['project', 'repo', 'global', 'system', 'app', 'github']);
     expect(COMMIT_IDENTITY_SOURCE_LABEL.app).toBe("the project's selected app");
     for (const source of ['project', 'repo', 'global', 'system', 'app'])
       expect(RepoIdentityFactSchema.parse({ name: 'n', email: 'e@x.y', source }).source).toBe(source);
