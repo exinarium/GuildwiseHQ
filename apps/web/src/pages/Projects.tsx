@@ -64,9 +64,9 @@ import {
   OfficeRefusalNotice,
 } from '../components/workstations/OfficeOnly.tsx';
 import { departmentsOf, inDepartment } from '../lib/designer.ts';
-import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
+import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
 
 const TYPE_ICON = { code: Code2, research: FlaskConical, feed: Rss } as const;
 

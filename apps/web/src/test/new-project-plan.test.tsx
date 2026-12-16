@@ -122,7 +122,13 @@ describe('new project: empty (np-01)', () => {
     expect(await screen.findByRole('heading', { name: 'What do you want to build?' })).toBeInTheDocument();
     expect(screen.getByText(/One sentence is enough\. Ada, your chief of staff/)).toBeInTheDocument();
     const tiles = screen.getByTestId('plan-tiles');
-    for (const t of ['A website', 'An online shop', 'A phone app', 'Research, no code', 'Office work, no code'])
+    for (const t of [
+      'A website',
+      'An online shop',
+      'A phone app',
+      'Research, no code',
+      'Office work, no code',
+    ])
       expect(within(tiles).getByText(t)).toBeInTheDocument();
     expect(screen.getByText('Or start from')).toBeInTheDocument();
     await userEvent.type(screen.getByTestId('plan-sentence'), 'A booking site for my salon');

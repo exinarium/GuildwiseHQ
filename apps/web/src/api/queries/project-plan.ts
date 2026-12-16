@@ -38,9 +38,7 @@ export const useEditPlan = () =>
   useDraftMutation((v: { version: number; plan: ProjectPlan }) => put<PlanDraftDto>('/project-plan', v));
 
 export const useAnswerPlanQuestion = () =>
-  useDraftMutation((v: { version: number; answer: string }) =>
-    post<PlanDraftDto>('/project-plan/answer', v),
-  );
+  useDraftMutation((v: { version: number; answer: string }) => post<PlanDraftDto>('/project-plan/answer', v));
 
 export const useRetryPlan = () => useDraftMutation(() => post<PlanDraftDto>('/project-plan/retry', {}));
 

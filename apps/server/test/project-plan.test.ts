@@ -39,7 +39,7 @@ beforeEach(async () => {
 });
 
 const nextPlanCommand = (from: number) =>
-  r.waitFor('command', (c) => c.command === 'project.plan', 5000, from) as Promise<{
+  r.waitFor('command', (c) => c.command === 'project.plan', 5000, from) as unknown as Promise<{
     commandId: string;
     payload: ProjectPlanPayload;
   }>;
@@ -143,7 +143,10 @@ describe('project plan draft', () => {
     // an invalid plan (one alternative) is refused
     const bad = await owner('PUT', '/api/project-plan', {
       version: again.version,
-      plan: { ...edited, builtWith: { ...edited.builtWith, alternatives: [edited.builtWith.alternatives[0]] } },
+      plan: {
+        ...edited,
+        builtWith: { ...edited.builtWith, alternatives: [edited.builtWith.alternatives[0]] },
+      },
     });
     expect(bad.status).toBe(400);
 
@@ -234,7 +237,10 @@ describe('project plan draft', () => {
 
   it('refuses a sentence with a password in it', async () => {
     const res = await owner('POST', '/api/project-plan', {
-      source: { kind: 'sentence', text: 'A site; use the key ghp_abcdefghijklmnopqrstuvwxyz0123456789 for it' },
+      source: {
+        kind: 'sentence',
+        text: 'A site; use the key ghp_abcdefghijklmnopqrstuvwxyz0123456789 for it',
+      },
     });
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('plan_secret');

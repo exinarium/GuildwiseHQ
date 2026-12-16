@@ -222,7 +222,8 @@ async function inTx<T>(ctx: Ctx, fn: (db: Queryable) => Promise<T>): Promise<T> 
     const r = await fn(client);
     await client.query('COMMIT');
     // a request queued in the transaction goes out now that it is committed
-    if (r && typeof r === 'object' && 'state' in r && 'computer' in r) deliver(ctx, r as PlanDraftDto);
+    if (r && typeof r === 'object' && 'state' in r && 'computer' in r)
+      deliver(ctx, r as unknown as PlanDraftDto);
     return r;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);

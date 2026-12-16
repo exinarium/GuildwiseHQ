@@ -2,7 +2,7 @@
  * `/new`: a project from one sentence (boards np-01 to np-05, p-10, p-11). Ada drafts the plan on the user's computer;
  * the plan is kept as a draft and nothing is created until "Start the project".
  */
-import { type PlanDraftDto, type PlanSource, PLAN_STARTING_POINTS } from '@aom/shared';
+import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource } from '@aom/shared';
 import { Check, Circle } from 'lucide-react';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';

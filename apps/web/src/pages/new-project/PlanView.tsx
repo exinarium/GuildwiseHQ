@@ -21,8 +21,8 @@ import { type ReactNode, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import { useAiSeats } from '../../api/queries/crews.ts';
-import { useProjects } from '../../api/queries/projects.ts';
 import { useEditPlan, usePlanDraft, useStartFromPlan } from '../../api/queries/project-plan.ts';
+import { useProjects } from '../../api/queries/projects.ts';
 import { AiPlanCard } from '../../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../../components/crew/CrewPicker.tsx';
 import { Button, ErrorBox, TextArea, TextInput } from '../../components/ui.tsx';
@@ -259,6 +259,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
                         type="checkbox"
                         role="switch"
                         aria-label={name}
+                        aria-checked={t.install}
                         checked={t.install}
                         onChange={(e) =>
                           setLocal((p) => ({
@@ -369,10 +370,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             size="lg"
             disabled={open !== null || start.isPending}
             onClick={() =>
-              start.mutate(
-                { version: draft.version },
-                { onSuccess: () => navigate(`/p/${plan.key}/board`) },
-              )
+              start.mutate({ version: draft.version }, { onSuccess: () => navigate(`/p/${plan.key}/board`) })
             }
             data-testid="plan-start"
           >
