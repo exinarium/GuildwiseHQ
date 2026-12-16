@@ -84,5 +84,7 @@ export const PREFLIGHT_FIX_IDS = [
   'turn-on-virtualization',
   'turn-on-windows-feature',
   'upgrade-to-wsl2',
+  'userns-bwrap',
+  'set-up-docker',
 ] as const;
 export type PreflightFixId = (typeof PREFLIGHT_FIX_IDS)[number];

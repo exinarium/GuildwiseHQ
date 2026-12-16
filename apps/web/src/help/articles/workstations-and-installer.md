@@ -58,6 +58,20 @@ While the installer runs, this page lists the health checks as they finish: Node
 
 Afterwards, a workstation's card on the **Workstations** page shows its name and runner version, whether it is **Connected** or **Offline**, and an **Unpair** button. Click the name to expand it: its runtimes (with a sandbox warning if one cannot sandbox agents), how many shifts are running, its repositories, its git hosts and the DevOps engineer panel. To run the checks again, run `guildwise-runner doctor` on that computer.
 
+## The Guildwise app {#desktop-app}
+
+The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
+
+- **The setup list.** The window, **Guildwise setup**, shows six lines: check this computer, keep the agents separate, build the agents' private space, choose how careful to be, create your approval passkey and connect to your organization, each with a short sentence on what it is for. Each line shows whether it is ok, running, needs you, failed or waiting; before the first check it says **Not checked yet.** Open a line to see the checks under it. Everything else the runner checks is under **More checks**. These are the same checks `guildwise-runner doctor` and the terminal installer run.
+- **Fix and Fix all.** A line that is not green and has a fix shows **Fix**. **Fix all** runs every fix at once. Fixes that need administrator rights are collected and run behind **one** system prompt (UAC on Windows, your password on macOS, the system's own prompt on Linux); the others run without a prompt. After a fix the line is checked again. If you cancel the prompt, the lines say **Administrator rights were not given.** and nothing that needed them was changed: press **Try again as administrator**. A fix that fails shows why, with **Try again**.
+- **Setting up.** On a computer without the runner, **Set up this computer** installs it behind one system prompt, starts it and checks the list.
+- **Start, Stop and Restart.** The window shows whether the runner is running, stopped or could not start, with **Start**, **Stop** and **Restart**. Each asks the system prompt once, because the runner runs as its own account.
+- **Tray and menu bar.** The app sits in the system tray (Windows, Linux) or the menu bar (macOS). Its item shows the runner's state and has **Open**, **Start** or **Stop**, and **Quit**. Closing the window keeps the app there. Some Linux desktops (GNOME without the AppIndicator extension) show no tray.
+- **Connecting.** Under **Connect to your organization**, enter the server address and the **Pairing code** from the **Workstations** page, then **Connect**. The page then shows the computer connected. Pairing from the download link comes later.
+- **Connected.** When every line passes, the window says **<computer> is connected** and **Online**. Until the choice of how careful to be comes to the app, that line waits and the installer's safest setting applies.
+
+The terminal installer keeps working as before.
+
 ## Shifts at once {#shifts-at-once}
 
 Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
@@ -129,6 +143,24 @@ SSH only covers git itself. Pull requests, branch rules and the repository list 
 A personal access token for one organization and `az login` (also `az login --service-principal`) keep working as fallbacks.
 
 A **plain git** server needs no connection, but no pull request is opened: the branch is pushed and the desk tells you to open the request yourself. If a project's main or working branch is protected on the host, finished work arrives as a pull request instead of being pushed directly (see [Testing and finalization](/help/testing-and-finalization#finalization)).
+
+## Keep the code on this computer {#local-code}
+
+You do not need a GitHub account to start. When you create a code project and no git host is connected, **Code lives in** offers **Keep it on {computer} for now**. Your computer makes a git repository for the project and keeps it in a private folder of the runner; the team works on it exactly as it would on a hosted repository, and no terminal step is needed.
+
+What it limits:
+
+- One computer holds the code. Agents hired on other computers do not get this project's cards.
+- There are no pull requests. Finished work is merged after review and test, and the project shows "Pull requests are not available until you connect a git host" where a pull request would be.
+- Uninstalling the runner removes its private copy, but the clone in your repository folder still holds every commit.
+
+To connect GitHub later, open the project's repositories and press **Connect GitHub**. If GitHub is not connected on that computer yet, you are sent to its Git hosts to sign in; sign in on the computer that holds the code. Then:
+
+1. The runner creates an empty private repository under your default owner, which counts as one Guildwise created, so **Only repositories Guildwise creates** allows it.
+2. It pushes every branch and every tag, including the branches of cards that are still open. Nothing is forced.
+3. When the host has exactly what the computer has, the project switches to the GitHub repository. Cards that were waiting pause while this happens and carry on afterwards; nobody has to create them again.
+
+If something fails, for example a repository of that name already has commits, the project stays on this computer with all its history, shows the reason the host gave and offers **Try again**.
 
 ## Runner updates {#runner-updates}
 

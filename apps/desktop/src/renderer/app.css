@@ -1,0 +1,56 @@
+@import "../../../web/src/tokens.css";
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+main {
+  padding: 20px;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+ul {
+  list-style: none;
+  padding: 0;
+}
+.line,
+.step summary {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.icon {
+  width: 20px;
+  text-align: center;
+}
+.detail {
+  color: #555;
+  font-size: 0.9em;
+}
+.line-failed .icon {
+  color: #b00020;
+}
+.line-ok .icon {
+  color: #1b7f3b;
+}
+.callout {
+  border-left: 3px solid #b00020;
+  background: #fdecee;
+  padding: 8px;
+  margin: 6px 0;
+}
+.pair label {
+  display: block;
+  margin: 8px 0;
+}
+.runner {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid #ddd;
+  padding-top: 10px;
+}

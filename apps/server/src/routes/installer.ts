@@ -15,6 +15,7 @@ import { requireUser } from '../auth/guards.ts';
 import { securitySetting } from '../auth/security-settings.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import {
+  appInstallerScript,
   createInstallerSession,
   installerScript,
   installerStatus,
@@ -45,6 +46,12 @@ const FILES: Record<string, ScriptKind> = {
   'install-linux-wsl.sh': 'linux',
   'install-mac.sh': 'macos',
   'install.ps1': 'windows',
+};
+/** The files the desktop app fetches (`GET /install/app/:file`). */
+const APP_FILES: Record<string, ScriptKind> = {
+  'linux.sh': 'linux',
+  'macos.sh': 'macos',
+  'windows.ps1': 'windows',
 };
 
 /**
@@ -106,6 +113,27 @@ export function installerRoutes(ctx: Ctx) {
         if (req.query.download)
           reply.header('content-disposition', `attachment; filename="${script.fileName}"`);
         return script.text;
+      },
+    );
+
+    // The desktop app's installer (unauthenticated: it holds no code, token or other secret).
+    app.get(
+      '/install/app/:file',
+      {
+        schema: { params: z.object({ file: z.string().max(40) }) },
+        config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      },
+      async (req, reply) => {
+        const kind = APP_FILES[req.params.file];
+        if (!kind) throw notFound();
+        const script = await appInstallerScript(ctx, kind);
+        return reply
+          .header(
+            'content-type',
+            `${kind === 'windows' ? 'text/plain' : 'text/x-shellscript'}; charset=utf-8`,
+          )
+          .header('cache-control', 'no-store')
+          .send(script.text);
       },
     );
 
