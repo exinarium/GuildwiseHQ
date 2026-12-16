@@ -179,6 +179,7 @@ test('AC2: answering writes QuestionAnswered + LedgerEntryAdded, unblocks the ca
   await expect(page.getByTestId('ledger-entry').first()).toHaveAttribute('data-scope', 'decision');
   // Answered items are in History, with the device the decision was made on (this browser is a computer).
   await page.goto('/desk/history');
+  await expect(page.getByRole('heading', { name: 'What you decided' })).toBeVisible();
   const decided = page.getByTestId('desk-history').locator('li', { hasText: `Mock question for ${ref}?` });
   await expect(decided).toBeVisible();
   await expect(decided).toContainText('yes');
