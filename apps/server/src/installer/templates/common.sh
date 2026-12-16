@@ -1109,7 +1109,34 @@ save_api_key() {
 }
 
 # The dedicated runner user signs in during this same run (easy-runner-setup): your own sign-in is never shared.
+# detect_ai_signins: dedicated runner user only. As YOU (the installing user), asks your own Claude Code and Codex whether
+# they are signed in and leaves the runner a hint (provider, e-mail, plan; never a token or a path) in
+# found-sign-ins.json, so the app can offer "Use this". Never reads a credential file; never fails the install.
+# shellcheck disable=SC2016 # the inner node and sh expand their own arguments
+detect_ai_signins() {
+  [ -n "${RUNNER_AS}" ] || return 0
+  local node="${BUNDLED_NODE_BIN}/node" claude_json="" codex_out=""
+  [ -x "${node}" ] || return 0
+  if have claude; then
+    claude_json="$(env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u CLAUDE_CONFIG_DIR claude auth status --json 2>/dev/null | head -c 4096)" || claude_json=""
+  fi
+  if have codex; then
+    codex_out="$(env -u OPENAI_API_KEY codex login status 2>&1 | head -c 400)" || codex_out=""
+  fi
+  [ -n "${claude_json}${codex_out}" ] || return 0
+  AOM_CLAUDE="${claude_json}" AOM_CODEX="${codex_out}" "${node}" -e '
+    const out = [], at = new Date().toISOString(), txt = (v, n) => typeof v === "string" && v.length <= n ? v.replace(/[\u0000-\u001f\u007f]/g, "") : undefined;
+    try { const j = JSON.parse(process.env.AOM_CLAUDE || "{}");
+      if (j.loggedIn === true) out.push({ provider: "claude-code", label: txt(j.email, 120), plan: txt(j.subscriptionType, 60), checkedAt: at, source: "installer" }); } catch {}
+    const c = process.env.AOM_CODEX || "";
+    if (/logged in/i.test(c) && !/not logged in/i.test(c)) out.push({ provider: "codex", checkedAt: at, source: "installer" });
+    if (out.length) process.stdout.write(JSON.stringify({ found: out }));
+  ' 2>/dev/null | as_runner sh -c 'umask 077; f="$1"; cat >"$f.tmp" && if [ -s "$f.tmp" ]; then mv -f "$f.tmp" "$f"; else rm -f "$f.tmp"; fi' guildwise "${DATA_DIR}/found-sign-ins.json" 2>/dev/null || true
+  return 0
+}
+
 sign_in_runner_user() {
+  detect_ai_signins
   if [ "${GUILDWISE_SKIP_CLAUDE:-}" = 1 ]; then
     step_warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until ${RUNNER_NAME} signs in."
     return
