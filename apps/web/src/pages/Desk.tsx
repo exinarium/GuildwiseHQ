@@ -44,6 +44,7 @@ import {
   CeoReportBlock,
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
+import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
 import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
 import { CI_BLOCKED_SUBKIND, CiBlockedBlock } from '../components/desk/CiBlockedBlock.tsx';
@@ -543,6 +544,7 @@ export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: numbe
       data-kind={item.kind}
       data-blocking={item.blocking}
       aria-label={item.title}
+      aria-description={deskLevelView(item).label}
       onClick={onOpen}
       className={cx(
         'flex min-h-14 w-full items-center gap-3 rounded-card border border-line border-l-[3px] bg-surface p-3 text-left shadow-sm active:bg-sunken',
@@ -556,6 +558,8 @@ export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: numbe
           <Badge tone="violet" icon={<Icon aria-hidden="true" />}>
             {deskKindLabel(item, t.reword)}
           </Badge>
+          <DeskLevelIcon item={item} />
+          <span className="text-xs text-subtle">{deskLevelView(item).label}</span>
         </span>
         <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
           {item.title}
@@ -858,6 +862,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           />
         </div>
       )}
+      <DeskLevelLine item={item} />
     </article>
   );
 }

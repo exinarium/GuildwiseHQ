@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
+import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
 import { DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
 import { LedgerScope } from '../events/ledger.ts';
 import { EscalationStepSchema } from '../intake/index.ts';
@@ -396,6 +397,13 @@ export const DeskItemDtoSchema = z.object({
   markReadable: z.boolean().optional(),
   /** Closed item that was dismissed as read: Restore puts it back on the Desk. */
   restorable: z.boolean().optional(),
+  /**
+   * The decision level the server worked out from its own row on read (never from a request), why, and the sentence the
+   * Desk shows. The server always sets all three; an item without them is shown as needing a passkey.
+   */
+  level: DeskLevel.optional(),
+  levelReason: DeskLevelReason.optional(),
+  levelText: z.string().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
