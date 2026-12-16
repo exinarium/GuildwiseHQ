@@ -14,6 +14,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import { orgScope, userActor } from '../commands/common.ts';
 import { answerDeskItem, resolveDeskItem } from '../commands/desk.ts';
+import { sweepDeskPasskeyChallenges } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
@@ -261,5 +262,6 @@ export async function sweepDeskActionTokens(ctx: Ctx): Promise<number> {
   const r = await ctx.pool.query(`DELETE FROM desk_action_tokens WHERE expires_at < $1`, [
     new Date(ctx.clock.now().getTime() - 24 * 3600_000),
   ]);
+  await sweepDeskPasskeyChallenges(ctx);
   return r.rowCount ?? 0;
 }

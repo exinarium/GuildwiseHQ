@@ -11,6 +11,7 @@ import {
   pipeline,
   testPass,
 } from './helpers/pipeline.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -149,7 +150,7 @@ describe('finalize', () => {
     await ok(
       w.t.req('POST', `/api/desk/${out.deskItemId}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved' },
+        body: { resolution: 'approved', ...(await passkeyFor(w, out.deskItemId)) },
       }),
     );
     const cmd = await nextCommand(from);

@@ -32,6 +32,7 @@ import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { userAvatarOf } from '../dto.ts';
+import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { releaseViewFor } from '../release/approve.ts';
 import type { RunnerRegistry } from '../runner-gateway/registry.ts';
 import {
@@ -685,6 +686,12 @@ async function withRelease(db: Queryable, dto: DeskItemDto, r: Row): Promise<Des
   return r.subkind === 'ship_release' ? { ...dto, release: await releaseViewFor(db, r) } : dto;
 }
 
+/** A merge, an approval step or a release that is approved with a passkey says so, with the version it would sign. */
+async function withPasskey(db: Queryable, dto: DeskItemDto, r: Row): Promise<DeskItemDto> {
+  const passkeyApproval = await passkeyApprovalOf(db, r);
+  return passkeyApproval ? { ...dto, passkeyApproval } : dto;
+}
+
 async function orgRolesOf(db: Queryable, userId: string): Promise<Map<string, OrgRole>> {
   const list = await rows<{ org_id: string; role: OrgRole }>(
     db,
@@ -761,9 +768,13 @@ export async function listDesk(
   const items: DeskItemDto[] = [];
   for (const r of all)
     items.push(
-      await withRelease(
+      await withPasskey(
         db,
-        await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+        await withRelease(
+          db,
+          await withPhase(db, withDigest(toDeskDto(r, userId, roles, dedup, orgRoles), digests), r),
+          r,
+        ),
         r,
       ),
     );
@@ -817,13 +828,17 @@ export async function getDeskDto(
   if (!r) return undefined;
   const dedup = await dedupEntriesFor(db, r.dedup_ledger_ids);
   const digests = await digestItemsForDesk(db, r.kind === 'rating' ? [r.id] : []);
-  const dto = await withRelease(
+  const dto = await withPasskey(
     db,
-    await withPhase(
+    await withRelease(
       db,
-      withDigest(
-        toDeskDto(r, userId, await rolesOf(db, userId), dedup, await orgRolesOf(db, userId)),
-        digests,
+      await withPhase(
+        db,
+        withDigest(
+          toDeskDto(r, userId, await rolesOf(db, userId), dedup, await orgRolesOf(db, userId)),
+          digests,
+        ),
+        r,
       ),
       r,
     ),

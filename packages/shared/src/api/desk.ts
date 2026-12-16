@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { UserAvatarSchema } from '../avatars/index.ts';
 import { DecisionPolicy } from '../cards/types.ts';
 import { DeskLevel, DeskLevelReason } from '../desk/levels.ts';
+import { DeskPasskeyApprovalSchema, DeskPasskeyAssertionSchema } from '../desk/passkey-approval.ts';
 import { DeskItemKind, DeskItemStatus, DeskOptionSchema } from '../events/desk.ts';
 import { LedgerScope } from '../events/ledger.ts';
 import { EscalationStepSchema } from '../intake/index.ts';
@@ -413,6 +414,8 @@ export const DeskItemDtoSchema = z.object({
   level: DeskLevel.optional(),
   levelReason: DeskLevelReason.optional(),
   levelText: z.string().optional(),
+  /** Set exactly when approving this item needs a passkey bound to its version (a merge, an approval step, a release). */
+  passkeyApproval: DeskPasskeyApprovalSchema.nullable().optional(),
   createdAt: IsoTime,
 });
 export type DeskItemDto = z.infer<typeof DeskItemDtoSchema>;
@@ -478,6 +481,8 @@ export const ResolveDeskItemRequestSchema = z.object({
   workstationId: z.uuid().optional(),
   /** Approving a Ship release item: the version, component levels and notes the owner chose. */
   release: ShipReleaseApprovalSchema.optional(),
+  /** Approving a merge or a release that needs a passkey: the signed assertion for the challenge of this item. */
+  passkey: DeskPasskeyAssertionSchema.optional(),
   /**
    * A DevOps switch item: `always` also turns the switch on (the same as `POST /api/devops/requests/:id/resolve`);
    * ignored for other items.

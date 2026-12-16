@@ -55,6 +55,28 @@ export const governanceEvents = [
       attemptedBy: Id.optional(),
     }),
   ),
+  /**
+   * The audit record of a passkey approval of a Desk item (a merge, an approval step or a release): approved with the
+   * version it was signed against, or refused with the reason. No key material.
+   */
+  defineEvent(
+    'DeskPasskeyApprovalChecked',
+    z.object({
+      orgId: Id,
+      deskItemId: Id,
+      userId: Id,
+      outcome: z.enum(['approved', 'refused']),
+      reason: z.string().max(80).optional(),
+      versionHash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+      versionLabel: z.string().max(64).optional(),
+      challengeId: Id.optional(),
+      passkeyId: Id.optional(),
+      workstationId: Id.optional(),
+    }),
+  ),
   /** A member was taken out of the organization and the offboarding checklist ran. */
   defineEvent(
     'MemberOffboarded',

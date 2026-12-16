@@ -156,4 +156,9 @@ export const workstationEvents = [
     }),
   ),
   defineEvent('WorkstationPasskeyRemoved', z.object({ workstationId: Id, passkeyId: Id, by: Id })),
+  /** A passkey approved a Desk item: its sign count moves up (a counter that does not rise is refused next time). */
+  defineEvent(
+    'WorkstationPasskeyUsed',
+    z.object({ workstationId: Id, passkeyId: Id, signCount: z.number().int().min(1) }),
+  ),
 ] as const;
