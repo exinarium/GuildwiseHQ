@@ -164,4 +164,5 @@ The in-app help articles. The ones that match the visitor's question are attache
 - Forms: Design a form with drag and drop, set the fields and their rules, add your company logo, preview it as a client sees it, and keep every…
 - Journeys: One whole process from trigger to outcome: steps made of your workflows, handoffs, waits, approval gates, webhooks and the shared record.
 - Storage connections: Connect your own OneDrive, Google Drive, S3, folder or vault so forms and journeys write client files to your storage, not to Guildwise.
+- Tools: What is installed for your agents, the trusted list and who may install more.
 </help_topics>

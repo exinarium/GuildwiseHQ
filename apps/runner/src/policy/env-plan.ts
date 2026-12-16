@@ -49,12 +49,21 @@ export function envPlanHold(
     ranFirst?: boolean;
     /** Why there is no plan (planning failed): the hold then carries no actions, and a yes installs nothing more. */
     planError?: string;
+    /**
+     * The tool manager decides every tool install (organization policy: one Desk item per tool where it asks): tool
+     * installs are left out of this hold. Dependency installs and paths are held exactly as without it.
+     */
+    toolsByManager?: boolean;
   },
 ): EnvPlanHold {
   const actions: HeldAction[] = [];
   const ranWithout = [...(plan?.ranWithout ?? [])];
   const why = opts.standard ? 'inside the Standard profile' : 'allowed by the download tick';
   for (const a of plan?.actions ?? []) {
+    if (a.kind === 'tool.install' && opts.toolsByManager) {
+      ranWithout.push(`${a.label} (the tool manager installs it or asks on the Desk)`);
+      continue;
+    }
     if (a.kind === 'tool.install' && a.fields.checksum && opts.toolDownloadsOk) {
       ranWithout.push(`${a.label}${opts.ranFirst ? ', already ran' : ''} (${why})`);
       continue;
