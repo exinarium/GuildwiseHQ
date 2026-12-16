@@ -66,3 +66,12 @@ AOM_STARTERS_ROOTS=/a:/b      # tool folders (default: the user-space toolchains
 A failure names the starter id, the phase (tools, create step, identify, deps, start), the command and the last 8 KiB of
 output. When a tool version drifts, install the new version, run the test, then change the pin and the create command
 together. Astro's creator looks up `github.com` and only works where name resolution works, as it does in the deps box.
+
+## Verification status
+
+The real create-and-start test (`AOM_STARTERS_REAL=1 pnpm --filter @aom/runner exec vitest run test/starters-real.test.ts`) has not been run for this change. It needs network access, the deps box and the pinned tools on one machine.
+
+- Commands taken from the verified design list: Next.js, Vite and React, SvelteKit, Expo, Django, FastAPI.
+- Astro needs real DNS for its creator, so it only passes in the deps box.
+- Rails, Laravel, .NET web API and Go are unverified. Their tool pins (ruby, bundler, php, composer, dotnet, go, laravel/laravel, python) are placeholders: run the real test, then set the pins and commands to what passes.
+- The .NET `dotnet new globaljson --sdk-version` step and the Go `go mod edit -go=` step from the design were left out: the SDK and Go versions are pinned through the tool pins, so the extra steps were not needed.
