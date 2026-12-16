@@ -27,6 +27,8 @@ export interface ToolRequestRecord {
   agentId?: string;
   shiftId?: string;
   onList: boolean;
+  /** Screen words of the tool, when known (a failed install shows it in Settings > Tools). */
+  label?: string;
   state: 'waiting' | 'approved' | 'declined' | 'installing' | 'installed' | 'failed';
   failure?: { code: 'download_failed' | 'checksum_failed' | 'not_allowed' | 'unsupported'; percent?: number };
   raisedAt: string;
@@ -97,6 +99,52 @@ export class InstalledStore {
     this.doc.tools.push(added);
     this.save();
     return added;
+  }
+
+  /**
+   * A project uses a tool that is already installed: the project is added to the existing record (the same version,
+   * else the most recently used record of this tool). Nothing is written when there is no record or nothing changes.
+   */
+  noteUsed(id: string, version: string | undefined, projectId: string, now: string): boolean {
+    const same = this.doc.tools.filter((t) => t.id === id);
+    if (same.length === 0) return false;
+    const have =
+      (version ? same.find((t) => t.version === version || version.endsWith(t.version)) : undefined) ??
+      [...same].sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))[0];
+    if (!have || have.projects[0] === projectId) return false;
+    have.projects = [projectId, ...have.projects.filter((p) => p !== projectId)].slice(0, MAX_PROJECTS);
+    have.lastUsedAt = now;
+    this.save();
+    return true;
+  }
+
+  /**
+   * An install that failed without a Desk request of its own (a trusted install with no question): one failed record
+   * per tool, version and project, replaced by the next failure and dropped by the next successful install.
+   */
+  noteFailed(
+    r: Omit<ToolRequestRecord, 'state'> & { failure: NonNullable<ToolRequestRecord['failure']> },
+  ): void {
+    const have = this.doc.requests.find(
+      (q) => q.id === r.id && q.version === r.version && q.projectId === r.projectId && q.state === 'failed',
+    );
+    if (have) {
+      have.failure = r.failure;
+      have.raisedAt = r.raisedAt;
+      if (r.label) have.label = r.label;
+      this.save();
+      return;
+    }
+    this.addRequest({ ...r, state: 'failed' });
+  }
+
+  /** Drops the failed records of this tool and project (it is installed now). */
+  clearFailed(id: string, projectId: string): void {
+    const before = this.doc.requests.length;
+    this.doc.requests = this.doc.requests.filter(
+      (r) => !(r.id === id && r.projectId === projectId && r.state === 'failed'),
+    );
+    if (this.doc.requests.length !== before) this.save();
   }
 
   requests(): ToolRequestRecord[] {
@@ -175,7 +223,7 @@ export class InstalledStore {
       const code = r.failure?.code;
       out.push({
         toolId: r.id,
-        label: this.doc.tools.find((t) => t.id === r.id)?.label ?? r.id,
+        label: r.label ?? this.doc.tools.find((t) => t.id === r.id)?.label ?? r.id,
         version: r.version,
         source: r.onList ? 'trusted' : 'approved',
         projectIds: [r.projectId],

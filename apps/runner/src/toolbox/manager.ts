@@ -66,11 +66,12 @@ export function decide(level: ComputerLevel, policy: ToolPolicy, onList: boolean
 
 /**
  * Which kind of Desk answer may start an install. A relayed approval is accepted only for a trusted-list entry with a
- * pinned file for this platform (any computer level), or for another tool on a Balanced computer; an off-list tool on a
- * Strict computer needs the passkey or a local yes. Kept in one place so it is easy to change.
+ * pinned file (sha256) for this platform (any computer level), or for any tool on a Balanced computer; anything else on
+ * a Strict (or not yet set up) computer needs the passkey or a local yes. `pinned` always comes from the runner's own
+ * list, never from the server. Kept in one place so it is easy to change.
  */
-export function relayAllowed(level: ComputerLevel, onList: boolean): boolean {
-  return onList || level === 'balanced';
+export function relayAllowed(level: ComputerLevel, onList: boolean, pinned: boolean): boolean {
+  return (onList && pinned) || level === 'balanced';
 }
 
 export interface ToolManagerDeps {
@@ -139,7 +140,7 @@ export class ToolManager {
       if (declined) return { id: need.id, status: 'declined', requestId: declined.requestId };
       // An off-list tool has no pinned file: it can only be asked for, never installed by the manager.
       return decision === 'ask'
-        ? this.ask(need, ctx, need.id, version, 0, false, level)
+        ? this.ask(need, ctx, need.id, version, 0, false, false, level)
         : this.notAllowed(need.id);
     }
     const file = trustedFileFor(entry, this.d.platform, this.d.arch);
@@ -154,7 +155,16 @@ export class ToolManager {
     if (declinedReq && declinedReq.version === entry.version)
       return { id: need.id, status: 'declined', requestId: declinedReq.requestId };
     if (decision === 'ask')
-      return this.ask(need, ctx, entry.label, entry.version, file?.sizeBytes ?? 0, true, level);
+      return this.ask(
+        need,
+        ctx,
+        entry.label,
+        entry.version,
+        file?.sizeBytes ?? 0,
+        true,
+        file !== null,
+        level,
+      );
     if (!file) return { id: need.id, status: 'approved', requestId: '' };
     return this.install(entry, ctx, 'trusted', null);
   }
@@ -170,6 +180,7 @@ export class ToolManager {
     version: string,
     sizeBytes: number,
     onList: boolean,
+    pinned: boolean,
     level: ComputerLevel,
   ): Promise<ToolOutcome> {
     const open = this.d.store.waiting(need.id, version, ctx.projectId);
@@ -197,7 +208,7 @@ export class ToolManager {
       version,
       sizeBytes,
       onList,
-      needsPasskey: !relayAllowed(level, onList),
+      needsPasskey: !relayAllowed(level, onList, pinned),
       ctx,
     });
     return { id: need.id, status: 'held', requestId };
@@ -213,7 +224,7 @@ export class ToolManager {
     if (req.state !== 'waiting')
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: `The request is ${req.state}.` };
     const entry = trustedEntry(req.id, req.version, this.d.list);
-    if (via === 'relay' && !relayAllowed(this.d.level(), req.onList)) {
+    if (via === 'relay' && !this.relayOk(req)) {
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: 'This answer needs your passkey.' };
     }
     if (!entry) {
@@ -235,6 +246,7 @@ export class ToolManager {
     const req = this.d.store.approvedFor(id, projectId);
     this.d.store.record({ id, label, version, path, source: req ? 'approved' : 'trusted' }, projectId, now);
     if (req) this.d.store.setRequest(req.requestId, { state: 'installed' });
+    this.d.store.clearFailed(id, projectId);
   }
 
   /**
@@ -246,11 +258,55 @@ export class ToolManager {
     if (!req) return { id: '', status: 'failed', code: 'not_allowed', detail: 'Unknown request.' };
     if (req.state !== 'waiting')
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: `The request is ${req.state}.` };
-    if (via === 'relay' && !relayAllowed(this.d.level(), req.onList)) {
+    if (via === 'relay' && !this.relayOk(req)) {
       return { id: req.id, status: 'failed', code: 'not_allowed', detail: 'This answer needs your passkey.' };
     }
     this.d.store.setRequest(requestId, { state: 'approved' });
     return { id: req.id, status: 'approved', requestId };
+  }
+
+  /** Whether a relayed answer may approve this request, from the runner's own list (never a flag from the server). */
+  private relayOk(req: { id: string; version: string }): boolean {
+    const entry = trustedEntry(req.id, req.version, this.d.list);
+    const pinned = entry !== null && trustedFileFor(entry, this.d.platform, this.d.arch) !== null;
+    return relayAllowed(this.d.level(), entry !== null, pinned);
+  }
+
+  /** A project uses a tool that is already there: the project is added to the tool's existing record. */
+  noteUsed(id: string, version: string | undefined, projectId: string): boolean {
+    return this.d.store.noteUsed(id, version, projectId, (this.d.now ?? (() => new Date().toISOString()))());
+  }
+
+  /**
+   * An install the manager let through (a trusted tool, or an approved one) failed in the tool's own resolver: the
+   * failure is recorded, so Settings > Tools shows the failed state. An approved request stays approved, so the next
+   * check tries again without a new question.
+   */
+  noteFailed(id: string, detail: string, ctx: EnsureCtx): void {
+    const entry = trustedEntry(id, undefined, this.d.list);
+    this.recordFailure(id, entry?.label, entry?.version ?? '', entry !== null, failureCode(detail), ctx);
+  }
+
+  private recordFailure(
+    id: string,
+    label: string | undefined,
+    version: string,
+    onList: boolean,
+    code: 'download_failed' | 'checksum_failed' | 'unsupported',
+    ctx: EnsureCtx,
+  ): void {
+    this.d.store.noteFailed({
+      requestId: randomUUID(),
+      id,
+      version,
+      platform: trustedPlatform(this.d.platform, this.d.arch) ?? `${this.d.platform}-${this.d.arch}`,
+      projectId: ctx.projectId,
+      orgId: ctx.orgId,
+      onList,
+      ...(label ? { label } : {}),
+      failure: { code },
+      raisedAt: (this.d.now ?? (() => new Date().toISOString()))(),
+    });
   }
 
   decline(requestId: string): ToolOutcome | null {
@@ -276,6 +332,7 @@ export class ToolManager {
       const detail = trustedUnsupported(entry, this.d.platform, this.d.arch);
       if (requestId)
         this.d.store.setRequest(requestId, { state: 'failed', failure: { code: 'unsupported' } });
+      else this.recordFailure(entry.id, entry.label, entry.version, true, 'unsupported', ctx);
       return { id: entry.id, status: 'failed', code: 'unsupported', detail };
     }
     if (requestId) this.d.store.setRequest(requestId, { state: 'installing' });
@@ -298,7 +355,9 @@ export class ToolManager {
     if (!r || !r.ok) {
       const detail = r?.detail ?? 'No user-space install on this platform.';
       const code = failureCode(detail);
+      // A trusted install with no question has no request of its own: the failure gets a record, so it is reported.
       if (requestId) this.d.store.setRequest(requestId, { state: 'failed', failure: { code } });
+      else this.recordFailure(entry.id, entry.label, entry.version, true, code, ctx);
       return { id: entry.id, status: 'failed', code, detail };
     }
     const now = (this.d.now ?? (() => new Date().toISOString()))();
@@ -314,6 +373,7 @@ export class ToolManager {
       now,
     );
     if (requestId) this.d.store.setRequest(requestId, { state: 'installed' });
+    this.d.store.clearFailed(entry.id, ctx.projectId);
     return { id: entry.id, status: 'installed', version: entry.version };
   }
 }

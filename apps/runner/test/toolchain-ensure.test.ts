@@ -896,6 +896,58 @@ describe('the tool manager decides tool installs (organization policy)', () => {
     expect(r.tools[0]?.detail).toContain('Never install');
   });
 
+  const twoProjects = () => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    const store = new InstalledStore(join(tmp('tools-state-'), 'tools.json'));
+    const manager = new ToolManager({
+      store,
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => 'balanced',
+      raise: async () => {},
+    });
+    const run = (projectId: string) =>
+      ensureEnvironment(
+        { ...t.payload(access()), projectId },
+        { ...t.deps, toolManager: { manager, ctx: { projectId, orgId: PROJECT, policy: 'trusted' } } },
+      );
+    return { ...t, store, run };
+  };
+  const PROJECT_2 = '0190aaaa-0000-7000-8000-000000000002';
+
+  it('a second project using the installed tool is recorded on the same entry, with no second install', async () => {
+    const t = twoProjects();
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    expect((await t.run(PROJECT)).state).toBe('ready');
+    expect((await t.run(PROJECT_2)).state).toBe('ready');
+    expect(t.installer.calls).toEqual(['node']);
+    expect(t.store.list()).toMatchObject([{ id: 'node', projects: [PROJECT_2, PROJECT] }]);
+    expect(t.store.report()).toMatchObject([
+      { toolId: 'node', state: 'installed', projectIds: [PROJECT_2, PROJECT] },
+    ]);
+  });
+
+  it('a failed trusted install is recorded, so Settings > Tools shows the failed state', async () => {
+    const t = twoProjects();
+    t.installer.effects.set('node', {
+      answers: {},
+      result: { ok: false, detail: 'checksum mismatch for node-v22.tar.xz' },
+    });
+    const r = await t.run(PROJECT);
+    expect(r.tools[0]?.status).toBe('failed');
+    expect(t.store.report()).toMatchObject([
+      { toolId: 'node', state: 'failed', projectIds: [PROJECT], failure: { code: 'checksum_failed' } },
+    ]);
+    // the next good install clears it
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    expect((await t.run(PROJECT)).state).toBe('ready');
+    expect(t.store.report()).toMatchObject([{ toolId: 'node', state: 'installed' }]);
+    expect(t.store.report()).toHaveLength(1);
+  });
+
   it('without a policy the install runs as before', async () => {
     const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
     answerAll(t.m, ownNode('v18.19.0'));

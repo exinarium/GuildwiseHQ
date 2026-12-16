@@ -73,7 +73,8 @@ export function renderScreen(c: Choices): string[] {
       ' ',
       '7',
       "Tools your projects need (checked and pinned, in the agents' private space)",
-      c.trustProfile === 'standard' || c.toolInstall ? 'Trusted list without asking' : 'Asks you each time',
+      // the trust profile alone decides: a Strict computer asks for every tool, whatever `toolInstall` says
+      c.trustProfile === 'standard' ? 'Trusted list without asking' : 'Asks you each time',
     ),
   );
   out.push('      Your organization chooses the rest in Settings, Tools.');

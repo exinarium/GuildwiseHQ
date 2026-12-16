@@ -1102,6 +1102,14 @@ async function ensureTool(
     log(
       `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,
     );
+    // Another project using a tool the manager installed: Settings > Tools lists every project that uses it.
+    if (deps.toolManager) {
+      try {
+        deps.toolManager.manager.noteUsed(spec.id, before.version, deps.toolManager.ctx.projectId);
+      } catch (err) {
+        log(`${spec.name}: could not record the project: ${(err as Error).message}`);
+      }
+    }
     return {
       ...base,
       status: 'ok',
@@ -1242,10 +1250,21 @@ async function ensureTool(
       return changed;
     }
   }
+  // An install the manager let through that fails is recorded, so Settings > Tools shows its failed state.
+  const noteFailed = (detail: string) => {
+    if (!approvedOffList || !deps.toolManager) return;
+    try {
+      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx);
+    } catch (err) {
+      log(`${spec.name}: could not record the failure: ${(err as Error).message}`);
+    }
+  };
   const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
   if (result) {
-    if (!result.ok)
+    if (!result.ok) {
+      noteFailed(result.detail);
       return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
+    }
     how = "a checksum-verified download into the runner's toolchains folder";
   } else if (steps?.length && !deps.toolsOnly) {
     if (deps.approvedActions && !deps.approvedActions.has(recipeToolAction(spec, params, steps).hash))
@@ -1284,10 +1303,12 @@ async function ensureTool(
       detail: `installed with ${how}`,
     };
   }
+  const failed = lastErr || after.output || 'still not found after installing';
+  noteFailed(failed);
   return {
     ...base,
     status: 'failed',
-    detail: lastErr || after.output || 'still not found after installing',
+    detail: failed,
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
 }

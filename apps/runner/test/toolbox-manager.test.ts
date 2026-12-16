@@ -52,6 +52,7 @@ function setup(sha256: string, level: ComputerLevel = 'balanced', arch = 'x64') 
   const root = toolchainsRoot(home);
   const downloads: string[] = [];
   const raised: string[] = [];
+  const passkey: boolean[] = [];
   const installer = createUserInstaller({
     uid: () => 1000,
     home: () => home,
@@ -75,10 +76,11 @@ function setup(sha256: string, level: ComputerLevel = 'balanced', arch = 'x64') 
     list: listWith(sha256),
     raise: async (r) => {
       raised.push(r.requestId);
+      passkey.push(r.needsPasskey);
     },
     now: () => '2026-12-16T10:00:00.000Z',
   });
-  return { mgr, store, root, downloads, raised, state };
+  return { mgr, store, root, downloads, raised, passkey, state };
 }
 
 describe('decide', () => {
@@ -95,10 +97,15 @@ describe('decide', () => {
   );
 
   it('accepts a relayed answer only where it is safe', () => {
-    expect(relayAllowed('strict', true)).toBe(true);
-    expect(relayAllowed('balanced', false)).toBe(true);
-    expect(relayAllowed('strict', false)).toBe(false);
-    expect(relayAllowed('setup', false)).toBe(false);
+    expect(relayAllowed('strict', true, true)).toBe(true);
+    expect(relayAllowed('setup', true, true)).toBe(true);
+    expect(relayAllowed('balanced', false, false)).toBe(true);
+    expect(relayAllowed('balanced', true, false)).toBe(true);
+    // a trusted entry with no pinned file for this platform is not enough on Strict
+    expect(relayAllowed('strict', true, false)).toBe(false);
+    expect(relayAllowed('setup', true, false)).toBe(false);
+    expect(relayAllowed('strict', false, false)).toBe(false);
+    expect(relayAllowed('setup', false, false)).toBe(false);
   });
 });
 
@@ -251,6 +258,86 @@ describe('ToolManager', () => {
     const [again] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
     expect(again?.status).toBe('held');
     expect(s.raised).toHaveLength(2);
+  });
+
+  it('Strict and a trusted entry with no pinned file here: the passkey is needed, a relayed yes is refused', async () => {
+    const s = setup(GOOD, 'strict', 'arm64');
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    expect(s.passkey).toEqual([true]);
+    expect(s.mgr.accept(held.requestId, 'relay')).toMatchObject({ status: 'failed', code: 'not_allowed' });
+    expect(await s.mgr.approve(held.requestId, 'relay')).toMatchObject({
+      status: 'failed',
+      code: 'not_allowed',
+    });
+    expect(s.store.request(held.requestId)?.state).toBe('waiting');
+    // a passkey (or local) yes still works
+    expect(s.mgr.accept(held.requestId, 'passkey')).toMatchObject({ status: 'approved' });
+    expect(s.downloads).toEqual([]);
+  });
+
+  it('Strict and a trusted entry pinned for this platform: a relayed yes is enough', async () => {
+    const s = setup(GOOD, 'strict');
+    const [held] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    expect(s.passkey).toEqual([false]);
+    expect(s.mgr.accept(held.requestId, 'relay')).toMatchObject({ status: 'approved' });
+  });
+
+  it('the relay check reads the local list, not the stored request', async () => {
+    const s = setup(GOOD, 'strict');
+    const [held] = await s.mgr.ensure([{ id: 'other', version: '9.9.9' }], ctx('trusted'));
+    if (held?.status !== 'held') throw new Error('expected held');
+    // a stored flag claiming the tool is on the list does not let a relay through
+    const req = s.store.request(held.requestId);
+    if (req) req.onList = true;
+    expect(s.mgr.accept(held.requestId, 'relay')).toMatchObject({ status: 'failed', code: 'not_allowed' });
+  });
+
+  it('a failed trusted install with no question is recorded and reported as failed', async () => {
+    const s = setup('0'.repeat(63) + '1');
+    const P = '11111111-1111-4111-8111-111111111111';
+    const [r] = await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted', P));
+    expect(r).toMatchObject({ status: 'failed', code: 'checksum_failed' });
+    expect(s.store.report()).toEqual([
+      {
+        toolId: 'demo',
+        label: 'Demo 1',
+        version: '1.2.3',
+        source: 'trusted',
+        projectIds: [P],
+        state: 'failed',
+        failure: { code: 'checksum_failed' },
+      },
+    ]);
+    // a second failure replaces the record, it does not add one
+    await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted', P));
+    expect(s.store.requests().filter((q) => q.state === 'failed')).toHaveLength(1);
+    // the failure does not turn into a Desk request
+    expect(s.raised).toEqual([]);
+  });
+
+  it('noteFailed records a resolver failure; a later install clears it', () => {
+    const s = setup(GOOD);
+    const P = '22222222-2222-4222-8222-222222222222';
+    s.mgr.noteFailed('demo', 'download failed: 503', ctx('trusted', P));
+    expect(s.store.report()).toMatchObject([
+      { toolId: 'demo', version: '1.2.3', state: 'failed', failure: { code: 'download_failed' } },
+    ]);
+    s.mgr.noteInstalled('demo', 'Demo 1', '1.2.3', s.root, P);
+    expect(s.store.report()).toMatchObject([{ toolId: 'demo', state: 'installed', projectIds: [P] }]);
+    expect(s.store.requests()).toEqual([]);
+  });
+
+  it('noteUsed adds a second project to the existing record and writes nothing when nothing changes', async () => {
+    const s = setup(GOOD);
+    await s.mgr.ensure([{ id: 'demo', version: '1.2.3' }], ctx('trusted', 'p1'));
+    expect(s.mgr.noteUsed('demo', '1.2.3', 'p2')).toBe(true);
+    expect(s.mgr.noteUsed('demo', 'v1.2.3', 'p2')).toBe(false);
+    expect(s.mgr.list()[0]?.projects).toEqual(['p2', 'p1']);
+    // a tool the manager never recorded stays unrecorded
+    expect(s.mgr.noteUsed('git', '2.45.0', 'p2')).toBe(false);
+    expect(s.mgr.list()).toHaveLength(1);
   });
 
   it('never refuses and raises nothing', async () => {

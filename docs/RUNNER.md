@@ -898,7 +898,7 @@ The organization's tool policy (`trusted` by default, `ask`, `never`) travels wi
 | Balanced | trusted-list tools install with no question; others ask on the Desk | one Desk item per tool | refused |
 | Strict, or setup not finished | one Desk item per tool | one Desk item per tool | refused |
 
-Each ask is one Desk item of kind `tool` (`tool.request`). The runner installs only a request it raised itself, at that request's tool and version. A relayed Desk approval is accepted for a trusted-list tool on Balanced and Strict, and for any other tool on Balanced; an off-list tool on Strict needs a passkey or a local yes (`relayAllowed` in `toolbox/manager.ts`). Dependency installs are not affected: they still ask as the trust profile says. With no policy in the request (an older server) nothing changes.
+Each ask is one Desk item of kind `tool` (`tool.request`). The runner installs only a request it raised itself, at that request's tool and version. A relayed Desk approval is accepted for a trusted-list tool with a pinned file (sha256) for this platform on Balanced and Strict, and for any tool on Balanced; on Strict every other tool (off the list, or on it with no pinned file here) needs a passkey or a local yes (`relayAllowed` in `toolbox/manager.ts`, checked against the runner's own list, never a flag from the server). A tool already installed for one project is recorded for every other project that uses it, and an install that fails (download or checksum) is recorded so Settings > Tools shows it as failed. Dependency installs are not affected: they still ask as the trust profile says. With no policy in the request (an older server) nothing changes.
 
 ### Trust profile (Standard / Strict)
 

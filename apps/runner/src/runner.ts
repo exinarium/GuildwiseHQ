@@ -3481,7 +3481,7 @@ export class Runner {
                     0,
                     300,
                   ),
-                detail: `Tool: ${req.label} ${req.version}\nNot on the trusted list. Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
+                detail: `Tool: ${req.label} ${req.version}\n${req.onList ? 'On the trusted list, with no pinned file for this computer yet.' : 'Not on the trusted list.'} Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
                 commandHash: createHash('sha256').update(`tool.approve:${req.requestId}`).digest('hex'),
               },
               commandId: req.requestId,

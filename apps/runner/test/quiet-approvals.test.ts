@@ -700,7 +700,7 @@ describe('setup rows 8 and 9', () => {
       }),
     ).toMatchObject({ ceilingDocker: false, containerEgress: true });
     const text = renderScreen(fresh).join('\n');
-    expect(text).toMatch(/ 7 {2}Tools your projects need .+ Trusted list without asking/);
+    expect(text).toMatch(/ 7 {2}Tools your projects need .+ Asks you each time/);
     expect(text).not.toMatch(/ 8 {2}DevOps may download/);
     expect(text).toMatch(/ 9 {2}Tidy the code folders every day .+ Yes/);
     expect(text).toMatch(/10a {2}Docker .+ Yes/);

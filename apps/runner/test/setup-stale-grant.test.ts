@@ -87,9 +87,14 @@ describe('item 7: DevOps helpers may install tools (UAT 1.10.0 finding 3)', () =
     const c = choices(policy({}));
     expect(c.devopsInstall).toBe(false);
     expect(renderScreen(c).join('\n')).toMatch(
-      // rows 7 and 8 are one row: the trusted list installs without asking, the organization chooses the rest
-      / 7 {2}Tools your projects need \(checked and pinned, in the agents' private space\) \.+ Trusted list without asking/,
+      // rows 7 and 8 are one row; a Strict computer (the default) asks for every tool
+      / 7 {2}Tools your projects need \(checked and pinned, in the agents' private space\) \.+ Asks you each time/,
     );
+    expect(renderScreen({ ...c, trustProfile: 'standard' }).join('\n')).toMatch(
+      / 7 {2}Tools your projects need .+ Trusted list without asking/,
+    );
+    // toolInstall alone never shows the trusted list on Strict
+    expect(renderScreen({ ...c, toolInstall: true }).join('\n')).toMatch(/ 7 {2}.+ Asks you each time/);
     expect(renderScreen(c).join('\n')).toContain('Your organization chooses the rest in Settings, Tools.');
     expect(renderScreen(c).join('\n')).not.toMatch(/ 8 {2}DevOps may download/);
     const next = policy({});
